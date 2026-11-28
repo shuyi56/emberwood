@@ -63,6 +63,8 @@ STRAND_STEP_MM = 4.0         # the guides are resampled at this step, so strands
 FRINGE_JOIN_MM = 80.0        # DRAFT: a fringe strand's offset across the scalp from the flow line it takes up is given up over this length
 FRINGE_RISE_MM = 10.0        # DRAFT: and its offset off the scalp over this
 ROOT_ARCH_MM = (6.0, 5.0, 30.0, 70.0)   # DRAFT: the root arch: this high off the scalp, reached over this length (e-fold), dying away between these
+FRINGE_CLEAR = (4.0, 0.45)   # DRAFT: a bang strand ends where it comes within this many mm of the side hair, past this share of its length
+FRINGE_CUT_REPORT = {}
 FRINGE_KEEP = 0.5            # DRAFT: and this share of it is kept to the end, so strands that take up one line do not lie in one another
 STRAND_FRIZZ_MM = (0.5, 3.0)  # DRAFT: each strand wanders off its blended course by this much at the root end and at the tip, slowly
                              # along its length (two or three swings): no two strands run parallel
@@ -156,6 +158,27 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
                     p_ = p_ + u * np.maximum(arch[:n_] * PW.MM - lift, 0.0)[:, None]
                     p_[0] = r
                 paths[c, :n_] = p_
+        # the bangs stop short of the side hair (John 2026-11-29: "cut off the bangs so they don't merge with the sides").
+        # A bang strand is cut at the first node, past FRINGE_CLEAR[1] of its length, that comes within FRINGE_CLEAR[0] of
+        # the side hair (face frame and front fall, below the head's top), and its last FRINGE_CLEAR[2] is drawn in to a
+        # soft point cut so the ends do not stop in a hard line.
+        side_ = np.where((near_b == 1) | (near_b == 2))[0]
+        if len(side_):
+            Q = paths[side_].reshape(-1, 3); Q = Q[~np.isnan(Q[:, 0]) & (Q[:, 2] < 0.80)]
+            Ts = cKDTree(Q)
+            cut_ = 0
+            for c in fr:
+                ok = np.where(~np.isnan(paths[c, :, 0]))[0]
+                if len(ok) < 6:
+                    continue
+                d_, _ = Ts.query(paths[c, ok])
+                start = int(FRINGE_CLEAR[1] * len(ok))
+                hit = np.where(d_[start:] < FRINGE_CLEAR[0] * PW.MM)[0]
+                if len(hit):
+                    e = ok[start + hit[0]]
+                    paths[c, e:] = np.nan
+                    cut_ += 1
+            FRINGE_CUT_REPORT['cut'] = '%d of %d' % (cut_, len(fr))
     # the recipe's hair stages (docs/hair/ponytail-recipe.md, step 5), each a tool of its own, in a stylist's order;
     # --stages names the ones to run, so each can be seen for what it adds
     rep = {}
@@ -165,7 +188,7 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
     if 'noise' in stages:                                                # (lock noise, strand noise, a few flyaways)
         import noise_round as NR
         paths, rep['noise'] = NR.apply(paths, surf=None, seed=11)
-    print('strands %s' % dict(n=int(n), stages=list(stages), **rep))
+    print('strands %s' % dict(n=int(n), stages=list(stages), fringe_cut=FRINGE_CUT_REPORT.get('cut'), **rep))
     return paths, share * total, near_b
 
 

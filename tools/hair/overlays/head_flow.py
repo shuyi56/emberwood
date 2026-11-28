@@ -56,6 +56,8 @@ if '--test-strands' in sys.argv:
             dmin = np.min([np.linalg.norm(r0[m] - r0[j], axis=1) for j in q], axis=0)
             q.append(m[np.argmax(dmin)])
         pick += q
+    if '--no-fringe-lines' in sys.argv:                                # (John 2026-11-29: "get rid of the orange flow lines")
+        R = [(l, c) for l, c in R if c != col[0]]
     R = [(l, tuple(int(0.45 * v + 0.55 * 250) for v in c)) for l, c in R]
     names = {0: 'fringe', 1: 'face frame', 2: 'front fall', 3: 'back fall'}
     for n_, i in enumerate(pick):
