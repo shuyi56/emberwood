@@ -3,7 +3,7 @@ render.py's fibre renderer (clay and shaded turnarounds and close-ups). No groom
 recipe's step 3, the field as it stands seen as hair, so its faults show before any locks are built.
 
     python3 tools/hair/photo_render.py HEAD.json.gz OUT_DIR [--lines 16000] [--per-root 2] [--size 750]
-        [--strands 60000] [--tone 7e4c34] [--photo reference.jpg] [--no-locks] [--quick] [--draft] [--crown] [--cache DIR | --no-cache]
+        [--strands 40000 [--stages layers,noise]] [--tone 7e4c34] [--photo reference.jpg] [--no-locks] [--quick] [--draft] [--crown] [--cache DIR | --no-cache]
 
 Each line is drawn --per-root times; the copies sit a little apart across the hair (square to it, COPY_MM) and are
 cut a little apart at the tip, and share the line's hairs, so the coverage on screen is the field's own hair count.
@@ -65,11 +65,11 @@ STRAND_FRIZZ_MM = (0.5, 3.0)  # DRAFT: each strand wanders off its blended cours
 STRAND_STRAY = (0.03, 9.0)   # DRAFT: this share of the strands are flyaways, wandering up to this many mm
 
 
-def strands(Fd, F, n, total, seed=9):
+def strands(Fd, F, n, total, seed=9, stages=()):
     """THE HAIR STEP: n thin strands regrown from the scalp along the flow (--strands N). The flow's lines are the guides.
     Roots are spread over the scalp by its density (render.grow_children), each strand is the blend of its three nearest
     guides of its own lock, gathered toward the nearest at the tip (clumping) and cut within 10% of its guide's length;
-    then every strand wanders a little off its course (STRAND_FRIZZ_MM), a few of them more (STRAND_STRAY). Drawing the
+    then the recipe's stages named in `stages` (layers: hair_layers.mid_layer; noise: noise_round.apply). Drawing the
     flow's lines themselves (fibres) gives 32,000 parallel ribbons each standing for several hairs: a thick, solid look
     (John 2026-11-29: "did you not regrow strands from the flow map")."""
     from scipy.ndimage import gaussian_filter1d
@@ -112,14 +112,16 @@ def strands(Fd, F, n, total, seed=9):
         last = np.array([np.max(np.where(~np.isnan(paths[i, :, 0]))[0]) for i in fr])
         t_ = np.clip(np.arange(S1)[None] / np.maximum(last, 1)[:, None], 0, 1)
         paths[fr] = paths[fr] - (paths[fr, 0] - R[near[fr]])[:, None, :] * SF.sm(0.05, 0.55, t_)[..., None]
-    # every strand off its course a little, slowly along its length; a few flyaways more
-    amp = (STRAND_FRIZZ_MM[0] + (STRAND_FRIZZ_MM[1] - STRAND_FRIZZ_MM[0]) * np.linspace(0, 1, S1)) * PW.MM
-    stray = rng.random(n) < STRAND_STRAY[0]
-    k_ = np.where(stray, STRAND_STRAY[1] / STRAND_FRIZZ_MM[1], 1.0)
-    nz = gaussian_filter1d(rng.normal(size=(n, S1, 3)), S1 / 7.0, axis=1, mode='nearest')
-    nz /= max(float(nz.std()), 1e-9)
-    grow = np.clip(np.arange(S1) / 4.0, 0, 1)                            # (none at the root: it stays in the scalp)
-    paths = paths + nz * (amp * grow)[None, :, None] * k_[:, None, None]
+    # the recipe's hair stages (docs/hair/ponytail-recipe.md, step 5), each a tool of its own, in a stylist's order;
+    # --stages names the ones to run, so each can be seen for what it adds
+    rep = {}
+    if 'layers' in stages:                                               # (coverage, mid, top: 40% gathered into clumps)
+        import hair_layers as HL
+        paths, tier, rep['layers'] = HL.mid_layer(paths)
+    if 'noise' in stages:                                                # (lock noise, strand noise, a few flyaways)
+        import noise_round as NR
+        paths, rep['noise'] = NR.apply(paths, surf=None, seed=11)
+    print('strands %s' % dict(n=int(n), stages=list(stages), **rep))
     return paths, share * total, near_b
 
 
@@ -161,7 +163,7 @@ def main():
         Fd, lrep = PW.lock_fall(Fd)
     lap('locks')
     nstr = opt('--strands', 0)
-    paths, hairs, basin = strands(Fd, F, nstr, total=float(np.sum(Fd['hairs']))) if nstr else fibres(Fd, per)
+    paths, hairs, basin = strands(Fd, F, nstr, total=float(np.sum(Fd['hairs'])), stages=tuple(opt('--stages', '').split(','))) if nstr else fibres(Fd, per)
     lap('fibres')
     RD.HEAD_CLOUD = pts
     RD.SCALP_F = F
