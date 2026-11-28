@@ -612,7 +612,7 @@ BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled fro
                             # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
                             # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
                             # back inside the shoulder blades, which left the space between neck and sides empty
-INNER_LOCKS = dict(turn_z=(0.30, -0.04), span=0.60, band=(0.25, 0.60))   # span DRAFT: how far behind the split the hair that comes forward is taken from
+INNER_LOCKS = dict(turn_z=(0.42, -0.18), loose=0.5, span=0.60, band=(0.22, 0.78))   # span DRAFT: how far behind the split the hair that comes forward is taken from
                             # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
                             # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
 FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
@@ -1385,7 +1385,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         fl0 = floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM))
         out_ = tent + flare
         if inner[q]:                                                     # (on the neck while it turns; out to the fall's course below)
-            out_ = fl0 + (out_ - fl0) * SF.sm(INNER_LOCKS['turn_z'][1], INNER_LOCKS['turn_z'][1] - 0.25, z)
+            out_ = fl0 + (out_ - fl0) * np.maximum(INNER_LOCKS['loose'], SF.sm(INNER_LOCKS['turn_z'][1], INNER_LOCKS['turn_z'][1] - 0.25, z))
         R = np.maximum(fl0, out_)
         # one eased course (John 2026-11-28: "needs to be smoother"): the eases above meet in corners (behind the cheek,
         # at the collarbone), so the course is faired over FAIR_MM along the hair, held at the head end, and kept off
