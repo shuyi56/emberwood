@@ -1344,6 +1344,8 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         ze = ze + ws * (max(ze, cut_z + RAGGED * ((i * 0.6180339) % 1.0)) - ze)       # (point cut: ragged by RAGGED)
         if front[q] and kind[i] == 0:                                    # (John 2026-11-29: "trim the blue, too long")
             ze = max(ze, FRONT_CUT_Z + RAGGED * ((i * 0.6180339) % 1.0))
+        if not front[q]:                                                 # (John 2026-11-29: "make them end at the chest": all the back
+            ze = max(ze, BACK_CUT_Z + RAGGED * ((i * 0.6180339) % 1.0))   # fall, the inner locks with it)
         z = np.arange(rel[q, 2], ze, -step)   # (cut by height here: no length is taken up)
         if len(z) < 3:
             continue
