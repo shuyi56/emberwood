@@ -612,9 +612,10 @@ BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled fro
                             # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
                             # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
                             # back inside the shoulder blades, which left the space between neck and sides empty
-INNER_LOCKS = dict(span=0.35, band=(0.25, 0.60))   # span DRAFT: how far behind the split the hair that comes forward is taken from
+INNER_LOCKS = dict(span=0.60, band=(0.25, 0.60))   # span DRAFT: how far behind the split the hair that comes forward is taken from
                             # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
                             # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
+FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
@@ -1341,6 +1342,8 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         # chest like the picture"; the front fall's side pieces keep the shoulder cut)
         cut_z = SIDE_CUT_Z if a0[q] < FALL_SPLIT else BACK_CUT_Z
         ze = ze + ws * (max(ze, cut_z + RAGGED * ((i * 0.6180339) % 1.0)) - ze)       # (point cut: ragged by RAGGED)
+        if front[q] and kind[i] == 0:                                    # (John 2026-11-29: "trim the blue, too long")
+            ze = max(ze, FRONT_CUT_Z + RAGGED * ((i * 0.6180339) % 1.0))
         z = np.arange(rel[q, 2], ze, -step)   # (cut by height here: no length is taken up)
         if len(z) < 3:
             continue
