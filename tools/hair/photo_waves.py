@@ -608,10 +608,11 @@ FALL_SPLIT = 2.20           # DRAFT: |theta| where the hair parts over the shoul
                             # the back hair runs diagonally forward over the shoulder (John 2026-11-28; at 1.75 only the
                             # hair in front of the ear came forward, 38% of it)
 FRONT_BAND = (0.55, 1.30)   # MEASURED: the front fall on the chest (x 0.2 to 0.6 from the midline at the collarbone)
-BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled from the back", "the back flow ends right above the
+BACK_BAND = (1.35, np.pi)   # John 2026-11-29: "these gaps need to be filled from the back", "the back flow ends right above the
                             # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
                             # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
                             # back inside the shoulder blades, which left the space between neck and sides empty
+BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
                             # fall's outer part, full over the shoulder, out again behind it (the middle front and back long)
@@ -1321,7 +1322,10 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         # (the hair that falls over the shoulders is cut at the shoulder, graded into the long front and back: John
         # 2026-11-28, "cut sides to shoulder length")
         ws = SF.sm(SIDE_CUT_A[0], SIDE_CUT_A[1], a1[q]) * SF.sm(SIDE_CUT_A[3], SIDE_CUT_A[2], a1[q])
-        ze = ze + ws * (max(ze, SIDE_CUT_Z + RAGGED * ((i * 0.6180339) % 1.0)) - ze)       # (point cut: ragged by RAGGED)
+        # (the back fall that comes round over the shoulder runs on to the chest: John 2026-11-29, "make it end later at the
+        # chest like the picture"; the front fall's side pieces keep the shoulder cut)
+        cut_z = SIDE_CUT_Z if a0[q] < FALL_SPLIT else BACK_CUT_Z
+        ze = ze + ws * (max(ze, cut_z + RAGGED * ((i * 0.6180339) % 1.0)) - ze)       # (point cut: ragged by RAGGED)
         z = np.arange(rel[q, 2], ze, -step)   # (cut by height here: no length is taken up)
         if len(z) < 3:
             continue
