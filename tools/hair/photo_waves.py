@@ -608,10 +608,13 @@ FALL_SPLIT = 2.20           # DRAFT: |theta| where the hair parts over the shoul
                             # the back hair runs diagonally forward over the shoulder (John 2026-11-28; at 1.75 only the
                             # hair in front of the ear came forward, 38% of it)
 FRONT_BAND = (0.55, 1.30)   # MEASURED: the front fall on the chest (x 0.2 to 0.6 from the midline at the collarbone)
-BACK_BAND = (1.35, np.pi)   # John 2026-11-29: "these gaps need to be filled from the back", "the back flow ends right above the
+BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled from the back", "the back flow ends right above the
                             # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
                             # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
                             # back inside the shoulder blades, which left the space between neck and sides empty
+INNER_LOCKS = dict(span=0.35, band=(0.25, 0.60))   # span DRAFT: how far behind the split the hair that comes forward is taken from
+                            # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
+                            # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
@@ -1281,6 +1284,18 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             m = np.where(front & (sg == s_) & (kh == kk))[0]
             if len(m) > 1:
                 a1[m] = band[0] + (band[1] - band[0]) * np.argsort(np.argsort(a0[m])) / (len(m) - 1)
+    # the inner locks (John 2026-11-29: "green is not flat, it twists and bends towards the front in the borders of the blue,
+    # look at the picture's inner locks"): the back fall's hair next to the front fall does not go down the back. It comes
+    # round the side of the neck and forward onto the chest inside the front fall, keeping its order.
+    for s_ in (1.0, -1.0):
+        m = np.where(~front & (sg == s_) & (a0 < FALL_SPLIT + INNER_LOCKS['span']))[0]
+        if len(m) > 1:
+            a1[m] = INNER_LOCKS['band'][0] + (INNER_LOCKS['band'][1] - INNER_LOCKS['band'][0]) * np.argsort(np.argsort(a0[m])) / (len(m) - 1)
+        # (and the back fall behind them closes up over the whole of its band: no hole where they left)
+        m = np.where(~front & (sg == s_) & (a0 >= FALL_SPLIT + INNER_LOCKS['span']))[0]
+        if len(m) > 1:
+            lo_ = a0[m].min()
+            a1[m] = BACK_BAND[0] + (BACK_BAND[1] - BACK_BAND[0]) * (a0[m] - lo_) / max(np.pi - lo_, 1e-6)
     d = np.clip((layer[hang] - 0.2) / 0.8, 0, 1)
     stack = (STACK_MM[0] + (STACK_MM[1] - STACK_MM[0]) * d) * MM
     land = Rb(np.c_[np.clip(sg * a1, -np.pi, np.pi), np.full(len(hang), BODY_AT_Z)]) + stack

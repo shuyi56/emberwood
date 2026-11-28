@@ -85,12 +85,17 @@ for n, (title, ax, ay, face, (cx, cy)) in enumerate(views):
             d.point(P(q), fill=(185, 185, 185))
     for l, c in R:
         m = face(l)
-        if m.sum() < 3 or not m[0]:
+        if m.sum() < 3 or not (m[0] or SOLID):
             continue
-        seg = l[:int(np.argmin(m)) if not m.all() else len(l)]            # (from the root until it passes out of view)
-        if len(seg) > 2:
-            d.line([P(q) for q in seg], fill=c, width=1)
-            x_, y_ = P(seg[0]); d.ellipse((x_ - 1.5, y_ - 1.5, x_ + 1.5, y_ + 1.5), fill=(20, 20, 20))
+        # (from the root until it passes out of view; --solid: every stretch in view, so hair that comes round from the
+        # far side shows where it arrives)
+        j = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0]))
+        runs = list(zip(j[::2], j[1::2])) if SOLID else [(0, int(np.argmin(m)) if not m.all() else len(l))]
+        for a_, b_ in runs:
+            if b_ - a_ > 2:
+                d.line([P(q) for q in l[a_:b_]], fill=c, width=1)
+        if m[0]:
+            x_, y_ = P(l[0]); d.ellipse((x_ - 1.5, y_ - 1.5, x_ + 1.5, y_ + 1.5), fill=(20, 20, 20))
     d.text((14, 10), title, fill=(0, 0, 0)); d.rectangle((0, 0, W - 1, Hh - 1), outline=(120, 120, 120))
     im.paste(pim, ((n % 2) * W, (n // 2) * Hh))
 im.save(out)
