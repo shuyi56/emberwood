@@ -245,7 +245,15 @@ def hair_samples(paths, px):
     return P, T, along, child
 
 
-def shade(P, T, along, view, mode, shadow):
+ROOT_SHADE = (0.42, 11.0)           # John 2026-11-29: "shade properly so hair looks like it's rising from the roots". The root's
+                                   # brightness against the length's, and the nodes over which it lifts (about 28 mm): the hair
+                                   # comes up out of its own shadow. Was (0.75, 6)
+SKY_OCC = (0.55, 0.35)             # the share of the fill that comes from above and is cut by the hair over it (the part's cleft
+                                   # and the underside of the lift go dark, the crest of the lift stays lit), and its softness
+STRAND_VAR = 0.14                  # each child's brightness varies by this share, so strands read as strands from root to tip
+
+
+def shade(P, T, along, view, mode, shadow, sky=None, child=None):
     """mode 'clay': Kajiya diffuse in grey, to judge the form; 'full': the fibre model with melanin colour."""
     L = unit(LIGHT)
     V = -view
@@ -279,16 +287,21 @@ def shade(P, T, along, view, mode, shadow):
     fill = (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
                                                                # tone, lifted so the lit side reaches it (DRAFT)
     ms = shadow ** MS_SOFT
-    root_dark = 0.75 + 0.25 * np.clip(along / 6.0, 0, 1)         # roots darkest (hair-part-roots-research.md)
+    t_ = np.clip(along / ROOT_SHADE[1], 0, 1)
+    root_dark = ROOT_SHADE[0] + (1 - ROOT_SHADE[0]) * t_ * t_ * (3 - 2 * t_)   # roots darkest (hair-part-roots-research.md), eased
+    if sky is not None:
+        root_dark = root_dark * (1 - SKY_OCC[0] + SKY_OCC[0] * sky ** SKY_OCC[1])
+    if child is not None:
+        root_dark = root_dark * (1 + STRAND_VAR * (((child * 0.6180339887) % 1.0) * 2 - 1))
     c = (spec * (5.0 / np.maximum(np.cos(th_i), 0.2) * np.cos(th_i))[:, None] * shadow[:, None] + fill * (0.3 + 0.7 * diff * ms)[:, None]) * root_dark[:, None]
     return np.clip(c, 0, 4)
 
 
-def deep_shadow(P, cv_light_px, hairs_per_child):
+def deep_shadow(P, cv_light_px, hairs_per_child, light=None):
     """How much hair lies between each point and the light: points binned in the light's view, ranked by depth; the
     light reaching a point falls by the coverage of each hair in front of it."""
-    L = unit(LIGHT)
-    up = np.array([0, 0, 1.0]); r = unit(np.cross(up, L)); u2 = np.cross(L, r)
+    L = unit(LIGHT if light is None else light)
+    up = np.array([0, 0, 1.0]) if abs(L[2]) < 0.95 else np.array([0, 1.0, 0]); r = unit(np.cross(up, L)); u2 = np.cross(L, r)
     i = np.floor((P @ r) / cv_light_px).astype(np.int64)
     j = np.floor((P @ u2) / cv_light_px).astype(np.int64)
     z = -(P @ L)                                   # smaller: nearer the light
@@ -315,7 +328,8 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     P, T, along, i, j, z, child = P[vis], T[vis], along[vis], i[vis], j[vis], z[vis], child[vis]
     hpc = hairs_per_child[child]
     sh = deep_shadow(P, cv.px * 2, hpc)
-    c = shade(P, T, along, cv.fwd, mode, sh)
+    sky = deep_shadow(P, cv.px * 2, hpc, light=np.array([0.0, -0.15, 1.0]))     # (from above, a little from the front)
+    c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
     # coverage of a pixel by one child's sample: hairs_per_child fibres 80 um wide over a pixel's width
     a1 = 1 - (1 - min(1.0, 80e-6 / (cv.px * SF.HH_MM / 1000))) ** hpc
     zmin = np.full((cv.H, cv.W), np.inf)

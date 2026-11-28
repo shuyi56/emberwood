@@ -3,7 +3,7 @@ render.py's fibre renderer (clay and shaded turnarounds and close-ups). No groom
 recipe's step 3, the field as it stands seen as hair, so its faults show before any locks are built.
 
     python3 tools/hair/photo_render.py HEAD.json.gz OUT_DIR [--lines 16000] [--per-root 2] [--size 750]
-        [--tone 7e4c34] [--photo reference.jpg] [--no-locks] [--quick] [--draft] [--crown] [--cache DIR | --no-cache]
+        [--strands 60000] [--tone 7e4c34] [--photo reference.jpg] [--no-locks] [--quick] [--draft] [--crown] [--cache DIR | --no-cache]
 
 Each line is drawn --per-root times; the copies sit a little apart across the hair (square to it, COPY_MM) and are
 cut a little apart at the tip, and share the line's hairs, so the coverage on screen is the field's own hair count.
@@ -59,6 +59,70 @@ def fibres(Fd, per_root=2, seed=7):
     return np.array(paths), np.array(hairs), np.array(basin)
 
 
+STRAND_STEP_MM = 4.0         # the guides are resampled at this step, so strands blend their guides at equal lengths along the hair
+STRAND_FRIZZ_MM = (0.5, 3.0)  # DRAFT: each strand wanders off its blended course by this much at the root end and at the tip, slowly
+                             # along its length (two or three swings): no two strands run parallel
+STRAND_STRAY = (0.03, 9.0)   # DRAFT: this share of the strands are flyaways, wandering up to this many mm
+
+
+def strands(Fd, F, n, total, seed=9):
+    """THE HAIR STEP: n thin strands regrown from the scalp along the flow (--strands N). The flow's lines are the guides.
+    Roots are spread over the scalp by its density (render.grow_children), each strand is the blend of its three nearest
+    guides of its own lock, gathered toward the nearest at the tip (clumping) and cut within 10% of its guide's length;
+    then every strand wanders a little off its course (STRAND_FRIZZ_MM), a few of them more (STRAND_STRAY). Drawing the
+    flow's lines themselves (fibres) gives 32,000 parallel ribbons each standing for several hairs: a thick, solid look
+    (John 2026-11-29: "did you not regrow strands from the flow map")."""
+    from scipy.ndimage import gaussian_filter1d
+    rng = np.random.default_rng(seed)
+    L = Fd['line']; B = np.asarray(Fd['basin']).astype(int)
+    use = np.array([i for i, l in enumerate(L) if len(l) >= 4 and B[i] >= 0])
+    step = STRAND_STEP_MM * PW.MM
+    G = []
+    for i in use:
+        l = L[i]; s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+        t = np.arange(0, s_[-1], step)
+        G.append(np.c_[[np.interp(t, s_, l[:, k]) for k in range(3)]].T)
+    S1 = max(len(g) for g in G)
+    X = np.full((len(G), S1, 3), np.nan)
+    for k, g in enumerate(G):
+        X[k, :len(g)] = g
+    # (the fringe's lines start at the front fall's roots along the part, but the fringe GROWS from the whole section in
+    # front of them: each fringe guide is carried back to its own root on the scalp and joins its line over the first
+    # half of its length, so a strand on the hairline finds a fringe guide beside it and not a side piece to hang from)
+    for k, i in enumerate(use):
+        if B[i] == 0 and 'root' in Fd:
+            n_ = int((~np.isnan(X[k, :, 0])).sum())
+            t_ = np.linspace(0, 1, n_)[:, None]
+            X[k, :n_] = X[k, :n_] + (np.asarray(Fd['root'][i]) - X[k, 0]) * (1 - SF.sm(0.0, 0.5, t_)) ** 2
+    R = X[:, 0].copy()
+    side = (R[:, 0] > 0).astype(int)
+    fwd = np.array([L[i][-1, 1] < SF.CENTRE[1] - 0.1 for i in use]).astype(int)      # (the back fall's inner locks: their own)
+    lock = 1 + B[use] * 4 + side * 2 + fwd * (B[use] == 3)
+    if 'lock' in Fd:                                                    # (lock_fall's locks: a strand blends within its own)
+        lock = lock * 1000 + np.asarray(Fd['lock'])[use].astype(int) % 1000
+    paths, share = RD.grow_children(F, dict(roots=R, X=X, lock=lock), n)
+    from scipy.spatial import cKDTree
+    near = cKDTree(R).query(paths[:, 0])[1]
+    near_b = B[use][near]
+    # the fringe is a set piece: its strands end where the fringe's surface ends, wherever on the hairline they grow.
+    # (A strand carries its guides' shape from its own root; a root 30 mm in front of its guide's hung the whole fringe
+    # 30 mm lower, over the eyes.) Its root's offset from its guide's is given up over the first half of its length.
+    fr = np.where(near_b == 0)[0]
+    if len(fr):
+        last = np.array([np.max(np.where(~np.isnan(paths[i, :, 0]))[0]) for i in fr])
+        t_ = np.clip(np.arange(S1)[None] / np.maximum(last, 1)[:, None], 0, 1)
+        paths[fr] = paths[fr] - (paths[fr, 0] - R[near[fr]])[:, None, :] * SF.sm(0.05, 0.55, t_)[..., None]
+    # every strand off its course a little, slowly along its length; a few flyaways more
+    amp = (STRAND_FRIZZ_MM[0] + (STRAND_FRIZZ_MM[1] - STRAND_FRIZZ_MM[0]) * np.linspace(0, 1, S1)) * PW.MM
+    stray = rng.random(n) < STRAND_STRAY[0]
+    k_ = np.where(stray, STRAND_STRAY[1] / STRAND_FRIZZ_MM[1], 1.0)
+    nz = gaussian_filter1d(rng.normal(size=(n, S1, 3)), S1 / 7.0, axis=1, mode='nearest')
+    nz /= max(float(nz.std()), 1e-9)
+    grow = np.clip(np.arange(S1) / 4.0, 0, 1)                            # (none at the root: it stays in the scalp)
+    paths = paths + nz * (amp * grow)[None, :, None] * k_[:, None, None]
+    return paths, share * total, near_b
+
+
 def _md5(path):
     import hashlib
     return hashlib.md5(open(path, 'rb').read()).hexdigest()[:12]
@@ -96,7 +160,8 @@ def main():
     if '--no-locks' not in a:
         Fd, lrep = PW.lock_fall(Fd)
     lap('locks')
-    paths, hairs, basin = fibres(Fd, per)
+    nstr = opt('--strands', 0)
+    paths, hairs, basin = strands(Fd, F, nstr, total=float(np.sum(Fd['hairs']))) if nstr else fibres(Fd, per)
     lap('fibres')
     RD.HEAD_CLOUD = pts
     RD.SCALP_F = F
