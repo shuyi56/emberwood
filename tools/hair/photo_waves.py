@@ -612,7 +612,7 @@ BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled fro
                             # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
                             # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
                             # back inside the shoulder blades, which left the space between neck and sides empty
-INNER_LOCKS = dict(span=0.60, band=(0.25, 0.60))   # span DRAFT: how far behind the split the hair that comes forward is taken from
+INNER_LOCKS = dict(turn_z=(0.30, -0.04), span=0.60, band=(0.25, 0.60))   # span DRAFT: how far behind the split the hair that comes forward is taken from
                             # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
                             # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
 FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
@@ -1288,9 +1288,11 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
     # the inner locks (John 2026-11-29: "green is not flat, it twists and bends towards the front in the borders of the blue,
     # look at the picture's inner locks"): the back fall's hair next to the front fall does not go down the back. It comes
     # round the side of the neck and forward onto the chest inside the front fall, keeping its order.
+    inner = np.zeros(len(hang), bool)
     for s_ in (1.0, -1.0):
         m = np.where(~front & (sg == s_) & (a0 < FALL_SPLIT + INNER_LOCKS['span']))[0]
         if len(m) > 1:
+            inner[m] = True
             a1[m] = INNER_LOCKS['band'][0] + (INNER_LOCKS['band'][1] - INNER_LOCKS['band'][0]) * np.argsort(np.argsort(a0[m])) / (len(m) - 1)
         # (and the back fall behind them closes up over the whole of its band: no hole where they left)
         m = np.where(~front & (sg == s_) & (a0 >= FALL_SPLIT + INNER_LOCKS['span']))[0]
@@ -1350,6 +1352,11 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         if len(z) < 3:
             continue
         g = SF.sm(GATHER_Z[0], GATHER_Z[1], z)
+        if inner[q]:
+            # (John 2026-11-29: "how does hair from the back really twist forward, the curve you drew does not seem
+            # realistic". A hanging hair cannot turn in the air: it turns where something holds it. The inner locks make
+            # their whole turn lying on the neck, between leaving the head and the jaw's height, then drop plumb.)
+            g = SF.sm(INNER_LOCKS['turn_z'][0], INNER_LOCKS['turn_z'][1], z)
         # (the hair leaves the head still turning back: that turn dies away over FALL_CARRY, so the course off the head
         # carries on the course on it: no straight drop under a swept side)
         pj = paths[i][max(hand[i] - 7, 0):hand[i] + 1]
@@ -1361,7 +1368,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         if front[q]:                                                     # (beside the face: the whole front fall drawn back
             keep = lo + (max(FACE_KEEP, lo) - lo) * SF.sm(FACE_KEEP_Z[0], FACE_KEEP_Z[1], z)   # behind the cheek, order kept)
             ah = keep + (a0[q] - lo) * (FALL_SPLIT - keep) / (FALL_SPLIT - lo)
-        ah = ah + carry * np.clip((np.pi - ah) / 0.5, 0, 1)
+        ah = ah + (0.0 if inner[q] else 1.0) * carry * np.clip((np.pi - ah) / 0.5, 0, 1)
         a = ah + (a1[q] - ah) * g
         t = np.clip((rel[q, 2] - z) / max(rel[q, 2] - BODY_AT_Z, 1e-6), 0, 1)
         tent = r0[q] + (land[q] - r0[q]) * t
@@ -1375,7 +1382,11 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         flare = flare + np.interp(z, SHAPE_OUT[0][::-1], SHAPE_OUT[1][::-1]) * (0.45 + 0.55 * d[q]) * np.clip(np.sin(a), 0, 1) ** 2
         floor = Rb(np.c_[sg[q] * a, z]) + stack[q]
         over0 = max(float(floor[0] - r0[q]), 0.0)                        # (the floor meets the head where the hair leaves it)
-        R = np.maximum(floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM)), tent + flare)
+        fl0 = floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM))
+        out_ = tent + flare
+        if inner[q]:                                                     # (on the neck while it turns; out to the fall's course below)
+            out_ = fl0 + (out_ - fl0) * SF.sm(INNER_LOCKS['turn_z'][1], INNER_LOCKS['turn_z'][1] - 0.25, z)
+        R = np.maximum(fl0, out_)
         # one eased course (John 2026-11-28: "needs to be smoother"): the eases above meet in corners (behind the cheek,
         # at the collarbone), so the course is faired over FAIR_MM along the hair, held at the head end, and kept off
         # the body. gauges/hair/flow_smooth.py reads the bend radius of this course against a hair's bending length.
