@@ -60,6 +60,8 @@ def fibres(Fd, per_root=2, seed=7):
 
 
 STRAND_STEP_MM = 4.0         # the guides are resampled at this step, so strands blend their guides at equal lengths along the hair
+FRINGE_JOIN_MM = 25.0        # DRAFT: a fringe strand's offset from the flow line it takes up is given up over this length
+FRINGE_KEEP = 0.3            # DRAFT: and this share of it is kept to the end, so strands that take up one line do not lie in one another
 STRAND_FRIZZ_MM = (0.5, 3.0)  # DRAFT: each strand wanders off its blended course by this much at the root end and at the tip, slowly
                              # along its length (two or three swings): no two strands run parallel
 STRAND_STRAY = (0.03, 9.0)   # DRAFT: this share of the strands are flyaways, wandering up to this many mm
@@ -89,11 +91,9 @@ def strands(Fd, F, n, total, seed=9, stages=()):
     # (the fringe's lines start at the front fall's roots along the part, but the fringe GROWS from the whole section in
     # front of them: each fringe guide is carried back to its own root on the scalp and joins its line over the first
     # half of its length, so a strand on the hairline finds a fringe guide beside it and not a side piece to hang from)
-    for k, i in enumerate(use):
-        if B[i] == 0 and 'root' in Fd:
-            n_ = int((~np.isnan(X[k, :, 0])).sum())
-            t_ = np.linspace(0, 1, n_)[:, None]
-            X[k, :n_] = X[k, :n_] + (np.asarray(Fd['root'][i]) - X[k, 0]) * (1 - SF.sm(0.0, 0.5, t_)) ** 2
+    for k, i in enumerate(use):                 # (so a root in the fringe's section is given to the fringe; its strand's
+        if B[i] == 0 and 'root' in Fd:          # course is then taken from the flow's own line, below)
+            X[k, 0] = np.asarray(Fd['root'][i])
     R = X[:, 0].copy()
     side = (R[:, 0] > 0).astype(int)
     fwd = np.array([L[i][-1, 1] < SF.CENTRE[1] - 0.1 for i in use]).astype(int)      # (the back fall's inner locks: their own)
@@ -104,14 +104,39 @@ def strands(Fd, F, n, total, seed=9, stages=()):
     from scipy.spatial import cKDTree
     near = cKDTree(R).query(paths[:, 0])[1]
     near_b = B[use][near]
-    # the fringe is a set piece: its strands end where the fringe's surface ends, wherever on the hairline they grow.
-    # (A strand carries its guides' shape from its own root; a root 30 mm in front of its guide's hung the whole fringe
-    # 30 mm lower, over the eyes.) Its root's offset from its guide's is given up over the first half of its length.
+    # the fringe grows ALONG the flow from its own root (John 2026-11-29: "look at hair growth algo, why is it not growing
+    # like the flow lines, for the roots"). Its flow lines start at the part and lie over the whole section in front of
+    # it, so a root in that section is under a line part-way along it. The strand starts at its root, takes up the
+    # line's course from the line's nearest point, and runs with it to the line's end: at the root it already points
+    # with the flow. (Before, the strand was its guide's whole line carried to the root and eased back over half its
+    # length: it left the scalp 57 degrees off the flow, median, gauged with tools/gauges/hair/growth_follow.py.)
     fr = np.where(near_b == 0)[0]
     if len(fr):
-        last = np.array([np.max(np.where(~np.isnan(paths[i, :, 0]))[0]) for i in fr])
-        t_ = np.clip(np.arange(S1)[None] / np.maximum(last, 1)[:, None], 0, 1)
-        paths[fr] = paths[fr] - (paths[fr, 0] - R[near[fr]])[:, None, :] * SF.sm(0.05, 0.55, t_)[..., None]
+        fl = [k for k, i in enumerate(use) if B[i] == 0]
+        Lp = [np.asarray(L[use[k]], float) for k in fl]
+        Lr = []
+        for l in Lp:                                                     # (resampled at the strands' step)
+            s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+            t = np.arange(0, s_[-1], step)
+            Lr.append(np.c_[[np.interp(t, s_, l[:, k]) for k in range(3)]].T)
+        pts_ = np.vstack(Lr); lid = np.concatenate([np.full(len(l), a) for a, l in enumerate(Lr)])
+        lix = np.concatenate([np.arange(len(l)) for l in Lr])
+        sx = np.sign(pts_[:, 0])
+        tr = {sd: (np.where(sx * sd >= 0)[0], cKDTree(pts_[sx * sd >= 0])) for sd in (1.0, -1.0)}
+        join = np.arange(S1) * STRAND_STEP_MM
+        ease = FRINGE_KEEP + (1 - FRINGE_KEEP) * (1 - SF.sm(0.0, FRINGE_JOIN_MM, join))
+        for c in fr:
+            r = paths[c, 0].copy()
+            ii, T_ = tr[1.0 if r[0] >= 0 else -1.0]
+            # (the nearest point of a line that still has most of a fringe's length to run is not wanted for a root
+            # at the hairline's edge beside a line's end: of the four nearest, take the one earliest along its line)
+            dd, jj = T_.query(r, k=4)
+            j = ii[jj[np.argmin(dd + 0.15 * lix[ii[jj]] * step)]]
+            l = Lr[lid[j]][lix[j]:]
+            n_ = min(len(l), S1)
+            paths[c] = np.nan
+            if n_ >= 3:
+                paths[c, :n_] = l[:n_] + (r - l[0])[None] * ease[:n_, None]
     # the recipe's hair stages (docs/hair/ponytail-recipe.md, step 5), each a tool of its own, in a stylist's order;
     # --stages names the ones to run, so each can be seen for what it adds
     rep = {}

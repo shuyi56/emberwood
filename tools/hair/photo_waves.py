@@ -617,6 +617,9 @@ FALL_THIN = (0.62, 0.70)    # John 2026-11-29: "hair is too thick". The innermos
 INNER_LOCKS = dict(turn_z=(0.56, -0.25), loose=0.5, span=0.30, band=(0.22, 0.78))   # span DRAFT: how far behind the split the hair that comes forward is taken from
                             # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
                             # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
+INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks close over them: each takes this share of the
+                            # span they left, over this height (HH) below the head. Without it the side view showed the neck in
+                            # a wedge from the ear down, between the front fall and the back fall (round 52)
 FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
@@ -1369,7 +1372,11 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         ah = a0[q]
         if front[q]:                                                     # (beside the face: the whole front fall drawn back
             keep = lo + (max(FACE_KEEP, lo) - lo) * SF.sm(FACE_KEEP_Z[0], FACE_KEEP_Z[1], z)   # behind the cheek, order kept)
-            ah = keep + (a0[q] - lo) * (FALL_SPLIT - keep) / (FALL_SPLIT - lo)
+            top_ = FALL_SPLIT + INNER_CLOSE[0] * INNER_LOCKS['span'] * SF.sm(0.0, INNER_CLOSE[1], rel[q, 2] - z)
+            ah = keep + (a0[q] - lo) * (top_ - keep) / (FALL_SPLIT - lo)
+        elif not inner[q]:                                               # (and the back fall comes forward to meet it)
+            lo_b = FALL_SPLIT + INNER_LOCKS['span']; mid_ = FALL_SPLIT + INNER_CLOSE[0] * INNER_LOCKS['span']
+            ah = ah + (mid_ + (a0[q] - lo_b) * (np.pi - mid_) / (np.pi - lo_b) - ah) * SF.sm(0.0, INNER_CLOSE[1], rel[q, 2] - z)
         ah = ah + (0.0 if inner[q] else 1.0) * carry * np.clip((np.pi - ah) / 0.5, 0, 1)
         a = ah + (a1[q] - ah) * g
         t = np.clip((rel[q, 2] - z) / max(rel[q, 2] - BODY_AT_Z, 1e-6), 0, 1)

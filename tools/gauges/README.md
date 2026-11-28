@@ -257,6 +257,17 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 ## Hair
 
+### Growth follows the flow: `hair/growth_follow.py`
+
+Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what
+angle, at 2 to 95% of their length, per fall. Run it after any change to the growth (`photo_render.strands`,
+`render.grow_children`) or to the stages laid on it. Target: under 1 mm and under 10 degrees (median) everywhere.
+Round 52 it read 57 degrees at the fringe's roots; with the fringe grown along its own flow line it reads 2 to 8.
+
+```
+python3 tools/gauges/hair/growth_follow.py HEAD.json.gz CACHE [layers,noise]
+```
+
 ### Join cover: `hair/join_cover.py`
 
 **What it is for.** The interface between two sets of hair combed opposite ways (a fringe and the hair swept back from
