@@ -29,7 +29,7 @@ for i in range(0, len(L), every):
 # the flow lines (drawn pale), each with its root as a red dot (John 2026-11-29: "use the flow diagram as reference then
 # overlay the hair growth on top; grow a few single test strands and make sure they have the rising arch shape from the
 # roots"). Prints each test strand's lift off the scalp over its first 60 mm and its angle off the flow at the root.
-TEST = []
+TEST = []; STATS = []
 if '--test-strands' in sys.argv:
     import photo_render as PR
     nt = int(sys.argv[sys.argv.index('--test-strands') + 1])
@@ -38,7 +38,16 @@ if '--test-strands' in sys.argv:
     sp, _, sb = PR.strands(Fl, F, 20000, 1.0, stages=stg, surf=surf)
     r0 = sp[:, 0]
     pick = []
-    for b in (0, 1, 2, 3):                                              # (spread over each fall's roots, the character's left side)
+    WHOLE_SCALP = '--whole-scalp' in sys.argv                          # (--whole-scalp: roots spread evenly over all of it)
+    if WHOLE_SCALP:
+        m = np.where(sb >= 0)[0]
+        q = [m[np.argmin(r0[m, 1])]]
+        dmin = np.linalg.norm(r0[m] - r0[q[0]], axis=1)
+        for _ in range(nt - 1):
+            j = m[np.argmax(dmin)]; q.append(j)
+            dmin = np.minimum(dmin, np.linalg.norm(r0[m] - r0[j], axis=1))
+        pick = q
+    for b in (() if WHOLE_SCALP else (0, 1, 2, 3)):                                              # (spread over each fall's roots, the character's left side)
         m = np.where((sb == b) & (r0[:, 0] > 0.01))[0]
         if not len(m):
             continue
@@ -55,10 +64,20 @@ if '--test-strands' in sys.argv:
         lift = (rr - surf.radius(u / rr[:, None])) / PW.MM
         s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))] / PW.MM
         nrm = u[0] / rr[0]; t0 = l[min(2, len(l) - 1)] - l[0]; t0 /= max(np.linalg.norm(t0), 1e-12)
-        print('test %d %-10s root %s: leaves the scalp at %.0f deg; lift mm at 10/20/40/60 mm along: %s; length %.0f mm'
+        STATS.append((int(sb[i]), np.degrees(np.arcsin(np.clip(t0 @ nrm, -1, 1))), np.interp(10, s_, lift), np.interp(20, s_, lift)))
+        if not WHOLE_SCALP:
+          print('test %d %-10s root %s: leaves the scalp at %.0f deg; lift mm at 10/20/40/60 mm along: %s; length %.0f mm'
               % (n_ + 1, names[int(sb[i])], np.round(l[0], 2), np.degrees(np.arcsin(np.clip(t0 @ nrm, -1, 1))),
                  ' '.join('%.1f' % np.interp(x, s_, lift) for x in (10, 20, 40, 60)), s_[-1]))
         TEST.append((l, n_ + 1))
+    if WHOLE_SCALP:
+        St = np.array(STATS)
+        for b in (0, 1, 2, 3):
+            k_ = St[:, 0] == b
+            if k_.any():
+                print('whole scalp %-10s %3d strands: leave the scalp at %.0f deg (p10 %.0f), lift at 10 mm %.1f mm (p10 %.1f), at 20 mm %.1f'
+                      % (names[b], k_.sum(), np.median(St[k_, 1]), np.percentile(St[k_, 1], 10), np.median(St[k_, 2]),
+                         np.percentile(St[k_, 2], 10), np.median(St[k_, 3])))
 W, Hh = 900, 900; C = SF.CENTRE
 im = Image.new('RGB', (2 * W, 2 * Hh), (250, 250, 248))
 # view: (title, screen x axis and sign, screen y axis and sign, facing test on a point)
@@ -135,11 +154,14 @@ for n, (title, ax, ay, face, (cx, cy)) in enumerate(views):
         j = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0]))
         for a_, b_ in zip(j[::2], j[1::2]):
             if b_ - a_ > 1:
-                d.line([P(q) for q in l[a_:b_]], fill=(255, 255, 255), width=5)
-                d.line([P(q) for q in l[a_:b_]], fill=(0, 0, 0), width=2)
+                if len(TEST) <= 40:
+                    d.line([P(q) for q in l[a_:b_]], fill=(255, 255, 255), width=5)
+                d.line([P(q) for q in l[a_:b_]], fill=(0, 0, 0), width=2 if len(TEST) <= 40 else 1)
         if m[0]:
-            x_, y_ = P(l[0]); d.ellipse((x_ - 4, y_ - 4, x_ + 4, y_ + 4), fill=(220, 20, 20))
-            d.text((x_ + 6, y_ - 12), str(n_), fill=(0, 0, 0))
+            rr_ = 4 if len(TEST) <= 40 else 2.5
+            x_, y_ = P(l[0]); d.ellipse((x_ - rr_, y_ - rr_, x_ + rr_, y_ + rr_), fill=(220, 20, 20))
+            if len(TEST) <= 40:
+                d.text((x_ + 6, y_ - 12), str(n_), fill=(0, 0, 0))
     d.text((14, 10), title, fill=(0, 0, 0)); d.rectangle((0, 0, W - 1, Hh - 1), outline=(120, 120, 120))
     im.paste(pim, ((n % 2) * W, (n // 2) * Hh))
 im.save(out)
