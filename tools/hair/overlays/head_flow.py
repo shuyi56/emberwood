@@ -156,9 +156,9 @@ for n, (title, ax, ay, face, (cx, cy)) in enumerate(views):
             if b_ - a_ > 1:
                 if len(TEST) <= 40:
                     d.line([P(q) for q in l[a_:b_]], fill=(255, 255, 255), width=5)
-                d.line([P(q) for q in l[a_:b_]], fill=(0, 0, 0), width=2 if len(TEST) <= 40 else 1)
+                d.line([P(q) for q in l[a_:b_]], fill=(0, 0, 0) if len(TEST) <= 600 else (40, 25, 15), width=2 if len(TEST) <= 40 else 1)
         if m[0]:
-            rr_ = 4 if len(TEST) <= 40 else 2.5
+            rr_ = 4 if len(TEST) <= 40 else (2.5 if len(TEST) <= 600 else 1.6)
             x_, y_ = P(l[0]); d.ellipse((x_ - rr_, y_ - rr_, x_ + rr_, y_ + rr_), fill=(220, 20, 20))
             if len(TEST) <= 40:
                 d.text((x_ + 6, y_ - 12), str(n_), fill=(0, 0, 0))
