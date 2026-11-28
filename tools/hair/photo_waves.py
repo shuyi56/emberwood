@@ -608,8 +608,10 @@ FALL_SPLIT = 2.20           # DRAFT: |theta| where the hair parts over the shoul
                             # the back hair runs diagonally forward over the shoulder (John 2026-11-28; at 1.75 only the
                             # hair in front of the ear came forward, 38% of it)
 FRONT_BAND = (0.55, 1.30)   # MEASURED: the front fall on the chest (x 0.2 to 0.6 from the midline at the collarbone)
-BACK_BAND = (2.30, np.pi)   # DRAFT: the back fall, down the back inside the shoulder blades (at 1.95 it draped over the
-                            # shoulders' tops)
+BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled from the back", "the back flow ends right above the
+                            # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
+                            # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
+                            # back inside the shoulder blades, which left the space between neck and sides empty
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
                             # fall's outer part, full over the shoulder, out again behind it (the middle front and back long)

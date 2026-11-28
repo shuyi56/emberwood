@@ -68,6 +68,16 @@ for n, (title, ax, ay, face, (cx, cy)) in enumerate(views):
     if SOLID:
         dax = [a_ for a_ in (0, 1, 2) if a_ not in (ax[0], ay[0])][0]
         dsg = {'FRONT': -1, 'BACK': 1, 'ABOVE (face down the page)': 1}.get(title, 1)
+        # (the hair on the far side first, then the head over it: seen from the front the back hair shows behind the
+        # neck and fills the space between it and the sides. John 2026-11-29: "these gaps need to be filled from the back")
+        for l, c in R:
+            m = ~face(l)
+            if m.sum() > 2:
+                far = tuple(int(0.55 * v + 0.45 * 150) for v in c)
+                j = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0]))
+                for a_, b_ in zip(j[::2], j[1::2]):
+                    if b_ - a_ > 2:
+                        d.line([P(q) for q in l[a_:b_]], fill=far, width=1)
         pim = solid(pim, P, face, dax, dsg); d = ImageDraw.Draw(pim)
     else:
         sk = pts[face(pts)][::4]
