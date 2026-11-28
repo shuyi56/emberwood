@@ -113,7 +113,7 @@ TAKE = 1.3                  # CALIBRATED (first solve): the waves and the lie on
                             # hanging length: ends cut for z -0.76 hung at -0.38 to -0.47; at 1.5 the locks splayed over the shoulders
 FRINGE_FEATHER = 0.05       # DRAFT (HH): the fringe's ends are point cut over this much, not a ruled line
 LOCKS_PER_SIDE = 50         # a lock is a stylist's section, 22 to 35 mm of the perimeter (MEASURED ribbon width)
-WAVE = dict(start_z=0.56, full_z=0.42, lam_hh=0.43, amp_hh=0.032)    # TRACED on the photo's two big locks (bulges 100 px apart
+WAVE = dict(start_z=0.56, full_z=0.42, lam_hh=0.43, amp_hh=0.045)    # TRACED on the photo's two big locks (bulges 100 px apart
                             # at 234 px a head: 0.43 HH; swing 13 px: 0.055 HH peak, 0.045 kept). Before: 0.33, 0.04
 
 
@@ -614,7 +614,7 @@ SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the 
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
                             # fall's outer part, full over the shoulder, out again behind it (the middle front and back long)
 FAIR_MM = 25.0              # DRAFT: the course is faired over this length (half a bending length)
-GATHER_Z = (0.50, -0.10)    # the falls start for their places at the cheek and ear and are there at the collarbone (John
+GATHER_Z = (0.50, -0.50)    # the falls start for their places at the cheek and ear and are there at the collarbone (John
                             # 2026-11-28: "twist more at the cheeks and ear section so it's less of a sharp turn in the chin
                             # and neck area"; from 0.30 the hair dropped straight past the ear and cut forward under the jaw)
 FACE_KEEP = 1.15            # MEASURED (the photo's face crop): beside the face the hair's front edge is at the face's own
@@ -622,10 +622,6 @@ FACE_KEEP = 1.15            # MEASURED (the photo's face crop): beside the face 
                             # head of the cheekbone's back edge, just in front of the ear (the ear's middle is at 1.57)
 FACE_KEEP_Z = (0.56, 0.20)  # the front edge swings back to it between the temple and the cheekbone (ghd, Sam Villa: the
                             # pieces by the face are dried and cut 'flowing away from the face')
-FALL_HUG = 0.35             # DRAFT: see where it is used
-FALL_INNER = 0.10           # DRAFT (John 2026-11-29: "too much space between neck and sides"): the share of the outward flare the
-                            # innermost layer takes (the outermost takes all of it). At 0.35 and 0.45 the whole fall stood out
-                            # as a thin band and left the neck bare; now the inner layers hang by the neck and the outer keep the outline
 STACK_MM = (1.5, 10.0)      # DRAFT: the fall's thickness: the innermost hair's stand-off and the outermost's
 WAVE_OUT_Z = 0.46           # John 2026-11-29: "begin the curve of the sides earlier, first curve begins around the temples". The
                             # height at which the sides' wave is first fully out (it was at the release, z 0.56, where the wave
@@ -1343,20 +1339,17 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         a = ah + (a1[q] - ah) * g
         t = np.clip((rel[q, 2] - z) / max(rel[q, 2] - BODY_AT_Z, 1e-6), 0, 1)
         tent = r0[q] + (land[q] - r0[q]) * t
-        flare = (FLARE[0] * SF.sm(RELEASE_Z, RELEASE_Z - 0.16, z) + FLARE[1] * SF.sm(0.25, -0.15, z)) * (FALL_INNER + (1 - FALL_INNER) * d[q]) \
+        flare = (FLARE[0] * SF.sm(RELEASE_Z, RELEASE_Z - 0.16, z) + FLARE[1] * SF.sm(0.25, -0.15, z)) * (0.35 + 0.65 * d[q]) \
             * (1 - 0.6 * SF.sm(-0.2, -0.6, z)) * np.clip(np.sin(a), 0, 1) ** 2       # (at the sides: not on the chest, not down the back)
         # (John 2026-11-29: "go back to the flow solver, the overall shape is still wrong". The whole field drawn over the
         # photo (tools/hair/overlays/field_overlay.py) showed the outline: the photo's hair is 0.49 HH from its middle at
         # the temple, 0.61 at the chin and 0.65 at the chest; the field's was 0.42, 0.55 and 0.54, a straight column where
         # the photo opens into a bell. SHAPE_OUT is that difference by height, added at the sides, most on the outer
         # layer so the fall gains body, not a hollow.)
-        flare = flare + np.interp(z, SHAPE_OUT[0][::-1], SHAPE_OUT[1][::-1]) * (FALL_INNER + (1 - FALL_INNER) * d[q]) * np.clip(np.sin(a), 0, 1) ** 2
+        flare = flare + np.interp(z, SHAPE_OUT[0][::-1], SHAPE_OUT[1][::-1]) * (0.45 + 0.55 * d[q]) * np.clip(np.sin(a), 0, 1) ** 2
         floor = Rb(np.c_[sg[q] * a, z]) + stack[q]
         over0 = max(float(floor[0] - r0[q]), 0.0)                        # (the floor meets the head where the hair leaves it)
-        fl0 = floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM))
-        # (the inner layers lie toward the body: the tent strung from the head's width to the shoulder held every layer
-        # out past a bare neck. The innermost takes FALL_HUG of the way out from the body to the tent, the outermost all)
-        R = np.maximum(fl0, fl0 + (tent + flare - fl0) * (FALL_HUG + (1 - FALL_HUG) * d[q]))
+        R = np.maximum(floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM)), tent + flare)
         # one eased course (John 2026-11-28: "needs to be smoother"): the eases above meet in corners (behind the cheek,
         # at the collarbone), so the course is faired over FAIR_MM along the hair, held at the head end, and kept off
         # the body. gauges/hair/flow_smooth.py reads the bend radius of this course against a hair's bending length.
