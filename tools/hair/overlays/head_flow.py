@@ -25,6 +25,40 @@ for i in range(0, len(L), every):
     l = L[i] if int(B[i]) == 0 or H[i] < 0 or SOLID else L[i][:H[i] + 1]   # (--solid: the whole line, down past the neck)
     if len(l) > 2 and (not BLUE_ONLY or int(B[i]) == 2 or (int(B[i]) == 0 and FRINGE_BLUE)):
         R.append((l, col[2] if BLUE_ONLY else col[int(B[i])]))
+# --test-strands N [--stages layers,noise]: N single strands grown by photo_render.strands, drawn thick and black over
+# the flow lines (drawn pale), each with its root as a red dot (John 2026-11-29: "use the flow diagram as reference then
+# overlay the hair growth on top; grow a few single test strands and make sure they have the rising arch shape from the
+# roots"). Prints each test strand's lift off the scalp over its first 60 mm and its angle off the flow at the root.
+TEST = []
+if '--test-strands' in sys.argv:
+    import photo_render as PR
+    nt = int(sys.argv[sys.argv.index('--test-strands') + 1])
+    stg = tuple(sys.argv[sys.argv.index('--stages') + 1].split(',')) if '--stages' in sys.argv else ()
+    Fl, _ = PW.lock_fall(dict(Fd), log=lambda *a: None)
+    sp, _, sb = PR.strands(Fl, F, 20000, 1.0, stages=stg, surf=surf)
+    r0 = sp[:, 0]
+    pick = []
+    for b in (0, 1, 2, 3):                                              # (spread over each fall's roots, the character's left side)
+        m = np.where((sb == b) & (r0[:, 0] > 0.01))[0]
+        if not len(m):
+            continue
+        q = [m[np.argmin(r0[m, 1])]]
+        for _ in range(max(1, nt // 4) - 1):                            # (farthest point: roots well apart)
+            dmin = np.min([np.linalg.norm(r0[m] - r0[j], axis=1) for j in q], axis=0)
+            q.append(m[np.argmax(dmin)])
+        pick += q
+    R = [(l, tuple(int(0.45 * v + 0.55 * 250) for v in c)) for l, c in R]
+    names = {0: 'fringe', 1: 'face frame', 2: 'front fall', 3: 'back fall'}
+    for n_, i in enumerate(pick):
+        l = sp[i][~np.isnan(sp[i, :, 0])]
+        u = l - np.array(SF.CENTRE); rr = np.linalg.norm(u, axis=1)
+        lift = (rr - surf.radius(u / rr[:, None])) / PW.MM
+        s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))] / PW.MM
+        nrm = u[0] / rr[0]; t0 = l[min(2, len(l) - 1)] - l[0]; t0 /= max(np.linalg.norm(t0), 1e-12)
+        print('test %d %-10s root %s: leaves the scalp at %.0f deg; lift mm at 10/20/40/60 mm along: %s; length %.0f mm'
+              % (n_ + 1, names[int(sb[i])], np.round(l[0], 2), np.degrees(np.arcsin(np.clip(t0 @ nrm, -1, 1))),
+                 ' '.join('%.1f' % np.interp(x, s_, lift) for x in (10, 20, 40, 60)), s_[-1]))
+        TEST.append((l, n_ + 1))
 W, Hh = 900, 900; C = SF.CENTRE
 im = Image.new('RGB', (2 * W, 2 * Hh), (250, 250, 248))
 # view: (title, screen x axis and sign, screen y axis and sign, facing test on a point)
@@ -96,6 +130,16 @@ for n, (title, ax, ay, face, (cx, cy)) in enumerate(views):
                 d.line([P(q) for q in l[a_:b_]], fill=c, width=1)
         if m[0]:
             x_, y_ = P(l[0]); d.ellipse((x_ - 1.5, y_ - 1.5, x_ + 1.5, y_ + 1.5), fill=(20, 20, 20))
+    for l, n_ in TEST:
+        m = face(l)
+        j = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0]))
+        for a_, b_ in zip(j[::2], j[1::2]):
+            if b_ - a_ > 1:
+                d.line([P(q) for q in l[a_:b_]], fill=(255, 255, 255), width=5)
+                d.line([P(q) for q in l[a_:b_]], fill=(0, 0, 0), width=2)
+        if m[0]:
+            x_, y_ = P(l[0]); d.ellipse((x_ - 4, y_ - 4, x_ + 4, y_ + 4), fill=(220, 20, 20))
+            d.text((x_ + 6, y_ - 12), str(n_), fill=(0, 0, 0))
     d.text((14, 10), title, fill=(0, 0, 0)); d.rectangle((0, 0, W - 1, Hh - 1), outline=(120, 120, 120))
     im.paste(pim, ((n % 2) * W, (n // 2) * Hh))
 im.save(out)

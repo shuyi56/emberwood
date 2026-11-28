@@ -21,7 +21,7 @@ coll, depth = WF.colliders(surf, json.load(gzip.open(head))['bodies']['mannequin
 q = lambda *a: None
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=q)
 Fd, _ = PW.lock_fall(Fd, log=q)
-paths, hairs, nb = PR.strands(Fd, F, 20000, 1.0, stages=stages)
+paths, hairs, nb = PR.strands(Fd, F, 20000, 1.0, stages=stages, surf=surf)
 L = Fd['line']; B = np.asarray(Fd['basin'])
 pts = []; tan = []; bb = []
 for i, l in enumerate(L):

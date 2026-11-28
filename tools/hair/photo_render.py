@@ -60,14 +60,16 @@ def fibres(Fd, per_root=2, seed=7):
 
 
 STRAND_STEP_MM = 4.0         # the guides are resampled at this step, so strands blend their guides at equal lengths along the hair
-FRINGE_JOIN_MM = 25.0        # DRAFT: a fringe strand's offset from the flow line it takes up is given up over this length
-FRINGE_KEEP = 0.3            # DRAFT: and this share of it is kept to the end, so strands that take up one line do not lie in one another
+FRINGE_JOIN_MM = 80.0        # DRAFT: a fringe strand's offset across the scalp from the flow line it takes up is given up over this length
+FRINGE_RISE_MM = 10.0        # DRAFT: and its offset off the scalp over this
+ROOT_ARCH_MM = (6.0, 5.0, 30.0, 70.0)   # DRAFT: the root arch: this high off the scalp, reached over this length (e-fold), dying away between these
+FRINGE_KEEP = 0.5            # DRAFT: and this share of it is kept to the end, so strands that take up one line do not lie in one another
 STRAND_FRIZZ_MM = (0.5, 3.0)  # DRAFT: each strand wanders off its blended course by this much at the root end and at the tip, slowly
                              # along its length (two or three swings): no two strands run parallel
 STRAND_STRAY = (0.03, 9.0)   # DRAFT: this share of the strands are flyaways, wandering up to this many mm
 
 
-def strands(Fd, F, n, total, seed=9, stages=()):
+def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
     """THE HAIR STEP: n thin strands regrown from the scalp along the flow (--strands N). The flow's lines are the guides.
     Roots are spread over the scalp by its density (render.grow_children), each strand is the blend of its three nearest
     guides of its own lock, gathered toward the nearest at the tip (clumping) and cut within 10% of its guide's length;
@@ -124,7 +126,16 @@ def strands(Fd, F, n, total, seed=9, stages=()):
         sx = np.sign(pts_[:, 0])
         tr = {sd: (np.where(sx * sd >= 0)[0], cKDTree(pts_[sx * sd >= 0])) for sd in (1.0, -1.0)}
         join = np.arange(S1) * STRAND_STEP_MM
+        # (across the scalp a strand keeps beside the line it takes up, closing slowly: closed over 25 mm, a root 8 mm to
+        # the side of its line jogged sideways at the root. Off the scalp it rises to the line at once.)
         ease = FRINGE_KEEP + (1 - FRINGE_KEEP) * (1 - SF.sm(0.0, FRINGE_JOIN_MM, join))
+        ease_n = 1 - SF.sm(0.0, FRINGE_RISE_MM, join)
+        # the root arch (John 2026-11-29: "make sure they have the rising arch shape from the roots"): a hair stands out of
+        # its follicle and bends over under the hair above it. The falls' strands do (they leave the scalp at 60 to 70
+        # degrees and stand 8 mm off it 10 mm along); the fringe's lay along the skin (9 to 16 degrees, 1 to 3 mm). Each
+        # fringe strand is lifted to at least this arch over its first stretch, and the arch dies away where the fringe
+        # comes down the forehead.
+        arch = ROOT_ARCH_MM[0] * (1 - np.exp(-join / ROOT_ARCH_MM[1])) * (1 - SF.sm(ROOT_ARCH_MM[2], ROOT_ARCH_MM[3], join))
         for c in fr:
             r = paths[c, 0].copy()
             ii, T_ = tr[1.0 if r[0] >= 0 else -1.0]
@@ -136,7 +147,15 @@ def strands(Fd, F, n, total, seed=9, stages=()):
             n_ = min(len(l), S1)
             paths[c] = np.nan
             if n_ >= 3:
-                paths[c, :n_] = l[:n_] + (r - l[0])[None] * ease[:n_, None]
+                nr = r - np.array(SF.CENTRE); nr /= max(np.linalg.norm(nr), 1e-12)
+                off = r - l[0]; on = (off @ nr) * nr
+                p_ = l[:n_] + (off - on)[None] * ease[:n_, None] + on[None] * ease_n[:n_, None]
+                if surf is not None:
+                    u = p_ - np.array(SF.CENTRE); rr = np.linalg.norm(u, axis=1, keepdims=True); u = u / np.maximum(rr, 1e-12)
+                    lift = rr[:, 0] - surf.radius(u)
+                    p_ = p_ + u * np.maximum(arch[:n_] * PW.MM - lift, 0.0)[:, None]
+                    p_[0] = r
+                paths[c, :n_] = p_
     # the recipe's hair stages (docs/hair/ponytail-recipe.md, step 5), each a tool of its own, in a stylist's order;
     # --stages names the ones to run, so each can be seen for what it adds
     rep = {}
@@ -188,7 +207,7 @@ def main():
         Fd, lrep = PW.lock_fall(Fd)
     lap('locks')
     nstr = opt('--strands', 0)
-    paths, hairs, basin = strands(Fd, F, nstr, total=float(np.sum(Fd['hairs'])), stages=tuple(opt('--stages', '').split(','))) if nstr else fibres(Fd, per)
+    paths, hairs, basin = strands(Fd, F, nstr, total=float(np.sum(Fd['hairs'])), stages=tuple(opt('--stages', '').split(',')), surf=surf) if nstr else fibres(Fd, per)
     lap('fibres')
     RD.HEAD_CLOUD = pts
     RD.SCALP_F = F
