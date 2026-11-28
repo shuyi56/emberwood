@@ -612,7 +612,9 @@ BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled fro
                             # chest": the back fall comes round over the shoulders' tops, so from the front it stands behind the
                             # neck out to the side hair; its part over the shoulder is cut at SIDE_CUT_Z. Was (2.30, pi): down the
                             # back inside the shoulder blades, which left the space between neck and sides empty
-INNER_LOCKS = dict(turn_z=(0.42, -0.18), loose=0.5, span=0.60, band=(0.22, 0.78))   # span DRAFT: how far behind the split the hair that comes forward is taken from
+FALL_THIN = (0.62, 0.70)    # John 2026-11-29: "hair is too thick". The innermost layer's share of the flare and of SHAPE_OUT (the outermost
+                            # takes all): at (0.35, 0.45) the side fall was 62 mm through at the chin's height
+INNER_LOCKS = dict(turn_z=(0.56, -0.25), loose=0.5, span=0.30, band=(0.22, 0.78))   # span DRAFT: how far behind the split the hair that comes forward is taken from
                             # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
                             # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
 FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
@@ -1372,20 +1374,20 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         a = ah + (a1[q] - ah) * g
         t = np.clip((rel[q, 2] - z) / max(rel[q, 2] - BODY_AT_Z, 1e-6), 0, 1)
         tent = r0[q] + (land[q] - r0[q]) * t
-        flare = (FLARE[0] * SF.sm(RELEASE_Z, RELEASE_Z - 0.16, z) + FLARE[1] * SF.sm(0.25, -0.15, z)) * (0.35 + 0.65 * d[q]) \
+        flare = (FLARE[0] * SF.sm(RELEASE_Z, RELEASE_Z - 0.16, z) + FLARE[1] * SF.sm(0.25, -0.15, z)) * (FALL_THIN[0] + (1 - FALL_THIN[0]) * d[q]) \
             * (1 - 0.6 * SF.sm(-0.2, -0.6, z)) * np.clip(np.sin(a), 0, 1) ** 2       # (at the sides: not on the chest, not down the back)
         # (John 2026-11-29: "go back to the flow solver, the overall shape is still wrong". The whole field drawn over the
         # photo (tools/hair/overlays/field_overlay.py) showed the outline: the photo's hair is 0.49 HH from its middle at
         # the temple, 0.61 at the chin and 0.65 at the chest; the field's was 0.42, 0.55 and 0.54, a straight column where
         # the photo opens into a bell. SHAPE_OUT is that difference by height, added at the sides, most on the outer
         # layer so the fall gains body, not a hollow.)
-        flare = flare + np.interp(z, SHAPE_OUT[0][::-1], SHAPE_OUT[1][::-1]) * (0.45 + 0.55 * d[q]) * np.clip(np.sin(a), 0, 1) ** 2
+        flare = flare + np.interp(z, SHAPE_OUT[0][::-1], SHAPE_OUT[1][::-1]) * (FALL_THIN[1] + (1 - FALL_THIN[1]) * d[q]) * np.clip(np.sin(a), 0, 1) ** 2
         floor = Rb(np.c_[sg[q] * a, z]) + stack[q]
         over0 = max(float(floor[0] - r0[q]), 0.0)                        # (the floor meets the head where the hair leaves it)
         fl0 = floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM))
         out_ = tent + flare
         if inner[q]:                                                     # (on the neck while it turns; out to the fall's course below)
-            out_ = fl0 + (out_ - fl0) * np.maximum(INNER_LOCKS['loose'], SF.sm(INNER_LOCKS['turn_z'][1], INNER_LOCKS['turn_z'][1] - 0.25, z))
+            out_ = fl0 + (out_ - fl0) * (INNER_LOCKS['loose'] + (1 - INNER_LOCKS['loose']) * SF.sm(INNER_LOCKS['turn_z'][1] + 0.25, INNER_LOCKS['turn_z'][1] - 0.25, z))
         R = np.maximum(fl0, out_)
         # one eased course (John 2026-11-28: "needs to be smoother"): the eases above meet in corners (behind the cheek,
         # at the collarbone), so the course is faired over FAIR_MM along the hair, held at the head end, and kept off
