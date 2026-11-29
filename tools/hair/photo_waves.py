@@ -630,8 +630,10 @@ ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=4, passes=3000, gravity=0.05,
                             # space loose styled hair takes (DRAFT); friction DRAFT
                             # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
                             # eased in as they come round the shoulder (from in_z[0] to in_z[1])
-FRONT_CUT_Z = -0.12         # John 2026-11-29: "cut the sides so back can fall down properly" (circled at the jaw in the side view): the
-                            # front fall and the face frame end just below the jaw. Was -0.45 ("cut blue to shoulder height"), before that -0.52
+FRONT_CUT_Z = -0.42         # John 2026-11-29: "make the sides longer", "cross the sides with the back locks": the front fall and the
+                            # face frame end at the collarbone, over the back locks where those come across the shoulder. Was -0.12
+                            # ("cut the sides so back can fall down properly", at the jaw: the back locks passed only under the
+                            # sides' back edge), -0.45 ("cut blue to shoulder height"), before that -0.52
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
