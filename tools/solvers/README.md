@@ -376,7 +376,10 @@ more friction (`stick`) did not change that, it is the rest state. Width on the 
 26 mm rope, 0.016 as 65 mm). `fill` is the hair's share of space and depends on how much hair is hung: set for the forward
 section alone (0.016) and then given the whole side (`ON_TOP_HANG['sides']`, 25,000 hairs a side), the side spread to a
 half width of 0.77 head heights on the chest against the photo's 0.62 and ran down the shoulder; 0.05 gives 0.61.
-Hang everything that lies together in ONE solve, so the layers stack by their own thickness.
+Hang everything that lies together in ONE solve, so the layers stack by their own thickness. Hair that leaves the head at the forehead hangs plumb in front of the face and stands 35 to 50 mm off
+the chest: that is the rest state of unstyled hair, and it reads as far too full. What takes it off the face is the SET,
+which a hair holds over about 45 mm: lay that much as a curve on the head to beside the cheekbone and hang from there
+(`ON_TOP_HANG['sweep']`). Layers are cut by length from the root after the solve (`layers`).
 
 **Use it when.** Long hair must lie on the neck, shoulders or chest, or one layer on another.
 

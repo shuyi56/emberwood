@@ -622,7 +622,7 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
 ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=8, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
-                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15)
+                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(y=-0.28, keep=0.25, drop=0.15, gap_mm=3.0), layers=0.5)
                             # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
                             # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
                             # -0.82; hung at 380 mm, then cut in one line at cut_z, the hem's own HEM_Z); fan: the comb's sideways draw, inner to outer; comb: its lower half drawn
@@ -1511,6 +1511,34 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 l = lines[hang[q]]; h_ = hand[hang[q]]; P_ = l[h_]
                 T_ = l[h_] - l[max(h_ - 3, 0)]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
                 own = np.linalg.norm(np.diff(l[h_:], axis=0), axis=1).sum()
+                SW = HG.get('sweep')
+                if SW and grp[j] and P_[1] < SW['y']:
+                    # (John 2026-11-30: "get the hair out of the face". Hung from where it leaves the head at the
+                    # forehead's corner, the front hair fell plumb in front of the cheek and stood 35 to 50 mm off the
+                    # chest (MEASURED: its inner edge 0.22 head heights from the middle, the photo's face open to 0.32).
+                    # In the photo it is SET: swept from the part across the forehead's corner to the face's edge at
+                    # eye level. A set holds over about 45 mm of a hair (CLAUDE.md), so this much is laid, not solved:
+                    # a curve on the head from where the hair left it to beside the cheekbone, SW['drop'] lower and
+                    # back to SW['y'] (the hairs keep SW['keep'] of their spread in depth), and it hangs from there.)
+                    Qy = SW['y'] + SW['keep'] * (P_[1] - SW['y']); Qz = P_[2] - SW['drop']
+                    xs_ = np.linspace(0.12, 0.7, 117)
+                    d_, _g = HR._sample(sdf, np.c_[sg[q] * xs_, np.full(len(xs_), Qy), np.full(len(xs_), Qz)])
+                    out_ = np.where(d_ > (HG['clear_mm'] + SW['gap_mm']) * MM)[0]
+                    Q_ = np.array([sg[q] * max(abs(P_[0]), xs_[out_[0]] if len(out_) else abs(P_[0])), Qy, Qz])
+                    c1 = P_ + T_ * 0.35 * np.linalg.norm(Q_ - P_); c2 = Q_ + np.array([0.0, -0.3, 1.0]) / np.hypot(0.3, 1.0) * 0.35 * np.linalg.norm(Q_ - P_)
+                    u_ = np.linspace(0, 1, 40)[:, None]
+                    bz = (1 - u_) ** 3 * P_ + 3 * (1 - u_) ** 2 * u_ * c1 + 3 * (1 - u_) * u_ ** 2 * c2 + u_ ** 3 * Q_
+                    for _ in range(3):                                   # (kept off the skin)
+                        d_, g_ = HR._sample(sdf, bz); g_ = g_ / np.maximum(np.linalg.norm(g_, axis=1, keepdims=True), 1e-9)
+                        bz[1:] += (g_ * np.maximum(HG['clear_mm'] * MM - d_, 0)[:, None])[1:]
+                    sb = np.r_[0, np.cumsum(np.linalg.norm(np.diff(bz, axis=0), axis=1))]
+                    tb = np.arange(step, sb[-1], step)
+                    lead = np.c_[[np.interp(tb, sb, bz[:, c]) for c in range(3)]].T
+                    if len(lead) > 3 and own > sb[-1] + 4 * sgm:
+                        lines[hang[q]] = l = np.r_[l[:h_ + 1], lead, l[h_ + 1:]]
+                        hand[hang[q]] = h_ = h_ + len(lead); P_ = l[h_]
+                        T_ = l[h_] - l[h_ - 3]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
+                        own -= sb[-1]
                 nn[j] = min(int((own if grp[j] == 2 else max(own, HG['len_mm'] * MM)) / sgm) + 1, Nn)
                 # (the start: carried by the hand. A straight run from where it leaves the head to the point in front of
                 # the chest where the hand lets go, the rest hanging from there. Started hanging behind and combed
@@ -1518,7 +1546,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 Hd = np.array([sg[q] * HG['hand'][0], HG['hand'][1], HG['hand'][2]]); c_ = np.linalg.norm(Hd - P_)
                 s_ = np.arange(Nn) * sgm
                 X0[j] = np.where((s_ < c_)[:, None], P_ + s_[:, None] * (Hd - P_) / c_, Hd + np.c_[0 * s_, 0 * s_, -(s_ - c_)])
-                if grp[j] and P_[1] < HG['free_y']:
+                if grp[j] and P_[1] < HG['free_y']:                       # (P_: after any sweep)
                     # (hair that leaves the head in front of the shoulder needs no hand: it starts plumb and is not
                     # combed. Carried and combed forward like the rest, the face frame's long pieces were still swinging
                     # back when the solve ended and stood 40 mm in front of the chin in the side view)
@@ -1566,6 +1594,17 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 under_ = np.where(Xa[j, :nn[j], 2] < HG['cut_z'] + (RAGGED * ((hang[qs[j]] * 0.6180339) % 1.0) if grp[j] else 0.0))[0]
                 if len(under_):
                     nn[j] = max(under_[0], 4)
+            # (John 2026-11-30, on the fullness: 74,500 of the 84,000 hairs at the cheek still ran at the collarbone. The
+            # photo's cut is long layers: hair is cut at a LENGTH from its root, so hair rooted high, which first runs
+            # over the head, ends higher than hair rooted by the ear. Each strand gives up HG['layers'] of the extra
+            # way it runs on the head (0: one length, every hair to the hem; 1: one length from the root). MEASURED on
+            # the photo: its ends show from the jaw (z about 0.1) through the collarbone to the hem.)
+            if HG.get('layers'):
+                sh_ = np.array([np.linalg.norm(np.diff(lines[hang[q]][:hand[hang[q]] + 1], axis=0), axis=1).sum() for q in qs])
+                s0_ = np.percentile(sh_[grp != 2], 50) if (grp != 2).any() else 0.0
+                for j in range(len(qs)):
+                    if grp[j] != 2:
+                        nn[j] = max(int(nn[j] - HG['layers'] * max(sh_[j] - s0_, 0.0) / sgm), 8)
             v_ = (np.arange(Nn) * HG['seg_mm'])[:, None]
             for j, q in enumerate(qs):
                 i = hang[q]; h_ = hand[i]; l = lines[i]
@@ -1736,7 +1775,7 @@ TIP_T, TIP_K, TIP_CUT = 0.22, 0.85, 0.7   # DRAFT: the share of a lock's fall ov
 BANG_TIP = 1.0                            # DRAFT: how far a bang lock's hairs draw onto its centre line at the end
 
 
-TEX = dict(amp=0.25, lam=0.10, tip_amp=0.35, tip_lam=0.15, sub_amp=0.22, sub_lam=0.55, hair_mm=1.2, layer_lam=0.8)   # DRAFT
+TEX = dict(amp=0.25, lam=0.10, tip_amp=0.15, tip_lam=0.15, sub_amp=0.22, sub_lam=0.55, hair_mm=1.2, layer_lam=0.8)   # DRAFT
 LOCK_LONG = 1.2             # HH: the longest locks' fall (release to tip), against which a lock is 'short'
 
 
