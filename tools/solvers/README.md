@@ -368,7 +368,12 @@ back section (`ON_TOP_HANG`), caching the field (`bodysdf`) and the rest state (
 that lies as a rope: `fill` too high. A draped section sliding back off the shoulder: the tension is not carried along
 the strand (it was, twice: restoring lengths from the root down only, then with a few local sweeps; `_lengths` now
 solves each strand's tensions together as one tridiagonal system). A section hung with no comb falls straight behind
-the shoulder: that is the physics, bringing it forward is the styling.
+the shoulder: that is the physics, bringing it forward is the styling. Combed forward from a start hanging behind, every
+strand ran into the back of the shoulder and none came over: start the section CARRIED, a straight run from where it
+leaves the head to the point in front of the chest where the hand lets go (`ON_TOP_HANG['hand']`). A draped strand
+with its front hanging free rests as a straight taut run from the head to the shoulder; gentler combs, more length and
+more friction (`stick`) did not change that, it is the rest state. Width on the chest comes from `fill` (0.03 lay as a
+26 mm rope, 0.016 as 65 mm).
 
 **Use it when.** Long hair must lie on the neck, shoulders or chest, or one layer on another.
 

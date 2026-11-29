@@ -621,11 +621,11 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
-ON_TOP_HANG = dict(len_mm=335.0, seg_mm=5.0, every=4, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
-                   fill=0.03, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5))
+ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=4, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
+                   fill=0.016, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45))
                             # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
                             # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
-                            # -0.85; 380 mm hung to z -0.95, 335 to about -0.8); comb: its lower half drawn
+                            # -0.82; hung at 380 mm, then cut in one line at cut_z, the hem's own HEM_Z); fan: the comb's sideways draw, inner to outer; comb: its lower half drawn
                             # forward and down (comb_dir) by 0.6 steps a pass for 1200 passes, then let go; fill: the share of
                             # space loose styled hair takes (DRAFT); friction DRAFT
                             # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
@@ -1476,9 +1476,13 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 T_ = l[h_] - l[max(h_ - 3, 0)]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
                 own = np.linalg.norm(np.diff(l[h_:], axis=0), axis=1).sum()
                 nn[j] = min(int(max(own, HG['len_mm'] * MM) / sgm) + 1, Nn)
-                X0[j] = P_ + np.arange(Nn)[:, None] * sgm * np.array([0.0, 0.0, -1.0])       # (hanging straight down: the start)
+                # (the start: carried by the hand. A straight run from where it leaves the head to the point in front of
+                # the chest where the hand lets go, the rest hanging from there. Started hanging behind and combed
+                # forward, the strands ran into the back of the shoulder and none came over it)
+                Hd = np.array([sg[q] * HG['hand'][0], HG['hand'][1], HG['hand'][2]]); c_ = np.linalg.norm(Hd - P_)
+                s_ = np.arange(Nn) * sgm
+                X0[j] = np.where((s_ < c_)[:, None], P_ + s_[:, None] * (Hd - P_) / c_, Hd + np.c_[0 * s_, 0 * s_, -(s_ - c_)])
                 X0[j, 1] = P_ + T_ * sgm
-                cdir[j] = np.array(HG['comb_dir']) / np.linalg.norm(HG['comb_dir'])
             # (solved on every HG['every']th strand, each standing for that many; the rest are laid between their two
             # solved neighbours in the order round the head)
             ev = HG['every']; sel = np.zeros(len(qs), bool)
@@ -1486,12 +1490,17 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_])
                 ks = ks[np.argsort([a0[qs[j]] for j in ks])]
                 sel[ks[::ev]] = True; sel[ks[-1:]] = True
+                # (the comb lays the section out as a ribbon: each strand drawn forward and a little across, the ones
+                # rooted nearest the ear outward, the ones from farthest back toward the middle, so they do not cross)
+                fx = np.interp(np.arange(len(ks)) / max(len(ks) - 1, 1), [0, 1], HG['fan'][::-1])
+                for r_, j in enumerate(ks):
+                    c_ = np.array([sd_ * fx[r_], HG['comb_dir'][1], HG['comb_dir'][2]]); cdir[j] = c_ / np.linalg.norm(c_)
             hw = np.array([hairs[hang[q]] for q in qs]) * (len(qs) / max(sel.sum(), 1))
             key = (head_key, repr(HG), X0[sel, :2].round(5).tobytes(), nn[sel].tobytes(), open(HR.__file__).read())
             Xs, hrep = _cached(cache, 'hang', key,
                                lambda: HR.solve(X0[sel], nn[sel], sdf, sgm, hairs=hw[sel], passes=HG['passes'], gravity=HG['gravity'],
                                                 bend=HG['bend'], bend_tip=HG['bend_tip'], clear=HG['clear_mm'] * MM,
-                                                friction=HG['friction'], fill_rest=HG['fill'], fill_voxel=HG['fill_voxel_mm'] * MM,
+                                                friction=HG['friction'], stick=HG['stick'], fill_rest=HG['fill'], fill_voxel=HG['fill_voxel_mm'] * MM,
                                                 comb=(cdir[sel], HG['comb'][0], HG['comb'][1], HG['comb'][2]), mm=MM, log=log), log)
             log('on_top_hang %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in hrep.items()})
             Xa = np.zeros_like(X0); Xa[sel] = Xs
@@ -1506,6 +1515,12 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     w_ = 0.0 if hi_ == lo_ else (r_ - lo_) / (hi_ - lo_)
                     Xa[j] = Xa[ks[lo_]] * (1 - w_) + Xa[ks[hi_]] * w_
                     nn[j] = min(nn[j], nn[ks[lo_]], nn[ks[hi_]])
+            # (the cut: the section's ends in one line at the photo's height. Combed out as a ribbon its inner strands
+            # run the shorter way and hung to z -1.0, the outer to -0.73)
+            for j in range(len(qs)):
+                under_ = np.where(Xa[j, :nn[j], 2] < HG['cut_z'])[0]
+                if len(under_):
+                    nn[j] = max(under_[0], 4)
             v_ = (np.arange(Nn) * HG['seg_mm'])[:, None]
             for j, q in enumerate(qs):
                 i = hang[q]; h_ = hand[i]; l = lines[i]
@@ -1577,9 +1592,10 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         log('on_top %s' % dict(lines=int(inner.sum()), lifted=lifted, sides_over=sides_over, order=ON_TOP.get('order')))
     # gauges (the recipe's): rank swaps between neighbours, lines turning back, one sink per basin, the photo's widths
     g = {}
-    for nm, b in (('front', 2), ('back', 3)):
+    fw_ = np.zeros(len(lines), bool); fw_[hang[inner]] = True           # (the section combed forward is gauged apart: it
+    for nm, b, fwd_ in (('front', 2, False), ('back', 3, False), ('back_forward', 3, True)):   # crosses the rest of the back by design)
         for s_ in (1.0, -1.0):
-            m = np.where((basin == b) & (np.array([l[0, 0] for l in lines]) * s_ > 0))[0]
+            m = np.where((basin == b) & (fw_ == fwd_) & (np.array([l[0, 0] for l in lines]) * s_ > 0))[0]
             if len(m) < 10:
                 continue
             aa = {}
@@ -1658,7 +1674,7 @@ LOCK_PHASE = 0.5            # rad: a lock's own wave phase against its side's (w
 LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall with it (the locks part in depth)
 
 
-ON_TOP_END = dict(share=0.22, in_mm=0.0, body_mm=0.0, gather=0.95)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;
+ON_TOP_END = dict(share=0.22, in_mm=0.0, body_mm=0.0, gather=0.95, wave=1.0)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;
                                                          # at in_mm 22 the two sides met in a point on the breastbone)
                                                          # middle of the chest and this much onto the body (John 2026-11-29: "it should flow inwards like the picture")
 TIP_T, TIP_K, TIP_CUT = 0.22, 0.85, 0.7   # DRAFT: the share of a lock's fall over which it draws to a tip, how far in, and how much
@@ -1791,7 +1807,9 @@ def lock_fall(Fd, seed=5, log=print):
         out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
         tan = np.c_[-out[:, 1], out[:, 0]]
         ax2 = ax + out * (en * amp_l * LOCK_DEPTH_MM * MM * np.sin(psl + 0.5 * np.pi))[:, None] \
-            + tan * (en * LOCK_SWING * WAVE['amp_hh'] * (amp_l * np.sin(psl) - np.sin(psi)))[:, None] * np.sign(np.mean(ax[:, 0]) + 1e-9)
+            + tan * (WAVE['amp_hh'] * ((ON_TOP_END['wave'] * SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz) * amp_l * np.sin(psl)) if fwd_lock else en * LOCK_SWING * (amp_l * np.sin(psl) - np.sin(psi))))[:, None] * np.sign(np.mean(ax[:, 0]) + 1e-9)
+        # (the forward section is hung straight, with no wave of the fall's in it: its locks carry the whole wave, where
+        # the other falls' locks carry only their difference from their side's)
         # sub-locks: by the side of the axis each member lies on at mid-fall
         mid = len(zz) // 2
         om = np.nan_to_num(X[:, mid] - ax[mid])
@@ -1838,7 +1856,7 @@ def lock_fall(Fd, seed=5, log=print):
                 new[:, 0] -= np.sign(np.mean(ax[:, 0]) + 1e-9) * ON_TOP_END['in_mm'] * MM * e_
                 new = new - out[ok] * (ON_TOP_END['body_mm'] * MM * e_)[:, None]
             p = np.c_[new, zi]
-            keep = zi >= bot + TIP_CUT * TIP_T * (top - bot) * far[a_] * (0.0 if fwd_lock else 1.0)
+            keep = zi >= bot + TIP_CUT * TIP_T * (top - bot) * far[a_] * (0.35 if fwd_lock else 1.0)     # (the forward section: a soft line, not a ruled one, and no point)
             if keep.sum() >= 4:
                 p = p[keep]
             p[:, :2] = p[:, :2] + (lines[i][rel[i], :2] - p[0, :2]) * np.exp(-np.arange(len(p)) / 6.0)[:, None]

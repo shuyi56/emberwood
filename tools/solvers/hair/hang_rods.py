@@ -35,7 +35,8 @@ The model (the shared pattern of the hair statics literature):
                      strand settles on the body, then freed. Hair only falls; where it was laid is the styling
       comb           (direction per strand [S, 3], pull in steps per pass, passes, share): the comb. The last share of
                      each strand is drawn along its direction for the first passes, the strand coming taut over
-                     whatever lies between, then let go
+                     whatever lies between, then let go. A fifth entry (normal [3], offset) stops the draw for a
+                     strand once its tip is past that plane: brought as far as there and no farther, it keeps its slack
     Report: passes, moved_mm (last pass, the largest node step: over 0.5 is not at rest), inside (nodes under the
     skin), on_body, fill_max against fill_rest, stretch (segment length off the step, worst), bend radius (min, p1).
 
@@ -75,7 +76,7 @@ def _sample(f, X, grid=None):
     return v, gr
 
 
-def _lengths(X, n, seg, pin=2, newton=2, final=True):
+def _lengths(X, n, seg, pin=2, newton=2, final=True, w=None):
     """Each segment back to its length, with the TENSION solved along the whole strand at once: the segments' length
     constraints linearised, their multipliers (the tensions) found from the strand's tridiagonal system, the pinned
     root taking whatever is pulled on it (Thomas' algorithm, all strands together). A taut stretch hanging from the
@@ -84,14 +85,15 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True):
     left the hanging stretch's weight on the shoulder: both dragged a draped section back off it.) Then once from the
     root down for what is left, so the lengths are exact."""
     S, N, _ = X.shape
-    w = np.ones(N); w[:pin] = 0.0
+    w = np.ones((S, N)) if w is None else w.copy()                      # (how freely each node moves under tension: a
+    w[:, :pin] = 0.0                                                    #  node held by friction on the skin moves little)
     for _ in range(newton):
         d = X[:, pin:] - X[:, pin - 1:-1]                               # segments pin-1 .. N-2
         L = np.maximum(np.linalg.norm(d, axis=2), 1e-12); u = d / L[..., None]
         C = L - seg; m = C.shape[1]
-        wa = w[pin - 1:-1]; wb = w[pin:]
-        dia = np.tile(wa + wb, (S, 1))
-        off = -(u[:, :-1] * u[:, 1:]).sum(2) * wb[:-1]                  # couples segment k and k+1 through their shared node
+        wa = w[:, pin - 1:-1]; wb = w[:, pin:]
+        dia = wa + wb + 1e-9
+        off = -(u[:, :-1] * u[:, 1:]).sum(2) * wb[:, :-1]               # couples segment k and k+1 through their shared node
         cp = np.zeros((S, m)); dp = np.zeros((S, m))
         cp[:, 0] = off[:, 0] / dia[:, 0]; dp[:, 0] = C[:, 0] / dia[:, 0]
         for k in range(1, m):
@@ -103,8 +105,8 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True):
         for k in range(m - 2, -1, -1):
             lam[:, k] = dp[:, k] - cp[:, k] * lam[:, k + 1]
         mv = u * lam[..., None]
-        X[:, pin - 1:-1] += mv * wa[None, :, None]
-        X[:, pin:] -= mv * wb[None, :, None]
+        X[:, pin - 1:-1] += mv * wa[..., None]
+        X[:, pin:] -= mv * wb[..., None]
     if final:
         for i in range(pin, N):
             d = X[:, i] - X[:, i - 1]
@@ -115,7 +117,7 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True):
 
 def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1,
           clear=0.012, friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4,
-          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, log=None):
+          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, log=None):
     """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is)."""
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
@@ -145,7 +147,11 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         X = X + damp * V
         X[..., 2] -= gravity * seg * live
         if comb is not None and it < comb[2]:                           # (the comb: the strand's end drawn one way, then let go)
-            X += comb[0][:, None, :] * (comb[1] * seg * (t > 1 - comb[3]) * live)[..., None]
+            go = np.ones(S)
+            if len(comb) > 4:                                           # (drawn only as far as a plane: normal, offset)
+                tip = X[np.arange(S), n - 1]
+                go = ((tip * comb[4][0]).sum(1) < comb[4][1]).astype(float)
+            X += comb[0][:, None, :] * (comb[1] * seg * (t > 1 - comb[3]) * live * go[:, None])[..., None]
         # bending: each node toward the middle of its neighbours, less its rest bend (a smoothing step, stable at any
         # stiffness up to 1; the lengths are restored after)
         mid = 0.5 * (X[:, 2:] + X[:, :-2]) - (0.0 if R2 is None else 0.5 * R2)
@@ -176,7 +182,12 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         sl = X - Xo; sl_t = sl - g * (sl * g).sum(2, keepdims=True)
         sn = np.maximum(np.linalg.norm(sl_t, axis=2), 1e-12)
         X -= sl_t * (np.minimum(1.0, friction * pen / sn) * hit)[..., None]
-        X = _lengths(X, n, seg)
+        # (friction against the strand's own tension: a node resting on an upward face of the body is held there, and
+        # the tension solve moves it only by `stick` of what it moves a free node. Without this the weight hanging in
+        # front drew every draped strand into a taut straight line from the root to the shoulder)
+        combing = comb is not None and it < comb[2]                      # (the comb overcomes friction: no hold while it draws)
+        wn = 1.0 - (0.0 if combing else 1.0 - stick) * hit * np.clip(g[..., 2], 0.0, 1.0)
+        X = _lengths(X, n, seg, newton=3, final=False, w=wn)
         V = (X - Xo) * live[..., None]
         moved = float(np.linalg.norm(V, axis=2).max()) / mm
         if it > 50 + (0 if hold is None else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
