@@ -65,6 +65,8 @@ FRINGE_RISE_MM = 10.0        # DRAFT: and its offset off the scalp over this
 ROOT_ARCH_MM = (6.0, 5.0, 30.0, 70.0)   # DRAFT: the root arch: this high off the scalp, reached over this length (e-fold), dying away between these
 FRINGE_CLEAR = (4.0, 0.45)   # DRAFT: a bang strand ends where it comes within this many mm of the side hair, past this share of its length
 FRINGE_CUT_REPORT = {}
+NO_BANGS = True             # John 2026-11-29: "remove the middle bangs entirely"
+FACE_FRAME_CUT_Z = (0.53, 0.05)   # John 2026-11-29: the face-framing pieces cut at the line he drew (about eye level, HH), ragged by up to this
 FRINGE_KEEP = 0.5            # DRAFT: and this share of it is kept to the end, so strands that take up one line do not lie in one another
 STRAND_FRIZZ_MM = (0.5, 3.0)  # DRAFT: each strand wanders off its blended course by this much at the root end and at the tip, slowly
                              # along its length (two or three swings): no two strands run parallel
@@ -116,7 +118,11 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
     # length: it left the scalp 57 degrees off the flow, median, gauged with tools/gauges/hair/growth_follow.py.)
     fr = np.where(near_b == 0)[0]
     if len(fr):
-        fl = [k for k, i in enumerate(use) if B[i] == 0]
+        # (NO_BANGS, John 2026-11-29: "remove the middle bangs entirely": the fringe's section is combed into the side hair.
+        # Its roots take up the face frame's and the front fall's lines from where they pass nearest, so the hairline in
+        # front of the part stays covered and the hair there sweeps to the sides from the part.)
+        fl = [k for k, i in enumerate(use) if (B[i] in (1, 2) if NO_BANGS else B[i] == 0)]
+        fb = np.array([B[use[k]] for k in fl])
         Lp = [np.asarray(L[use[k]], float) for k in fl]
         Lr = []
         for l in Lp:                                                     # (resampled at the strands' step)
@@ -138,6 +144,7 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
         # fringe strand is lifted to at least this arch over its first stretch, and the arch dies away where the fringe
         # comes down the forehead.
         arch = ROOT_ARCH_MM[0] * (1 - np.exp(-join / ROOT_ARCH_MM[1])) * (1 - SF.sm(ROOT_ARCH_MM[2], ROOT_ARCH_MM[3], join))
+        dj = []
         for c in fr:
             r = paths[c, 0].copy()
             ii, T_ = tr[1.0 if r[0] >= 0 else -1.0]
@@ -145,6 +152,9 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
             # at the hairline's edge beside a line's end: of the four nearest, take the one earliest along its line)
             dd, jj = T_.query(r, k=4)
             j = ii[jj[np.argmin(dd + 0.15 * lix[ii[jj]] * step)]]
+            dj.append(float(dd.min()))
+            if NO_BANGS:
+                near_b[c] = fb[lid[j]]
             l = Lr[lid[j]][lix[j]:]
             n_ = min(len(l), S1)
             paths[c] = np.nan
@@ -162,8 +172,9 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
         # A bang strand is cut at the first node, past FRINGE_CLEAR[1] of its length, that comes within FRINGE_CLEAR[0] of
         # the side hair (face frame and front fall, below the head's top), and its last FRINGE_CLEAR[2] is drawn in to a
         # soft point cut so the ends do not stop in a hard line.
+        FRINGE_CUT_REPORT['root_to_line_mm'] = [round(float(v), 1) for v in np.percentile(np.array(dj) / PW.MM, [50, 95])]
         side_ = np.where((near_b == 1) | (near_b == 2))[0]
-        if len(side_):
+        if len(side_) and not NO_BANGS:
             Q = paths[side_].reshape(-1, 3); Q = Q[~np.isnan(Q[:, 0]) & (Q[:, 2] < 0.80)]
             Ts = cKDTree(Q)
             cut_ = 0
@@ -179,6 +190,19 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
                     paths[c, e:] = np.nan
                     cut_ += 1
             FRINGE_CUT_REPORT['cut'] = '%d of %d' % (cut_, len(fr))
+    # the face-framing pieces end at the line John drew (2026-11-29, on the front view: across the temples at about eye
+    # level, "cut off the fringes"): every face-frame strand ends at FACE_FRAME_CUT_Z, point cut (ragged by up to
+    # FACE_FRAME_CUT_Z[1]) so the ends taper and do not stop in one line
+    if FACE_FRAME_CUT_Z is not None:
+        ff = np.where(near_b == 1)[0]
+        rng_c = np.random.default_rng(seed + 7)
+        zc = FACE_FRAME_CUT_Z[0] - FACE_FRAME_CUT_Z[1] * rng_c.random(len(ff)) ** 2
+        for c, z_ in zip(ff, zc):
+            ok = np.where(~np.isnan(paths[c, :, 0]))[0]
+            below = ok[(paths[c, ok, 2] < z_) & (ok > 3)]
+            if len(below):
+                paths[c, below[0]:] = np.nan
+        FRINGE_CUT_REPORT['face_frame_cut'] = int(len(ff))
     # the recipe's hair stages (docs/hair/ponytail-recipe.md, step 5), each a tool of its own, in a stylist's order;
     # --stages names the ones to run, so each can be seen for what it adds
     rep = {}
@@ -188,7 +212,7 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
     if 'noise' in stages:                                                # (lock noise, strand noise, a few flyaways)
         import noise_round as NR
         paths, rep['noise'] = NR.apply(paths, surf=None, seed=11)
-    print('strands %s' % dict(n=int(n), stages=list(stages), fringe_cut=FRINGE_CUT_REPORT.get('cut'), **rep))
+    print('strands %s' % dict(n=int(n), stages=list(stages), fringe=FRINGE_CUT_REPORT, **rep))
     return paths, share * total, near_b
 
 
