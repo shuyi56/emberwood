@@ -620,10 +620,10 @@ INNER_LOCKS = dict(turn_z=(0.56, -0.25), loose=0.5, span=0.45, band=(0.22, 0.78)
 INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks close over them: each takes this share of the
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
-ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.30, 0.05))   # John 2026-11-29: the back's forward slices come from above the
+ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0)   # John 2026-11-29: the back's forward slices come from above the
                             # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
                             # eased in as they come round the shoulder (from in_z[0] to in_z[1])
-FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
+FRONT_CUT_Z = -0.45         # John 2026-11-29: "cut blue to shoulder height" (SIDE_CUT_Z, the mannequin's shoulder). Was -0.52
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
@@ -1446,8 +1446,63 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 if not (Rmax[k_, u_, v_] >= r_):
                     Rmax[k_, u_, v_] = r_
         lifted = 0
+        if ON_TOP.get('solve'):
+            # (John 2026-11-29: "use solver to get proper smooth path for the back to front". The forward section is solved
+            # as ONE SHEET per side (solvers/hair/sheet_flow.py, as the fringe was): its columns run from where the hair
+            # leaves the head to its ends on the chest, the surface of least bending along and across the hairs, kept
+            # outside the body and the front fall (the table above) by the solver's contact. Each hair is a line on it,
+            # placed across by its order round the head, from its own release point.)
+            from scipy.interpolate import RegularGridInterpolator as _RGI
+            _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import sheet_flow as SH
+            Ac = 0.5 * (A_[1:] + A_[:-1]); Zc = 0.5 * (Z_[1:] + Z_[:-1])
+            for sd_ in (1.0, -1.0):
+                qs = [q for q in range(len(hang)) if inner[q] and sg[q] == sd_]
+                if len(qs) < 8:
+                    continue
+                k_ = int(sd_ < 0)
+                # (the front fall's outer face, smoothed: a cell's maximum carries one wave crest's outlier. Above the
+                # shoulder the section is still on its own way round the head and the front fall's flare there is not a
+                # floor: the first solve stood the section 13 mm out beside the cheek in two loops)
+                from scipy.ndimage import gaussian_filter as _gf
+                fin = np.isfinite(Rmax[k_])
+                Rf = _gf(np.where(fin, Rmax[k_], 0.0), 1.2) / np.maximum(_gf(fin.astype(float), 1.2), 1e-6) * (_gf(fin.astype(float), 1.2) > 0.2)
+                RfI = _RGI((Ac, Zc), Rf, bounds_error=False, fill_value=0.0)
+                clr = ON_TOP['gap_mm'] * MM
+
+                def gap(X, sd_=sd_, RfI=RfI):
+                    dx = X[:, 0] - SF.AXIS[0]; dy = X[:, 1] - SF.AXIS[1]; R = np.hypot(dx, dy)
+                    th_ = np.arctan2(dx * sd_, -dy); a_ = np.clip(np.abs(th_), 0, np.pi)
+                    fb_ = Rb(np.c_[np.clip(sd_ * a_, -np.pi, np.pi), X[:, 2]]) + STACK_MM[1] * MM
+                    fl_ = fb_ + np.maximum(RfI(np.c_[a_, X[:, 2]]) + clr - fb_, 0) * SF.sm(ON_TOP['in_z'][0], ON_TOP['in_z'][1], X[:, 2])
+                    nrm = np.c_[dx / np.maximum(R, 1e-9), dy / np.maximum(R, 1e-9), np.zeros(len(X))]
+                    return R - fl_, nrm
+                rk = np.argsort(np.argsort([a0[q] for q in qs])) / (len(qs) - 1)
+                Nu = ON_TOP['columns']
+                col = np.minimum((rk * Nu).astype(int), Nu - 1)
+                P0 = np.zeros((Nu, 3)); T0 = np.zeros((Nu, 3)); P1 = np.zeros((Nu, 3))
+                for c_ in range(Nu):
+                    mm_ = [qs[j] for j in np.where(col == c_)[0]]
+                    st_ = [lines[hang[q]][hand[hang[q]]] for q in mm_]
+                    tg_ = [lines[hang[q]][hand[hang[q]]] - lines[hang[q]][max(hand[hang[q]] - 3, 0)] for q in mm_]
+                    P0[c_] = np.mean(st_, 0); t_ = np.mean(tg_, 0); T0[c_] = t_ / max(np.linalg.norm(t_), 1e-12)
+                    P1[c_] = np.mean([lines[hang[q]][-1] for q in mm_], 0)
+                T1 = np.tile([0.0, 0.0, -1.0], (Nu, 1))
+                key = (_code_key(body_radius, field2), repr(ON_TOP), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
+                sheet, srep = _cached(cache, 'ontop%+d' % sd_, key,
+                                      lambda: SH.solve(P0, T0, P1, T1, gap, Nv=ON_TOP['rows'], across=ON_TOP['across'], log=log), log)
+                log('on_top_sheet %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in srep.items()})
+                Xl = SH.lines(sheet, rk)
+                v_ = np.linspace(0, 1, Xl.shape[1])[:, None]
+                for j, q in enumerate(qs):
+                    i = hang[q]; h_ = hand[i]; l = lines[i]
+                    x_ = Xl[j] + (l[h_] - Xl[j, 0])[None] * (1 - SF.sm(0.0, 0.4, v_)) ** 2       # (from its own release point)
+                    s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(x_, axis=0), axis=1))]
+                    tt = np.arange(0, s_[-1], step)
+                    x_ = np.c_[[np.interp(tt, s_, x_[:, c]) for c in range(3)]].T
+                    lines[i] = _join(np.r_[l[:h_], x_], h_)
+                    lifted += 1
         for q, i in enumerate(hang):
-            if not inner[q]:
+            if not inner[q] or ON_TOP.get('solve'):
                 continue
             l = lines[i].copy(); h_ = hand[i]
             seg = l[h_:]

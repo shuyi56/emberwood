@@ -343,6 +343,9 @@ for a single lock.
 **Grounded in.** The thin-plate energy (squared second differences both ways) with clamped edges; contact as an active
 set on the normal component. John 2026-11-29: "you need a 3d solver, treat bangs as surfaces".
 
+
+Also used for the back section that comes forward over the shoulder (`photo_waves.ON_TOP`, 2026-11-29): one sheet a side from where the hair leaves the head to its ends on the chest, kept outside the body and the front fall's outer face (smoothed table by angle and height, applied below `in_z[0]`). Cached per side (`ontop+1`, `ontop-1`). Round 61: no node inside, tightest bend 15 mm.
+
 ### Tail lock rods: `hair/tail_lock_rods.py` (PR #97)
 
 **Purpose.** The locks of a ponytail in 3D: each lock is one Kirchhoff rod clamped at the tie and free at the tip,
