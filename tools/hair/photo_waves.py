@@ -648,10 +648,14 @@ FACE_KEEP = 1.15            # MEASURED (the photo's face crop): beside the face 
 FACE_KEEP_Z = (0.56, 0.20)  # the front edge swings back to it between the temple and the cheekbone (ghd, Sam Villa: the
                             # pieces by the face are dried and cut 'flowing away from the face')
 STACK_MM = (1.5, 10.0)      # DRAFT: the fall's thickness: the innermost hair's stand-off and the outermost's
-WAVE_ROOT_MM = (15.0, 60.0)  # the wave grows in along the hair from this far off its root to this far (John 2026-11-29: "the root
-                            # looks like straight hair"; wavy hair lies straight only for its first centimetre or two. DRAFT lengths)
-WAVE_HEAD = (1.0, 1.0, 0.2)  # on the head: the wave's share across, its share as lift off the scalp, and the least radius the
-                            # swing round the head is reckoned at (near the crown a swing round the axis would spin the hair)
+WAVE_ROOT_MM = (50.0, 130.0)  # the wave grows in along the hair from this far off its root to this far. RESEARCHED 2026-11-29 (John: "do
+                            # it properly"): on 2B wavy hair "the roots are relatively straight, with a loose, defined S-shaped wave
+                            # pattern starting above the mid-lengths and getting progressively stronger toward the ends" (Davines),
+                            # "a few inches from roots", "slight body" at the roots (hair.com). Was (15, 60): a wave from 15 mm
+                            # wiggled every hair on the scalp and John called it worse
+WAVE_HEAD = (0.0, 1.0, 0.2)  # on the head: the wave's share ACROSS (none: a hair on the scalp does not swing side to side, it
+                            # squiggled and bared the scalp), its share as LIFT off the scalp (the body at the crest), and the
+                            # least radius a swing round the head is reckoned at
 WAVE_OUT_Z = 0.57           # MEASURED on the photo 2026-11-29: the outline's first full bulge is at the temple, z 0.57 (was 0.46). John 2026-11-29: "begin the curve of the sides earlier, first curve begins around the temples". The
                             # height at which the sides' wave is first fully out (it was at the release, z 0.56, where the wave
                             # has no size yet, so the first curve seen was a whole wave lower, at the chin); it grows in from
@@ -1446,14 +1450,14 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         R = R + 0.5 * Wv * np.cos(psi)                                    # (and half as much out of it, a quarter wave on:
         th = sg[q] * a                                                    #  the ribbon turns as it swings)
         low = np.c_[SF.AXIS[0] + R * np.sin(th), SF.AXIS[1] - R * np.cos(th), z]
-        if len(hd_) > 3 and WAVE_HEAD[0] > 0:
+        if len(hd_) > 3 and max(WAVE_HEAD[:2]) > 0:
             # (the same wave on the head: the hair swings round the head by it, and stands off the scalp by half of it
             # at each crest, so the top reads as waved hair with lift, not as a ruled cap)
-            Wh = SF.sm(WAVE_ROOT_MM[0] * MM, WAVE_ROOT_MM[1] * MM, s_hd) * WAVE['amp_hh'] * WAVE_HEAD[0]
+            Wh = SF.sm(WAVE_ROOT_MM[0] * MM, WAVE_ROOT_MM[1] * MM, s_hd) * WAVE['amp_hh']
             ph_ = 2 * np.pi * (WAVE_OUT_Z - hd_[:, 2]) / lam + phase[q]
             dx_, dy_ = hd_[:, 0] - SF.AXIS[0], hd_[:, 1] - SF.AXIS[1]; Rh = np.hypot(dx_, dy_)
             ah = np.arctan2(dx_ * sg[q], -dy_)
-            ah = ah + Wh * np.sin(ph_) / np.maximum(Rh, WAVE_HEAD[2]) * SF.sm(np.pi, np.pi - 0.35, np.abs(ah))
+            ah = ah + WAVE_HEAD[0] * Wh * np.sin(ph_) / np.maximum(Rh, WAVE_HEAD[2]) * SF.sm(np.pi, np.pi - 0.35, np.abs(ah))
             nrm_ = hd_ - np.asarray(SF.CENTRE); nrm_ = nrm_ / np.maximum(np.linalg.norm(nrm_, axis=1, keepdims=True), 1e-9)
             hd_ = np.c_[SF.AXIS[0] + Rh * np.sin(ah) * sg[q], SF.AXIS[1] - Rh * np.cos(ah), hd_[:, 2]] \
                 + nrm_ * (WAVE_HEAD[1] * 0.5 * Wh * (1 + np.cos(ph_)))[:, None]
