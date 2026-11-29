@@ -241,3 +241,18 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Start each of these at the quiet end (no short harmonic, per-hair noise near zero, glints as short streaks
   inside the highlight band, coverage deeper, narrower and lighter than the detail layer), render one close-up from the side
   and the back, and raise one parameter at a time.
+
+## R013 A hair section drawn through hand-set points instead of solved from its roots and its neighbours
+
+- **Seen:** 14 rejections on the wavy hair rebuild (2026-11-28 17:29Z to 2026-11-29 03:42Z, logged by the thread itself)
+  across the fringe and the back-hair-brought-forward section. A fringe traced as a sheet from its own roots, or with a
+  heading set by height, turned a corner at the brow or drew one arc with no S and no bend in depth; fringe hairs solved one
+  line at a time left no shared surface; the forward back section was pushed out node by node through hold points
+  (cheek, neck, collarbone), dropped behind the jaw, swooped 30 to 50 mm off the neck, or ran edge-on over the shoulder to a
+  point. Each round fixed the one symptom John named and the next round showed another, until he said to scrap the
+  hand-built paths and research a proper solver.
+- **Spot:** The diff places hold points, heights or headings for a section's path by hand, or solves each strand alone,
+  and the section's roots are not the creator's own blue lines.
+- **Fix:** Solve the section as one surface from its true roots to its end points, with the neighbouring sections and the
+  neck and shoulder as the surfaces it must lie on, then check one side view and one three-quarter view before the render
+  goes in. Judge the path by how far it stands off the neck and by its depth order against the sections beside it.
