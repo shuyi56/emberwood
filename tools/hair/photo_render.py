@@ -302,7 +302,7 @@ def main():
                 row.append((RD.to_srgb(RD.render_hair(cv, paths, mode, bg, zb, hairs)) * 255).astype(np.uint8))
             Image.fromarray(np.concatenate(row, 1)).save(os.path.join(out, 'turn-%s.png' % mode))
         lap('turnarounds')
-    BOX = (-0.8, 0.8, -0.55, 1.15)                                         # (one box for all: the strip needs equal heights)
+    BOX = (-0.8, 0.8, -0.95, 1.15)                                         # (one box for all: the strip needs equal heights)
     views = (('closeup-front', 0, BOX), ('closeup-side', 90, BOX), ('closeup-34', 40, BOX), ('closeup-back', 180, BOX))
     full = {}
     for name, az, box in views:

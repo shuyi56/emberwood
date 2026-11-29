@@ -362,7 +362,7 @@ fixed fill to lie on, `comb` the stylist's comb (the strand's end drawn one way 
 strands at rest and a report (`moved_mm`, `inside`, `on_body`, `fill_max`, `stretch_worst`, bend radius).
 
 **Run.** `import hang_rods as HR` with `tools/solvers/hair` on the path; `photo_waves.field2` calls it for the forward
-back section (`ON_TOP_HANG`), caching the field (`bodysdf`) and the rest state (`hang`) as stages.
+back section and, with `sides`, the face frame and front fall in the same solve (`ON_TOP_HANG`), caching the field (`bodysdf`) and the rest state (`hang`) as stages.
 
 **Trouble looks like.** `moved_mm` over 0.5: not at rest, raise the passes. `inside` over 0: under the skin. A section
 that lies as a rope: `fill` too high. A draped section sliding back off the shoulder: the tension is not carried along
@@ -373,7 +373,10 @@ strand ran into the back of the shoulder and none came over: start the section C
 leaves the head to the point in front of the chest where the hand lets go (`ON_TOP_HANG['hand']`). A draped strand
 with its front hanging free rests as a straight taut run from the head to the shoulder; gentler combs, more length and
 more friction (`stick`) did not change that, it is the rest state. Width on the chest comes from `fill` (0.03 lay as a
-26 mm rope, 0.016 as 65 mm).
+26 mm rope, 0.016 as 65 mm). `fill` is the hair's share of space and depends on how much hair is hung: set for the forward
+section alone (0.016) and then given the whole side (`ON_TOP_HANG['sides']`, 25,000 hairs a side), the side spread to a
+half width of 0.77 head heights on the chest against the photo's 0.62 and ran down the shoulder; 0.05 gives 0.61.
+Hang everything that lies together in ONE solve, so the layers stack by their own thickness.
 
 **Use it when.** Long hair must lie on the neck, shoulders or chest, or one layer on another.
 

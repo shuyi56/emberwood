@@ -621,8 +621,8 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
-ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=4, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
-                   fill=0.016, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45))
+ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=8, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
+                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15)
                             # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
                             # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
                             # -0.82; hung at 380 mm, then cut in one line at cut_z, the hem's own HEM_Z); fan: the comb's sideways draw, inner to outer; comb: its lower half drawn
@@ -1496,34 +1496,48 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             HG = ON_TOP_HANG
             sdf = _cached(cache, 'bodysdf', (head_key, HG['voxel_mm'], open(HR.__file__).read().split('def _sample')[0]),
                           lambda: HR.body_field(lambda X_: depth(X_) > 0, (-0.95, -0.8, -1.1), (0.95, 0.85, 0.8), HG['voxel_mm'] * MM), log)
-            qs = [q for q in range(len(hang)) if inner[q]]
+            # (John 2026-11-29: "first is using the new solver over the full side to get proper long hair that goes
+            # forward". The face frame and the front fall are hung with the back's forward section in ONE solve: the
+            # same rods, the same body, one hair density, so the layers stack by their own thickness and no rule sets
+            # which lies over which. grp: 0 the back's forward section, 1 the front fall (long, cut with it at cut_z),
+            # 2 the face frame (its own length).)
+            side_q = lambda q: bool(HG.get('sides')) and bool(front[q]) and basin[hang[q]] in (1, 2)
+            qs = [q for q in range(len(hang)) if inner[q] or side_q(q)]
+            grp = np.array([0 if inner[q] else (2 if basin[hang[q]] == 1 else 1) for q in qs])
             sgm = HG['seg_mm'] * MM
             Nn = int(HG['len_mm'] / HG['seg_mm']) + 2
-            X0 = np.zeros((len(qs), Nn, 3)); nn = np.zeros(len(qs), int); cdir = np.zeros((len(qs), 3))
+            X0 = np.zeros((len(qs), Nn, 3)); nn = np.zeros(len(qs), int); cdir = np.zeros((len(qs), 3)); free_ = np.zeros(len(qs), bool)
             for j, q in enumerate(qs):
                 l = lines[hang[q]]; h_ = hand[hang[q]]; P_ = l[h_]
                 T_ = l[h_] - l[max(h_ - 3, 0)]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
                 own = np.linalg.norm(np.diff(l[h_:], axis=0), axis=1).sum()
-                nn[j] = min(int(max(own, HG['len_mm'] * MM) / sgm) + 1, Nn)
+                nn[j] = min(int((own if grp[j] == 2 else max(own, HG['len_mm'] * MM)) / sgm) + 1, Nn)
                 # (the start: carried by the hand. A straight run from where it leaves the head to the point in front of
                 # the chest where the hand lets go, the rest hanging from there. Started hanging behind and combed
                 # forward, the strands ran into the back of the shoulder and none came over it)
                 Hd = np.array([sg[q] * HG['hand'][0], HG['hand'][1], HG['hand'][2]]); c_ = np.linalg.norm(Hd - P_)
                 s_ = np.arange(Nn) * sgm
                 X0[j] = np.where((s_ < c_)[:, None], P_ + s_[:, None] * (Hd - P_) / c_, Hd + np.c_[0 * s_, 0 * s_, -(s_ - c_)])
+                if grp[j] and P_[1] < HG['free_y']:
+                    # (hair that leaves the head in front of the shoulder needs no hand: it starts plumb and is not
+                    # combed. Carried and combed forward like the rest, the face frame's long pieces were still swinging
+                    # back when the solve ended and stood 40 mm in front of the chin in the side view)
+                    X0[j] = P_ + np.c_[0 * s_, 0 * s_, -s_]; free_[j] = True
                 X0[j, 1] = P_ + T_ * sgm
             # (solved on every HG['every']th strand, each standing for that many; the rest are laid between their two
             # solved neighbours in the order round the head)
             ev = HG['every']; sel = np.zeros(len(qs), bool)
-            for sd_ in (1.0, -1.0):
-                ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_])
+            for sd_, g_ in ((1.0, 0), (-1.0, 0), (1.0, 1), (-1.0, 1), (1.0, 2), (-1.0, 2)):
+                ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_ and grp[j] == g_], int)
+                if not len(ks):
+                    continue
                 ks = ks[np.argsort([a0[qs[j]] for j in ks])]
                 sel[ks[::ev]] = True; sel[ks[-1:]] = True
                 # (the comb lays the section out as a ribbon: each strand drawn forward and a little across, the ones
                 # rooted nearest the ear outward, the ones from farthest back toward the middle, so they do not cross)
-                fx = np.interp(np.arange(len(ks)) / max(len(ks) - 1, 1), [0, 1], HG['fan'][::-1])
+                fx = np.interp(np.arange(len(ks)) / max(len(ks) - 1, 1), [0, 1], (HG['fan'] if g_ == 0 else HG['side_fan'])[::-1])
                 for r_, j in enumerate(ks):
-                    c_ = np.array([sd_ * fx[r_], HG['comb_dir'][1], HG['comb_dir'][2]]); cdir[j] = c_ / np.linalg.norm(c_)
+                    c_ = np.array([sd_ * fx[r_], HG['comb_dir'][1], HG['comb_dir'][2]]); cdir[j] = c_ / np.linalg.norm(c_) * (0.0 if free_[j] else 1.0)
             hw = np.array([hairs[hang[q]] for q in qs]) * (len(qs) / max(sel.sum(), 1))
             key = (head_key, repr(HG), X0[sel, :2].round(5).tobytes(), nn[sel].tobytes(), open(HR.__file__).read())
             Xs, hrep = _cached(cache, 'hang', key,
@@ -1533,8 +1547,10 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                                                 comb=(cdir[sel], HG['comb'][0], HG['comb'][1], HG['comb'][2]), mm=MM, log=log), log)
             log('on_top_hang %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in hrep.items()})
             Xa = np.zeros_like(X0); Xa[sel] = Xs
-            for sd_ in (1.0, -1.0):
-                ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_])
+            for sd_, g_ in ((1.0, 0), (-1.0, 0), (1.0, 1), (-1.0, 1), (1.0, 2), (-1.0, 2)):
+                ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_ and grp[j] == g_], int)
+                if not len(ks):
+                    continue
                 ks = ks[np.argsort([a0[qs[j]] for j in ks])]
                 sv = np.where(sel[ks])[0]
                 for r_, j in enumerate(ks):
@@ -1547,7 +1563,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             # (the cut: the section's ends in one line at the photo's height. Combed out as a ribbon its inner strands
             # run the shorter way and hung to z -1.0, the outer to -0.73)
             for j in range(len(qs)):
-                under_ = np.where(Xa[j, :nn[j], 2] < HG['cut_z'])[0]
+                under_ = np.where(Xa[j, :nn[j], 2] < HG['cut_z'] + (RAGGED * ((hang[qs[j]] * 0.6180339) % 1.0) if grp[j] else 0.0))[0]
                 if len(under_):
                     nn[j] = max(under_[0], 4)
             v_ = (np.arange(Nn) * HG['seg_mm'])[:, None]
@@ -1581,7 +1597,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             seg = np.c_[SF.AXIS[0] + rn * np.sin(th_), SF.AXIS[1] - rn * np.cos(th_), seg[:, 2]]
             lines[i] = np.r_[l[:h_], seg]
         sides_over = 0
-        if ON_TOP.get('order') == 'back_first':
+        if ON_TOP.get('order') == 'back_first' and not (ON_TOP.get('solve') and ON_TOP_HANG.get('sides')):
             # (John 2026-11-29: "you got the wrong order of layering: first you let the back flow bare to the chest, then
             # the sides overlaid on top". The back section is solved on the body above; now each side line (face frame
             # and front fall) stands at least ON_TOP['gap_mm'] outside the back section's outer face at its angle and
@@ -1664,11 +1680,16 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
     log('field2 %s' % g)
     # (the tips' final upward bend, after the gauges: 'lines_turning_up' counts faults in the fall, and this turn is meant)
     inner_l = np.zeros(n, bool); inner_l[np.asarray(hang)[inner]] = True
+    hung_l = inner_l.copy()                                              # (every line the hang solve laid: no flick, and its lock carries the whole wave)
+    if ON_TOP['on'] and ON_TOP.get('solve') and ON_TOP_HANG.get('sides'):
+        for q, i in enumerate(hang):
+            if front[q] and basin[i] in (1, 2):
+                hung_l[i] = True
     # (the back section that comes forward has no outward flick: its ends turn in, lock_fall's ON_TOP_END. John 2026-11-29:
     # "don't end in tips, it should flow inwards like the picture")
     lines = [_tip_flick(l, *(TIP_FLICK['fringe'] if basin[i] == 0 else TIP_FLICK['side'] if basin[i] in (1, 2) else TIP_FLICK['fall']))
-             if basin[i] >= 0 and not inner_l[i] else l for i, l in enumerate(lines)]
-    return dict(line=lines, basin=basin, hairs=hairs, root=x['root'], sec=sec, release=hand, kind=kind, gauges=g, inner=inner_l)
+             if basin[i] >= 0 and not hung_l[i] else l for i, l in enumerate(lines)]
+    return dict(line=lines, basin=basin, hairs=hairs, root=x['root'], sec=sec, release=hand, kind=kind, gauges=g, inner=inner_l, hung=hung_l)
 
 
 
@@ -1770,7 +1791,7 @@ def lock_fall(Fd, seed=5, log=print):
             nl += k
     rep = dict(locks=int(nl), lines_per_lock=round(float((lock >= 0).sum() / max(nl, 1)), 1))
     step = SEG_MM * MM
-    inner_l = np.asarray(Fd.get('inner', np.zeros(len(lines), bool)))
+    inner_l = np.asarray(Fd.get('hung', Fd.get('inner', np.zeros(len(lines), bool))))
     for j in range(nl):
         m = np.where(lock == j)[0]
         if len(m) == 0:
