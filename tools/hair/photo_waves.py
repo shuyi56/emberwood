@@ -614,12 +614,15 @@ BACK_BAND = (1.75, np.pi)   # John 2026-11-29: "these gaps need to be filled fro
                             # back inside the shoulder blades, which left the space between neck and sides empty
 FALL_THIN = (0.62, 0.70)    # John 2026-11-29: "hair is too thick". The innermost layer's share of the flare and of SHAPE_OUT (the outermost
                             # takes all): at (0.35, 0.45) the side fall was 62 mm through at the chin's height
-INNER_LOCKS = dict(turn_z=(0.56, -0.25), loose=0.5, span=0.30, band=(0.22, 0.78))   # span DRAFT: how far behind the split the hair that comes forward is taken from
+INNER_LOCKS = dict(turn_z=(0.56, -0.25), loose=0.5, span=0.45, band=(0.22, 0.78))   # span DRAFT: how far behind the split the hair that comes forward is taken from
                             # (radians round the head); band MEASURED on the photo: the inner locks lie 0.25 HH from the middle
                             # beside the neck, 0.20 at the collarbone and 0.10 at their ends on the chest (z -0.74)
 INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks close over them: each takes this share of the
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
+ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.30, 0.05))   # John 2026-11-29: the back's forward slices come from above the
+                            # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
+                            # eased in as they come round the shoulder (from in_z[0] to in_z[1])
 FRONT_CUT_Z = -0.52         # DRAFT: the front fall's lengths end here, above the inner locks' ends on the chest (-0.74)
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
@@ -1295,12 +1298,19 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
     # round the side of the neck and forward onto the chest inside the front fall, keeping its order.
     inner = np.zeros(len(hang), bool)
     for s_ in (1.0, -1.0):
-        m = np.where(~front & (sg == s_) & (a0 < FALL_SPLIT + INNER_LOCKS['span']))[0]
+        # (sectioned as a stylist does, John 2026-11-29: "read how to section properly the hair from the back to get that
+        # layered look where hair from the back rests on the front". The back quadrant is cut in vertical slices pulled
+        # forward round the head, the slices nearest the ear the most (Sam Villa, "Long Layering and Face Framing"), and
+        # hair that grows higher lies outside the hair below it (Wikipedia, "Layered hair"). So only the upper back,
+        # rooted above ON_TOP['root_z'] (the occipital), comes forward, and it lies ON the front fall; the occipital and
+        # nape stay down the back, underneath.)
+        rz_ = np.array([paths[i][0][2] for i in hang])
+        m = np.where(~front & (sg == s_) & (a0 < FALL_SPLIT + INNER_LOCKS['span']) & (rz_ > ON_TOP['root_z']))[0]
         if len(m) > 1:
             inner[m] = True
             a1[m] = INNER_LOCKS['band'][0] + (INNER_LOCKS['band'][1] - INNER_LOCKS['band'][0]) * np.argsort(np.argsort(a0[m])) / (len(m) - 1)
         # (and the back fall behind them closes up over the whole of its band: no hole where they left)
-        m = np.where(~front & (sg == s_) & (a0 >= FALL_SPLIT + INNER_LOCKS['span']))[0]
+        m = np.where(~front & (sg == s_) & ~inner)[0]
         if len(m) > 1:
             lo_ = a0[m].min()
             a1[m] = BACK_BAND[0] + (BACK_BAND[1] - BACK_BAND[0]) * (a0[m] - lo_) / max(np.pi - lo_, 1e-6)
@@ -1393,7 +1403,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         over0 = max(float(floor[0] - r0[q]), 0.0)                        # (the floor meets the head where the hair leaves it)
         fl0 = floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM))
         out_ = tent + flare
-        if inner[q]:                                                     # (on the neck while it turns; out to the fall's course below)
+        if inner[q] and not ON_TOP['on']:                                # (on the neck while it turns; out to the fall's course below)
             out_ = fl0 + (out_ - fl0) * (INNER_LOCKS['loose'] + (1 - INNER_LOCKS['loose']) * SF.sm(INNER_LOCKS['turn_z'][1] + 0.25, INNER_LOCKS['turn_z'][1] - 0.25, z))
         R = np.maximum(fl0, out_)
         # one eased course (John 2026-11-28: "needs to be smoother"): the eases above meet in corners (behind the cheek,
@@ -1417,6 +1427,47 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         lines[i] = _join(np.r_[paths[i][:hand[i]], low], hand[i])
         basin[i] = 1 if kind[i] == 2 else (2 if front[q] else 3)
         sec[i] = int(a0[q] / (np.pi / SECTORS))
+    # the back's forward slices rest ON the front fall: each node, once it has come round the shoulder, stands at least
+    # ON_TOP['gap_mm'] outside the outermost front-fall hair at its angle and height (a table of the front fall's outer
+    # radius by angle and height), eased in over ON_TOP['in_z'] and faired along the hair
+    if ON_TOP['on'] and inner.any():
+        from scipy.ndimage import gaussian_filter1d as _g1
+        nb_a, nb_z = 48, 60
+        A_ = np.linspace(0, np.pi, nb_a + 1); Z_ = np.linspace(-0.9, 0.6, nb_z + 1)
+        Rmax = np.full((2, nb_a, nb_z), np.nan)
+        for q, i in enumerate(hang):
+            if not front[q] or basin[i] != 2:
+                continue
+            l = lines[i][hand[i]:]
+            th_ = SF.theta(l); rr_ = np.hypot(l[:, 0] - SF.AXIS[0], l[:, 1] - SF.AXIS[1])
+            ia = np.clip(np.digitize(np.abs(th_), A_) - 1, 0, nb_a - 1); iz = np.clip(np.digitize(l[:, 2], Z_) - 1, 0, nb_z - 1)
+            k_ = int(sg[q] < 0)
+            for u_, v_, r_ in zip(ia, iz, rr_):
+                if not (Rmax[k_, u_, v_] >= r_):
+                    Rmax[k_, u_, v_] = r_
+        lifted = 0
+        for q, i in enumerate(hang):
+            if not inner[q]:
+                continue
+            l = lines[i].copy(); h_ = hand[i]
+            seg = l[h_:]
+            th_ = SF.theta(seg); rr_ = np.hypot(seg[:, 0] - SF.AXIS[0], seg[:, 1] - SF.AXIS[1])
+            ia = np.clip(np.digitize(np.abs(th_), A_) - 1, 0, nb_a - 1); iz = np.clip(np.digitize(seg[:, 2], Z_) - 1, 0, nb_z - 1)
+            k_ = int(sg[q] < 0)
+            want = np.zeros(len(seg))
+            for t_, (u_, v_) in enumerate(zip(ia, iz)):
+                nbh = Rmax[k_, max(u_ - 1, 0):u_ + 2, max(v_ - 1, 0):v_ + 2]
+                if np.isfinite(nbh).any():
+                    want[t_] = np.nanmax(nbh) + ON_TOP['gap_mm'] * MM
+            w_ = SF.sm(ON_TOP['in_z'][0], ON_TOP['in_z'][1], seg[:, 2])
+            push = np.maximum(want - rr_, 0) * w_
+            push = _g1(push, FAIR_MM / SEG_MM, mode='nearest') * w_
+            if push.max() > 0:
+                lifted += 1
+            rn = rr_ + push
+            seg = np.c_[SF.AXIS[0] + rn * np.sin(th_), SF.AXIS[1] - rn * np.cos(th_), seg[:, 2]]
+            lines[i] = np.r_[l[:h_], seg]
+        log('on_top %s' % dict(lines=int(inner.sum()), lifted=lifted))
     # gauges (the recipe's): rank swaps between neighbours, lines turning back, one sink per basin, the photo's widths
     g = {}
     for nm, b in (('front', 2), ('back', 3)):

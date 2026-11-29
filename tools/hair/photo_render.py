@@ -65,6 +65,8 @@ FRINGE_RISE_MM = 10.0        # DRAFT: and its offset off the scalp over this
 ROOT_ARCH_MM = (6.0, 5.0, 30.0, 70.0)   # DRAFT: the root arch: this high off the scalp, reached over this length (e-fold), dying away between these
 FRINGE_CLEAR = (4.0, 0.45)   # DRAFT: a bang strand ends where it comes within this many mm of the side hair, past this share of its length
 FRINGE_CUT_REPORT = {}
+FRONT_BACK = None   # (was (0.12, -0.2, 0.80): my reading of "section this back" as combing the front section back; John meant sectioning the back hair)
+_FRONT_BACK_TRIED = (0.12, -0.2, 0.80)   # John 2026-11-29: "section this back": the front section combed back to a line heading back (tangent y over this) this far (HH) behind the root and above this height
 NO_BANGS = True             # John 2026-11-29: "remove the middle bangs entirely"
 FACE_FRAME_CUT_Z = (0.53, 0.05)   # John 2026-11-29: the face-framing pieces cut at the line he drew (about eye level, HH), ragged by up to this
 FRINGE_KEEP = 0.5            # DRAFT: and this share of it is kept to the end, so strands that take up one line do not lie in one another
@@ -121,7 +123,7 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
         # (NO_BANGS, John 2026-11-29: "remove the middle bangs entirely": the fringe's section is combed into the side hair.
         # Its roots take up the face frame's and the front fall's lines from where they pass nearest, so the hairline in
         # front of the part stays covered and the hair there sweeps to the sides from the part.)
-        fl = [k for k, i in enumerate(use) if (B[i] in (1, 2) if NO_BANGS else B[i] == 0)]
+        fl = [k for k, i in enumerate(use) if (B[i] in ((1, 2, 3) if FRONT_BACK else (1, 2)) if NO_BANGS else B[i] == 0)]
         fb = np.array([B[use[k]] for k in fl])
         Lp = [np.asarray(L[use[k]], float) for k in fl]
         Lr = []
@@ -145,6 +147,34 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
         # comes down the forehead.
         arch = ROOT_ARCH_MM[0] * (1 - np.exp(-join / ROOT_ARCH_MM[1])) * (1 - SF.sm(ROOT_ARCH_MM[2], ROOT_ARCH_MM[3], join))
         dj = []
+        if FRONT_BACK and surf is not None:
+            # the front section combed back (John 2026-11-29: "section this back", on the drawing of the bangs' section): a
+            # strand from the section runs back over the top of the head, on the scalp under the root arch, to a line that
+            # is heading back at least FRONT_BACK[0] behind its root, and goes on with that line down the back
+            tg = np.vstack([np.gradient(l, axis=0) for l in Lr]); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
+            okq = (tg[:, 1] > FRONT_BACK[1]) & (pts_[:, 2] > FRONT_BACK[2])
+            Cc = np.array(SF.CENTRE)
+            for c in fr:
+                r = paths[c, 0].copy()
+                cand = np.where(okq & (pts_[:, 1] > r[1] + FRONT_BACK[0]) & (np.sign(pts_[:, 0]) * np.sign(r[0] + 1e-9) >= 0))[0]
+                if not len(cand):
+                    continue
+                j = cand[np.argmin(np.linalg.norm(pts_[cand] - r, axis=1))]
+                q = pts_[j]; near_b[c] = fb[lid[j]]
+                ur = (r - Cc) / np.linalg.norm(r - Cc); uq = (q - Cc) / np.linalg.norm(q - Cc)
+                lq = np.linalg.norm(q - Cc) - surf.radius(uq[None])[0]
+                ang = np.arccos(np.clip(ur @ uq, -1, 1)); arc = ang * np.linalg.norm(q - Cc)
+                m_ = max(int(arc / step), 2); t = np.linspace(0, 1, m_ + 1)[:-1]
+                U = ur[None] * (1 - t)[:, None] + uq[None] * t[:, None]; U /= np.linalg.norm(U, axis=1, keepdims=True)
+                sm_ = t * arc / PW.MM
+                lift = ROOT_ARCH_MM[0] * PW.MM * (1 - np.exp(-sm_ / ROOT_ARCH_MM[1]))
+                lift = lift + (lq - lift) * SF.sm(0.6, 1.0, t)
+                head_ = Cc + U * (surf.radius(U) + lift)[:, None]
+                p_ = np.vstack([head_, Lr[lid[j]][lix[j]:]])[:S1]
+                p_[0] = r
+                paths[c] = np.nan; paths[c, :len(p_)] = p_
+                dj.append(float(arc))
+            fr = np.array([], int)
         for c in fr:
             r = paths[c, 0].copy()
             ii, T_ = tr[1.0 if r[0] >= 0 else -1.0]
@@ -172,7 +202,7 @@ def strands(Fd, F, n, total, seed=9, stages=(), surf=None):
         # A bang strand is cut at the first node, past FRINGE_CLEAR[1] of its length, that comes within FRINGE_CLEAR[0] of
         # the side hair (face frame and front fall, below the head's top), and its last FRINGE_CLEAR[2] is drawn in to a
         # soft point cut so the ends do not stop in a hard line.
-        FRINGE_CUT_REPORT['root_to_line_mm'] = [round(float(v), 1) for v in np.percentile(np.array(dj) / PW.MM, [50, 95])]
+        FRINGE_CUT_REPORT['root_to_line_mm'] = [round(float(v), 1) for v in np.percentile(np.array(dj) / PW.MM, [50, 95])] if dj else None
         side_ = np.where((near_b == 1) | (near_b == 2))[0]
         if len(side_) and not NO_BANGS:
             Q = paths[side_].reshape(-1, 3); Q = Q[~np.isnan(Q[:, 0]) & (Q[:, 2] < 0.80)]
