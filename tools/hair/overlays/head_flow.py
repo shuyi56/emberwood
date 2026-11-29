@@ -1,4 +1,4 @@
-"""Flow diagram of the hair ON THE HEAD only: head_flow.py HEAD CACHE OUT.png [--every 6] [--blue-only] [--solid [--whole]] ['PW.NAME = value' ...].
+"""Flow diagram of the hair ON THE HEAD only: head_flow.py HEAD CACHE OUT.png [--every 6] [--blue-only] [--solid [--whole]] [--test-strands N [--whole-scalp] [--no-fringe-lines] [--hide 1,2]] ['PW.NAME = value' ...].
 Every line from its root to where it leaves the head (the bangs to their ends), nothing below. Four panels: front, side
 (face left), above (face down the page), back. Only the half of the head facing the viewer is drawn. Skull grey; the dot
 is the root; fringe orange, face framing magenta, front fall blue, back fall green."""
@@ -56,6 +56,10 @@ if '--test-strands' in sys.argv:
             dmin = np.min([np.linalg.norm(r0[m] - r0[j], axis=1) for j in q], axis=0)
             q.append(m[np.argmax(dmin)])
         pick += q
+    if '--hide' in sys.argv:                                           # (--hide 1,2: leave out those falls, lines and strands)
+        hid = [int(v) for v in sys.argv[sys.argv.index('--hide') + 1].split(',')]
+        R = [(l, c) for l, c in R if c not in [col[h] for h in hid]]
+        pick = [j for j in pick if int(sb[j]) not in hid]
     if '--no-fringe-lines' in sys.argv:                                # (John 2026-11-29: "get rid of the orange flow lines")
         R = [(l, c) for l, c in R if c != col[0]]
     R = [(l, tuple(int(0.45 * v + 0.55 * 250) for v in c)) for l, c in R]

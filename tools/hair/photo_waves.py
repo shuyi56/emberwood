@@ -621,6 +621,9 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
+ON_TOP_CHEEK = dict(z=0.25, a=(55.0, 85.0), off_mm=4.0, share=0.40, w=1.0)   # the forward section crosses the cheek at this
+                            # height, at these angles round the head (degrees from the front, nearest the middle on the chest the
+                            # farthest forward), this far off the skin, held at this share along it (John 2026-11-29)
 ON_TOP_FAN = dict(x=(0.24, 0.52), off_mm=2.0, turn=0.20, onto=0.15, via=(0.80, -0.38, 1.0))   # the forward section's foot across the chest, |x| in HH from the
                             # middle out (MEASURED from the photo: the chest locks lie from 0.67 to 1.6 face half-widths out,
                             # the cheekbone's |x| 0.30 being one), and its arrival: turned in toward the middle and onto the body;
@@ -1509,9 +1512,19 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     Wv = P1.copy(); Wv[:, 2] = ON_TOP_FAN['via'][1]
                     gw, nw = gap(Wv); Wv = Wv - nw * np.minimum(gw - ON_TOP_FAN['off_mm'] * MM, 0)[:, None]
                     via_ = ((ON_TOP_FAN['via'][0], Wv, ON_TOP_FAN['via'][2]),); log('on_top_via %s' % np.round(Wv[::5], 3).tolist())
+                    if ON_TOP_CHEEK:
+                        # (John 2026-11-29: "the solver is wrong: get rid of the pink and run the solver so it can cross the
+                        # cheeks, then add pink". The section comes forward ACROSS THE CHEEK, beside the face, and falls to
+                        # the chest from there; the face frame and front fall are laid over it afterwards. Held at the
+                        # cheek's height, the columns that end nearest the middle the farthest forward)
+                        ac = np.radians(np.interp(o_ / (Nu - 1), [0, 1], ON_TOP_CHEEK['a']))
+                        Wc = np.c_[SF.AXIS[0] + sd_ * 0.6 * np.sin(ac), SF.AXIS[1] - 0.6 * np.cos(ac), np.full(Nu, ON_TOP_CHEEK['z'])]
+                        gc, nc = gap(Wc); Wc = Wc - nc * (gc - ON_TOP_CHEEK['off_mm'] * MM)[:, None]
+                        via_ = ((ON_TOP_CHEEK['share'], Wc, ON_TOP_CHEEK['w']),) + via_
+                        log('on_top_cheek %s' % np.round(Wc[::5], 3).tolist())
                 else:
                     T1 = np.tile([0.0, 0.0, -1.0], (Nu, 1)); via_ = ()
-                key = (_code_key(body_radius, field2), repr(ON_TOP), repr(ON_TOP_FAN), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
+                key = (_code_key(body_radius, field2), repr(ON_TOP), repr(ON_TOP_FAN), repr(ON_TOP_CHEEK), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
                 sheet, srep = _cached(cache, 'ontop%+d' % sd_, key,
                                       lambda: SH.solve(P0, T0, P1, T1, gap, Nv=ON_TOP['rows'], across=ON_TOP['across'], via=via_, log=log), log)
                 log('on_top_sheet %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in srep.items()})
