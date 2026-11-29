@@ -1557,7 +1557,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 push = np.where(np.isfinite(want), np.maximum(want - rr_, 0), 0.0)
                 if push.max() <= 0:
                     continue
-                hold_ = 1 - np.exp(-np.arange(len(seg)) / (FAIR_MM / SEG_MM))      # (none at the release: the head end stays)
+                hold_ = 1 - np.exp(-np.arange(len(seg)) / 3.0)      # (none at the release, full within 8 mm: the side over the back section from just below the head, measured 20 mm inside it at the ear when held over 25 mm)
                 push = _g1(push, FAIR_MM / SEG_MM, mode='nearest')
                 push = push * hold_
                 rn = rr_ + push
@@ -1607,9 +1607,12 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
     g['ends_z_p5'] = round(float(np.percentile([l[-1, 2] for l in A], 5)), 3)
     log('field2 %s' % g)
     # (the tips' final upward bend, after the gauges: 'lines_turning_up' counts faults in the fall, and this turn is meant)
-    lines = [_tip_flick(l, *(TIP_FLICK['fringe'] if basin[i] == 0 else TIP_FLICK['side'] if basin[i] in (1, 2) else TIP_FLICK['fall'])) if basin[i] >= 0 else l
-             for i, l in enumerate(lines)]
-    return dict(line=lines, basin=basin, hairs=hairs, root=x['root'], sec=sec, release=hand, kind=kind, gauges=g)
+    inner_l = np.zeros(n, bool); inner_l[np.asarray(hang)[inner]] = True
+    # (the back section that comes forward has no outward flick: its ends turn in, lock_fall's ON_TOP_END. John 2026-11-29:
+    # "don't end in tips, it should flow inwards like the picture")
+    lines = [_tip_flick(l, *(TIP_FLICK['fringe'] if basin[i] == 0 else TIP_FLICK['side'] if basin[i] in (1, 2) else TIP_FLICK['fall']))
+             if basin[i] >= 0 and not inner_l[i] else l for i, l in enumerate(lines)]
+    return dict(line=lines, basin=basin, hairs=hairs, root=x['root'], sec=sec, release=hand, kind=kind, gauges=g, inner=inner_l)
 
 
 
@@ -1644,6 +1647,8 @@ LOCK_PHASE = 0.5            # rad: a lock's own wave phase against its side's (w
 LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall with it (the locks part in depth)
 
 
+ON_TOP_END = dict(share=0.30, in_mm=22.0, body_mm=10.0)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the
+                                                         # middle of the chest and this much onto the body (John 2026-11-29: "it should flow inwards like the picture")
 TIP_T, TIP_K, TIP_CUT = 0.22, 0.85, 0.7   # DRAFT: the share of a lock's fall over which it draws to a tip, how far in, and how much
                                           # earlier its outermost hairs end
 BANG_TIP = 1.0                            # DRAFT: how far a bang lock's hairs draw onto its centre line at the end
@@ -1704,10 +1709,12 @@ def lock_fall(Fd, seed=5, log=print):
             nl += k
     rep = dict(locks=int(nl), lines_per_lock=round(float((lock >= 0).sum() / max(nl, 1)), 1))
     step = SEG_MM * MM
+    inner_l = np.asarray(Fd.get('inner', np.zeros(len(lines), bool)))
     for j in range(nl):
         m = np.where(lock == j)[0]
         if len(m) == 0:
             continue
+        fwd_lock = bool(inner_l[m].mean() > 0.5)
         top = max(lines[i][min(rel[i], len(lines[i]) - 1), 2] for i in m)
         bot = min(lines[i][-1, 2] for i in m)
         zz = np.arange(top, bot - step, -step)
@@ -1798,7 +1805,7 @@ def lock_fall(Fd, seed=5, log=print):
             # hairs draw in onto the axis (by TIP_K), and the hairs farthest from the axis end first (up to TIP_CUT of
             # that stretch earlier), so the lock ends in a point, not a cut edge.)
             tl = np.clip((top - zi) / max(top - bot, 1e-6), 0, 1)
-            conv = 1 - TIP_K * SF.sm(1 - TIP_T, 1.0, tl)
+            conv = 1 - TIP_K * SF.sm(1 - TIP_T, 1.0, tl) * (0.0 if fwd_lock else 1.0)
             new = A2 + (sc * (gather + (SUB_OPEN - 1) * opn * gather)[:, None] + own * (gather * (1 + (HAIR_OPEN) * opn))[:, None]) * conv[:, None]
             # (the sub-lock's own wave and the hair's, across the fall and out of it a quarter wave on)
             ps_ = psl[ok] * (1.0 / TEX['sub_lam']) + ph_sub[sub[a_]]
@@ -1811,8 +1818,15 @@ def lock_fall(Fd, seed=5, log=print):
                 # brush's turn at the ends, over the last LAYER_HOOK[1] of the layer's fall)
                 new = new.copy()
                 new[:, 0] -= np.sign(np.mean(ax[:, 0]) + 1e-9) * LAYER_HOOK[0] * MM * SF.sm(1 - LAYER_HOOK[1], 1.0, tl) ** 2
+            if fwd_lock:
+                # (the forward section keeps its width to the end and its ends turn IN, toward the middle of the chest and
+                # onto the body, as the photo's locks on the chest do: a round brush's turn under)
+                e_ = SF.sm(1 - ON_TOP_END['share'], 1.0, tl) ** 2
+                new = new.copy()
+                new[:, 0] -= np.sign(np.mean(ax[:, 0]) + 1e-9) * ON_TOP_END['in_mm'] * MM * e_
+                new = new - out[ok] * (ON_TOP_END['body_mm'] * MM * e_)[:, None]
             p = np.c_[new, zi]
-            keep = zi >= bot + TIP_CUT * TIP_T * (top - bot) * far[a_]
+            keep = zi >= bot + TIP_CUT * TIP_T * (top - bot) * far[a_] * (0.0 if fwd_lock else 1.0)
             if keep.sum() >= 4:
                 p = p[keep]
             p[:, :2] = p[:, :2] + (lines[i][rel[i], :2] - p[0, :2]) * np.exp(-np.arange(len(p)) / 6.0)[:, None]

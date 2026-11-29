@@ -138,9 +138,30 @@ for n, (title, ax, ay, face, (cx, cy)) in enumerate(views):
         sk = pts[face(pts)][::4]
         for q in sk:
             d.point(P(q), fill=(185, 185, 185))
+    if SOLID:
+        # (drawn by depth, nearest last: pieces of every line in view, sorted by how near the camera they are. Drawn line
+        # by line, a line drawn later lay over one in front of it, and the back section read as over the sides when it
+        # lay under them in 3D. John 2026-11-29: "this layering is wrong, green inside pink")
+        segs = []
+        for l, c in R:
+            m = face(l)
+            if m.sum() < 3:
+                continue
+            j = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0]))
+            for a_, b_ in zip(j[::2], j[1::2]):
+                for k0 in range(a_, b_ - 1, 4):
+                    pc = l[k0:min(k0 + 5, b_)]
+                    if len(pc) >= 2:
+                        segs.append((float(np.mean(dsg * pc[:, dax])), pc, c))
+        segs.sort(key=lambda t: t[0])
+        for _, pc, c in segs:
+            d.line([P(q) for q in pc], fill=c, width=1)
+        for l, c in R:
+            if face(l[:1])[0]:
+                x_, y_ = P(l[0]); d.ellipse((x_ - 1.5, y_ - 1.5, x_ + 1.5, y_ + 1.5), fill=(20, 20, 20))
     for l, c in R:
         m = face(l)
-        if m.sum() < 3 or not (m[0] or SOLID):
+        if SOLID or m.sum() < 3 or not m[0]:
             continue
         # (from the root until it passes out of view; --solid: every stretch in view, so hair that comes round from the
         # far side shows where it arrives)
