@@ -621,6 +621,10 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
+ON_TOP_FAN = dict(x=(0.24, 0.52), off_mm=2.0, turn=0.20, onto=0.15, via=(0.80, -0.38, 1.0))   # the forward section's foot across the chest, |x| in HH from the
+                            # middle out (MEASURED from the photo: the chest locks lie from 0.67 to 1.6 face half-widths out,
+                            # the cheekbone's |x| 0.30 being one), and its arrival: turned in toward the middle and onto the body;
+                            # via: (share along, z, weight) where it already lies spread across the chest, at the collarbone
                             # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
                             # eased in as they come round the shoulder (from in_z[0] to in_z[1])
 FRONT_CUT_Z = -0.12         # John 2026-11-29: "cut the sides so back can fall down properly" (circled at the jaw in the side view): the
@@ -1489,10 +1493,27 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     tg_ = [lines[hang[q]][hand[hang[q]]] - lines[hang[q]][max(hand[hang[q]] - 3, 0)] for q in mm_]
                     P0[c_] = np.mean(st_, 0); t_ = np.mean(tg_, 0); T0[c_] = t_ / max(np.linalg.norm(t_), 1e-12)
                     P1[c_] = np.mean([lines[hang[q]][-1] for q in mm_], 0)
-                T1 = np.tile([0.0, 0.0, -1.0], (Nu, 1))
-                key = (_code_key(body_radius, field2), repr(ON_TOP), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
+                # (John 2026-11-29: "don't end in tips, it should flow inwards like the picture". The ends' own mean put
+                # the section's foot in a 2 cm knot under the collarbone and it reached the chest edge-on, a rope from the
+                # front. The foot is spread ACROSS the chest instead (ON_TOP_FAN, MEASURED from the photo), each column
+                # keeping its side of the order it already took, and arrives turned in toward the middle and onto the body)
+                if ON_TOP_FAN:
+                    o_ = np.argsort(np.argsort(np.abs(P1[:, 0])))
+                    P1[:, 0] = sd_ * np.interp(o_ / (Nu - 1), [0, 1], ON_TOP_FAN['x'])
+                    P1[:, 2] = np.mean(P1[:, 2])
+                    g1, n1 = gap(P1); P1 = P1 - n1 * (g1 - ON_TOP_FAN['off_mm'] * MM)[:, None]
+                    T1 = np.c_[-sd_ * ON_TOP_FAN['turn'] * np.ones(Nu), np.zeros(Nu), -np.ones(Nu)]
+                    T1 = T1 - n1 * ON_TOP_FAN['onto']; T1 /= np.linalg.norm(T1, axis=1, keepdims=True)
+                    # (and it crosses the collarbone already spread, so it falls straight down the chest from there: with
+                    # its foot alone spread it came over the shoulder edge-on and ran in on a slant, a rope from the front)
+                    Wv = P1.copy(); Wv[:, 2] = ON_TOP_FAN['via'][1]
+                    gw, nw = gap(Wv); Wv = Wv - nw * np.minimum(gw - ON_TOP_FAN['off_mm'] * MM, 0)[:, None]
+                    via_ = ((ON_TOP_FAN['via'][0], Wv, ON_TOP_FAN['via'][2]),); log('on_top_via %s' % np.round(Wv[::5], 3).tolist())
+                else:
+                    T1 = np.tile([0.0, 0.0, -1.0], (Nu, 1)); via_ = ()
+                key = (_code_key(body_radius, field2), repr(ON_TOP), repr(ON_TOP_FAN), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
                 sheet, srep = _cached(cache, 'ontop%+d' % sd_, key,
-                                      lambda: SH.solve(P0, T0, P1, T1, gap, Nv=ON_TOP['rows'], across=ON_TOP['across'], log=log), log)
+                                      lambda: SH.solve(P0, T0, P1, T1, gap, Nv=ON_TOP['rows'], across=ON_TOP['across'], via=via_, log=log), log)
                 log('on_top_sheet %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in srep.items()})
                 Xl = SH.lines(sheet, rk)
                 v_ = np.linspace(0, 1, Xl.shape[1])[:, None]
@@ -1647,7 +1668,8 @@ LOCK_PHASE = 0.5            # rad: a lock's own wave phase against its side's (w
 LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall with it (the locks part in depth)
 
 
-ON_TOP_END = dict(share=0.30, in_mm=22.0, body_mm=10.0)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the
+ON_TOP_END = dict(share=0.22, in_mm=8.0, body_mm=10.0, gather=0.95)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;
+                                                         # at in_mm 22 the two sides met in a point on the breastbone)
                                                          # middle of the chest and this much onto the body (John 2026-11-29: "it should flow inwards like the picture")
 TIP_T, TIP_K, TIP_CUT = 0.22, 0.85, 0.7   # DRAFT: the share of a lock's fall over which it draws to a tip, how far in, and how much
                                           # earlier its outermost hairs end
@@ -1795,7 +1817,7 @@ def lock_fall(Fd, seed=5, log=print):
                 continue
             zi = zz[ok]; Xi = X[a_, ok]; A = ax[ok]; A2 = ax2[ok]
             t = np.clip((zi[0] - zi) / max(zi[0] - zi[-1], 1e-6), 0, 1)                  # (0 at the release, 1 at the tip)
-            gather = 1 - (1 - CLUMP_B.get(bl, CLUMP)) * SF.sm(zi[0], zi[0] - CLUMP_Z, zi)
+            gather = 1 - (1 - (ON_TOP_END['gather'] if fwd_lock else CLUMP_B.get(bl, CLUMP))) * SF.sm(zi[0], zi[0] - CLUMP_Z, zi)
             opn = SF.sm(OPEN_FROM, 1.0, t) * LOCK_PLAY.get(bl, 1.0)
             ss = sub == sub[a_]
             sc = (((Xh[ss] - ax[None]) * Wt[ss][..., None]).sum(0) / Wt[ss].sum(0)[:, None])[ok]
