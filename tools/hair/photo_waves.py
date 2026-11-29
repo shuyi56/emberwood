@@ -624,7 +624,9 @@ ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, c
 ON_TOP_CHEEK = dict(z=0.25, a=(55.0, 85.0), off_mm=4.0, share=0.40, w=1.0)   # the forward section crosses the cheek at this
                             # height, at these angles round the head (degrees from the front, nearest the middle on the chest the
                             # farthest forward), this far off the skin, held at this share along it (John 2026-11-29)
-ON_TOP_FAN = dict(x=(0.24, 0.52), off_mm=2.0, turn=0.20, onto=0.15, via=(0.80, -0.38, 1.0))   # the forward section's foot across the chest, |x| in HH from the
+ON_TOP_NECK = dict(n=4, off_mm=4.0, w=1.0)   # and from the cheek to the collarbone it follows the neck: held this far off the skin
+                            # at n heights between (John 2026-11-29: "force the back hair to follow the silhouette of the neck")
+ON_TOP_FAN = dict(x=(0.22, 0.42), off_mm=2.0, turn=0.30, onto=0.15, via=(0.80, -0.38, 1.0))   # the forward section's foot across the chest, |x| in HH from the
                             # middle out (MEASURED from the photo: the chest locks lie from 0.67 to 1.6 face half-widths out,
                             # the cheekbone's |x| 0.30 being one), and its arrival: turned in toward the middle and onto the body;
                             # via: (share along, z, weight) where it already lies spread across the chest, at the collarbone
@@ -1510,7 +1512,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     # (and it crosses the collarbone already spread, so it falls straight down the chest from there: with
                     # its foot alone spread it came over the shoulder edge-on and ran in on a slant, a rope from the front)
                     Wv = P1.copy(); Wv[:, 2] = ON_TOP_FAN['via'][1]
-                    gw, nw = gap(Wv); Wv = Wv - nw * np.minimum(gw - ON_TOP_FAN['off_mm'] * MM, 0)[:, None]
+                    gw, nw = gap(Wv); Wv = Wv - nw * (gw - ON_TOP_FAN['off_mm'] * MM)[:, None]   # (on the skin: it follows the neck's silhouette)
                     via_ = ((ON_TOP_FAN['via'][0], Wv, ON_TOP_FAN['via'][2]),); log('on_top_via %s' % np.round(Wv[::5], 3).tolist())
                     if ON_TOP_CHEEK:
                         # (John 2026-11-29: "the solver is wrong: get rid of the pink and run the solver so it can cross the
@@ -1521,10 +1523,22 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                         Wc = np.c_[SF.AXIS[0] + sd_ * 0.6 * np.sin(ac), SF.AXIS[1] - 0.6 * np.cos(ac), np.full(Nu, ON_TOP_CHEEK['z'])]
                         gc, nc = gap(Wc); Wc = Wc - nc * (gc - ON_TOP_CHEEK['off_mm'] * MM)[:, None]
                         via_ = ((ON_TOP_CHEEK['share'], Wc, ON_TOP_CHEEK['w']),) + via_
+                        # (John 2026-11-29: "force the back hair to follow the silhouette of the neck". Between the cheek and
+                        # the collarbone the free sheet stood 30 to 50 mm off the neck, a swoop through the air under the
+                        # jaw. It is held on the neck, ON_TOP_NECK['off_mm'] off the skin, at each of ON_TOP_NECK['n']
+                        # heights, its angle round the neck carried from the cheek's to the collarbone's)
+                        av = np.arctan2(sd_ * (Wv[:, 0] - SF.AXIS[0]), -(Wv[:, 1] - SF.AXIS[1]))
+                        for f_ in np.linspace(0, 1, ON_TOP_NECK['n'] + 2)[1:-1]:
+                            a_n = ac * (1 - f_) + av * f_
+                            Wn = np.c_[SF.AXIS[0] + sd_ * 0.6 * np.sin(a_n), SF.AXIS[1] - 0.6 * np.cos(a_n),
+                                       np.full(Nu, ON_TOP_CHEEK['z'] * (1 - f_) + ON_TOP_FAN['via'][1] * f_)]
+                            for _ in range(3):                           # (onto the skin along its own normal)
+                                gn, nn = gap(Wn); Wn = Wn - nn * (gn - ON_TOP_NECK['off_mm'] * MM)[:, None]
+                            via_ = via_ + ((ON_TOP_CHEEK['share'] * (1 - f_) + ON_TOP_FAN['via'][0] * f_, Wn, ON_TOP_NECK['w']),)
                         log('on_top_cheek %s' % np.round(Wc[::5], 3).tolist())
                 else:
                     T1 = np.tile([0.0, 0.0, -1.0], (Nu, 1)); via_ = ()
-                key = (_code_key(body_radius, field2), repr(ON_TOP), repr(ON_TOP_FAN), repr(ON_TOP_CHEEK), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
+                key = (_code_key(body_radius, field2), repr(ON_TOP), repr(ON_TOP_FAN), repr(ON_TOP_CHEEK), repr(ON_TOP_NECK), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
                 sheet, srep = _cached(cache, 'ontop%+d' % sd_, key,
                                       lambda: SH.solve(P0, T0, P1, T1, gap, Nv=ON_TOP['rows'], across=ON_TOP['across'], via=via_, log=log), log)
                 log('on_top_sheet %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in srep.items()})
