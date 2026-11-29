@@ -1686,7 +1686,11 @@ FRONT_TRACE = {1: (0.6,), 2: (2.6, 0.0)}   # TRACED on the photo (hair-rebuild/w
                             # each side is two big locks, the inner one beside the face and down the chest and the outer
                             # one over the shoulder's front, waving about half a wave apart (the inner bulges where the
                             # outer draws in); the face-framing pieces ride as one lock. Phase (rad) per lock, inner first
-CLUMP_B = {3: 0.85, 2: 0.7, 1: 0.7}         # the back fall barely gathers, and LOCK_PLAY scales its locks' own wave and opening: the back is
+# (John 2026-11-29, the side view: "figure out what causes that jaggedness". The sides gathered each lock to 0.7 of its
+# spread: the lock before the ear and the lock behind it pulled apart, which opened a window behind the jaw, and every
+# lock's edge read as a step in the outline. Tested by switching off each lock term in turn: only the gather made the
+# window and the steps. The sides no longer gather; their locks part by their own waves.)
+CLUMP_B = {3: 0.85, 2: 1.0, 1: 1.0}         # the back fall barely gathers, and LOCK_PLAY scales its locks' own wave and opening: the back is
 LOCK_PLAY = {3: 0.3}        # one continuous sheet (John 2026-11-28: "back should be continuous"; gathered, the back's locks
                             # left gaps and a step where they began under the head)
 CLUMP = 0.45                # recipe step 6: a lock gathers to this share of its spread on the head
