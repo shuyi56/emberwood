@@ -256,3 +256,34 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Solve the section as one surface from its true roots to its end points, with the neighbouring sections and the
   neck and shoulder as the surfaces it must lie on, then check one side view and one three-quarter view before the render
   goes in. Judge the path by how far it stands off the neck and by its depth order against the sections beside it.
+
+## R013 A hair section built as its own solve beside the flow field
+
+- **Seen:** about 25 rejections on the wavy Warden hair (2026-11-28 13:38Z to 2026-11-29 05:04Z, 21 by John), each one a
+  section built apart from the rest: 36 sections each solved as its own free rod (13:38Z, "falling all over the place"),
+  the fringe as a trapezoid, a traced sheet, then a separate `bang_sheet` solve laid over the flow (17:13Z to 20:00Z), a
+  fringe heading authored by height that turned a corner at the brow and a two-end cubic that cannot make an S (20:07Z,
+  20:11Z), the back section dropped behind the jaw or swung 30 to 50 mm off the neck (00:21Z to 01:54Z), then drawn by hand
+  through hold points (03:42Z, "scrap everything"), a 30 mm rope of ruled straight strands (04:45Z), and sides that stopped at
+  the jaw with a gap above the chest pieces (05:04Z).
+- **Spot:** The diff builds, solves or hand-places a fringe, a back fall, inner locks or a side section on its own (own roots,
+  own path, own length) instead of growing it from the same roots and flow field as the hair beside it, or sets a path
+  through hold points.
+- **Fix:** Grow every section from the one root set and the one flow field, solved in 3D (bend in more than one axis,
+  an S where the photo has one), with the layering order by depth (back section over the sides at the shoulder) and the end
+  tapering to a tip. Check each section's join with its neighbour (roots shared, no crease, no gap) before the render,
+  and stop hand-placing hold points after the first rejection.
+
+## R014 Root lift and crown shape set by patches or by height
+
+- **Seen:** 10 rejections on the wavy Warden hair (2026-11-28 14:38Z to 19:44Z, 2026-11-29 05:13Z and 05:19Z, 9 by John): hair too
+  flat at the roots (14:38Z), a flat-steep-flat ramp at the crown that read as spikes (14:44Z), only the back lifted (14:48Z),
+  a lift of base plus front and back patches that left the section over the ear lower than the front (14:53Z), two humps
+  with a cleft at the part (18:03Z, twice), a top outline 8 to 12 mm above the photo with a cleft (19:36Z), every root laid
+  along the skin in its comb direction (19:44Z), and a wave from 15 mm off the root that wiggled the whole scalp and bared the
+  part (05:19Z, worse than the straight roots it replaced).
+- **Spot:** The diff changes the root lift, the part or the crown (a lift curve, a patch per region, a root-rise in mm, the
+  point where the wave starts) and the first look at the result is the first time the top outline is compared with the photo.
+- **Fix:** Define the lift as one smooth field over the whole scalp (a dome with the part's valley as one term, not a base
+  plus patches), start the wave a few inches off the root where the photo's roots turn from straight to S, and compare the
+  top outline and the part with the photo in the front and side views before the render.
