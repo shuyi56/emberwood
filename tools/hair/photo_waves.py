@@ -620,10 +620,11 @@ INNER_LOCKS = dict(turn_z=(0.56, -0.25), loose=0.5, span=0.45, band=(0.22, 0.78)
 INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks close over them: each takes this share of the
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
-ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0)   # John 2026-11-29: the back's forward slices come from above the
+ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
                             # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
                             # eased in as they come round the shoulder (from in_z[0] to in_z[1])
-FRONT_CUT_Z = -0.45         # John 2026-11-29: "cut blue to shoulder height" (SIDE_CUT_Z, the mannequin's shoulder). Was -0.52
+FRONT_CUT_Z = -0.12         # John 2026-11-29: "cut the sides so back can fall down properly" (circled at the jaw in the side view): the
+                            # front fall and the face frame end just below the jaw. Was -0.45 ("cut blue to shoulder height"), before that -0.52
 BACK_CUT_Z = -0.61          # MEASURED on the photo: the hair's ends on the chest (490 px: z -0.61)
 SIDE_CUT_Z = -0.45          # the shoulder's height on the mannequin: where the side hair is cut
 SIDE_CUT_A = (0.80, 1.20, 2.40, 2.75)   # DRAFT: the falls' places (angle round the body) cut to it: rising in over the front
@@ -1038,7 +1039,7 @@ def _blue_origin(paths, hand, kind, sd, m, surf):
     return R, T / np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
 
 
-TIP_FLICK = dict(fringe=(22.0, 75.0), fall=(45.0, 110.0))   # DRAFT (John 2026-11-29: "add a final upward bend to the bangs and the
+TIP_FLICK = dict(fringe=(22.0, 75.0), fall=(45.0, 110.0), side=(25.0, 40.0))   # side: John 2026-11-29 cut the sides at the jaw, and the fall's 110 deg flick stood their ends out level as wings. DRAFT (John 2026-11-29: "add a final upward bend to the bangs and the
                              # sides and back"): the length of the tip that bends (mm) and how far it turns (degrees), out from the
                              # head and up. The fall's tip, hanging straight down, ends 20 degrees above level
 
@@ -1359,7 +1360,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         # chest like the picture"; the front fall's side pieces keep the shoulder cut)
         cut_z = SIDE_CUT_Z if a0[q] < FALL_SPLIT else BACK_CUT_Z
         ze = ze + ws * (max(ze, cut_z + RAGGED * ((i * 0.6180339) % 1.0)) - ze)       # (point cut: ragged by RAGGED)
-        if front[q] and kind[i] == 0:                                    # (John 2026-11-29: "trim the blue, too long")
+        if front[q] and kind[i] in (0, 2):                               # (John 2026-11-29: "trim the blue, too long"; the face frame too)
             ze = max(ze, FRONT_CUT_Z + RAGGED * ((i * 0.6180339) % 1.0))
         if not front[q]:                                                 # (John 2026-11-29: "make them end at the chest": all the back
             ze = max(ze, BACK_CUT_Z + RAGGED * ((i * 0.6180339) % 1.0))   # fall, the inner locks with it)
@@ -1445,6 +1446,8 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             for u_, v_, r_ in zip(ia, iz, rr_):
                 if not (Rmax[k_, u_, v_] >= r_):
                     Rmax[k_, u_, v_] = r_
+        if ON_TOP.get('order') == 'back_first':
+            Rmax[:] = np.nan                                             # (the back section lies on the body: no front floor)
         lifted = 0
         if ON_TOP.get('solve'):
             # (John 2026-11-29: "use solver to get proper smooth path for the back to front". The forward section is solved
@@ -1522,7 +1525,45 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             rn = rr_ + push
             seg = np.c_[SF.AXIS[0] + rn * np.sin(th_), SF.AXIS[1] - rn * np.cos(th_), seg[:, 2]]
             lines[i] = np.r_[l[:h_], seg]
-        log('on_top %s' % dict(lines=int(inner.sum()), lifted=lifted))
+        sides_over = 0
+        if ON_TOP.get('order') == 'back_first':
+            # (John 2026-11-29: "you got the wrong order of layering: first you let the back flow bare to the chest, then
+            # the sides overlaid on top". The back section is solved on the body above; now each side line (face frame
+            # and front fall) stands at least ON_TOP['gap_mm'] outside the back section's outer face at its angle and
+            # height, the push faired along the hair and held at the head end)
+            Gmax = np.full((2, nb_a, nb_z), np.nan)
+            for q, i in enumerate(hang):
+                if not inner[q]:
+                    continue
+                l = lines[i][hand[i]:]
+                th_ = SF.theta(l); rr_ = np.hypot(l[:, 0] - SF.AXIS[0], l[:, 1] - SF.AXIS[1])
+                ia = np.clip(np.digitize(np.abs(th_), A_) - 1, 0, nb_a - 1); iz = np.clip(np.digitize(l[:, 2], Z_) - 1, 0, nb_z - 1)
+                k_ = int(sg[q] < 0)
+                for u_, v_, r_ in zip(ia, iz, rr_):
+                    if not (Gmax[k_, u_, v_] >= r_):
+                        Gmax[k_, u_, v_] = r_
+            from scipy.ndimage import gaussian_filter as _gf
+            for k_ in (0, 1):
+                fin = np.isfinite(Gmax[k_]); w_ = _gf(fin.astype(float), 1.0)
+                Gmax[k_] = np.where(w_ > 0.15, _gf(np.where(fin, Gmax[k_], 0.0), 1.0) / np.maximum(w_, 1e-6), np.nan)
+            for q, i in enumerate(hang):
+                if not front[q] or basin[i] not in (1, 2):
+                    continue
+                l = lines[i].copy(); h_ = hand[i]; seg = l[h_:]
+                th_ = SF.theta(seg); rr_ = np.hypot(seg[:, 0] - SF.AXIS[0], seg[:, 1] - SF.AXIS[1])
+                ia = np.clip(np.digitize(np.abs(th_), A_) - 1, 0, nb_a - 1); iz = np.clip(np.digitize(seg[:, 2], Z_) - 1, 0, nb_z - 1)
+                k_ = int(sg[q] < 0)
+                want = Gmax[k_, ia, iz] + ON_TOP['gap_mm'] * MM
+                push = np.where(np.isfinite(want), np.maximum(want - rr_, 0), 0.0)
+                if push.max() <= 0:
+                    continue
+                hold_ = 1 - np.exp(-np.arange(len(seg)) / (FAIR_MM / SEG_MM))      # (none at the release: the head end stays)
+                push = _g1(push, FAIR_MM / SEG_MM, mode='nearest')
+                push = push * hold_
+                rn = rr_ + push
+                lines[i] = np.r_[l[:h_], np.c_[SF.AXIS[0] + rn * np.sin(th_), SF.AXIS[1] - rn * np.cos(th_), seg[:, 2]]]
+                sides_over += 1
+        log('on_top %s' % dict(lines=int(inner.sum()), lifted=lifted, sides_over=sides_over, order=ON_TOP.get('order')))
     # gauges (the recipe's): rank swaps between neighbours, lines turning back, one sink per basin, the photo's widths
     g = {}
     for nm, b in (('front', 2), ('back', 3)):
@@ -1561,12 +1602,12 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
     g['half_width'] = {str(zq): round(float(np.percentile([abs(l[np.argmin(np.abs(l[:, 2] - zq)), 0]) for l in A if l[-1, 2] < zq], 98)), 3)
                        for zq in (0.52, 0.2, -0.15)}
     g['half_width_photo'] = {'0.52': 0.45, '0.2': 0.54, '-0.15': 0.63}
-    g['front_inner_edge_at_-0.15'] = round(float(np.percentile([abs(l[np.argmin(np.abs(l[:, 2] + 0.15)), 0]) for l, b in zip(lines, basin)
-                                                                if b == 2 and l[-1, 2] < -0.15], 2)), 3)
+    _fe = [abs(l[np.argmin(np.abs(l[:, 2] + 0.15)), 0]) for l, b in zip(lines, basin) if b == 2 and l[-1, 2] < -0.15]
+    g['front_inner_edge_at_-0.15'] = round(float(np.percentile(_fe, 2)), 3) if _fe else None   # (none since the front is cut at the jaw)
     g['ends_z_p5'] = round(float(np.percentile([l[-1, 2] for l in A], 5)), 3)
     log('field2 %s' % g)
     # (the tips' final upward bend, after the gauges: 'lines_turning_up' counts faults in the fall, and this turn is meant)
-    lines = [_tip_flick(l, *(TIP_FLICK['fringe'] if basin[i] == 0 else TIP_FLICK['fall'])) if basin[i] >= 0 else l
+    lines = [_tip_flick(l, *(TIP_FLICK['fringe'] if basin[i] == 0 else TIP_FLICK['side'] if basin[i] in (1, 2) else TIP_FLICK['fall'])) if basin[i] >= 0 else l
              for i, l in enumerate(lines)]
     return dict(line=lines, basin=basin, hairs=hairs, root=x['root'], sec=sec, release=hand, kind=kind, gauges=g)
 
