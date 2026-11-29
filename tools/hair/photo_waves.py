@@ -648,7 +648,11 @@ FACE_KEEP = 1.15            # MEASURED (the photo's face crop): beside the face 
 FACE_KEEP_Z = (0.56, 0.20)  # the front edge swings back to it between the temple and the cheekbone (ghd, Sam Villa: the
                             # pieces by the face are dried and cut 'flowing away from the face')
 STACK_MM = (1.5, 10.0)      # DRAFT: the fall's thickness: the innermost hair's stand-off and the outermost's
-WAVE_OUT_Z = 0.46           # John 2026-11-29: "begin the curve of the sides earlier, first curve begins around the temples". The
+WAVE_ROOT_MM = (15.0, 60.0)  # the wave grows in along the hair from this far off its root to this far (John 2026-11-29: "the root
+                            # looks like straight hair"; wavy hair lies straight only for its first centimetre or two. DRAFT lengths)
+WAVE_HEAD = (1.0, 1.0, 0.2)  # on the head: the wave's share across, its share as lift off the scalp, and the least radius the
+                            # swing round the head is reckoned at (near the crown a swing round the axis would spin the hair)
+WAVE_OUT_Z = 0.57           # MEASURED on the photo 2026-11-29: the outline's first full bulge is at the temple, z 0.57 (was 0.46). John 2026-11-29: "begin the curve of the sides earlier, first curve begins around the temples". The
                             # height at which the sides' wave is first fully out (it was at the release, z 0.56, where the wave
                             # has no size yet, so the first curve seen was a whole wave lower, at the chin); it grows in from
                             # the release (WAVE start_z) to full by the cheekbone (full_z)
@@ -1426,7 +1430,15 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             R_s = gaussian_filter1d(R, nf, mode='nearest'); R_s = R_s + (R[0] - R_s[0]) * fade
             R = np.maximum(R_s, gaussian_filter1d(Rb(np.c_[sg[q] * a, z]), nf, mode='nearest') + stack[q] - over0 * fade)
         base[i] = _join(np.r_[paths[i][:hand[i]], np.c_[SF.AXIS[0] + R * np.sin(sg[q] * a), SF.AXIS[1] - R * np.cos(sg[q] * a), z]], hand[i])
-        Wv = SF.sm(WAVE['start_z'], WAVE['full_z'], z) * WAVE['amp_hh']
+        # (John 2026-11-29: "get wavy hair correct, the root looks like straight hair". The wave grew in by HEIGHT, from
+        # the release to the cheekbone, so every hair lay ruled straight over the whole head and waved only below it.
+        # Wavy hair waves from a short way off its ROOT: the wave now grows in along the hair, over WAVE_ROOT_MM from
+        # its root, on the head as in the fall. MEASURED on the photo: the outline is at its first full bulge at the
+        # temple, z 0.57, and pinched in at the eye, z 0.41.)
+        hd_ = paths[i][:hand[i]]
+        s_hd = np.r_[0, np.cumsum(np.linalg.norm(np.diff(hd_, axis=0), axis=1))] if len(hd_) > 1 else np.zeros(len(hd_))
+        s_fl = (s_hd[-1] if len(s_hd) else 0.0) + np.arange(len(z)) * SEG_MM * MM
+        Wv = SF.sm(WAVE_ROOT_MM[0] * MM, WAVE_ROOT_MM[1] * MM, s_fl) * WAVE['amp_hh']
         psi = 2 * np.pi * (WAVE_OUT_Z - z) / lam + phase[q]               # (by height, not by each hair's own start:
                                                                           #  neighbours swing together)
         a = a + Wv * np.sin(psi) / np.maximum(R - stack[q] + np.mean(STACK_MM) * MM, 0.05) * SF.sm(np.pi, np.pi - 0.35, a)   # (the S across the fall; none at the
@@ -1434,7 +1446,18 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         R = R + 0.5 * Wv * np.cos(psi)                                    # (and half as much out of it, a quarter wave on:
         th = sg[q] * a                                                    #  the ribbon turns as it swings)
         low = np.c_[SF.AXIS[0] + R * np.sin(th), SF.AXIS[1] - R * np.cos(th), z]
-        lines[i] = _join(np.r_[paths[i][:hand[i]], low], hand[i])
+        if len(hd_) > 3 and WAVE_HEAD[0] > 0:
+            # (the same wave on the head: the hair swings round the head by it, and stands off the scalp by half of it
+            # at each crest, so the top reads as waved hair with lift, not as a ruled cap)
+            Wh = SF.sm(WAVE_ROOT_MM[0] * MM, WAVE_ROOT_MM[1] * MM, s_hd) * WAVE['amp_hh'] * WAVE_HEAD[0]
+            ph_ = 2 * np.pi * (WAVE_OUT_Z - hd_[:, 2]) / lam + phase[q]
+            dx_, dy_ = hd_[:, 0] - SF.AXIS[0], hd_[:, 1] - SF.AXIS[1]; Rh = np.hypot(dx_, dy_)
+            ah = np.arctan2(dx_ * sg[q], -dy_)
+            ah = ah + Wh * np.sin(ph_) / np.maximum(Rh, WAVE_HEAD[2]) * SF.sm(np.pi, np.pi - 0.35, np.abs(ah))
+            nrm_ = hd_ - np.asarray(SF.CENTRE); nrm_ = nrm_ / np.maximum(np.linalg.norm(nrm_, axis=1, keepdims=True), 1e-9)
+            hd_ = np.c_[SF.AXIS[0] + Rh * np.sin(ah) * sg[q], SF.AXIS[1] - Rh * np.cos(ah), hd_[:, 2]] \
+                + nrm_ * (WAVE_HEAD[1] * 0.5 * Wh * (1 + np.cos(ph_)))[:, None]
+        lines[i] = _join(np.r_[hd_, low], hand[i])
         basin[i] = 1 if kind[i] == 2 else (2 if front[q] else 3)
         sec[i] = int(a0[q] / (np.pi / SECTORS))
     # the back's forward slices rest ON the front fall: each node, once it has come round the shoulder, stands at least
