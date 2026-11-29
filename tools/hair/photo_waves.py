@@ -621,15 +621,13 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # span they left, over this height (HH) below the head. Without it the side view showed the neck in
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
-ON_TOP_CHEEK = dict(z=0.25, a=(55.0, 85.0), off_mm=4.0, share=0.40, w=1.0)   # the forward section crosses the cheek at this
-                            # height, at these angles round the head (degrees from the front, nearest the middle on the chest the
-                            # farthest forward), this far off the skin, held at this share along it (John 2026-11-29)
-ON_TOP_NECK = dict(n=4, off_mm=4.0, w=1.0)   # and from the cheek to the collarbone it follows the neck: held this far off the skin
-                            # at n heights between (John 2026-11-29: "force the back hair to follow the silhouette of the neck")
-ON_TOP_FAN = dict(x=(0.22, 0.42), off_mm=2.0, turn=0.30, onto=0.15, via=(0.80, -0.38, 1.0))   # the forward section's foot across the chest, |x| in HH from the
-                            # middle out (MEASURED from the photo: the chest locks lie from 0.67 to 1.6 face half-widths out,
-                            # the cheekbone's |x| 0.30 being one), and its arrival: turned in toward the middle and onto the body;
-                            # via: (share along, z, weight) where it already lies spread across the chest, at the collarbone
+ON_TOP_HANG = dict(len_mm=335.0, seg_mm=5.0, every=4, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
+                   fill=0.03, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5))
+                            # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
+                            # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
+                            # -0.85; 380 mm hung to z -0.95, 335 to about -0.8); comb: its lower half drawn
+                            # forward and down (comb_dir) by 0.6 steps a pass for 1200 passes, then let go; fill: the share of
+                            # space loose styled hair takes (DRAFT); friction DRAFT
                             # occipital (root height, HH; the skull's centre is 0.56) and rest this far outside the front fall,
                             # eased in as they come round the shoulder (from in_z[0] to in_z[1])
 FRONT_CUT_Z = -0.12         # John 2026-11-29: "cut the sides so back can fall down properly" (circled at the jaw in the side view): the
@@ -1459,99 +1457,64 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             Rmax[:] = np.nan                                             # (the back section lies on the body: no front floor)
         lifted = 0
         if ON_TOP.get('solve'):
-            # (John 2026-11-29: "use solver to get proper smooth path for the back to front". The forward section is solved
-            # as ONE SHEET per side (solvers/hair/sheet_flow.py, as the fringe was): its columns run from where the hair
-            # leaves the head to its ends on the chest, the surface of least bending along and across the hairs, kept
-            # outside the body and the front fall (the table above) by the solver's contact. Each hair is a line on it,
-            # placed across by its order round the head, from its own release point.)
-            from scipy.interpolate import RegularGridInterpolator as _RGI
-            _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import sheet_flow as SH
-            Ac = 0.5 * (A_[1:] + A_[:-1]); Zc = 0.5 * (Z_[1:] + Z_[:-1])
+            # (John 2026-11-29: "scrap everything, research how to do it properly". The section's way to the chest was a
+            # sheet drawn through set points on the cheek, the neck and the collarbone. Hair has no path: it has a root,
+            # a length, a stiffness and a weight. The section is now HUNG (solvers/hair/hang_rods.py): each strand a rod
+            # from where it leaves the head, combed forward over the shoulder and let go, at rest under gravity on the
+            # body with friction and among its own hair. Where it lies on the neck, the shoulder and the chest is the
+            # rest state's. Hung alone it falls straight behind the shoulder: bringing it forward is the styling.)
+            _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import hang_rods as HR
+            HG = ON_TOP_HANG
+            sdf = _cached(cache, 'bodysdf', (head_key, HG['voxel_mm'], open(HR.__file__).read().split('def _sample')[0]),
+                          lambda: HR.body_field(lambda X_: depth(X_) > 0, (-0.95, -0.8, -1.1), (0.95, 0.85, 0.8), HG['voxel_mm'] * MM), log)
+            qs = [q for q in range(len(hang)) if inner[q]]
+            sgm = HG['seg_mm'] * MM
+            Nn = int(HG['len_mm'] / HG['seg_mm']) + 2
+            X0 = np.zeros((len(qs), Nn, 3)); nn = np.zeros(len(qs), int); cdir = np.zeros((len(qs), 3))
+            for j, q in enumerate(qs):
+                l = lines[hang[q]]; h_ = hand[hang[q]]; P_ = l[h_]
+                T_ = l[h_] - l[max(h_ - 3, 0)]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
+                own = np.linalg.norm(np.diff(l[h_:], axis=0), axis=1).sum()
+                nn[j] = min(int(max(own, HG['len_mm'] * MM) / sgm) + 1, Nn)
+                X0[j] = P_ + np.arange(Nn)[:, None] * sgm * np.array([0.0, 0.0, -1.0])       # (hanging straight down: the start)
+                X0[j, 1] = P_ + T_ * sgm
+                cdir[j] = np.array(HG['comb_dir']) / np.linalg.norm(HG['comb_dir'])
+            # (solved on every HG['every']th strand, each standing for that many; the rest are laid between their two
+            # solved neighbours in the order round the head)
+            ev = HG['every']; sel = np.zeros(len(qs), bool)
             for sd_ in (1.0, -1.0):
-                qs = [q for q in range(len(hang)) if inner[q] and sg[q] == sd_]
-                if len(qs) < 8:
-                    continue
-                k_ = int(sd_ < 0)
-                # (the front fall's outer face, smoothed: a cell's maximum carries one wave crest's outlier. Above the
-                # shoulder the section is still on its own way round the head and the front fall's flare there is not a
-                # floor: the first solve stood the section 13 mm out beside the cheek in two loops)
-                from scipy.ndimage import gaussian_filter as _gf
-                fin = np.isfinite(Rmax[k_])
-                Rf = _gf(np.where(fin, Rmax[k_], 0.0), 1.2) / np.maximum(_gf(fin.astype(float), 1.2), 1e-6) * (_gf(fin.astype(float), 1.2) > 0.2)
-                RfI = _RGI((Ac, Zc), Rf, bounds_error=False, fill_value=0.0)
-                clr = ON_TOP['gap_mm'] * MM
-
-                def gap(X, sd_=sd_, RfI=RfI):
-                    dx = X[:, 0] - SF.AXIS[0]; dy = X[:, 1] - SF.AXIS[1]; R = np.hypot(dx, dy)
-                    th_ = np.arctan2(dx * sd_, -dy); a_ = np.clip(np.abs(th_), 0, np.pi)
-                    fb_ = Rb(np.c_[np.clip(sd_ * a_, -np.pi, np.pi), X[:, 2]]) + STACK_MM[1] * MM
-                    fl_ = fb_ + np.maximum(RfI(np.c_[a_, X[:, 2]]) + clr - fb_, 0) * SF.sm(ON_TOP['in_z'][0], ON_TOP['in_z'][1], X[:, 2])
-                    nrm = np.c_[dx / np.maximum(R, 1e-9), dy / np.maximum(R, 1e-9), np.zeros(len(X))]
-                    return R - fl_, nrm
-                rk = np.argsort(np.argsort([a0[q] for q in qs])) / (len(qs) - 1)
-                Nu = ON_TOP['columns']
-                col = np.minimum((rk * Nu).astype(int), Nu - 1)
-                P0 = np.zeros((Nu, 3)); T0 = np.zeros((Nu, 3)); P1 = np.zeros((Nu, 3))
-                for c_ in range(Nu):
-                    mm_ = [qs[j] for j in np.where(col == c_)[0]]
-                    st_ = [lines[hang[q]][hand[hang[q]]] for q in mm_]
-                    tg_ = [lines[hang[q]][hand[hang[q]]] - lines[hang[q]][max(hand[hang[q]] - 3, 0)] for q in mm_]
-                    P0[c_] = np.mean(st_, 0); t_ = np.mean(tg_, 0); T0[c_] = t_ / max(np.linalg.norm(t_), 1e-12)
-                    P1[c_] = np.mean([lines[hang[q]][-1] for q in mm_], 0)
-                # (John 2026-11-29: "don't end in tips, it should flow inwards like the picture". The ends' own mean put
-                # the section's foot in a 2 cm knot under the collarbone and it reached the chest edge-on, a rope from the
-                # front. The foot is spread ACROSS the chest instead (ON_TOP_FAN, MEASURED from the photo), each column
-                # keeping its side of the order it already took, and arrives turned in toward the middle and onto the body)
-                if ON_TOP_FAN:
-                    o_ = np.argsort(np.argsort(np.abs(P1[:, 0])))
-                    P1[:, 0] = sd_ * np.interp(o_ / (Nu - 1), [0, 1], ON_TOP_FAN['x'])
-                    P1[:, 2] = np.mean(P1[:, 2])
-                    g1, n1 = gap(P1); P1 = P1 - n1 * (g1 - ON_TOP_FAN['off_mm'] * MM)[:, None]
-                    T1 = np.c_[-sd_ * ON_TOP_FAN['turn'] * np.ones(Nu), np.zeros(Nu), -np.ones(Nu)]
-                    T1 = T1 - n1 * ON_TOP_FAN['onto']; T1 /= np.linalg.norm(T1, axis=1, keepdims=True)
-                    # (and it crosses the collarbone already spread, so it falls straight down the chest from there: with
-                    # its foot alone spread it came over the shoulder edge-on and ran in on a slant, a rope from the front)
-                    Wv = P1.copy(); Wv[:, 2] = ON_TOP_FAN['via'][1]
-                    gw, nw = gap(Wv); Wv = Wv - nw * (gw - ON_TOP_FAN['off_mm'] * MM)[:, None]   # (on the skin: it follows the neck's silhouette)
-                    via_ = ((ON_TOP_FAN['via'][0], Wv, ON_TOP_FAN['via'][2]),); log('on_top_via %s' % np.round(Wv[::5], 3).tolist())
-                    if ON_TOP_CHEEK:
-                        # (John 2026-11-29: "the solver is wrong: get rid of the pink and run the solver so it can cross the
-                        # cheeks, then add pink". The section comes forward ACROSS THE CHEEK, beside the face, and falls to
-                        # the chest from there; the face frame and front fall are laid over it afterwards. Held at the
-                        # cheek's height, the columns that end nearest the middle the farthest forward)
-                        ac = np.radians(np.interp(o_ / (Nu - 1), [0, 1], ON_TOP_CHEEK['a']))
-                        Wc = np.c_[SF.AXIS[0] + sd_ * 0.6 * np.sin(ac), SF.AXIS[1] - 0.6 * np.cos(ac), np.full(Nu, ON_TOP_CHEEK['z'])]
-                        gc, nc = gap(Wc); Wc = Wc - nc * (gc - ON_TOP_CHEEK['off_mm'] * MM)[:, None]
-                        via_ = ((ON_TOP_CHEEK['share'], Wc, ON_TOP_CHEEK['w']),) + via_
-                        # (John 2026-11-29: "force the back hair to follow the silhouette of the neck". Between the cheek and
-                        # the collarbone the free sheet stood 30 to 50 mm off the neck, a swoop through the air under the
-                        # jaw. It is held on the neck, ON_TOP_NECK['off_mm'] off the skin, at each of ON_TOP_NECK['n']
-                        # heights, its angle round the neck carried from the cheek's to the collarbone's)
-                        av = np.arctan2(sd_ * (Wv[:, 0] - SF.AXIS[0]), -(Wv[:, 1] - SF.AXIS[1]))
-                        for f_ in np.linspace(0, 1, ON_TOP_NECK['n'] + 2)[1:-1]:
-                            a_n = ac * (1 - f_) + av * f_
-                            Wn = np.c_[SF.AXIS[0] + sd_ * 0.6 * np.sin(a_n), SF.AXIS[1] - 0.6 * np.cos(a_n),
-                                       np.full(Nu, ON_TOP_CHEEK['z'] * (1 - f_) + ON_TOP_FAN['via'][1] * f_)]
-                            for _ in range(3):                           # (onto the skin along its own normal)
-                                gn, nn = gap(Wn); Wn = Wn - nn * (gn - ON_TOP_NECK['off_mm'] * MM)[:, None]
-                            via_ = via_ + ((ON_TOP_CHEEK['share'] * (1 - f_) + ON_TOP_FAN['via'][0] * f_, Wn, ON_TOP_NECK['w']),)
-                        log('on_top_cheek %s' % np.round(Wc[::5], 3).tolist())
-                else:
-                    T1 = np.tile([0.0, 0.0, -1.0], (Nu, 1)); via_ = ()
-                key = (_code_key(body_radius, field2), repr(ON_TOP), repr(ON_TOP_FAN), repr(ON_TOP_CHEEK), repr(ON_TOP_NECK), P0.round(5).tobytes(), P1.round(5).tobytes(), np.nan_to_num(Rmax[k_]).round(5).tobytes(), _solver_src())
-                sheet, srep = _cached(cache, 'ontop%+d' % sd_, key,
-                                      lambda: SH.solve(P0, T0, P1, T1, gap, Nv=ON_TOP['rows'], across=ON_TOP['across'], via=via_, log=log), log)
-                log('on_top_sheet %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in srep.items()})
-                Xl = SH.lines(sheet, rk)
-                v_ = np.linspace(0, 1, Xl.shape[1])[:, None]
-                for j, q in enumerate(qs):
-                    i = hang[q]; h_ = hand[i]; l = lines[i]
-                    x_ = Xl[j] + (l[h_] - Xl[j, 0])[None] * (1 - SF.sm(0.0, 0.4, v_)) ** 2       # (from its own release point)
-                    s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(x_, axis=0), axis=1))]
-                    tt = np.arange(0, s_[-1], step)
-                    x_ = np.c_[[np.interp(tt, s_, x_[:, c]) for c in range(3)]].T
-                    lines[i] = _join(np.r_[l[:h_], x_], h_)
-                    lifted += 1
+                ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_])
+                ks = ks[np.argsort([a0[qs[j]] for j in ks])]
+                sel[ks[::ev]] = True; sel[ks[-1:]] = True
+            hw = np.array([hairs[hang[q]] for q in qs]) * (len(qs) / max(sel.sum(), 1))
+            key = (head_key, repr(HG), X0[sel, :2].round(5).tobytes(), nn[sel].tobytes(), open(HR.__file__).read())
+            Xs, hrep = _cached(cache, 'hang', key,
+                               lambda: HR.solve(X0[sel], nn[sel], sdf, sgm, hairs=hw[sel], passes=HG['passes'], gravity=HG['gravity'],
+                                                bend=HG['bend'], bend_tip=HG['bend_tip'], clear=HG['clear_mm'] * MM,
+                                                friction=HG['friction'], fill_rest=HG['fill'], fill_voxel=HG['fill_voxel_mm'] * MM,
+                                                comb=(cdir[sel], HG['comb'][0], HG['comb'][1], HG['comb'][2]), mm=MM, log=log), log)
+            log('on_top_hang %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in hrep.items()})
+            Xa = np.zeros_like(X0); Xa[sel] = Xs
+            for sd_ in (1.0, -1.0):
+                ks = np.array([j for j, q in enumerate(qs) if sg[q] == sd_])
+                ks = ks[np.argsort([a0[qs[j]] for j in ks])]
+                sv = np.where(sel[ks])[0]
+                for r_, j in enumerate(ks):
+                    if sel[j]:
+                        continue
+                    b_ = np.searchsorted(sv, r_); lo_, hi_ = sv[max(b_ - 1, 0)], sv[min(b_, len(sv) - 1)]
+                    w_ = 0.0 if hi_ == lo_ else (r_ - lo_) / (hi_ - lo_)
+                    Xa[j] = Xa[ks[lo_]] * (1 - w_) + Xa[ks[hi_]] * w_
+                    nn[j] = min(nn[j], nn[ks[lo_]], nn[ks[hi_]])
+            v_ = (np.arange(Nn) * HG['seg_mm'])[:, None]
+            for j, q in enumerate(qs):
+                i = hang[q]; h_ = hand[i]; l = lines[i]
+                x_ = Xa[j, :nn[j]] + (l[h_] - Xa[j, 0])[None] * np.exp(-v_[:nn[j]] / 40.0)      # (from its own release point)
+                s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(x_, axis=0), axis=1))]
+                tt = np.arange(0, s_[-1], step)
+                x_ = np.c_[[np.interp(tt, s_, x_[:, c]) for c in range(3)]].T
+                lines[i] = _join(np.r_[l[:h_], x_], h_)
+                lifted += 1
         for q, i in enumerate(hang):
             if not inner[q] or ON_TOP.get('solve'):
                 continue
@@ -1695,7 +1658,7 @@ LOCK_PHASE = 0.5            # rad: a lock's own wave phase against its side's (w
 LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall with it (the locks part in depth)
 
 
-ON_TOP_END = dict(share=0.22, in_mm=8.0, body_mm=10.0, gather=0.95)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;
+ON_TOP_END = dict(share=0.22, in_mm=0.0, body_mm=0.0, gather=0.95)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;
                                                          # at in_mm 22 the two sides met in a point on the breastbone)
                                                          # middle of the chest and this much onto the body (John 2026-11-29: "it should flow inwards like the picture")
 TIP_T, TIP_K, TIP_CUT = 0.22, 0.85, 0.7   # DRAFT: the share of a lock's fall over which it draws to a tip, how far in, and how much

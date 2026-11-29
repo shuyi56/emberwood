@@ -346,6 +346,39 @@ set on the normal component. John 2026-11-29: "you need a 3d solver, treat bangs
 
 Also used for the back section that comes forward over the shoulder (`photo_waves.ON_TOP`, 2026-11-29): one sheet a side from where the hair leaves the head to its ends on the chest, kept outside the body and the front fall's outer face (smoothed table by angle and height, applied below `in_z[0]`). Cached per side (`ontop+1`, `ontop-1`). Round 61: no node inside, tightest bend 15 mm.
 
+### Hang rods: `hair/hang_rods.py` (PR #99)
+
+**What it is for.** Where hair comes to rest. Every strand is a rod hung from its root under gravity, on the body,
+among the other hair. Use it instead of drawing a section's way over the body: which hair ends in front of the
+shoulder, how it lies on the neck, how wide it lies on the chest are results of the rest state, never inputs. The
+photo hair's forward back section was first a sheet drawn through set points on the cheek, the neck and the collarbone
+(sheet flow with `via` curves); John rejected it four times in a row and it was scrapped for this.
+
+**In and out.** `sdf = body_field(inside, lo, hi, voxel)` makes the body's signed distance field from an inside test.
+`X, rep = solve(X0, n, sdf, seg, hairs=, rest=, under=, hold=, comb=, ...)`: `X0 [S, N, 3]` the start (nodes 0 and 1
+are the root and its leaving direction, pinned), `n` nodes per strand, `hairs` per strand (the fill's weight), `rest`
+a rest shape (none: straight; give the styled shape to keep a style under gravity), `under` hair already at rest as a
+fixed fill to lie on, `comb` the stylist's comb (the strand's end drawn one way for some passes, then let go). Out: the
+strands at rest and a report (`moved_mm`, `inside`, `on_body`, `fill_max`, `stretch_worst`, bend radius).
+
+**Run.** `import hang_rods as HR` with `tools/solvers/hair` on the path; `photo_waves.field2` calls it for the forward
+back section (`ON_TOP_HANG`), caching the field (`bodysdf`) and the rest state (`hang`) as stages.
+
+**Trouble looks like.** `moved_mm` over 0.5: not at rest, raise the passes. `inside` over 0: under the skin. A section
+that lies as a rope: `fill` too high. A draped section sliding back off the shoulder: the tension is not carried along
+the strand (it was, twice: restoring lengths from the root down only, then with a few local sweeps; `_lengths` now
+solves each strand's tensions together as one tridiagonal system). A section hung with no comb falls straight behind
+the shoulder: that is the physics, bringing it forward is the styling.
+
+**Use it when.** Long hair must lie on the neck, shoulders or chest, or one layer on another.
+
+**Grounded in.** Takahashi and Batty, "Rest Shape Optimization for Sag-Free Discrete Elastic Rods" (arXiv 2409.12362)
+and "Optimizing Parameters for Static Equilibrium of Discrete Elastic Rods with Active-Set Cholesky" (arXiv
+2412.16461): rods with stretch and bend, gravity, banded per-strand solves, the rest shape holding a style. Stuyck et
+al., "Quaffure" (arXiv 2412.10061): body contact as a penalty below a clearance on the signed distance, hair on hair as
+a penalty on density over the rest density, quasi-static rest by damped position-based relaxation. Friction, the fill
+and the stiffnesses are DRAFT.
+
 ### Tail lock rods: `hair/tail_lock_rods.py` (PR #97)
 
 **Purpose.** The locks of a ponytail in 3D: each lock is one Kirchhoff rod clamped at the tie and free at the tip,
