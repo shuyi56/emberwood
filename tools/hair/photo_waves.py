@@ -39,14 +39,17 @@ SEG_MM = 2.5
 N_HAIRS = 90000.0           # DRAFT: hairs on the scalp (the older grooms' budget; a scalp carries about 100,000, Robbins)
 RELEASE_Z = SF.CENTRE[2]    # the skin turns under below the skull's centre height: the hair leaves the head there
 PART_PUSH = 0.45            # DRAFT: the push away from the part against gravity along the skin (1: equal)
-FRINGE_ARCH_MM = (22.0, 8.0, 7.0)   # DRAFT: the arch's height off the root, how far it comes in again over the forehead, and the
+FRINGE_ARCH_MM = (22.0, 8.0, 1.5)   # (the flick was 7.0: 7 mm out over the last 15 mm of each hair, a 25 degree kick; with the ends point
+                            # cut, every tip kicked at its own height and they stood out as a brush, DRAWN 2026-11-30)
+                            # DRAFT: the arch's height off the root, how far it comes in again over the forehead, and the
                             # flick at the end (a 35 mm brush's radius is 17.5)
-FRINGE_PUSH = (0.45, 2.20)  # the same for the fringe, at the hairline and from the brow down: its inner edge runs from
+FRINGE_PUSH = (0.45, 2.20)  # the same for the fringe, at the hairline and from the brow down (overridden by FRINGE_CURL while BANG_FLOW is on)
                             # the part to the brow at |x| 0.12 and on out to the cheekbone at 0.30 (MEASURED)
 VOLUME_MM = 30.0            # DRAFT: a hanging lock keeps its stand-off from the skin and body up to this (hair lies on the
                             # hair under it); wavy_flow.hang_locks' `volume`
 LIFT_MM = (1.0, 28.0)       # MEASURED (photo): hair stands 9 mm off the skull at the top and about 24 mm at the eyes
 LIFT_PER_MM = 0.12          # DRAFT: lift gained per mm combed
+FRINGE_ARCH_DEPTH = 0.18    # DRAFT (HH): the root's depth behind the hairline at which a bang hair takes the whole arch
 FRINGE_LIFT_MM = 12.0       # DRAFT: the fringe stands off the forehead (ghd: 'lift at the base'; the photo shows its shadow
                             # under it). At 5 mm it lay on the skin
 # Sectioning (hairfinder, the seven-section parting: top, two sides, two crown, two nape, parted along the parietal ridge
@@ -86,7 +89,16 @@ FLARE = (0.055, 0.08)        # MEASURED (the photo's half-widths 0.45 at the eye
 SIDE_FLOW = dict(w=1.0, min=0.45, max=1.2, fwd=3.0, back=0.12, front=-0.10, in_mm=50.0, twist=1.0)   # DRAFT: how far the sides' comb takes the bangs' flow, the back sweep kept, the slope's cap
 SHAPE_OUT = ((0.56, 0.50, 0.20, -0.15, -0.40, -0.80, -1.20),      # MEASURED on the photo against the field (HH by height z):
              (0.00, 0.03, 0.09, 0.15, 0.14, 0.09, 0.05))          # how much farther out the photo's outline stands
-FRINGE_CURL = ((0.97, 0.88, 0.80, 0.66, 0.60, 0.56, 0.53, 0.50),    # TRACED on John's two drawn fringe lines (2026-11-29, the mean of the
+# MEASURED on the photo, 2026-11-30 (John: "the forehead should have a bell shape", "the bang needs to flow from the roots"):
+# the heading is the slope of the bare forehead's edge under the bangs (FRINGE_BELL), which is the innermost bang hair:
+# closed to z 0.83, out 30 degrees over the upper forehead (the bell's shoulder), 28 to 30 down it, 44 to 50 from the
+# brow to the cheekbone (its rim). It OVERRIDES the traced lines below at two places: on top of the head (40 degrees
+# out from the root: hair rooted 60 mm back on the part had moved 0.09 HH aside by the hairline and the forehead
+# stood open to the top, MEASURED, where the photo is closed) and at the ends (78 to 86, level: the ends ran out
+# sideways at the brow as wings, where the photo's ends come down the cheekbone, FRINGE_END_DIR).
+FRINGE_CURL = ((0.97, 0.88, 0.83, 0.79, 0.72, 0.65, 0.59, 0.53, 0.50),
+               (4.0, 8.0, 30.0, 30.0, 28.0, 30.0, 44.0, 50.0, 50.0))
+_FRINGE_CURL_WAS = ((0.97, 0.88, 0.80, 0.66, 0.60, 0.56, 0.53, 0.50),    # TRACED on John's two drawn fringe lines (2026-11-29, the mean of the
                (40.0, 30.0, 14.0, 14.0, 30.0, 55.0, 78.0, 86.0))     # two sides, from the part): height z (HH), and the heading there,
                                                                      # degrees out from straight down: out at the part (the bell's
                                                                      # shoulder), steep down the forehead to the brow, then a quick
@@ -95,7 +107,9 @@ FRINGE_END = (0.44, 0.42, -0.04)  # TRACED: where the fringe ends: a floor heigh
                                   # far back round the head it may run (y)
 BACK_SWEEP = 0.9            # DRAFT: the pull back along the skin against gravity, at the face frame
 FALL_CARRY = 0.12           # DRAFT (HH): below the head the hair keeps turning the way it left for about this drop
-FRINGE_HANG_Z = 0.66        # DRAFT: below the forehead's bulge the fringe hangs free of the skin
+FRINGE_HANG_Z = 0.46        # was 0.66: from there the bangs dropped plumb, so none reached the cheekbone and all ended in one
+                            # blunt line at the brow, SEEN 2026-11-30; the photo's ends lie on the temple down to the cheekbone
+_FRINGE_HANG_Z_WAS = 0.66        # DRAFT: below the forehead's bulge the fringe hangs free of the skin
 FRINGE_RAD = 0.70           # DRAFT: the fringe section's half-angle round the head
 FRINGE_DEPTH = 0.30         # DRAFT (HH): the bang section's depth behind the hairline at the part, falling to 0 at FRINGE_RAD. 66 mm (John 2026-11-28: "begin the bangs farther back"; at 22 mm the bang was a thin strip at the hairline, at 44 mm it still started in front of the lift)
 FRAME_RAD, FRAME_DEPTH = 1.45, 0.20     # DRAFT: face framing: in front of the ears, this far behind the hairline
@@ -117,7 +131,16 @@ WAVE = dict(start_z=0.56, full_z=0.42, lam_hh=0.43, amp_hh=0.045)    # TRACED on
                             # at 234 px a head: 0.43 HH; swing 13 px: 0.055 HH peak, 0.045 kept). Before: 0.33, 0.04
 
 
-BANG_FROM_ROOTS = True      # the bang section flows with the face frame from its roots and is only cut apart (see build)
+BANG_CURTAIN_CUT = True      # the bangs end on the photo's curtain line (brow at |x| 0.17, cheekbone at 0.27). With only the traced
+                            # floor and temple (FRINGE_END) they ran on round the temple to |x| 0.42, where the skin faces
+                            # sideways and a heading held in the front view turns the tips forward: DRAWN 2026-11-30, hooked
+                            # tips, a brush of ends at the brow in the side view
+BANG_FROM_ROOTS = False     # True: the bang section is face-frame hair, swept and hung with it (tried 2026-11-30: swept, it
+                            # ran past its cut line to the cheeks; hung from the forehead, it stood out as a brim in the side view)
+# (John 2026-11-30: "the bang needs to flow from the roots to get it correct, stop doing it separately". The bangs are
+# short: they lie on the forehead from root to tip, so their shape IS the comb's flow from their own roots (forward over the
+# hairline, opening outward as they come down, FRINGE_PUSH), ended on the curtain line, and stood up at the root by the
+# same root solve as every other hair. No sheet between pinned ends (FRINGE_SOLVE off), no lift patch (BANG_OVER off).)
 
 
 def curtain_z(ax):
@@ -208,13 +231,18 @@ def build(F, surf, n=24000, seed=11, log=print):
             behind = pos[J, 1] > crown_y
             rb = pos[J][:, :2] - np.array([0.0, crown_y]); rb /= np.maximum(np.linalg.norm(rb, axis=1, keepdims=True), 1e-9)
             b[behind, 0] = rb[behind, 0]; b[behind, 1] = rb[behind, 1]
-            push = np.where(kind[J] == 1, FRINGE_PUSH[0] + (FRINGE_PUSH[1] - FRINGE_PUSH[0]) * SF.sm(0.80, 0.56, pos[J, 2]), PART_PUSH)
+            # (the bang section's own comb, by its ROOTS (fr), whatever kind it is: forward over the hairline, opening
+            # outward as it comes down the forehead. It is part of the one flow: the same lines go on into the sweep
+            # and the hang. John 2026-11-30: "the forehead should have a bell shape"; flowing as plain face frame the
+            # section was swept back from the part and the forehead stood open to the hairline, 0.06 HH, MEASURED.)
+            bm_ = fr[J] if BANG_FROM_ROOTS else (kind[J] == 1)
+            push = np.where(bm_, FRINGE_PUSH[0] + (FRINGE_PUSH[1] - FRINGE_PUSH[0]) * SF.sm(0.80, 0.56, pos[J, 2]), PART_PUSH)
             d = g[None] + push[:, None] * b
-            d[kind[J] == 1, 1] -= 1.0                                   # (the fringe is combed forward over the hairline)
+            d[bm_, 1] -= 1.0                                   # (the fringe is combed forward over the hairline)
             # the top and the sides are directed diagonally back, away from the face (John 2026-11-28: "research how to
             # section properly, it shouldn't be straight here"; sections and directions in the note above BACK_SWEEP):
             # most at the face frame, none at the ear-to-ear parting, where the crown's pivot takes over
-            wf = SF.sm(SF.AXIS[1] + 0.04, -0.24, pos[J, 1]) * (kind[J] != 1) * ~behind
+            wf = SF.sm(SF.AXIS[1] + 0.04, -0.24, pos[J, 1]) * ~bm_ * ~behind
             d[:, 1] += BACK_SWEEP * wf * SF.sm(0.0, SWEEP_IN_MM, s_mm)       # ("more curved from top": the line leaves the
                                                                         #  part square to it and bows back as it runs)
             # (John 2026-11-29, flow lines drawn on the photo from the part over the sides of the head: "try flow lines on
@@ -309,7 +337,11 @@ def build(F, surf, n=24000, seed=11, log=print):
             # 35 mm brush), in again over the forehead, and the end flicked out ("flick the brush away from the face").
             # Round the head: down first, then out to the temple (the push below). The two together are a twisting S.
             fz = Q[:, 2] - (curtain_z(np.abs(Q[:, 0])) + feather[J])
-            lf = (1.0 + FRINGE_ARCH_MM[0] * SF.sm(0.0, 25.0, s_mm) - FRINGE_ARCH_MM[1] * SF.sm(30.0, 75.0, s_mm)
+            # (the arch is a long hair's: one rooted at the hairline has 35 to 55 mm to its cut, rose the whole 22 mm
+            # over its first 25 and ended there, standing straight out from the forehead. DRAWN 2026-11-30: the tuft on the
+            # forehead in the side view. The arch grows with the root's depth behind the hairline, none at the hairline.)
+            arch_ = FRINGE_ARCH_MM[0] * SF.sm(0.0, FRINGE_ARCH_DEPTH, d_hl[J])
+            lf = (1.0 + arch_ * SF.sm(0.0, 25.0, s_mm) - np.minimum(FRINGE_ARCH_MM[1], arch_) * SF.sm(30.0, 75.0, s_mm)
                   + FRINGE_ARCH_MM[2] * SF.sm(0.07, 0.0, fz)) * (0.8 + 0.4 * layer[J]) * MM
             if BANG_FLOW:                                                # (the fringe's roots stand as every other root does;
                 wsc = SF.sm(hl_z - 0.10, hl_z, Q[:, 2])                  #  past the hairline it comes down onto the forehead)
@@ -334,7 +366,8 @@ def build(F, surf, n=24000, seed=11, log=print):
             out[i].append(x)
         ax = np.abs(new[:, 0])
         if BANG_FLOW:                                                    # (the curl's own end: the temple, point cut)
-            done = (new[:, 2] <= z_end[I]) | ((kind[I] == 1) & ((new[:, 2] <= FRINGE_END[0] + feather[I]) | (ax >= FRINGE_END[1] - feather[I]) | (new[:, 1] >= FRINGE_END[2])))
+            done = (new[:, 2] <= z_end[I]) | ((kind[I] == 1) & ((new[:, 2] <= FRINGE_END[0] + feather[I]) | (ax >= FRINGE_END[1] - feather[I]) | (new[:, 1] >= FRINGE_END[2])
+                                                              | (BANG_CURTAIN_CUT & (new[:, 2] <= curtain_z(ax) + feather[I]))))
         else:
             done = (new[:, 2] <= z_end[I]) | ((kind[I] == 1) & (new[:, 2] <= curtain_z(ax) + feather[I]))
         live[I[done]] = False
@@ -1029,7 +1062,7 @@ def _root_arc(p, surf, hand_i):
     return q
 
 
-FRINGE_SOLVE = True          # the fringe by the endpoint solver (below); False: the comb's own lines with FRINGE_CURL
+FRINGE_SOLVE = False          # the fringe by the endpoint solver (below); False: the comb's own lines with FRINGE_CURL
 FRINGE_ENDS = ((0.24, 0.53), (0.34, 0.41))   # MEASURED on the photo (2026-11-29, John: "it should end at the cheeks like in the picture"; was ((0.20, 0.53), (0.44, 0.47)), out past the face): where the fringe's ends lie, from the
                              # innermost hair's (distance from the middle, height z) to the outermost's: along the brow to the temple
 FRINGE_END_DIR = (50.0, 72.0)   # MEASURED on the photo, innermost to outermost; was 4.0, level, which ran every end along the end edge into one cusp.         # degrees below level that an end arrives, heading out (the drawn lines' flat tails)
@@ -1076,7 +1109,10 @@ def _blue_origin(paths, hand, kind, sd, m, surf):
     return R, T / np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
 
 
-TIP_FLICK = dict(fringe=(22.0, 75.0), fall=(45.0, 110.0), side=(25.0, 40.0))   # side: John 2026-11-29 cut the sides at the jaw, and the fall's 110 deg flick stood their ends out level as wings. DRAFT (John 2026-11-29: "add a final upward bend to the bangs and the
+# (fringe was (22.0, 75.0): the last 22 mm of every bang turned 75 degrees out and up, which stood the tips out level from
+# the forehead and the temples. DRAWN 2026-11-30: these were "the tufts below the roots" John asked about, and the tuft
+# on the forehead in the side view. The photo's bang ends lift only slightly off the cheekbone: 18 degrees.)
+TIP_FLICK = dict(fringe=(22.0, 18.0), fall=(45.0, 110.0), side=(25.0, 40.0))   # side: John 2026-11-29 cut the sides at the jaw, and the fall's 110 deg flick stood their ends out level as wings. DRAFT (John 2026-11-29: "add a final upward bend to the bangs and the
                              # sides and back"): the length of the tip that bends (mm) and how far it turns (degrees), out from the
                              # head and up. The fall's tip, hanging straight down, ends 20 degrees above level
 
@@ -1577,6 +1613,11 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 T_ = l[h_] - l[max(h_ - 3, 0)]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
                 own = np.linalg.norm(np.diff(l[h_:], axis=0), axis=1).sum()
                 SW = (HG.get('sweep') or {}).get('frame' if grp[j] == 2 else 'fall') if grp[j] else None
+                if BANG_FROM_ROOTS and x['bang'][hang[q]]:
+                    # (the bangs are not swept back: the sweep laid them on the head down to the cheekbone, below their
+                    # own cut line, so no cut could shorten them and they hung over the eyes to the cheeks, SEEN. They
+                    # leave the forehead where their comb ends and hang from there to the curtain line.)
+                    SW = None
                 if SW and P_[1] < SW['y']:
                     # (John 2026-11-30: "get the hair out of the face". Hung from where it leaves the head at the
                     # forehead's corner, the front hair fell plumb in front of the cheek and stood 35 to 50 mm off the
@@ -1787,7 +1828,13 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 lines[i] = np.r_[l[:h_], np.c_[SF.AXIS[0] + rn * np.sin(th_), SF.AXIS[1] - rn * np.cos(th_), seg[:, 2]]]
                 sides_over += 1
         log('on_top %s' % dict(lines=int(inner.sum()), lifted=lifted, sides_over=sides_over, order=ON_TOP.get('order')))
+    hand_all = hand
     if ROOT_SOLVE['on']:
+        # (the bangs take part in the root solve: they lie on the head for their whole length)
+        hand = hand.copy()
+        for i in np.where(kind == 1)[0]:
+            if ROOT_SOLVE.get('bangs', True) and hand[i] < 6 and len(lines[i]) > 12:
+                hand[i] = len(lines[i]) - 1
         _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import hang_rods as HR
         from scipy.spatial import cKDTree as _KD
         RS = ROOT_SOLVE; sg_ = RS['seg_mm'] * MM
@@ -1909,6 +1956,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 d_, gg = HR._sample(hsdf, new); gg = gg / np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
                 new[1:] += (gg * np.maximum(RS['clear_mm'] * MM - d_, 0)[:, None])[1:]
             lines[i] = np.r_[new, l[h_ + 1:]]
+    hand = hand_all
     if BANG_OVER['on'] and ROOT_SOLVE['on']:
         # (John 2026-11-30: "what are those ... the tufts below the roots". The bangs lay 5 to 8 mm off the skin and the
         # swept side hair 15 to 20 mm, MEASURED: over the temples the side hair covered the bangs, and only their flicked
