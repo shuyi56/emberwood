@@ -1038,6 +1038,19 @@ FRINGE_FROM_BLUE = True      # the sheet's origin is the front fall's lines near
 
 
 FRINGE_ORIGIN_BACK = 0.5     # DRAFT: a step back along the part counts this much of a step away from it
+FRINGE_BELL = ((0.004, 0.830), (0.025, 0.790), (0.045, 0.750), (0.084, 0.698), (0.108, 0.646), (0.140, 0.593), (0.185, 0.550))
+FRINGE_BELL_W = 0.06
+FRINGE_CUT = 0.85            # the bangs are cut at this share of the sheet (John 2026-11-30, "the tufts below the roots"): the
+                             # sheet's last 15% bunches onto its pinned end edge and turns back toward the ear, DRAWN; every
+                             # tip there pointed its own way, and those were the tufts. The same lesson as BANG_END_AT (2026-11-29)
+BANG_OVER = dict(on=True, gap_mm=2.0, reach_mm=6.0, fair=3.0)   # DRAFT: the bangs lie this far over the hair under them (see field2)         # DRAFT: the weight each bell point holds the sheet with
+# MEASURED on the photo (2026-11-30, John: "the forehead should have a bell shape"): the bare forehead's half-width at each
+# height under the bangs, (half-width, z) in HH, from the photo scaled by the pupils (80 px apart = 0.28 HH, pupil row = z
+# 0.532). The bangs close over the middle down to z 0.83, open as a rounded top, run nearly straight down past the inner
+# brows (0.11 to 0.14 between z 0.65 and 0.59) and flare out to the cheekbones: a bell. Before, the sheet was held only at
+# the apex and the waist, and its inner edge ran as a pointed arch: 0.01 wide at z 0.75 (photo 0.045), 0.19 at z 0.59 (photo
+# 0.14), MEASURED by the solid-hair gauge. The innermost column runs through these points; the outer columns keep their
+# place between them and the outer curve (FRINGE_APEX, FRINGE_WAIST, FRINGE_ENDS' outermost values).
 FRINGE_APEX = (0.0, 0.15, 0.875, 0.25, 0.1)   # MEASURED on the photo: the two sides meet at the middle of the hairline (z 0.875)
                              # (innermost, outermost, height z); DRAFT: its share along the line, the weight
 
@@ -1163,7 +1176,20 @@ def fringe_flow(root, layer, surf, sd, seed=3, log=print, origin=None):
     def gap(X):
         d = X - SF.CENTRE; r = np.linalg.norm(d, axis=1); Ud = d / r[:, None]
         return r - (surf.radius(Ud) + cl), Ud
-    sheet, rep_ = SH.solve(R0, U0, P1, T1, gap, Nv=N, across=P['across'], via=((FRINGE_APEX[3], Ap, FRINGE_APEX[4]), (FRINGE_WAIST[3], Wp, FRINGE_WAIST[4])), log=log)
+    via = [(FRINGE_APEX[3], Ap, FRINGE_APEX[4])]
+    if FRINGE_BELL:
+        # (the bell: each traced point at its share along the innermost hair's way from the apex to its end, by arc length)
+        pin = np.array([[FRINGE_APEX[0], FRINGE_APEX[2]]] + [[w_, z_] for w_, z_ in FRINGE_BELL] + [[xa, za]])
+        sa = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pin, axis=0), axis=1))]; sh_ = FRINGE_APEX[3] + (1 - FRINGE_APEX[3]) * sa / sa[-1]
+        # (the outer curve at the same shares: apex, waist, end, outermost values)
+        ok_s = [FRINGE_APEX[3], FRINGE_WAIST[3], 1.0]
+        ox = np.interp(sh_, ok_s, [FRINGE_APEX[1], FRINGE_WAIST[1], xb]); oz = np.interp(sh_, ok_s, [FRINGE_APEX[2], FRINGE_WAIST[2], zb])
+        for k_ in range(1, len(pin) - 1):
+            xk = sd * (pin[k_, 0] + (ox[k_] - pin[k_, 0]) * tc); zk = pin[k_, 1] + (oz[k_] - pin[k_, 1]) * tc
+            via.append((sh_[k_], _on_front(xk, zk, surf, clr), FRINGE_BELL_W))
+    else:
+        via.append((FRINGE_WAIST[3], Wp, FRINGE_WAIST[4]))
+    sheet, rep_ = SH.solve(R0, U0, P1, T1, gap, Nv=N, across=P['across'], via=tuple(via), log=log)
     # the hairs: lines on the sheet
     tj = np.clip(t + 0.02 * rng.normal(size=n), 0, 1)
     X = SH.lines(sheet, (tj * Nu - 0.5) / (Nu - 1))
@@ -1174,7 +1200,7 @@ def fringe_flow(root, layer, surf, sd, seed=3, log=print, origin=None):
     X = SF.CENTRE + Ud * (r + dep)
     out = []
     for i in range(n):                                                  # (point cut: the ends ragged by a few nodes)
-        out.append(X[i, :N - int(rng.integers(0, 4))])
+        out.append(X[i, :int(round(N * FRINGE_CUT)) - int(rng.integers(0, 4))])
     rep_['hairs'] = n
     return out, rep_
 
@@ -1382,7 +1408,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         fm = np.where((kind == 1) & (x['root'][:, 0] * sd > 0))[0]
         if len(fm) > 3 and FRINGE_SOLVE:
             org = _blue_origin(paths, hand, kind, sd, len(fm), surf) if FRINGE_FROM_BLUE else None
-            fl, frep = _cached(cache, 'fringe%+d' % sd, (head_key, n, seed, _code_key(build, curtain_z, fringe_flow), repr((FRINGE_ENDS, FRINGE_END_DIR, FRINGE_M, FRINGE_CLEAR_MM, FRINGE_ON_HEAD, FRINGE_BACK, FRINGE_WAIST, FRINGE_FLICK_MM, FRINGE_FLICK_DEG, sorted(FRINGE_SHEET.items()), FRINGE_FROM_BLUE, FRINGE_APEX, FRINGE_ORIGIN_BACK, _code_key(_blue_origin))) + _solver_src()),
+            fl, frep = _cached(cache, 'fringe%+d' % sd, (head_key, n, seed, _code_key(build, curtain_z, fringe_flow), repr((FRINGE_BELL, FRINGE_BELL_W, FRINGE_ENDS, FRINGE_END_DIR, FRINGE_M, FRINGE_CLEAR_MM, FRINGE_ON_HEAD, FRINGE_BACK, FRINGE_WAIST, FRINGE_FLICK_MM, FRINGE_FLICK_DEG, sorted(FRINGE_SHEET.items()), FRINGE_FROM_BLUE, FRINGE_APEX, FRINGE_ORIGIN_BACK, _code_key(_blue_origin))) + _solver_src()),
                                lambda: fringe_flow(x['root'][fm], x['layer'][fm], surf, sd, log=log, origin=org), log)
             for i, l in zip(fm, fl):
                 lines[i] = l
@@ -1873,6 +1899,36 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 d_, gg = HR._sample(hsdf, new); gg = gg / np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
                 new[1:] += (gg * np.maximum(RS['clear_mm'] * MM - d_, 0)[:, None])[1:]
             lines[i] = np.r_[new, l[h_ + 1:]]
+    if BANG_OVER['on'] and ROOT_SOLVE['on']:
+        # (John 2026-11-30: "what are those ... the tufts below the roots". The bangs lay 5 to 8 mm off the skin and the
+        # swept side hair 15 to 20 mm, MEASURED: over the temples the side hair covered the bangs, and only their flicked
+        # tips came through it, as tufts beside the eyes. Curtain bangs are the front-most section and lie ON the side
+        # hair (the photo: their ends rest over the face frame at the cheekbones). Each bang node is now stood at least
+        # BANG_OVER['gap_mm'] over the outer face of the other hair under it (the highest within BANG_OVER['reach_mm']
+        # round it, by direction from the head's centre), faired along the hair, and never pushed in.)
+        from scipy.spatial import cKDTree as _KD2
+        from scipy.ndimage import gaussian_filter1d as _g1d
+        BO = BANG_OVER
+        oth = [l[:min(len(l), (hand[i] if hand[i] > 0 else len(l)) + 40)] for i, l in enumerate(lines) if basin[i] > 0]
+        Po = np.concatenate(oth); Po = Po[(Po[:, 1] < 0.1) & (Po[:, 2] > 0.3)]
+        Uo = Po - SF.CENTRE; Uo /= np.linalg.norm(Uo, axis=1, keepdims=True)
+        ho = HR._sample(hsdf, Po)[0]; kdo = _KD2(Uo)
+        lifted_b = 0
+        for i in np.where(basin == 0)[0]:
+            l = lines[i]
+            if len(l) < 4:
+                continue
+            d_, gg = HR._sample(hsdf, l); gg = gg / np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+            U_ = l - SF.CENTRE; r_ = np.linalg.norm(U_, axis=1); U_ /= r_[:, None]
+            nb = kdo.query_ball_point(U_, BO['reach_mm'] * MM / np.maximum(r_, 1e-6).mean())
+            want = np.array([ho[j].max() if len(j) else 0.0 for j in nb]) + BO['gap_mm'] * MM
+            up = np.maximum(want - d_, 0.0)
+            up[:2] = 0.0
+            up = np.maximum(_g1d(up, BO['fair']), 0.0) * SF.sm(0.0, 0.15, np.linspace(0, 1, len(l)))
+            if up.max() > 0:
+                lifted_b += 1
+            lines[i] = l + gg * up[:, None]
+        log('bang_over %s' % dict(lifted=lifted_b, of=int((basin == 0).sum())))
     # gauges (the recipe's): rank swaps between neighbours, lines turning back, one sink per basin, the photo's widths
     g = {}
     fw_ = np.zeros(len(lines), bool); fw_[hang[inner]] = True           # (the section combed forward is gauged apart: it
