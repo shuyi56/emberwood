@@ -2116,13 +2116,16 @@ SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 9
                             # its width into pieces of about `per` lines (by place across the fall, not by angle round the
                             # axis), each with its own phase of the lock's wave (sd ph_sd rad) and swing (1 +- amp), and each
                             # strand a little phase of its own (sd strand_ph rad)
-END_LOCKS = dict(on=True, per=28, t=0.30, k=0.85, k1=0.3, k_from=0.45, k_pow=1.5, cut=0.45, basins=(1, 2), flat=0.7,
+END_LOCKS = dict(on=True, per=28, t=0.30, k=0.85, k1=0.6, k_from=0.45, k_pow=1.5, k1_pow=1.0, cut=0.45, basins=(1, 2), flat=0.7,
                  curl_mm=(6.0, 12.0), curl_t=0.15, stray=0.01, stray_k=0.5, frame=dict(k1=0.0, k=0.6, curl=0.0))
                             # (r118, John 2026-11-30 "go for it" on toning down: the face frame's pieces gathered from the
                             # release into ropes that, each with its own wave phase, read as ringlets in the side view, and
                             # strays held at 0.2 of the pull stood out at the neck. The face frame (frame) now takes no
                             # primary gather, a lighter thin-lock pull and no end turn; strays 1% at half the pull; turns
                             # 6 to 12 mm. Were curl 8 to 16, stray 2% at 0.2)
+                            # (k1 0.6, linear (k1_pow 1): the pieces gather from higher up, so each front lock reads as a few
+                            # ribbons with gaps between them, as the photo's do; was 0.3 at tl^1.5, after the flat piece waves
+                            # removed the spiral that made this read as ringlets)
                             # John 2026-11-30: "thin locks to finish the ends, right now it's just one flat hair" (circled: the
                             # front falls' ends over the chest). The forward locks kept their full width to a soft cut (no
                             # tip draw for them: TIP_K is off on fwd_lock), so each side ended as one flat sheet. Over the last
@@ -2436,7 +2439,7 @@ def lock_fall(Fd, seed=5, log=print):
                 fr_ = E['frame'] if bl == 1 else dict(k1=1.0, k=1.0, curl=1.0)   # (the face frame: shares of each)
                 new = new.copy()
                 if PCc is not None:
-                    pc_ = PCc[piece[a_], ok]; g1 = kp * E['k1'] * (fr_['k1'] if bl == 1 else 1.0) * tl ** E['k_pow']
+                    pc_ = PCc[piece[a_], ok]; g1 = kp * E['k1'] * (fr_['k1'] if bl == 1 else 1.0) * tl ** E.get('k1_pow', E['k_pow'])
                     gg = good & ~np.isnan(pc_[:, 0])
                     new[gg] += (pc_[gg] - new[gg]) * g1[gg, None]
                     c_ = c_.copy(); c_[gg] += (pc_[gg] - c_[gg]) * g1[gg, None]            # (the thin lock goes with its piece)
