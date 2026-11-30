@@ -388,8 +388,17 @@ def main():
                                      head_key=SC.arr_key(B['surf'].u, B['surf'].r), tied=basin == 0)
         print('root solve', rrep, file=sys.stderr)
         if '--front-locks' in a:                                      # the unbound hair hung from its roots (root_solve.hang_free)
+            start = None
+            if '--loose' in a:                                        # (step 1's loose hang, loose_hang.py: the section starts as it hung)
+                from scipy.spatial import cKDTree
+                Lz = np.load(a[a.index('--loose') + 1])
+                j = cKDTree(Lz['roots']).query(paths[:, 0])[1]
+                start = np.full((len(paths), Lz['paths'].shape[1], 3), np.nan)
+                for i in np.where(basin == 1)[0]:
+                    start[i, :Lz['n'][j[i]]] = Lz['paths'][j[i], :Lz['n'][j[i]]]
             paths, hf = RS.hang_free(paths, basin == 1, B['surf'], F_, hairs.astype(float), FL.length_mm(paths[:, 0]),
-                                     cache=cache, head_key=SC.arr_key(B['surf'].u, B['surf'].r), group=FL.piece_of(paths[:, 0]))
+                                     cache=cache, head_key=SC.arr_key(B['surf'].u, B['surf'].r), group=FL.piece_of(paths[:, 0]),
+                                     start=start)
             print('unbound hair', hf, file=sys.stderr)
         gb = RS.gauge(P_root_before, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'before')
         ga = RS.gauge(paths, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'after', ref=P_root_before)

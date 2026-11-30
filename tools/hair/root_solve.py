@@ -339,7 +339,7 @@ def _coils(roots, n, N, sg, u, gph, ur, surf):
     return out
 
 
-def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11, group=None):
+def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11, group=None, start=None):
     """paths[sel] replaced by hairs of length_mm [P] hung from their roots (paths[:, 0]). Returns (paths, report)."""
     from scipy.spatial import cKDTree
     import hair_volume as HV
@@ -357,6 +357,16 @@ def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, 
     gr = np.zeros(len(idx), int) if group is None else np.asarray(group)[idx]
     X0 = _coils(roots, n, N, sg, SC.unit_hash(pk, seed + 2), 2 * np.pi * SC.unit_hash(gr, seed + 3), SC.unit_hash(pk, seed + 4), surf)
     rest = X0
+    if start is not None:
+        # (loose_hang.py's step 1: the hair as it hung loose among all the rest, settled again now that the rest is
+        # pulled back to the tie; unstyled, so no rest shape and no hold: John 2026-12-01, "roots not pulled back first,
+        # then only pull back some section")
+        X0 = np.zeros((len(idx), N, 3))
+        for k, i in enumerate(idx):
+            q = start[i]; q = q[~np.isnan(q[:, 0])]
+            sq = _arc(q)
+            X0[k] = np.c_[[np.interp(t, sq, q[:, c]) for c in range(3)]].T
+        rest = None
     hsdf = head_sdf(surf, cache, head_key)
     oth = np.where(~sel)[0]
     Q = paths[oth]; ok = ~np.isnan(Q[..., 0])
@@ -365,8 +375,9 @@ def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, 
     key = (head_key, SC.arr_key(X0, n, hairs[idx], rest, Q[ok], vol), sorted(FREE.items()), sorted(FREE_CURL.items()), HV.PACKING,
            SC.src_key(open(HR.__file__).read()))
     hold = np.full((len(idx), N), FREE_CURL['hold'])
+    sty = (X0, hold) if start is None else None
     Xr, rep = SC.cached(cache, 'hangfree', key, lambda: HR.solve(
-        X0, n, hsdf, sg, hairs=hairs[idx], rest=rest, under=(Q[ok], vol), styled=(X0, hold), passes=FREE['passes'], gravity=FREE['gravity'],
+        X0, n, hsdf, sg, hairs=hairs[idx], rest=rest, under=(Q[ok], vol), styled=sty, passes=FREE['passes'], gravity=FREE['gravity'],
         bend=FREE['bend'], bend_tip=FREE['bend_tip'], clear=FREE['clear_mm'] * MM, friction=FREE['friction'],
         fill_rest=HV.PACKING, fill_voxel=FREE['fill_voxel_mm'] * MM, mm=MM, log=log), keep=4, log=log)
     out = np.array(paths, float)
