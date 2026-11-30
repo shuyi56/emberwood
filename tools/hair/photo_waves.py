@@ -117,8 +117,12 @@ FRINGE_DEPTH = 0.30         # DRAFT (HH): the bang section's depth behind the ha
 FRAME_RAD, FRAME_DEPTH = 1.45, 0.20     # DRAFT: face framing: in front of the ears, this far behind the hairline
 LAYER_END = (0.02, -0.30)   # MEASURED on John's drawing over the photo (2026-11-29): the first layer hooks in at the jaw, the
                             # second ends at the shoulder line (z from the chin, HH)
-LAYER_PHASE = (0.6, 2.4)    # DRAFT: each layer's wave phase (rad): the second half a wave on, so it bulges where the first hooks in
+LAYER_PHASE = (0.6, 0.8)    # John 2026-11-30 "this one is too tight" (the lock beside the jaw): each layer's wave phase (rad).
+                            # At (0.6, 2.4) the second layer waved half a wave off the first, the two crossed below the jaw
+                            # and read as one tight twisted rope; nearly in step they read as one loose lock
 LAYER_HOOK = (12.0, 0.35)    # DRAFT: mm a layer's end turns in, and the share of its fall it turns over
+FRAME_WAVE = (0.7, 1.3)     # the face frame's swing and wavelength against WAVE's: the photo's face-framing pieces sweep
+                            # loosely past the jaw, looser than the fall below (at 1.0, 1.0 they made a tight S at the jaw)
 LAYER_RAG, LAYER_BLEND, LAYER_NEXT = 0.06, 0.10, -0.50   # DRAFT: a tier's ragged ends, and the grade behind the tiers into the lengths
 FRAME_END = (-0.25, 0.08)   # MEASURED: where the face-framing pieces end
 HEM_Z = -0.76               # MEASURED: the ends
@@ -2117,7 +2121,7 @@ SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 9
                             # axis), each with its own phase of the lock's wave (sd ph_sd rad) and swing (1 +- amp), and each
                             # strand a little phase of its own (sd strand_ph rad)
 END_LOCKS = dict(on=True, per=28, t=0.30, k=0.85, k1=0.6, k_from=0.45, k_pow=1.5, k1_pow=1.0, cut=0.45, basins=(1, 2), flat=0.7,
-                 curl_mm=(6.0, 12.0), curl_t=0.15, stray=0.01, stray_k=0.5, frame=dict(k1=0.0, k=0.6, curl=0.0))
+                 curl_mm=(3.0, 7.0), curl_t=0.15, stray=0.01, stray_k=0.5, frame=dict(k1=0.0, k=0.6, curl=0.0))
                             # (r118, John 2026-11-30 "go for it" on toning down: the face frame's pieces gathered from the
                             # release into ropes that, each with its own wave phase, read as ringlets in the side view, and
                             # strays held at 0.2 of the pull stood out at the neck. The face frame (frame) now takes no
@@ -2311,7 +2315,7 @@ def lock_fall(Fd, seed=5, log=print):
         lam_l = lam_l * (1 + TEX['lam'] * rng.uniform(-1, 1)) * (1 - (1 - TEX['layer_lam']) * short)
         st = 1.0
         if j in fixed:
-            a_s, l_s, z_s = (shape[j][0], shape[j][1], shape[j][2]) if j in shape else (1.0, 1.0, None)
+            a_s, l_s, z_s = (shape[j][0], shape[j][1], shape[j][2]) if j in shape else (FRAME_WAVE[0], FRAME_WAVE[1], None)
             amp_l, lam_l = a_s * (1 + TEX['tip_amp'] * fr), WAVE['lam_hh'] * l_s
             if z_s is not None:
                 st = SF.sm(z_s, z_s - 0.15, zz)                                   # (the lock hangs straight above its wave)
