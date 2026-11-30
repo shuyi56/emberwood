@@ -2110,8 +2110,13 @@ SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 9
                             # its width into pieces of about `per` lines (by place across the fall, not by angle round the
                             # axis), each with its own phase of the lock's wave (sd ph_sd rad) and swing (1 +- amp), and each
                             # strand a little phase of its own (sd strand_ph rad)
-END_LOCKS = dict(on=True, per=28, t=0.30, k=0.85, k1=0.5, k_from=0.45, k_pow=1.5, cut=0.45, basins=(1, 2), flat=0.7,
-                 curl_mm=(8.0, 16.0), curl_t=0.15, stray=0.02)
+END_LOCKS = dict(on=True, per=28, t=0.30, k=0.85, k1=0.3, k_from=0.45, k_pow=1.5, cut=0.45, basins=(1, 2), flat=0.7,
+                 curl_mm=(6.0, 12.0), curl_t=0.15, stray=0.01, stray_k=0.5, frame=dict(k1=0.0, k=0.6, curl=0.0))
+                            # (r118, John 2026-11-30 "go for it" on toning down: the face frame's pieces gathered from the
+                            # release into ropes that, each with its own wave phase, read as ringlets in the side view, and
+                            # strays held at 0.2 of the pull stood out at the neck. The face frame (frame) now takes no
+                            # primary gather, a lighter thin-lock pull and no end turn; strays 1% at half the pull; turns
+                            # 6 to 12 mm. Were curl 8 to 16, stray 2% at 0.2)
                             # John 2026-11-30: "thin locks to finish the ends, right now it's just one flat hair" (circled: the
                             # front falls' ends over the chest). The forward locks kept their full width to a soft cut (no
                             # tip draw for them: TIP_K is off on fwd_lock), so each side ended as one flat sheet. Over the last
@@ -2381,7 +2386,10 @@ def lock_fall(Fd, seed=5, log=print):
                 d_ = pc_ph[piece[a_]] + rng.normal(0, SUB_WAVE['strand_ph'])
                 env = env_ if np.ndim(env_) else np.full(len(zz), env_)
                 dw = WAVE['amp_hh'] * env[ok] * amp_l[ok] * (pc_amp[piece[a_]] * np.sin(psl[ok] + d_) - np.sin(psl[ok]))
-                do = LOCK_DEPTH_MM * MM * env[ok] * amp_l[ok] * (np.cos(psl[ok] + d_) - np.cos(psl[ok]))
+                do = SUB_WAVE.get('depth', 0.0) * LOCK_DEPTH_MM * MM * env[ok] * amp_l[ok] * (np.cos(psl[ok] + d_) - np.cos(psl[ok]))
+                # (depth 0: a piece waves in the plane of its fall. With a quarter-turned swing in depth as well, each
+                # piece made a helix, and once the ends gathered the pieces into ropes (END_LOCKS k1) they read as
+                # ringlets in the side view, r118 and r119. 2B waves are flat S bends, not spirals)
                 new = new + (tan[ok] * (sgn_ * dw)[:, None] + out[ok] * do[:, None]) * conv[:, None]
             if bl == 1 and LAYER_HOOK[0] > 0:
                 # (a layer's end turns in toward the neck, the hook John drew at the jaw on the photo: the round
@@ -2414,14 +2422,15 @@ def lock_fall(Fd, seed=5, log=print):
                 T_ = END_LOCKS['t']; E = END_LOCKS
                 c_ = SC[strip[a_], ok]
                 good = ~np.isnan(c_[:, 0])
-                kp = 0.2 if stray[a_] else 1.0                                  # (a stray keeps mostly out of its lock)
+                kp = E['stray_k'] if stray[a_] else 1.0                         # (a stray keeps partly out of its lock)
+                fr_ = E['frame'] if bl == 1 else dict(k1=1.0, k=1.0, curl=1.0)   # (the face frame: shares of each)
                 new = new.copy()
                 if PCc is not None:
-                    pc_ = PCc[piece[a_], ok]; g1 = kp * E['k1'] * tl ** E['k_pow']
+                    pc_ = PCc[piece[a_], ok]; g1 = kp * E['k1'] * (fr_['k1'] if bl == 1 else 1.0) * tl ** E['k_pow']
                     gg = good & ~np.isnan(pc_[:, 0])
                     new[gg] += (pc_[gg] - new[gg]) * g1[gg, None]
                     c_ = c_.copy(); c_[gg] += (pc_[gg] - c_[gg]) * g1[gg, None]            # (the thin lock goes with its piece)
-                g_ = kp * E['k'] * np.clip((tl - E['k_from']) / (1 - E['k_from']), 0, 1) ** E['k_pow']
+                g_ = kp * E['k'] * (fr_['k'] if bl == 1 else 1.0) * np.clip((tl - E['k_from']) / (1 - E['k_from']), 0, 1) ** E['k_pow']
                 new[good] = new[good] + (c_[good] - new[good]) * g_[good, None]
                 # flatness: the strand's offset from its thin lock's middle, pressed across the fall's depth
                 o_ = out[ok][good]; d_ = ((new[good] - c_[good]) * o_).sum(1)
@@ -2429,7 +2438,7 @@ def lock_fall(Fd, seed=5, log=print):
                 # the thin lock's end turns (the same for all its strands, so the lock bends as one)
                 end_s = 1.0 - E['cut'] * T_ * st_cut[strip[a_]]
                 u_ = np.clip((tl - (end_s - E['curl_t'])) / E['curl_t'], 0, 1)
-                new += tan[ok] * (curl_amt[strip[a_]] * MM * u_ * u_)[:, None] - out[ok] * (0.3 * abs(curl_amt[strip[a_]]) * MM * u_ * u_)[:, None]
+                new += (tan[ok] * (curl_amt[strip[a_]] * MM * u_ * u_)[:, None] - out[ok] * (0.3 * abs(curl_amt[strip[a_]]) * MM * u_ * u_)[:, None]) * fr_['curl']
                 # (the thin lock's end: its own length, and its outer strands end first, so it comes to a point)
                 end_t = 1.0 - END_LOCKS['cut'] * T_ * st_cut[strip[a_]] - 0.5 * T_ * r_in[a_] ** 1.5
                 keep = keep & (tl <= end_t)
