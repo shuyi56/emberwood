@@ -2,6 +2,7 @@
 Creator groom asset.
 
     python3 tools/hair/wavy_flow.py HEAD.json.gz GROOM_DIR CREATOR_STYLE.json.gz OUT_DIR [--strands 16000]
+            (GROOM_DIR photo-field: the photo groom as photo_render.py draws it, [--cache DIR] [--mannequin])
             [--fibres 24000] [--noise 1.0] [--no-mid-layer] [--rest-gain G]
 
 Writes OUT_DIR/asset-wavyFull.json (the page's strands asset: tools/face-creator/apply-hair-fidelity.py
@@ -501,9 +502,50 @@ def main():
     body = GR.character_body(bodies['warden'], bodies['mannequin'])
     coll, depth = colliders(surf, body)
     gain = opt('--rest-gain', REST_GAIN)
-    photo = gdir == 'photo'
+    photo = gdir in ('photo', 'photo-field')
     kind = None
-    if photo:
+    if gdir == 'photo-field':
+        # the photo groom as photo_render.py draws it (John 2026-11-30: "render now in face creator with the inner
+        # layers"): the flow field and its locks (photo_waves.field2, lock_fall), its fibres, then this file's finish
+        # (the mid layer of inner clumps, fairing, light, the cap). --cache shares photo_render.py's stage cache
+        import photo_waves as PW
+        import photo_render as PR
+        cache = opt('--cache', '') or None
+        # (the field hangs against the body the creator shows, the Warden's collar and cape: grown against the bare
+        # mannequin, as photo_render.py draws it, the falls came down inside her collar and the push out of it bent
+        # every lock out at the collar's top into a ledge, first creator shots 2026-11-30)
+        # --mannequin (John 2026-11-30, "no need for cape"): the hair on the bare mannequin, as rendered, and no
+        # drape body in the asset
+        if '--mannequin' in a:
+            coll, depth = colliders(surf, bodies['mannequin'])
+        dep = depth
+        Fd = PW.field2(F, surf, dep, opt('--lines', 16000), cache=cache, head_key=PR._md5(head))
+        Fd, _ = PW.lock_fall(Fd, log=log)
+        lk_line = np.asarray(Fd['lock'])
+        fp, hairs, basin = PR.fibres(Fd, opt('--per-root', 2))
+        # (fibres() drops lines under 4 points; the lock of each fibre, in its order)
+        lk = np.repeat([lk_line[i] for i, l in enumerate(Fd['line']) if len(l) >= 4], opt('--per-root', 2))
+        paths = [resample(q_, SEG_OUT_MM * MM) for q_ in fp]
+        lock = np.asarray(lk, int)
+        lockkey = np.asarray(basin, int) * 100000 + np.maximum(lock, 0)
+        kind = (np.asarray(basin) == 0).astype(int)
+        # each fibre's place out from its lock's middle (the lighting's "out", as hang_locks gives it): the lock's mean
+        # path by length along, the offset from it made a unit vector, weighted in below the release
+        lock_out = [np.zeros_like(q_) for q_ in paths]
+        for k_ in np.unique(lock[lock >= 0]):
+            ii = np.where(lock == k_)[0]
+            L = min(len(paths[i]) for i in ii)
+            mean = np.mean([paths[i][:L] for i in ii], axis=0)
+            for i in ii:
+                d_ = paths[i].copy(); d_[:L] -= mean; d_[L:] -= mean[-1]
+                n_ = np.linalg.norm(d_, axis=1, keepdims=True)
+                w_ = SF.sm(PW.RELEASE_Z, PW.RELEASE_Z - 0.1, paths[i][:, 2])[:, None]
+                lock_out[i] = d_ / np.maximum(n_, 1e-9) * w_
+        rr, rods = dict(source='photo_waves.lock_fall'), dict(X=[])
+        rep['photo'] = dict(lines=int(len(Fd['line'])), fibres=int(len(paths)), locks=int(len(np.unique(lock[lock >= 0]))))
+        rep['sides'] = dict(hair=side_gauge(paths, hairs))
+        log('photo-field %s' % rep['photo'])
+    elif photo:
         # a style grown from a reference photo's measurements (photo_waves.py): no groom and no creator strand is read
         import photo_waves as PW
         globals().update(HANDOVER_Z=PW.WAVE['start_z'], WAVE_FULL_Z=PW.WAVE['full_z'], WAVE_OUT_HH=PW.WAVE['amp_hh'],
@@ -531,7 +573,7 @@ def main():
         paths, lock, lock_out, rr, rods = hang_locks(paths, lockkey, hairs, coll, gain, log, creator=cf, blend=opt('--blend', SECTION_BLEND))
         rep['sides'] = dict(creator=side_gauge([s_['p'] for s_ in cstr]), hair=side_gauge(paths, hairs))
     rep['rods'] = rr
-    rep['wave_locks_mm'] = wave_height([x for x in rods['X']])
+    rep['wave_locks_mm'] = wave_height([x for x in rods['X']]) if len(rods['X']) else None
     rep['wave_groom_after_mm'] = wave_height([p for p in paths if p[:, 2].min() < 0.0][::4])
     rep['half_width'] = {str(z): round(float(np.percentile([abs(p[int(np.argmin(np.abs(p[:, 2] - z))), 0]) for p in paths
                                                              if p[:, 2].min() < z < p[:, 2].max()], 98)), 3) for z in (0.85, 0.52, 0.2, -0.15)}
@@ -647,7 +689,7 @@ def main():
                               **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
                  look=dict(spec1_hue=LOOK_HUE, glint_hue=LOOK_HUE, light_floor=LOOK_LIGHT_FLOOR, inner_dark=LOOK_INNER_DARK,
                            mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, **LOOK_TONE),
-                 body=dict(name='warden', sections=bodies['warden'], cy=0.04, p=3),
+                 **({} if '--mannequin' in a else dict(body=dict(name='warden', sections=bodies['warden'], cy=0.04, p=3))),
                  source=dict(groom=gdir if photo else os.path.abspath(gdir), fibres=int(len(P)), builder='tools/hair/wavy_flow.py'))
     json.dump(asset, open(os.path.join(out, 'asset-wavyFull.json'), 'w'))
     rep['strands'] = dict(n=int(len(ps)), hairs_each=round(share_d, 1), loose_points_share=round(float((iso > 0.5).mean()), 4))
