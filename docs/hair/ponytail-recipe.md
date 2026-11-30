@@ -172,6 +172,12 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
 - `--noise` (`noise_round.py`): lock noise shared within a lock, then smaller strand noise, then a few flyaways; all
   square to the hair, growing from the root. Keep it long and quiet for straight hair (short, strong noise read as
   frizz: rejection logged).
+- `--bang-comb` (`bang_comb.py`, after `--noise`): the fringe combed and cut as a stylist finishes a curtain fringe,
+  replacing `--trim`'s fringe cut (which ran before the noise and the root solve, so both moved the ends again). Comb
+  forward, each fibre's heading drawn to its neighbours' and the tip's flick combed out (Sam Villa, twist cut fringe);
+  fibres that end above `hair_trim.line` grown on to it ("cut longer first", behindthechair); then the umbrella cut on
+  that line with a point cut (Kenra, Fringe 101). `bang_comb.gauge` reports tip kick, strays against neighbours and
+  the tips against the line by |x|.
 
 ## 6. How the tail's locks diverge toward the ends
 

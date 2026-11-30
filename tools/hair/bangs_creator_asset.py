@@ -401,13 +401,24 @@ def main():
     noise = None
     if '--trim' in a:                                                 # the fringe and the loose locks cut to a line (hair_trim.py)
         import hair_trim as HT
-        paths, tr = stage('trim', lambda: HT.trim(paths, basin == 1, basin == 2), (paths, basin), (HT,))
+        fr_ = (basin == 1) & ('--bang-comb' not in a)                  # (with --bang-comb the fringe is cut after the noise)
+        paths, tr = stage('trim', lambda: HT.trim(paths, fr_, basin == 2), (paths, basin, fr_), (HT,))
         print('trim', tr, file=sys.stderr)
     if '--noise' in a:                                                # the noising round (noise_round.py)
         import noise_round as NR
         paths, noise = stage('noise', lambda: NR.apply(paths, surf=B['surf'], scale=float(a[a.index('--noise') + 1])), (paths,), (NR,))
         print('noise', noise, file=sys.stderr)
+    if '--bang-comb' in a:                                            # the bangs combed, grown to length and cut (bang_comb.py)
+        import bang_comb as BC, hair_trim as HT
+        g0 = BC.gauge(paths, basin == 1)
+        paths, bc = stage('bangcomb', lambda: BC.comb(paths, basin == 1, B['surf']), (paths, basin), (BC, HT))
+        print('bang comb', bc, '\n  gauge before', g0, '\n  gauge after', BC.gauge(paths, basin == 1), file=sys.stderr)
     print('fibres', paths.shape, file=sys.stderr)
+    if '--dump' in a:                                                 # (the finished fibres and their basins, for the gauges)
+        np.savez_compressed(a[a.index('--dump') + 1], paths=paths.astype(np.float32), basin=basin, hairs=hairs)
+        if '--until-dump' in a:
+            print('stage times', SC.report(), file=sys.stderr)
+            return
     rng = np.random.default_rng(5)
     keep = np.arange(len(paths))
     dup = None

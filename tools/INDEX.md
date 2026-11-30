@@ -89,6 +89,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Tail lock rods | solver | hair | numpy, scipy | PR #97: `solvers/hair/tail_lock_rods.py` |
 | Root solve for tied hair (exit in the growth direction at the scalp's exit angle, turn over the tension's bend length, settled on skin and stack) | solver, gauge | hair | numpy, scipy | this branch: `tools/hair/root_solve.py` on `solvers/hair/hang_rods.py` (PR #99's, identical); asset flag `--root-solve`; overlays `hair/overlays/pony_roots.py`, clay `hair/pony_roots_render.py`, `hair/pony_asset_compare.py` |
 | Stage cache keyed on a stage's own inputs and code syntax tree | tool | any | numpy | this branch: `tools/hair/stage_cache.py` (from `photo_waves._cached`, PR #99); asset flag `--cache DIR` |
+| Fringe comb and cut (headings combed to neighbours, tip flick out, grown to the cut line, umbrella cut with a point cut) | solver, gauge | hair | numpy, scipy | this branch: `tools/hair/bang_comb.py`; asset flag `--bang-comb` |
 | Join cover (hair combed opposite ways: cover, height, hair under the cap) | gauge | hair | numpy | PR #97: `gauges/hair/join_cover.py` |
 | Solver regression tests | test | cloth | numpy, scipy | main: `solvers/tests/` |
 | Local fabric solver (Python) | solver | cloth | numpy (scipy for MeshBody) | main (stays): `blender/shared/fabric.py`; PR #85 edits it, moves after it lands |
