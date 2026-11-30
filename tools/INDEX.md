@@ -107,6 +107,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Scalp field, groom, cards | solver | hair | numpy | PR #88: `tools/hair/` |
 | Bangs flow (B/D blend over the ponytail's side flow) | solver, gauge | hair | numpy, scipy | this PR: `tools/hair/bangs_flow.py`, `bangs_draw.py`, `bangs_render.py`; `bangs_join.py` (continuous G0/G1 join to the side hair, and its one-sided-fit gauge with an in-family control) |
 | Wavy hair as wave locks (the Warden's long waves: rods with the creator's wave, the ponytail's finish), creator shots | solver, gauge | hair | numpy, scipy; node, Playwright | main: `tools/hair/wavy_flow.py`, `tools/hair/creator_shots.cjs` |
+| Hair dye: balayage strips and lowlights painted per point on a groom (top layer only, heaviest round the face), read by the creator's strand shader | solver | hair | numpy | `tools/hair/hair_dye.py` (wavy_flow.py writes it into the asset, hair-fidelity.js `strands.dye`, `look.dye`) |
 | Contour sheet (folds) | gauge | cloth | numpy (PIL for labels) | main: `gauges/contours/contours.py` |
 | Collar fold contour sheet | gauge | tailoring | numpy, matplotlib | main: `gauges/contours/collar_contours.py` |
 | Boot contour dump and plot | gauge | footwear | Blender, then matplotlib | main: `gauges/contours/boot_dump.py`, `boot_plot.py` |

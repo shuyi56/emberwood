@@ -278,6 +278,9 @@ function buildStyle(asset, tone, creatorMat) {
   // each side that changed the face's shape (traced in false colour, John 2026-11-28).
   const sNC = S.nocover ? new Uint8Array(bytes(S.nocover)) : null, ncA = new Float32Array(np * 2);
   const sIso = S.iso ? new Uint8Array(bytes(S.iso)) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
+  // strands.dye (per point, optional; tools/hair/hair_dye.py): hand-painted colour, 128 the hair's own tone, 255 fully
+  // lifted (look.dye.lift, a gain on the tone per linear channel: balayage), 0 a full lowlight (look.dye.low)
+  const sDye = S.dye ? new Uint8Array(bytes(S.dye)) : null, dyeL = (lk.dye && lk.dye.lift) || [1, 1, 1], dyeD = (lk.dye && lk.dye.low) || [1, 1, 1];
   const sArc = new Float32Array(np * 2);          // per vertex: mm along the strand
   const occ = new Float32Array(np * 4);            // per vertex: the baked AO, and the strand's own random value
   let k = 0, si = 0, seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -307,7 +310,9 @@ function buildStyle(asset, tone, creatorMat) {
         pos.set(P.subarray(3 * q, 3 * q + 3), 3 * v); tan[3 * v] = tx; tan[3 * v + 1] = ty; tan[3 * v + 2] = tz;
         nrm[3 * v] = ox2; nrm[3 * v + 1] = oy2; nrm[3 * v + 2] = oz2;
         side[v] = e ? 1 : -1; wid[v] = wHair * fine * (1 - 0.6 * Math.max(0, (t - 0.85) / 0.15));      // (thinning over the last 15%)
-        vc[3 * v] = vc[3 * v + 1] = vc[3 * v + 2] = shade; occ[2 * v] = ao; occ[2 * v + 1] = jit; tierA[v] = mid + 0.45 * t;      // (the tier, and under it the share of the length: 0..0.45)
+        if (sDye) { const d = (sDye[q] - 128) / 127, g = d > 0 ? dyeL : dyeD, a = Math.abs(d);
+          for (let c3 = 0; c3 < 3; c3++) vc[3 * v + c3] = shade * (1 + a * (g[c3] - 1)); }
+        else vc[3 * v] = vc[3 * v + 1] = vc[3 * v + 2] = shade; occ[2 * v] = ao; occ[2 * v + 1] = jit; tierA[v] = mid + 0.45 * t;      // (the tier, and under it the share of the length: 0..0.45)
         ncA[v] = nc; sArc[v] = sj * HEAD_MM / HH; isoA[v] = sIso ? sIso[q] / 255 : 0;
         if (sL) for (let c4 = 0; c4 < 4; c4++) lit[4 * v + c4] = lFloor + (1 - lFloor) * sL[4 * q + c4] / 255;
       }

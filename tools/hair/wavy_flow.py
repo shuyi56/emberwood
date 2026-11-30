@@ -680,15 +680,20 @@ def main():
     outv /= np.maximum(np.linalg.norm(outv, axis=1, keepdims=True), 1e-9)
     import strand_iso as SI
     iso = SI.iso(Pc / MM, counts)[0]
+    # hand-painted colour (hair_dye.py): balayage strips on the top layer, heaviest round the face, and lowlights
+    import hair_dye as HD
+    dye, rep['dye'] = HD.paint(ps, (tier[keep] == 0) if tier is not None else np.ones(len(keep), bool),
+                               front_hang[keep], lock[keep])
+    log('dye %s' % rep['dye'])
     asset = dict(lods=[], guides=0, cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4')),
                  strands=dict(n=int(len(ps)), counts=CA.b64(counts, '<u2'), pos=CA.b64(np.round(Pc / q), '<i2'), q=q,
                               hairs_per_strand=round(share_d, 2), ao=CA.b64(np.round(sao * 255), 'u1'), ids=CA.b64(ids, 'u1'),
                               light=CA.b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
                               out=CA.b64(np.round(outv * 127), 'i1'), iso=CA.b64(np.round(iso * 255), 'u1'),
-                              nocover=CA.b64(front_hang[keep].astype('u1'), 'u1'),
+                              nocover=CA.b64(front_hang[keep].astype('u1'), 'u1'), dye=CA.b64(np.round(128 + 127 * dye), 'u1'),
                               **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
                  look=dict(spec1_hue=LOOK_HUE, glint_hue=LOOK_HUE, light_floor=LOOK_LIGHT_FLOOR, inner_dark=LOOK_INNER_DARK,
-                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, **LOOK_TONE),
+                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, dye=dict(lift=HD.LIFT, low=HD.LOW), **LOOK_TONE),
                  **({} if '--mannequin' in a else dict(body=dict(name='warden', sections=bodies['warden'], cy=0.04, p=3))),
                  source=dict(groom=gdir if photo else os.path.abspath(gdir), fibres=int(len(P)), builder='tools/hair/wavy_flow.py'))
     json.dump(asset, open(os.path.join(out, 'asset-wavyFull.json'), 'w'))
