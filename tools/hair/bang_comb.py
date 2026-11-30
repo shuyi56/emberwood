@@ -74,7 +74,7 @@ def _arc(p):
     return np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
 
 
-def comb(paths, sel, surf, seed=13):
+def comb(paths, sel, surf, seed=13, long=False):
     from scipy.spatial import cKDTree
     rng = np.random.default_rng(seed)
     Q = np.array(paths, float)
@@ -119,6 +119,8 @@ def comb(paths, sel, surf, seed=13):
     rs = surf.radius(U1.reshape(-1, 3)).reshape(r1.shape)
     C = SF.CENTRE + U1 * np.maximum(rs + np.maximum(h0, CLEAR_MM * MM), np.where(h0 > 15 * MM, r1, 0))[..., None]
     moved = np.linalg.norm(C - R, axis=2) / MM
+    if long:
+        return _lengthen(Q, idx, C, moved, surf, rng)
     # 2. grow on to the line, 3. cut with a point cut
     zp = SF.PUPIL[1]
     grown, cut, ends = [], [], []
@@ -165,6 +167,86 @@ def comb(paths, sel, surf, seed=13):
                tip_over_line_mm_p10_50_90=[round(float(v), 1) for v in np.percentile(ends[:, 0], [10, 50, 90])],
                tip_over_line_mm_middle_sides=[round(float(np.median(ends[mid, 0])), 1) if mid.any() else None,
                                               round(float(np.median(ends[sides, 0])), 1) if sides.any() else None])
+    return Q, rep
+
+
+# Front locks in place of the fringe (John, 2026-11-30, with a photo of a high ponytail whose front is left out in a
+# thin lock each side: "Locks in the front instead of bangs", "Let front grow longer as well", "can't you just
+# extend"). The combed fringe is kept, roots and all, and each hair is grown on from its tip: out along the brow to
+# its own side, then down in front of the ear over the cheek in a soft S to just below the chin, as the photo's lock
+# falls. The hairs keep their order across the lock, which narrows toward the end.
+LOCK_TH = 0.55           # rad round the head: where the lock hangs, in front of the ear (the photo's lock: the temple)
+LOCK_SPREAD = 0.15       # share of a tip's own angle kept round LOCK_TH (the lock narrows to a ribbon, order kept)
+LOCK_END_Z = -0.04       # HH over the chin: the lock ends just below the chin (John: "let front grow longer")
+LOCK_STAGGER = 0.12      # DRAFT: the ends spread up from LOCK_END_Z by up to this (a point-cut end, not a blunt one)
+LOCK_OUT_T = 0.3         # the share of the new length over which the hair crosses to its side, above the eye
+LOCK_ACROSS_DROP = 0.12  # the share of the drop taken while crossing (grown straight down from the brow, the first
+                         # build hung the whole fringe over the eyes and nose: rejected)
+LOCK_FROM_Z = 0.64       # HH: the combed fringe is kept down to here (above the brow) and grown on from there
+LOCK_OFF_MM = 7.0        # DRAFT: the hanging lock's stand-off from the cheek
+LOCK_WAVE_MM, LOCK_WAVE_RAD = 75.0, 0.06    # DRAFT: the photo's soft S (about one and a half bends over the lock)
+
+
+def _on_skin(surf, th, z):
+    """The skin point at each (th, z), along the horizontal ray out from the head's axis; and that ray. Nodes given
+    top to bottom: the hair hangs plumb from the widest point above it (the cheekbone), so it never tucks in under the
+    jaw (the first version followed the jaw in and the lock went inside the creator's wider face: rejected)."""
+    th = np.asarray(th, float); z = np.asarray(z, float)
+    d = np.c_[np.sin(th), -np.cos(th), np.zeros_like(th)]
+    o = np.c_[np.full_like(th, SF.AXIS[0]), np.full_like(th, SF.AXIS[1]), z]
+    lo, hi = np.zeros_like(th), np.full_like(th, 0.8)
+    for _ in range(30):
+        mid = 0.5 * (lo + hi)
+        ins = surf.depth(o + mid[:, None] * d) > 0
+        lo = np.where(ins, mid, lo); hi = np.where(ins, hi, mid)
+    S = o + lo[:, None] * d
+    for j in range(1, len(S)):                      # (a hair hangs plumb from the widest point above it: never inward)
+        if lo[j] < lo[j - 1]:
+            lo[j] = lo[j - 1]
+    S = o + lo[:, None] * d
+    return S, d
+
+
+def _lengthen(Q, idx, C, moved, surf, rng):
+    """Each combed hair kept down to the brow (LOCK_FROM_Z), then grown on: across above the eye to its side while
+    dropping only LOCK_ACROSS_DROP of the way, then down in front of the ear to its end."""
+    cs = []
+    for k in range(len(idx)):
+        c = C[k]
+        j = np.where(c[:, 2] < LOCK_FROM_Z)[0]
+        j = j[j > 4]
+        cs.append(c[:j[0]] if len(j) else c)
+    tips = np.array([c[-1] for c in cs])
+    tht = SF.theta(tips)
+    sx = np.where(tht >= 0, 1.0, -1.0)
+    th_e = sx * (LOCK_TH + LOCK_SPREAD * (np.abs(tht) - np.median(np.abs(tht))))
+    z_e = LOCK_END_Z + LOCK_STAGGER * rng.random(len(idx))
+    ph = rng.random(len(idx)) * 2 * np.pi
+    n = 80
+    t = np.linspace(0, 1, n + 1)[1:]
+    gz = np.where(t < LOCK_OUT_T, LOCK_ACROSS_DROP * t / LOCK_OUT_T,
+                  LOCK_ACROSS_DROP + (1 - LOCK_ACROSS_DROP) * (t - LOCK_OUT_T) / (1 - LOCK_OUT_T))
+    for _ in range(20):
+        gz[1:-1] = 0.25 * gz[:-2] + 0.5 * gz[1:-1] + 0.25 * gz[2:]
+    lens = []
+    for k, i in enumerate(idx):
+        c = cs[k]
+        z = c[-1, 2] + (z_e[k] - c[-1, 2]) * gz
+        Lmm = (c[-1, 2] - z_e[k]) / MM
+        th = tht[k] + (th_e[k] - tht[k]) * SF.sm(0.0, LOCK_OUT_T, t) \
+            + sx[k] * LOCK_WAVE_RAD * SF.sm(LOCK_OUT_T, 0.5, t) * np.sin(2 * np.pi * t * Lmm / LOCK_WAVE_MM + ph[k])
+        S, d = _on_skin(surf, th, z)
+        h_t = float(np.linalg.norm((c[-1] - S[0])[:2]))
+        off = (h_t + (LOCK_OFF_MM * MM - h_t) * SF.sm(0.0, LOCK_OUT_T, t))
+        ext = S + d * off[:, None]
+        ext += (c[-1] - ext[0])[None] * SF.sm(0.1, 0.0, t)[:, None]       # (joined to the tip without a step)
+        c = np.r_[c, ext]
+        s = _arc(c); lens.append(s[-1] / MM)
+        u = np.linspace(0, s[-1], Q.shape[1])
+        Q[i] = np.c_[[np.interp(u, s, c[:, cc]) for cc in range(3)]].T
+    rep = dict(fibres=int(len(idx)), comb_move_mm_p50_p95=[round(float(np.median(moved)), 1), round(float(np.percentile(moved, 95)), 1)],
+               length_mm_p10_50_90=[round(float(v)) for v in np.percentile(lens, [10, 50, 90])],
+               end_z_hh_over_chin=[round(float(v), 3) for v in np.percentile(z_e, [10, 50, 90])])
     return Q, rep
 
 

@@ -411,7 +411,7 @@ def main():
     if '--bang-comb' in a:                                            # the bangs combed, grown to length and cut (bang_comb.py)
         import bang_comb as BC, hair_trim as HT
         g0 = BC.gauge(paths, basin == 1)
-        paths, bc = stage('bangcomb', lambda: BC.comb(paths, basin == 1, B['surf']), (paths, basin), (BC, HT))
+        paths, bc = stage('bangcomb', lambda: BC.comb(paths, basin == 1, B['surf'], long='--front-long' in a), (paths, basin), (BC, HT))
         print('bang comb', bc, '\n  gauge before', g0, '\n  gauge after', BC.gauge(paths, basin == 1), file=sys.stderr)
     print('fibres', paths.shape, file=sys.stderr)
     if '--dump' in a:                                                 # (the finished fibres and their basins, for the gauges)
