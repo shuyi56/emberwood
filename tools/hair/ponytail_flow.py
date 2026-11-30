@@ -92,6 +92,7 @@ CURL_PHASE = 1.1                # DRAFT, rad: the spread of the locks' phases
 CURL_ON_MM = 120.0              # DRAFT: the locks form over this length below the handover (one wave)
 # ---- the basins that do not go to the tie
 BANG_TH = 0.75                  # |theta|: the fringe's section, corner to corner (groom.py's bang section)
+FRONT_LOCKS = None              # front_locks.install() sets it: basin 1 is then the front locks' patches, not the fringe
 BANG_DEPTH_MM = 60.0            # the section's depth behind the hairline: the creator's (groom.py BANG_DEPTH note)
 BANG_EDGE_Z = PH['bang_edge_h'] * (1 + PH['head_top_hair'])   # MEASURED: the fringe's edge, HH above the chin
 BANG_FAN = 0.07                 # DRAFT, rad: each fringe hair's end is spread this far round the head by its root
@@ -242,7 +243,11 @@ def build(head):
     # --- basins
     basin = np.zeros(n, int)                                  # 0: the tie
     names = ['tie', 'bangs']
-    basin[(np.abs(th) < BANG_TH) & (inside_mm < BANG_DEPTH_MM) & (P[:, 1] < 0)] = 1
+    if FRONT_LOCKS is None:
+        basin[(np.abs(th) < BANG_TH) & (inside_mm < BANG_DEPTH_MM) & (P[:, 1] < 0)] = 1
+    else:                                                     # front locks in place of the fringe (front_locks.py)
+        fl = FRONT_LOCKS
+        basin[(np.abs(th) > fl['th'][0]) & (np.abs(th) < fl['th'][1]) & (inside_mm < fl['depth_mm']) & (P[:, 1] < 0)] = 1
     for k, (nm, c) in enumerate(LOOSE.items()):
         a = np.abs(th)
         sel = (basin == 0) & (a > c['th'][0]) & (a < c['th'][1]) & (inside_mm < c['depth_mm']) \
@@ -1025,7 +1030,8 @@ def main():
     extra = []
     bi = np.where(B['basin'] == 1)[0]
     # stage: the fringe's lines (depends on the head, the fringe's constants and bang_line itself)
-    bkey = (file_key(HEAD), BANG_TH, BANG_DEPTH_MM, BANG_EDGE_Z, BANG_FAN, BANG_STAGGER_MM, len(bi), inspect.getsource(bang_line))
+    bkey = (file_key(HEAD), BANG_TH, BANG_DEPTH_MM, BANG_EDGE_Z, BANG_FAN, BANG_STAGGER_MM, len(bi), inspect.getsource(bang_line),
+            str(FRONT_LOCKS))
     bang_all = cached('bangs', bkey, lambda: [bang_line(B, i, k=32) for i in bi])
     extra.append(('bangs', [bang_all[j] for j in rng.choice(len(bi), size=min(260, len(bi)), replace=False)]))
     for k, (nm, c) in enumerate(LOOSE.items()):

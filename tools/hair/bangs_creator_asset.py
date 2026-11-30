@@ -285,6 +285,9 @@ def main():
         side.update({int(r): l for r, l in zip(z['lock_roots'], z['lock_lines'])})
     build = PF.build
     PF.build = lambda h: (lambda B: (BF.apply_side(B, side), B)[1])(build(h))
+    if '--front-locks' in a:                                          # the front to the tie, a thin lock left out each side
+        import front_locks as FL
+        FL.install()
     paths, hairs, basin, B = PR.fibres(head, per_root=1)
     cache = a[a.index('--cache') + 1] if '--cache' in a else None
     me = SC.file_key(os.path.abspath(__file__))
@@ -401,7 +404,7 @@ def main():
     noise = None
     if '--trim' in a:                                                 # the fringe and the loose locks cut to a line (hair_trim.py)
         import hair_trim as HT
-        fr_ = (basin == 1) & ('--bang-comb' not in a)                  # (with --bang-comb the fringe is cut after the noise)
+        fr_ = (basin == 1) & ('--bang-comb' not in a) & ('--front-locks' not in a)                  # (with --bang-comb the fringe is cut after the noise)
         paths, tr = stage('trim', lambda: HT.trim(paths, fr_, basin == 2), (paths, basin, fr_), (HT,))
         print('trim', tr, file=sys.stderr)
     if '--noise' in a:                                                # the noising round (noise_round.py)
