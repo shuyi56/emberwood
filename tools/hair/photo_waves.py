@@ -2110,13 +2110,21 @@ SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 9
                             # its width into pieces of about `per` lines (by place across the fall, not by angle round the
                             # axis), each with its own phase of the lock's wave (sd ph_sd rad) and swing (1 +- amp), and each
                             # strand a little phase of its own (sd strand_ph rad)
-END_LOCKS = dict(on=True, per=28, t=0.30, k=0.75, cut=0.45, basins=(1, 2))
+END_LOCKS = dict(on=True, per=28, t=0.30, k=0.85, k1=0.5, k_from=0.45, k_pow=1.5, cut=0.45, basins=(1, 2), flat=0.7,
+                 curl_mm=(8.0, 16.0), curl_t=0.15, stray=0.02)
                             # John 2026-11-30: "thin locks to finish the ends, right now it's just one flat hair" (circled: the
                             # front falls' ends over the chest). The forward locks kept their full width to a soft cut (no
                             # tip draw for them: TIP_K is off on fwd_lock), so each side ended as one flat sheet. Over the last
                             # t of its fall each front lock now splits across its width into thin locks of about `per`
                             # strands: each strand draws k of the way onto its thin lock's middle, and each thin lock ends at
                             # its own height (up to cut of t shorter), its outer strands first, so every one ends in a point
+                            # John, the same day: "research how to get good structured ends" (hair-rebuild/wavy-photo/
+                            # ends-research.md; Houdini Hair Clump, XGen Clump, MetaHuman): clumping is a RAMP along the
+                            # length, tight at the tip, at two levels. Now: the SUB_WAVE pieces gather k1 x tl^k_pow from the
+                            # release (primary), the thin locks k x ((tl - k_from) / (1 - k_from))^k_pow (secondary, convex);
+                            # each thin lock is pressed flat across the fall's depth toward the tip (flat: XGen Flatness
+                            # Scale) and its end turns through curl_mm (8 to 16 mm) over its last curl_t, neighbours turning
+                            # opposite ways (XGen Curl on the clump); stray: the share of strands that keep out of their lock
 SUBLOCKS, SUB_OPEN, HAIR_OPEN = 3, 1.4, 0.7   # recipe step 6: 3 sub-locks, middles 1.4x farther out at the tip, hairs 0.7x
 END_FADE = 0.08              # HH: a member is weighed out of its lock's axis over this much of its fall's end
 OPEN_FROM = 0.0            # recipe step 6: opening starts 12% down the lock
@@ -2392,15 +2400,36 @@ def lock_fall(Fd, seed=5, log=print):
             pend.append((a_, i, ok, new, zi, tl))
         if el_on:
             with np.errstate(invalid='ignore'):
-                SC = np.stack([np.nanmean(np.where((strip == k_)[:, None, None], NEW, np.nan), axis=0) for k_ in range(nst)])
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', RuntimeWarning)
+                    SC = np.stack([np.nanmean(np.where((strip == k_)[:, None, None], NEW, np.nan), axis=0) for k_ in range(nst)])
+                    PCc = np.stack([np.nanmean(np.where((piece == k_)[:, None, None], NEW, np.nan), axis=0) for k_ in range(npc)]) \
+                        if SUB_WAVE['on'] else None
+            curl_amt = rng.uniform(*END_LOCKS['curl_mm'], nst) * np.where(np.arange(nst) % 2, 1.0, -1.0)
+            stray = rng.uniform(0, 1, len(m)) < END_LOCKS['stray']
         for a_, i, ok, new, zi, tl in pend:
             keep = zi >= bot + TIP_CUT * TIP_T * (top - bot) * far[a_] * (0.35 if fwd_lock else 1.0)     # (the forward section: a soft line, not a ruled one, and no point)
             if el_on:
-                T_ = END_LOCKS['t']
+                T_ = END_LOCKS['t']; E = END_LOCKS
                 c_ = SC[strip[a_], ok]
-                g_ = END_LOCKS['k'] * SF.sm(1 - T_, 1.0, tl)
                 good = ~np.isnan(c_[:, 0])
-                new = new.copy(); new[good] = new[good] + (c_[good] - new[good]) * g_[good, None]
+                kp = 0.2 if stray[a_] else 1.0                                  # (a stray keeps mostly out of its lock)
+                new = new.copy()
+                if PCc is not None:
+                    pc_ = PCc[piece[a_], ok]; g1 = kp * E['k1'] * tl ** E['k_pow']
+                    gg = good & ~np.isnan(pc_[:, 0])
+                    new[gg] += (pc_[gg] - new[gg]) * g1[gg, None]
+                    c_ = c_.copy(); c_[gg] += (pc_[gg] - c_[gg]) * g1[gg, None]            # (the thin lock goes with its piece)
+                g_ = kp * E['k'] * np.clip((tl - E['k_from']) / (1 - E['k_from']), 0, 1) ** E['k_pow']
+                new[good] = new[good] + (c_[good] - new[good]) * g_[good, None]
+                # flatness: the strand's offset from its thin lock's middle, pressed across the fall's depth
+                o_ = out[ok][good]; d_ = ((new[good] - c_[good]) * o_).sum(1)
+                new[good] -= o_ * (d_ * E['flat'] * np.clip(tl[good] / 1.0, 0, 1) ** 2)[:, None]
+                # the thin lock's end turns (the same for all its strands, so the lock bends as one)
+                end_s = 1.0 - E['cut'] * T_ * st_cut[strip[a_]]
+                u_ = np.clip((tl - (end_s - E['curl_t'])) / E['curl_t'], 0, 1)
+                new += tan[ok] * (curl_amt[strip[a_]] * MM * u_ * u_)[:, None] - out[ok] * (0.3 * abs(curl_amt[strip[a_]]) * MM * u_ * u_)[:, None]
                 # (the thin lock's end: its own length, and its outer strands end first, so it comes to a point)
                 end_t = 1.0 - END_LOCKS['cut'] * T_ * st_cut[strip[a_]] - 0.5 * T_ * r_in[a_] ** 1.5
                 keep = keep & (tl <= end_t)
