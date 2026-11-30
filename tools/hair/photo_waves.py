@@ -97,7 +97,9 @@ SHAPE_OUT = ((0.56, 0.50, 0.20, -0.15, -0.40, -0.80, -1.20),      # MEASURED on 
 # stood open to the top, MEASURED, where the photo is closed) and at the ends (78 to 86, level: the ends ran out
 # sideways at the brow as wings, where the photo's ends come down the cheekbone, FRINGE_END_DIR).
 FRINGE_CURL = ((0.97, 0.88, 0.83, 0.79, 0.72, 0.65, 0.59, 0.53, 0.50),
-               (4.0, 8.0, 30.0, 30.0, 28.0, 30.0, 44.0, 50.0, 50.0))
+               (4.0, 8.0, 30.0, 32.0, 34.0, 40.0, 54.0, 62.0, 62.0))   # (John 2026-11-30 "lift them up more", "they end into
+                                                                       # the side": from the brow down they head 6 to 12 degrees
+                                                                       # further out. Was 28, 30, 44, 50, 50 from z 0.72)
 _FRINGE_CURL_WAS = ((0.97, 0.88, 0.80, 0.66, 0.60, 0.56, 0.53, 0.50),    # TRACED on John's two drawn fringe lines (2026-11-29, the mean of the
                (40.0, 30.0, 14.0, 14.0, 30.0, 55.0, 78.0, 86.0))     # two sides, from the part): height z (HH), and the heading there,
                                                                      # degrees out from straight down: out at the part (the bell's
@@ -145,7 +147,11 @@ BANG_FROM_ROOTS = False     # True: the bang section is face-frame hair, swept a
 
 def curtain_z(ax):
     """The fringe's cut line: where a fringe hair at |x| ends (MEASURED: brow at 0.12, cheekbone at 0.30)."""
-    return np.clip(0.59 - (ax - 0.17) / 0.10 * 0.12, 0.47, 0.62)       # (re-MEASURED on the face crop: the inner ends at the
+    # (John 2026-11-30, on r110's bangs: "nearly perfect, you just need to lift them up more", "they end into the side, not
+    # over". The cut ran down to z 0.47 at |x| 0.27, so the outer bangs lay over the eye's outer corner and the cheek. It is
+    # lifted 0.05 and its floor to 0.52: the bangs cross above the eye's corner (z 0.53 at |x| 0.2) and end at the temple,
+    # in the side hair. Was 0.59 - (ax - 0.17) / 0.10 * 0.12, clipped 0.47 to 0.62)
+    return np.clip(0.64 - (ax - 0.17) / 0.10 * 0.12, 0.52, 0.67)       # (re-MEASURED on the face crop: the inner ends at the
                                                                        #  brow's outer half, |x| 0.17, z 0.59; the outer at the
                                                                        #  temple, |x| 0.27, z 0.47, outside the eye's corner)
 
@@ -1112,12 +1118,19 @@ def _blue_origin(paths, hand, kind, sd, m, surf):
 # (fringe was (22.0, 75.0): the last 22 mm of every bang turned 75 degrees out and up, which stood the tips out level from
 # the forehead and the temples. DRAWN 2026-11-30: these were "the tufts below the roots" John asked about, and the tuft
 # on the forehead in the side view. The photo's bang ends lift only slightly off the cheekbone: 18 degrees.)
+# (John 2026-11-30: "your new bangs are worse". With the flick cut to 18 degrees out of the face the bangs lay down as one
+# smooth curtain over the eyes' outer corners, with no ends of their own. MEASURED on the photo: each bang runs down
+# beside the eye and its last 25 to 30 mm sweeps out across the cheekbone toward the ear, about 50 degrees, in the plane
+# of the face, not out of it. fringe_side: that sweep, across the face.)
+FRINGE_SIDE_FLICK = (30.0, 0.0)    # OFF: at 40 (and 50) the ends poked level out of the side hair at the eye's corner as
+                                   # spikes, RENDERED 2026-11-30 r112: the bangs run under the face frame, so their ends have
+                                   # nowhere to sweep
 TIP_FLICK = dict(fringe=(22.0, 18.0), fall=(45.0, 110.0), side=(25.0, 40.0))   # side: John 2026-11-29 cut the sides at the jaw, and the fall's 110 deg flick stood their ends out level as wings. DRAFT (John 2026-11-29: "add a final upward bend to the bangs and the
                              # sides and back"): the length of the tip that bends (mm) and how far it turns (degrees), out from the
                              # head and up. The fall's tip, hanging straight down, ends 20 degrees above level
 
 
-def _tip_flick(l, mm, deg):
+def _tip_flick(l, mm, deg, side=False):
     """The line's last mm bent out from the head and upward by deg in all, at one even curvature (a radius of mm / the
     angle): each segment of the tip is turned about the axis square to the tip's own direction and the outward level
     direction there, and the tip is laid out again from where the bend begins."""
@@ -1130,6 +1143,8 @@ def _tip_flick(l, mm, deg):
         return l
     d0 = seg[j0] / max(ln[j0], 1e-12)
     w = np.r_[l[-1, :2] - SF.AXIS[:2], 0.0]; w /= max(np.linalg.norm(w), 1e-9)
+    if side:                                       # (toward the side of the face, across it, not out from it)
+        w = np.array([np.sign(l[-1, 0] - SF.AXIS[0]) or 1.0, 0.0, 0.0])
     ax = np.cross(d0, w); na = np.linalg.norm(ax)
     if na < 1e-6:
         return l
@@ -2039,6 +2054,8 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 hung_l[i] = True
     # (the back section that comes forward has no outward flick: its ends turn in, lock_fall's ON_TOP_END. John 2026-11-29:
     # "don't end in tips, it should flow inwards like the picture")
+    lines = [_tip_flick(l, *FRINGE_SIDE_FLICK, side=True) if basin[i] == 0 and FRINGE_SIDE_FLICK[1] > 0 else l
+             for i, l in enumerate(lines)]
     lines = [_tip_flick(l, *(TIP_FLICK['fringe'] if basin[i] == 0 else TIP_FLICK['side'] if basin[i] in (1, 2) else TIP_FLICK['fall']))
              if basin[i] >= 0 and not hung_l[i] else l for i, l in enumerate(lines)]
     return dict(line=lines, basin=basin, hairs=hairs, root=x['root'], sec=sec, release=hand, kind=kind, gauges=g, inner=inner_l, hung=hung_l)
@@ -2059,6 +2076,16 @@ FRONT_TRACE = {1: (0.6,), 2: (2.6, 0.0)}   # TRACED on the photo (hair-rebuild/w
                             # each side is two big locks, the inner one beside the face and down the chest and the outer
                             # one over the shoulder's front, waving about half a wave apart (the inner bulges where the
                             # outer draws in); the face-framing pieces ride as one lock. Phase (rad) per lock, inner first
+FRONT_SHAPE = {(2, 1.0): ((0.6, 1.05, -0.19, 0.0), (1.3, 1.0, 0.39, 0.0)),
+               (2, -1.0): ((0.45, 1.05, -0.15, 0.7), (0.8, 0.92, 0.47, 0.7))}
+                            # John 2026-11-30: "vary the waves now". MEASURED on photo-lock-trace.png (679 px per HH, pupils
+                            # 190 px apart): per front lock (inner, outer) its swing against WAVE['amp_hh'], its wavelength
+                            # against WAVE['lam_hh'], the height its wave starts (z, HH) and a phase added to FRONT_TRACE's.
+                            # The outer locks wave from the cheek (z 0.39 one side, 0.47 the other) with peaks 80 and 50 px
+                            # apart (1.3x and 0.8x); the inner locks run straight down the chest to the collarbone (z -0.19)
+                            # and only then wave, at about half the swing; one side's waves sit 35 px (0.7 rad) below the
+                            # other's. Before, all four front locks had the same swing, start and wavelength, so both sides
+                            # waved as mirror copies
 # (John 2026-11-29, the side view: "figure out what causes that jaggedness". The sides gathered each lock to 0.7 of its
 # spread: the lock before the ear and the lock behind it pulled apart, which opened a window behind the jaw, and every
 # lock's edge read as a step in the outline. Tested by switching off each lock term in turn: only the gather made the
@@ -2077,6 +2104,13 @@ LOCK_SWING = 0.5            # DRAFT: a lock's swing across the fall off its side
                             # phase sd 0.9 and the wavelength 12% off, round 4 read as crimp, not loose waves)
 LOCK_LAM = 0.04            # DRAFT: a lock's wavelength within this share of its side's
 LOCK_PHASE = 0.5            # rad: a lock's own wave phase against its side's (wavy_flow's jitter: a twelfth of a wave)
+BACK_VARY = dict(on=True, ph=(1.6, 2.0, 0.8, 3.3), amp=(0.3, 1.3), lam=(0.08, 1.7))
+                            # John 2026-11-30: "vary the waves now". RENDERED r112: the back waved as one rippled sheet, every
+                            # band level across it, because its locks keep only LOCK_PLAY 0.3 of their own wave (random per
+                            # lock, they opened gaps). The back's locks now take their phase, swing and wavelength from smooth
+                            # functions of their angle round the body: neighbours stay nearly in step (no gaps), while across
+                            # the back the bands tilt and bend. ph: 1.6 sin(2.0 th) + 0.8 sin(3.3 th + 1); amp: 1 + 0.3
+                            # sin(1.3 th + 2); lam: 1 + 0.08 sin(1.7 th)
 LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall with it (the locks part in depth)
 
 
@@ -2121,7 +2155,7 @@ def lock_fall(Fd, seed=5, log=print):
     lines = list(Fd['line']); basin = Fd['basin']; rel = Fd['release']
     lock = np.full(len(lines), -1)
     nl = 0
-    fixed = {}
+    fixed = {}; shape = {}
     zg = -0.05                                                        # (where the locks are read: below the jaw, in the fall)
     for b in (1, 2, 3):
         for sd in (1.0, -1.0):
@@ -2150,8 +2184,12 @@ def lock_fall(Fd, seed=5, log=print):
                     cutz = RELEASE_Z - (RELEASE_Z - 0.5 * (LAYER_END[0] + LAYER_END[1])) * TAKE
                     cutz = RELEASE_Z - (RELEASE_Z - cutz) / TAKE
                     lab = (ez < cutz).astype(int)
+                shp = FRONT_SHAPE.get((b, sd))
                 for j, ph_ in enumerate(tr):
                     fixed[nl + j] = ph_
+                    if shp is not None and b != 1:
+                        shape[nl + j] = shp[min(j, len(shp) - 1)]
+                        fixed[nl + j] = ph_ + shape[nl + j][3]
                 lock[m] = nl + lab
                 nl += len(tr)
                 continue
@@ -2224,16 +2262,31 @@ def lock_fall(Fd, seed=5, log=print):
         short = float(np.clip(1 - (top - bot) / LOCK_LONG, 0, 1))
         amp_l = (1 + TEX['amp'] * rng.uniform(-1, 1)) * (1 + TEX['tip_amp'] * fr)
         lam_l = lam_l * (1 + TEX['lam'] * rng.uniform(-1, 1)) * (1 - (1 - TEX['layer_lam']) * short)
+        st = 1.0
         if j in fixed:
-            amp_l, lam_l = 1 + TEX['tip_amp'] * fr, WAVE['lam_hh']
+            a_s, l_s, z_s = (shape[j][0], shape[j][1], shape[j][2]) if j in shape else (1.0, 1.0, None)
+            amp_l, lam_l = a_s * (1 + TEX['tip_amp'] * fr), WAVE['lam_hh'] * l_s
+            if z_s is not None:
+                st = SF.sm(z_s, z_s - 0.15, zz)                                   # (the lock hangs straight above its wave)
+        vary_b = BACK_VARY['on'] and bl == 3 and not fwd_lock and j not in fixed
+        if vary_b:
+            mid_ = len(zz) // 2
+            th_ = float(np.arctan2(ax[mid_, 0] - SF.AXIS[0], -(ax[mid_, 1] - SF.AXIS[1])))
+            a1, f1, a2, f2 = BACK_VARY['ph']
+            ph = a1 * np.sin(f1 * th_) + a2 * np.sin(f2 * th_ + 1.0)
+            amp_l = (1 + BACK_VARY['amp'][0] * np.sin(BACK_VARY['amp'][1] * th_ + 2.0)) * (1 + TEX['tip_amp'] * fr)
+            lam_l = WAVE['lam_hh'] * (1 + BACK_VARY['lam'][0] * np.sin(BACK_VARY['lam'][1] * th_))
+            en = SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz)
         lam_z = lam_l * (1 - TEX['tip_lam'] * fr)
         psl = 2 * np.pi * (WAVE_OUT_Z - top) / lam_l + ph + np.cumsum(2 * np.pi * step / lam_z)
         ph_sub = rng.uniform(0, 2 * np.pi, SUBLOCKS)
         out = ax - np.array(SF.AXIS)[None]
         out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
         tan = np.c_[-out[:, 1], out[:, 0]]
-        ax2 = ax + out * (en * amp_l * LOCK_DEPTH_MM * MM * np.sin(psl + 0.5 * np.pi))[:, None] \
-            + tan * (WAVE['amp_hh'] * ((ON_TOP_END['wave'] * SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz) * amp_l * np.sin(psl)) if fwd_lock else en * LOCK_SWING * (amp_l * np.sin(psl) - np.sin(psi))))[:, None] * np.sign(np.mean(ax[:, 0]) + 1e-9)
+        ax2 = ax + out * (st * en * amp_l * LOCK_DEPTH_MM * MM * np.sin(psl + 0.5 * np.pi))[:, None] \
+            + tan * (st * WAVE['amp_hh'] * ((ON_TOP_END['wave'] * SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz) * amp_l * np.sin(psl)) if fwd_lock else en * (1.0 if vary_b else LOCK_SWING) * (amp_l * np.sin(psl) - np.sin(psi))))[:, None] * (1.0 if vary_b else np.sign(np.mean(ax[:, 0]) + 1e-9))
+        # (the back's swing keeps one direction round the body, not mirrored by side: mirrored, the two locks either side
+        # of the middle would swing apart and open a seam down the back)
         # (the forward section is hung straight, with no wave of the fall's in it: its locks carry the whole wave, where
         # the other falls' locks carry only their difference from their side's)
         # sub-locks: by the side of the axis each member lies on at mid-fall
