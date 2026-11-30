@@ -172,6 +172,13 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
 - `--noise` (`noise_round.py`): lock noise shared within a lock, then smaller strand noise, then a few flyaways; all
   square to the hair, growing from the root. Keep it long and quiet for straight hair (short, strong noise read as
   frizz: rejection logged).
+- `--front-locks` (`front_locks.py`, with `root_solve.hang_free`): the front brushed back into the tie, with a thin
+  strip at each side hairline left out and hung from its own roots as curls (nothing is drawn: "let the locks come
+  from unbound hair from the roots"). Left out when tying, thin strands at the temples (HairsAide), jawline length or
+  shorter (Hershesons). The root solve keeps each solved hair by its root and re-solves only the changed hairs and
+  their neighbours (`root_solve._reuse`): 118 s instead of 1010 s when 34 hairs changed. Every random draw on the
+  way (root tilt, stack lift, cut length, copy offsets) is tied to its own root with `stage_cache.unit_hash`; drawn
+  from a shared stream, one moved root reshuffled all the rest and nothing could be reused.
 - `--bang-comb` (`bang_comb.py`, after `--noise`): the fringe combed and cut as a stylist finishes a curtain fringe,
   replacing `--trim`'s fringe cut (which ran before the noise and the root solve, so both moved the ends again). Comb
   forward, each fibre's heading drawn to its neighbours' and the tip's flick combed out (Sam Villa, twist cut fringe);

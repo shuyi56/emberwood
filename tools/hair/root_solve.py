@@ -34,6 +34,7 @@ the arrays it is given and the solver's syntax tree.
 """
 import math
 import os
+import pickle
 import sys
 
 import numpy as np
@@ -100,22 +101,28 @@ def _slerp(a, b, t):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
+def _exit(roots, Nn, gd, exit_deg, seed=11):
+    """Each root's exit direction: the growth direction at the scalp's exit angle, with the hair's own tilt (fixed to
+    its root: see SC.unit_hash)."""
+    pk = SC.point_keys(roots)
+    a = np.radians(exit_deg + (2 * SC.unit_hash(pk, seed) - 1) * JITTER_DEG[0])
+    b = np.radians((2 * SC.unit_hash(pk, seed + 1) - 1) * JITTER_DEG[1])
+    gd = gd - (gd * Nn).sum(1, keepdims=True) * Nn
+    gd /= np.maximum(np.linalg.norm(gd, axis=1, keepdims=True), 1e-12)
+    gd = np.cos(b)[:, None] * gd + np.sin(b)[:, None] * np.cross(Nn, gd)
+    return np.cos(a)[:, None] * gd + np.sin(a)[:, None] * Nn
+
+
 def start_shapes(paths, sel, F, lam, seed=11):
     """Each selected path's first REACH_MM as a rod at SEG_MM: the exit, then the turn into the line. Returns
     (X0 [S, N, 3], n [S], Y the line itself at the same steps [S, N, 3], T1 exit directions, info)."""
     from scipy.spatial import cKDTree
-    rs = np.random.default_rng(seed)
     idx = np.where(sel)[0]
     sg = SEG_MM * MM
     N = int(REACH_MM / SEG_MM) + 1
     _, site = cKDTree(F['P']).query(paths[idx, 0])
     Nn = F['N'][site]; gd = F['dir'][site]
-    a = np.radians(F['exit_deg'][site] + rs.uniform(-1, 1, len(idx)) * JITTER_DEG[0])
-    b = np.radians(rs.uniform(-1, 1, len(idx)) * JITTER_DEG[1])
-    gd = gd - (gd * Nn).sum(1, keepdims=True) * Nn
-    gd /= np.maximum(np.linalg.norm(gd, axis=1, keepdims=True), 1e-12)
-    gd = np.cos(b)[:, None] * gd + np.sin(b)[:, None] * np.cross(Nn, gd)
-    T1 = np.cos(a)[:, None] * gd + np.sin(a)[:, None] * Nn
+    T1 = _exit(paths[idx, 0], Nn, gd, F['exit_deg'][site], seed)
     X0 = np.zeros((len(idx), N, 3)); Y = np.zeros_like(X0); n = np.zeros(len(idx), int)
     t = np.arange(N) * sg
     for k, i in enumerate(idx):
@@ -145,6 +152,71 @@ def start_shapes(paths, sel, F, lam, seed=11):
     return X0, n, Y, T1, idx
 
 
+# Reuse by hair (John, 2026-11-30: "don't re-solve the roots", "figure out how to reuse properly"). The whole solve
+# is cached on all its inputs, so moving a few hundred hairs (the front locks) re-solved all 22 thousand, 18 minutes.
+# Each solved hair is now also kept by its root, with the start shape it was solved from. A new solve takes a kept
+# hair when its root, length and hair count match and its start shape lies within REUSE_TOL_MM of the kept one, moved
+# by the difference (the volume stage stacks every hair on the others, so moving a few hundred hairs shifts all the
+# rest by fractions of a mm; a key on the exact start shape, the first version, matched none: rejected). It solves
+# only the rest, plus the kept hairs whose start shape comes within REUSE_NEAR_MM of a changed one (the fill couples
+# neighbours), lying on the others as a fixed fill (hang_rods `under`). Past REUSE_MAX_SHARE changed, everything is
+# solved together, as before.
+REUSE_TOL_MM = 0.5
+REUSE_NEAR_MM = 8.0            # two fill voxels (fill_voxel_mm 4)
+REUSE_MAX_SHARE = 0.5
+
+
+def _store_path(cache, gkey):
+    return None if not cache else os.path.join(cache, 'rootsolve-byroot-%s.pkl' % SC.arr_key(np.frombuffer(repr(gkey).encode(), np.uint8)))
+
+
+def _rk(X0, n, hairs, k):
+    return SC.arr_key(X0[k, 0], n[k], hairs[k])
+
+
+def _store(cache, gkey, X0, n, hairs, Xr):
+    f = _store_path(cache, gkey)
+    if f is None:
+        return
+    D = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}
+    for k in range(len(X0)):
+        D[_rk(X0, n, hairs, k)] = (X0[k].astype(np.float32), Xr[k].astype(np.float32))
+    pickle.dump(D, open(f + '.tmp', 'wb'), protocol=4); os.replace(f + '.tmp', f)
+
+
+def _reuse(cache, gkey, X0, n, hairs, sg, run, log):
+    from scipy.spatial import cKDTree
+    f = _store_path(cache, gkey)
+    D = pickle.load(open(f, 'rb')) if f and os.path.exists(f) else {}
+    S_, N = X0.shape[:2]
+    live = np.arange(N)[None] < n[:, None]
+    Xr = np.array(X0, float)
+    have = np.zeros(S_, bool)
+    for k in range(S_):
+        e = D.get(_rk(X0, n, hairs, k))
+        if e is None:
+            continue
+        d = X0[k] - e[0]
+        if np.abs(d[live[k]]).max() <= REUSE_TOL_MM * MM:
+            have[k] = True; Xr[k] = e[1] + d
+    if not have.any() or (~have).mean() > REUSE_MAX_SHARE:
+        log('root solve: %d of %d hairs kept, solving all' % (int(have.sum()), S_))
+        return run(np.arange(S_))
+    new = np.where(~have)[0]
+    tree = cKDTree(X0[new][live[new]])
+    near = np.zeros(S_, bool)
+    for k in np.where(have)[0]:
+        near[k] = bool(np.isfinite(tree.query(X0[k][live[k]], distance_upper_bound=REUSE_NEAR_MM * MM)[0]).any())
+    sub = np.where(~have | near)[0]
+    fix = np.where(have & ~near)[0]
+    vol = (hairs[fix][:, None] * HR.HAIR_AREA_MM2 * (sg / MM) * np.ones((1, N)))[live[fix]]
+    log('root solve: %d of %d hairs kept; solving %d changed and %d beside them, on the rest' % (len(fix), S_, len(new),
+        int(near.sum())))
+    Xs, rep = run(sub, under=(Xr[fix][live[fix]], vol))
+    Xr[sub] = Xs
+    return Xr, dict(rep, reused=int(len(fix)), solved=int(len(sub)), changed=int(len(new)))
+
+
 def solve(paths, sel, surf, F, hairs, tail_mm, cache=None, head_key=None, log=None, tied=None):
     """paths [P, M, 3] (NaN padded), sel [P] the paths to solve, hairs [P] per path, tail_mm [P] each path's length
     below the tie. Returns (new paths, report)."""
@@ -171,14 +243,20 @@ def solve(paths, sel, surf, F, hairs, tail_mm, cache=None, head_key=None, log=No
     pull = Y[:, -1] - Y[:, -4]; pull /= np.maximum(np.linalg.norm(pull, axis=1, keepdims=True), 1e-12)
     from scipy.ndimage import gaussian_filter  # noqa: F401  (hang_rods needs scipy)
     import hair_volume as HV
-    key = (head_key, SC.arr_key(X0, n, hairs[idx], setw, floor, pull), round(sg, 8), sorted(SOLVE.items()),
-           HV.PACKING, CLEAR_MM, SC.src_key(open(HR.__file__).read()))
-    Xr, rep = SC.cached(cache, 'rootsolve', key, lambda: HR.solve(
-        X0, n, hsdf, sg, hairs=hairs[idx], rest=X0, styled=(X0, setw), floor=(floor, SOLVE['floor_w']),
-        passes=SOLVE['passes'], gravity=SOLVE['gravity'], bend=SOLVE['bend'], bend_tip=SOLVE['bend_tip'],
-        clear=CLEAR_MM * MM, friction=SOLVE['friction'], stick=SOLVE['stick'], fill_rest=HV.PACKING,
-        fill_voxel=SOLVE['fill_voxel_mm'] * MM, comb=(pull, SOLVE['pull'][0], SOLVE['passes'], SOLVE['pull'][1]),
-        mm=MM, log=log), keep=8, log=log)
+    gkey = (head_key, round(sg, 8), sorted(SOLVE.items()), HV.PACKING, CLEAR_MM, SC.src_key(open(HR.__file__).read()))
+    key = (gkey[0], SC.arr_key(X0, n, hairs[idx], setw, floor, pull)) + gkey[1:]
+
+    def run(sub, under=None):
+        return HR.solve(
+            X0[sub], n[sub], hsdf, sg, hairs=hairs[idx][sub], rest=X0[sub], styled=(X0[sub], setw[sub]),
+            floor=(floor[sub], SOLVE['floor_w']), under=under,
+            passes=SOLVE['passes'], gravity=SOLVE['gravity'], bend=SOLVE['bend'], bend_tip=SOLVE['bend_tip'],
+            clear=CLEAR_MM * MM, friction=SOLVE['friction'], stick=SOLVE['stick'], fill_rest=HV.PACKING,
+            fill_voxel=SOLVE['fill_voxel_mm'] * MM, comb=(pull[sub], SOLVE['pull'][0], SOLVE['passes'], SOLVE['pull'][1]),
+            mm=MM, log=log)
+    Xr, rep = SC.cached(cache, 'rootsolve', key, lambda: _reuse(cache, gkey, X0, n, hairs[idx], sg, run, log),
+                        keep=8, log=log)
+    _store(cache, gkey, X0, n, hairs[idx], Xr)
     log('root solve %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rep.items()})
     # hand back by arc length from the root, faded out before the reach's end. Along the skin the change is kept only
     # within two turn lengths, where the hair turns out of its growth direction; past that the hair keeps the comb's
@@ -203,6 +281,92 @@ def solve(paths, sel, surf, F, hairs, tail_mm, cache=None, head_key=None, log=No
     rep['lambda_mm_median'] = round(float(np.median(lam[idx])), 1)
     rep['lambda_mm_range'] = [round(float(lam[idx].min()), 1), round(float(lam[idx].max()), 1)]
     return out, rep, dict(X0=X0, X=Xr, Y=Y, T1=T1, idx=idx, sdf=hsdf, lam=lam)
+
+
+# Unbound hair (John, 2026-11-30: "Don't add locks, let the locks come from unbound hair from the roots"). The hair a
+# stylist leaves out of the tie ("two thin strands at the temples", HairsAide; left out when the hair is tied, kept
+# "jawline-length or shorter", Hershesons; the hair waved with a large barrel iron, Biolage) is not drawn: each hair is
+# a rod its whole length, pinned at its root in its own exit direction, hung under gravity on the head and on the tied
+# hair (a fixed fill), bending toward a rest shape that carries the set's wave. Where it lies, how it clears the
+# cheek and where its end comes to are results. The wave is the rest shape's only design: its length and size are
+# DRAFT (read off John's photo), growing in from the root as on the wavy hair (photo_waves WAVE_ROOT_MM: straight
+# roots, the S from the mid lengths), one phase per side with a little of each hair's own.
+FREE = dict(seg_mm=2.5, passes=2000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, friction=0.6, fill_voxel_mm=4.0)
+FREE_WAVE = dict(len_mm=70.0, amp_mm=7.0, in_mm=(20.0, 60.0), own_phase=0.5)   # (round 1: the wave hung out nearly straight)
+# Curls (John, 2026-11-30: "it needs to be curly"). The set is a spiral: the hair wound round a 25 mm iron comes off as
+# a coil about the iron's size. DRAFT: radius 9 mm, pitch 28 mm (a tight spiral, opened by gravity), growing in over
+# in_mm from the root (the root left straight, as tied-back pieces are curled below the hairline). The coil is the
+# rest shape and the start shape; the hang decides how far it opens.
+FREE_CURL = dict(r_mm=9.0, pitch_mm=28.0, in_mm=(12.0, 35.0), exit_mm=3.0, own_phase=1.0, hold=0.15)
+
+
+def _coils(roots, Nn, T1, n, N, sg, u):
+    """Each hair's start and rest shape: out of the skin along its exit for exit_mm, then a coil round a line falling
+    plumb, the coil's radius growing in over in_mm, its axis held a little under a radius off the skin (the head
+    pushes the inner side out: held a whole radius plus the exit, the curl hung 20 to 33 mm off the cheek, outside the
+    face's edge from the front: rejected)."""
+    c = FREE_CURL
+    out = np.zeros((len(roots), N, 3))
+    for k in range(len(roots)):
+        e0 = roots[k] + T1[k] * c['exit_mm'] * MM
+        h = Nn[k].copy(); h[2] = 0.0; h /= max(np.linalg.norm(h), 1e-9)
+        f = np.cross(np.array([0, 0, 1.0]), h)
+        drop = np.linspace(0, n[k] * sg * 1.2, 4000)
+        r = c['r_mm'] * MM * SF.sm(c['in_mm'][0] * MM, c['in_mm'][1] * MM, drop + c['exit_mm'] * MM)
+        ph = 2 * np.pi * drop / (c['pitch_mm'] * MM) + 2 * np.pi * c['own_phase'] * u[k]
+        q = e0[None] + np.c_[np.zeros_like(drop), np.zeros_like(drop), -drop] + h[None] * (r - 4 * MM * SF.sm(0, 1, r / (c['r_mm'] * MM)))[:, None] \
+            + (np.cos(ph)[:, None] * h[None] + np.sin(ph)[:, None] * f[None]) * r[:, None] * np.sign(roots[k, 0] + 1e-9)
+        q = np.r_[roots[k][None], q]
+        s = _arc(q)
+        t = np.arange(N) * sg
+        out[k] = np.c_[[np.interp(t, s, q[:, cc]) for cc in range(3)]].T
+    return out
+
+
+def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11):
+    """paths[sel] replaced by hairs of length_mm [P] hung from their roots (paths[:, 0]). Returns (paths, report)."""
+    from scipy.spatial import cKDTree
+    import hair_volume as HV
+    log = log or (lambda m: print(m, file=sys.stderr))
+    idx = np.where(sel)[0]
+    sg = FREE['seg_mm'] * MM
+    roots = paths[idx, 0]
+    _, site = cKDTree(F['P']).query(roots)
+    Nn = F['N'][site]
+    T1 = _exit(roots, Nn, F['dir'][site].copy(), F['exit_deg'][site], seed)
+    n = np.maximum((length_mm[idx] / FREE['seg_mm']).astype(int) + 1, 4)
+    N = int(n.max())
+    t = np.arange(N) * sg
+    X0 = _coils(roots, Nn, T1, n, N, sg, SC.unit_hash(SC.point_keys(roots), seed + 2))
+    rest = X0
+    hsdf = head_sdf(surf, cache, head_key)
+    oth = np.where(~sel)[0]
+    Q = paths[oth]; ok = ~np.isnan(Q[..., 0])
+    seg_o = np.zeros(Q.shape[:2]); seg_o[:, 1:] = np.linalg.norm(np.nan_to_num(np.diff(Q, axis=1)), axis=2) / MM
+    vol = (hairs[oth][:, None] * HR.HAIR_AREA_MM2 * seg_o)[ok]
+    key = (head_key, SC.arr_key(X0, n, hairs[idx], rest, Q[ok], vol), sorted(FREE.items()), sorted(FREE_CURL.items()), HV.PACKING,
+           SC.src_key(open(HR.__file__).read()))
+    hold = np.full((len(idx), N), FREE_CURL['hold'])
+    Xr, rep = SC.cached(cache, 'hangfree', key, lambda: HR.solve(
+        X0, n, hsdf, sg, hairs=hairs[idx], rest=rest, under=(Q[ok], vol), styled=(X0, hold), passes=FREE['passes'], gravity=FREE['gravity'],
+        bend=FREE['bend'], bend_tip=FREE['bend_tip'], clear=FREE['clear_mm'] * MM, friction=FREE['friction'],
+        fill_rest=HV.PACKING, fill_voxel=FREE['fill_voxel_mm'] * MM, mm=MM, log=log), keep=4, log=log)
+    out = np.array(paths, float)
+    M = out.shape[1]
+    tips = []
+    for k, i in enumerate(idx):
+        c = Xr[k, :n[k]]
+        s = _arc(c); u = np.linspace(0, s[-1], M)
+        out[i] = np.c_[[np.interp(u, s, c[:, cc]) for cc in range(3)]].T
+        tips.append(c[-1])
+    tips = np.array(tips)
+    d = HR._sample(hsdf, Xr.reshape(-1, 3))[0].reshape(Xr.shape[:2])
+    live = np.arange(N)[None] < n[:, None]
+    rep = dict(rep, hairs=int(len(idx)), length_mm_p10_50_90=[round(float(v)) for v in np.percentile(length_mm[idx], [10, 50, 90])],
+               tip_z_hh_p10_50_90=[round(float(v), 3) for v in np.percentile(tips[:, 2], [10, 50, 90])],
+               tip_absx_hh_p50=round(float(np.median(np.abs(tips[:, 0]))), 3), tip_y_hh_p50=round(float(np.median(tips[:, 1])), 3),
+               off_skin_mm_p50_p90=[round(float(v), 1) for v in np.percentile(d[live] / MM, [50, 90])])
+    return out, rep
 
 
 def gauge(paths, idx, surf, F, sdf, lam, label='', ref=None):

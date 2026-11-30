@@ -89,3 +89,21 @@ def cached(cache, name, key, make, keep=2, log=None):
 
 def report():
     return {k: '%s %.1f s' % (w, s) for k, (s, w) in TIMES.items()}
+
+
+def unit_hash(keys, salt=0):
+    """A fixed number in [0, 1) for each integer key (splitmix64). For a random draw that must stay with its owner: a
+    draw from a generator's stream belongs to a place in a list, so adding or dropping one item reshuffles every draw
+    after it (the root solve's tilts did: moving 200 hairs changed all 22 thousand start shapes, and nothing was reused)."""
+    with np.errstate(over='ignore'):
+        x = np.asarray(keys).astype(np.uint64) + np.uint64(salt + 1) * np.uint64(0x9E3779B97F4A7C15)
+        x ^= x >> np.uint64(30); x *= np.uint64(0xBF58476D1CE4E5B9)
+        x ^= x >> np.uint64(27); x *= np.uint64(0x94D049BB133111EB)
+        x ^= x >> np.uint64(31)
+    return (x >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def point_keys(P, step=1e-5):
+    """An integer key for each point (its place on a grid of `step`), for unit_hash."""
+    q = np.round(np.asarray(P, float) / step).astype(np.int64)
+    return (q[..., 0] * 73856093) ^ (q[..., 1] * 19349663) ^ (q[..., 2] * 83492791)

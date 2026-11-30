@@ -282,11 +282,14 @@ def main():
     side = {}
     if 'tie_roots' in z.files:
         side.update({int(r): l for r, l in zip(z['tie_roots'], z['tie_lines'])})
-        side.update({int(r): l for r, l in zip(z['lock_roots'], z['lock_lines'])})
+        if '--front-locks' not in a:                                  # (with front locks the temple lock is tied hair)
+            side.update({int(r): l for r, l in zip(z['lock_roots'], z['lock_lines'])})
     build = PF.build
     PF.build = lambda h: (lambda B: (BF.apply_side(B, side), B)[1])(build(h))
     if '--front-locks' in a:                                          # the front to the tie, a thin lock left out each side
         import front_locks as FL
+        if '--front-locks-th' in a:                                   # (the patch's |theta| range, e.g. 0.55,0.72)
+            FL.TH = tuple(float(v) for v in a[a.index('--front-locks-th') + 1].split(','))
         FL.install()
     paths, hairs, basin, B = PR.fibres(head, per_root=1)
     cache = a[a.index('--cache') + 1] if '--cache' in a else None
@@ -372,10 +375,14 @@ def main():
             s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
             tail_mm[i] = (s_[-1] - s_[int(np.argmin(np.linalg.norm(q - Ct, axis=1)))]) / BF.SF.MM
         F_ = B['F']
-        sel_r = np.ones(len(paths), bool)
+        sel_r = np.ones(len(paths), bool) if '--front-locks' not in a else basin != 1    # (unbound hair is hung, below)
         paths, rrep, rdbg = RS.solve(paths, sel_r, B['surf'], F_, hairs.astype(float), tail_mm, cache=cache,
                                      head_key=SC.arr_key(B['surf'].u, B['surf'].r), tied=basin == 0)
         print('root solve', rrep, file=sys.stderr)
+        if '--front-locks' in a:                                      # the unbound hair hung from its roots (root_solve.hang_free)
+            paths, hf = RS.hang_free(paths, basin == 1, B['surf'], F_, hairs.astype(float), FL.length_mm(paths[:, 0]),
+                                     cache=cache, head_key=SC.arr_key(B['surf'].u, B['surf'].r))
+            print('unbound hair', hf, file=sys.stderr)
         gb = RS.gauge(P_root_before, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'before')
         ga = RS.gauge(paths, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'after', ref=P_root_before)
         print('root gauge before', gb, '\nroot gauge after', ga, file=sys.stderr)
