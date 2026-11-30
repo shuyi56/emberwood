@@ -270,6 +270,11 @@ SHADOW_SOFT = 0.5                  # the key light's transmittance is raised to 
 CLEFT = (0.4, 0.03, 1.5)           # the roots beside the part: how much darker at the part, the half-width of that band (HH,
                                    # about 6.5 mm) and how far along the hair it reaches (in ROOT_SHADE lengths). The roots stand up
                                    # out of the part and shade each other; the solved roots lie flat, so the deep shadow misses it
+SPEC_GAIN = 1.7                    # the fibre highlights' gain against the fill. John 2026-11-30 "keep iterating": the photo's
+                                   # waves read by a bright band on each crest and a dark trough; ours were flat. Tested 1.0,
+                                   # 2.0 and 1.8 against the photo's front locks (contrast.py); was 1.0
+DIFF_FLOOR = 0.16                  # the fill's share that does not turn with the hair against the light (was 0.3: the troughs
+                                   # stayed as light as the crests)
 TOP_LAYER = None                   # per path: True for a layer that lies over the rest (the bangs); set by the driver
 TOP_SHADE = (0.65, 1.10, 2)        # John 2026-11-30: "change the shading so the lifted bangs read as layered on top". The
                                    # bangs stand off the side hair but shaded with it as one mass, so nothing told them apart.
@@ -319,7 +324,8 @@ def shade(P, T, along, view, mode, shadow, sky=None, child=None):
         root_dark = root_dark * (1 - SKY_OCC[0] + SKY_OCC[0] * sky ** SKY_OCC[1])
     if child is not None:
         root_dark = root_dark * (1 + STRAND_VAR * (((child * 0.6180339887) % 1.0) * 2 - 1))
-    c = (spec * (5.0 / np.maximum(np.cos(th_i), 0.2) * np.cos(th_i))[:, None] * shadow[:, None] + fill * (0.3 + 0.7 * diff * ms)[:, None]) * root_dark[:, None]
+    c = (SPEC_GAIN * spec * (5.0 / np.maximum(np.cos(th_i), 0.2) * np.cos(th_i))[:, None] * shadow[:, None]
+         + fill * (DIFF_FLOOR + (1 - DIFF_FLOOR) * diff * ms)[:, None]) * root_dark[:, None]
     return np.clip(c, 0, 4)
 
 
