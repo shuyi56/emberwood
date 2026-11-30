@@ -100,12 +100,13 @@ PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo 
                             # node (a bend radius of 18 mm at 2.5 mm a segment) the fairing took the waves, the end turns and
                             # the crown's curve for kinks and moved 46% of all points, up to 37 mm. 25 degrees (radius 6 mm)
                             # leaves the groom's own curves and still catches a true kink
-PHOTO_LOOK = dict(strand_tone=0.10, lock_tone=0.30, clump_tone=0.12, twist=0.3)   # STYLE (John
+PHOTO_LOOK = dict(strand_tone=0.10, lock_tone=0.30, clump_tone=0.12, twist=0.3, glint=0.0)   # STYLE (John
                             # 2026-12-01, the creator "looks a lot worse" than the render): the render's look is lock against
                             # lock, a lit crest and a dark crease each; the shader's per-strand tone (0.32) and twist (0.7 rad)
                             # broke every lock into fine streaks, and with the key light baked at 0 on most of the fall
                             # (hair_light) the floor of 0.25 left the locks flat dark. The variation goes to the locks and
-                            # their pieces (ids: the lock, and the dye strip), the floor to 0.4
+                            # their pieces (ids: the lock, and the dye strip), the floor to 0.4. No glints: on the outer waves
+                            # they lit as single-pixel flecks (John 2026-12-01)
 PHOTO_LIGHT_FLOOR = 0.4
 LOOK_HUE = 0.8              # STYLE: the highlight and the glints this far toward the hair's hue (hair-fidelity.js asset.look:
                             # glints are TRT light and carry the pigment, Marschner et al. 2003; white ones read ashy)
@@ -135,6 +136,37 @@ def resample(p, step):
     keep = np.r_[True, np.diff(L) > 1e-9]
     cs = CubicSpline(L[keep], p[keep], bc_type='natural')
     return cs(np.arange(0, L[-1] + 1e-9, step))
+
+
+LIGHT_SMOOTH = (15.0, 4.0)  # STYLE: the baked light is smoothed along each strand (gaussian sigma, mm) and then averaged
+                            # over its neighbours within this radius (mm). John 2026-12-01 "improve the lighting so the
+                            # outside waves don't look so bad": the bake's transmittance is all or nothing from point to
+                            # point on a loose fall (key median 0.0), so a wave's outer face broke into black blotches and
+                            # lit flecks; light through hair varies over a lock, not over a hair's width (Zinke et al. 2008)
+
+
+def smooth_light(P, counts, occ):
+    from scipy.ndimage import gaussian_filter1d
+    out = occ.copy()
+    sig = LIGHT_SMOOTH[0] / SEG_OUT_MM
+    o = 0
+    for c in counts:
+        if c > 2:
+            out[o:o + c] = gaussian_filter1d(occ[o:o + c], sig, axis=0, mode='nearest')
+        o += c
+    # (the neighbours' mean by voxels of the radius, the mean of two grids half a voxel apart so no seam shows: a ball
+    # query over two million points runs out of memory)
+    out2 = np.zeros_like(out)
+    for sh in (0.0, 0.5):
+        key = np.floor(P / (LIGHT_SMOOTH[1] * MM) + sh).astype(np.int64)
+        _, inv = np.unique(key, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        n = np.bincount(inv)
+        m = np.stack([np.bincount(inv, out[:, c]) for c in range(out.shape[1])], 1) / n[:, None]
+        out2 += 0.5 * m[inv]
+    d = np.abs(out2 - occ)
+    return out2, dict(change_median=round(float(np.median(d)), 3), key_median=round(float(np.median(out2[:, 0])), 3),
+                      ambient_p10=round(float(np.percentile(out2[:, 3], 10)), 3), ambient_median=round(float(np.median(out2[:, 3])), 3))
 
 
 def colliders(surf, body):
@@ -677,6 +709,9 @@ def main():
     import hair_light as HL
     lt = HL.light(np.split(Pc, np.cumsum(counts)[:-1]), hairs[keep] * len(P) / len(keep))
     occ = np.stack([lt['key'], lt['rim'], lt['fill'], lt['ambient']], 1)
+    if gdir == 'photo-field':
+        occ, rep['light_smooth'] = smooth_light(Pc, counts, occ)
+        log('light smoothed %s' % rep['light_smooth'])
     rep['light'] = dict(key_median=round(float(np.median(lt['key'])), 2), key_p10=round(float(np.percentile(lt['key'], 10)), 2),
                         ambient_median=round(float(np.median(lt['ambient'])), 2))
     log('light %s' % rep['light'])
@@ -709,8 +744,7 @@ def main():
                               nocover=CA.b64(front_hang[keep].astype('u1'), 'u1'), dye=CA.b64(np.round(128 + 127 * dye), 'u1'),
                               **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
                  look=dict(spec1_hue=LOOK_HUE, glint_hue=LOOK_HUE, light_floor=(PHOTO_LIGHT_FLOOR if gdir == 'photo-field' else LOOK_LIGHT_FLOOR), inner_dark=LOOK_INNER_DARK,
-                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, dye=dict(lift=HD.LIFT, low=HD.LOW), **LOOK_TONE,
-                           **(PHOTO_LOOK if gdir == 'photo-field' else {})),
+                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, dye=dict(lift=HD.LIFT, low=HD.LOW), **{**LOOK_TONE, **(PHOTO_LOOK if gdir == 'photo-field' else {})}),
                  **({} if '--mannequin' in a else dict(body=dict(name='warden', sections=bodies['warden'], cy=0.04, p=3))),
                  source=dict(groom=gdir if photo else os.path.abspath(gdir), fibres=int(len(P)), builder='tools/hair/wavy_flow.py'))
     json.dump(asset, open(os.path.join(out, 'asset-wavyFull.json'), 'w'))
