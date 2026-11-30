@@ -55,7 +55,9 @@ JOIN_MERGE_MM = 45.0        # DRAFT: a taken hair joins its fringe hair's path o
 JOIN_DENSITY = 4.0          # DRAFT: at the join the swept-back hair is drawn this many times as dense as elsewhere
 JOIN_BLEND_MM = (8.0, 60.0) # DRAFT: all of that within the first distance of the fringe's roots, none past the second
 TAIL_TIE_SQUEEZE = 0.45     # DRAFT: under the band a lock is pressed to this share of its free radius (the tie's packing)
-TAIL_LOCK_MIN = 0.25        # a lock under this share of the median lock's strands joins its nearest neighbour (wavy_flow, PR #99)
+TAIL_LOCK_MIN = 0.1         # a lock under this share of the median lock's strands joins its nearest neighbour (wavy_flow, PR #99, used a
+                            # quarter; here a quarter merged 11 of 35 locks and narrowed the tail at a third of its length from
+                            # 124 to 86 mm, already a fifth under the photo. A tenth takes only the slivers)
 TAIL_LOCK_REPORT = {}
 TAIL_LOCK_ROUND = 0.8       # DRAFT: how much a tail hair's "out" is its lock's own (each lock lit as a round bundle)
 
