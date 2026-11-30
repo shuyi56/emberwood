@@ -34,6 +34,40 @@ TIP_SHARE = 0.2         # the last share of a fibre whose flick is combed out
 GROW_MM = 45.0          # the most a fibre is grown on to reach its cut line
 CLEAR_MM = 1.5          # grown hair stays this far off the skin
 POINT_MM = (4.0, 9.0)   # DRAFT: point-cut depth in the middle and at the sides
+# The sweep (John, 2026-11-30, lines drawn on the render: "it should trace a curve, follow those lines"): the centre
+# piece leaves the split swept across the forehead toward +x and rolls down toward the temple, as a fringe dried over a
+# round brush; the short side from the split curves down toward -x the same way. A heading's turn away from straight
+# down the skin, at the root and at the tip, by side of the split. DRAFT angles, read off John's strokes.
+SPLIT_X = -35.0 * MM      # bangs_flow's 'curtain-swept' split_mm
+SWEEP_DEG = {+1: (45.0, 5.0), -1: (20.0, 0.0)}
+SPLIT_EASE_MM = 25.0      # DRAFT
+SWEEP_W = 0.6             # DRAFT: how far a heading is drawn to the sweep (the rest to its neighbours)
+SWEEP_OUT_X = (0.30, 0.42)  # the sweep fades out over the temples, where the corners already run to the ear
+# The edge: an arch, shortest in the middle and curving down to the sides with no level stretch (John: "should not
+# end on flat line"). Middle BROW_MM above the pupil (hair_trim's); the sides ARCH_SIDE_MM below it at ARCH_SIDE_X,
+# the photo's 21 mm (refmeasure side_end; John chose it over 10 mm on 2026-11-30). ARCH_POW below 2 keeps it curving
+# near the middle too (1.4, centred on the split, hid the far eye: rejected).
+ARCH_SIDE_MM = 21.0
+ARCH_SIDE_X = 0.36
+ARCH_POW = 1.8
+
+
+def edge(x):
+    """The cut line's height over x: an arch from the middle."""
+    x = np.asarray(x, float)
+    d = np.clip(np.abs(x) / ARCH_SIDE_X, 0, 1)
+    return SF.PUPIL[1] + (HT.BROW_MM - (HT.BROW_MM + ARCH_SIDE_MM) * d ** ARCH_POW) * MM
+
+
+def _frame(q):
+    """Down the skin and across it (+x) at points q, both tangent to the skin."""
+    N = q - SF.CENTRE; N /= np.linalg.norm(N, axis=-1, keepdims=True)
+    f = np.array([0, -1.0, -1.0]) / np.sqrt(2)
+    g = f - (N @ f)[..., None] * N; g /= np.maximum(np.linalg.norm(g, axis=-1, keepdims=True), 1e-12)
+    x = np.array([1.0, 0, 0])
+    a = x - (N @ x)[..., None] * N; a = a - (a * g).sum(-1, keepdims=True) * g
+    a /= np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12)
+    return g, a
 
 
 def _arc(p):
@@ -58,6 +92,20 @@ def comb(paths, sel, surf, seed=13):
     w = (d < COMB_MM * MM).astype(float)
     Tm = (T[nn] * w[..., None, None]).sum(1) / np.maximum(w.sum(1), 1)[:, None, None]
     Tc = (1 - COMB) * T + COMB * Tm
+    # the sweep: each heading drawn toward a turn across the skin that eases from the root's angle to the tip's
+    x0 = R[:, 0, 0]
+    sg = np.where(x0 >= SPLIT_X, 1.0, -1.0)
+    a0 = np.where(sg > 0, SWEEP_DEG[1][0], SWEEP_DEG[-1][0]); a1 = np.where(sg > 0, SWEEP_DEG[1][1], SWEEP_DEG[-1][1])
+    # both sides ease in from 0 at the split over SPLIT_EASE_MM, so they do not open a bare V there (they did: rejected)
+    o = SF.sm(0.0, SPLIT_EASE_MM * MM, np.abs(x0 - SPLIT_X)); a0 = a0 * o; a1 = a1 * o
+    sv = np.linspace(0, 1, K)[None]
+    ang = np.radians(a0[:, None] + (a1 - a0)[:, None] * sv)
+    g, ac = _frame(R)
+    Ts = np.cos(ang)[..., None] * g + (sg[:, None] * np.sin(ang))[..., None] * ac
+    ws = SWEEP_W * (1 - SF.sm(SWEEP_OUT_X[0], SWEEP_OUT_X[1], np.abs(x0)))[:, None] * SF.sm(0.0, 0.12, sv)
+    ws = ws * SF.sm(-6 * MM, 0.0, -(R[:, :, 1] - SF.CENTRE[1]) - 0.0)   # (only over the face side of the head)
+    Tc = Tc / np.maximum(np.linalg.norm(Tc, axis=2, keepdims=True), 1e-12)
+    Tc = (1 - ws[..., None]) * Tc + ws[..., None] * Ts
     kt = int(round(K * (1 - TIP_SHARE)))
     ramp = np.clip((np.arange(K) - kt) / max(K - 1 - kt, 1), 0, 1)[None, :, None]
     Tc = Tc * (1 - ramp) + Tc[:, kt:kt + 1] * ramp
@@ -65,20 +113,25 @@ def comb(paths, sel, surf, seed=13):
     Tc[:, :3] = T[:, :3]                                                # (the solved root is kept)
     step = (L / (K - 1))[:, None, None]
     C = R[:, :1] + np.concatenate([np.zeros((len(idx), 1, 3)), np.cumsum(Tc[:, :-1] * step, 1)], 1)
+    # laid back at each node's own height off the skin (the stack is kept; the sweep runs across the skin, not off it)
+    U0 = R - SF.CENTRE; r0 = np.linalg.norm(U0, axis=2); h0 = r0 - surf.radius((U0 / r0[..., None]).reshape(-1, 3)).reshape(r0.shape)
+    U1 = C - SF.CENTRE; r1 = np.linalg.norm(U1, axis=2); U1 /= r1[..., None]
+    rs = surf.radius(U1.reshape(-1, 3)).reshape(r1.shape)
+    C = SF.CENTRE + U1 * np.maximum(rs + np.maximum(h0, CLEAR_MM * MM), np.where(h0 > 15 * MM, r1, 0))[..., None]
     moved = np.linalg.norm(C - R, axis=2) / MM
     # 2. grow on to the line, 3. cut with a point cut
     zp = SF.PUPIL[1]
     grown, cut, ends = [], [], []
     for k, i in enumerate(idx):
         c = C[k]
-        zl = HT.line(c[:, 0])
+        zl = edge(c[:, 0])
         side = SF.sm(HT.CENTRE_HH, HT.SIDE_HH, abs(c[-1, 0]))
         depth = (POINT_MM[0] + (POINT_MM[1] - POINT_MM[0]) * side) * rng.random() * MM
-        if c[-1, 2] > HT.line(c[-1:, 0])[0] and c[-1, 1] < SF.CENTRE[1]:
+        if c[-1, 2] > edge(c[-1:, 0])[0] and c[-1, 1] < SF.CENTRE[1]:
             e = c[-1] - c[-2]; e /= max(np.linalg.norm(e), 1e-12)
             extra = []
             q = c[-1].copy(); h = 1.0 * MM; gone = 0.0
-            while gone < GROW_MM * MM and q[2] > HT.line(np.array([q[0]]))[0] - 2 * MM:
+            while gone < GROW_MM * MM and q[2] > edge(q[0]) - 2 * MM:
                 e = e + np.array([0, 0, -0.04]); e /= np.linalg.norm(e)          # (eased down by its weight)
                 q = q + e * h; gone += h
                 U = q - SF.CENTRE; r = np.linalg.norm(U); U /= r
@@ -89,7 +142,7 @@ def comb(paths, sel, surf, seed=13):
             if extra:
                 c = np.r_[c, np.array(extra)]
                 grown.append(gone / MM)
-            zl = HT.line(c[:, 0])
+            zl = edge(c[:, 0])
         lim = zl + depth
         below = (c[:, 2] < lim) & (c[:, 1] < SF.CENTRE[1])
         below[:4] = False
@@ -99,7 +152,7 @@ def comb(paths, sel, surf, seed=13):
             t = fa / (fa - fb) if fa != fb else 0.0
             cut.append(float(_arc(c[j - 1:])[-1]) / MM)
             c = np.r_[c[:j], (c[j - 1] + t * (c[j] - c[j - 1]))[None]]
-        ends.append(((c[-1, 2] - HT.line(c[-1:, 0])[0]) / MM, abs(c[-1, 0])))
+        ends.append(((c[-1, 2] - edge(c[-1:, 0])[0]) / MM, abs(c[-1, 0])))
         row = np.full_like(Q[i], np.nan)
         s = _arc(c); n = min(len(row), len(row))
         u = np.linspace(0, s[-1], n)
@@ -128,7 +181,7 @@ def gauge(paths, sel):
         j = np.searchsorted(s, s[-1] - 15); k = np.searchsorted(s, s[-1] - 35)
         a_, b_ = p[-1] - p[j], p[j] - p[k]
         kick.append(np.degrees(np.arccos(np.clip(a_ @ b_ / max(np.linalg.norm(a_) * np.linalg.norm(b_), 1e-12), -1, 1))))
-        over.append((p[-1, 2] - HT.line(p[-1:, 0])[0]) / MM); ax.append(abs(p[-1, 0]))
+        over.append((p[-1, 2] - edge(p[-1:, 0])[0]) / MM); ax.append(abs(p[-1, 0]))
         u = np.linspace(0, s[-1], 12)
         q = np.c_[[np.interp(u, s, p[:, c]) for c in range(3)]].T
         t = np.diff(q, axis=0); H.append(t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12))
