@@ -668,7 +668,7 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
 ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=8, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
-                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(frame=dict(y=-0.28, keep=0.25, drop=0.15), fall=dict(y=0.03, keep=0.25, drop=0.15), gap_mm=3.0, end_h=0.6, from_mm=35.0, turn=1.6, turn_a=1.2, by='angle'), layers=0.5, bang_z=None)
+                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(frame=dict(y=-0.28, keep=0.25, drop=0.15, gap_mm=16.0), fall=dict(y=0.03, keep=0.25, drop=0.15), gap_mm=3.0, end_h=0.6, from_mm=35.0, turn=1.6, turn_a=1.2, by='angle'), layers=0.5, bang_z=None)
                             # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
                             # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
                             # -0.82; hung at 380 mm, then cut in one line at cut_z, the hem's own HEM_Z); fan: the comb's sideways draw, inner to outer; comb: its lower half drawn
@@ -1651,7 +1651,11 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     Qy = SW['y'] + SW['keep'] * (P_[1] - SW['y']); Qz = P_[2] - SW['drop']
                     xs_ = np.linspace(0.12, 0.7, 117)
                     d_, _g = HR._sample(sdf, np.c_[sg[q] * xs_, np.full(len(xs_), Qy), np.full(len(xs_), Qz)])
-                    out_ = np.where(d_ > (HG['clear_mm'] + HG['sweep']['gap_mm']) * MM)[0]
+                    # (John 2026-11-30: "hair is hugging the face too tightly, you need more separation between the two
+                    # sides from the root". MEASURED (gapgauge): the face frame's inner edge 0.24 to 0.28 head heights
+                    # from the middle from the brow to the jaw, the photo's 0.29 to 0.34; it was laid 3 mm off the
+                    # cheek. Each group's sweep may take its own gap: the frame's lands that far off the face's side.)
+                    out_ = np.where(d_ > (HG['clear_mm'] + SW.get('gap_mm', HG['sweep']['gap_mm'])) * MM)[0]
                     Q_ = np.array([sg[q] * (xs_[out_[0]] if len(out_) else abs(P_[0])), Qy, Qz])
                     # (John 2026-11-30, the side view: a rim at the brow like a bowl's edge. DRAWN: every combed line
                     # ran straight down to one height, z 0.56, and only there turned back, a square corner on one level
@@ -1676,7 +1680,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     # 2.6 mm off it, while the hair round it lies 10 to 14 mm off: both temples were sunken patches with
                     # the centre lock standing over them as a band. It now keeps the height it has where it starts,
                     # and comes down to the skin only over its last third, beside the cheekbone or the ear.)
-                    hP = float(HR._sample(sdf, P_[None])[0][0]); hQ = max((HG['clear_mm'] + HG['sweep']['gap_mm']) * MM, HG['sweep'].get('end_h', 0.0) * hP)
+                    hP = float(HR._sample(sdf, P_[None])[0][0]); hQ = max((HG['clear_mm'] + SW.get('gap_mm', HG['sweep']['gap_mm'])) * MM, HG['sweep'].get('end_h', 0.0) * hP)
                     ht_ = np.maximum(hP + (hQ - hP) * SF.sm(0.65, 1.0, u_), HG['clear_mm'] * MM)
                     ir = np.argmax(dd > ht_[None], axis=0)
                     rP = np.hypot(P_[0] - SF.AXIS[0], P_[1] - SF.AXIS[1]); rQ = np.hypot(Q_[0] - SF.AXIS[0], Q_[1] - SF.AXIS[1])
@@ -2076,8 +2080,10 @@ FRONT_TRACE = {1: (0.6,), 2: (2.6, 0.0)}   # TRACED on the photo (hair-rebuild/w
                             # each side is two big locks, the inner one beside the face and down the chest and the outer
                             # one over the shoulder's front, waving about half a wave apart (the inner bulges where the
                             # outer draws in); the face-framing pieces ride as one lock. Phase (rad) per lock, inner first
-FRONT_SHAPE = {(2, 1.0): ((0.6, 1.05, -0.19, 0.0), (1.3, 1.0, 0.39, 0.0)),
-               (2, -1.0): ((0.45, 1.05, -0.15, 0.7), (0.8, 0.92, 0.47, 0.7))}
+FRONT_SHAPE = {(2, 1.0): ((0.9, 1.05, -0.19, 0.0), (1.95, 1.0, 0.39, 0.0)),
+               (2, -1.0): ((0.68, 1.05, -0.15, 0.7), (1.2, 0.92, 0.47, 0.7))}
+                            # (the swings 1.5x the traced ratios since SUB_WAVE: pieces out of step thin the lock's mean
+                            # swing, and at the traced 0.6 to 1.3 the S read flat in the front test, 2026-11-30)
                             # John 2026-11-30: "vary the waves now". MEASURED on photo-lock-trace.png (679 px per HH, pupils
                             # 190 px apart): per front lock (inner, outer) its swing against WAVE['amp_hh'], its wavelength
                             # against WAVE['lam_hh'], the height its wave starts (z, HH) and a phase added to FRONT_TRACE's.
@@ -2095,6 +2101,15 @@ LOCK_PLAY = {3: 0.3}        # one continuous sheet (John 2026-11-28: "back shoul
                             # left gaps and a step where they began under the head)
 CLUMP = 0.45                # recipe step 6: a lock gathers to this share of its spread on the head
 CLUMP_Z = 0.10              # HH below the release over which it gathers
+SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 90, ph_sd 1.1: so many pieces so far out of step
+                            # that the lock's S averaged out flat, r115)
+                            # John 2026-11-30: "fix the waves", "they are all moving in sync, you need to vary". Each side's
+                            # front is two traced locks of about 500 lines, and every line in a lock took the lock's one wave,
+                            # so the whole side swung as one sheet. On the photo each big lock is several pieces whose S
+                            # curves are offset (one piece bulges where its neighbour draws in). Each lock is now cut across
+                            # its width into pieces of about `per` lines (by place across the fall, not by angle round the
+                            # axis), each with its own phase of the lock's wave (sd ph_sd rad) and swing (1 +- amp), and each
+                            # strand a little phase of its own (sd strand_ph rad)
 SUBLOCKS, SUB_OPEN, HAIR_OPEN = 3, 1.4, 0.7   # recipe step 6: 3 sub-locks, middles 1.4x farther out at the tip, hairs 0.7x
 END_FADE = 0.08              # HH: a member is weighed out of its lock's axis over this much of its fall's end
 OPEN_FROM = 0.0            # recipe step 6: opening starts 12% down the lock
@@ -2142,7 +2157,10 @@ TIP_T, TIP_K, TIP_CUT = 0.22, 0.85, 0.7   # DRAFT: the share of a lock's fall ov
 BANG_TIP = 1.0                            # DRAFT: how far a bang lock's hairs draw onto its centre line at the end
 
 
-TEX = dict(amp=0.25, lam=0.10, tip_amp=0.15, tip_lam=0.15, sub_amp=0.22, sub_lam=0.55, hair_mm=1.2, layer_lam=0.8)   # DRAFT
+TEX = dict(amp=0.25, lam=0.10, tip_amp=0.15, tip_lam=0.0, sub_amp=0.08, sub_lam=0.55, hair_mm=0.5, layer_lam=0.8)   # DRAFT
+# (John 2026-11-30 "fix the waves": the sub-lock wave at 0.55 of the wavelength (0.22 of the swing), the hair's at 0.42 of
+# it (1.2 mm) and the wavelength shortening 15% to the tip laid a fine ripple over every S: crimp, where the photo's S is
+# smooth. The variety now comes from SUB_WAVE's offset pieces instead. Were tip_lam 0.15, sub_amp 0.22, hair_mm 1.2)
 LOCK_LONG = 1.2             # HH: the longest locks' fall (release to tip), against which a lock is 'short'
 
 
@@ -2295,6 +2313,14 @@ def lock_fall(Fd, seed=5, log=print):
         ang = np.arctan2(om[:, 1], om[:, 0])
         far = np.linalg.norm(om, axis=1); far = np.argsort(np.argsort(far)) / max(len(far) - 1, 1)
         sub = np.floor(((ang - ang.min()) / max(np.ptp(ang), 1e-9)) * SUBLOCKS * 0.999).astype(int)
+        if SUB_WAVE['on']:
+            npc = max(2, int(round(len(m) / SUB_WAVE['per'])))
+            across = om @ tan[mid]
+            piece = np.minimum((np.argsort(np.argsort(across)) / max(len(m), 1) * npc).astype(int), npc - 1)
+            pc_ph = rng.normal(0, SUB_WAVE['ph_sd'] * LOCK_PLAY.get(bl, 1.0), npc);   # (the back stays one sheet)
+            pc_amp = 1 + SUB_WAVE['amp'] * rng.uniform(-1, 1, npc)
+            env_ = st * (ON_TOP_END['wave'] * SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz) if fwd_lock else SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz))
+            sgn_ = 1.0 if vary_b else np.sign(np.mean(ax[:, 0]) + 1e-9)
         for a_, i in enumerate(m):
             f = lines[i][rel[i]:]
             if len(f) < 2:
@@ -2322,6 +2348,13 @@ def lock_fall(Fd, seed=5, log=print):
             wv_ = (TEX['sub_amp'] * WAVE['amp_hh'] * np.sin(ps_) + TEX['hair_mm'] * MM * np.sin(ph_)) * (en[ok] * (1 + TEX['tip_amp'] * fr[ok]))
             wo_ = 0.5 * (TEX['sub_amp'] * WAVE['amp_hh'] * np.cos(ps_) + TEX['hair_mm'] * MM * np.cos(ph_)) * en[ok]
             new = new + (tan[ok] * wv_[:, None] + out[ok] * wo_[:, None]) * conv[:, None]
+            if SUB_WAVE['on']:
+                # (the piece's and the strand's own phase of the lock's wave: the difference from the lock's swing)
+                d_ = pc_ph[piece[a_]] + rng.normal(0, SUB_WAVE['strand_ph'])
+                env = env_ if np.ndim(env_) else np.full(len(zz), env_)
+                dw = WAVE['amp_hh'] * env[ok] * amp_l[ok] * (pc_amp[piece[a_]] * np.sin(psl[ok] + d_) - np.sin(psl[ok]))
+                do = LOCK_DEPTH_MM * MM * env[ok] * amp_l[ok] * (np.cos(psl[ok] + d_) - np.cos(psl[ok]))
+                new = new + (tan[ok] * (sgn_ * dw)[:, None] + out[ok] * do[:, None]) * conv[:, None]
             if bl == 1 and LAYER_HOOK[0] > 0:
                 # (a layer's end turns in toward the neck, the hook John drew at the jaw on the photo: the round
                 # brush's turn at the ends, over the last LAYER_HOOK[1] of the layer's fall)
