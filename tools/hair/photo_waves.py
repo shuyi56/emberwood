@@ -622,7 +622,7 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
 ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=8, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
-                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(frame=dict(y=-0.28, keep=0.25, drop=0.15), fall=dict(y=0.03, keep=0.25, drop=0.15), gap_mm=3.0), layers=0.5, bang_z=None)
+                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(frame=dict(y=-0.28, keep=0.25, drop=0.15), fall=dict(y=0.03, keep=0.25, drop=0.15), gap_mm=3.0, end_h=0.6, from_mm=35.0, turn=1.6, turn_a=1.2, by='angle'), layers=0.5, bang_z=None)
                             # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
                             # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
                             # -0.82; hung at 380 mm, then cut in one line at cut_z, the hem's own HEM_Z); fan: the comb's sideways draw, inner to outer; comb: its lower half drawn
@@ -1179,6 +1179,9 @@ def fringe_flow(root, layer, surf, sd, seed=3, log=print, origin=None):
     return out, rep_
 
 
+LEAD_DEBUG = {}
+
+
 def _cached(cache, name, key, make, log=print, keep=2):
     """make() once per key: the result is pickled under cache/name-<key>.pkl. cache None: no caching. keep: how many
     versions of the stage stay on disk (the solves keep 8, so going between a coarse test and the final settings, or
@@ -1561,11 +1564,22 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     d_, _g = HR._sample(sdf, np.c_[sg[q] * xs_, np.full(len(xs_), Qy), np.full(len(xs_), Qz)])
                     out_ = np.where(d_ > (HG['clear_mm'] + HG['sweep']['gap_mm']) * MM)[0]
                     Q_ = np.array([sg[q] * (xs_[out_[0]] if len(out_) else abs(P_[0])), Qy, Qz])
+                    # (John 2026-11-30, the side view: a rim at the brow like a bowl's edge. DRAWN: every combed line
+                    # ran straight down to one height, z 0.56, and only there turned back, a square corner on one level
+                    # line round the head. The turn now starts higher on the head, HG['sweep']['from_mm'] before the
+                    # hair would have left it, at each hair's own share of that (0.4 to 1.6), so the hair leaves the
+                    # part already turning and no two neighbours turn at one height.)
+                    t0_ = abs(np.arctan2((P_[0] - SF.AXIS[0]) * sg[q], -(P_[1] - SF.AXIS[1])))
+                    fm_ = HG['sweep'].get('from_mm', 0.0) * (0.4 + 1.2 * (1 - SF.sm(0.2, 1.4, t0_))) if HG['sweep'].get('by') == 'angle' \
+                        else HG['sweep'].get('from_mm', 0.0) * (0.4 + 1.2 * ((hang[q] * 0.6180339887) % 1.0))
+                    h0 = max(h_ - int(fm_ * MM / step), min(h_, 6)); extra_ = np.linalg.norm(np.diff(l[h0:h_ + 1], axis=0), axis=1).sum()
+                    P_ = l[h0]; own += extra_
                     # (round the head by angle and height, each point stood on the skin: a straight chord from the
                     # forehead to behind the ear would run through the skull)
                     u_ = np.linspace(0, 1, 48); e_ = u_ * u_ * (3 - 2 * u_)
                     tP = np.arctan2((P_[0] - SF.AXIS[0]) * sg[q], -(P_[1] - SF.AXIS[1])); tQ = np.arctan2((Q_[0] - SF.AXIS[0]) * sg[q], -(Q_[1] - SF.AXIS[1]))
-                    ta = tP + (tQ - tP) * u_; za = P_[2] + (Q_[2] - P_[2]) * e_
+                    pw_ = HG['sweep'].get('turn', 1.0)
+                    ta = tP + (tQ - tP) * u_ ** HG['sweep'].get('turn_a', 1.0); za = P_[2] + (Q_[2] - P_[2]) * (1 - (1 - u_) ** pw_ if pw_ != 1.0 else e_)
                     rs_ = np.linspace(0.12, 0.7, 59)
                     G_ = np.stack([np.c_[SF.AXIS[0] + sg[q] * r_ * np.sin(ta), SF.AXIS[1] - r_ * np.cos(ta), za] for r_ in rs_])     # [r, u, 3]
                     dd = HR._sample(sdf, G_.reshape(-1, 3))[0].reshape(len(rs_), len(u_))
@@ -1573,7 +1587,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     # 2.6 mm off it, while the hair round it lies 10 to 14 mm off: both temples were sunken patches with
                     # the centre lock standing over them as a band. It now keeps the height it has where it starts,
                     # and comes down to the skin only over its last third, beside the cheekbone or the ear.)
-                    hP = float(HR._sample(sdf, P_[None])[0][0]); hQ = (HG['clear_mm'] + HG['sweep']['gap_mm']) * MM
+                    hP = float(HR._sample(sdf, P_[None])[0][0]); hQ = max((HG['clear_mm'] + HG['sweep']['gap_mm']) * MM, HG['sweep'].get('end_h', 0.0) * hP)
                     ht_ = np.maximum(hP + (hQ - hP) * SF.sm(0.65, 1.0, u_), HG['clear_mm'] * MM)
                     ir = np.argmax(dd > ht_[None], axis=0)
                     rP = np.hypot(P_[0] - SF.AXIS[0], P_[1] - SF.AXIS[1]); rQ = np.hypot(Q_[0] - SF.AXIS[0], Q_[1] - SF.AXIS[1])
@@ -1586,10 +1600,13 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     tb = np.arange(step, sb[-1], step)
                     lead = np.c_[[np.interp(tb, sb, bz[:, c]) for c in range(3)]].T
                     if len(lead) > 3 and own > sb[-1] + 4 * sgm:
-                        lines[hang[q]] = l = np.r_[l[:h_ + 1], lead, l[h_ + 1:]]
-                        hand[hang[q]] = h_ = h_ + len(lead); P_ = l[h_]
+                        lines[hang[q]] = l = np.r_[l[:h0 + 1], lead, l[h_ + 1:]]
+                        LEAD_DEBUG[hang[q]] = (h0, h0 + len(lead))        # (for drawings: where the laid sweep runs)
+                        hand[hang[q]] = h_ = h0 + len(lead); P_ = l[h_]
                         T_ = l[h_] - l[h_ - 3]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
                         own -= sb[-1]
+                    else:
+                        P_ = l[h_]; own -= extra_
                 nn[j] = min(int((own if grp[j] == 2 else max(own, HG['len_mm'] * MM)) / sgm) + 1, Nn)
                 # (the start: carried by the hand. A straight run from where it leaves the head to the point in front of
                 # the chest where the hand lets go, the rest hanging from there. Started hanging behind and combed
