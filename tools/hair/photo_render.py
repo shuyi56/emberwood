@@ -277,13 +277,28 @@ def main():
     body = json.load(gzip.open(head))['bodies']['mannequin']
     coll, depth = WF.colliders(surf, body)
     lap('head')
-    Fd = PW.field2(F, surf, depth, n, cache=cache, head_key=hk)
-    lap('field')
-    lrep = None
-    if '--no-locks' not in a:
-        Fd, lrep = PW.lock_fall(Fd)
-    lap('locks')
     nstr = opt('--strands', 0)
+
+    def hair():
+        Fd = PW.field2(F, surf, depth, n, cache=cache, head_key=hk)
+        return PW.lock_fall(Fd) if '--no-locks' not in a else (Fd, None)
+    # the finished hair, cached as one stage (John 2026-11-30: "why does a render take so long if you are just shading
+    # over"): a change to the shading only must not re-run the field's assembly, the locks or the fibres. Keyed on the
+    # head, the counts, every setting in the loaded tools modules (as set in this process) and the code of every solver
+    # file under tools/ (those imported later, inside the solves, too), less the shading's own render.py
+    tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    mods = sorted((m.__name__, m) for m in list(sys.modules.values())
+                  if os.path.abspath(getattr(m, '__file__', None) or '/').startswith(tools) and m is not RD)
+    import re
+    knobs = re.sub(r' at 0x[0-9a-f]+', '', repr([(nm, sorted((k, repr(v)) for k, v in vars(m).items() if k.isupper()))
+                                                 for nm, m in mods]))      # (a function's repr carries its address)
+    import glob
+    code = [(os.path.relpath(f, tools), PW._src_key(open(f).read())) for f in sorted(glob.glob(tools + '/**/*.py', recursive=True))
+            if os.path.abspath(f) != os.path.abspath(RD.__file__)]
+    hkey = (hk, n, per, nstr, '--no-locks' in a, opt('--stages', ''), knobs, code)
+    Fd, lrep = PW._cached(cache, 'hair', hkey, hair, keep=4)
+    lap('field')
+    lap('locks')
     paths, hairs, basin = strands(Fd, F, nstr, total=float(np.sum(Fd['hairs'])), stages=tuple(opt('--stages', '').split(',')), surf=surf) if nstr else fibres(Fd, per)
     lap('fibres')
     RD.HEAD_CLOUD = pts

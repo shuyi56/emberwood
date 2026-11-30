@@ -271,7 +271,9 @@ lines into locks (about 120 lines each) that gather, take their own share of the
 `photo_render.py` draws the lines as fibres with `render.py` and saves the front close-up beside the photo.
 
 **Run.** `python3 tools/hair/photo_render.py HEAD.json.gz OUT --lines 16000 --per-root 2 --size 750 --photo PHOTO`
-(about 10 minutes). The field alone, drawn as lines: `field2` then `draw2` (driver in the project files,
+(about 10 minutes, nearly all of it shading: six shadow maps a view over tens of millions of samples). The finished
+hair (field, locks) is cached as the `hair` stage, keyed on every upper-case setting of the loaded tools modules and the
+code of every `.py` under `tools/` except `render.py`, so a shading-only change starts rendering in 5 s, not 60. The field alone, drawn as lines: `field2` then `draw2` (driver in the project files,
 `hair-rebuild/wavy-photo/field/field2_driver.py`; about 2 minutes at 8,000 lines).
 
 **Trouble looks like.** `smooth_falls` or `smooth_fringe` not ok (`gauges/hair/flow_smooth.py`; it reads the course
