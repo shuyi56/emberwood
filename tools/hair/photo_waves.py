@@ -2101,6 +2101,12 @@ LOCK_PLAY = {3: 0.3}        # one continuous sheet (John 2026-11-28: "back shoul
                             # left gaps and a step where they began under the head)
 CLUMP = 0.45                # recipe step 6: a lock gathers to this share of its spread on the head
 CLUMP_Z = 0.10              # HH below the release over which it gathers
+FRONT_DRAW = {0: (0.11, 0.25, -0.20, 0.6, -0.55)}
+                            # John 2026-11-30 "keep iterating". MEASURED (gapgauge; photo-lock-trace.png): below the chin the
+                            # photo's inner front lock runs in across the collarbone, its inner edge 0.24 head heights from the
+                            # middle at the chin and 0.19 at z -0.19, 0.24 lower down; ours hung plumb from the jaw at 0.31 to
+                            # 0.32. By the traced lock's index (0 the inner): how far it is drawn in (HH) between two heights,
+                            # and the share it goes back out by a third (the lock opens over the bust, 0.27 at z -0.5)
 SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 90, ph_sd 1.1: so many pieces so far out of step
                             # that the lock's S averaged out flat, r115)
                             # John 2026-11-30: "fix the waves", "they are all moving in sync, you need to vary". Each side's
@@ -2193,7 +2199,7 @@ def lock_fall(Fd, seed=5, log=print):
     lines = list(Fd['line']); basin = Fd['basin']; rel = Fd['release']
     lock = np.full(len(lines), -1)
     nl = 0
-    fixed = {}; shape = {}
+    fixed = {}; shape = {}; shape_ix = {}
     zg = -0.05                                                        # (where the locks are read: below the jaw, in the fall)
     for b in (1, 2, 3):
         for sd in (1.0, -1.0):
@@ -2226,7 +2232,7 @@ def lock_fall(Fd, seed=5, log=print):
                 for j, ph_ in enumerate(tr):
                     fixed[nl + j] = ph_
                     if shp is not None and b != 1:
-                        shape[nl + j] = shp[min(j, len(shp) - 1)]
+                        shape[nl + j] = shp[min(j, len(shp) - 1)]; shape_ix[nl + j] = j
                         fixed[nl + j] = ph_ + shape[nl + j][3]
                 lock[m] = nl + lab
                 nl += len(tr)
@@ -2396,6 +2402,10 @@ def lock_fall(Fd, seed=5, log=print):
                 # brush's turn at the ends, over the last LAYER_HOOK[1] of the layer's fall)
                 new = new.copy()
                 new[:, 0] -= np.sign(np.mean(ax[:, 0]) + 1e-9) * LAYER_HOOK[0] * MM * SF.sm(1 - LAYER_HOOK[1], 1.0, tl) ** 2
+            if j in shape_ix and shape_ix[j] in FRONT_DRAW:
+                dd_, za_, zb_, bk_, zc_ = FRONT_DRAW[shape_ix[j]]
+                new = new.copy()
+                new[:, 0] -= np.sign(np.mean(ax[:, 0]) + 1e-9) * dd_ * (SF.sm(za_, zb_, zi) - bk_ * SF.sm(zb_, zc_, zi))
             if fwd_lock:
                 # (the forward section keeps its width to the end and its ends turn IN, toward the middle of the chest and
                 # onto the body, as the photo's locks on the chest do: a round brush's turn under)
