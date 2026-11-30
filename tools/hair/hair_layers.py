@@ -74,11 +74,18 @@ LANES = 64               # round the tie: about 9 mm wide at the front hairline 
 LANE_GATHER = 0.55
 LANE_IN_MM = (2.0, 18.0)
 LANE_OUT_MM = (35.0, 12.0)   # let go between these distances from the tie's middle
+# Each lane lies as a low round ridge: its hairs' normals tilt across it (LANE_TILT at its sides), so a lane catches
+# the light along its crest and turns away at its seams, and the seam hairs are LANE_SEAM darker (the dark grooves
+# between the photos' combed bands, John 2026-11-30: "it should not look like spikes, there should be structure").
+# DRAFT, by eye.
+LANE_TILT = 0.9
+LANE_SEAM = 0.35
 
 
 def sleek(paths, sel, shell, tie_c, tie_axis, seed=23):
     """paths (n, m, 3) nan-padded; sel: the tied hair. Returns (paths, tier per fibre: 1 inner, 0 top, lane per fibre
-    (-1 none), report)."""
+    (-1 none), tilt per node (n, m, 3: added to the hair's normal), crest per fibre (1 the lane's middle, 1 -
+    LANE_SEAM its seams), report)."""
     import stage_cache as SC
     Q = np.array(paths, float)
     n, m, _ = Q.shape
@@ -87,6 +94,7 @@ def sleek(paths, sel, shell, tie_c, tie_axis, seed=23):
     inner = SC.unit_hash(pk, seed) < INNER_SHARE
     tier = np.zeros(n, int); tier[idx[inner]] = 1
     lane = np.full(n, -1)
+    tilt = np.zeros((n, m, 3)); crest = np.ones(n)
     ax = np.asarray(tie_axis, float); ax /= np.linalg.norm(ax)
     e1 = np.cross(ax, [0.0, 1.0, 0.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(ax, e1)
     rl = SC.unit_hash(np.arange(LANES), seed + 1)                      # uneven lanes, fixed (not drawn from a stream)
@@ -126,6 +134,9 @@ def sleek(paths, sel, shell, tie_c, tie_axis, seed=23):
             eth /= np.maximum(np.linalg.norm(eth, axis=1, keepdims=True), 1e-12)
             g = LANE_GATHER * SF.sm(LANE_IN_MM[0], LANE_IN_MM[1], s) * on
             d = -eth * (x * half * rho * g)[:, None]
+            tl = np.zeros((m, 3)); tl[ok] = -eth * (x * LANE_TILT * SF.sm(LANE_IN_MM[0], LANE_IN_MM[1], s) * on)[:, None]
+            tilt[i] = tl
+            crest[i] = 1 - LANE_SEAM * x * x
         for _ in range(3):
             d[1:-1] = 0.25 * d[:-2] + 0.5 * d[1:-1] + 0.25 * d[2:]
         d[0] = 0.0
@@ -134,4 +145,4 @@ def sleek(paths, sel, shell, tie_c, tie_axis, seed=23):
         p[ok] = q; Q[i] = p
     rep = dict(inner=int(inner.sum()), top=int((~inner).sum()), lanes=LANES, move_mm_median_p95=[round(float(np.median(moves)), 2),
                round(float(np.percentile(moves, 95)), 2)], frizz_mm_median=round(float(np.median(frz)), 2) if frz else 0)
-    return Q, tier, lane, rep
+    return Q, tier, lane, tilt, crest, rep

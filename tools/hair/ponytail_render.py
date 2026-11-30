@@ -26,6 +26,13 @@ RR_JIT = 0.06               # DRAFT: and along its radius (share of the bundle's
 FRONT_COPIES = 4            # the fringe and the lock are drawn finer, as render.py's FRONT_BOOST draws the front
 FRONT_SPREAD = 0.012        # HH: a front copy's offset from its root's line (about 1.3 mm each way)
 CUT_JIT = 0.10              # render.py's cut jitter: tips end within the last 10% of the length
+# The tied hair's front row drawn HAIRLINE_BOOST times as many strands within HAIRLINE_MM of the hairline (drawing
+# density only, as render.py's FRONT_BOOST: each strand carries its share of the root's hairs). Pulled back, the first
+# centimetre is covered only by the hair rooted in it, and at the field's density the scalp cap showed between the
+# strands there as a brown band (round 8 close-up from above; John's photos: the slicked front is opaque to the
+# hairline). DRAFT.
+HAIRLINE_BOOST = 2
+HAIRLINE_MM = 12.0
 
 
 def resample(p, n=NODES, keep=1.0):
@@ -48,11 +55,12 @@ def fibres(head, per_root=3, seed=7):
     paths, hairs, basin = [], [], []
     for i in np.where(B['basin'] == 0)[0]:
         p0, r0 = psi[i], rr[i]
-        for c in range(per_root):
+        nc = per_root * (HAIRLINE_BOOST if B['inside_mm'][i] < HAIRLINE_MM and B['P'][i, 1] < 0 else 1)
+        for c in range(nc):
             if c:
                 psi[i] = p0 + PSI_JIT * nrm(i, c, 0); rr[i] = float(np.clip(r0 + RR_JIT * nrm(i, c, 2), 0.0, 1.0))
             pts, _ = PF.strand(B, FF, psi, rr, i)
-            paths.append(resample(pts, keep=1 - CUT_JIT * u(i, c, 4))); hairs.append(B['hairs'][i] / per_root)
+            paths.append(resample(pts, keep=1 - CUT_JIT * u(i, c, 4))); hairs.append(B['hairs'][i] / nc)
             basin.append(0)
         psi[i], rr[i] = p0, r0
     for i in np.where(B['basin'] == 1)[0]:

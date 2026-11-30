@@ -271,6 +271,13 @@ def fair(P, counts):
 
 
 LOOK_CAP_FADE_MM = 3.0          # DRAFT: (the page's default is 10)
+# Pulled-back hair at the front (John, 2026-11-30, two photos of sleek ponies: structure, not spikes, and the fuzzy inner
+# layer). Each hair grows out of the scalp as a point, not a cut ribbon: drawn at full width from its root, the front
+# row ended in square blocks along the hairline, the spikes (close-up, MEASURED by eye at 4x). So the ribbon widens over
+# LOOK_ROOT_TAPER_MM. The inner fuzz (hair_layers.sleek) is fine single hair, drawn LOOK_MID_W of a top strand's width,
+# not the mid layer's wide clumps (the page's MID_W 1.5: they lay as flat planks under the lanes). DRAFT.
+LOOK_ROOT_TAPER_MM = 4.0
+LOOK_MID_W = 0.5
 
 
 def main():
@@ -408,9 +415,10 @@ def main():
     if '--mid-layer' in a:                                            # a mid layer of thick clumps under the loose top (hair_layers.py)
         import hair_layers as HLy
         if '--front-locks' in a and '--no-sleek' not in a:            # (pulled back: an inner fuzz layer under combed lanes)
-            paths, tier, lane_, ml = stage('sleek', lambda: HLy.sleek(paths, basin == 0, BF.Shell(B['surf']), np.asarray(FF0['cl'])[0],
+            paths, tier, lane_, tiltv, crest_, ml = stage('sleek', lambda: HLy.sleek(paths, basin == 0, BF.Shell(B['surf']), np.asarray(FF0['cl'])[0],
                                                                       np.asarray(FF0['tang'])[0]), (paths, basin), (HLy,))
             comb = np.where(lane_ >= 0, lane_, -1)
+            layv = crest_ * (layv if layv is not None else 1.0)        # (the lanes' seams darker; the lane tilt replaces the furrows')
         else:
             paths, tier, ml = stage('midlayer', lambda: HLy.mid_layer(paths), (paths,), (HLy,))
         print('mid layer', ml, file=sys.stderr)
@@ -573,7 +581,7 @@ def main():
         # under the hanging locks (nocover: "in" from a lock beside the face points at the cheek, a dark line down it),
         # the scalp cap kept to near the hairline (cap_fade_mm: the flat hair lies over it there)
         rep['strands']['nocover'] = CA.b64((basin[keep] == 1).astype('u1'), 'u1')
-        rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=LOOK_CAP_FADE_MM)
+        rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=LOOK_CAP_FADE_MM, root_taper_mm=LOOK_ROOT_TAPER_MM, mid_w=LOOK_MID_W)
     json.dump(rep, open(out, 'w'))
     print('stage times', SC.report(), file=sys.stderr)
     print(out, os.path.getsize(out) // 1024, 'KB', len(ps), 'strands of', len(paths), 'fibres, %.1f hairs each' % share)

@@ -179,6 +179,16 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
   their neighbours (`root_solve._reuse`): 118 s instead of 1010 s when 34 hairs changed. Every random draw on the
   way (root tilt, stack lift, cut length, copy offsets) is tied to its own root with `stage_cache.unit_hash`; drawn
   from a shared stream, one moved root reshuffled all the rest and nothing could be reused.
+  Since round 5 (John's photo of a sleek pony with a loose front section) it is one section a side, from the
+  forehead's corner over the temple, 8 mm deep, cut below the chin, with a long soft wave (radius 7, pitch 110 mm).
+  Its start shape lies on the temple skin from the root and leaves the head at the cheekbone (`root_solve._coils`):
+  dropped plumb from the exit, it stood 13 mm off the cheek and read as a lock stuck onto the hairline. Reuse tests
+  contact within 2.5 mm and away from the tie, where every hair meets every other.
+- `--mid-layer` with `--front-locks` (`hair_layers.sleek`): the tied front as combed lanes over a fine inner fuzz.
+  Each lane is lit as a low ridge (`LANE_TILT`) with darker seams (`LANE_SEAM`); the page draws each hair tapered at
+  its root (`look.root_taper_mm`: square ribbon ends read as spikes at the hairline) and the fuzz fine
+  (`look.mid_w`). The first 12 mm behind the front hairline is drawn twice as dense (`ponytail_render.HAIRLINE_BOOST`),
+  or the cap shows between the strands there. `--no-sleek` falls back to the mid layer.
 - `--bang-comb` (`bang_comb.py`, after `--noise`): the fringe combed and cut as a stylist finishes a curtain fringe,
   replacing `--trim`'s fringe cut (which ran before the noise and the root solve, so both moved the ends again). Comb
   forward, each fibre's heading drawn to its neighbours' and the tip's flick combed out (Sam Villa, twist cut fringe);
