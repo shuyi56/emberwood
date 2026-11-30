@@ -96,6 +96,10 @@ FRONT_DTH = 0.12            # rad
 FRONT_AT_Z = -0.15          # where a front lock is aimed: the creator's strands' median point at this height
 WAVE_TAKE = 1.15            # DRAFT: hair length per unit of hang along a waved lock (the Warden round measured about 20%
                             # taken up by the wave; the hang here also runs forward over the shoulder)
+PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo groom in the creator): at the tail's 8 degrees a
+                            # node (a bend radius of 18 mm at 2.5 mm a segment) the fairing took the waves, the end turns and
+                            # the crown's curve for kinks and moved 46% of all points, up to 37 mm. 25 degrees (radius 6 mm)
+                            # leaves the groom's own curves and still catches a true kink
 LOOK_HUE = 0.8              # STYLE: the highlight and the glints this far toward the hair's hue (hair-fidelity.js asset.look:
                             # glints are TRT light and carry the pigment, Marschner et al. 2003; white ones read ashy)
 LOOK_LIGHT_FLOOR, LOOK_INNER_DARK, LOOK_MID_DARK = 0.25, 0.85, 0.92   # STYLE (swatches, John 2026-11-28): the least light
@@ -638,6 +642,8 @@ def main():
     Pc = np.concatenate(ps)
     region = np.concatenate([np.where(np.linalg.norm(l, axis=1) > 0.5, 2, 0) for l in los])
     k_before = BCA.kink_gauge(Pc, counts, region)
+    if gdir == 'photo-field':
+        BCA.FAIR_DEG = PHOTO_FAIR_DEG
     Pc, fr_ = BCA.fair(Pc, counts)
     rep['kinks'] = dict(before=k_before, faired=BCA.kink_gauge(Pc, counts, region), fairing=fr_)
     log('kinks %s' % rep['kinks'])
