@@ -280,6 +280,11 @@ function buildStyle(asset, tone, creatorMat) {
   const sIso = S.iso ? new Uint8Array(bytes(S.iso)) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
   // strands.dye (per point, optional; tools/hair/hair_dye.py): hand-painted colour, 128 the hair's own tone, 255 fully
   // lifted (look.dye.lift, a gain on the tone per linear channel: balayage), 0 a full lowlight (look.dye.low)
+  // (look.strand_tone, lock_tone, clump_tone, twist: this asset's own amounts of the tone and twist variation below. A
+  // groom whose locks carry its look wants its variation at the lock, not the strand: per strand, it reads as fine
+  // streaks over the locks, John 2026-12-01 "it looks a lot worse" against the render)
+  const sTone = lk.strand_tone === undefined ? STRAND_TONE : lk.strand_tone, lTone = lk.lock_tone === undefined ? LOCK_TONE : lk.lock_tone;
+  const cTone = lk.clump_tone === undefined ? CLUMP_TONE : lk.clump_tone, sTwist = lk.twist === undefined ? STRAND_TWIST : lk.twist;
   const sDye = S.dye ? new Uint8Array(bytes(S.dye)) : null, dyeL = (lk.dye && lk.dye.lift) || [1, 1, 1], dyeD = (lk.dye && lk.dye.low) || [1, 1, 1];
   const sArc = new Float32Array(np * 2);          // per vertex: mm along the strand
   const occ = new Float32Array(np * 4);            // per vertex: the baked AO, and the strand's own random value
@@ -288,7 +293,7 @@ function buildStyle(asset, tone, creatorMat) {
     const mid = sTier ? sTier[si] : 0, nc = sNC ? sNC[si] : 0;
     const lay = (mid ? midDark : 1) * (sLay ? LAYER_DARK + (1 - LAYER_DARK) * sLay[si] / 255 : 1);
     const jit = rnd(), tl0 = sID ? sID[2 * si] / 250 - 0.5 : 0, tc0 = sID ? sID[2 * si + 1] / 250 - 0.5 : 0; si++;
-    const b = lay * (1 - STRAND_TONE + 2 * STRAND_TONE * rnd()) * (1 + 2 * LOCK_TONE * tl0) * (1 + 2 * CLUMP_TONE * tc0), twist = (2 * rnd() - 1) * STRAND_TWIST;
+    const b = lay * (1 - sTone + 2 * sTone * rnd()) * (1 + 2 * lTone * tl0) * (1 + 2 * cTone * tc0), twist = (2 * rnd() - 1) * sTwist;
     const tc = Math.cos(twist), ts = Math.sin(twist), fineR = rnd(), fine = mid ? FUZZ_W * MID_W : fineR < FINE_SHARE ? FINE_W : FUZZ_W;
     for (let j = 0, sj = 0; j < c; j++) {
       const q = k + j, a0 = k + Math.max(0, j - 1), a1 = k + Math.min(c - 1, j + 1), t = j / (c - 1);

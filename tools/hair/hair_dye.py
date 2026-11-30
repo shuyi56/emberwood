@@ -53,16 +53,21 @@ def _hash(v):
     return ((np.asarray(v, np.int64) * 2654435761 + 97531) >> 9) % 1000 / 1000.0
 
 
-def paint(paths, surface, frame, lock, seed=11):
-    """paths: list of point arrays (HH); surface, frame: per strand bools; lock: per strand lock id (-1 none).
-    Returns the per-point dye (concatenated as the paths are) and a report."""
-    n = len(paths)
-    arc = np.zeros(n)
+def pieces(paths, lock, seed=11):
+    """Each strand's piece: its lock's strands in a PIECE_MM strip round the head at mid-fall (an int key)."""
+    arc = np.zeros(len(paths))
     for i, p in enumerate(paths):
         k = int(np.argmin(np.abs(p[:, 2] - ZREAD))) if p[:, 2].min() < ZREAD else len(p) - 1
         r = np.hypot(p[k, 0] - SF.AXIS[0], p[k, 1] - SF.AXIS[1])
         arc[i] = SF.theta(p[k][None])[0] * r / MM
-    piece = np.floor(arc / PIECE_MM).astype(np.int64) * 7919 + np.asarray(lock, np.int64) * 13 + seed
+    return np.floor(arc / PIECE_MM).astype(np.int64) * 7919 + np.asarray(lock, np.int64) * 13 + seed
+
+
+def paint(paths, surface, frame, lock, seed=11):
+    """paths: list of point arrays (HH); surface, frame: per strand bools; lock: per strand lock id (-1 none).
+    Returns the per-point dye (concatenated as the paths are) and a report."""
+    n = len(paths)
+    piece = pieces(paths, lock, seed)
     h = _hash(piece); h2 = _hash(piece * 31 + 7)
     share = np.where(frame, FRAME_SHARE, SHARE)
     lift = surface & (h < share)

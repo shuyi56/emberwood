@@ -100,6 +100,13 @@ PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo 
                             # node (a bend radius of 18 mm at 2.5 mm a segment) the fairing took the waves, the end turns and
                             # the crown's curve for kinks and moved 46% of all points, up to 37 mm. 25 degrees (radius 6 mm)
                             # leaves the groom's own curves and still catches a true kink
+PHOTO_LOOK = dict(strand_tone=0.10, lock_tone=0.30, clump_tone=0.12, twist=0.3)   # STYLE (John
+                            # 2026-12-01, the creator "looks a lot worse" than the render): the render's look is lock against
+                            # lock, a lit crest and a dark crease each; the shader's per-strand tone (0.32) and twist (0.7 rad)
+                            # broke every lock into fine streaks, and with the key light baked at 0 on most of the fall
+                            # (hair_light) the floor of 0.25 left the locks flat dark. The variation goes to the locks and
+                            # their pieces (ids: the lock, and the dye strip), the floor to 0.4
+PHOTO_LIGHT_FLOOR = 0.4
 LOOK_HUE = 0.8              # STYLE: the highlight and the glints this far toward the hair's hue (hair-fidelity.js asset.look:
                             # glints are TRT light and carry the pigment, Marschner et al. 2003; white ones read ashy)
 LOOK_LIGHT_FLOOR, LOOK_INNER_DARK, LOOK_MID_DARK = 0.25, 0.85, 0.92   # STYLE (swatches, John 2026-11-28): the least light
@@ -664,6 +671,9 @@ def main():
     hsh = lambda v: ((v.astype(np.int64) * 2654435761 + 12345) >> 7) % 251
     lid = np.where(lock[keep] >= 0, 104729 + lock[keep], lockkey[keep])
     ids = np.stack([hsh(lid), hsh(keep)], 1).astype('u1')
+    if gdir == 'photo-field':
+        import hair_dye as HD_
+        ids[:, 1] = hsh(HD_.pieces(ps, lock[keep]))                 # (the clump tone by piece, not by strand)
     import hair_light as HL
     lt = HL.light(np.split(Pc, np.cumsum(counts)[:-1]), hairs[keep] * len(P) / len(keep))
     occ = np.stack([lt['key'], lt['rim'], lt['fill'], lt['ambient']], 1)
@@ -698,8 +708,9 @@ def main():
                               out=CA.b64(np.round(outv * 127), 'i1'), iso=CA.b64(np.round(iso * 255), 'u1'),
                               nocover=CA.b64(front_hang[keep].astype('u1'), 'u1'), dye=CA.b64(np.round(128 + 127 * dye), 'u1'),
                               **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
-                 look=dict(spec1_hue=LOOK_HUE, glint_hue=LOOK_HUE, light_floor=LOOK_LIGHT_FLOOR, inner_dark=LOOK_INNER_DARK,
-                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, dye=dict(lift=HD.LIFT, low=HD.LOW), **LOOK_TONE),
+                 look=dict(spec1_hue=LOOK_HUE, glint_hue=LOOK_HUE, light_floor=(PHOTO_LIGHT_FLOOR if gdir == 'photo-field' else LOOK_LIGHT_FLOOR), inner_dark=LOOK_INNER_DARK,
+                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, dye=dict(lift=HD.LIFT, low=HD.LOW), **LOOK_TONE,
+                           **(PHOTO_LOOK if gdir == 'photo-field' else {})),
                  **({} if '--mannequin' in a else dict(body=dict(name='warden', sections=bodies['warden'], cy=0.04, p=3))),
                  source=dict(groom=gdir if photo else os.path.abspath(gdir), fibres=int(len(P)), builder='tools/hair/wavy_flow.py'))
     json.dump(asset, open(os.path.join(out, 'asset-wavyFull.json'), 'w'))
