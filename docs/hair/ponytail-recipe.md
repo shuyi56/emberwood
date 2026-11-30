@@ -153,6 +153,16 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
 - `--mid-layer` (`hair_layers.py`): coverage, mid, top. 40% of fibres gathered into clumps under the loose top. Build
   hair from the inside out: an opaque base layer, then breakup, then flyaways (Unreal Hair Card Generator layers;
   80.lv game-hair articles).
+- `--root-solve` (`root_solve.py`, after `--volume`): the roots solved in 3D, ported from the wavy hair (PR #99). Each
+  hair leaves the skin in the scalp field's growth direction at its exit angle (15 deg frontal, 12.5 lateral, 35
+  mid-scalp) and turns into the comb over the bend length a tensioned rod leaves, lambda = sqrt(E I / T): E 3.9 GPa,
+  80 um shaft, T the tail's weight per hair times PRETENSION (11, calibrated to the photo's 6.6 mm of hair over the
+  vertex; lambda about 6 mm). The turn goes over the skin's normal, never sideways. All roots settle in one
+  hang_rods solve (contact, friction, the stack as a floor, hair-on-hair fill), the combed line held lightly past the
+  turn. Replaces hair_volume's drawn 2 mm root stand. About 22 min, cached. Gauges print before and after: exit angle
+  against the field, heading against the growth, turn left at 1, 2, 3 lambda against exp(-k), crown height against
+  the photo, nodes under the skin. `--root-debug FILE --until-roots` is the quick mode for the root overlays.
+- `--cache DIR`: every stage after the fibres is cached on its own inputs and code (`stage_cache.py`).
 - `--trim` (`hair_trim.py`): the fringe and the loose locks cut to a line, point cut.
 - `--join-blend`, `--join-zigzag`: where the fringe meets the hair swept back from it, both sets leave the line, so
   cover is thinnest there. Thicken the swept-back hair at the join and interleave the two root sets with a zigzag
