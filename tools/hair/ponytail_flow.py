@@ -247,7 +247,11 @@ def build(head):
         basin[(np.abs(th) < BANG_TH) & (inside_mm < BANG_DEPTH_MM) & (P[:, 1] < 0)] = 1
     else:                                                     # front locks in place of the fringe (front_locks.py)
         fl = FRONT_LOCKS
-        basin[(np.abs(th) > fl['th'][0]) & (np.abs(th) < fl['th'][1]) & (inside_mm < fl['depth_mm']) & (P[:, 1] < 0)] = 1
+        if 'pieces' in fl:                                   # (thin pieces, each a few mm of the hairline at its own angle)
+            for tc, hw in fl['pieces']:
+                basin[(np.abs(np.abs(th) - tc) < hw) & (inside_mm < fl['depth_mm']) & (P[:, 1] < 0)] = 1
+        else:
+            basin[(np.abs(th) > fl['th'][0]) & (np.abs(th) < fl['th'][1]) & (inside_mm < fl['depth_mm']) & (P[:, 1] < 0)] = 1
     for k, (nm, c) in enumerate(LOOSE.items()):
         a = np.abs(th)
         sel = (basin == 0) & (a > c['th'][0]) & (a < c['th'][1]) & (inside_mm < c['depth_mm']) \

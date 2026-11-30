@@ -162,8 +162,9 @@ def start_shapes(paths, sel, F, lam, seed=11):
 # neighbours), lying on the others as a fixed fill (hang_rods `under`). Past REUSE_MAX_SHARE changed, everything is
 # solved together, as before.
 REUSE_TOL_MM = 0.5
-REUSE_NEAR_MM = 8.0            # two fill voxels (fill_voxel_mm 4)
+REUSE_NEAR_MM = 2.5            # hair in contact: a changed hair pushes only the hairs it touches (John, 2026-11-30: the 8 mm ring re-solved 8259 hairs for 158 changed)
 REUSE_MAX_SHARE = 0.5
+REUSE_TIE_MM = 25.0            # (the funnel into the tie, taken out of the contact test)
 
 
 def _store_path(cache, gkey):
@@ -203,10 +204,13 @@ def _reuse(cache, gkey, X0, n, hairs, sg, run, log):
         log('root solve: %d of %d hairs kept, solving all' % (int(have.sum()), S_))
         return run(np.arange(S_))
     new = np.where(~have)[0]
-    tree = cKDTree(X0[new][live[new]])
+    # (contact is tested off the tie: every line meets every other in the last REUSE_TIE_MM before the tie, where the
+    # tie holds them, so a ring tested there took in half the head for 449 changed hairs: 11654 beside them, MEASURED)
+    reach = live & (np.arange(N)[None] * sg < (n[:, None] - 1) * sg - REUSE_TIE_MM * MM)
+    tree = cKDTree(X0[new][reach[new]])
     near = np.zeros(S_, bool)
     for k in np.where(have)[0]:
-        near[k] = bool(np.isfinite(tree.query(X0[k][live[k]], distance_upper_bound=REUSE_NEAR_MM * MM)[0]).any())
+        near[k] = bool(np.isfinite(tree.query(X0[k][reach[k]], distance_upper_bound=REUSE_NEAR_MM * MM)[0]).any())
     sub = np.where(~have | near)[0]
     fix = np.where(have & ~near)[0]
     vol = (hairs[fix][:, None] * HR.HAIR_AREA_MM2 * (sg / MM) * np.ones((1, N)))[live[fix]]
@@ -297,33 +301,45 @@ FREE_WAVE = dict(len_mm=70.0, amp_mm=7.0, in_mm=(20.0, 60.0), own_phase=0.5)   #
 # a coil about the iron's size. DRAFT: radius 9 mm, pitch 28 mm (a tight spiral, opened by gravity), growing in over
 # in_mm from the root (the root left straight, as tied-back pieces are curled below the hairline). The coil is the
 # rest shape and the start shape; the hang decides how far it opens.
-FREE_CURL = dict(r_mm=9.0, pitch_mm=28.0, in_mm=(12.0, 35.0), exit_mm=3.0, own_phase=1.0, hold=0.15)
+# (round 5, the photo's loose front section: a long S from the cheekbone down, its strands out of step)
+# (round 6: radius 6, pitch 75 read as a crimp, three waves down the cheek; the photo has one and a half)
+FREE_CURL = dict(r_mm=7.0, pitch_mm=110.0, in_mm=(30.0, 70.0), exit_mm=3.0, own_phase=0.15, r_var=0.3, hold=0.12)
+# (round 3, John 2026-11-30: "Curl is too exaggerated": radius 8, pitch 42 (1.56 mm of hair per mm of drop) eased to
+# radius 5, pitch 60 (1.13): a soft open S, as a brushed-out curl drops by the next day. DRAFT by eye.)
+# (round 2, from the research in front_locks.py: a 1 inch (25 mm) iron winds a coil about 25 mm across; cooled and
+# brushed out with the fingers it loosens and drops: radius 8, pitch 42 mm, DRAFT by eye. A piece is one coil, so its
+# hairs share the turn (own_phase only parts them a little, as the brushing does), and each hair's radius differs by
+# r_var. The root is left flat for in_mm (the hair is curled from below the hairline). Round 1, radius 9, pitch 28,
+# every hair its own phase: tight ringlets, a column of separate springs)
 
 
-def _coils(roots, Nn, T1, n, N, sg, u):
-    """Each hair's start and rest shape: out of the skin along its exit for exit_mm, then a coil round a line falling
-    plumb, the coil's radius growing in over in_mm, its axis held a little under a radius off the skin (the head
-    pushes the inner side out: held a whole radius plus the exit, the curl hung 20 to 33 mm off the cheek, outside the
-    face's edge from the front: rejected)."""
+def _coils(roots, n, N, sg, u, gph, ur, surf):
+    """Each hair's start and rest shape: lying on the skin from its root, down the temple in its growth direction, until
+    it passes the widest point below (the cheekbone), then hanging plumb from there (bang_comb._on_skin); and round that
+    line a curl growing in over in_mm, its axis one radius plus the clearance off the skin, so the coil's inner side
+    touches the face. (Rounds 1 to 3 left the skin along the root's exit and fell plumb from 3 mm out: the piece stood
+    13 mm off the cheek from its root down (MEASURED, median) and read as a lock stuck onto the hairline, not hair from
+    the roots. John, 2026-11-30: "everything must come from roots, your locks look attached".)"""
+    import bang_comb as BC
     c = FREE_CURL
     out = np.zeros((len(roots), N, 3))
+    th = SF.theta(roots)
     for k in range(len(roots)):
-        e0 = roots[k] + T1[k] * c['exit_mm'] * MM
-        h = Nn[k].copy(); h[2] = 0.0; h /= max(np.linalg.norm(h), 1e-9)
-        f = np.cross(np.array([0, 0, 1.0]), h)
-        drop = np.linspace(0, n[k] * sg * 1.2, 4000)
-        r = c['r_mm'] * MM * SF.sm(c['in_mm'][0] * MM, c['in_mm'][1] * MM, drop + c['exit_mm'] * MM)
-        ph = 2 * np.pi * drop / (c['pitch_mm'] * MM) + 2 * np.pi * c['own_phase'] * u[k]
-        q = e0[None] + np.c_[np.zeros_like(drop), np.zeros_like(drop), -drop] + h[None] * (r - 4 * MM * SF.sm(0, 1, r / (c['r_mm'] * MM)))[:, None] \
-            + (np.cos(ph)[:, None] * h[None] + np.sin(ph)[:, None] * f[None]) * r[:, None] * np.sign(roots[k, 0] + 1e-9)
-        q = np.r_[roots[k][None], q]
+        drop = np.linspace(0, n[k] * sg * 1.2, 1500)
+        S, d = BC._on_skin(surf, np.full_like(drop, th[k]), roots[k, 2] - drop)
+        f = np.cross(np.array([0, 0, 1.0]), d)
+        r = c['r_mm'] * MM * (1 + c['r_var'] * (2 * ur[k] - 1)) * SF.sm(c['in_mm'][0] * MM, c['in_mm'][1] * MM, drop)
+        ph = 2 * np.pi * drop / (c['pitch_mm'] * MM) + gph[k] + 2 * np.pi * c['own_phase'] * u[k]
+        q = S + d * (FREE['clear_mm'] * MM + r)[:, None] \
+            + (-np.cos(ph)[:, None] * d + np.sin(ph)[:, None] * f * np.sign(roots[k, 0] + 1e-9)) * r[:, None]
+        q = np.r_[roots[k][None], q[1:]]
         s = _arc(q)
         t = np.arange(N) * sg
         out[k] = np.c_[[np.interp(t, s, q[:, cc]) for cc in range(3)]].T
     return out
 
 
-def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11):
+def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11, group=None):
     """paths[sel] replaced by hairs of length_mm [P] hung from their roots (paths[:, 0]). Returns (paths, report)."""
     from scipy.spatial import cKDTree
     import hair_volume as HV
@@ -337,7 +353,9 @@ def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, 
     n = np.maximum((length_mm[idx] / FREE['seg_mm']).astype(int) + 1, 4)
     N = int(n.max())
     t = np.arange(N) * sg
-    X0 = _coils(roots, Nn, T1, n, N, sg, SC.unit_hash(SC.point_keys(roots), seed + 2))
+    pk = SC.point_keys(roots)
+    gr = np.zeros(len(idx), int) if group is None else np.asarray(group)[idx]
+    X0 = _coils(roots, n, N, sg, SC.unit_hash(pk, seed + 2), 2 * np.pi * SC.unit_hash(gr, seed + 3), SC.unit_hash(pk, seed + 4), surf)
     rest = X0
     hsdf = head_sdf(surf, cache, head_key)
     oth = np.where(~sel)[0]
@@ -365,6 +383,7 @@ def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, 
     rep = dict(rep, hairs=int(len(idx)), length_mm_p10_50_90=[round(float(v)) for v in np.percentile(length_mm[idx], [10, 50, 90])],
                tip_z_hh_p10_50_90=[round(float(v), 3) for v in np.percentile(tips[:, 2], [10, 50, 90])],
                tip_absx_hh_p50=round(float(np.median(np.abs(tips[:, 0]))), 3), tip_y_hh_p50=round(float(np.median(tips[:, 1])), 3),
+               off_skin_mm_at_5_10_20_40=[round(float(np.median(d[:, int(m / FREE['seg_mm'])] / MM)), 1) for m in (5, 10, 20, 40)],
                off_skin_mm_p50_p90=[round(float(v), 1) for v in np.percentile(d[live] / MM, [50, 90])])
     return out, rep
 

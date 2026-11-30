@@ -270,6 +270,9 @@ def fair(P, counts):
                    move_mm_max=round(float(d.max()), 2))
 
 
+LOOK_CAP_FADE_MM = 3.0          # DRAFT: (the page's default is 10)
+
+
 def main():
     a = sys.argv[1:]
     head, bdir, out = a[:3]
@@ -288,8 +291,6 @@ def main():
     PF.build = lambda h: (lambda B: (BF.apply_side(B, side), B)[1])(build(h))
     if '--front-locks' in a:                                          # the front to the tie, a thin lock left out each side
         import front_locks as FL
-        if '--front-locks-th' in a:                                   # (the patch's |theta| range, e.g. 0.55,0.72)
-            FL.TH = tuple(float(v) for v in a[a.index('--front-locks-th') + 1].split(','))
         FL.install()
     paths, hairs, basin, B = PR.fibres(head, per_root=1)
     cache = a[a.index('--cache') + 1] if '--cache' in a else None
@@ -381,7 +382,7 @@ def main():
         print('root solve', rrep, file=sys.stderr)
         if '--front-locks' in a:                                      # the unbound hair hung from its roots (root_solve.hang_free)
             paths, hf = RS.hang_free(paths, basin == 1, B['surf'], F_, hairs.astype(float), FL.length_mm(paths[:, 0]),
-                                     cache=cache, head_key=SC.arr_key(B['surf'].u, B['surf'].r))
+                                     cache=cache, head_key=SC.arr_key(B['surf'].u, B['surf'].r), group=FL.piece_of(paths[:, 0]))
             print('unbound hair', hf, file=sys.stderr)
         gb = RS.gauge(P_root_before, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'before')
         ga = RS.gauge(paths, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'after', ref=P_root_before)
@@ -406,7 +407,12 @@ def main():
     tier = None
     if '--mid-layer' in a:                                            # a mid layer of thick clumps under the loose top (hair_layers.py)
         import hair_layers as HLy
-        paths, tier, ml = stage('midlayer', lambda: HLy.mid_layer(paths), (paths,), (HLy,))
+        if '--front-locks' in a and '--no-sleek' not in a:            # (pulled back: an inner fuzz layer under combed lanes)
+            paths, tier, lane_, ml = stage('sleek', lambda: HLy.sleek(paths, basin == 0, BF.Shell(B['surf']), np.asarray(FF0['cl'])[0],
+                                                                      np.asarray(FF0['tang'])[0]), (paths, basin), (HLy,))
+            comb = np.where(lane_ >= 0, lane_, -1)
+        else:
+            paths, tier, ml = stage('midlayer', lambda: HLy.mid_layer(paths), (paths,), (HLy,))
         print('mid layer', ml, file=sys.stderr)
     noise = None
     if '--trim' in a:                                                 # the fringe and the loose locks cut to a line (hair_trim.py)
@@ -561,6 +567,13 @@ def main():
                             **({'layer': CA.b64(np.round(layv[keep] * 255), 'u1')} if layv is not None else {}),
                             **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
                source=dict(bangs=os.path.abspath(bdir), fibres=int(len(paths))))
+    if '--front-locks' in a:
+        # the page's look for hair pulled back (hair-fidelity.js, the wavy hair's options, PR #99): the hair's shadow on
+        # the skin (cast_shadow: without it, hair combed flat over the forehead reads as painted on), no coverage layer
+        # under the hanging locks (nocover: "in" from a lock beside the face points at the cheek, a dark line down it),
+        # the scalp cap kept to near the hairline (cap_fade_mm: the flat hair lies over it there)
+        rep['strands']['nocover'] = CA.b64((basin[keep] == 1).astype('u1'), 'u1')
+        rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=LOOK_CAP_FADE_MM)
     json.dump(rep, open(out, 'w'))
     print('stage times', SC.report(), file=sys.stderr)
     print(out, os.path.getsize(out) // 1024, 'KB', len(ps), 'strands of', len(paths), 'fibres, %.1f hairs each' % share)

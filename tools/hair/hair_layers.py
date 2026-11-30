@@ -49,3 +49,89 @@ def mid_layer(paths, seed=21):
     rep = dict(mid_fibres=int(len(mid)), clumps=int(len(uk)), hairs_per_clump=round(float(len(mid) / len(uk)), 1),
                move_mm_median=round(float(np.median(move)), 1), move_mm_p95=round(float(np.percentile(move, 95)), 1))
     return Q, tier, rep
+
+
+# Sleek, pulled-back hair (John, 2026-11-30, two photos of slicked-back fronts: "it should not look like spikes, there
+# should be structure"; "missing the fuzzy inner layer"). What the photos show over the front and top: the comb's
+# lanes, broad smooth bands running back to the tie, each a lighter crest with a darker, softer seam between, and no
+# scalp anywhere; the seams are not bare, a dark fuzz of finer, looser hair lies under them. The groomers build it the
+# same way: a base layer first, thick so "it covers the scalp completely, with no visible gaps" (Marmoset, Sorici), then
+# the clumps over it, clumping being what "makes the most significant contribution to the natural look" (SideFX,
+# Matthews), and fine strays to break the surface (Marmoset; Games Artist, Sykutera). Undersides and the hair at the
+# scalp are darker (Budgetpixel). So:
+#   - INNER: INNER_SHARE of the hair lies closer to the skin (INNER_LIFT of its height over the bed), unclumped and
+#     frizzed (FRIZZ_MM across the flow over FRIZZ_WAVE_MM), and the page draws it as the mid tier (darker, matte,
+#     opaque, wider): the fuzzy inner layer.
+#   - TOP: the rest is combed into LANES round the tie (the comb's teeth: each hair keeps its lane by the way it
+#     arrives at the tie, so lanes never cross), drawn LANE_GATHER of the way to its lane's middle, growing in from
+#     LANE_IN_MM off the root and let go again near the tie, where the funnel gathers it. Its lane is its tone (ids).
+# DRAFT amounts, by eye against the photos.
+INNER_SHARE = 0.4
+INNER_LIFT = 0.45
+FRIZZ_MM = 0.6
+FRIZZ_WAVE_MM = 6.0
+LANES = 64               # round the tie: about 9 mm wide at the front hairline (the photos' crests: 8 to 15 mm)
+LANE_GATHER = 0.55
+LANE_IN_MM = (2.0, 18.0)
+LANE_OUT_MM = (35.0, 12.0)   # let go between these distances from the tie's middle
+
+
+def sleek(paths, sel, shell, tie_c, tie_axis, seed=23):
+    """paths (n, m, 3) nan-padded; sel: the tied hair. Returns (paths, tier per fibre: 1 inner, 0 top, lane per fibre
+    (-1 none), report)."""
+    import stage_cache as SC
+    Q = np.array(paths, float)
+    n, m, _ = Q.shape
+    idx = np.where(sel)[0]
+    pk = SC.point_keys(Q[idx, 0])
+    inner = SC.unit_hash(pk, seed) < INNER_SHARE
+    tier = np.zeros(n, int); tier[idx[inner]] = 1
+    lane = np.full(n, -1)
+    ax = np.asarray(tie_axis, float); ax /= np.linalg.norm(ax)
+    e1 = np.cross(ax, [0.0, 1.0, 0.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(ax, e1)
+    rl = SC.unit_hash(np.arange(LANES), seed + 1)                      # uneven lanes, fixed (not drawn from a stream)
+    cuts = np.cumsum(0.6 + 0.8 * rl); cuts = cuts / cuts[-1] * 2 * np.pi - np.pi
+    cuts = np.r_[cuts[-1] - 2 * np.pi, cuts]
+    moves, frz = [], []
+    for k, i in enumerate(idx):
+        p = Q[i]; ok = ~np.isnan(p[:, 0]); q = p[ok]
+        if len(q) < 4:
+            continue
+        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))] / MM
+        dt = np.linalg.norm(q - tie_c, axis=1) / MM
+        kt = int(np.argmin(dt))
+        U = q - SF.CENTRE; U /= np.linalg.norm(U, axis=1, keepdims=True)
+        Nn = shell.normals(U)
+        tg = np.gradient(q, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
+        b = np.cross(tg, Nn); b /= np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-12)
+        on = (np.arange(len(q)) <= kt) * SF.sm(LANE_OUT_MM[1], LANE_OUT_MM[0], dt)      # (on over the head, off at the tie)
+        if inner[k]:
+            rb = shell.radius(U); r = np.linalg.norm(q - SF.CENTRE, axis=1)
+            h = np.maximum(r - rb, 0.0)
+            low = (1 - INNER_LIFT) * h * on
+            ph = 2 * np.pi * SC.unit_hash(pk[k:k + 1], seed + 2)[0]
+            fz = FRIZZ_MM * MM * SF.sm(1.0, 6.0, s) * on * np.sin(2 * np.pi * s / FRIZZ_WAVE_MM + ph) \
+                * (0.6 + 0.4 * np.sin(2 * np.pi * s / (3.7 * FRIZZ_WAVE_MM) + 2 * ph))
+            d = -Nn * low[:, None] + b * fz[:, None]
+            frz.append(float(np.abs(fz).max() / MM))
+        else:
+            vt = q[kt] - tie_c
+            th = np.arctan2(vt @ e2, vt @ e1)
+            j = int(np.searchsorted(cuts, th) - 1); j = min(max(j, 0), LANES)
+            half = 0.5 * (cuts[j + 1] - cuts[j]); x = (th - cuts[j]) / half - 1          # -1..1 across its lane
+            lane[i] = j % LANES
+            v = q - tie_c
+            rho = np.linalg.norm(v - np.outer(v @ ax, ax), axis=1)
+            eth = np.cross(ax, v); eth -= (eth * Nn).sum(1, keepdims=True) * Nn
+            eth /= np.maximum(np.linalg.norm(eth, axis=1, keepdims=True), 1e-12)
+            g = LANE_GATHER * SF.sm(LANE_IN_MM[0], LANE_IN_MM[1], s) * on
+            d = -eth * (x * half * rho * g)[:, None]
+        for _ in range(3):
+            d[1:-1] = 0.25 * d[:-2] + 0.5 * d[1:-1] + 0.25 * d[2:]
+        d[0] = 0.0
+        q = q + d
+        moves.append(float(np.linalg.norm(d, axis=1).max() / MM))
+        p[ok] = q; Q[i] = p
+    rep = dict(inner=int(inner.sum()), top=int((~inner).sum()), lanes=LANES, move_mm_median_p95=[round(float(np.median(moves)), 2),
+               round(float(np.percentile(moves, 95)), 2)], frizz_mm_median=round(float(np.median(frz)), 2) if frz else 0)
+    return Q, tier, lane, rep
