@@ -117,6 +117,9 @@ WAVE = dict(start_z=0.56, full_z=0.42, lam_hh=0.43, amp_hh=0.045)    # TRACED on
                             # at 234 px a head: 0.43 HH; swing 13 px: 0.055 HH peak, 0.045 kept). Before: 0.33, 0.04
 
 
+BANG_FROM_ROOTS = True      # the bang section flows with the face frame from its roots and is only cut apart (see build)
+
+
 def curtain_z(ax):
     """The fringe's cut line: where a fringe hair at |x| ends (MEASURED: brow at 0.12, cheekbone at 0.30)."""
     return np.clip(0.59 - (ax - 0.17) / 0.10 * 0.12, 0.47, 0.62)       # (re-MEASURED on the face crop: the inner ends at the
@@ -152,7 +155,11 @@ def build(F, surf, n=24000, seed=11, log=print):
     d_hl = cKDTree(np.array(edge)).query(root)[0]
     kind = np.zeros(n, int)
     fr = (np.abs(th) < FRINGE_RAD) & (d_hl < FRINGE_DEPTH * (1 - (np.abs(th) / FRINGE_RAD) ** 2))
-    kind[fr] = 1
+    # (John 2026-11-30: "the bang needs to flow from the roots to get it correct, stop doing it separately". The bang
+    # section was its own kind: combed apart, then laid by its own sheet solver between pinned ends, then lifted over the
+    # side hair by a patch. Its hairs are now face-frame hair like their neighbours: combed, root-solved, swept and hung
+    # by the same steps, and only CUT as bangs (on the curtain line, in field2's hang).)
+    kind[fr] = 2 if BANG_FROM_ROOTS else 1
     kind[(kind == 0) & (np.abs(th) < FRAME_RAD) & (d_hl < FRAME_DEPTH)] = 2
     high = root[:, 2] > np.median(root[(kind == 0) & (root[:, 2] > RELEASE_Z), 2])     # the top layer: rooted above the under layer
     z_end = HEM_Z + TOP_SHORTER * high + RAGGED * rng.random(n)
@@ -347,7 +354,7 @@ def build(F, surf, n=24000, seed=11, log=print):
         lockkey[m] = nk + lab; nk += LOCKS_PER_SIDE
     log('photo waves: fibres %d (fringe %d, framing %d), hanging %d in %d locks; lengths mm median %.0f'
         % (n, (kind == 1).sum(), (kind == 2).sum(), (lockkey >= 0).sum(), nk, np.median([len(p_) for p_ in paths]) * SEG_MM))
-    return paths, hairs, lockkey, kind, dict(hand=hand, high=high, edge=np.array(edge), root=root, layer=layer, z_end=z_end)
+    return paths, hairs, lockkey, kind, dict(hand=hand, high=high, edge=np.array(edge), root=root, layer=layer, z_end=z_end, bang=fr)
 
 
 def aim(coll):
@@ -1043,7 +1050,7 @@ FRINGE_BELL_W = 0.06
 FRINGE_CUT = 0.85            # the bangs are cut at this share of the sheet (John 2026-11-30, "the tufts below the roots"): the
                              # sheet's last 15% bunches onto its pinned end edge and turns back toward the ear, DRAWN; every
                              # tip there pointed its own way, and those were the tufts. The same lesson as BANG_END_AT (2026-11-29)
-BANG_OVER = dict(on=True, gap_mm=2.0, reach_mm=6.0, fair=3.0)   # DRAFT: the bangs lie this far over the hair under them (see field2)         # DRAFT: the weight each bell point holds the sheet with
+BANG_OVER = dict(on=False, gap_mm=2.0, reach_mm=6.0, fair=3.0)   # DRAFT: the bangs lie this far over the hair under them (see field2)         # DRAFT: the weight each bell point holds the sheet with
 # MEASURED on the photo (2026-11-30, John: "the forehead should have a bell shape"): the bare forehead's half-width at each
 # height under the bangs, (half-width, z) in HH, from the photo scaled by the pupils (80 px apart = 0.28 HH, pupil row = z
 # 0.532). The bangs close over the middle down to z 0.83, open as a rounded top, run nearly straight down past the inner
@@ -1693,6 +1700,9 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 # (John 2026-11-30: "then cut the bangs". The face frame is the curtain bangs: cut at the cheekbone,
                 # HG['bang_z'], above the lobe's lowest point so the lobe shows below them)
                 cz_ = (HG['bang_z'][0] + HG['bang_z'][1] * (2 * ((hang[qs[j]] * 0.6180339) % 1.0) - 1)) if (grp[j] == 2 and HG.get('bang_z')) else HG['cut_z'] + (RAGGED * ((hang[qs[j]] * 0.6180339) % 1.0) if grp[j] else 0.0)
+                if BANG_FROM_ROOTS and x['bang'][hang[qs[j]]]:
+                    # (the bangs' cut: the curtain line, MEASURED on the photo, by where the hair hangs; point cut)
+                    cz_ = curtain_z(np.abs(Xa[j, :nn[j], 0])) + FRINGE_FEATHER * (2 * ((hang[qs[j]] * 0.6180339) % 1.0) - 1)
                 under_ = np.where(Xa[j, :nn[j], 2] < cz_)[0]
                 if len(under_):
                     nn[j] = max(under_[0], 4)
