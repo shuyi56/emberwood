@@ -622,7 +622,7 @@ INNER_CLOSE = (0.5, 0.20)   # DRAFT: the falls on either side of the inner locks
                             # a wedge from the ear down, between the front fall and the back fall (round 52)
 ON_TOP = dict(on=True, root_z=0.62, gap_mm=3.0, in_z=(0.50, 0.25), solve=True, columns=16, rows=48, across=1.0, order='back_first')   # John 2026-11-29: the back's forward slices come from above the
 ON_TOP_HANG = dict(len_mm=380.0, seg_mm=5.0, every=8, passes=3000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6,
-                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(y=-0.28, keep=0.25, drop=0.15, gap_mm=3.0), layers=0.5)
+                   fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, comb_dir=(0.0, -1.0, -0.5), comb=(0.6, 1200, 0.5), fan=(-0.15, 0.0), stick=0.05, cut_z=-0.76, hand=(0.28, -0.55, -0.45), sides=True, side_fan=(0.0, 0.0), free_y=-0.15, sweep=dict(frame=dict(y=-0.28, keep=0.25, drop=0.15), fall=dict(y=0.03, keep=0.25, drop=0.15), gap_mm=3.0), layers=0.5, bang_z=None)
                             # the forward back section HUNG (solvers/hair/hang_rods.py). len_mm: its length below where it leaves
                             # the head (MEASURED on the photo: the chest locks end 0.74 head heights below the chin, z about
                             # -0.82; hung at 380 mm, then cut in one line at cut_z, the hem's own HEM_Z); fan: the comb's sideways draw, inner to outer; comb: its lower half drawn
@@ -1511,26 +1511,42 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 l = lines[hang[q]]; h_ = hand[hang[q]]; P_ = l[h_]
                 T_ = l[h_] - l[max(h_ - 3, 0)]; T_ = T_ / max(np.linalg.norm(T_), 1e-12)
                 own = np.linalg.norm(np.diff(l[h_:], axis=0), axis=1).sum()
-                SW = HG.get('sweep')
-                if SW and grp[j] and P_[1] < SW['y']:
+                SW = (HG.get('sweep') or {}).get('frame' if grp[j] == 2 else 'fall') if grp[j] else None
+                if SW and P_[1] < SW['y']:
                     # (John 2026-11-30: "get the hair out of the face". Hung from where it leaves the head at the
                     # forehead's corner, the front hair fell plumb in front of the cheek and stood 35 to 50 mm off the
                     # chest (MEASURED: its inner edge 0.22 head heights from the middle, the photo's face open to 0.32).
                     # In the photo it is SET: swept from the part across the forehead's corner to the face's edge at
                     # eye level. A set holds over about 45 mm of a hair (CLAUDE.md), so this much is laid, not solved:
                     # a curve on the head from where the hair left it to beside the cheekbone, SW['drop'] lower and
-                    # back to SW['y'] (the hairs keep SW['keep'] of their spread in depth), and it hangs from there.)
+                    # back to SW['y'] (the hairs keep SW['keep'] of their spread in depth), and it hangs from there.
+                    # John, the same day: "hair still too close, you should be able to see a tiny bit of ear". The long
+                    # side hair (the front fall) goes on back over the top of the ear and hangs from behind it, as hair
+                    # tucked behind the ear does: the ear holds it, so its way on the head is not bound by the 45 mm.
+                    # MEASURED on the photo: the hair covers the top of the ear and the lobe shows below it. The face
+                    # frame keeps the short sweep to the cheekbone: it is the bangs. (First laid level round the head to
+                    # y 0.14: every hair ran at one height and the head had a rim at the brow like a bowl cut, and the
+                    # whole ear and jaw stood bare. Now down and back to the ear's front edge, y 0.03.))
                     Qy = SW['y'] + SW['keep'] * (P_[1] - SW['y']); Qz = P_[2] - SW['drop']
                     xs_ = np.linspace(0.12, 0.7, 117)
                     d_, _g = HR._sample(sdf, np.c_[sg[q] * xs_, np.full(len(xs_), Qy), np.full(len(xs_), Qz)])
-                    out_ = np.where(d_ > (HG['clear_mm'] + SW['gap_mm']) * MM)[0]
-                    Q_ = np.array([sg[q] * max(abs(P_[0]), xs_[out_[0]] if len(out_) else abs(P_[0])), Qy, Qz])
-                    c1 = P_ + T_ * 0.35 * np.linalg.norm(Q_ - P_); c2 = Q_ + np.array([0.0, -0.3, 1.0]) / np.hypot(0.3, 1.0) * 0.35 * np.linalg.norm(Q_ - P_)
-                    u_ = np.linspace(0, 1, 40)[:, None]
-                    bz = (1 - u_) ** 3 * P_ + 3 * (1 - u_) ** 2 * u_ * c1 + 3 * (1 - u_) * u_ ** 2 * c2 + u_ ** 3 * Q_
-                    for _ in range(3):                                   # (kept off the skin)
-                        d_, g_ = HR._sample(sdf, bz); g_ = g_ / np.maximum(np.linalg.norm(g_, axis=1, keepdims=True), 1e-9)
-                        bz[1:] += (g_ * np.maximum(HG['clear_mm'] * MM - d_, 0)[:, None])[1:]
+                    out_ = np.where(d_ > (HG['clear_mm'] + HG['sweep']['gap_mm']) * MM)[0]
+                    Q_ = np.array([sg[q] * (xs_[out_[0]] if len(out_) else abs(P_[0])), Qy, Qz])
+                    # (round the head by angle and height, each point stood on the skin: a straight chord from the
+                    # forehead to behind the ear would run through the skull)
+                    u_ = np.linspace(0, 1, 48); e_ = u_ * u_ * (3 - 2 * u_)
+                    tP = np.arctan2((P_[0] - SF.AXIS[0]) * sg[q], -(P_[1] - SF.AXIS[1])); tQ = np.arctan2((Q_[0] - SF.AXIS[0]) * sg[q], -(Q_[1] - SF.AXIS[1]))
+                    ta = tP + (tQ - tP) * u_; za = P_[2] + (Q_[2] - P_[2]) * e_
+                    rs_ = np.linspace(0.12, 0.7, 59)
+                    G_ = np.stack([np.c_[SF.AXIS[0] + sg[q] * r_ * np.sin(ta), SF.AXIS[1] - r_ * np.cos(ta), za] for r_ in rs_])     # [r, u, 3]
+                    dd = HR._sample(sdf, G_.reshape(-1, 3))[0].reshape(len(rs_), len(u_))
+                    ir = np.argmax(dd > HG['clear_mm'] * MM, axis=0)
+                    rP = np.hypot(P_[0] - SF.AXIS[0], P_[1] - SF.AXIS[1]); rQ = np.hypot(Q_[0] - SF.AXIS[0], Q_[1] - SF.AXIS[1])
+                    ra = np.maximum(rs_[ir], rP + (rQ - rP) * u_)       # (no nearer the skin than its two ends)
+                    ra = rP + (ra - rP) * np.minimum(u_ / 0.15, 1.0); ra[-1] = max(ra[-1], rQ)
+                    bz = np.c_[SF.AXIS[0] + sg[q] * ra * np.sin(ta), SF.AXIS[1] - ra * np.cos(ta), za]
+                    for c_ in range(3):
+                        bz[1:-1, c_] = np.convolve(np.r_[bz[0, c_], bz[:, c_], bz[-1, c_]], [0.25, 0.5, 0.25], mode='valid')[1:-1]
                     sb = np.r_[0, np.cumsum(np.linalg.norm(np.diff(bz, axis=0), axis=1))]
                     tb = np.arange(step, sb[-1], step)
                     lead = np.c_[[np.interp(tb, sb, bz[:, c]) for c in range(3)]].T
@@ -1551,7 +1567,8 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     # combed. Carried and combed forward like the rest, the face frame's long pieces were still swinging
                     # back when the solve ended and stood 40 mm in front of the chin in the side view)
                     X0[j] = P_ + np.c_[0 * s_, 0 * s_, -s_]; free_[j] = True
-                X0[j, 1] = P_ + T_ * sgm
+                X0[j, 2:] += (P_ + T_ * sgm) - X0[j, 1]                  # (the run starts from the pinned second node: every
+                X0[j, 1] = P_ + T_ * sgm                                  #  segment at its length, or the length solve diverges)
             # (solved on every HG['every']th strand, each standing for that many; the rest are laid between their two
             # solved neighbours in the order round the head)
             ev = HG['every']; sel = np.zeros(len(qs), bool)
@@ -1567,7 +1584,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 for r_, j in enumerate(ks):
                     c_ = np.array([sd_ * fx[r_], HG['comb_dir'][1], HG['comb_dir'][2]]); cdir[j] = c_ / np.linalg.norm(c_) * (0.0 if free_[j] else 1.0)
             hw = np.array([hairs[hang[q]] for q in qs]) * (len(qs) / max(sel.sum(), 1))
-            key = (head_key, repr(HG), X0[sel, :2].round(5).tobytes(), nn[sel].tobytes(), open(HR.__file__).read())
+            key = (head_key, repr(HG), X0[sel].round(5).tobytes(), nn[sel].tobytes(), open(HR.__file__).read())
             Xs, hrep = _cached(cache, 'hang', key,
                                lambda: HR.solve(X0[sel], nn[sel], sdf, sgm, hairs=hw[sel], passes=HG['passes'], gravity=HG['gravity'],
                                                 bend=HG['bend'], bend_tip=HG['bend_tip'], clear=HG['clear_mm'] * MM,
@@ -1591,7 +1608,10 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             # (the cut: the section's ends in one line at the photo's height. Combed out as a ribbon its inner strands
             # run the shorter way and hung to z -1.0, the outer to -0.73)
             for j in range(len(qs)):
-                under_ = np.where(Xa[j, :nn[j], 2] < HG['cut_z'] + (RAGGED * ((hang[qs[j]] * 0.6180339) % 1.0) if grp[j] else 0.0))[0]
+                # (John 2026-11-30: "then cut the bangs". The face frame is the curtain bangs: cut at the cheekbone,
+                # HG['bang_z'], above the lobe's lowest point so the lobe shows below them)
+                cz_ = (HG['bang_z'][0] + HG['bang_z'][1] * (2 * ((hang[qs[j]] * 0.6180339) % 1.0) - 1)) if (grp[j] == 2 and HG.get('bang_z')) else HG['cut_z'] + (RAGGED * ((hang[qs[j]] * 0.6180339) % 1.0) if grp[j] else 0.0)
+                under_ = np.where(Xa[j, :nn[j], 2] < cz_)[0]
                 if len(under_):
                     nn[j] = max(under_[0], 4)
             # (John 2026-11-30, on the fullness: 74,500 of the 84,000 hairs at the cheek still ran at the collarbone. The
@@ -1674,6 +1694,106 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 lines[i] = np.r_[l[:h_], np.c_[SF.AXIS[0] + rn * np.sin(th_), SF.AXIS[1] - rn * np.cos(th_), seg[:, 2]]]
                 sides_over += 1
         log('on_top %s' % dict(lines=int(inner.sum()), lifted=lifted, sides_over=sides_over, order=ON_TOP.get('order')))
+    if ROOT_SOLVE['on']:
+        _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import hang_rods as HR
+        from scipy.spatial import cKDTree as _KD
+        RS = ROOT_SOLVE; sg_ = RS['seg_mm'] * MM
+        hsdf = _cached(cache, 'headsdf', (head_key, RS['voxel_mm'], open(HR.__file__).read().split('def _sample')[0]),
+                       lambda: HR.body_field(lambda X_: depth(X_) > 0, (-0.62, -0.68, 0.15), (0.62, 0.72, 1.2), RS['voxel_mm'] * MM), log)
+        ids = np.array([i for i in range(n) if basin[i] >= 0 and hand[i] >= 6 and len(lines[i]) > hand[i] + 2], int)
+        arc = lambda l: np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+        rs = np.random.default_rng(11)
+        # (every RS['every']th root by its place on the scalp: a spread of roots, each standing for its neighbours)
+        o_ = ids[np.lexsort((np.round(np.array([lines[i][0, 1] for i in ids]) / (6 * MM)), np.round(np.array([lines[i][0, 2] for i in ids]) / (6 * MM))))]
+        sel_ = o_[::RS['every']]
+        _, site = _KD(F['P']).query(np.array([lines[i][0] for i in sel_]))
+        Ys = []; ns = []; T1 = []; pull = []; sets = []; Yo = []
+        for k_, i in enumerate(sel_):
+            l = lines[i]; s_ = arc(l); L_ = s_[hand[i]] + RS['over_mm'] * MM
+            t_ = np.arange(0, min(L_, s_[-1]), sg_)
+            Y = np.c_[[np.interp(t_, s_, l[:, c]) for c in range(3)]].T; Yo.append(Y)
+            N_ = F['N'][site[k_]]; g_ = F['dir'][site[k_]]
+            a_ = np.radians(F['exit_deg'][site[k_]] + rs.uniform(-1, 1) * RS['jitter_deg'][0]); b_ = np.radians(rs.uniform(-1, 1) * RS['jitter_deg'][1])
+            g_ = np.cos(b_) * g_ + np.sin(b_) * np.cross(N_, g_)
+            a_ = min(a_ + np.radians(RS['lift_deg']), np.radians(85.0))
+            T1.append(np.cos(a_) * g_ + np.sin(a_) * N_)
+            # (the set: from the root along T1, over into the line's own way at 1.2 set lengths, a Hermite curve)
+            ks_ = int(min(1.2 * RS['set_mm'] * MM / sg_, len(Y) - 3))
+            if ks_ >= 4:
+                p1_ = Y[ks_]; m1_ = Y[ks_ + 1] - Y[ks_ - 1]; m1_ = m1_ / max(np.linalg.norm(m1_), 1e-12)
+                c_ = np.linalg.norm(p1_ - Y[0]); u_ = (np.arange(ks_ + 1) / ks_)[:, None]
+                Hc = (2 * u_ ** 3 - 3 * u_ ** 2 + 1) * Y[0] + (u_ ** 3 - 2 * u_ ** 2 + u_) * T1[-1] * c_ * 1.3 + (-2 * u_ ** 3 + 3 * u_ ** 2) * p1_ + (u_ ** 3 - u_ ** 2) * m1_ * c_ * 1.3
+                sH = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Hc, axis=0), axis=1))]
+                kn = int(sH[-1] / sg_)                                    # (at the strand's own step: the arch is longer than the chord)
+                Hn = np.c_[[np.interp(np.arange(kn + 1) * sg_, sH, Hc[:, c]) for c in range(3)]].T
+                Y = np.r_[Hn, Y[ks_ + 1:]]
+            sets.append(min(int(RS['set_mm'] * MM / sg_), len(Y) - 2))
+            h2 = min(hand[i] + 4, len(l) - 1); pd = l[h2] - l[max(h2 - 8, 0)]; pull.append(pd / max(np.linalg.norm(pd), 1e-12))
+            Ys.append(Y); ns.append(len(Y))
+        Nn_ = max(ns); X0r = np.zeros((len(sel_), Nn_, 3))
+        for k_, Y in enumerate(Ys):
+            e_ = Y[-1] - Y[-2]; e_ = e_ / max(np.linalg.norm(e_), 1e-12)   # (past its end: straight on, at full step, so the
+            X0r[k_, :len(Y)] = Y                                           #  length solve has no zero segments)
+            X0r[k_, len(Y):] = Y[-1] + (np.arange(1, Nn_ - len(Y) + 1) * sg_)[:, None] * e_
+            X0r[k_, 1] = Y[0] + np.array(T1[k_]) * sg_
+        ns = np.array(ns); hw_ = np.array([hairs[i] for i in sel_]) * (len(ids) / max(len(sel_), 1))
+        # (the set and the volume, as Iben et al. hold a groom: the first set_mm drawn to the styled arch, most at the
+        # root and not at all at its end; and each node kept at least its own height off the skin. A strand's height
+        # is the start state's times its own share (RS['depth']): the hairs fill the layer from the skin out, where
+        # the field laid them all in its outer face, a hollow shell. With neither, 600 passes pressed every strand
+        # flat onto the skin, 0.8 mm off it: the fill's 4 mm grid cannot hold a layer that is 0.65 mm of solid hair.)
+        d0_ = HR._sample(hsdf, X0r.reshape(-1, 3))[0].reshape(len(sel_), Nn_)
+        share_ = rs.uniform(RS['depth'][0], RS['depth'][1], len(sel_))[:, None]
+        kk_ = np.arange(Nn_)[None]
+        setw = np.clip(1 - kk_ / np.maximum(np.array(sets)[:, None], 1), 0, 1) ** 2
+        floor_ = np.maximum(d0_ * share_, RS['clear_mm'] * MM) * (kk_ < (ns[:, None] - int(RS['over_mm'] / RS['seg_mm'])))
+        rest_ = X0r.copy()                                               # (the rest shape: the set, then straight)
+        for k_ in range(len(sel_)):
+            e_ = rest_[k_, sets[k_]] - rest_[k_, sets[k_] - 1]
+            rest_[k_, sets[k_] + 1:] = rest_[k_, sets[k_]] + np.arange(1, Nn_ - sets[k_])[:, None] * e_
+        key = (head_key, repr(RS), X0r.round(5).tobytes(), ns.tobytes(), open(HR.__file__).read())
+        Xr, rrep = _cached(cache, 'rootsolve', key,
+                           lambda: HR.solve(X0r, ns, hsdf, sg_, hairs=hw_, rest=rest_, styled=(X0r, setw), floor=(floor_, RS['floor_w']), passes=RS['passes'], gravity=RS['gravity'], bend=RS['bend'],
+                                            bend_tip=RS['bend_tip'], clear=RS['clear_mm'] * MM, friction=RS['friction'], stick=RS['stick'],
+                                            fill_rest=RS['fill'], fill_voxel=RS['fill_voxel_mm'] * MM,
+                                            comb=(np.array(pull), RS['pull'][0], RS['passes'], RS['pull'][1]), mm=MM, log=log), log)
+        log('root_solve %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rrep.items()})
+        if globals().get('ROOT_DEBUG'):
+            __import__('pickle').dump(dict(X0=X0r, X=Xr, n=ns, sets=sets, rest=rest_, sdf=hsdf), open(ROOT_DEBUG, 'wb'))
+        # (each line takes the change of the three solved roots nearest its own, on its side of the part, by arc length
+        # from the root, and gives it up before it leaves the head)
+        Dr = np.zeros_like(Xr)                                           # (against the line as it was, by arc length from the root)
+        for k_, Y in enumerate(Yo):
+            m_ = min(len(Y), ns[k_]); Dr[k_, :m_] = Xr[k_, :m_] - Y[:m_]; Dr[k_, m_:] = Dr[k_, m_ - 1]
+        rt_ = np.array([lines[i][0] for i in sel_]); kd_ = [_KD(rt_[rt_[:, 0] >= 0]), _KD(rt_[rt_[:, 0] < 0])]
+        map_ = [np.where(rt_[:, 0] >= 0)[0], np.where(rt_[:, 0] < 0)[0]]
+        for i in ids:
+            l = lines[i]; h_ = hand[i]; s_ = arc(l[:h_ + 1]); sd = int(l[0, 0] < 0)
+            if len(map_[sd]) < 2:
+                continue
+            kq = min(3, len(map_[sd]))
+            dd_, jj = kd_[sd].query(l[0], k=kq); jj = map_[sd][jj]
+            # (its own mix of the three: a random share of each on top of nearness, so neighbouring hairs do not move as
+            # one sheet; with plain nearness neighbours still differed by under 1 mm in height)
+            ww = (1.0 / np.maximum(dd_, 2 * MM)) * np.random.default_rng(i).dirichlet(np.ones(kq) * 0.6); ww = ww / ww.sum()
+            f_ = s_ / sg_; k0 = np.floor(f_).astype(int); fr_ = (f_ - k0)[:, None]
+            D = np.zeros((len(s_), 3))
+            for w_, j in zip(ww, jj):
+                ka = np.minimum(k0, ns[j] - 1); kb_ = np.minimum(k0 + 1, ns[j] - 1)
+                D += w_ * (Dr[j, ka] * (1 - fr_) + Dr[j, kb_] * fr_)
+            # (along the skin the change is kept only near the root, where the hair turns out of its growth direction;
+            # past two set lengths the hair stays where it was combed. Kept all the way, the solve drew every swept
+            # hair taut from root to tip, off the forehead's corners, and left bare scalp at both temples. Its height
+            # off the skin, the layer the hairs fill, is kept to where the hair leaves the head.)
+            gn_ = HR._sample(hsdf, l[:h_ + 1])[1]; gn_ = gn_ / np.maximum(np.linalg.norm(gn_, axis=1, keepdims=True), 1e-9)
+            Dn_ = (D * gn_).sum(1, keepdims=True) * gn_
+            D = Dn_ + (D - Dn_) * (1 - SF.sm(RS['set_mm'] * MM, 2 * RS['set_mm'] * MM, s_))[:, None]
+            D *= (1 - SF.sm(s_[-1] - RS['fade_mm'] * MM, s_[-1], s_))[:, None]
+            new = l[:h_ + 1] + D; new[0] = l[0]
+            for _ in range(2):                                           # (kept off the skin)
+                d_, gg = HR._sample(hsdf, new); gg = gg / np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+                new[1:] += (gg * np.maximum(RS['clear_mm'] * MM - d_, 0)[:, None])[1:]
+            lines[i] = np.r_[new, l[h_ + 1:]]
     # gauges (the recipe's): rank swaps between neighbours, lines turning back, one sink per basin, the photo's widths
     g = {}
     fw_ = np.zeros(len(lines), bool); fw_[hang[inner]] = True           # (the section combed forward is gauged apart: it
@@ -1765,6 +1885,26 @@ LOCK_SWING = 0.5            # DRAFT: a lock's swing across the fall off its side
 LOCK_LAM = 0.04            # DRAFT: a lock's wavelength within this share of its side's
 LOCK_PHASE = 0.5            # rad: a lock's own wave phase against its side's (wavy_flow's jitter: a twelfth of a wave)
 LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall with it (the locks part in depth)
+
+
+# (John 2026-11-30: "root lift needs a 3d solve so you can get the proper twisting shapes, right now the root looks
+# flat". MEASURED on the hair as it was: every root made one arch, 13 mm up in its first 20 mm and then level with the
+# scalp; neighbours differed by 2 degrees in direction and under 1 mm in height, so the top shaded as a moulded cap.
+# The hair on the head is now SOLVED from the root (solvers/hair/hang_rods.py): each strand a rod that leaves the skin
+# in its GROWTH direction (the scalp field's: away from the whorl, forward at the front) at its exit angle (15 to 20
+# degrees at the frontal hairline, 5 to 10 at the temples, 30 to 45 on the mid-scalp: scalp_field's exit_deg), and
+# has to turn from there into the way it is combed. That turn is the lift and the twist. It lies on the head by
+# contact and on other hair by the fill; the hair hanging below is a pull on its end (pull: steps a pass, the share
+# of the strand pulled). jitter_deg: each strand's own exit angle and direction (DRAFT). fade_mm: the solve's change
+# runs out over this length before the hair leaves the head, so the fall joins as it did.
+# Solved with no set, the roots lay flat: 3.5 mm off the scalp at 10 mm, heading down. That is unstyled long hair. The
+# photo's roots are blow-dried up (MEASURED: the hair stands 24 mm past the skin at the temple). So the first set_mm of
+# each strand, what a set holds, has a REST shape: it leaves in the growth direction lift_deg above its exit angle and
+# turns over into the combed way (a curve in 3D), and the solve bends it from there under its weight and the hair on
+# it. This is the rest-shape hold of Iben et al., "Holding the Shape in Hair Simulation" (Pixar, SIGGRAPH 2019 Talks).
+# lift_deg DRAFT, fitted to the photo's width on the head.)
+ROOT_SOLVE = dict(on=True, seg_mm=4.0, over_mm=40.0, every=4, passes=1200, gravity=0.05, bend=0.6, bend_tip=0.25, clear_mm=1.0,
+                  friction=0.6, stick=0.05, fill=0.05, fill_voxel_mm=4.0, voxel_mm=3.0, pull=(0.1, 0.2), jitter_deg=(6.0, 12.0), fade_mm=30.0, set_mm=45.0, lift_deg=25.0, depth=(0.25, 1.0), floor_w=0.5)
 
 
 ON_TOP_END = dict(share=0.22, in_mm=0.0, body_mm=0.0, gather=0.95, wave=1.0)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;

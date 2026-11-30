@@ -358,7 +358,13 @@ photo hair's forward back section was first a sheet drawn through set points on 
 `X, rep = solve(X0, n, sdf, seg, hairs=, rest=, under=, hold=, comb=, ...)`: `X0 [S, N, 3]` the start (nodes 0 and 1
 are the root and its leaving direction, pinned), `n` nodes per strand, `hairs` per strand (the fill's weight), `rest`
 a rest shape (none: straight; give the styled shape to keep a style under gravity), `under` hair already at rest as a
-fixed fill to lie on, `comb` the stylist's comb (the strand's end drawn one way for some passes, then let go). Out: the
+fixed fill to lie on, `comb` the stylist's comb (the strand's end drawn one way for some passes, then let go). `styled`
+(target, weight per node) draws each node to its styled place: the SET, weighted over the first 45 mm from the root.
+`floor` (height per node, weight) keeps each node at least that far off the skin: the groom's volume on the head. Both
+are how Iben et al. hold a groom (Pixar, "Holding the Shape in Hair Simulation", SIGGRAPH 2019 Talks). The roots of
+the photo hair are solved with them (`photo_waves.ROOT_SOLVE`, stage `rootsolve`): solved bare, 600 passes pressed
+every root flat onto the skin, since the fill's grid cannot hold a layer that is 0.65 mm of solid hair. Do not name
+an argument after a local (`shape` was the grid's shape inside `solve`, and every solve blew up in its first pass). Out: the
 strands at rest and a report (`moved_mm`, `inside`, `on_body`, `fill_max`, `stretch_worst`, bend radius).
 
 **Run.** `import hang_rods as HR` with `tools/solvers/hair` on the path; `photo_waves.field2` calls it for the forward
