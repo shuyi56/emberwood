@@ -195,14 +195,18 @@ def clay_backdrop(cv, surf, body, mode='clay'):
         tr = F['landmarks']['trichion']
         part = (np.abs(Ph[:, 0]) < PART_HALF_HH) & (Ph[:, 1] < 0.25) & (Ph[:, 2] > tr[2] - 0.01)
         hairy &= ~part
+    else:
+        part = np.zeros(len(Ph), bool)
     # the neck and the jaw's underside from the export itself (the radius-by-direction surface only covers the head)
     if HEAD_CLOUD is not None:
         q = HEAD_CLOUD[HEAD_CLOUD[:, 2] <= 0.2]
         nq = unit(np.c_[q[:, 0] - SF.AXIS[0], q[:, 1] - SF.AXIS[1], np.zeros(len(q))])
         Ph = np.r_[Ph, q]; Nh = np.r_[Nh, nq]
     n_head = len(Ph)
+    part = np.r_[part, np.zeros(len(Ph) - len(part), bool)]
     Pb, Nb = body_points(body)
     hairy = np.r_[hairy, np.zeros(len(Ph) - len(hairy) + len(Pb), bool)]
+    part = np.r_[part, np.zeros(len(Pb), bool)]
     P = np.r_[Ph, Pb]; N = np.r_[Nh, Nb]
     i, j, z, ok = cv.project(P)
     L = unit(LIGHT)
@@ -221,6 +225,8 @@ def clay_backdrop(cv, surf, body, mode='clay'):
             if mode == 'full' and SKIN_SRGB is not None:      # the character's skin on the head and neck
                 sw = win & (np.arange(len(P)) < n_head)
                 col[jj[sw], ii[sw]] = (np.array(SKIN_SRGB) / 255.0) ** 2.2 * sh[sw, None]
+            pw = win & part
+            col[jj[pw], ii[pw]] *= PART_SHADE
             hw = win & hairy
             root = (np.array(FILL_SRGB) / 255.0) ** 2.2 * SCALP_SHADE if mode == 'full' else np.array([0.3, 0.29, 0.28])
             col[jj[hw], ii[hw]] = root * sh[hw, None]
@@ -251,6 +257,20 @@ ROOT_SHADE = (0.42, 11.0)           # John 2026-11-29: "shade properly so hair l
 SKY_OCC = (0.55, 0.35)             # the share of the fill that comes from above and is cut by the hair over it (the part's cleft
                                    # and the underside of the lift go dark, the crest of the lift stays lit), and its softness
 STRAND_VAR = 0.14                  # each child's brightness varies by this share, so strands read as strands from root to tip
+AO_DIRS = ((0.0, -0.15, 1.0), (0.7, -0.1, 0.7), (-0.7, -0.1, 0.7), (0.0, -0.7, 0.7), (0.0, 0.7, 0.7))
+                                   # John 2026-11-30: "shading root line", "make the hair look like it's rising". The sky term is
+                                   # the mean over these directions (an ambient-occlusion estimate), so the part's cleft is shaded
+                                   # by the hair on both sides of it, not only by hair straight above it. Was one direction
+AO_TEXEL = 5                       # the occlusion's texel in image pixels: wide enough to read the mass, not each lock
+SHADOW_TEXEL = 4                   # the key light's shadow texel in image pixels. John 2026-11-30: "dark shading on some locks
+                                   # make them too tubular": at 2 the shadow map resolved each lock as a lit rod with dark flanks.
+                                   # Was 2
+SHADOW_SOFT = 0.5                  # the key light's transmittance is raised to this power (an extinction of 0.3 per covered texel,
+                                   # not 0.6): light hair scatters most light forward through a lock, so its far side is not black
+CLEFT = (0.4, 0.03, 1.5)           # the roots beside the part: how much darker at the part, the half-width of that band (HH,
+                                   # about 6.5 mm) and how far along the hair it reaches (in ROOT_SHADE lengths). The roots stand up
+                                   # out of the part and shade each other; the solved roots lie flat, so the deep shadow misses it
+PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
 def shade(P, T, along, view, mode, shadow, sky=None, child=None):
@@ -327,9 +347,14 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     vis[ok] = z[ok] < zb[j[ok], i[ok]] + 0.004
     P, T, along, i, j, z, child = P[vis], T[vis], along[vis], i[vis], j[vis], z[vis], child[vis]
     hpc = hairs_per_child[child]
-    sh = deep_shadow(P, cv.px * 2, hpc)
-    sky = deep_shadow(P, cv.px * 2, hpc, light=np.array([0.0, -0.15, 1.0]))     # (from above, a little from the front)
+    sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc) ** SHADOW_SOFT
+    sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d)) for d in AO_DIRS], axis=0)
     c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
+    if SCALP_F is not None and CLEFT[0] > 0:
+        tz = SCALP_F['landmarks']['trichion'][2]
+        u = np.clip(along / (ROOT_SHADE[1] * CLEFT[2]), 0, 1)
+        near = (P[:, 2] > tz - 0.01) & (P[:, 1] < 0.25)
+        c = c * (1 - CLEFT[0] * near * np.exp(-(P[:, 0] / CLEFT[1]) ** 2) * (1 - u * u * (3 - 2 * u)))[:, None]
     # coverage of a pixel by one child's sample: hairs_per_child fibres 80 um wide over a pixel's width
     a1 = 1 - (1 - min(1.0, 80e-6 / (cv.px * SF.HH_MM / 1000))) ** hpc
     zmin = np.full((cv.H, cv.W), np.inf)
