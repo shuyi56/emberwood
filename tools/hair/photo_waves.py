@@ -1179,19 +1179,22 @@ def fringe_flow(root, layer, surf, sd, seed=3, log=print, origin=None):
     return out, rep_
 
 
-def _cached(cache, name, key, make, log=print):
-    """make() once per key: the result is pickled under cache/name-<key>.pkl. cache None: no caching."""
+def _cached(cache, name, key, make, log=print, keep=2):
+    """make() once per key: the result is pickled under cache/name-<key>.pkl. cache None: no caching. keep: how many
+    versions of the stage stay on disk (the solves keep 8, so going between a coarse test and the final settings, or
+    back to an earlier constant, rebuilds nothing)."""
     import hashlib, pickle, time
     if cache is None:
         return make()
     os.makedirs(cache, exist_ok=True)
     f = os.path.join(cache, '%s-%s.pkl' % (name, hashlib.md5(repr(key).encode()).hexdigest()[:16]))
     if os.path.exists(f):
+        os.utime(f)                               # (used now: the versions in use are the ones kept)
         return pickle.load(open(f, 'rb'))
-    # (keep the newest two of a stage: every edit to a constant the stage reads makes a new key, and a comb is 58 MB)
+    # (keep the newest `keep` of a stage: every edit to a constant the stage reads makes a new key, and a comb is 58 MB)
     old = sorted([g for g in os.listdir(cache) if g.startswith(name + '-') and g.endswith('.pkl')],
                  key=lambda g: os.path.getmtime(os.path.join(cache, g)))
-    for g in old[:-1]:
+    for g in old[:max(len(old) - (keep - 1), 0)]:
         os.remove(os.path.join(cache, g))
     t = time.time(); v = make()
     pickle.dump(v, open(f + '.tmp', 'wb'), protocol=4); os.replace(f + '.tmp', f)
@@ -1224,12 +1227,37 @@ def _stand_at_part(p):
     return q
 
 
+def _src_key(src):
+    """A source text as a cache key: its syntax tree without comments, docstrings and layout, so that an edit to a
+    comment or a docstring rebuilds nothing. (The solves were keyed on the solver file's whole text: every note added
+    to hang_rods.py rebuilt the 9 minute hang and the 5 minute roots.)"""
+    import ast, textwrap
+    t = ast.parse(textwrap.dedent(src))
+    for nd in ast.walk(t):
+        b = getattr(nd, 'body', None)
+        if isinstance(b, list) and b and isinstance(b[0], ast.Expr) and isinstance(getattr(b[0], 'value', None), ast.Constant) \
+                and isinstance(b[0].value.value, str):
+            nd.body = b[1:] or [ast.Pass()]
+    return ast.dump(t)
+
+
+def _arr_key(*arrays):
+    """The arrays a solve is given, as a cache key: a stage keyed on what it is GIVEN is rebuilt only when that changes,
+    not when a constant only a later step reads does."""
+    import hashlib
+    h = hashlib.md5()
+    for a in arrays:
+        a = np.asarray(a); h.update(repr((a.shape, a.dtype.kind)).encode())
+        h.update((np.round(a, 5) if a.dtype.kind == 'f' else a).tobytes())
+    return h.hexdigest()
+
+
 def _code_key(*fns):
     """What a function's result depends on in this module: its own source and the module constants it names."""
     import inspect
     g = globals(); out = []
     for fn in fns:
-        out.append(inspect.getsource(fn))
+        out.append(_src_key(inspect.getsource(fn)))
         out += [(k, repr(g[k])) for k in sorted(set(fn.__code__.co_names)) if k.isupper() and k in g]
     return out
 
@@ -1467,6 +1495,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
     # the back's forward slices rest ON the front fall: each node, once it has come round the shoulder, stands at least
     # ON_TOP['gap_mm'] outside the outermost front-fall hair at its angle and height (a table of the front fall's outer
     # radius by angle and height), eased in over ON_TOP['in_z'] and faired along the hair
+    head_pre = {}                 # (each hung line's path on the head before it is faired into its fall: the root solve's start)
     if ON_TOP['on'] and inner.any():
         from scipy.ndimage import gaussian_filter1d as _g1
         nb_a, nb_z = 48, 60
@@ -1494,7 +1523,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             # rest state's. Hung alone it falls straight behind the shoulder: bringing it forward is the styling.)
             _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import hang_rods as HR
             HG = ON_TOP_HANG
-            sdf = _cached(cache, 'bodysdf', (head_key, HG['voxel_mm'], open(HR.__file__).read().split('def _sample')[0]),
+            sdf = _cached(cache, 'bodysdf', (head_key, HG['voxel_mm'], _src_key(open(HR.__file__).read().split('def _sample')[0])),
                           lambda: HR.body_field(lambda X_: depth(X_) > 0, (-0.95, -0.8, -1.1), (0.95, 0.85, 0.8), HG['voxel_mm'] * MM), log)
             # (John 2026-11-29: "first is using the new solver over the full side to get proper long hair that goes
             # forward". The face frame and the front fall are hung with the back's forward section in ONE solve: the
@@ -1540,7 +1569,13 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                     rs_ = np.linspace(0.12, 0.7, 59)
                     G_ = np.stack([np.c_[SF.AXIS[0] + sg[q] * r_ * np.sin(ta), SF.AXIS[1] - r_ * np.cos(ta), za] for r_ in rs_])     # [r, u, 3]
                     dd = HR._sample(sdf, G_.reshape(-1, 3))[0].reshape(len(rs_), len(u_))
-                    ir = np.argmax(dd > HG['clear_mm'] * MM, axis=0)
+                    # (John 2026-11-30, circling the top front: "fix this". The swept hair was stood on the bare skin,
+                    # 2.6 mm off it, while the hair round it lies 10 to 14 mm off: both temples were sunken patches with
+                    # the centre lock standing over them as a band. It now keeps the height it has where it starts,
+                    # and comes down to the skin only over its last third, beside the cheekbone or the ear.)
+                    hP = float(HR._sample(sdf, P_[None])[0][0]); hQ = (HG['clear_mm'] + HG['sweep']['gap_mm']) * MM
+                    ht_ = np.maximum(hP + (hQ - hP) * SF.sm(0.65, 1.0, u_), HG['clear_mm'] * MM)
+                    ir = np.argmax(dd > ht_[None], axis=0)
                     rP = np.hypot(P_[0] - SF.AXIS[0], P_[1] - SF.AXIS[1]); rQ = np.hypot(Q_[0] - SF.AXIS[0], Q_[1] - SF.AXIS[1])
                     ra = np.maximum(rs_[ir], rP + (rQ - rP) * u_)       # (no nearer the skin than its two ends)
                     ra = rP + (ra - rP) * np.minimum(u_ / 0.15, 1.0); ra[-1] = max(ra[-1], rQ)
@@ -1584,12 +1619,16 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 for r_, j in enumerate(ks):
                     c_ = np.array([sd_ * fx[r_], HG['comb_dir'][1], HG['comb_dir'][2]]); cdir[j] = c_ / np.linalg.norm(c_) * (0.0 if free_[j] else 1.0)
             hw = np.array([hairs[hang[q]] for q in qs]) * (len(qs) / max(sel.sum(), 1))
-            key = (head_key, repr(HG), X0[sel].round(5).tobytes(), nn[sel].tobytes(), open(HR.__file__).read())
+            # (keyed on what the solve is given, not on all of HG: the cut, the layers and the bang length are read after
+            # it, and changing them rebuilt it)
+            key = (head_key, HG['voxel_mm'], _arr_key(X0[sel], nn[sel], hw[sel], cdir[sel]), round(float(sgm), 7),
+                   [HG[k] for k in ('passes', 'gravity', 'bend', 'bend_tip', 'clear_mm', 'friction', 'stick', 'fill', 'fill_voxel_mm', 'comb')],
+                   _src_key(open(HR.__file__).read()))
             Xs, hrep = _cached(cache, 'hang', key,
                                lambda: HR.solve(X0[sel], nn[sel], sdf, sgm, hairs=hw[sel], passes=HG['passes'], gravity=HG['gravity'],
                                                 bend=HG['bend'], bend_tip=HG['bend_tip'], clear=HG['clear_mm'] * MM,
                                                 friction=HG['friction'], stick=HG['stick'], fill_rest=HG['fill'], fill_voxel=HG['fill_voxel_mm'] * MM,
-                                                comb=(cdir[sel], HG['comb'][0], HG['comb'][1], HG['comb'][2]), mm=MM, log=log), log)
+                                                comb=(cdir[sel], HG['comb'][0], HG['comb'][1], HG['comb'][2]), mm=MM, log=log), log, keep=8)
             log('on_top_hang %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in hrep.items()})
             Xa = np.zeros_like(X0); Xa[sel] = Xs
             for sd_, g_ in ((1.0, 0), (-1.0, 0), (1.0, 1), (-1.0, 1), (1.0, 2), (-1.0, 2)):
@@ -1632,6 +1671,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(x_, axis=0), axis=1))]
                 tt = np.arange(0, s_[-1], step)
                 x_ = np.c_[[np.interp(tt, s_, x_[:, c]) for c in range(3)]].T
+                head_pre[i] = l[:h_ + 1].copy()
                 lines[i] = _join(np.r_[l[:h_], x_], h_)
                 lifted += 1
         for q, i in enumerate(hang):
@@ -1698,9 +1738,9 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         _os = __import__("os"); __import__("sys").path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "solvers", "hair")); import hang_rods as HR
         from scipy.spatial import cKDTree as _KD
         RS = ROOT_SOLVE; sg_ = RS['seg_mm'] * MM
-        hsdf = _cached(cache, 'headsdf', (head_key, RS['voxel_mm'], open(HR.__file__).read().split('def _sample')[0]),
+        hsdf = _cached(cache, 'headsdf', (head_key, RS['voxel_mm'], _src_key(open(HR.__file__).read().split('def _sample')[0])),
                        lambda: HR.body_field(lambda X_: depth(X_) > 0, (-0.62, -0.68, 0.15), (0.62, 0.72, 1.2), RS['voxel_mm'] * MM), log)
-        ids = np.array([i for i in range(n) if basin[i] >= 0 and hand[i] >= 6 and len(lines[i]) > hand[i] + 2], int)
+        ids = np.array([i for i in range(n) if basin[i] >= 0 and hand[i] >= 6 and len(lines[i]) > hand[i]], int)
         arc = lambda l: np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
         rs = np.random.default_rng(11)
         # (every RS['every']th root by its place on the scalp: a spread of roots, each standing for its neighbours)
@@ -1709,9 +1749,15 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         _, site = _KD(F['P']).query(np.array([lines[i][0] for i in sel_]))
         Ys = []; ns = []; T1 = []; pull = []; sets = []; Yo = []
         for k_, i in enumerate(sel_):
-            l = lines[i]; s_ = arc(l); L_ = s_[hand[i]] + RS['over_mm'] * MM
-            t_ = np.arange(0, min(L_, s_[-1]), sg_)
-            Y = np.c_[[np.interp(t_, s_, l[:, c]) for c in range(3)]].T; Yo.append(Y)
+            # (the strand: the line ON THE HEAD, then over_mm straight on the way it leaves. It took the hung line there
+            # before, so every change to the side hang rebuilt the roots, John 2026-11-30: "cache properly so you don't
+            # rebuild the entire roots each time". The overhang only gives the strand's end something to be drawn by.)
+            # Taken before the fall is faired in: the fairing moves the last 14 nodes on the head by up to 1.4 mm, MEASURED,
+            # and that alone rebuilt the roots on every change to the hang.
+            l = head_pre.get(i, lines[i][:hand[i] + 1]); s_ = arc(l)
+            pd = l[-1] - l[max(hand[i] - 8, 0)]; pd = pd / max(np.linalg.norm(pd), 1e-12)
+            t_ = np.arange(0, s_[-1] + RS['over_mm'] * MM, sg_)
+            Y = np.c_[[np.interp(t_, s_, l[:, c]) for c in range(3)]].T + np.maximum(t_ - s_[-1], 0)[:, None] * pd; Yo.append(Y)
             N_ = F['N'][site[k_]]; g_ = F['dir'][site[k_]]
             a_ = np.radians(F['exit_deg'][site[k_]] + rs.uniform(-1, 1) * RS['jitter_deg'][0]); b_ = np.radians(rs.uniform(-1, 1) * RS['jitter_deg'][1])
             g_ = np.cos(b_) * g_ + np.sin(b_) * np.cross(N_, g_)
@@ -1728,7 +1774,7 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                 Hn = np.c_[[np.interp(np.arange(kn + 1) * sg_, sH, Hc[:, c]) for c in range(3)]].T
                 Y = np.r_[Hn, Y[ks_ + 1:]]
             sets.append(min(int(RS['set_mm'] * MM / sg_), len(Y) - 2))
-            h2 = min(hand[i] + 4, len(l) - 1); pd = l[h2] - l[max(h2 - 8, 0)]; pull.append(pd / max(np.linalg.norm(pd), 1e-12))
+            pull.append(pd)
             Ys.append(Y); ns.append(len(Y))
         Nn_ = max(ns); X0r = np.zeros((len(sel_), Nn_, 3))
         for k_, Y in enumerate(Ys):
@@ -1739,24 +1785,30 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         ns = np.array(ns); hw_ = np.array([hairs[i] for i in sel_]) * (len(ids) / max(len(sel_), 1))
         # (the set and the volume, as Iben et al. hold a groom: the first set_mm drawn to the styled arch, most at the
         # root and not at all at its end; and each node kept at least its own height off the skin. A strand's height
-        # is the start state's times its own share (RS['depth']): the hairs fill the layer from the skin out, where
-        # the field laid them all in its outer face, a hollow shell. With neither, 600 passes pressed every strand
+        # is the start state's (each LINE then lies at its own share of it, RS['depth'], below): the hairs fill the
+        # layer from the outer face in, where the field laid them all in that face, a hollow shell. With neither, 600 passes pressed every strand
         # flat onto the skin, 0.8 mm off it: the fill's 4 mm grid cannot hold a layer that is 0.65 mm of solid hair.)
         d0_ = HR._sample(hsdf, X0r.reshape(-1, 3))[0].reshape(len(sel_), Nn_)
-        share_ = rs.uniform(RS['depth'][0], RS['depth'][1], len(sel_))[:, None]
         kk_ = np.arange(Nn_)[None]
         setw = np.clip(1 - kk_ / np.maximum(np.array(sets)[:, None], 1), 0, 1) ** 2
-        floor_ = np.maximum(d0_ * share_, RS['clear_mm'] * MM) * (kk_ < (ns[:, None] - int(RS['over_mm'] / RS['seg_mm'])))
+        # (and the combed way held lightly all along the head, RS['comb_hold']: with the set held only at the root,
+        # the pull on each strand's end drew it taut from root to tip; the side hair over the forehead moved 20 to
+        # 27 mm back, MEASURED, and left only the thin front pieces there: the recesses John circled at both temples)
+        setw = np.maximum(setw, RS['comb_hold'] * (kk_ < (ns[:, None] - int(RS['over_mm'] / RS['seg_mm']))))
+        floor_ = np.maximum(d0_, RS['clear_mm'] * MM) * (kk_ < (ns[:, None] - int(RS['over_mm'] / RS['seg_mm'])))
         rest_ = X0r.copy()                                               # (the rest shape: the set, then straight)
         for k_ in range(len(sel_)):
             e_ = rest_[k_, sets[k_]] - rest_[k_, sets[k_] - 1]
             rest_[k_, sets[k_] + 1:] = rest_[k_, sets[k_]] + np.arange(1, Nn_ - sets[k_])[:, None] * e_
-        key = (head_key, repr(RS), X0r.round(5).tobytes(), ns.tobytes(), open(HR.__file__).read())
+        # (keyed on what the solve is given: the depth share and the fade are read after it)
+        key = (head_key, RS['voxel_mm'], _arr_key(X0r, ns, hw_, rest_, setw, floor_, np.array(pull)), round(float(sg_), 7),
+               [RS[k] for k in ('passes', 'gravity', 'bend', 'bend_tip', 'clear_mm', 'friction', 'stick', 'fill', 'fill_voxel_mm', 'pull', 'floor_w')],
+               _src_key(open(HR.__file__).read()))
         Xr, rrep = _cached(cache, 'rootsolve', key,
                            lambda: HR.solve(X0r, ns, hsdf, sg_, hairs=hw_, rest=rest_, styled=(X0r, setw), floor=(floor_, RS['floor_w']), passes=RS['passes'], gravity=RS['gravity'], bend=RS['bend'],
                                             bend_tip=RS['bend_tip'], clear=RS['clear_mm'] * MM, friction=RS['friction'], stick=RS['stick'],
                                             fill_rest=RS['fill'], fill_voxel=RS['fill_voxel_mm'] * MM,
-                                            comb=(np.array(pull), RS['pull'][0], RS['passes'], RS['pull'][1]), mm=MM, log=log), log)
+                                            comb=(np.array(pull), RS['pull'][0], RS['passes'], RS['pull'][1]), mm=MM, log=log), log, keep=8)
         log('root_solve %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rrep.items()})
         if globals().get('ROOT_DEBUG'):
             __import__('pickle').dump(dict(X0=X0r, X=Xr, n=ns, sets=sets, rest=rest_, sdf=hsdf), open(ROOT_DEBUG, 'wb'))
@@ -1790,6 +1842,16 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
             D = Dn_ + (D - Dn_) * (1 - SF.sm(RS['set_mm'] * MM, 2 * RS['set_mm'] * MM, s_))[:, None]
             D *= (1 - SF.sm(s_[-1] - RS['fade_mm'] * MM, s_[-1], s_))[:, None]
             new = l[:h_ + 1] + D; new[0] = l[0]
+            # (John 2026-11-30: "fix this", "the recesses of hair", circling both temples. The share of the layer's
+            # depth each hair lies at was given to the SOLVED strands, 0.25 to 1, and each line took a mix of three:
+            # the mixes averaged out near 0.6, so no line lay in the outer face any more and the whole front top
+            # sank from 15 to 22 mm off the skin to 5 to 13, MEASURED, while the hair beside it stayed at 21 to 28.
+            # The share is now each LINE's own, 0.55 to 1 of its height, so the outer face stays where the groom
+            # put it and the hairs under it differ by a few millimetres.)
+            u_i = RS['depth'][0] + (RS['depth'][1] - RS['depth'][0]) * ((i * 0.6180339887) % 1.0)
+            d_, gg = HR._sample(hsdf, new); gg = gg / np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+            new = new - gg * (np.maximum(d_, 0) * (1 - u_i) * SF.sm(0.0, RS['set_mm'] * MM, s_) * (1 - SF.sm(s_[-1] - RS['fade_mm'] * MM, s_[-1], s_)))[:, None]
+            new[0] = l[0]
             for _ in range(2):                                           # (kept off the skin)
                 d_, gg = HR._sample(hsdf, new); gg = gg / np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
                 new[1:] += (gg * np.maximum(RS['clear_mm'] * MM - d_, 0)[:, None])[1:]
@@ -1904,7 +1966,7 @@ LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall wi
 # it. This is the rest-shape hold of Iben et al., "Holding the Shape in Hair Simulation" (Pixar, SIGGRAPH 2019 Talks).
 # lift_deg DRAFT, fitted to the photo's width on the head.)
 ROOT_SOLVE = dict(on=True, seg_mm=4.0, over_mm=40.0, every=4, passes=1200, gravity=0.05, bend=0.6, bend_tip=0.25, clear_mm=1.0,
-                  friction=0.6, stick=0.05, fill=0.05, fill_voxel_mm=4.0, voxel_mm=3.0, pull=(0.1, 0.2), jitter_deg=(6.0, 12.0), fade_mm=30.0, set_mm=45.0, lift_deg=25.0, depth=(0.25, 1.0), floor_w=0.5)
+                  friction=0.6, stick=0.05, fill=0.05, fill_voxel_mm=4.0, voxel_mm=3.0, pull=(0.1, 0.2), jitter_deg=(6.0, 12.0), fade_mm=30.0, set_mm=45.0, lift_deg=25.0, depth=(0.55, 1.0), floor_w=0.5, comb_hold=0.05)
 
 
 ON_TOP_END = dict(share=0.22, in_mm=0.0, body_mm=0.0, gather=0.95, wave=1.0)   # DRAFT: the forward section's ends turn in over this share of its fall, by this much toward the (gather: it keeps its width, no rope;

@@ -11,6 +11,23 @@ in the chain (a cut, the locks, a camera) does not redo the early ones (the scal
 the driver a `--quick` look for iteration, and write the seconds per stage into its report. A driver that starts from
 zero on every run is a fault: the photo hair's first driver did, and every change cost 10 minutes (2026-11-28).
 
+Three ways a cached solve still gets rebuilt for nothing, all found on the photo hair's root solve (2026-11-30), and
+what to do instead:
+
+- **Key a solve on what it is given, not on its whole settings table.** `repr(ROOT_SOLVE)` in the key rebuilt the
+  5 minute solve for a change to the depth share and the fade, which are read after it. Hash the arrays and the
+  scalars passed to the solver (`photo_waves._arr_key`).
+- **Key the code without its comments.** The whole text of `hang_rods.py` in the key rebuilt both solves for every
+  note added to the file. `photo_waves._src_key` keys the syntax tree, with comments, docstrings and layout left out.
+- **Take a stage's input from before the next stage touches it.** The root solve read each line after the hang had
+  been faired into it (`_join` moves the last 14 nodes on the head by up to 1.4 mm) and used the hung fall as its
+  overhang, so every hang change rebuilt the roots. It now starts from the path on the head as it was before the
+  fairing, with a straight overhang. Test the separation: change a constant of the later stage and check that the
+  earlier one is read from disk.
+
+Keep several versions of a slow stage (`_cached(..., keep=8)` for the two hair solves), so that going between a coarse
+test (`every=16`) and the final settings, or back to an earlier constant, rebuilds nothing.
+
 Each entry: **what it is for**, **in and out**, **run**, **trouble looks like**, **use it when**, **grounded in**.
 Known limits and their fixes for the cloth solvers are kept in
 [`docs/clothing-solvers/solver-issues.md`](../../docs/clothing-solvers/solver-issues.md); read it before calling a
