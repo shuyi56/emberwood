@@ -270,6 +270,12 @@ SHADOW_SOFT = 0.5                  # the key light's transmittance is raised to 
 CLEFT = (0.4, 0.03, 1.5)           # the roots beside the part: how much darker at the part, the half-width of that band (HH,
                                    # about 6.5 mm) and how far along the hair it reaches (in ROOT_SHADE lengths). The roots stand up
                                    # out of the part and shade each other; the solved roots lie flat, so the deep shadow misses it
+TOP_LAYER = None                   # per path: True for a layer that lies over the rest (the bangs); set by the driver
+TOP_SHADE = (0.65, 1.10, 2)        # John 2026-11-30: "change the shading so the lifted bangs read as layered on top". The
+                                   # bangs stand off the side hair but shaded with it as one mass, so nothing told them apart.
+                                   # The top layer now casts its own shadow on the hair under it at full strength (the general
+                                   # shadow is softened by SHADOW_SOFT and blurred over 4 px, which washed out this one), on a
+                                   # fine texel (px), and is itself lifted by the second share: (shadow strength, lift, texel)
 PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
@@ -350,6 +356,11 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc) ** SHADOW_SOFT
     sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d)) for d in AO_DIRS], axis=0)
     c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
+    if TOP_LAYER is not None and mode == 'full' and TOP_SHADE[0] > 0:
+        top = np.asarray(TOP_LAYER, bool)[child]
+        if top.any():
+            cast = deep_shadow(P, cv.px * TOP_SHADE[2], hpc * top)            # (only the top layer covers: its shadow alone)
+            c = c * np.where(top, TOP_SHADE[1], 1.0 - TOP_SHADE[0] * (1.0 - cast))[:, None]
     if SCALP_F is not None and CLEFT[0] > 0:
         tz = SCALP_F['landmarks']['trichion'][2]
         u = np.clip(along / (ROOT_SHADE[1] * CLEFT[2]), 0, 1)

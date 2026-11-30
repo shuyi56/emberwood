@@ -2110,6 +2110,13 @@ SUB_WAVE = dict(on=True, per=150, ph_sd=0.7, amp=0.35, strand_ph=0.3)   # (per 9
                             # its width into pieces of about `per` lines (by place across the fall, not by angle round the
                             # axis), each with its own phase of the lock's wave (sd ph_sd rad) and swing (1 +- amp), and each
                             # strand a little phase of its own (sd strand_ph rad)
+END_LOCKS = dict(on=True, per=28, t=0.30, k=0.75, cut=0.45, basins=(1, 2))
+                            # John 2026-11-30: "thin locks to finish the ends, right now it's just one flat hair" (circled: the
+                            # front falls' ends over the chest). The forward locks kept their full width to a soft cut (no
+                            # tip draw for them: TIP_K is off on fwd_lock), so each side ended as one flat sheet. Over the last
+                            # t of its fall each front lock now splits across its width into thin locks of about `per`
+                            # strands: each strand draws k of the way onto its thin lock's middle, and each thin lock ends at
+                            # its own height (up to cut of t shorter), its outer strands first, so every one ends in a point
 SUBLOCKS, SUB_OPEN, HAIR_OPEN = 3, 1.4, 0.7   # recipe step 6: 3 sub-locks, middles 1.4x farther out at the tip, hairs 0.7x
 END_FADE = 0.08              # HH: a member is weighed out of its lock's axis over this much of its fall's end
 OPEN_FROM = 0.0            # recipe step 6: opening starts 12% down the lock
@@ -2321,6 +2328,19 @@ def lock_fall(Fd, seed=5, log=print):
             pc_amp = 1 + SUB_WAVE['amp'] * rng.uniform(-1, 1, npc)
             env_ = st * (ON_TOP_END['wave'] * SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz) if fwd_lock else SF.sm(RELEASE_Z, RELEASE_Z - LOCK_IN, zz))
             sgn_ = 1.0 if vary_b else np.sign(np.mean(ax[:, 0]) + 1e-9)
+        el_on = END_LOCKS['on'] and bl in END_LOCKS['basins'] and (fwd_lock or bl == 1)
+        if el_on:
+            acr_ = om @ tan[mid]
+            nst = max(1, int(round(len(m) / END_LOCKS['per'])))
+            strip = np.minimum((np.argsort(np.argsort(acr_)) / max(len(m), 1) * nst).astype(int), nst - 1)
+            st_cut = rng.uniform(0, 1, nst)                                     # (each thin lock its own length)
+            r_in = np.zeros(len(m))                                             # (each strand's place from its thin lock's middle)
+            for k_ in range(nst):
+                w_ = np.where(strip == k_)[0]
+                if len(w_) > 1:
+                    d_ = np.abs(acr_[w_] - np.median(acr_[w_])); r_in[w_] = np.argsort(np.argsort(d_)) / (len(w_) - 1)
+            NEW = np.full((len(m), len(zz), 2), np.nan)
+        pend = []
         for a_, i in enumerate(m):
             f = lines[i][rel[i]:]
             if len(f) < 2:
@@ -2367,8 +2387,24 @@ def lock_fall(Fd, seed=5, log=print):
                 new = new.copy()
                 new[:, 0] -= np.sign(np.mean(ax[:, 0]) + 1e-9) * ON_TOP_END['in_mm'] * MM * e_
                 new = new - out[ok] * (ON_TOP_END['body_mm'] * MM * e_)[:, None]
-            p = np.c_[new, zi]
+            if el_on:
+                NEW[a_, ok] = new
+            pend.append((a_, i, ok, new, zi, tl))
+        if el_on:
+            with np.errstate(invalid='ignore'):
+                SC = np.stack([np.nanmean(np.where((strip == k_)[:, None, None], NEW, np.nan), axis=0) for k_ in range(nst)])
+        for a_, i, ok, new, zi, tl in pend:
             keep = zi >= bot + TIP_CUT * TIP_T * (top - bot) * far[a_] * (0.35 if fwd_lock else 1.0)     # (the forward section: a soft line, not a ruled one, and no point)
+            if el_on:
+                T_ = END_LOCKS['t']
+                c_ = SC[strip[a_], ok]
+                g_ = END_LOCKS['k'] * SF.sm(1 - T_, 1.0, tl)
+                good = ~np.isnan(c_[:, 0])
+                new = new.copy(); new[good] = new[good] + (c_[good] - new[good]) * g_[good, None]
+                # (the thin lock's end: its own length, and its outer strands end first, so it comes to a point)
+                end_t = 1.0 - END_LOCKS['cut'] * T_ * st_cut[strip[a_]] - 0.5 * T_ * r_in[a_] ** 1.5
+                keep = keep & (tl <= end_t)
+            p = np.c_[new, zi]
             if keep.sum() >= 4:
                 p = p[keep]
             p[:, :2] = p[:, :2] + (lines[i][rel[i], :2] - p[0, :2]) * np.exp(-np.arange(len(p)) / 6.0)[:, None]

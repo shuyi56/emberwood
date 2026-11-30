@@ -303,6 +303,7 @@ def main():
     lap('fibres')
     RD.HEAD_CLOUD = pts
     RD.SCALP_F = F
+    RD.TOP_LAYER = np.asarray(basin) == 0                               # (the bangs: they lie over the side hair)
 
     def backdrop(cv, key, mode):
         # (not cached: it builds in 3 s and is 20 MB a view; the time is in the hair, see render.json 'seconds')
