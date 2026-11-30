@@ -287,3 +287,29 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Define the lift as one smooth field over the whole scalp (a dome with the part's valley as one term, not a base
   plus patches), start the wave a few inches off the root where the photo's roots turn from straight to S, and compare the
   top outline and the part with the photo in the front and side views before the render.
+
+## R015 Root solve that draws one arch, one level line or an averaged depth
+
+- **Seen:** 4 rejections on the wavy Warden hair (2026-11-30, 3 by John and one by the thread): every root made one identical arch
+  so the top read as a moulded cap (neighbours 2 degrees and under 1 mm apart), recesses at both temples because the averaged
+  depth share sank the outer face from 15-22 mm to 5-13 mm off the skin (the roots were also rebuilt on every hang change), a
+  hard level rim at the brow because every combed line ran straight down to one height and turned back with a square corner,
+  and bangs built as a separate sheet that ended as a flat blade at each outer brow.
+- **Spot:** The diff changes the root solve (the turn over the root, the depth or contact share, the height where lines turn
+  back) and applies one number to every root, or averages a quantity across the scalp or across a region's roots.
+- **Fix:** Let each root take its own turn, depth and exit angle from the field at its place, with a little variation between
+  neighbours. Never average a depth or contact share over a region. Spread the point where lines turn back so no level line
+  runs round the head. Cache the root stage on its inputs so a hang change does not rebuild it, and check the temples and the
+  brow in the side view before the render.
+
+## R016 Shadow terms that shade each lock separately or leave a bright part
+
+- **Seen:** 2 rejections on the wavy Warden hair (2026-11-30, both by John): the part line drawn as bright clay with the hair
+  equally bright right up to it, so the hair did not look like it rises from the roots, and dark flanks on each lock that made
+  the locks read as tubes. The tubes came from the key light's self-shadow at a 2 px texel, found by testing each shadow term
+  alone, not from the sky occlusion.
+- **Spot:** The diff adds or strengthens a shadow or occlusion term (key-light self-shadow, sky directions, a darker root band)
+  and the first look is the full render, or the part skin is left in the clay colour.
+- **Fix:** Test each shadow term alone on a close-up of the part and the temples, soften the key-light self-shadow before
+  adding more terms, draw the part skin in shadow, and darken the hair toward the roots in a band beside the part. Judge the
+  locks against the photo for flanks and separation before the full render.
