@@ -186,7 +186,14 @@ test head (tips 13.30 and -15.39 against 13.20 and -15.33, margin median 2.00 mm
 **Open: the pocket beside the inner corner** (the sclera thread's sections, John's "not fitting properly"). The inner
 canthus sits 3.3 mm nasal of the ball's edge, 2.3 mm in front of its centre, and the skin beside it climbs from 3 mm to
 8 mm in front of the ball's centre within 0.9 mm sideways, then to 13.5 mm within 3 mm: a near-upright wall that
-leaves a deep well in front of the caruncle. The skin field (`orbitSkinField`) needs the medial canthal slope set from
-a measured reference (a 3/4 or profile photo with refmeasure, or a 3D landmark set with endocanthion depth), not by eye.
+leaves a deep well in front of the caruncle. Diagnosed on 3/4 clay with the sclera thread's caruncle fix and these corners
+together: the dark wedge is not skin standing off the ball but the lacus. The canthus is 15.3 mm from the pupil and the
+ball's radius 12, so the inner 3.3 mm of the opening lies nasal of the ball, and the caruncle cone filled only its lower
+part; above it the conjunctival floor faced away from the camera. In the eye the caruncle (3 mm broad, 5 mm high, Levy
+2009) and the plica semilunaris fill the lacus between the lids. Fixed in the sclera thread (`apply-caruncle-wetline.py`,
+PR #103): the caruncle, its 4 mm width including the plica, starts at `orbitWetLine`'s inner tip and takes its top and
+bottom from the lids at each x; the wedge is gone in 3/4 clay. No separate plica fold in the conjunctiva: the
+caruncle's width already carries it. No source with an endocanthion depth was reachable (3D Facial Normotypes 2026,
+FaceBase norms: coordinates not published), so the canthus depth stays as built.
 
 **Status:** the corner shapes are in the creator; the lid-curve variants of section 6 stay EXPERIMENTAL.

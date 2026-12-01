@@ -9,8 +9,8 @@ import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = [os.path.join(HERE, f) for f in ('orbit.js', 'main.js', 'face-creator.html')]
 
-LIFE_A = "margin_t: 2.0, lid_t: 1.4,"
-LIFE_B = "margin_t: 2.0, lid_t: 1.4, canthus_r_med: 1.0, canthus_r_lat: 0.4,"
+LIFE_A = " lid_t: 1.4,"
+LIFE_B = " lid_t: 1.4, canthus_r_med: 1.0, canthus_r_lat: 0.4,"
 SPEC_A = "caruncle_w: L.caruncle_w * e, tabTop: tabTop,"
 SPEC_B = "caruncle_w: L.caruncle_w * e, canthus_r_med: L.canthus_r_med * e, canthus_r_lat: L.canthus_r_lat * e, tabTop: tabTop,"
 FN_A = "/* 2. the bed */\n"
