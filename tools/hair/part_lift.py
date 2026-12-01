@@ -176,6 +176,11 @@ def front(B, n, depth_mm=70.0, seed=9):
 # is pushed back instead, so the back of the head has no part (round 1 split down the back seam).
 NAT_LAT = 1.5                   # DRAFT: the push to the side against the pull down
 NAT_LEN_MM = (380.0, 460.0)
+NAT_SEG_MM = 2.5               # the hang's step (loose_hang's 5 mm held the root's direction over 5 mm only)
+NAT_SET_MM = (20.0, 45.0)      # the root set: full over the first 20 mm, gone by 45 (Iben et al. 2019, as hang_rods)
+NAT_N = (300, 200)             # strands: over the whole scalp, and more in the front (about 3 minutes a round)
+NAT_SET_W = 0.3                # the set's pull per pass (DRAFT)
+NAT_LIFT = dict(lift_mm=7.0, elev_deg=60.0)    # DRAFT: the root's lift with no tie, by eye against John's photo
 NAT_FACE_TH = 0.95              # rad round the head from the front: hair rooted in front of the ear keeps crossing the
                                 # skin to the side until it is past the face's edge, so it falls beside the face, not
                                 # over it (round 1 of this test: the front hair hung straight down over the face)
@@ -194,7 +199,7 @@ def natural_starts(B, roots, head, sg):
     N = int(n.max())
     X0 = np.zeros((len(roots), N, 3))
     t = np.arange(N) * sg
-    s0 = PART['lift_mm'] / np.tan(np.radians(PART['elev_deg']))
+    s0 = NAT_LIFT['lift_mm'] / np.tan(np.radians(NAT_LIFT['elev_deg']))
     for k, r in enumerate(roots):
         side = 1.0 if r[0] >= SF.AXIS[0] else -1.0
         U = PF.unit(r - SF.CENTRE)
@@ -225,7 +230,8 @@ def natural_starts(B, roots, head, sg):
         nrm = PF.unit(q - SF.CENTRE)
         nrm[len(walk):] = np.c_[d[1:, 0], d[1:, 1], np.zeros(len(d) - 1)]
         nrm[:len(walk)] = surf.normals(PF.unit(walk - SF.CENTRE))
-        lift = (PART['lift_mm'] * (1 - np.exp(-sl / max(s0, 1e-6))) * (1 - 0.7 * PF.sm(20.0, 70.0, sl)) + 1.5) * MM
+        slm = sl / MM                                   # (mm: round 3 divided heads by mm, so the lift was 0.1 mm and the start lay on the skin)
+        lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-slm / max(s0, 1e-6))) * (1 - 0.7 * PF.sm(20.0, 70.0, slm)) + 1.5) * MM
         q = q + nrm * lift[:, None]
         q[0] = r
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
@@ -241,19 +247,36 @@ def natural(B, sel, head, cache):
     import hair_volume as HV
     roots = np.array([B['P'][i] for i, r, sg in sel])
     hairs = np.array([B['hairs'][i] for i, r, sg in sel])
-    sg = LH.LOOSE['seg_mm'] * MM
-    X0, n, L = SC.cached(cache, 'natstart', (SC.arr_key(roots), sg, sorted(PART.items()), NAT_LAT, NAT_LEN_MM,
+    sg = NAT_SEG_MM * MM
+    X0, n, L = SC.cached(cache, 'natstart', (SC.arr_key(roots), sg, sorted(PART.items()), sorted(NAT_LIFT.items()), NAT_LAT, NAT_LEN_MM,
                                              SC.src_key(inspect.getsource(natural_starts))),
                          lambda: natural_starts(B, roots, head, sg), keep=2)
     import gzip
     body = json.load(gzip.open(head))['bodies']['mannequin']
     hsdf = LH.body_sdf(B['surf'], body, cache, SC.arr_key(B['surf'].u, B['surf'].r))
-    Lp = LH.LOOSE
-    Xr, rep = SC.cached(cache, 'nathang', (SC.arr_key(X0, n, hairs), sorted(Lp.items()), HV.PACKING, SC.src_key(open(RS.HR.__file__).read())),
+    Lp = dict(LH.LOOSE, seg_mm=NAT_SEG_MM)
+    # The root set (John, 2026-12-01: "why is hair falling and not standing ... at the roots"). The hang pins a strand's
+    # first two nodes only, one step (5 mm) of its leaving direction; past that its rest shape is straight and gravity
+    # laid the lift flat on the scalp (round 1: the top lay on the skin). A blow-dried root is a set, not a pin: each
+    # node is drawn to its styled place by a weight, 1 over the first NAT_SET_MM[0] from the root and 0 past
+    # NAT_SET_MM[1] (hang_rods `styled`, after Iben et al. 2019's soft constraint to the groom: "weight the first
+    # 45 mm from the root, what a blow-dried set holds"), and kept at least its styled height off the skin there
+    # (hang_rods `floor`, Iben et al.'s scalp-relative constraint). The step is NAT_SEG_MM so the lift, which rises over
+    # its first 5 to 10 mm, is held by more than one segment.
+    arc = np.arange(X0.shape[1])[None] * sg * np.ones((len(n), 1))
+    wset = 1 - PF.sm(NAT_SET_MM[0] * MM, NAT_SET_MM[1] * MM, arc)
+    d0 = RS.HR._sample(hsdf, X0.reshape(-1, 3))[0].reshape(X0.shape[:2])
+    styled = (X0, wset * NAT_SET_W)
+    floor = (np.maximum(d0, 0) * wset, 1.0)
+    Xr, rep = SC.cached(cache, 'nathang', (SC.arr_key(X0, n, hairs), sorted(Lp.items()), HV.PACKING, NAT_SET_MM, NAT_SET_W, SC.src_key(open(RS.HR.__file__).read())),
                         lambda: RS.HR.solve(X0, n, hsdf, sg, hairs=hairs, passes=Lp['passes'], gravity=Lp['gravity'], bend=Lp['bend'],
                                             bend_tip=Lp['bend_tip'], clear=Lp['clear_mm'] * MM, friction=Lp['friction'],
-                                            fill_rest=HV.PACKING, fill_voxel=Lp['fill_voxel_mm'] * MM, mm=MM,
+                                            fill_rest=HV.PACKING, fill_voxel=Lp['fill_voxel_mm'] * MM, mm=MM, styled=styled, floor=floor,
                                             log=lambda m: print(m, file=sys.stderr)), keep=2)
+    dr = RS.HR._sample(hsdf, Xr.reshape(-1, 3))[0].reshape(Xr.shape[:2])
+    top = np.array([B['part_w'][i] > 0.5 for i, r, sg_ in sel])
+    for nm, D in (('start', d0), ('settled', dr)):
+        rep['off_skin_mm_top_at_5_10_20_40_' + nm] = [round(float(np.median(D[top, int(round(v * MM / sg))] / MM)), 1) for v in (5, 10, 20, 40)]
     return Xr, n, hairs, rep
 
 
@@ -309,9 +332,9 @@ def main():
         print('front render: %d strands' % len(fr), file=sys.stderr)
     if '--natural' in a:
         cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
-        sel_n = list({i: x for x in scalp_sample(B, 2400) + front(B, 1200) for i in [x[0]]}.values())
+        sel_n = list({i: x for x in scalp_sample(B, NAT_N[0]) + front(B, NAT_N[1]) for i in [x[0]]}.values())
         Xr, n, hairs, hrep = natural(B, sel_n, head, cache)
-        rep['natural'] = dict(strands=len(n), moved_mm=hrep.get('moved_mm'), inside=hrep.get('inside'))
+        rep['natural'] = {k: v for k, v in hrep.items() if k in ('strands', 'moved_mm', 'inside') or k.startswith('off_skin')}
         render_natural(B, Xr, n, hairs, out, head)
     json.dump(rep, open(os.path.join(out, 'part.json'), 'w'), indent=1, default=float)
     print(json.dumps(rep, default=float))
