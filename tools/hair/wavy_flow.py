@@ -703,6 +703,12 @@ def main():
     outS /= np.maximum(np.linalg.norm(outS, axis=1, keepdims=True), 1e-6)
     cs = sum(tree.query_ball_point(Pc + outS * d, CA.AO_R, return_length=True) for d in CA.AO_STEPS)
     sao = np.clip(np.exp(-cs / (np.median(cs) / -np.log(CA.SAO_MID))), CA.SAO_MIN, 1.0)
+    if gdir == 'photo-field':
+        # the depth shade (hair_depth.py, John 2026-12-01 "shade the inner layers now"): the hair over each point,
+        # per point, in place of the coarse AO, and read by the shader with the baked light (look.depth_dark)
+        import hair_depth as HDp
+        sao, rep['depth'] = HDp.shade(Pc, counts, outS, share_d)
+        log('depth %s' % rep['depth'])
     hsh = lambda v: ((v.astype(np.int64) * 2654435761 + 12345) >> 7) % 251
     lid = np.where(lock[keep] >= 0, 104729 + lock[keep], lockkey[keep])
     ids = np.stack([hsh(lid), hsh(keep)], 1).astype('u1')
@@ -747,7 +753,7 @@ def main():
                               nocover=CA.b64(front_hang[keep].astype('u1'), 'u1'), dye=CA.b64(np.round(128 + 127 * dye), 'u1'),
                               **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
                  look=dict(spec1_hue=LOOK_HUE, glint_hue=LOOK_HUE, light_floor=(PHOTO_LIGHT_FLOOR if gdir == 'photo-field' else LOOK_LIGHT_FLOOR), inner_dark=LOOK_INNER_DARK,
-                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, dye=dict(lift=HD.LIFT, low=HD.LOW), **{**LOOK_TONE, **(PHOTO_LOOK if gdir == 'photo-field' else {})}),
+                           mid_dark=LOOK_MID_DARK, view_side=True, cast_shadow=True, depth_dark=gdir == 'photo-field', dye=dict(lift=HD.LIFT, low=HD.LOW), **{**LOOK_TONE, **(PHOTO_LOOK if gdir == 'photo-field' else {})}),
                  **({} if '--mannequin' in a else dict(body=dict(name='warden', sections=bodies['warden'], cy=0.04, p=3))),
                  source=dict(groom=gdir if photo else os.path.abspath(gdir), fibres=int(len(P)), builder='tools/hair/wavy_flow.py'))
     json.dump(asset, open(os.path.join(out, 'asset-wavyFull.json'), 'w'))
