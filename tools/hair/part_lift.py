@@ -349,7 +349,33 @@ def scalp_paths(B, length_mm=SCALP_MM, step_mm=1.0):
     return W + Nn * lift[None, :, None]
 
 
-def render_scalp(B, out, head, size=750, name='scalp-part'):
+DEPTH = dict(px=1.0 / 750, light=(-0.8, -0.35, 0.28), shadow=2.4, ao_mm=7.0, ao_floor=0.25, root_mm=22.0, root_floor=0.45, tone=0.18)
+
+
+def with_depth(RD, surf):
+    """Depth cues for a closed sheet of near-parallel hair seen from outside (John, 2026-12-01: "Better shading to make
+    the depth more visible"). The page's own look is flat there: the sheet is lit by one steep key, so it is one tone.
+      * a raking light, low and from the side (DEPTH['light']), so each strand's shadow falls on its neighbours;
+      * the hair's shadow on itself taken harder (DEPTH['shadow'] power of the deep shadow's transmittance);
+      * occlusion by height: a hair lying on the skin is darker than one lying on the others (Scheuermann 2004's
+        per-vertex ambient occlusion for hair; here the skin's distance, ao_floor at the skin to 1 at ao_mm)."""
+    RD.LIGHT0 = np.array(DEPTH['light'])
+    orig = RD.shade
+
+    def shade(P, T, along, view, mode, shadow):
+        h = np.maximum(-surf.depth(P), 0) / MM
+        ao = DEPTH['ao_floor'] + (1 - DEPTH['ao_floor']) * PF.sm(0.0, DEPTH['ao_mm'], h)
+        # root to tip: the root sits in the stack and is dark, the hair brightens as it comes out of it (the page's own
+        # ROOT_DARK, hair-fidelity.js); and each strand its own tone so neighbours read as separate hairs
+        rt = DEPTH['root_floor'] + (1 - DEPTH['root_floor']) * PF.sm(0.0, DEPTH['root_mm'] * MM, along * DEPTH['px'])   # (along: pixels from the root)
+        k = np.floor(P * 4000).astype(np.int64)
+        tn = 1 + DEPTH['tone'] * (2 * ((k[:, 0] * 73856093 ^ k[:, 1] * 19349663 ^ k[:, 2] * 83492791) % 997) / 997.0 - 1)
+        return orig(P, T, along, view, mode, shadow ** DEPTH['shadow']) * (ao * rt * tn)[:, None]
+    RD.shade = shade
+    return orig
+
+
+def render_scalp(B, out, head, size=750, name='scalp-part', depth=True):
     import gzip
     from PIL import Image
     import render as RD
@@ -358,16 +384,20 @@ def render_scalp(B, out, head, size=750, name='scalp-part'):
     body = json.load(gzip.open(head))['bodies']['mannequin']
     paths = scalp_paths(B)
     H = np.maximum(B['hairs'], 1e-3)
+    orig = with_depth(RD, B['surf']) if depth else None
     rows = []
     for box, azs in (((-0.62, 0.62, 0.2, 1.2), (0, 45, 90, 180)), ((-0.4, 0.4, 0.7, 1.15), (0, 30, 90, 150))):
         row = []
         for az in azs:
             cv = RD.Canvas(size, az, box)
+            DEPTH['px'] = cv.px
             bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
             row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
         rows.append(np.concatenate(row, 1))
     w = min(r.shape[1] for r in rows)
     Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(os.path.join(out, name + '.png'))
+    if orig:
+        RD.shade = orig
     return len(paths)
 
 
