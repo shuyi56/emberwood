@@ -320,6 +320,57 @@ def scalp_sample(B, n, seed=11):
     return [(int(i), 0, int(np.sign(B['P'][i, 0] - SF.AXIS[0]))) for i in ii]
 
 
+SCALP_MM = 50.0                 # how much of each hair the scalp view draws, from its root
+
+
+def scalp_paths(B, length_mm=SCALP_MM, step_mm=1.0):
+    """Every root's hair over its first length_mm as the part lays it (natural_starts' rule: away from the part over
+    the skin, lifted at the root, the back of the head falling back), with no gravity and no settle: the parting
+    alone (John, 2026-12-01: "Show me a full head no gravity solve ... only want to see the scalp parting line").
+    All roots at once, step_mm steps."""
+    surf, P = B['surf'], B['P']
+    side = np.where(P[:, 0] >= SF.AXIS[0], 1.0, -1.0)
+    U = PF.unit(P - SF.CENTRE)
+    wl = 1 - PF.sm(PART['back'][0], PART['back'][1], U[:, 1])
+    back = 0.6 * (1 - wl)
+    k = int(length_mm / step_mm) + 1
+    W = np.zeros((len(P), k, 3)); Nn = np.zeros_like(W)
+    for j in range(k):
+        q = surf.point(U); nq = surf.normals(U)
+        W[:, j] = q; Nn[:, j] = nq
+        v = np.c_[side * NAT_LAT * wl, back, -np.ones(len(P))]
+        v = v - (v * nq).sum(1, keepdims=True) * nq
+        U = PF.unit(q + PF.unit(v) * step_mm * MM - SF.CENTRE)
+    W[:, 0] = P
+    slm = np.arange(k) * step_mm
+    s0 = NAT_LIFT['lift_mm'] / np.tan(np.radians(NAT_LIFT['elev_deg']))
+    lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-slm / s0)) * (1 - 0.7 * PF.sm(20.0, 70.0, slm)) + 0.5) * MM
+    lift[0] = 0
+    return W + Nn * lift[None, :, None]
+
+
+def render_scalp(B, out, head, size=750, name='scalp-part'):
+    import gzip
+    from PIL import Image
+    import render as RD
+    RD.HEAD_CLOUD = SF.load_head(head)
+    RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    paths = scalp_paths(B)
+    H = np.maximum(B['hairs'], 1e-3)
+    rows = []
+    for box, azs in (((-0.62, 0.62, 0.2, 1.2), (0, 45, 90, 180)), ((-0.4, 0.4, 0.7, 1.15), (0, 30, 90, 150))):
+        row = []
+        for az in azs:
+            cv = RD.Canvas(size, az, box)
+            bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
+        rows.append(np.concatenate(row, 1))
+    w = min(r.shape[1] for r in rows)
+    Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(os.path.join(out, name + '.png'))
+    return len(paths)
+
+
 def main():
     a = sys.argv[1:]
     head, out = a[0], a[1]
@@ -340,6 +391,8 @@ def main():
         fr = {i: (i, r, sg) for i, r, sg in more(B, 600) + front(B, 2400)}
         render(B, list(fr.values()), out, head, name='part-render-front')
         print('front render: %d strands' % len(fr), file=sys.stderr)
+    if '--scalp' in a:
+        print('scalp roots: %d' % render_scalp(B, out, head), file=sys.stderr)
     if '--natural' in a:
         cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
         sel_n = list({i: x for x in scalp_sample(B, NAT_N[0]) + front(B, NAT_N[1]) for i in [x[0]]}.values())
