@@ -157,6 +157,15 @@ def more(B, n, seed=5):
     return [(int(i), 0, int(np.sign(B['P'][i, 0] - SF.AXIS[0]))) for i in ii]
 
 
+def front(B, n, depth_mm=70.0, seed=9):
+    """n roots of the tied hair within depth_mm of the front hairline, even by hair count: the front, filled in
+    (John, 2026-12-01: "Add more strands to the front and show me")."""
+    f = np.where((B['basin'] == 0) & (B['inside_mm'] < depth_mm) & (B['P'][:, 1] < 0))[0]
+    rng = np.random.default_rng(seed)
+    ii = rng.choice(f, size=min(n, len(f)), replace=False, p=B['hairs'][f] / B['hairs'][f].sum())
+    return [(int(i), 0, int(np.sign(B['P'][i, 0] - SF.AXIS[0]))) for i in ii]
+
+
 def main():
     a = sys.argv[1:]
     head, out = a[0], a[1]
@@ -174,6 +183,9 @@ def main():
     if '--render' in a:
         render(B, sel, out, head)
         render(B, more(B, 600), out, head, name='part-render-600')
+        fr = {i: (i, r, sg) for i, r, sg in more(B, 600) + front(B, 2400)}
+        render(B, list(fr.values()), out, head, name='part-render-front')
+        print('front render: %d strands' % len(fr), file=sys.stderr)
     json.dump(rep, open(os.path.join(out, 'part.json'), 'w'), indent=1, default=float)
     print(json.dumps(rep, default=float))
 
