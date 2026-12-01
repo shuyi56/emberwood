@@ -327,6 +327,8 @@ def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
 STACK_R_MM = 6.0        # the column the thickness is measured over (DRAFT: a few hairs' spacing at the guides)
 STACK_MAX_MM = 14.0     # DRAFT: a cap on the thickness
 STACK_TIE_MM = (8.0, 30.0)
+STACK_SOFT = 1.5        # voxels: the thickness and the longest way measured over a soft neighbourhood
+STACK_ALONG = 7         # nodes: the lift eased along each hair
 
 
 def stack_lift(H, hairs, HR, sdf):
@@ -348,14 +350,16 @@ def stack_lift(H, hairs, HR, sdf):
     V = np.bincount(flat, vol, int(np.prod(shp))).reshape(shp)
     A = np.zeros(int(np.prod(shp))); np.maximum.at(A, flat, arc.ravel()); A = A.reshape(shp)
     side = 3                                                                   # (a cube of three voxels: STACK_R_MM * 1.5 a side)
-    Vs = ndimage.uniform_filter(V, side, mode='constant') * side ** 3
+    Vs = ndimage.gaussian_filter(V, STACK_SOFT, mode='constant') * (side ** 3)   # (soft: a box's edges showed as a crease)
     thick = Vs.ravel()[flat] / (side * vx / MM) ** 2 / HV.PACKING              # mm
     thick = np.minimum(thick, STACK_MAX_MM)
     a_ = arc.ravel()
-    amax = ndimage.maximum_filter(A, side, mode='constant').ravel()[flat]
+    amax = ndimage.gaussian_filter(ndimage.maximum_filter(A, side + 2, mode='constant'), STACK_SOFT, mode='constant').ravel()[flat]
     frac = a_ / np.maximum(amax, 1e-9)
     ease = (PF.sm(0.0, 10.0, a_ / MM) * PF.sm(STACK_TIE_MM[0], STACK_TIE_MM[1], to_tie.ravel() / MM))
-    h = thick * frac * ease * MM
+    h = (thick * np.minimum(frac, 1.0) * ease * MM).reshape(S_, N_)
+    k_ = np.ones(STACK_ALONG) / STACK_ALONG                                   # (and eased along each hair: no hair steps
+    h = np.array([np.convolve(np.pad(r, STACK_ALONG // 2, mode='edge'), k_, 'valid') for r in h]).ravel()   #  up or down)
     _, g = HR._sample(sdf, X)
     g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
     Y = (X + g * h[:, None]).reshape(H.shape)
