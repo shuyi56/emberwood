@@ -339,7 +339,43 @@ def _coils(roots, n, N, sg, u, gph, ur, surf):
     return out
 
 
-def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11, group=None, start=None):
+# Styling a left-out section, as a stylist does after it hangs (hang_free style=True): GATHER it into its pieces (each
+# hair drawn toward its piece's middle line, growing in from gather_in_mm below the root, so the roots keep their
+# place on the hairline and the pieces form lower down: the photo's section, two or three twisted pieces), then a soft
+# wave round each piece's line (FREE_CURL's radius and pitch, the piece's hairs sharing its phase), set as the rest
+# shape and held lightly. DRAFT amounts, by eye against John's photo (2026-11-30, the sleek pony with a loose front).
+STYLE = dict(gather=0.65, gather_in_mm=(15.0, 60.0))
+
+
+def _style(X, n, gr, sg, u, ur, gph):
+    c = FREE_CURL
+    Y = np.array(X, float)
+    N = X.shape[1]
+    t = np.arange(N) * sg
+    live = np.arange(N)[None] < n[:, None]
+    for g in np.unique(gr):
+        m = np.where(gr == g)[0]
+        w = live[m].astype(float)[..., None]
+        mid = (X[m] * w).sum(0) / np.maximum(w.sum(0), 1)                       # the piece's middle line
+        gat = STYLE['gather'] * SF.sm(STYLE['gather_in_mm'][0] * MM, STYLE['gather_in_mm'][1] * MM, t)
+        G = X[m] + (mid[None] - X[m]) * gat[None, :, None]
+        tg = np.gradient(mid, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
+        d = mid - np.c_[np.full(N, SF.AXIS[0]), np.full(N, SF.AXIS[1]), mid[:, 2]]     # out from the head's axis
+        d -= (d * tg).sum(1, keepdims=True) * tg; d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
+        f = np.cross(tg, d)
+        for j, k in enumerate(m):
+            r = c['r_mm'] * MM * (1 + c['r_var'] * (2 * ur[k] - 1)) * SF.sm(c['in_mm'][0] * MM, c['in_mm'][1] * MM, t)
+            ph = 2 * np.pi * t / (c['pitch_mm'] * MM) + gph[k] + 2 * np.pi * c['own_phase'] * u[k]
+            Y[k] = G[j] + d * r[:, None] * (1 - np.cos(ph))[:, None] + f * (r * np.sin(ph))[:, None]
+        Y[m] = np.where(live[m][..., None], Y[m], X[m])
+    for k in range(len(Y)):                       # (each hair keeps its length: the wave takes up drop, the ends rise.
+        s = _arc(Y[k])                            # Left as drawn the styled line was longer than the hair, stretch 2.4)
+        Y[k] = np.c_[[np.interp(t, s, Y[k][:, c]) for c in range(3)]].T
+    return Y
+
+
+def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, log=None, seed=11, group=None, start=None,
+              style=False):
     """paths[sel] replaced by hairs of length_mm [P] hung from their roots (paths[:, 0]). Returns (paths, report)."""
     from scipy.spatial import cKDTree
     import hair_volume as HV
@@ -380,6 +416,15 @@ def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, 
         X0, n, hsdf, sg, hairs=hairs[idx], rest=rest, under=(Q[ok], vol), styled=sty, passes=FREE['passes'], gravity=FREE['gravity'],
         bend=FREE['bend'], bend_tip=FREE['bend_tip'], clear=FREE['clear_mm'] * MM, friction=FREE['friction'],
         fill_rest=HV.PACKING, fill_voxel=FREE['fill_voxel_mm'] * MM, mm=MM, log=log), keep=4, log=log)
+    if style and start is not None:
+        # gathered and styled from the settled hang (John, 2026-12-01: "Gather and style now")
+        X1 = _style(Xr, n, gr, sg, SC.unit_hash(pk, seed + 2), SC.unit_hash(pk, seed + 4), 2 * np.pi * SC.unit_hash(gr, seed + 3))
+        hold = np.full((len(idx), N), FREE_CURL['hold'])
+        key = (key, 'style', SC.arr_key(X1), sorted(STYLE.items()))
+        Xr, rep = SC.cached(cache, 'hangstyle', key, lambda: HR.solve(
+            X1, n, hsdf, sg, hairs=hairs[idx], rest=X1, under=(Q[ok], vol), styled=(X1, hold), passes=FREE['passes'],
+            gravity=FREE['gravity'], bend=FREE['bend'], bend_tip=FREE['bend_tip'], clear=FREE['clear_mm'] * MM,
+            friction=FREE['friction'], fill_rest=HV.PACKING, fill_voxel=FREE['fill_voxel_mm'] * MM, mm=MM, log=log), keep=4, log=log)
     out = np.array(paths, float)
     M = out.shape[1]
     tips = []

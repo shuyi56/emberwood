@@ -189,7 +189,8 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
   front-section hair its own), on the head, neck, shoulders and back, and writes `loose.npz`; steps 2 and 3,
   `bangs_creator_asset.py ... --front-locks --loose OUT/loose.npz` pulls the tie sections back and starts the
   left-out section from its loose hang, settling it again on the tied hair (`root_solve.hang_free(start=...)`),
-  unstyled. Styling the section (a wave) is a step after that.
+  unstyled. Step 4, `--style`: from that settled hang the section is gathered into its pieces and set in a soft
+  wave per piece (`root_solve._style`, `STYLE`), each hair keeping its length, and settled again.
 - `--mid-layer` with `--front-locks` (`hair_layers.sleek`): the tied front as combed lanes over a fine inner fuzz.
   Each lane is lit as a low ridge (`LANE_TILT`) with darker seams (`LANE_SEAM`); the page draws each hair tapered at
   its root (`look.root_taper_mm`: square ribbon ends read as spikes at the hairline) and the fuzz fine

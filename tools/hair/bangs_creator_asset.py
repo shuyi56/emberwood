@@ -398,7 +398,7 @@ def main():
                     start[i, :Lz['n'][j[i]]] = Lz['paths'][j[i], :Lz['n'][j[i]]]
             paths, hf = RS.hang_free(paths, basin == 1, B['surf'], F_, hairs.astype(float), FL.length_mm(paths[:, 0]),
                                      cache=cache, head_key=SC.arr_key(B['surf'].u, B['surf'].r), group=FL.piece_of(paths[:, 0]),
-                                     start=start)
+                                     start=start, style='--style' in a)
             print('unbound hair', hf, file=sys.stderr)
         gb = RS.gauge(P_root_before, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'before')
         ga = RS.gauge(paths, rdbg['idx'], B['surf'], F_, rdbg['sdf'], rdbg['lam'], 'after', ref=P_root_before)
