@@ -448,6 +448,10 @@ def build(head):
     if PART:                                                                 # the root lift at the part
         sl = rho0[:, None] - rho                                             # mm along the skin from the root
         s0 = PART['lift_mm'] / math.tan(math.radians(PART['elev_deg']))
+        # (the stack's lift is read in bins by bearing at the tie along the shortest way, which the parted lines do
+        # not follow: on them it came to 8 to 12 mm down the sides, hair hovering off the head in the first few-strand
+        # render. Down the sides the parted hair lies on the side hair, PART['stack_mm'] thick; DRAFT.)
+        lift_mm = lift_mm + part_w[:, None] * (np.minimum(lift_mm, PART['stack_mm']) - lift_mm)
         lift_mm = lift_mm + part_w[:, None] * PART['lift_mm'] * (1 - np.exp(-sl / s0)) * (1 - 0.7 * sm(20.0, 70.0, sl))
     X = S + NL * (lift_mm * MM)[..., None]
     ed = ear_depth(X.reshape(-1, 3)).reshape(n, K)

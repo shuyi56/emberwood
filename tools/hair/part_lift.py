@@ -23,7 +23,7 @@ import ponytail_flow as PF  # noqa: E402
 MM = SF.MM
 # DRAFT, by eye against John's photo (the parted low pony, 2026-12-01): the hair leaves the part about 55 degrees off
 # the way straight back at the front, the part stands about a centimetre high, and it closes behind the crown.
-PART = dict(g=1.1, lift_mm=5.0, elev_deg=60.0, back=(-0.1, 0.45), side=(0.1, 0.8))
+PART = dict(g=1.1, lift_mm=4.0, elev_deg=40.0, stack_mm=2.5, back=(-0.1, 0.45), side=(0.1, 0.8))
 ROWS_MM = ((1.5, 6.0), (14.0, 20.0), (32.0, 40.0))
 ROW_COL = ('#c2337a', '#2f6fb3', '#2c9c5a')
 STATIONS = 7
@@ -122,6 +122,41 @@ def draw(B, sel, out):
     fig.tight_layout(); fig.savefig(os.path.join(out, 'part-lift.png')); plt.close(fig)
 
 
+def render(B, sel, out, head, size=750, name='part-render'):
+    """The test strands as hair on the clay head (render.py's own hair pass, as loose_hang's), from the front, the
+    three-quarter and the side, the whole head over a close-up of the part. Each strand stands for RENDER_HAIRS."""
+    import gzip
+    from PIL import Image
+    import render as RD
+    import ponytail_render as PR
+    RD.HEAD_CLOUD = SF.load_head(head)
+    RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    paths = np.array([PR.resample(B['X'][i]) for i, r, s in sel])
+    H = np.full(len(paths), RENDER_HAIRS)
+    rows = []
+    for box in ((-0.62, 0.62, 0.2, 1.2), (-0.4, 0.4, 0.7, 1.15)):
+        row = []
+        for az in (0, 45, 90):
+            cv = RD.Canvas(size, az, box)
+            bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
+        rows.append(np.concatenate(row, 1))
+    w = min(r.shape[1] for r in rows)
+    Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(os.path.join(out, name + '.png'))
+
+
+RENDER_HAIRS = 12.0
+
+
+def more(B, n, seed=5):
+    """n roots beside the part, even by hair count, both sides: a thin layer, to see the part itself."""
+    top = np.where((B['basin'] == 0) & (B['part_w'] > 0.3))[0]
+    rng = np.random.default_rng(seed)
+    ii = rng.choice(top, size=min(n, len(top)), replace=False, p=B['hairs'][top] / B['hairs'][top].sum())
+    return [(int(i), 0, int(np.sign(B['P'][i, 0] - SF.AXIS[0]))) for i in ii]
+
+
 def main():
     a = sys.argv[1:]
     head, out = a[0], a[1]
@@ -136,6 +171,9 @@ def main():
     sel = pick(B)
     rep = gauges(B, sel)
     draw(B, sel, out)
+    if '--render' in a:
+        render(B, sel, out, head)
+        render(B, more(B, 600), out, head, name='part-render-600')
     json.dump(rep, open(os.path.join(out, 'part.json'), 'w'), indent=1, default=float)
     print(json.dumps(rep, default=float))
 
