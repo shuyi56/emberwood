@@ -54,7 +54,7 @@ SLACK = 0.03                    # a tied rod's length to the tie over its taut l
 TIE_PACKING = 0.5               # hair volume per volume inside the tie (hair_volume.py: "a tie packs to about 0.5")
 TIE_GAP_MM = 2.0                # the bundle's inner edge off the skin
 TAUT = dict(nodes=48, passes=260, clear_mm=1.5)
-ROD = dict(passes=500, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, friction=0.6, fill_voxel_mm=5.0, fill_push=0.15)
+ROD = dict(passes=1200, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, friction=0.6, fill_voxel_mm=5.0, fill_push=0.15)
 # (fill_push: the tie packs the hair to TIE_PACKING, four times the loose fill; at the solver's 0.5 the fill threw the
 # tail's first nodes out of the tie each pass faster than the lengths were restored: segments stretched to 3x)
 # The kept locks' set is a COMB-OVER's (John, 2026-12-01: "Research combovers which is really what needs to be done to
@@ -74,6 +74,11 @@ COMB_EXIT_DEG = 110.0
 SET_MM = (45.0, 95.0)
 SET_W = 0.3
 HAIR_MM = PL.HAIR_MM
+TIE_FUNNEL_MM = (25.0, 50.0)    # no fill push on a tied rod within this of its held node, all of it past this
+#   (the elastic packs the bundle to TIE_PACKING, four times the rest fill: pushed apart there every pass, the rods
+#   never came to rest: 3.6 mm a pass after 500, round 1)
+WAVE_HOLD = 0.12                # the waved locks' set along their whole length (root_solve.FREE_CURL's hold)
+WAVE_PASSES = 1500
 
 
 def log(m):
@@ -208,11 +213,13 @@ def rods(B, head, cache, n_guides=None, passes=None):
     wr = wset[..., None]
     line = X0[:, :1] + (X0[:, 1:2] - X0[:, :1]) * np.arange(N)[None, :, None]
     rest = rest * wr + line * (1 - wr)                                  # (past the set the hair's rest is straight)
-    key = (SC.arr_key(X0, n, hairs, knode, hpt, rest), sorted(R.items()), HV.PACKING, SET_MM, SET_W, SC.src_key(open(HR.__file__).read()))
+    away = np.abs(np.arange(N)[None] - knode[:, None]) * SEG_MM
+    fill_w = np.where((np.arange(S) < len(gid))[:, None], PF.sm(TIE_FUNNEL_MM[0], TIE_FUNNEL_MM[1], away), 1.0)
+    key = (SC.arr_key(X0, n, hairs, knode, hpt, rest, fill_w), sorted(R.items()), HV.PACKING, SET_MM, SET_W, SC.src_key(open(HR.__file__).read()))
     Xg, rep = SC.cached(cache, 'pullrods', key, lambda: HR.solve(
         X0, n, sdf, sg, hairs=hairs, rest=rest, passes=R['passes'], gravity=R['gravity'], bend=R['bend'], bend_tip=R['bend_tip'],
         clear=R['clear_mm'] * MM, friction=R['friction'], fill_rest=HV.PACKING, fill_voxel=R['fill_voxel_mm'] * MM, fill_push=R['fill_push'], mm=MM,
-        hold=(knode, hpt, 10 ** 9, True), styled=(X0, wset * SET_W), floor=(np.maximum(d0, 0) * wset, 1.0), log=log), keep=2)
+        hold=(knode, hpt, 10 ** 9, True), fill_w=fill_w, styled=(X0, wset * SET_W), floor=(np.maximum(d0, 0) * wset, 1.0), log=log), keep=2)
     # every segment at its exact length, from the root down (the solve restores lengths by tension passes and leaves
     # the tail's first few segments past the tie a little long, where the fill opens the bundle); how far that moved
     # a held node off its place in the tie is gauged (tie_miss_mm)
@@ -220,8 +227,19 @@ def rods(B, head, cache, n_guides=None, passes=None):
     Xg = HR._lengths(Xg.copy(), n, sg, newton=0, final=True)
     G_ = len(gid)
     rep['tie_miss_mm_p50_p95'] = [round(float(v / MM), 1) for v in np.percentile(np.linalg.norm(Xg[np.arange(G_), knode[:G_]] - hpt[:G_], axis=1), [50, 95])]
-    dr = HR._sample(sdf, Xg.reshape(-1, 3))[0].reshape(S, N)
+    # the kept locks waved (stage B), then anything left under the skin put back out and the lengths made exact again
+    G_ = len(gid)
+    Xw, wrep = wave_locks(B, Xg[G_:], n[G_:], hairs[G_:], kept, sdf, sg, wset[G_:], np.maximum(d0, 0)[G_:], cache)
+    Xg[G_:] = Xw
+    rep.update({'locks_' + k_: v for k_, v in wrep.items() if k_ in ('passes', 'moved_mm', 'stretch_worst', 'bend_radius_mm_p1')})
     live = np.arange(N)[None] < n[:, None]
+    for _ in range(4):
+        dd, g = HR._sample(sdf, Xg.reshape(-1, 3))
+        g = (g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)).reshape(S, N, 3)
+        push = g * (np.maximum(0.5 * MM - dd.reshape(S, N), 0) * live)[..., None]
+        push[:, :2] = 0
+        Xg = HR._lengths(Xg + push, n, sg, newton=0, final=True)
+    dr = HR._sample(sdf, Xg.reshape(-1, 3))[0].reshape(S, N)
     rep['inside_past_root'] = int(((dr < 0) & live)[:, 2:].sum())
     rep.update(tied_roots=int(len(tied)), tied_guides=int(len(gid)), kept_roots=int(len(kept)), seg_mm=SEG_MM,
                tie_radius_mm=round(float(radius / MM), 1), too_short=int(too_short),
@@ -230,6 +248,35 @@ def rods(B, head, cache, n_guides=None, passes=None):
                kept_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[len(gid):, int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)],
                tied_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[:len(gid), int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)])
     return dict(tied=tied, gid=gid, kept=kept, Xg=Xg, n=n, knode=knode, hairs=hairs, report=rep, sdf=sdf, HR=HR)
+
+
+def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
+    """Stage B: the kept locks curled. As the free locks of the wavy hair (root_solve.hang_free: "gathered and styled
+    from the settled hang"): each side's hairs are drawn to their piece's middle line and wound in the iron's loose
+    coil from below the sweep (root_solve._style with FREE_CURL: a 25 mm iron's curl brushed out and dropped, one and a
+    half turns down the cheek, turning toward the face; "curled away from the face" on a 1 inch iron, Sexy Hair
+    Education Workbook, Upstyling, 2025; a 1.5 inch iron, HJI's bridal ponytail), that shape is the rods' rest shape
+    and a light set along their length (WAVE_HOLD), and they are hung again to rest. The comb-over's root set stays."""
+    import hair_volume as HV
+    import root_solve as RS
+    import stage_cache as SC
+    HR = RS.HR
+    P = B['P'][kept]
+    keys = SC.point_keys(P)
+    gr = (P[:, 0] >= SF.AXIS[0]).astype(int)
+    u, ur = SC.unit_hash(keys, 91), SC.unit_hash(keys, 97)
+    gph = np.where(gr > 0, 0.0, 1.3)                                    # (each side its own turn of the iron)
+    Y = RS._style(X, n, gr, sg, u, ur, gph)
+    Y = X * wset[..., None] + Y * (1 - wset[..., None])                 # (the sweep off the part is the comb-over's, not the iron's)
+    Y[:, :2] = X[:, :2]
+    Y = HR._lengths(Y, n, sg, newton=0, final=True)
+    w = np.maximum(wset * SET_W, WAVE_HOLD)
+    key = (SC.arr_key(Y, n, hairs, w), sorted(RS.FREE_CURL.items()), sorted(RS.STYLE.items()), ROD['gravity'], WAVE_PASSES,
+           SC.src_key(open(HR.__file__).read()))
+    return SC.cached(cache, 'pulllocks', key, lambda: HR.solve(
+        Y, n, sdf, sg, hairs=hairs, rest=Y, passes=WAVE_PASSES, gravity=ROD['gravity'], bend=ROD['bend'], bend_tip=ROD['bend_tip'],
+        clear=ROD['clear_mm'] * MM, friction=ROD['friction'], fill_rest=HV.PACKING, fill_voxel=ROD['fill_voxel_mm'] * MM,
+        fill_push=ROD['fill_push'], mm=MM, styled=(Y, w), floor=(d0 * wset, 1.0), log=log), keep=2)
 
 
 def children(B, R, nodes_head=44, nodes_tail=36):

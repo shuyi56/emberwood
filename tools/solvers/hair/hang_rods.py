@@ -42,6 +42,8 @@ The model (the shared pattern of the hair statics literature):
       floor          (height [S, N], weight): each node is kept at least this far off the skin: the groom's volume
                      on the head, which the fill's grid is too coarse to hold (Iben et al.'s scalp-relative constraint,
                      one-sided: the hair may stand higher)
+      fill_w         [S, N] in 0..1: how much of the fill's push each node takes. 0 inside a tie, where the elastic
+                     packs the hair far past the rest fill and holds it there (root_solve.REUSE_TIE_MM's funnel)
       comb           (direction per strand [S, 3], pull in steps per pass, passes, share): the comb. The last share of
                      each strand is drawn along its direction for the first passes, the strand coming taut over
                      whatever lies between, then let go. A fifth entry (normal [3], offset) stops the draw for a
@@ -126,7 +128,7 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True, w=None):
 
 def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1,
           clear=0.012, friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4,
-          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, log=None):
+          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, fill_w=None, log=None):
     """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is)."""
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
@@ -175,7 +177,7 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
             pn = np.linalg.norm(push, axis=2, keepdims=True)
             push = push * np.minimum(1.0, 0.5 * seg / np.maximum(pn, 1e-12))
             rep['fill_max'] = float(Fs.max())
-        X += push * live[..., None]
+        X += push * (live if fill_w is None else live * fill_w)[..., None]
         if styled is not None:                                           # (the set: each node drawn to its styled place by its weight)
             X += (styled[0] - X) * (styled[1] * live)[..., None]
         if floor is not None:                                            # (the groom's volume: no nearer the skin than its height)
@@ -210,7 +212,7 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
             X[np.arange(S), hold[0]] = hold[1]
         V = (X - Xo) * live[..., None]
         moved = float(np.linalg.norm(V, axis=2).max()) / mm
-        if it > 50 + (0 if hold is None else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
+        if it > 50 + (0 if hold is None or len(hold) > 3 else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
             break
     d, _ = _sample(sdf, X.reshape(-1, 3)); d = d.reshape(S, N)
     sl = np.linalg.norm(np.diff(X, axis=1), axis=2)
