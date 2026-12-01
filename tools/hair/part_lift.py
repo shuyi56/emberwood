@@ -394,6 +394,23 @@ def sections(B):
     return np.where(front, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
 
 
+def head_radius(head, th, z, dth=0.08, dzz=0.015):
+    """The head's radius round the axis at angle th and height z, from the head's point cloud: the largest in each
+    cell, then the largest of each cell's neighbours (so a hair dropped plumb from the temple clears the ear and the
+    cheek; it only cleared the body below z 0.2 before, pulled-back round 5)."""
+    from scipy.ndimage import maximum_filter
+    X = SF.load_head(head)
+    t = np.arctan2(X[:, 0] - SF.AXIS[0], -(X[:, 1] - SF.AXIS[1]))
+    r = np.hypot(X[:, 0] - SF.AXIS[0], X[:, 1] - SF.AXIS[1])
+    nt = int(np.ceil(2 * np.pi / dth)); z0 = X[:, 2].min(); nz = int((X[:, 2].max() - z0) / dzz) + 2
+    G = np.zeros((nt, nz))
+    np.maximum.at(G, (((t + np.pi) / dth).astype(int) % nt, ((X[:, 2] - z0) / dzz).astype(int)), r)
+    G = maximum_filter(G, size=3, mode=('wrap', 'nearest'))
+    it = ((np.asarray(th) + np.pi) / dth).astype(int) % nt
+    iz = ((np.asarray(z) - z0) / dzz).astype(int)
+    return np.where((iz >= 0) & (iz < nz), G[it, np.clip(iz, 0, nz - 1)], 0.0)
+
+
 def grown_paths(B, head, end_z=None, step_mm=2.0):
     """Every root grown to its full length as the part lays it, no gravity: over the skin away from the part (front
     hair until past the face's edge), then plumb from where the skin turns under, kept out of the neck and shoulders by
@@ -412,6 +429,7 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     back = 0.6 * (1 - wl)
     walk, nrm = [], []
     going = np.ones(m, bool)
+    turned = np.zeros(m, bool)
     q = surf.point(U)
     # (each root falls from its own place round the face's edge, by its own root's place across the section: all at
     # NAT_FACE_TH, the kept front hung as one strip edge-on beside the face, pulled-back round 1)
@@ -428,6 +446,11 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
         if not going.any():
             break
         v = np.c_[side * NAT_LAT * wl, back, -np.ones(m)]
+        # past the skull's turn and still in front of its own place to fall, a hair goes back along the side of the
+        # head at that height, never down: going down, the kept front walked 50-80 cm painted on the cheek and the
+        # neck and then hung as one bundle from the jaw (John, pulled-back round 4: "thin locks then a bundle")
+        turned |= going & (nq[:, 2] < 0.25) & (j > 3)
+        v = np.where(turned[:, None], np.c_[side * 0.15, np.ones(m), np.zeros(m)], v)
         v = v - (v * nq).sum(1, keepdims=True) * nq
         Un = PF.unit(q + PF.unit(v) * step_mm * MM - SF.CENTRE)
         U = np.where(going[:, None], Un, U)
@@ -450,7 +473,7 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     ramp = PF.sm(0.0, NAT_FALL_SPREAD[2] * MM, dz)[None]
     TH = th[:, None] + jt[:, None] * ramp
     rb = LH.body_radius(body, TH.ravel(), Z.ravel()).reshape(Z.shape)
-    rb = np.where(Z < 0.2, rb + 1.5 * MM, 0)
+    rb = np.where(Z < 0.2, rb + 1.5 * MM, head_radius(head, TH.ravel(), Z.ravel()).reshape(Z.shape) + 1.5 * MM)
     R = np.maximum.accumulate(np.maximum(rho0[:, None] + jr[:, None] * ramp, rb), axis=1)
     Pl = np.stack([SF.AXIS[0] + R * np.sin(TH), SF.AXIS[1] - R * np.cos(TH), Z], 2)
     # lift on the skin's part, as the starts
