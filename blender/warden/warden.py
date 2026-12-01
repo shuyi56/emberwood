@@ -1811,26 +1811,6 @@ def groom_material():
     return m
 
 
-def _curve_nodes(mat_):
-    """Geometry nodes: the strands' edges as curves (their 'radius' and 'hair_col' carried over), in the hair
-    material."""
-    ng = bpy.data.node_groups.new('groom curves', 'GeometryNodeTree')
-    if hasattr(ng, 'interface'):
-        ng.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
-        ng.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
-    else:
-        ng.inputs.new('NodeSocketGeometry', 'Geometry')
-        ng.outputs.new('NodeSocketGeometry', 'Geometry')
-    gi, go = ng.nodes.new('NodeGroupInput'), ng.nodes.new('NodeGroupOutput')
-    mc = ng.nodes.new('GeometryNodeMeshToCurve')
-    sm = ng.nodes.new('GeometryNodeSetMaterial')
-    sm.inputs['Material'].default_value = mat_
-    ng.links.new(gi.outputs[0], mc.inputs['Mesh'])
-    ng.links.new(mc.outputs['Curve'], sm.inputs['Geometry'])
-    ng.links.new(sm.outputs['Geometry'], go.inputs[0])
-    return ng
-
-
 def groom_hair(head):
     """The groom on the head: 'Hair' the scalp cap under the roots, 'Hair groom' the strands as hair curves."""
     import numpy as np
@@ -1852,28 +1832,23 @@ def groom_hair(head):
     for f in me.polygons:
         f.use_smooth = True
     cap = link(bpy.data.objects.new('Hair', me), head)
-    # ---- the strands: a mesh of edges, one run per strand, turned into curves
-    st = np.concatenate([[0], np.cumsum(cnt)[:-1]])
-    e0 = np.concatenate([np.arange(s, s + c - 1) for s, c in zip(st, cnt)])
-    me = bpy.data.meshes.new('Hair groom')
-    me.vertices.add(len(P))
-    me.vertices.foreach_set('co', P.ravel())
-    me.edges.add(len(e0))
-    me.edges.foreach_set('vertices', np.stack([e0, e0 + 1], 1).ravel().astype(np.int32))
-    # radius: the strand's width, thinner for the loose single hairs, tapering over the last 15%
+    # ---- the strands as hair curves (Cycles draws them as round strands; a mesh of edges through geometry nodes
+    # comes out as a legacy curve, which Cycles does not draw)
+    hc = bpy.data.hair_curves.new('Hair groom')
+    hc.add_curves(cnt.tolist())
+    hc.attributes['position'].data.foreach_set('vector', P.ravel())
     t = np.concatenate([np.linspace(0, 1, c) for c in cnt])
     w = np.repeat(np.where(d['fine'] > 0, GROOM_FINE, 1.0), cnt)
     r = 0.5 * GROOM_W_MM / 219.0 * H * w * (1 - 0.6 * np.clip((t - 0.85) / 0.15, 0, 1))
-    ra = me.attributes.new('radius', 'FLOAT', 'POINT')
+    ra = hc.attributes.get('radius') or hc.attributes.new('radius', 'FLOAT', 'POINT')
     ra.data.foreach_set('value', r.astype(np.float32))
-    ca = me.attributes.new('hair_col', 'FLOAT_COLOR', 'POINT')
-    col = np.concatenate([base, np.ones((len(base), 1), np.float32)], 1)
-    ca.data.foreach_set('color', col.ravel())
-    me.update()
-    me.materials.append(m_)
-    o = link(bpy.data.objects.new('Hair groom', me), head)
-    gm = o.modifiers.new('curves', 'NODES')
-    gm.node_group = _curve_nodes(m_)
+    ca = hc.attributes.new('hair_col', 'FLOAT_COLOR', 'POINT')
+    # (the 3D views' lights lift a dark colour well past the creator's dim viewport, as for the old hair: taken down
+    # by HAIR_ONSCREEN so she reads as dark as the creator's Warden; the first render at full colour read ash brown)
+    cc = base * HAIR_ONSCREEN
+    ca.data.foreach_set('color', np.concatenate([cc, np.ones((len(cc), 1), np.float32)], 1).ravel())
+    hc.materials.append(m_)
+    o = link(bpy.data.objects.new('Hair groom', hc), head)
     print('groom: %d strands, %d points' % (len(cnt), len(P)), flush=True)
     return cap, o
 
