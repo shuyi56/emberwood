@@ -198,7 +198,12 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
   or the cap shows between the strands there. `--no-sleek` falls back to the mid layer.
 - The hair shell (`bangs_creator_asset.hair_shell`, with the sleek front): the cap is raised to the top of the combed
   hair (the 92nd percentile of the top layer's height, from zero at the hairline over 12 mm) and the page draws it with
-  the strands' own shader, tone and baked light (`look.shell_hair`). The drawn strands are too few to close a combed
+  as polygon hair (`look.shell_hair`, Scheuermann 2004: the hair's colour times stretched noise along the flow, a
+  softened diffuse `saturate(lerp(0.25, 1, N.L))`, per-vertex occlusion, two highlights on tangents shifted along the
+  normal, the secondary in the hair's colour and broken by noise), with the highlights faded out toward the hairline
+  (Epic's Photorealistic Character lowers specularity toward the scalp). Its amounts are set by measuring the head's
+  hair against the tail's in the same render. Do not draw it with the strands' own shader: the scattered-light terms
+  sum on a closed surface into a dark saturated helmet (round 25, rejected). The drawn strands are too few to close a combed
   sheet (about 60 cross the top seen from the front), so without it the front view is a brush of separate strands.
   Check a shading fault there by drawing each layer alone and each strand attribute in false colour before changing
   a tone: the dark dashes of rounds 19 to 24 were the strands at their true tone on a shell painted as a matt

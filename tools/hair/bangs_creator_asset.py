@@ -284,19 +284,22 @@ LOOK_CAP_FADE_MM = 3.0          # DRAFT: (the page's default is 10)
 # At SHELL_PCT 60 the strands wove in and out of the shell and showed as short dashes (round 23, each layer drawn
 # alone): the shell lies at the top of the combed hair (92), so the strands on it are the few above the rest, and it
 # rises from the skin over SHELL_ROOT_MM behind the hairline, where the hair's own roots show first.
-# look.shell_hair: the page draws the shell with the strands' own shader, tone and baked light (hair-fidelity.js);
+# look.shell_hair: the page shades the shell as polygon hair (Scheuermann 2004, see hair-fidelity.js), its amounts
+# (shell_shade, shell_ao, shell_pale, shell_spec2) set so the head's hair measures as the tail's in the same render
+# (three-quarter view: head 109,57,39 against tail 118,59,38; round 25 was 107,44,25);
 # look.sleek_rough: no white gloss on combed strands (it lit their far ends grey seen from the front);
 # look.sleek_iso: a combed strand that lies a little apart is not lifted in tone as a loose hair is (orange wires).
 SHELL_R_MM = 6.0
 SHELL_PCT = 92
 SHELL_UNDER_MM = 0.0
-SHELL_ROOT_MM = 12.0
+SHELL_ROOT_MM = 8.0
+SHELL_EDGE_MM = 1.5
 SHELL_MAX_MM = 16.0
 LOOK_CAP_SHADE = 0.8
 # and the shell is painted as combed hair: fine streaks (LOOK_CAP_STREAK, about LOOK_CAP_STREAK_N round the tie: 1 mm at
 # the front hairline) and broad bands (LOOK_CAP_BAND, the 40 lanes), both running with the flow. Plain, it was a flat
 # tan surface behind separate strands (from the front about 60 strands cross the top: they cannot close it). DRAFT.
-LOOK_CAP_STREAK = 0.22
+LOOK_CAP_STREAK = 0.12
 LOOK_CAP_STREAK_N = 520
 LOOK_CAP_BAND = 0.12
 
@@ -319,7 +322,9 @@ def hair_shell(V, Fc, P, counts, tier_s, basin_s, wt, sdf):
         for k in range(3):
             e = (min(f[k], f[(k + 1) % 3]), max(f[k], f[(k + 1) % 3])); ec[e] = ec.get(e, 0) + 1
     rim = np.unique([v for e, c in ec.items() if c == 1 for v in e])
-    lift = lift * BF.sm(0, SHELL_ROOT_MM * BF.MM, cKDTree(V[rim]).query(V)[0])   # (at the hairline the hair's own roots show)
+    # (at the hairline the hair's own roots show, but the shell stays SHELL_EDGE_MM up: from zero it lay under the
+    # head's own skin for 15 mm behind the hairline, a bare pink band there seen from above, round 25)
+    lift = np.maximum(lift * BF.sm(0, SHELL_ROOT_MM * BF.MM, cKDTree(V[rim]).query(V)[0]), np.minimum(lift, SHELL_EDGE_MM))
     nbr = [[] for _ in range(len(V))]
     for f in Fc:
         for k in range(3):
@@ -682,7 +687,7 @@ def main():
         rep['strands']['nocover'] = CA.b64((basin[keep] == 1).astype('u1'), 'u1')
         rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=LOOK_CAP_FADE_MM, root_taper_mm=LOOK_ROOT_TAPER_MM, mid_w=LOOK_MID_W,
                            sleek_tone=LOOK_SLEEK_TONE, sleek_twist=LOOK_SLEEK_TWIST, sleek_lane=LOOK_SLEEK_LANE,
-                           sleek_flat=1.0, sleek_solid=1.0, sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, shell_hair=1.0, cap_shade=LOOK_CAP_SHADE,
+                           sleek_flat=1.0, sleek_solid=1.0, sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, shell_hair=1.0, shell_shade=1.1, shell_ao=0.15, shell_pale=0.25, shell_spec2=0.2, shell_spec_root_mm=30.0, cap_shade=LOOK_CAP_SHADE,
                            cap_streak=LOOK_CAP_STREAK, cap_streak_n=LOOK_CAP_STREAK_N, cap_band=LOOK_CAP_BAND, cap_band_n=40)
     json.dump(rep, open(out, 'w'))
     print('stage times', SC.report(), file=sys.stderr)

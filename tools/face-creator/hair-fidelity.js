@@ -507,9 +507,53 @@ function buildStyle(asset, tone, creatorMat) {
     cg.setAttribute('strandOcc', new THREE.BufferAttribute(O, 2)); cg.setAttribute('strandLight', new THREE.BufferAttribute(Lt, 4));
     cg.setAttribute('strandSide', new THREE.BufferAttribute(zero, 1)); cg.setAttribute('strandW', new THREE.BufferAttribute(zero, 1)); cg.setAttribute('strandIso', new THREE.BufferAttribute(zero, 1)); cg.setAttribute('strandNC', new THREE.BufferAttribute(zero, 1));
     cg.setAttribute('strandArc', new THREE.BufferAttribute(one.map(() => 100), 1)); cg.setAttribute('strandTier', new THREE.BufferAttribute(one.map(() => 0.2), 1)); cg.setAttribute('strandSleek', new THREE.BufferAttribute(one, 1));
-    shellMat = new THREE.MeshStandardMaterial({ color: col.clone(), vertexColors: true, transparent: true, roughness: STRAND_ROUGH, metalness: 0, envMapIntensity: 0.15 });
-    const streak = capMat.onBeforeCompile, hair = compile(false);
-    shellMat.onBeforeCompile = sh => { hair(sh); if (streak) streak(sh); }; shellMat.customProgramCacheKey = () => 'strand-shell' + JSON.stringify(look);
+    // (round 25 drew the shell with the strands' whole shader: the scattered-light terms, made for thin fibres with
+    // light between them, summed on a closed surface into a dark saturated red helmet, 0.79 saturation against the
+    // tail's 0.66, MEASURED on the renders; John: "it made it worse". So the base layer is shaded as polygon hair is,
+    // Scheuermann 2004 "Practical Real-Time Hair Rendering and Shading": the hair's colour times a stretched-noise
+    // texture along the flow, a softened diffuse saturate(lerp(0.25, 1, N.L)) (Kajiya-Kay's diffuse is too bright
+    // without self-shadowing), per-vertex occlusion, and two Kajiya-Kay highlights on tangents shifted along the
+    // normal, the primary toward the tip in the light's colour, the secondary toward the root in the hair's colour
+    // and broken by noise (Marschner et al. 2003's observations). No white gloss of its own: roughness 1, as Epic's
+    // Photorealistic Character sets the painted scalp. look.shell_shade, shell_wrap, shell_spec1, shell_spec2,
+    // shell_ao: STYLE amounts, set against the tail's colour in the same render.)
+    const g = x => Number(x).toFixed(3), LS = Object.assign({ shell_shade: 0.8, shell_wrap: 0.25, shell_spec1: 0.06, shell_spec2: 0.2, shell_ao: 0.5, shell_pale: 0, cap_streak: 0.22, cap_streak_n: 520, cap_band: 0.12, cap_band_n: 40 }, look);
+    for (let v = 0; v < nV; v++) { const ao = 1 - LS.shell_ao * (1 - Math.min(1, Lt[4 * v + 3])); C[4 * v] = C[4 * v + 1] = C[4 * v + 2] = ao; }
+    // (the highlights fade out toward the hairline, over look.shell_spec_root_mm: Epic's Photorealistic Character
+    // lowers the hair's specularity toward the scalp with a depth texture. At full strength there, seen from above,
+    // the highlight lay as a pale band right behind the hairline and read as bare scalp, round 26.)
+    { const ci = cg.getIndex().array, eCount = new Map(), ek = (a, b) => a < b ? a * nV + b : b * nV + a, R = new Float32Array(nV), over = (LS.shell_spec_root_mm || 30) * HH / HEAD_MM;
+      for (let t = 0; t < ci.length; t += 3) for (let k = 0; k < 3; k++) { const e = ek(ci[t + k], ci[t + (k + 1) % 3]); eCount.set(e, (eCount.get(e) || 0) + 1); }
+      const edge = new Set(); eCount.forEach((n, e) => { if (n === 1) { edge.add(Math.floor(e / nV)); edge.add(e % nV); } }); const eb = [...edge];
+      for (let v = 0; v < nV; v++) { let d2 = Infinity; const x = cp.getX(v), y = cp.getY(v), z = cp.getZ(v);
+        for (const b of eb) { const dx = cp.getX(b) - x, dy = cp.getY(b) - y, dz = cp.getZ(b) - z; d2 = Math.min(d2, dx * dx + dy * dy + dz * dz); }
+        R[v] = sstep(Math.sqrt(d2) / over); }
+      cg.setAttribute('shellRoot', new THREE.BufferAttribute(R, 1)); }
+    shellMat = new THREE.MeshStandardMaterial({ color: col.clone().multiplyScalar(LS.shell_shade), vertexColors: true, transparent: true, roughness: 1, metalness: 0, envMapIntensity: 0 });
+    shellMat.onBeforeCompile = sh => {
+      sh.vertexShader = 'attribute vec2 capFlow;\nvarying vec2 vCapFlow;\nattribute vec3 strandT;\nvarying vec3 vShT;\nattribute float shellRoot;\nvarying float vShRoot;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvShRoot = shellRoot; vCapFlow = capFlow; vShT = normalize( ( modelViewMatrix * vec4( strandT, 0.0 ) ).xyz );');
+      sh.fragmentShader = 'varying vec2 vCapFlow;\nvarying vec3 vShT;\nvarying float vShRoot;\nfloat capN( float x ) { float i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( fract( sin( i * 127.1 ) * 43758.5453 ), fract( sin( ( i + 1.0 ) * 127.1 ) * 43758.5453 ), f ); }\nfloat shN1; float shN2;\n' +
+        sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n\t{ float cu = atan( vCapFlow.y, vCapFlow.x ) / 6.2832 + 0.5;\n' +
+          '\t  shN1 = capN( cu * ' + g(LS.cap_streak_n) + ' ); shN2 = capN( cu * ' + g(LS.cap_band_n) + ' + 7.3 );\n' +
+          '\t  diffuseColor.rgb *= 1.0 + ' + g(LS.cap_streak) + ' * ( 2.0 * shN1 - 1.0 ) + ' + g(LS.cap_band) + ' * ( 2.0 * shN2 - 1.0 );\n' +
+          '\t  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 1.5 * dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) ), ' + g(LS.shell_pale) + ' ); }')
+        .replace('#include <opaque_fragment>', [
+          '{ vec3 hT = normalize( vShT ), hV = normalize( vViewPosition ), hAcc = vec3( 0.0 );',
+          '  vec3 t1 = normalize( hT + ' + g(SPEC1_SHIFT) + ' * normal ), t2 = normalize( hT + ( ' + g(SPEC2_SHIFT) + ' + 0.25 * ( shN1 - 0.5 ) + 0.15 * ( shN2 - 0.5 ) ) * normal );',
+          '  #if NUM_DIR_LIGHTS > 0',
+          '  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {',
+          '    vec3 hL = directionalLights[ i ].direction, hH = normalize( hL + hV ); float nl = dot( normal, hL );',
+          '    float d1 = dot( t1, hH ), d2 = dot( t2, hH );',
+          '    float s1 = smoothstep( -1.0, 0.0, d1 ) * pow( sqrt( max( 0.0, 1.0 - d1 * d1 ) ), ' + g(SPEC1_EXP) + ' );',
+          '    float s2 = smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), ' + g(SPEC2_EXP) + ' );',
+          '    float wr = clamp( mix( ' + g(LS.shell_wrap) + ', 1.0, nl ), 0.0, 1.0 );',
+          '    hAcc += directionalLights[ i ].color * ( RECIPROCAL_PI * diffuseColor.rgb * ( wr - clamp( nl, 0.0, 1.0 ) ) + wr * vColor.r * vShRoot * ( ' + g(LS.shell_spec1) + ' * s1 + ' + g(LS.shell_spec2) + ' * s2 * ( 0.4 + 1.2 * shN1 ) * diffuseColor.rgb / max( max( diffuseColor.r, diffuseColor.g ), 0.001 ) ) );',
+          '  }',
+          '  #endif',
+          '  outgoingLight += hAcc; }',
+          '#include <opaque_fragment>'].join('\n'));
+    };
+    shellMat.customProgramCacheKey = () => 'hair-shell' + JSON.stringify(look);
     parts.cap.material = shellMat;
   }
   const cover = new THREE.Mesh(sg, coverMat); cover.frustumCulled = false; cover.name = 'groom-coverage';
@@ -535,7 +579,7 @@ function buildStyle(asset, tone, creatorMat) {
   }
   group.add(parts.strands);
   const segs = idx.length / 6;
-  return { group, parts, cardMat, capMat: shellMat || capMat, capShade: shellMat ? 1 : capShade, strandMat, segs, tone };
+  return { group, parts, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone };
 }
 
 // The body the groom was draped on (creator_asset.py --body: the character's sections, as the groom's colliders read
