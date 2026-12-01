@@ -1,0 +1,204 @@
+"""Sharp swept fringe over the gravity solve (grav3). John 2026-12-01: "Try styling the current roots try creating sharp
+fringes that sweep". Curtain fringe from the centre part: the front triangle's roots, lifted, swept across the forehead
+and out to the temples, gathered into pieces that each taper to a point."""
+import sys, json, gzip, os
+sys.path.insert(0, '/home/user/emberwood/tools/hair')
+import numpy as np
+from scipy.cluster.vq import kmeans2
+import part_lift as PL, ponytail_flow as PF, scalp_field as SF, loose_hang as LH, root_solve as RS
+import stage_cache as SC, hair_volume as HV
+MM = SF.MM
+S = os.environ.get('FRINGE_SCRATCH', '.')
+L = S + '/lift'; O = S + '/fringe'
+head = L + '/warden-head.json.gz'
+PF.HEAD = head; PF.CACHE = L + '/field'
+import front_locks as FL; FL.install(); PL.install()
+B = PF.build(head)
+body = json.load(gzip.open(head))['bodies']['mannequin']
+hsdf = LH.body_sdf(B['surf'], body, L + '/stages', SC.arr_key(B['surf'].u, B['surf'].r))
+smp = lambda p: RS.HR._sample(hsdf, p)
+
+V = dict(SECT_TH=0.75, SECT_MM=38.0, PIECES=7, LIFT_MM=14.0, LAY_MM=7.0, TIP_TH=(0.52, 0.88), TIP_Z=(0.50, 0.44),
+         MID_Z=0.67, MID_TH=(0.26, 0.60), TAPER=1.0, CONV=0.35, SMOOTH=25, POINT=0.35, PER=5, MID_OFF=0.6, TIP_OFF=3.0, HAND_MM=0.0, MID_AT=0.6, TAN=0.45, CLEAR_MM=3.0, COMB=0.0, COMB_MM=10.0, COMB_K=12, P1=(0.04, 0.05), SOLVE=1, SET_MM=(50.0, 150.0), SET_TIP=0.35, SET_W=0.5, PASSES=1500, OWN=0, HOLD_MM=(15.0, 55.0), TRI=0, FLICK_MM=0.0, FLICK_TH=0.0, FLICK_AT=0.7, DENS=2.0, SEED=3)
+V.update(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {})
+name = sys.argv[2] if len(sys.argv) > 2 else 'fringe'
+rng = np.random.default_rng(V['SEED'])
+
+# the hairline in front, by theta: the lowest roots
+P = B['P'][B['hairs'] > 0]; th = SF.theta(P)
+bins = np.linspace(-1.0, 1.0, 41); hl = []
+for a, b in zip(bins[:-1], bins[1:]):
+    m = (th >= a) & (th < b) & (P[:, 1] < 0.1)
+    hl.append(P[m][np.argsort(P[m, 2])[:3]])
+hl = np.concatenate(hl)
+from scipy.spatial import cKDTree
+kh = cKDTree(hl)
+def section(R):
+    t = np.abs(SF.theta(R)); d = kh.query(R)[0] / MM
+    D = V['SECT_MM'] * (np.clip(1 - t / V['SECT_TH'], 0, 1) if V['TRI'] else np.sqrt(np.clip(1 - (t / V['SECT_TH']) ** 2, 0, 1)))
+    return (t < V['SECT_TH']) & (d < D) & (R[:, 1] < 0.1), d
+
+d3 = dict(np.load(L + '/grav3.npz')); X, n, hairs, roots = d3['X'], d3['n'], d3['hairs'], d3['roots']
+gone, _ = section(roots)
+# fringe roots: the scalp points in the section, PER per replaced guide
+cand = B['P'][B['hairs'] > 0]; ins, dep = section(cand)
+cand, dep = cand[ins], dep[ins]
+k = int(gone.sum()) * V['PER']
+ii = rng.choice(len(cand), size=k, replace=len(cand) < k)
+R = cand[ii] + rng.normal(0, 0.6 * MM, (k, 3)) * [1, 1, 0]; dR = dep[ii]
+gi = np.where(gone)[0]
+if V['OWN']:                                  # the solved strands themselves, on their own roots (John: "manipulating the roots not creating new ones")
+    R = roots[gi]; dR = section(R)[1]; k = len(R)
+HK = [SC.unit_hash(SC.point_keys(R), salt) for salt in (71, 72, 73)]
+print('replaced guides', int(gone.sum()), 'fringe strands', k)
+
+def skin_out(thz, off):
+    """Points at (theta, z), off (HH) out from the skin along the ray from the axis."""
+    t, z = thz[:, 0], thz[:, 1]
+    dr = np.stack([np.sin(t), -np.cos(t), 0 * t], 1); o = np.stack([SF.AXIS[0] + 0 * t, SF.AXIS[1] + 0 * t, z], 1)
+    lo, hi = np.zeros(len(t)), np.full(len(t), 0.8)
+    for _ in range(30):
+        mid = 0.5 * (lo + hi); inside = smp(o + mid[:, None] * dr)[0] < 0
+        lo = np.where(inside, mid, lo); hi = np.where(inside, hi, mid)
+    p = o + lo[:, None] * dr
+    g = smp(p)[1]; g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    return p + g * off[:, None]
+
+def bez(c, t):
+    t = t[:, None]
+    return (1 - t) ** 3 * c[0] + 3 * (1 - t) ** 2 * t * c[1] + 3 * (1 - t) * t ** 2 * c[2] + t ** 3 * c[3]
+
+NT = 120; t = np.linspace(0, 1, NT)
+paths, pid, qid = [], [], []; DIAG = []
+for s in (+1, -1):
+    m = np.where(np.sign(R[:, 0] + 1e-9) == s)[0]
+    f = np.c_[SF.theta(R[m]) * 3, R[m, 2] * 3]
+    _, lab = kmeans2(f, V['PIECES'], seed=V['SEED'] + s, minit='++')
+    for p in range(V['PIECES']):
+        mm = m[lab == p]
+        if len(mm) == 0: continue
+        thz = np.c_[SF.theta(R[mm]), R[mm, 2]]; c0 = thz.mean(0)
+        u = np.clip(abs(c0[0]) / V['SECT_TH'] + (SC.unit_hash(SC.point_keys(R[mm].mean(0)[None]), 81)[0] - 0.5) * 0.12, 0, 1)     # part (0) to temple (1)
+        dp = np.clip(dR[mm].mean() / V['SECT_MM'], 0, 1)                       # hairline (0) to the back of the section (1)
+        tip = np.array([s * (V['TIP_TH'][0] + (V['TIP_TH'][1] - V['TIP_TH'][0]) * u), V['TIP_Z'][0] + (V['TIP_Z'][1] - V['TIP_Z'][0]) * u])
+        tip[1] += (SC.unit_hash(SC.point_keys(R[mm].mean(0)[None]), 82)[0] - 0.5) * 0.03 - 0.03 * dp
+        mid = np.array([s * (V['MID_TH'][0] + (V['MID_TH'][1] - V['MID_TH'][0]) * u), V['MID_Z'] - 0.03 * u])
+        C = [np.r_[c0, 0.0], np.r_[c0[0] + s * V['P1'][0], c0[1] - V['P1'][1], V['LIFT_MM']], np.r_[mid, V['MID_OFF'] * V['LIFT_MM']], np.r_[tip, V['TIP_OFF']]]
+        C = [np.array(c) for c in C]
+        cen = bez(C, t)
+        lay = V['LAY_MM'] * dp                                                 # the back of the section lies on top
+        spread = thz - c0; rad = np.linalg.norm(spread / [1, 1], axis=1); rad = rad / max(rad.max(), 1e-9)
+        for j, q in enumerate(mm):
+            tp = 1 - PF.sm(V['CONV'], 1.0, t) ** V['TAPER']
+            pt = cen[:, :2] + spread[j] * tp[:, None] + (HK[0][q] - 0.5) * 0.008 * (1 - tp)[:, None] * [1, 0.5]
+            off = (cen[:, 2] + lay * np.sin(np.pi * np.minimum(t * 1.5, 1)) ** 0.5 + HK[1][q] * 2.5) * MM
+            fl = PF.sm(V['FLICK_AT'], 1.0, t); off += V['FLICK_MM'] * fl * MM; pt[:, 0] += s * V['FLICK_TH'] * fl
+            off[0] = 0
+            Y = skin_out(pt, off); Y[0] = R[q]
+            for _ in range(V['SMOOTH']):
+                Y[1:-1] = 0.5 * Y[1:-1] + 0.25 * (Y[:-2] + Y[2:]); Y[-1] = 0.5 * Y[-1] + 0.5 * Y[-2] + 0.5 * (Y[-2] - Y[-3])
+            dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+            Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
+            if V['OWN']:
+                own = X[gi[q], :n[gi[q]]]; so = np.r_[0, np.cumsum(np.linalg.norm(np.diff(own, axis=0), axis=1))]
+                sy = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Y, axis=0), axis=1))]
+                Oy = np.stack([np.interp(sy, so, own[:, c]) for c in range(3)], 1)
+                wb = PF.sm(V['HOLD_MM'][0] * MM, V['HOLD_MM'][1] * MM, sy)[:, None]
+                i30 = int(np.searchsorted(sy, 30 * MM)); i10 = int(np.searchsorted(sy, 8 * MM))
+                a_, b_ = Oy[i30] - Oy[i10], Y[i30] - Y[i10]
+                DIAG.append((s, np.degrees(np.arccos(np.clip(a_ @ b_ / np.linalg.norm(a_) / np.linalg.norm(b_), -1, 1))), a_[0] / np.linalg.norm(a_) * s, a_[2] / np.linalg.norm(a_), b_[0] / np.linalg.norm(b_) * s, b_[2] / np.linalg.norm(b_), R[q, 0]))
+                if V['HAND_MM'] > 0:
+                    # follow the root (John: "your choice of direction is fighting the roots"): the solved strand as it is up
+                    # to HAND_MM, then a curve leaving it along its own heading there and bending to the piece's tip
+                    h = int(np.searchsorted(so, V['HAND_MM'] * MM)); P0 = own[h]; tg = own[h] - own[h - 2]; tg /= np.linalg.norm(tg)
+                    tip3 = Y[-1]; mid3 = Y[int(len(Y) * V['MID_AT'])]
+                    Lr = np.linalg.norm(tip3 - P0)
+                    cc = [P0, P0 + tg * Lr * V['TAN'], mid3, tip3]
+                    tt = np.linspace(0, 1, 200)[:, None]
+                    Bz = (1 - tt) ** 3 * cc[0] + 3 * (1 - tt) ** 2 * tt * cc[1] + 3 * (1 - tt) * tt ** 2 * cc[2] + tt ** 3 * cc[3]
+                    Y = np.r_[own[:h], Bz]
+                    for _ in range(3):
+                        dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+                        Y[1:] += (gg * np.maximum(V['CLEAR_MM'] * MM - dd, 0)[:, None])[1:]
+                    for _ in range(10):
+                        Y[h:-1] = 0.5 * Y[h:-1] + 0.25 * (Y[h - 1:-2] + Y[h + 1:])
+                else:
+                    Y = (1 - wb) * Oy + wb * Y
+                dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+                Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
+            te = 1 - V['POINT'] * rad[j] ** 1.5 * (0.6 + 0.4 * HK[2][q])                 # point cut: the edges shorter
+            ne = max(3, int(round(te * len(Y))))
+            paths.append(Y[:ne]); pid.append(p * s); qid.append(q)
+print('pieces', len(set(pid)))
+DG = np.array(DIAG)
+for sd_ in (1, -1):
+    m_ = DG[:, 0] == sd_
+    print('side', sd_, 'n', m_.sum(), 'own vs styled at 8-30mm deg p50/p90', np.round(np.percentile(DG[m_, 1], [50, 90]), 0),
+          'own out/up', np.round(np.median(DG[m_, 2:4], 0), 2), 'styled out/up', np.round(np.median(DG[m_, 4:6], 0), 2),
+          'roots x mm p10/50/90', np.round(np.percentile(DG[m_, 6] / MM, [10, 50, 90]), 0))
+
+import ponytail_render as PR, render as RD
+if V['COMB'] > 0:
+    # combed together (John: "Comb them together"): each strand's heading drawn toward the mean heading of the strands
+    # rooted round it on its side, rebuilt from its root at its own length (bang_comb.comb's step 1), off the skin
+    K = 60; Rr = np.array([y[0] for y in paths]); sd = np.sign(Rr[:, 0] + 1e-9)
+    Rs = np.zeros((len(paths), K, 3)); Ln = np.zeros(len(paths))
+    for i, y in enumerate(paths):
+        a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))]; Ln[i] = a[-1]
+        Rs[i] = np.stack([np.interp(np.linspace(0, a[-1], K), a, y[:, c]) for c in range(3)], 1)
+    T = np.gradient(Rs, axis=1); T /= np.maximum(np.linalg.norm(T, axis=2, keepdims=True), 1e-12)
+    dd, nn = cKDTree(Rr).query(Rr, k=V['COMB_K'])
+    w = ((dd < V['COMB_MM'] * MM) & (sd[nn] == sd[:, None])).astype(float)
+    Tm = (T[nn] * w[..., None, None]).sum(1) / np.maximum(w.sum(1), 1)[:, None, None]
+    lock = PF.sm(0.0, 0.15, np.linspace(0, 1, K))[None, :, None]               # (the solved root is kept)
+    Tc = T + V['COMB'] * lock * (Tm - T); Tc /= np.maximum(np.linalg.norm(Tc, axis=2, keepdims=True), 1e-12)
+    C = Rs[:, :1] + np.concatenate([np.zeros((len(paths), 1, 3)), np.cumsum(Tc[:, :-1] * (Ln / (K - 1))[:, None, None], 1)], 1)
+    for _ in range(2):
+        dd_, gg = smp(C.reshape(-1, 3)); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+        C = C + (gg * np.maximum(1.5 * MM - dd_, 0)[:, None]).reshape(C.shape) * (np.arange(K) > 0)[None, :, None]
+    print('comb moved mm p50/p90', np.round(np.percentile(np.linalg.norm(C - Rs, axis=2).max(1) / MM, [50, 90]), 1))
+    paths = list(C)
+if V['OWN'] and V['SOLVE']:
+    sg = PL.NAT_SEG_MM * MM
+    ns = np.array([max(4, int(np.linalg.norm(np.diff(y, axis=0), axis=1).sum() / sg) + 1) for y in paths]); Nn = int(ns.max())
+    X0 = np.zeros((len(paths), Nn, 3))
+    for i, y in enumerate(paths):
+        a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))]; ss = np.arange(ns[i]) * sg
+        X0[i, :ns[i]] = np.stack([np.interp(ss, a, y[:, c]) for c in range(3)], 1); X0[i, ns[i]:] = X0[i, ns[i] - 1]
+    arc = np.arange(Nn)[None] * sg * np.ones((len(paths), 1))
+    wset = 1 - (1 - V['SET_TIP']) * PF.sm(V['SET_MM'][0] * MM, V['SET_MM'][1] * MM, arc)
+    d0 = RS.HR._sample(hsdf, X0.reshape(-1, 3))[0].reshape(X0.shape[:2])
+    keep_ = np.where(~gone)[0]; live = np.arange(X.shape[1])[None] < n[keep_][:, None]
+    under = (X[keep_][live], np.repeat(hairs[keep_], live.sum(1)) * RS.HR.HAIR_AREA_MM2 * PL.NAT_SEG_MM)
+    Lp = dict(LH.LOOSE, seg_mm=PL.NAT_SEG_MM)
+    hs = hairs[gi][np.array(qid)]
+    key = (SC.arr_key(X0, ns, hs, wset), sorted(V.items()), SC.src_key(open(RS.HR.__file__).read()))
+    Xs, rep = SC.cached(O + '/stages', 'fringerods', key, lambda: RS.HR.solve(
+        X0, ns, hsdf, sg, hairs=hs, rest=X0, passes=V['PASSES'], gravity=Lp['gravity'], bend=Lp['bend'], bend_tip=Lp['bend_tip'],
+        clear=1.5 * MM, friction=Lp['friction'], fill_rest=HV.PACKING, fill_voxel=Lp['fill_voxel_mm'] * MM, mm=MM,
+        styled=(X0, wset * V['SET_W']), floor=(np.maximum(d0, 0) * wset, 1.0), under=under, final_lengths=30))
+    rep = {k_: rep[k_] for k_ in ('moved_mm', 'inside', 'stretch_worst') if k_ in rep}
+    drop = [float(np.linalg.norm(Xs[i, ns[i] - 1] - X0[i, ns[i] - 1]) / MM) for i in range(len(ns))]
+    print('solve', rep, 'tip moved by gravity mm p50/p90', np.round(np.percentile(drop, [50, 90]), 1))
+    paths = [Xs[i, :ns[i]] for i in range(len(ns))]
+    allpts = np.concatenate(paths); hh = smp(allpts)[0] / MM; zz = allpts[:, 2]
+    brow = SF.PUPIL[1] + 0.06
+    tips = np.array([p[-1] for p in paths]); ht = smp(tips)[0] / MM
+    print('fringe off skin mm: above brow p50 %.1f, below brow p50 %.1f p90 %.1f, tips p50 %.1f p90 %.1f' % (np.median(hh[zz > brow + 0.05]), np.median(hh[zz < brow]), np.percentile(hh[zz < brow], 90), np.median(ht), np.percentile(ht, 90)))
+from PIL import Image
+RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
+keep = np.where(~gone)[0]
+allp = np.array([PR.resample(X[q, :n[q]]) for q in keep] + [PR.resample(y) for y in paths])
+H = np.r_[np.full(len(keep), PL.RENDER_HAIRS), np.full(len(paths), PL.RENDER_HAIRS * (1 if V['OWN'] else V['DENS'] / V['PER']))]
+np.save(O + '/%s-paths.npy' % name, np.array([PR.resample(y) for y in paths]))
+rows = []
+for box, azs in (((-1.0, 1.0, -0.9, 1.2), (0, 35, 90, 180)), ((-0.5, 0.5, 0.36, 1.12), (0, 25, 55, 90))):
+    row = []
+    for az in azs:
+        cv = RD.Canvas(750, az, box)
+        bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+        row.append((RD.to_srgb(RD.render_hair(cv, allp, 'full', bg, zb, H)) * 255).astype(np.uint8))
+    rows.append(np.concatenate(row, 1))
+w = min(r.shape[1] for r in rows)
+Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(O + '/%s.png' % name)
+print('wrote', name)
