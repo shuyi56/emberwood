@@ -1,0 +1,69 @@
+{
+ "Current (creator default)": {
+  "P": {},
+  "g2": false,
+  "note": "peak and low near centre; kinks in the combs"
+ },
+ "Classic": {
+  "P": {
+   "softUp": 6,
+   "softLo": 6,
+   "peakPos": -0.25,
+   "lowPos": 0.25
+  },
+  "g2": "v3",
+  "note": "peak 0.37, low 0.61 of the width"
+ },
+ "Doe": {
+  "P": {
+   "mrd1": 5.0,
+   "mrd2": 6.0,
+   "peakPos": -0.18,
+   "lowPos": 0.16,
+   "softUp": 4,
+   "softLo": 5,
+   "tilt": 0.06
+  },
+  "g2": "v3",
+  "note": "round, open, bend spread"
+ },
+ "Lifted": {
+  "P": {
+   "mrd1": 3.4,
+   "mrd2": 4.8,
+   "peakPos": -0.27,
+   "lowPos": 0.28,
+   "softUp": 8,
+   "softLo": 7,
+   "tilt": 0.15
+  },
+  "g2": "v3",
+  "note": "outer corner 4 mm up, long outer slope"
+ },
+ "Soft": {
+  "P": {
+   "mrd1": 4.0,
+   "mrd2": 5.2,
+   "peakPos": -0.24,
+   "lowPos": 0.22,
+   "softUp": 6,
+   "softLo": 6,
+   "tilt": 0.04
+  },
+  "g2": "v3",
+  "note": "level corners, gentle"
+ },
+ "Hooded": {
+  "P": {
+   "mrd1": 3.0,
+   "mrd2": 5.0,
+   "peakPos": -0.27,
+   "lowPos": 0.26,
+   "softUp": 9,
+   "softLo": 6,
+   "tilt": 0.1
+  },
+  "g2": "v3",
+  "note": "lower lid line, bend gathered"
+ }
+}

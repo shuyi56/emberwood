@@ -76,3 +76,105 @@ the corners).
   up: her hooded, lifted design, flagged only.
 - **For the texture thread**: the liner and lashes are painted along the almond (the wet line); with the margin now
   about 1 mm wide in the front view, they fall on the margin's band rather than outside it.
+
+## 6. The lid curves: one smooth bend per lid (drawn, previewed on the clay; not yet in the creator)
+
+John, 2026-12-01: "Draw some more beautiful curves on eye shapes." Tools: `tools/face-creator/eye-curves/`
+(`lidcurve.py`, `curves_sheet.py`, `variants.json`). Sheet: `/mnt/project-files/eye-shape/eye-curves-sheet.png`.
+
+**What reads as a beautiful eye line.**
+
+- The upper lid's high point and the lower lid's low point are shifted in opposite directions, the top toward the nose
+  and the bottom toward the ear: "Its top and bottom points are not on the same vertical line but shifted off-center in
+  opposite directions", the top point "one third the distance from the eye's medial corner", the bottom "two-thirds"
+  (Life Drawing Academy, How to draw eyes). "The eyes are not shaped like footballs or almonds" (Vitruvian Studio, How
+  to draw better eyes). The upper lid is the rounder one and the lower lid "pulls relatively straight across" (same).
+- Measured, real eyes sit between that ideal and the middle: the lash line's peak 0.25 mm lateral of the pupil in 12
+  young women (Vaca 2021). The variants put the peak at 0.36 to 0.41 of the width and the low at 0.58 to 0.62, a
+  stylization toward the drawing rule, and hold MRD1 and MRD2 inside the female norms (section 2).
+- A line reads smooth when its curvature changes smoothly and has one maximum on each side of which it falls
+  steadily: the "aesthetic curve" family of industrial design (Harada, Yoshimoto and Moriyama 1999) and the curvature
+  plot check of CAGD (Farin, Curves and Surfaces for CAGD). Where curvature jumps, the eye sees a kink.
+
+**What the creator draws now.** `lidCurve` builds each lid from a straight run and two cubic Hermite arcs. Measured
+on the default: the upper peak at 0.48 of the width and the lower low at 0.52, nearly on one vertical (the football
+shape the drawing books warn against), and curvature jumps of 0.028 /mm (upper, at the peak's join) and 0.058 /mm
+(lower) where the arcs meet. Quintic (G2) joins on the same construction cut the jumps but not the shape: the arcs
+still bend twice.
+
+**The new construction (`lid3`).** Each lid's turning is laid out along its length as a beta distribution, so its
+curvature is one smooth bump: it bends most in one place and eases off evenly either side, with no straight stretch
+and no second bend. Both beta exponents are at least 2, so the curvature is zero at the corners and the corners
+come to a point (the canthi are angles, Gray's: the lateral commissure "more acute than the medial"). Per lid the
+turning and the bend's skew are solved so the extreme sits where asked and the lid crosses the pupil's vertical at the
+asked MRD; "soft" sets how spread the bend is. The corner angles follow. Curvature jumps on every variant: 0.001 to
+0.004 /mm (the sampling), against 0.028 and 0.058.
+
+| Variant | Peak / low (of the width) | MRD1 / MRD2 mm | Outer corner above inner | Character |
+| --- | --- | --- | --- | --- |
+| Current | 0.48 / 0.52 | 4.0 / 5.2 | 2.6 | near-symmetric, kinks |
+| Classic | 0.37 / 0.61 | 4.0 / 5.9 | 2.6 | the drawing rule, eased |
+| Doe | 0.41 / 0.58 | 5.0 / 6.0 | 1.7 | round and open, bend spread |
+| Lifted | 0.37 / 0.62 | 3.4 / 6.3 | 4.3 | outer corner up, long outer slope |
+| Soft | 0.38 / 0.61 | 4.0 / 5.2 | 1.1 | level corners, gentle |
+| Hooded | 0.36 / 0.61 | 3.0 / 6.1 | 2.9 | narrow, bend gathered |
+
+(The sheet's MRDs come from the Ranger's frame, a = 14.26 mm, the pupil 1.05 mm lateral of the opening's centre.)
+Kempa 2025 (2081 raters) found a raised outer corner lowered rated attractiveness and femininity, while Bashour and
+Geist 2007 found an accentuated tilt preferred 93 % of the time; the Lifted variant (4.3 mm, 1.8 sd over the norm) is
+there as a style, not as the target.
+
+**Status: EXPERIMENTAL, drawn and previewed only.** The clay previews feed the tables into a patched copy of the page
+(`window.__LIDTAB`, `eye_views.cjs` settings `__lidtab`). Putting `lid3` into the creator means a port of `lid3` to
+`lidCurve` with new controls (peak and low place, MRD1, MRD2, softness per lid) in place of the five current ones.
+
+**Correction.** The previews named above showed the plain Ranger: the creator's head cache is keyed on the
+parameters, not on `window.__LIDTAB`, so setting the tables rebuilt nothing. `eye-curves/preview_page.py` now makes
+the preview copy and adds the tables' id to the cache key, and `eye_views.cjs` sets that id. Previews from before this
+fix are void.
+
+## 7. The corners (the cusps)
+
+**What the anatomy says.** The lateral canthus is "sharply peaked" and "more acute" than the medial, and it rests on
+the globe (Plastic Surgery Key, Eyelid anatomy; Entokey, Embryology and anatomy of the eyelid; Wikipedia, Canthus,
+after Gray's). The medial canthus is "slightly rounded" and "prolonged for a short distance toward the nose" round the
+triangular lacus lacrimalis and the caruncle (same sources). The lateral canthus sits about 2 mm above the medial
+(Plastic Surgery Key), 1.2 mm with a 4.1 ± 2.2° fissure tilt in 200 young women (Avance, Blepharoplasty). No source
+gives apex angles or radii in numbers.
+
+**The reference photo, measured** (refmeasure grids, scale from the iris: 11.7 mm = 320 px, 27.4 px/mm; fissure 28.1
+mm). The angle between the lids 1.5 mm out from the tip: inner 95°, outer 101°; 3 mm out, the outer 105°. The outer
+tip is a point within the photo's resolution (radius under 0.3 mm); the inner one is a soft U holding the caruncle.
+This eye is wide open (height to width 0.46 against the Ranger's 0.33), which opens both angles, so the angles are not
+targets; the radii are.
+
+**The plain curves get the corners backwards.** The creator's lids, and `lid3`, meet at points with no rounding at
+either corner, and the creator's inner corner is the sharper (60° against 69° outer). The anatomy wants the inner
+corner rounded and the outer sharp.
+
+**The construction (`eye-curves/cusp.py`).** Each corner is a quintic blend between the two lids that leaves each lid
+in the lid's own direction with no curvature (G2, so no jump in the curvature comb, which a circle fillet would leave);
+its setback is solved so the tightest radius in the blend is the asked one: inner 1.0 mm (the floor for a corner that
+holds the lacus and caruncle), outer 0.4 mm (bounded below by the margin, about 2 mm thick, tapered to 0.2 of that at
+the corners). The lids are then re-solved a little longer so the rounded tips sit on the measured corners: the
+fissure keeps its width, to 0.01 mm.
+
+| Variant | Inner corner, plain → cusps | Outer corner, plain → cusps |
+| --- | --- | --- |
+| Current | 60° → 119° | 69° → 83° |
+| Classic | 77° → 110° | 69° → 84° |
+| Doe | 75° → 110° | 67° → 83° |
+| Lifted | 81° → 110° | 75° → 87° |
+| Soft | 70° → 114° | 58° → 77° |
+| Hooded | 70° → 113° | 65° → 81° |
+
+(Angles 1.5 mm out from the tip; the rounded inner tip opens the inner reading, as on the photo.) Every variant now
+has the inner corner rounder and wider than the outer, as the anatomy says. Sheet: `python3
+tools/face-creator/eye-curves/cusp_sheet.py OUT.png`.
+
+**Clay.** The cusps show on the clay at the inner corner (the tip blunts round the caruncle). The outer corner reads
+blunt in every clay render, plain or with cusps: the mesh there ends the margin strip in a short upright edge, so a
+sharp outer curve cannot show until `orbitCarve` closes the lateral commissure on the globe. That is the next step, a
+mesh change, not a curve change.
+
+**Status: EXPERIMENTAL**, previewed only; not in the creator.

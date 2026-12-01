@@ -19,7 +19,9 @@ const fs = require('fs'), path = require('path');
   await p.waitForFunction(idle, null, { timeout: 600000 });
   for (const nm of faces) {
     await p.click(`button[data-face="${nm}"]`); await p.waitForTimeout(400); await p.waitForFunction(idle, null, { timeout: 600000 });
-    if (extra && extra !== '-') { await p.evaluate((x) => { Object.assign(__fc.P, JSON.parse(x)); __fc.update(); }, extra); await p.waitForTimeout(400); await p.waitForFunction(idle, null, { timeout: 600000 }); }
+    // (settings may carry "__lidtab": [upper table, lower table], 401 heights over the corner line each, to preview lid
+    // curves drawn outside the creator; make the page with tools/face-creator/eye-curves/preview_page.py)
+    if (extra && extra !== '-') { await p.evaluate((x) => { const o = JSON.parse(x); if (o.__lidtab) { window.__LIDTAB = o.__lidtab; window.__LIDTAB_ID = Date.now(); delete o.__lidtab; } Object.assign(__fc.P, o); __fc.update(); }, extra); await p.waitForTimeout(400); await p.waitForFunction(idle, null, { timeout: 600000 }); }
     await p.waitForTimeout(500);
     const shots = await p.evaluate(async (HALF) => {
       const FC = window.__fc, head = FC.head, scene = head.parent, R = FC.renderer;
