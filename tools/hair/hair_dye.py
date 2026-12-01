@@ -45,7 +45,8 @@ RAMP_HH = 0.30                 # STYLE: from its start to full lift over this (l
 SLICE_SHARE = 0.6             # STYLE: of a painted strip's strands, this share takes the lightener, each by 0.45 to 1 of the
                                # full lift. John 2026-12-01 "fix this smearing": every strand of a strip lifted the same read
                                # as one flat smear of colour (the stroke is fed "in finer slices", behindthechair.com, above)
-PIECE_MM = 20.0                # STYLE: a painted strip's width round the head at mid-fall (14 read as a fine wash)
+PIECE_MM = 9.0                 # STYLE: a painted strip's width round the head at mid-fall (14 read as a fine wash with every
+                               # strand lifted; 20 read as a smudge beside the jaw, John 2026-12-01: narrower)
 LIFT = (2.4, 2.3, 2.1)        # MEASURED (half the photo's luminance ratio, 3.0, as a gain on linear RGB) and STYLE
                                # (the hue: a little less red than the base, caramel rather than copper)
 LOW = (0.62, 0.62, 0.68)       # STYLE: a lowlight a level down, a touch cooler

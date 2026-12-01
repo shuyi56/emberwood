@@ -100,12 +100,14 @@ PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo 
                             # node (a bend radius of 18 mm at 2.5 mm a segment) the fairing took the waves, the end turns and
                             # the crown's curve for kinks and moved 46% of all points, up to 37 mm. 25 degrees (radius 6 mm)
                             # leaves the groom's own curves and still catches a true kink
-PHOTO_LOOK = dict(strand_tone=0.18, lock_tone=0.30, clump_tone=0.12, twist=0.3, glint=0.0)   # STYLE (John
+PHOTO_LOOK = dict(strand_tone=0.18, lock_tone=0.30, clump_tone=0.12, twist=0.7, glint=0.0)   # STYLE (John
                             # 2026-12-01, the creator "looks a lot worse" than the render): the render's look is lock against
                             # lock, a lit crest and a dark crease each; the shader's per-strand tone (0.32) and twist (0.7 rad)
                             # broke every lock into fine streaks, and with the key light baked at 0 on most of the fall
                             # (hair_light) the floor of 0.25 left the locks flat dark. The variation goes to the locks and
-                            # their pieces (ids: the lock, and the dye strip), the floor to 0.4. No glints: on the outer waves
+                            # their pieces (ids: the lock, and the dye strip), the floor to 0.4. The twist stays at the shader's 0.7:
+                            # at 0.3 every strand of a lock caught the highlight together and the lock beside the jaw lit
+                            # as one smear (tested with the dye off: the band stayed; John 2026-12-01). No glints: on the outer waves
                             # they lit as single-pixel flecks (John 2026-12-01)
 PHOTO_LIGHT_FLOOR = 0.4
 LOOK_HUE = 0.8              # STYLE: the highlight and the glints this far toward the hair's hue (hair-fidelity.js asset.look:
