@@ -166,6 +166,127 @@ def front(B, n, depth_mm=70.0, seed=9):
     return [(int(i), 0, int(np.sign(B['P'][i, 0] - SF.AXIS[0]))) for i in ii]
 
 
+# The natural part, no tie (John, 2026-12-01: "Get rid of the tie and show how it naturally parts"). Each hair leaves
+# its root away from the part and runs over the skin along v = the skin's share of (side * LAT + down): on top of the
+# head, where down points into the skin, the push to the side wins and the hair crosses away from the part; down the
+# sides it turns to fall. That is its start; from where the skin turns under (the widest point) it hangs plumb as in
+# loose_hang, and the hang (hang_rods, loose_hang's settings) settles every strand under gravity on the head and the
+# shoulders. The root lift is the part's own (PART). Lengths: the loose hang's (431 mm median, MEASURED there), each
+# root its own share of NAT_LEN_MM. Behind the crown the push to the side fades out (PART['back']) and the hair
+# is pushed back instead, so the back of the head has no part (round 1 split down the back seam).
+NAT_LAT = 1.5                   # DRAFT: the push to the side against the pull down
+NAT_LEN_MM = (380.0, 460.0)
+NAT_FACE_TH = 0.95              # rad round the head from the front: hair rooted in front of the ear keeps crossing the
+                                # skin to the side until it is past the face's edge, so it falls beside the face, not
+                                # over it (round 1 of this test: the front hair hung straight down over the face)
+
+
+def natural_starts(B, roots, head, sg):
+    import gzip
+    import bang_comb as BC
+    import loose_hang as LH
+    import stage_cache as SC
+    surf = B['surf']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    u = SC.unit_hash(SC.point_keys(roots), 41)
+    L = (NAT_LEN_MM[0] + (NAT_LEN_MM[1] - NAT_LEN_MM[0]) * u) * MM
+    n = np.maximum((L / sg).astype(int) + 1, 4)
+    N = int(n.max())
+    X0 = np.zeros((len(roots), N, 3))
+    t = np.arange(N) * sg
+    s0 = PART['lift_mm'] / np.tan(np.radians(PART['elev_deg']))
+    for k, r in enumerate(roots):
+        side = 1.0 if r[0] >= SF.AXIS[0] else -1.0
+        U = PF.unit(r - SF.CENTRE)
+        wl = 1 - PF.sm(PART['back'][0], PART['back'][1], U[1])     # (behind the crown no part: the hair falls back)
+        back = 0.6 * (1 - wl)
+        walk = [r]
+        for _ in range(200):                            # (1 mm steps over the skin)
+            q = surf.point(U[None])[0]
+            nq = surf.normals(U[None])[0]
+            th_q = abs(SF.theta(q[None])[0])
+            if nq[2] < 0.25 and len(walk) > 3 and (q[1] > SF.AXIS[1] or th_q > NAT_FACE_TH):
+                break
+            v = np.array([side * NAT_LAT * wl, back, -1.0])
+            v = v - (v @ nq) * nq
+            q2 = q + PF.unit(v) * MM
+            U = PF.unit(q2 - SF.CENTRE)
+            walk.append(surf.point(U[None])[0])
+        walk = np.array(walk)
+        th = SF.theta(walk[-1:])[0]
+        z = walk[-1, 2] - np.linspace(0, 1.6 * L[k] + 0.05, 400)
+        Sk, d = BC._on_skin(surf, np.full_like(z, th), z)
+        rho = np.hypot(Sk[:, 0] - SF.AXIS[0], Sk[:, 1] - SF.AXIS[1])
+        rho = np.maximum(rho, np.hypot(walk[-1, 0] - SF.AXIS[0], walk[-1, 1] - SF.AXIS[1]))
+        rho = np.maximum.accumulate(np.maximum(rho, np.where(z < 0.2, LH.body_radius(body, np.full_like(z, th), z), 0)))
+        Sk = np.c_[SF.AXIS[0] + rho * d[:, 0], SF.AXIS[1] + rho * d[:, 1], z]
+        q = np.r_[walk, Sk[1:]]
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        nrm = PF.unit(q - SF.CENTRE)
+        nrm[len(walk):] = np.c_[d[1:, 0], d[1:, 1], np.zeros(len(d) - 1)]
+        nrm[:len(walk)] = surf.normals(PF.unit(walk - SF.CENTRE))
+        lift = (PART['lift_mm'] * (1 - np.exp(-sl / max(s0, 1e-6))) * (1 - 0.7 * PF.sm(20.0, 70.0, sl)) + 1.5) * MM
+        q = q + nrm * lift[:, None]
+        q[0] = r
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        X0[k] = np.c_[[np.interp(t, s, q[:, c]) for c in range(3)]].T
+    return X0, n, L
+
+
+def natural(B, sel, head, cache):
+    import loose_hang as LH
+    import root_solve as RS
+    import stage_cache as SC
+    import inspect
+    import hair_volume as HV
+    roots = np.array([B['P'][i] for i, r, sg in sel])
+    hairs = np.array([B['hairs'][i] for i, r, sg in sel])
+    sg = LH.LOOSE['seg_mm'] * MM
+    X0, n, L = SC.cached(cache, 'natstart', (SC.arr_key(roots), sg, sorted(PART.items()), NAT_LAT, NAT_LEN_MM,
+                                             SC.src_key(inspect.getsource(natural_starts))),
+                         lambda: natural_starts(B, roots, head, sg), keep=2)
+    import gzip
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    hsdf = LH.body_sdf(B['surf'], body, cache, SC.arr_key(B['surf'].u, B['surf'].r))
+    Lp = LH.LOOSE
+    Xr, rep = SC.cached(cache, 'nathang', (SC.arr_key(X0, n, hairs), sorted(Lp.items()), HV.PACKING, SC.src_key(open(RS.HR.__file__).read())),
+                        lambda: RS.HR.solve(X0, n, hsdf, sg, hairs=hairs, passes=Lp['passes'], gravity=Lp['gravity'], bend=Lp['bend'],
+                                            bend_tip=Lp['bend_tip'], clear=Lp['clear_mm'] * MM, friction=Lp['friction'],
+                                            fill_rest=HV.PACKING, fill_voxel=Lp['fill_voxel_mm'] * MM, mm=MM,
+                                            log=lambda m: print(m, file=sys.stderr)), keep=2)
+    return Xr, n, hairs, rep
+
+
+def render_natural(B, Xr, n, hairs, out, head, size=750, name='natural-part'):
+    import gzip
+    from PIL import Image
+    import render as RD
+    import ponytail_render as PR
+    RD.HEAD_CLOUD = SF.load_head(head)
+    RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    paths = np.array([PR.resample(Xr[k, :n[k]]) for k in range(len(n))])
+    H = np.full(len(paths), RENDER_HAIRS)
+    rows = []
+    for box, azs in (((-1.0, 1.0, -0.9, 1.2), (0, 45, 90, 180)), ((-0.45, 0.45, 0.55, 1.15), (0, 30, 90, 180))):
+        row = []
+        for az in azs:
+            cv = RD.Canvas(size, az, box)
+            bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
+        rows.append(np.concatenate(row, 1))
+    w = min(r.shape[1] for r in rows)
+    Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(os.path.join(out, name + '.png'))
+
+
+def scalp_sample(B, n, seed=11):
+    """n roots over the whole scalp, even by hair count, and every root of the front's sample kept too."""
+    a = np.where(B['hairs'] > 0)[0]
+    rng = np.random.default_rng(seed)
+    ii = rng.choice(a, size=min(n, len(a)), replace=False, p=B['hairs'][a] / B['hairs'][a].sum())
+    return [(int(i), 0, int(np.sign(B['P'][i, 0] - SF.AXIS[0]))) for i in ii]
+
+
 def main():
     a = sys.argv[1:]
     head, out = a[0], a[1]
@@ -186,6 +307,12 @@ def main():
         fr = {i: (i, r, sg) for i, r, sg in more(B, 600) + front(B, 2400)}
         render(B, list(fr.values()), out, head, name='part-render-front')
         print('front render: %d strands' % len(fr), file=sys.stderr)
+    if '--natural' in a:
+        cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
+        sel_n = list({i: x for x in scalp_sample(B, 2400) + front(B, 1200) for i in [x[0]]}.values())
+        Xr, n, hairs, hrep = natural(B, sel_n, head, cache)
+        rep['natural'] = dict(strands=len(n), moved_mm=hrep.get('moved_mm'), inside=hrep.get('inside'))
+        render_natural(B, Xr, n, hairs, out, head)
     json.dump(rep, open(os.path.join(out, 'part.json'), 'w'), indent=1, default=float)
     print(json.dumps(rep, default=float))
 
