@@ -313,3 +313,28 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Test each shadow term alone on a close-up of the part and the temples, soften the key-light self-shadow before
   adding more terms, draw the part skin in shadow, and darken the hair toward the roots in a band beside the part. Judge the
   locks against the photo for flanks and separation before the full render.
+
+## R017 Lock ends tuned one knob at a time between choppy, ropy, ringlet and stranded
+
+- **Seen:** 7 rejections on the wavy Warden hair (2026-11-30 09:57Z to 15:29Z, 3 by John): the front falls ended as one flat sheet
+  (11:17Z), then as a choppy edge when one level of thin locks switched on over the last 30% (12:21Z), then as ringlets in the
+  side view because each piece swung a quarter-turn in depth behind its side swing and END_LOCKS gathered them into ropes
+  (13:30Z), then as separate thin strands with gaps over the last third because the pieces gathered too weakly (14:36Z), then
+  as a tight twisted rope beside the jaw because the two face-frame layers waved half a wave apart (15:29Z).
+- **Spot:** The diff changes how lock ends clump or end (END_LOCKS gather, a clump level, the tip taper, curl or end turn, the
+  phase between layers) and the next look is the side view or the front alone.
+- **Fix:** Set the end behaviour as one ramp from the photo's measured clump sizes (primary pieces, thin locks, tip taper)
+  with the layers' phases tied, then check the front, the side and the three-quarter views together and the jaw lock up close
+  before the render. A change that fixes the front and was not looked at in the side view goes back.
+
+## R018 Creator look judged from the render, not from the Face Creator
+
+- **Seen:** 3 rejections by John (2026-11-30 22:34Z, 23:03Z, 2026-12-01 03:08Z): the photo groom in the creator "looks a lot
+  worse" than the render (fairing at 8 degrees moved 46% of points up to 37 mm, and per-strand tone and twist under a flat
+  baked light made streaks over a dark fall), black blotches on the outer waves where the baked light flipped point to point
+  with single-pixel glint flecks, and a painted face-frame strip that read as one flat smear.
+- **Spot:** The diff changes a baked look (tone, twist, light, glint, strip share) for the creator and the only check was a
+  render of the Blender hair.
+- **Fix:** Open the creator export itself in the front and side views at the creator's own camera before reporting. Bake the
+  light smoothed along each strand and over voxels, keep the glint at 0 until the flecks are gone, and vary a painted strip per
+  strand instead of per piece.
