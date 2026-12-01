@@ -190,6 +190,13 @@ NAT_FACE_TH = 0.95              # rad round the head from the front: hair rooted
                                 # over it (round 1 of this test: the front hair hung straight down over the face)
 
 
+# NAT_AROUND: the walk's push to the side taken round the head's axis (the tangent at the node's own angle), not
+# along x. Along x, on the temple and cheek the push lies across the skin's normal and is projected out, and front roots
+# walked down over the cheek to the jaw (200 mm of walk) and hung in front of the face: 353 of 3,106 strands of the
+# wavy's gravity solve, 2026-12-01. False: as before (the ponytail's solves)
+NAT_AROUND = False
+
+
 def natural_starts(B, roots, head, sg):
     import gzip
     import bang_comb as BC
@@ -216,7 +223,14 @@ def natural_starts(B, roots, head, sg):
             th_q = abs(SF.theta(q[None])[0])
             if nq[2] < 0.25 and len(walk) > 3 and (q[1] > SF.AXIS[1] or th_q > NAT_FACE_TH):
                 break
-            v = np.array([side * NAT_LAT * wl, back, -1.0])
+            if NAT_AROUND:                              # (the push to the side taken round the head, not along x)
+                thq = SF.theta(q[None])[0]
+                ra = PF.sm(0.12, 0.28, np.hypot(q[0] - SF.AXIS[0], q[1] - SF.AXIS[1]))   # (near the axis, on the top, the
+                tx, ty = (1 - ra) + ra * np.cos(thq), ra * np.sin(thq)                    #  angle is undefined: along x there)
+                pw = side * NAT_LAT * wl * (1 - PF.sm(NAT_FACE_TH, NAT_FACE_TH + 0.3, abs(thq)) * ra)   # (once past the face's
+                v = np.array([pw * tx, pw * ty + back, -1.0])                                    #  edge, no more push round)
+            else:
+                v = np.array([side * NAT_LAT * wl, back, -1.0])
             v = v - (v @ nq) * nq
             q2 = q + PF.unit(v) * MM
             U = PF.unit(q2 - SF.CENTRE)
