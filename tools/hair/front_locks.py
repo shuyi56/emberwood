@@ -51,7 +51,7 @@ TAKE = 1.08              # the length the curl takes up. A brushed-out coil (roo
 
 def length_mm(roots):
     """Each unbound hair's cut length by its root: to END_Z plus its own share of the stagger."""
-    u = SC.unit_hash(SC.point_keys(roots), 5)
+    u = SC.unit_hash(SC.point_keys(roots), 5) ** 0.5     # (round 16: more short hairs than long, so a piece tapers to wisps)
     return (roots[:, 2] - (END_Z + STAGGER_HH * u)) / MM * TAKE
 
 

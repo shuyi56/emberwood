@@ -348,8 +348,10 @@ def _coils(roots, n, N, sg, u, gph, ur, surf):
 # and arcs out before it falls, as a section dried with lift at the root. Every hair is set lift_mm off the skin along
 # its root's normal, rising over lift_in_mm, and held harder near the root (root_hold, easing to the wave's hold over
 # root_hold_mm) so the arc stands. DRAFT, by eye against the photo.
-STYLE = dict(gather=0.65, gather_in_mm=(15.0, 60.0), lift_mm=9.0, lift_in_mm=(0.0, 18.0), root_hold=0.5,
-             root_hold_mm=(20.0, 55.0))
+# Round 16 ("yes do both": more lift, wispier ends): lift 9 -> 14 mm over 22 mm, held 0.7 at the root; and each
+# hair let go of its piece over its last share (end_free) so the ends part into wisps instead of ending as one lock.
+STYLE = dict(gather=0.65, gather_in_mm=(15.0, 60.0), lift_mm=14.0, lift_in_mm=(0.0, 22.0), root_hold=0.7,
+             root_hold_mm=(25.0, 60.0), end_free=(0.7, 1.0), end_free_share=0.7)
 
 
 def _style(X, n, gr, sg, u, ur, gph, Nn=None):
@@ -363,7 +365,9 @@ def _style(X, n, gr, sg, u, ur, gph, Nn=None):
         w = live[m].astype(float)[..., None]
         mid = (X[m] * w).sum(0) / np.maximum(w.sum(0), 1)                       # the piece's middle line
         gat = STYLE['gather'] * SF.sm(STYLE['gather_in_mm'][0] * MM, STYLE['gather_in_mm'][1] * MM, t)
-        G = X[m] + (mid[None] - X[m]) * gat[None, :, None]
+        tf = t[None] / np.maximum((n[m] - 1) * sg, 1e-9)[:, None]                 # share of each hair's length
+        gat = gat[None] * (1 - STYLE['end_free_share'] * SF.sm(STYLE['end_free'][0], STYLE['end_free'][1], tf))
+        G = X[m] + (mid[None] - X[m]) * gat[..., None]
         if Nn is not None:
             G = G + Nn[m][:, None, :] * (STYLE['lift_mm'] * MM * SF.sm(STYLE['lift_in_mm'][0] * MM, STYLE['lift_in_mm'][1] * MM, t))[None, :, None]
         tg = np.gradient(mid, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
