@@ -271,6 +271,71 @@ def fair(P, counts):
 
 
 LOOK_CAP_FADE_MM = 3.0          # DRAFT: (the page's default is 10)
+# The hair shell (John, 2026-12-01, the combed front seen from the front: "everything is wrong"). Hair combed flat is a
+# closed sheet a few mm off the scalp. The page draws about one strand per 10 mm2 there, each standing for ten hairs,
+# so seen along the dome each strand stood alone over the dark cap on the scalp far below, and where the strands
+# pass the horizon the outline was a comb of separate strands: a brush, not a smooth head (rounds 19 to v5: tone,
+# solid ribbons, surface-lying ribbons and a cap raised by a fixed 3.5 mm did not change it; the outline is at the
+# crown, where the top layer is 8 to 10 mm up). So the cap is raised to lie SHELL_UNDER_MM under the combed top
+# layer wherever it is, as a game's hair shell, and the page tones it as hair (look.cap_shade): it closes the sheet
+# and makes the outline, and the strands lie on it as the detail. The height is the SHELL_PCT percentile of the top
+# layer's points within SHELL_R_MM, smoothed over the cap, never over SHELL_MAX_MM (the funnel into the tie is the
+# tail's own shape, not the cap's). DRAFT amounts.
+# At SHELL_PCT 60 the strands wove in and out of the shell and showed as short dashes (round 23, each layer drawn
+# alone): the shell lies at the top of the combed hair (92), so the strands on it are the few above the rest, and it
+# rises from the skin over SHELL_ROOT_MM behind the hairline, where the hair's own roots show first.
+# look.shell_hair: the page draws the shell with the strands' own shader, tone and baked light (hair-fidelity.js);
+# look.sleek_rough: no white gloss on combed strands (it lit their far ends grey seen from the front);
+# look.sleek_iso: a combed strand that lies a little apart is not lifted in tone as a loose hair is (orange wires).
+SHELL_R_MM = 6.0
+SHELL_PCT = 92
+SHELL_UNDER_MM = 0.0
+SHELL_ROOT_MM = 12.0
+SHELL_MAX_MM = 16.0
+LOOK_CAP_SHADE = 0.8
+# and the shell is painted as combed hair: fine streaks (LOOK_CAP_STREAK, about LOOK_CAP_STREAK_N round the tie: 1 mm at
+# the front hairline) and broad bands (LOOK_CAP_BAND, the 40 lanes), both running with the flow. Plain, it was a flat
+# tan surface behind separate strands (from the front about 60 strands cross the top: they cannot close it). DRAFT.
+LOOK_CAP_STREAK = 0.22
+LOOK_CAP_STREAK_N = 520
+LOOK_CAP_BAND = 0.12
+
+
+def hair_shell(V, Fc, P, counts, tier_s, basin_s, wt, sdf):
+    from scipy.spatial import cKDTree
+    import root_solve as RS
+    V = np.array(V, float); Fc = np.asarray(Fc, int)
+    top = np.repeat((tier_s == 0) & (basin_s == 0), counts) & (wt < 0.3)
+    Q = P[top]
+    h, g = RS.HR._sample(sdf, Q)
+    g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    tree = cKDTree(Q - g * h[:, None])                    # (each point at its foot on the skin: toward the tie the top layer
+    h = h / BF.MM                                         # is 11 mm up, out of reach of a ball round the cap's vertex)
+    nb = tree.query_ball_point(V, SHELL_R_MM * BF.MM)
+    lift = np.array([np.percentile(h[j], SHELL_PCT) if len(j) >= 4 else 0.0 for j in nb]) - SHELL_UNDER_MM - CAP_LIFT_MM
+    lift = np.clip(lift, 0.0, SHELL_MAX_MM)
+    ec = {}
+    for f in Fc:
+        for k in range(3):
+            e = (min(f[k], f[(k + 1) % 3]), max(f[k], f[(k + 1) % 3])); ec[e] = ec.get(e, 0) + 1
+    rim = np.unique([v for e, c in ec.items() if c == 1 for v in e])
+    lift = lift * BF.sm(0, SHELL_ROOT_MM * BF.MM, cKDTree(V[rim]).query(V)[0])   # (at the hairline the hair's own roots show)
+    nbr = [[] for _ in range(len(V))]
+    for f in Fc:
+        for k in range(3):
+            nbr[f[k]].append(f[(k + 1) % 3]); nbr[f[k]].append(f[(k + 2) % 3])
+    for _ in range(4):                                    # (smoothed over the cap, never raised past its own value twice)
+        lift = np.array([0.5 * lift[i] + 0.5 * np.mean(lift[n]) if n else lift[i] for i, n in enumerate(nbr)])
+    fn = np.cross(V[Fc[:, 1]] - V[Fc[:, 0]], V[Fc[:, 2]] - V[Fc[:, 0]])
+    vn = np.zeros_like(V)
+    for k in range(3):
+        np.add.at(vn, Fc[:, k], fn)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+    c = V.mean(0)
+    if ((vn * (V - c)).sum(1) < 0).mean() > 0.5:          # (normals out from the head)
+        vn = -vn
+    return (V + vn * (lift * BF.MM)[:, None]).astype(np.float32), dict(
+        lift_mm_p10_50_90=[round(float(x), 1) for x in np.percentile(lift, [10, 50, 90])], raised_share=round(float((lift > 0.5).mean()), 2))
 # Pulled-back hair at the front (John, 2026-11-30, two photos of sleek ponies: structure, not spikes, and the fuzzy inner
 # layer). Each hair grows out of the scalp as a point, not a cut ribbon: drawn at full width from its root, the front
 # row ended in square blocks along the hairline, the spikes (close-up, MEASURED by eye at 4x). So the ribbon widens over
@@ -278,6 +343,15 @@ LOOK_CAP_FADE_MM = 3.0          # DRAFT: (the page's default is 10)
 # not the mid layer's wide clumps (the page's MID_W 1.5: they lay as flat planks under the lanes). DRAFT.
 LOOK_ROOT_TAPER_MM = 4.0
 LOOK_MID_W = 0.5
+# Combed flat, neighbouring hairs lie parallel and share one tone and one highlight: the photos' front is broad smooth
+# bands with a gloss across them. The page's defaults turn each strand's normal up to 0.7 rad its own way and tone it
+# +-32% its own way, right for loose hair, but on the combed front every strand then differs from its neighbour and the
+# surface reads as fine noisy stripes with no band and no gloss (round 18 close-up from above). So on the head's combed
+# hair (strands.sleek) the strand's own tone and twist are calmed by these shares, and its lane's tone (the comb's
+# band) raised by LOOK_SLEEK_LANE. DRAFT, by eye against John's two sleek photos (2026-11-30).
+LOOK_SLEEK_TONE = 0.7
+LOOK_SLEEK_TWIST = 0.75
+LOOK_SLEEK_LANE = 0.5
 
 
 def main():
@@ -578,14 +652,27 @@ def main():
         cen, rq = fu['centre'], fu['seen_radius_mm'] * BF.MM             # (where the funnel's own hairs cross the band's plane)
         tie = dict(c=[float(x) for x in cen], t=[float(x) for x in tq], r=rq, s_mm=27.0, fit='hair')
         print('band on the funnel neck: radius %.1f mm, centre %.1f mm off the tail line' % (rq / BF.MM, np.linalg.norm(cen - cq) / BF.MM))
-    rep = dict(lods=[], guides=0, tie=tie, cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4')),
+    if '--front-locks' in a and tier is not None and '--root-solve' in a:
+        V, shell = hair_shell(V, Fc, P, np.asarray(counts, int), tier[keep], basin[keep], wt, rdbg['sdf'])
+        print('hair shell', shell, file=sys.stderr)
+        # each cap vertex's place round the tie (the angle its hair arrives at, constant along a hair combed to the
+        # tie, as hair_layers.sleek's lanes): the page paints the shell's streaks and bands by it, so they run with the flow
+        ax_ = np.asarray(FF0['tang'])[0].astype(float); ax_ /= np.linalg.norm(ax_)
+        e1_ = np.cross(ax_, [0.0, 1.0, 0.0]); e1_ /= np.linalg.norm(e1_); e2_ = np.cross(ax_, e1_)
+        vt_ = V.astype(float) - np.asarray(FF0['cl'])[0]
+        cap_flow = np.c_[vt_ @ e1_, vt_ @ e2_]; cap_flow /= np.maximum(np.linalg.norm(cap_flow, axis=1, keepdims=True), 1e-9)
+    cap_flow = locals().get('cap_flow')
+    rep = dict(lods=[], guides=0, tie=tie, cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4'), **({'flow': CA.b64(cap_flow, '<f4')} if cap_flow is not None else {})),
                strands=dict(n=int(len(ps)), counts=CA.b64(counts, '<u2'), pos=CA.b64(np.round(P / q), '<i2'), q=q,
                             hairs_per_strand=round(share, 2), ao=CA.b64(np.round(sao * 255), 'u1'), ids=CA.b64(ids, 'u1'),
                             light=CA.b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
                             out=CA.b64(np.round(outv * 127), 'i1'),
                             iso=CA.b64(np.round(SI.iso(P / BF.MM, np.asarray(counts, int))[0] * 255), 'u1'),   # how alone each hair is: the page draws loose hairs by it
                             **({'layer': CA.b64(np.round(layv[keep] * 255), 'u1')} if layv is not None else {}),
-                            **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {})),
+                            **({'tier': CA.b64(tier[keep], 'u1')} if tier is not None else {}),
+                            # how far each point is combed hair on the head (1) and not the tail or a loose piece (0):
+                            # the page calms the strand-to-strand tone and twist there (look.sleek_*), see below
+                            sleek=CA.b64(np.round(255 * (1 - np.clip(wt, 0, 1)) * np.repeat(basin[keep] == 0, np.asarray(counts, int))), 'u1')),
                source=dict(bangs=os.path.abspath(bdir), fibres=int(len(paths))))
     if '--front-locks' in a:
         # the page's look for hair pulled back (hair-fidelity.js, the wavy hair's options, PR #99): the hair's shadow on
@@ -593,7 +680,10 @@ def main():
         # under the hanging locks (nocover: "in" from a lock beside the face points at the cheek, a dark line down it),
         # the scalp cap kept to near the hairline (cap_fade_mm: the flat hair lies over it there)
         rep['strands']['nocover'] = CA.b64((basin[keep] == 1).astype('u1'), 'u1')
-        rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=LOOK_CAP_FADE_MM, root_taper_mm=LOOK_ROOT_TAPER_MM, mid_w=LOOK_MID_W)
+        rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=LOOK_CAP_FADE_MM, root_taper_mm=LOOK_ROOT_TAPER_MM, mid_w=LOOK_MID_W,
+                           sleek_tone=LOOK_SLEEK_TONE, sleek_twist=LOOK_SLEEK_TWIST, sleek_lane=LOOK_SLEEK_LANE,
+                           sleek_flat=1.0, sleek_solid=1.0, sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, shell_hair=1.0, cap_shade=LOOK_CAP_SHADE,
+                           cap_streak=LOOK_CAP_STREAK, cap_streak_n=LOOK_CAP_STREAK_N, cap_band=LOOK_CAP_BAND, cap_band_n=40)
     json.dump(rep, open(out, 'w'))
     print('stage times', SC.report(), file=sys.stderr)
     print(out, os.path.getsize(out) // 1024, 'KB', len(ps), 'strands of', len(paths), 'fibres, %.1f hairs each' % share)

@@ -196,6 +196,13 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
   its root (`look.root_taper_mm`: square ribbon ends read as spikes at the hairline) and the fuzz fine
   (`look.mid_w`). The first 12 mm behind the front hairline is drawn twice as dense (`ponytail_render.HAIRLINE_BOOST`),
   or the cap shows between the strands there. `--no-sleek` falls back to the mid layer.
+- The hair shell (`bangs_creator_asset.hair_shell`, with the sleek front): the cap is raised to the top of the combed
+  hair (the 92nd percentile of the top layer's height, from zero at the hairline over 12 mm) and the page draws it with
+  the strands' own shader, tone and baked light (`look.shell_hair`). The drawn strands are too few to close a combed
+  sheet (about 60 cross the top seen from the front), so without it the front view is a brush of separate strands.
+  Check a shading fault there by drawing each layer alone and each strand attribute in false colour before changing
+  a tone: the dark dashes of rounds 19 to 24 were the strands at their true tone on a shell painted as a matt
+  surface, which only matches a fibre from one side (a fibre is lit across, not along: Kajiya & Kay 1989).
 - `--bang-comb` (`bang_comb.py`, after `--noise`): the fringe combed and cut as a stylist finishes a curtain fringe,
   replacing `--trim`'s fringe cut (which ran before the noise and the root solve, so both moved the ends again). Comb
   forward, each fibre's heading drawn to its neighbours' and the tip's flick combed out (Sam Villa, twist cut fringe);

@@ -70,8 +70,9 @@ INNER_SHARE = 0.4
 INNER_LIFT = 0.45
 FRIZZ_MM = 0.6
 FRIZZ_WAVE_MM = 6.0
-LANES = 64               # round the tie: about 9 mm wide at the front hairline (the photos' crests: 8 to 15 mm)
-LANE_GATHER = 0.55
+LANES = 40               # round the tie: about 14 mm wide at the front hairline (the photos' crests: 8 to 15 mm; 64 lanes,
+                         # 9 mm, read as fine stripes, not bands, round 18)
+LANE_GATHER = 0.25      # (0.55 drew each lane into a tuft: notches along the crown's outline from the front)
 LANE_IN_MM = (2.0, 18.0)
 LANE_OUT_MM = (35.0, 12.0)   # let go between these distances from the tie's middle
 # Each lane lies as a low round ridge: its hairs' normals tilt across it (LANE_TILT at its sides), so a lane catches
@@ -79,7 +80,7 @@ LANE_OUT_MM = (35.0, 12.0)   # let go between these distances from the tie's mid
 # between the photos' combed bands, John 2026-11-30: "it should not look like spikes, there should be structure").
 # DRAFT, by eye.
 LANE_TILT = 0.9
-LANE_SEAM = 0.35
+LANE_SEAM = 0.5
 
 
 def sleek(paths, sel, shell, tie_c, tie_axis, seed=23):
