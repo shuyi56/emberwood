@@ -53,7 +53,7 @@ LIFE = {
     'brow_ahead': 10.0,      # the cornea's apex stands this far behind the brow, in profile
     'cheek_behind': 2.0,     # and this far behind the cheek's front below it (Hertel's figures put the lateral
                              # rim 16-18 mm behind the apex; the soft cheek over the zygoma stands about level)
-    'caruncle_w': 5.0,       # the caruncle, in the inner corner
+    'caruncle_w': 4.0,       # the caruncle (3 mm broad, 5 mm high: Levy et al., Eye 2009) and the plica beside it
 }
 # the lids' shape (the traced photograph, female.py's EYE_*): heights in half-widths over the corner line
 LID = {'top_peak': (-0.18, 0.62), 'bot_low': (0.30, 0.32), 'inner_angles': (50.0, 13.0),
@@ -701,7 +701,7 @@ def caruncle(S, side=1, n=14, m=8):
             zb = float(margin_point(S, xl, False)[1])
             z = zt + (zb - zt) * v
             # tucked under the lids at its top and bottom (v 0, 1), full a third of the way out, nothing at the plica
-            swell = math.sin(math.pi * v) * math.sin(math.pi * min(1.0, 0.2 + 0.8 * u)) ** 0.8 * (1 - u ** 3)
+            swell = math.sin(math.pi * v) * math.sin(math.pi * min(1.0, 0.2 + 0.8 * u)) ** 0.8 * (1 - u) ** 2 * (1 + 2 * u)   # (no slope at the plica: apply-caruncle.py)
             # (on the lids' own soft bed and never forward of their wet lines' margin: on the hard bed it stood
             # out of the corner in front of the skin when seen from the nose's side)
             y = float(bed(S, cx + xl, z, soft=True)) - S['film'] - min(0.3 * w, 0.6 * S['margin_t']) * swell
