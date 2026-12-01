@@ -439,7 +439,10 @@ def main():
         print('trim', tr, file=sys.stderr)
     if '--noise' in a:                                                # the noising round (noise_round.py)
         import noise_round as NR
+        pre_ = paths
         paths, noise = stage('noise', lambda: NR.apply(paths, surf=B['surf'], scale=float(a[a.index('--noise') + 1])), (paths,), (NR,))
+        if '--style' in a:                                            # (the styled front pieces keep their set: the noise's strand
+            paths = np.where((basin == 1)[:, None, None], pre_, paths)   # jitter and flyaways frayed their ends, John 2026-12-01)
         print('noise', noise, file=sys.stderr)
     if '--bang-comb' in a:                                            # the bangs combed, grown to length and cut (bang_comb.py)
         import bang_comb as BC, hair_trim as HT

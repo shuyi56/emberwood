@@ -351,7 +351,10 @@ def _coils(roots, n, N, sg, u, gph, ur, surf):
 # Round 16 ("yes do both": more lift, wispier ends): lift 9 -> 14 mm over 22 mm, held 0.7 at the root; and each
 # hair let go of its piece over its last share (end_free) so the ends part into wisps instead of ending as one lock.
 STYLE = dict(gather=0.65, gather_in_mm=(15.0, 60.0), lift_mm=14.0, lift_in_mm=(0.0, 22.0), root_hold=0.7,
-             root_hold_mm=(25.0, 60.0), end_free=(0.7, 1.0), end_free_share=0.7)
+             root_hold_mm=(25.0, 60.0), end_free=(0.7, 1.0), end_free_share=-0.3)
+# (round 17, John: "fix the ends, make them end cleanly": parted ends read as fraying. A twisted piece ends in a point,
+# so the hair is drawn in to its piece over its last 30% instead (a negative share: gather 0.65 -> 0.85 at the tip), and
+# the length taper (front_locks.length_mm) makes the point.)
 
 
 def _style(X, n, gr, sg, u, ur, gph, Nn=None):
