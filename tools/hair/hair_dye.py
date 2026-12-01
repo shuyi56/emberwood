@@ -42,6 +42,9 @@ FRAME_START_Z = 0.42           # MEASURED (photo): around the face from the chee
 LOW_START_Z = 0.30             # STYLE
 START_JIT = 0.08               # STYLE: each piece's start up or down by up to this (HH), the feathered stroke
 RAMP_HH = 0.30                 # STYLE: from its start to full lift over this (light near the top, saturated at the ends)
+SLICE_SHARE = 0.6             # STYLE: of a painted strip's strands, this share takes the lightener, each by 0.45 to 1 of the
+                               # full lift. John 2026-12-01 "fix this smearing": every strand of a strip lifted the same read
+                               # as one flat smear of colour (the stroke is fed "in finer slices", behindthechair.com, above)
 PIECE_MM = 20.0                # STYLE: a painted strip's width round the head at mid-fall (14 read as a fine wash)
 LIFT = (2.4, 2.3, 2.1)        # MEASURED (half the photo's luminance ratio, 3.0, as a gain on linear RGB) and STYLE
                                # (the hue: a little less red than the base, caramel rather than copper)
@@ -70,13 +73,15 @@ def paint(paths, surface, frame, lock, seed=11):
     piece = pieces(paths, lock, seed)
     h = _hash(piece); h2 = _hash(piece * 31 + 7)
     share = np.where(frame, FRAME_SHARE, SHARE)
-    lift = surface & (h < share)
+    rng = np.random.default_rng(seed)
+    lift = surface & (h < share) & (rng.random(n) < SLICE_SHARE)     # (the strip painted in fine slices, not solid)
+    amt = 0.45 + 0.55 * rng.random(n)                                # (and each slice takes the lightener its own way)
     low = surface & ~lift & (h2 < LOW_SHARE)
     z0 = np.where(frame, FRAME_START_Z, START_Z) + START_JIT * (2 * _hash(piece * 17 + 3) - 1)
     out = []
     for i, p in enumerate(paths):
         if lift[i]:
-            out.append(SF.sm(z0[i], z0[i] - RAMP_HH, p[:, 2]))
+            out.append(amt[i] * SF.sm(z0[i], z0[i] - RAMP_HH, p[:, 2]))
         elif low[i]:
             out.append(-SF.sm(LOW_START_Z, LOW_START_Z - RAMP_HH, p[:, 2]))
         else:
