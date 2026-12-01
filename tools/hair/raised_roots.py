@@ -26,8 +26,14 @@ HH_MM = 219.0
 MM = 1.0 / HH_MM
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raised_roots.npz')
 SEG_MM = 2.5                # the natural hang's step (part_lift.NAT_SEG_MM)
-KEEP_MM = 70.0              # kept of each solved strand (past GONE_MM, so the blend has the strand's own course)
-HELD_MM, GONE_MM = 20.0, 45.0   # part_lift.NAT_SET_MM: the root set, full to here and gone by here
+KEEP_MM = 110.0             # kept of each solved strand (past GONE_MM, so the blend has the strand's own course)
+HELD_MM, GONE_MM = 35.0, 80.0   # the root set the hang used (WAVY_LIFT's set), full to here and gone by here
+# The solve these roots come from: part_lift.natural with these in place of NAT_LIFT, NAT_SET_MM and NAT_SET_W. John
+# 2026-12-01 "redo the roots very big curves from the roots and steep lift" over his photo (lift/reference-lift.jpg:
+# 15 to 20 mm over the scalp beside the part, about 30 at the temple), tried on 132 strands first, picked "A" (B:
+# 28 mm at 80 degrees, set 45 to 100, stood over the photo's crown)
+WAVY_LIFT = dict(lift_mm=22.0, elev_deg=75.0, drop=0.0, drop_mm=(30.0, 90.0))
+WAVY_SET_MM, WAVY_SET_W = (35.0, 80.0), 0.5
 AXIS_X = 0.0                # the part's x (scalp_field.AXIS[0])
 CLEAR_MM = 1.0              # no node nearer the skin than this
 NEAR = 4                    # solved roots mixed for each root

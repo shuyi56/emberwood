@@ -79,7 +79,8 @@ ENV_Z = (1.00, 0.75)        # the surface eases from the top's height to the sid
                             # round 4's outline had two lobes on top and pinched in at the ears)
 OUTLINE_Z, OUTLINE_MAX_MM = 0.75, 12.0   # the side outline is held out from the head's widest (z 0.75) down, by at most this
 PART_DIP, PART_WIDE_MM = 1.0, 45.0   # DRAFT: the outer surface's height at the part (a share), and where it is full
-ENV_MM = (17.0, 15.0)       # the hair's outer surface over the skull: at the top and by the temple (John 2026-11-28: "raise the
+ENV_MM = (24.0, 30.0)       # John 2026-12-01, the steep raised roots (raised_roots.WAVY_LIFT, 22 mm off the skin by 40 mm): MEASURED on his photo, about 20 mm over the top and 30 at the temple. Was (17, 15):
+ENV_MM_WAS = (17.0, 15.0)   # the hair's outer surface over the skull: at the top and by the temple (John 2026-11-28: "raise the
                             # hair more", front and back alike; the photo's own top outline reads 9 mm, overridden). By the
                             # temple 12 (it was 23): "sides are too thick and not smooth curves" (John 2026-11-28)
 SWEEP_IN_MM = 70.0          # DRAFT: the back sweep grows in over this length from the root
