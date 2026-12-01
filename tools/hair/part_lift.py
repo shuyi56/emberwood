@@ -182,6 +182,7 @@ NAT_END_Z = -0.36              # MEASURED on the mannequin: its side radius rise
                                 # and -0.4 (the shoulder's top). Shoulder length: each hair cut where it reaches here
                                 # (John, 2026-12-01: "Shoulder length hair at 1500"). None: NAT_LEN_MM
 NAT_END_STAGGER_MM = 15.0       # DRAFT: each root's own share of this lower, so the ends are not one straight cut
+NAT_FALL_SPREAD = (7.0, 6.0, 30.0)   # mm: a falling hair's spread round the head, out from it, over this much fall
 NAT_N = (900, 600)             # strands: over the whole scalp, and more in the front (about 3 minutes a round)
 NAT_SET_W = 0.3                # the set's pull per pass (DRAFT)
 NAT_LIFT = dict(lift_mm=7.0, elev_deg=60.0)    # DRAFT: the root's lift with no tie, by eye against John's photo
@@ -441,10 +442,17 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     ze = end_z - NAT_END_STAGGER_MM * MM * u
     dz = np.arange(1, 400) * step_mm * MM
     Z = q[:, 2:3] - dz[None]
-    rb = LH.body_radius(body, np.repeat(th[:, None], len(dz), 1).ravel(), Z.ravel()).reshape(Z.shape)
+    # each hair spreads off its walk's end as it falls, by its own share round the head and out from it: the walks
+    # of a section run together, so dropped straight down they fell as a few clumped lines (pulled-back round 3)
+    ku = SC.point_keys(P)
+    jt = (SC.unit_hash(ku, 61) - 0.5) * 2 * NAT_FALL_SPREAD[0] * MM / np.maximum(rho0, 1e-3)
+    jr = SC.unit_hash(ku, 67) * NAT_FALL_SPREAD[1] * MM
+    ramp = PF.sm(0.0, NAT_FALL_SPREAD[2] * MM, dz)[None]
+    TH = th[:, None] + jt[:, None] * ramp
+    rb = LH.body_radius(body, TH.ravel(), Z.ravel()).reshape(Z.shape)
     rb = np.where(Z < 0.2, rb + 1.5 * MM, 0)
-    R = np.maximum.accumulate(np.maximum(rho0[:, None], rb), axis=1)
-    Pl = np.stack([SF.AXIS[0] + R * d[:, :1], SF.AXIS[1] + R * d[:, 1:], Z], 2)
+    R = np.maximum.accumulate(np.maximum(rho0[:, None] + jr[:, None] * ramp, rb), axis=1)
+    Pl = np.stack([SF.AXIS[0] + R * np.sin(TH), SF.AXIS[1] - R * np.cos(TH), Z], 2)
     # lift on the skin's part, as the starts
     k = W.shape[1]
     sl = np.r_[0, np.cumsum(np.ones(k - 1) * step_mm)]
