@@ -2,7 +2,7 @@
 Creator groom asset.
 
     python3 tools/hair/wavy_flow.py HEAD.json.gz GROOM_DIR CREATOR_STYLE.json.gz OUT_DIR [--strands 16000]
-            (GROOM_DIR photo-field: the photo groom as photo_render.py draws it, [--cache DIR] [--mannequin])
+            (GROOM_DIR photo-field: the photo groom as photo_render.py draws it, [--cache DIR] [--mannequin] [--seg MM])
             [--fibres 24000] [--noise 1.0] [--no-mid-layer] [--rest-gain G]
 
 Writes OUT_DIR/asset-wavyFull.json (the page's strands asset: tools/face-creator/apply-hair-fidelity.py
@@ -570,7 +570,8 @@ def main():
         fp, hairs, basin = PR.fibres(Fd, opt('--per-root', 2))
         # (fibres() drops lines under 4 points; the lock of each fibre, in its order)
         lk = np.repeat([lk_line[i] for i, l in enumerate(Fd['line']) if len(l) >= 4], opt('--per-root', 2))
-        paths = [resample(q_, SEG_OUT_MM * MM) for q_ in fp]
+        # --seg (mm): a coarser spacing for a lighter asset (the published creator page must stay under 16 MB)
+        paths = [resample(q_, opt('--seg', SEG_OUT_MM) * MM) for q_ in fp]
         lock = np.asarray(lk, int)
         lockkey = np.asarray(basin, int) * 100000 + np.maximum(lock, 0)
         kind = (np.asarray(basin) == 0).astype(int)
