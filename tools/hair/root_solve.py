@@ -344,10 +344,15 @@ def _coils(roots, n, N, sg, u, gph, ur, surf):
 # place on the hairline and the pieces form lower down: the photo's section, two or three twisted pieces), then a soft
 # wave round each piece's line (FREE_CURL's radius and pitch, the piece's hairs sharing its phase), set as the rest
 # shape and held lightly. DRAFT amounts, by eye against John's photo (2026-11-30, the sleek pony with a loose front).
-STYLE = dict(gather=0.65, gather_in_mm=(15.0, 60.0))
+# Round 15 (John, 2026-12-01, the photo: "give the locks more lift from the fringes"): each piece rises off the hairline
+# and arcs out before it falls, as a section dried with lift at the root. Every hair is set lift_mm off the skin along
+# its root's normal, rising over lift_in_mm, and held harder near the root (root_hold, easing to the wave's hold over
+# root_hold_mm) so the arc stands. DRAFT, by eye against the photo.
+STYLE = dict(gather=0.65, gather_in_mm=(15.0, 60.0), lift_mm=9.0, lift_in_mm=(0.0, 18.0), root_hold=0.5,
+             root_hold_mm=(20.0, 55.0))
 
 
-def _style(X, n, gr, sg, u, ur, gph):
+def _style(X, n, gr, sg, u, ur, gph, Nn=None):
     c = FREE_CURL
     Y = np.array(X, float)
     N = X.shape[1]
@@ -359,6 +364,8 @@ def _style(X, n, gr, sg, u, ur, gph):
         mid = (X[m] * w).sum(0) / np.maximum(w.sum(0), 1)                       # the piece's middle line
         gat = STYLE['gather'] * SF.sm(STYLE['gather_in_mm'][0] * MM, STYLE['gather_in_mm'][1] * MM, t)
         G = X[m] + (mid[None] - X[m]) * gat[None, :, None]
+        if Nn is not None:
+            G = G + Nn[m][:, None, :] * (STYLE['lift_mm'] * MM * SF.sm(STYLE['lift_in_mm'][0] * MM, STYLE['lift_in_mm'][1] * MM, t))[None, :, None]
         tg = np.gradient(mid, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
         d = mid - np.c_[np.full(N, SF.AXIS[0]), np.full(N, SF.AXIS[1]), mid[:, 2]]     # out from the head's axis
         d -= (d * tg).sum(1, keepdims=True) * tg; d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
@@ -418,8 +425,9 @@ def hang_free(paths, sel, surf, F, hairs, length_mm, cache=None, head_key=None, 
         fill_rest=HV.PACKING, fill_voxel=FREE['fill_voxel_mm'] * MM, mm=MM, log=log), keep=4, log=log)
     if style and start is not None:
         # gathered and styled from the settled hang (John, 2026-12-01: "Gather and style now")
-        X1 = _style(Xr, n, gr, sg, SC.unit_hash(pk, seed + 2), SC.unit_hash(pk, seed + 4), 2 * np.pi * SC.unit_hash(gr, seed + 3))
-        hold = np.full((len(idx), N), FREE_CURL['hold'])
+        X1 = _style(Xr, n, gr, sg, SC.unit_hash(pk, seed + 2), SC.unit_hash(pk, seed + 4), 2 * np.pi * SC.unit_hash(gr, seed + 3), Nn)
+        hold = np.broadcast_to(FREE_CURL['hold'] + (STYLE['root_hold'] - FREE_CURL['hold'])
+                               * (1 - SF.sm(STYLE['root_hold_mm'][0] * MM, STYLE['root_hold_mm'][1] * MM, t)), (len(idx), N)).copy()
         key = (key, 'style', SC.arr_key(X1), sorted(STYLE.items()))
         Xr, rep = SC.cached(cache, 'hangstyle', key, lambda: HR.solve(
             X1, n, hsdf, sg, hairs=hairs[idx], rest=X1, under=(Q[ok], vol), styled=(X1, hold), passes=FREE['passes'],
