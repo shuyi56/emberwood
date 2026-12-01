@@ -318,7 +318,10 @@ function buildStyle(asset, tone, creatorMat) {
     const jit = rnd(), tl0 = sID ? sID[2 * si] / 250 - 0.5 : 0, tc0 = sID ? sID[2 * si + 1] / 250 - 0.5 : 0; si++;
     // (look.sleek_tone, sleek_twist, sleek_lane with strands.sleek, per point: combed flat on the head, neighbouring
     // hairs share a tone and a highlight, so the strand's own tone and twist are calmed there and its lane's tone raised)
-    const toneS = (1 - STRAND_TONE + 2 * STRAND_TONE * rnd()) * (1 + 2 * CLUMP_TONE * tc0), toneL = 1 + 2 * LOCK_TONE * tl0, twist = (2 * rnd() - 1) * STRAND_TWIST;
+    // (look.strand_tone, clump_tone, lock_tone, strand_twist: how much each strand, clump, lock and twist varies; the
+    // defaults are the constants. A smooth, clay-like look states small amounts)
+    const lkv = (k, d) => lk[k] === undefined ? d : lk[k];
+    const toneS = (1 - lkv('strand_tone', STRAND_TONE) + 2 * lkv('strand_tone', STRAND_TONE) * rnd()) * (1 + 2 * lkv('clump_tone', CLUMP_TONE) * tc0), toneL = 1 + 2 * lkv('lock_tone', LOCK_TONE) * tl0, twist = (2 * rnd() - 1) * lkv('strand_twist', STRAND_TWIST);
     const fineR = rnd(), fine = mid ? FUZZ_W * (lk.mid_w === undefined ? MID_W : lk.mid_w) : fineR < FINE_SHARE ? FINE_W : FUZZ_W;
     for (let j = 0, sj = 0; j < c; j++) {
       const q = k + j, a0 = k + Math.max(0, j - 1), a1 = k + Math.min(c - 1, j + 1), t = j / (c - 1);
@@ -425,7 +428,7 @@ function buildStyle(asset, tone, creatorMat) {
         '#if NUM_DIR_LIGHTS > 0',
         '{ vec3 sT = normalize( vStrandT ), sV = normalize( vViewPosition ), sAcc = vec3( 0.0 ), sSc = vec3( 0.0 ), sKK = vec3( 0.0 ), sScS = vec3( 0.0 ), sGl = vec3( 0.0 );',
         '  vec3 t1 = normalize( sT + ' + f(SPEC1_SHIFT) + ' * normal );',
-        '  vec3 t2 = normalize( sT + ( ' + f(SPEC2_SHIFT) + ' + ' + f(SPEC_JITTER) + ' * ( vStrandOcc.y - 0.5 ) ) * normal );',
+        '  vec3 t2 = normalize( sT + ( ' + f(SPEC2_SHIFT) + ' + ' + f(look.spec_jitter === undefined ? SPEC_JITTER : look.spec_jitter) + ' * ( vStrandOcc.y - 0.5 ) ) * normal );',
         // (the primary half-way to the hair's hue: pure light colour on single strands read as grey hairs. STYLE: Scheuermann's is untinted)
         '  vec3 sWarm = mix( vec3( 1.0 ), ' + hueGLSL + ', ' + spec1Hue.toFixed(3) + ' );',
         '  float gPh = 6.2832 * ( vArc / ( ' + f(GLINT_MM) + ' * ( 0.6 + 0.8 * vStrandOcc.y ) ) + 17.0 * vStrandOcc.y );',

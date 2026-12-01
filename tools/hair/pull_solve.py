@@ -79,7 +79,7 @@ TIE_FUNNEL_MM = (25.0, 50.0)    # no fill push on a tied rod within this of its 
 #   never came to rest: 3.6 mm a pass after 500, round 1)
 WAVE_HOLD = 0.12                # the waved locks' set along their whole length (root_solve.FREE_CURL's hold)
 WAVE_PASSES = 1500
-PIECE_SHARE = 0.6               # the front piece's share of a side's kept hair
+PIECE_SHARE = 1.0               # the front piece's share of a side's kept hair (John, 2026-12-01: "Back to single locks": 1.0 is one piece a side; 0.6 split it in two)
 
 
 def log(m):
@@ -174,7 +174,11 @@ def rods(B, head, cache, n_guides=None, passes=None):
     F = B['F']
     _, site = cKDTree(F['P']).query(B['P'][ids])
     Nn = F['N'][site]
-    paths_k, _, _ = PL.grown_paths(B, head)                            # (the kept locks' start: laid off the part, lifted, falling)
+    import inspect
+    paths_k = SC.cached(cache, 'grownpaths', (SC.arr_key(B['P']), sorted(PL.PART.items()), sorted(PL.NAT_LIFT.items()), sorted(PL.KEPT_LIFT.items()),
+                                              PL.NAT_FACE_TH, PL.NAT_LAT, PL.NAT_END_Z, PL.SECTION_DEPTH_MM, PL.SECTION_TH, PL.SECTION_TH_MIN,
+                                              SC.src_key(inspect.getsource(PL.grown_paths) + inspect.getsource(PL.head_radius) + inspect.getsource(PL.sections))),
+                        lambda: PL.grown_paths(B, head)[0], keep=2)   # (the kept locks' start: laid off the part, lifted, falling; 20 s a run)
     lead = np.zeros((S, 3))
     lead[:len(gid)] = Xs[:, 2] - Xs[:, 0]
     lead[len(gid):] = paths_k[kept][:, 3] - paths_k[kept][:, 0]
@@ -200,6 +204,7 @@ def rods(B, head, cache, n_guides=None, passes=None):
         p = p[:(below[0] + 1 if len(below) else len(p))]
         s_len = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
         m_ = min(N, int(s_len / sg) + 1)
+        n[len(gid) + q] = max(6, m_)                                    # (the cut length: left at the hair's full length the locks hung to the collarbone)
         X0[len(gid) + q, :m_] = _resample_len(p, sg, m_)
         j = np.arange(1, N - m_ + 1)                                    # (the hair's own length: straight on down past the start's end)
         X0[len(gid) + q, m_:] = X0[len(gid) + q, m_ - 1] + np.c_[np.zeros(len(j)), np.zeros(len(j)), -j * sg]
@@ -325,8 +330,16 @@ def children(B, R, nodes_head=44, nodes_tail=36):
     out = np.zeros((m, PR.NODES, 3))
     for q, i in enumerate(tied):
         out[i] = PR.resample(P[q])
+    # the kept locks cut once hung, as a stylist cuts them: ends below the chin, each its own share of the stagger higher
+    # (front_locks.END_Z, STAGGER_HH, more short than long). Cut before the hang, the sweep over the head ran long and the
+    # hair hung on past the collarbone
+    import front_locks as FL
+    import stage_cache as SC
+    zend = FL.END_Z + FL.STAGGER_HH * SC.unit_hash(SC.point_keys(B['P'][kept]), 5) ** 0.5
     for q, i in enumerate(kept):
-        out[i] = PR.resample(Xg[G + q, :n[G + q]])
+        c = Xg[G + q, :n[G + q]]
+        below = np.where((c[:, 2] <= zend[q]) & (np.arange(len(c)) > 8))[0]
+        out[i] = PR.resample(c[:below[0] + 1] if len(below) else c)
     return out
 
 

@@ -8,7 +8,7 @@ const fs = require('fs'), path = require('path');
   const [page, style, out, face, ...views] = process.argv.slice(2);
   fs.mkdirSync(out, { recursive: true });
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const p = await b.newPage({ viewport: { width: 1000, height: 1000 }, deviceScaleFactor: 1 });
+  const p = await b.newPage({ viewport: { width: 1000, height: 1000 }, deviceScaleFactor: +(process.env.SCALE || 1) });
   p.on('pageerror', e => { console.log('pageerror:', e.message); process.exit(1); });
   p.on('console', m => { if (m.type() === 'error') console.log(m.text()); });
   await p.goto('file://' + path.resolve(page));
@@ -19,7 +19,10 @@ const fs = require('fs'), path = require('path');
     await p.waitForFunction(() => document.getElementById('busy').hidden, null, { timeout: 900000 });
   }
   await p.waitForFunction(() => window.__hairFidelity, null, { timeout: 60000 });
-  await p.evaluate(s => { __fc.P.hairStyle = s; __fc.update(); __hairFidelity.set('strands'); __hairFidelity.body(false); }, style);
+  // LOOK='{"scatter":3}' overrides the baked asset's look for this render (to try lighting without baking again)
+  if (process.env.LOOK) await p.evaluate(([s, l]) => { const el = document.getElementById('groom-asset-' + s); const A = JSON.parse(el.textContent); Object.assign(A.look, JSON.parse(l)); el.textContent = JSON.stringify(A); }, [style, process.env.LOOK]);
+  // HAIR_TONE=#7e4c34 sets the hair's colour (the mannequin renders use the Ranger's, render.py FILL_SRGB)
+  await p.evaluate(([s, tone]) => { __fc.P.hairStyle = s; if (tone) __fc.P.hairTone = tone; __fc.update(); __hairFidelity.set('strands'); __hairFidelity.body(false); }, [style, process.env.HAIR_TONE || '']);
   await p.waitForFunction(s => __hairFidelity.built[s], style, { timeout: 300000 });
   await p.waitForFunction(() => !(__fc.P.skinLayers > 0) || __skin.B.done, null, { timeout: 900000 });
   for (const v of views) {
