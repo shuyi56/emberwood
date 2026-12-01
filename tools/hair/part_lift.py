@@ -412,11 +412,15 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     walk, nrm = [], []
     going = np.ones(m, bool)
     q = surf.point(U)
+    # (each root falls from its own place round the face's edge, by its own root's place across the section: all at
+    # NAT_FACE_TH, the kept front hung as one strip edge-on beside the face, pulled-back round 1)
+    th_root = np.abs(SF.theta(P))
+    face_th = np.clip(NAT_FACE_TH - 0.35 + 0.6 * th_root, 0.6, NAT_FACE_TH)
     for j in range(200):
         nq = surf.normals(U)
         walk.append(q.copy()); nrm.append(nq.copy())
         th_q = np.abs(SF.theta(q))
-        stop = (nq[:, 2] < 0.25) & (j > 3) & ((q[:, 1] > SF.AXIS[1]) | (th_q > NAT_FACE_TH))
+        stop = (nq[:, 2] < 0.25) & (j > 3) & ((q[:, 1] > SF.AXIS[1]) | (th_q > face_th))
         going &= ~stop
         if not going.any():
             break
@@ -520,7 +524,67 @@ def tied_paths(B, head, W, ze, sel, step_mm=2.0):
     return out
 
 
-def render_sections(B, out, head, size=750, name='front-sections', tie=False):
+# Everything pulled back but the front (John, 2026-12-01: "Make the fixes and show hair pulled back and the front
+# that's kept"): the front sections hang loose as grown; every other root goes to the low tie. The fixes from the
+# tied-sections round: the hair lies on the head, PULL_LAY_MM rising from the root toward the tie with the stack (a
+# fixed 14 mm stood out over the ears like earmuffs); the tail is TAIL_R_MM across, not a strip; and the back's step
+# is gone with the back hair, which goes to the tie. Each hair keeps its length: what is left past the tie hangs as
+# the tail, never under TAIL_MIN_MM. DRAFT sizes, by eye against John's photo.
+PULL_LAY_MM = (1.5, 9.0)        # off the skin at the root, and at the tie
+PULL_PART_MM = 12.0             # top hair first leaves the part over this much of its walk, then goes to the tie
+TAIL_R_MM = 22.0
+HAIR_MM = (300.0, 340.0)        # every hair's length (a shoulder-length cut, measured from the crown to the shoulder)
+TAIL_MIN_MM = 30.0
+
+
+def pulled_paths(B, head, W, sel, step_mm=2.0):
+    import gzip
+    import loose_hang as LH
+    import stage_cache as SC
+    import ponytail_render as PR
+    surf = B['surf']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    T, nT = tie_point(B)
+    C = T + nT * TIE_OFF_MM * MM
+    UT = PF.unit(T - SF.CENTRE)
+    keys = SC.point_keys(B['P'][sel])
+    u, v, w_ = SC.unit_hash(keys, 43), SC.unit_hash(keys, 47), SC.unit_hash(keys, 53)
+    U0all = PF.unit(B['P'][sel] - SF.CENTRE)
+    wl = 1 - PF.sm(PART['back'][0], PART['back'][1], U0all[:, 1])
+    out = {}
+    dz = np.arange(1, 300) * step_mm * MM
+    for q, i in enumerate(sel):
+        w = W[i]
+        w = w[np.r_[True, np.linalg.norm(np.diff(w, axis=0), axis=1) > 1e-9]]
+        k = max(1, int(round(PULL_PART_MM * wl[q] / step_mm)))
+        w = w[:k + 1]
+        U0 = PF.unit(w[-1] - SF.CENTRE)
+        om = np.arccos(np.clip(U0 @ UT, -1, 1)); so = max(np.sin(om), 1e-9)
+        nA = max(int(om * 0.45 / (step_mm * MM)), 4)
+        t = np.linspace(0, 1, nA)[1:, None]
+        Ua = np.sin((1 - t) * om) / so * U0 + np.sin(t * om) / so * UT
+        lay = (PULL_LAY_MM[0] + (PULL_LAY_MM[1] - PULL_LAY_MM[0]) * t[:, 0] ** 2) * MM
+        A = surf.point(Ua) + surf.normals(Ua) * lay[:, None]
+        nb = max(3, int(0.25 * len(A)))                  # (into the tie over its last quarter)
+        bl = PF.sm(0.0, 1.0, np.linspace(0, 1, nb))[:, None]
+        A[-nb:] = A[-nb:] * (1 - bl) + C[None] * bl
+        head_part = np.r_[w, A]
+        used = float(np.linalg.norm(np.diff(head_part, axis=0), axis=1).sum()) / MM
+        L = HAIR_MM[0] + (HAIR_MM[1] - HAIR_MM[0]) * w_[q]
+        rest = max(L - used, TAIL_MIN_MM)
+        a = 2 * np.pi * u[q]; r = TAIL_R_MM * MM * np.sqrt(v[q])
+        off = np.array([np.cos(a) * r, np.sin(a) * r * 0.55, 0.0])
+        fan = PF.sm(0.0, 40 * MM, dz)[:, None]           # (the tail opens out of the tie over its first 40 mm)
+        tail = C[None] + off[None] * (0.35 + 0.65 * fan) + np.c_[np.zeros((len(dz), 2)), -dz]
+        rb = LH.body_radius(body, np.full(len(dz), np.pi), tail[:, 2]) + 2 * MM
+        rho = np.hypot(tail[:, 0] - SF.AXIS[0], tail[:, 1] - SF.AXIS[1])
+        tail[:, 1] += np.maximum.accumulate(np.maximum(rb - rho, 0) * (tail[:, 2] < 0.2))
+        tail = tail[: max(2, int(rest / step_mm))]
+        out[i] = PR.resample(np.r_[head_part, tail])
+    return out
+
+
+def render_sections(B, out, head, size=750, name='front-sections', tie=False, colour=True):
     """The grown groom with the front sections coloured (sections()), from the front, three-quarter, side and back,
     and the front close up. Shaded with the depth cues (with_depth)."""
     import gzip
@@ -532,7 +596,10 @@ def render_sections(B, out, head, size=750, name='front-sections', tie=False):
     body = json.load(gzip.open(head))['bodies']['mannequin']
     paths, W, ze = grown_paths(B, head)
     sec = sections(B)
-    if tie:
+    if tie == 'back':
+        for i, pth in pulled_paths(B, head, W, np.where(sec == 0)[0]).items():
+            paths[i] = pth
+    elif tie:
         for i, pth in tied_paths(B, head, W, ze, np.where(sec > 0)[0]).items():
             paths[i] = pth
     H = np.maximum(B['hairs'], 1e-3)
@@ -546,7 +613,7 @@ def render_sections(B, out, head, size=750, name='front-sections', tie=False):
         c = depth_shade(P_, T, along, view, mode, shadow)
         l = lab[tree.query(P_, k=1)[1]]
         lum = c.mean(1, keepdims=True) * 3.2
-        for kk, col in SECTION_COL.items():
+        for kk, col in (SECTION_COL.items() if colour else ()):
             c = np.where((l == kk)[:, None], lum * np.array(col), c)
         return c
     RD.shade = shade
@@ -615,7 +682,9 @@ def main():
     if '--scalp' in a:
         print('scalp roots: %d' % render_scalp(B, out, head), file=sys.stderr)
     if '--sections' in a:
-        if '--tie' in a:
+        if '--pulled' in a:
+            rep['pulled'] = render_sections(B, out, head, name='pulled-back' + ('-colour' if '--colour' in a else ''), tie='back', colour='--colour' in a)
+        elif '--tie' in a:
             rep['sections_tied'] = render_sections(B, out, head, name='front-sections-tied', tie=True)
         else:
             rep['sections'] = render_sections(B, out, head)
