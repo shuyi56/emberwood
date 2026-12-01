@@ -235,7 +235,10 @@ def natural_starts(B, roots, head, sg):
         nrm[len(walk):] = np.c_[d[1:, 0], d[1:, 1], np.zeros(len(d) - 1)]
         nrm[:len(walk)] = surf.normals(PF.unit(walk - SF.CENTRE))
         slm = sl / MM                                   # (mm: round 3 divided heads by mm, so the lift was 0.1 mm and the start lay on the skin)
-        lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-slm / max(s0, 1e-6))) * (1 - 0.7 * PF.sm(20.0, 70.0, slm)) + 1.5) * MM
+        # (NAT_LIFT 'drop', 'drop_mm': the share of the lift given up, and over what length; defaults as before.
+        # Set 0 for hair blow-dried to hold its height round a big curve, the wavy's photo 2026-12-01)
+        dr_, dm_ = NAT_LIFT.get('drop', 0.7), NAT_LIFT.get('drop_mm', (20.0, 70.0))
+        lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-slm / max(s0, 1e-6))) * (1 - dr_ * PF.sm(dm_[0], dm_[1], slm)) + 1.5) * MM
         q = q + nrm * lift[:, None]
         q[0] = r
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
