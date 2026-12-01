@@ -178,7 +178,11 @@ NAT_LAT = 1.5                   # DRAFT: the push to the side against the pull d
 NAT_LEN_MM = (380.0, 460.0)
 NAT_SEG_MM = 2.5               # the hang's step (loose_hang's 5 mm held the root's direction over 5 mm only)
 NAT_SET_MM = (20.0, 45.0)      # the root set: full over the first 20 mm, gone by 45 (Iben et al. 2019, as hang_rods)
-NAT_N = (300, 200)             # strands: over the whole scalp, and more in the front (about 3 minutes a round)
+NAT_END_Z = -0.36              # MEASURED on the mannequin: its side radius rises from 0.27 to 0.39 HH between z -0.3
+                                # and -0.4 (the shoulder's top). Shoulder length: each hair cut where it reaches here
+                                # (John, 2026-12-01: "Shoulder length hair at 1500"). None: NAT_LEN_MM
+NAT_END_STAGGER_MM = 15.0       # DRAFT: each root's own share of this lower, so the ends are not one straight cut
+NAT_N = (900, 600)             # strands: over the whole scalp, and more in the front (about 3 minutes a round)
 NAT_SET_W = 0.3                # the set's pull per pass (DRAFT)
 NAT_LIFT = dict(lift_mm=7.0, elev_deg=60.0)    # DRAFT: the root's lift with no tie, by eye against John's photo
 NAT_FACE_TH = 0.95              # rad round the head from the front: hair rooted in front of the ear keeps crossing the
@@ -235,6 +239,12 @@ def natural_starts(B, roots, head, sg):
         q = q + nrm * lift[:, None]
         q[0] = r
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        if NAT_END_Z is not None:                       # (cut where the start reaches the shoulder line, each its own share lower)
+            ze = NAT_END_Z - NAT_END_STAGGER_MM * MM * u[k]
+            j = np.where(q[:, 2] < ze)[0]
+            if len(j):
+                L[k] = min(L[k], s[j[0]])
+                n[k] = max(int(L[k] / sg) + 1, 4)
         X0[k] = np.c_[[np.interp(t, s, q[:, c]) for c in range(3)]].T
     return X0, n, L
 
