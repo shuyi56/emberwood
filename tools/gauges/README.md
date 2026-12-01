@@ -346,6 +346,37 @@ the mouth's corners off the medial limbus, the wings off the inner corners.
 **Use it when.** Any change between the brow and the mouth, before and after, with `face_lines.py` for the profile
 angles a front view cannot see.
 
+### Sclera gauge: `face/sclera_gauge.py`, `face/sclera_sheet.py`, `face/render_eye.cjs`
+
+**What it is for.** The white of the eye, measured on a near-front photo and on a creator close-up in one unit, the
+iris radius R (5.85 mm): the iris-to-white transition (10 to 90 % rise of L*, in R), the limbal ring's depth below the
+iris body, the white's L*, a*, b* from the limbus to each corner (near, mid, corner bands, 75th percentile so lashes
+and vessels do not drag it), the vessels' texture (high-pass std of L*, share of red streaks) and the clipped share of
+the white (a clipped photo cannot give the white's real tone).
+
+**In and out.** `sclera_gauge.py IMAGE cx cy R nasal_x nasal_y temporal_x temporal_y` writes `IMAGE.sclera.json` and
+prints the numbers. Place the centre, radius and corners with `refmeasure` (PR #89) or its grid. `sclera_sheet.py`
+draws the comparison sheet. `render_eye.cjs` renders the creator's close-ups and dumps the eye texture.
+
+**Run.**
+```
+node tools/gauges/face/render_eye.cjs face-creator.html eye Ranger
+python3 tools/gauges/face/sclera_gauge.py eye/Ranger-front.png 395 345 140 740 410 98 365
+python3 tools/gauges/face/sclera_gauge.py ref.png 184.5 133 74.5 12 170 345 155
+python3 tools/gauges/face/sclera_sheet.py sclera-sheet.png
+```
+
+**Trouble looks like.** Transition under 0.1 R (the iris reads as a sticker; photos 0.14 to 0.18 R, the blue-grey
+limbus is about 1.2 mm); a ring more than about 10 L* under the iris body; the white falling more than about 6 L*
+from limbus to corner on the open side (shade painted into the colour); mid-band a* over 4 or b* over 8 for a young
+face (Russell et al. 2014: darker, redder, yellower reads older).
+
+**Grounding.** Hammer et al. 1995 (sclera reflectance 0.53 to 0.59, scattering), Vurgese et al. 2012 (thickness),
+Rüfer et al. 2005 (cornea 11.71 mm), Peshek et al. 2011 (limbal ring), Russell et al. 2014 (colour with age). The
+full write-up with sources is the sclera research doc of 2026-12-01.
+
+**Use it when.** Any change to the eye's painting or material (sclera, limbus, iris edge, vessels, coat), before and after.
+
 ### Plane breaks: `face/plane_breaks.py`
 
 **What it is for.** It reads the chisel from the tone, the way a draughtsman does, on a reference photo and on Face
