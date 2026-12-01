@@ -79,6 +79,7 @@ TIE_FUNNEL_MM = (25.0, 50.0)    # no fill push on a tied rod within this of its 
 #   never came to rest: 3.6 mm a pass after 500, round 1)
 WAVE_HOLD = 0.12                # the waved locks' set along their whole length (root_solve.FREE_CURL's hold)
 WAVE_PASSES = 1500
+PIECE_SHARE = 0.6               # the front piece's share of a side's kept hair
 
 
 def log(m):
@@ -188,8 +189,15 @@ def rods(B, head, cache, n_guides=None, passes=None):
         j = np.arange(1, N - k)
         X0[q, k + 1:] = pts[q] + np.c_[np.zeros(len(j)), 0.15 * j * sg, -j * sg] / np.hypot(1, 0.15)
         knode[q] = k; hpt[q] = pts[q]
+    # the kept locks are cut where the front locks of the wavy hair are (front_locks.py: ends below the chin, END_Z, each
+    # hair its own share of STAGGER_HH higher, more short ones than long so a piece tapers to wisps): without it every
+    # hair ran to the shoulder (John: "Why did you add hair to the ends of the sides")
+    import front_locks as FL
+    zend = FL.END_Z + FL.STAGGER_HH * SC.unit_hash(SC.point_keys(B['P'][kept]), 5) ** 0.5
     for q, i in enumerate(kept):
         p = paths_k[i]
+        below = np.where(p[:, 2] <= zend[q])[0]
+        p = p[:(below[0] + 1 if len(below) else len(p))]
         s_len = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
         m_ = min(N, int(s_len / sg) + 1)
         X0[len(gid) + q, :m_] = _resample_len(p, sg, m_)
@@ -247,7 +255,8 @@ def rods(B, head, cache, n_guides=None, passes=None):
                tail_mm_p5_p50_p95=[round(float(v), 0) for v in np.percentile((n[:len(gid)] - 1 - knode[:len(gid)]) * SEG_MM, [5, 50, 95])],
                kept_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[len(gid):, int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)],
                tied_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[:len(gid), int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)])
-    return dict(tied=tied, gid=gid, kept=kept, Xg=Xg, n=n, knode=knode, hairs=hairs, report=rep, sdf=sdf, HR=HR)
+    return dict(tied=tied, gid=gid, kept=kept, Xg=Xg, n=n, knode=knode, hairs=hairs, report=rep, sdf=sdf, HR=HR,
+                tie=dict(c=C, r=radius))
 
 
 def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
@@ -263,9 +272,17 @@ def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
     HR = RS.HR
     P = B['P'][kept]
     keys = SC.point_keys(P)
-    gr = (P[:, 0] >= SF.AXIS[0]).astype(int)
+    # two pieces a side, the larger at the front (front_locks.PIECES, John 2026-12-01: "should be two, one larger than the
+    # other"): the front piece takes the first PIECE_SHARE of the side's hair from the part, the thinner one the rest;
+    # each is wound round the iron as one coil, with a turn of its own
+    th_ = np.abs(SF.theta(P)); side = (P[:, 0] >= SF.AXIS[0]).astype(int)
+    gr = np.zeros(len(P), int)
+    for sd in (0, 1):
+        m_ = side == sd
+        cut = np.percentile(th_[m_], 100 * PIECE_SHARE) if m_.any() else 0
+        gr[m_] = sd * 2 + (th_[m_] > cut)
     u, ur = SC.unit_hash(keys, 91), SC.unit_hash(keys, 97)
-    gph = np.where(gr > 0, 0.0, 1.3)                                    # (each side its own turn of the iron)
+    gph = 2 * np.pi * SC.unit_hash(gr, 14)
     Y = RS._style(X, n, gr, sg, u, ur, gph)
     Y = X * wset[..., None] + Y * (1 - wset[..., None])                 # (the sweep off the part is the comb-over's, not the iron's)
     Y[:, :2] = X[:, :2]
