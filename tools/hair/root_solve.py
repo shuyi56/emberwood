@@ -376,7 +376,9 @@ def _style(X, n, gr, sg, u, ur, gph, Nn=None):
         tg = np.gradient(mid, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
         d = mid - np.c_[np.full(N, SF.AXIS[0]), np.full(N, SF.AXIS[1]), mid[:, 2]]     # out from the head's axis
         d -= (d * tg).sum(1, keepdims=True) * tg; d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
-        f = np.cross(tg, d)
+        # the turn toward the face on both sides (John, 2026-12-01: "twist in the spiral, not out"). cross(tg, d) is
+        # the same hand on both sides, so the right side's piece turned toward the face and the left's away from it
+        f = np.cross(tg, d) * np.sign(mid[0, 0] - SF.AXIS[0] + 1e-9)
         for j, k in enumerate(m):
             r = c['r_mm'] * MM * (1 + c['r_var'] * (2 * ur[k] - 1)) * SF.sm(c['in_mm'][0] * MM, c['in_mm'][1] * MM, t)
             ph = 2 * np.pi * t / (c['pitch_mm'] * MM) + gph[k] + 2 * np.pi * c['own_phase'] * u[k]
