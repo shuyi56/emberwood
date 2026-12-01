@@ -280,6 +280,10 @@ def rods(B, head, cache, n_guides=None, passes=None):
                 tie=dict(c=C, r=radius))
 
 
+LOCK_IN = 0.45          # DRAFT: the share of a lock's gap off the cheek left once drawn in
+LOCK_CLEAR_MM = 3.0     # (it still lies this far off the skin at least)
+
+
 def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
     """Stage B: the kept locks curled. As the free locks of the wavy hair (root_solve.hang_free: "gathered and styled
     from the settled hang"): each side's hairs are drawn to their piece's middle line and wound in the iron's loose
@@ -307,6 +311,13 @@ def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
     Y = RS._style(X, n, gr, sg, u, ur, gph)
     Y = X * wset[..., None] + Y * (1 - wset[..., None])                 # (the sweep off the part is the comb-over's, not the iron's)
     Y[:, :2] = X[:, :2]
+    # the locks drawn in to the face (John, 2026-12-02: "pull the locks in more as well"): below the comb-over's set,
+    # each node's gap off the skin, across (not up or down), closed to LOCK_IN of what it was
+    d_, g_ = HR._sample(sdf, Y.reshape(-1, 3))
+    g_ = g_.reshape(Y.shape); g_[..., 2] = 0
+    g_ /= np.maximum(np.linalg.norm(g_, axis=-1, keepdims=True), 1e-9)
+    gap = np.maximum(d_.reshape(Y.shape[:2]) - LOCK_CLEAR_MM * MM, 0) * (1 - wset)
+    Y = Y - g_ * (gap * (1 - LOCK_IN))[..., None]
     Y = HR._lengths(Y, n, sg, newton=0, final=True)
     w = np.maximum(wset * SET_W, WAVE_HOLD)
     key = (SC.arr_key(Y, n, hairs, w), sorted(RS.FREE_CURL.items()), sorted(RS.STYLE.items()), ROD['gravity'], WAVE_PASSES,
@@ -328,6 +339,8 @@ STACK_R_MM = 6.0        # the column the thickness is measured over (DRAFT: a fe
 STACK_MAX_MM = 14.0     # DRAFT: a cap on the thickness
 STACK_TIE_MM = (8.0, 30.0)
 STACK_SOFT = 1.5        # voxels: the thickness and the longest way measured over a soft neighbourhood
+STACK_SIDES = 0.15       # DRAFT: the share of the stack kept on the sides and the nape (pulled tight)
+STACK_CROWN_NZ = (0.3, 0.75)   # the skin's upward share where the crown's full stack begins and is whole
 STACK_ALONG = 7         # nodes: the lift eased along each hair
 
 
@@ -362,6 +375,11 @@ def stack_lift(H, hairs, HR, sdf):
     h = np.array([np.convolve(np.pad(r, STACK_ALONG // 2, mode='edge'), k_, 'valid') for r in h]).ravel()   #  up or down)
     _, g = HR._sample(sdf, X)
     g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    # the hand pulls the sides tight: above the ears and at the nape the hair lies flat on the head, and only the crown
+    # (where the skin faces up) keeps its stack (John, 2026-12-02, photo: "Tighter pull all above ears")
+    tight = STACK_SIDES + (1 - STACK_SIDES) * PF.sm(STACK_CROWN_NZ[0], STACK_CROWN_NZ[1], g[:, 2])
+    tight = np.array([np.convolve(np.pad(r, STACK_ALONG // 2, mode='edge'), np.ones(STACK_ALONG) / STACK_ALONG, 'valid') for r in tight.reshape(S_, N_)]).ravel()
+    h = h * tight
     Y = (X + g * h[:, None]).reshape(H.shape)
     ok = ease.reshape(S_, N_) > 0.5
     rep = dict(thick_mm_p50_p95=[round(float(v), 1) for v in np.percentile(thick.reshape(S_, N_)[ok], [50, 95])],
