@@ -365,7 +365,7 @@ function eyeReliefAt(xm, zm, eyes) {
    5. orbitCaruncle the caruncle in the inner corner
    ====================================================================================================== */
 var ORBIT_LIFE = {
-  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, canthus_r_med: 1.0, canthus_r_lat: 0.4,
+  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, tarsus_up: 8.0, tarsus_lo: 4.0, crease_w: 3.5, crease_cap: 3.0, canthus_r_med: 1.0, canthus_r_lat: 0.4,
   cover_up: 1.5, cover_lo: 0.3, lift: 1.3, lateral: 1.1, medial: 0.25, crease: 8.0, crease_d: 0.5, lower_fold: 9.0,
   brow_ahead: 10.0, cheek_behind: 2.0, caruncle_w: 5.0
 };
@@ -407,7 +407,7 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
     mm: mm, e: e, H: H, ipd: ipd, scale: scale, cx: px, cy: apexY + apex, cz: pupilZ,
     r: r, cornea_R: Rc, cornea_c: cc, apex: apex, limbus: lim, limbus_z: zl, iris_r: lim, iris_back: L.iris_back * e,
     film: L.film * e, margin_t: L.margin_t * e, lid_t: L.lid_t * e, med: med, lat: lat, a: a, xc: xc, lift: lift,
-    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, lower_fold: L.lower_fold * e,
+    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, tarsus_up: L.tarsus_up * e, tarsus_lo: L.tarsus_lo * e, crease_w: L.crease_w * e, crease_cap: L.crease_cap * e, lower_fold: L.lower_fold * e,
     caruncle_w: L.caruncle_w * e, canthus_r_med: L.canthus_r_med * e, canthus_r_lat: L.canthus_r_lat * e, tabTop: tabTop, tabBot: tabBot,
     measured: { brow_y: brow, cheek_y: cheek, apex_y: apexY, pupil_z: pupilZ, fissure_mm: 2 * a / mm }
   };
@@ -736,6 +736,14 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
     for (t = 0; t < nb; t++) {
       var x = LA[t][0] + (B[t][0] - LA[t][0]) * fk, z = LA[t][2] + (B[t][1] - LA[t][2]) * fk, y = field(x, z);
       y += LAd[t] * (1 - osm(0, 2.5 * S.e, Math.hypot(x - LA[t][0], z - LA[t][2])));      // (the skin meets the lash line exactly, eased into the field over 2.5 mm)
+      // (the lid on the ball over its tarsal plate, a lid's thickness out, leaving it at the crease: apply-tarsal-apposition.py)
+      if (S.tarsus_up > 0) {
+        var sT = Math.hypot(x - LA[t][0], z - LA[t][2]), fT = (t % nh) / nh, uT = 2 * fT - 1, upT = t > 0 && t < nh;
+        var HT = (upT ? S.tarsus_up : S.tarsus_lo) * Math.sqrt(Math.max(0, 1 - uT * uT));
+        var thT = S.lid_t + (S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t])) - S.lid_t) * (1 - osm(0, 2 * S.e, sT));
+        var yA = Math.min(orbitBed(S, x, z) - S.film - thT, y + S.crease_cap), wT = (1 - osm(HT, HT + S.crease_w, sT)) * osm(0.02, 0.2, fr0[t]);      // (at most crease_cap behind the face's own surface, and none at the canthi, which the tendons tie to the bone)
+        y = y + (yA - y) * wT * osm(0, 1.0 * S.e, sT);      // (the lash line itself kept: the margin strip is built from it)
+      }
       if (wb > 0) y = y + (headY(side * x, z) - y) * wb;
       ring.push([side * x, y, z]);
     }

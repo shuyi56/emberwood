@@ -197,3 +197,31 @@ caruncle's width already carries it. No source with an endocanthion depth was re
 FaceBase norms: coordinates not published), so the canthus depth stays as built.
 
 **Status:** the corner shapes are in the creator; the lid-curve variants of section 6 stay EXPERIMENTAL.
+
+
+## 8. The lids hold the ball, and the inner corner's join (EXPERIMENTAL, round 2)
+
+John: "Fix the eyelids deeper creases to hold the eyeballs in" and "Fix this ugly join" (the inner corner).
+
+**Measured first** (the carved rings of the Ranger, radial height of the skin over the 12 mm ball). Upper lid, middle:
+2.5 to 2.9 mm over the ball up to 4 mm above the wet line, then rising evenly, 6.7 mm off the ball at 8.9 mm: no
+crease, the lid ramps straight into the face. Upper lid near the inner corner: 5.5 mm off the ball 3 mm above the wet
+line, 13 mm off at 8.5 mm: the lid left the ball at once, so it did not hold the eye.
+
+**The rule** (`apply-tarsal-apposition.py`): over the tarsal plate the lid lies on the ball (the lids apposed to the
+globe, Gray's; Entokey), its thickness easing from the margin's 2 mm at the lash line to lid_t 1.4 mm, and the skin
+leaves the ball only above the plate, over a 3.5 mm crease. Plate heights: upper 8 mm (the crease in women 7.98 +/- 2.2
+mm, PMC5586704, on the plate's upper border), lower 4 mm (Entokey), each narrowing to the canthi as half an ellipse.
+The step is held to at most 3 mm behind the face's own surface and fades out at the canthi. The cap, the crease width
+and the plate shape along the lid are not from a source (no crease or sulcus depth in mm was reachable: Chen 2019 and
+2022 give only ordinal crease levels): EXPERIMENTAL. Round 1 (2 mm crease, no cap) stepped in a serrated ridge and
+knotted the inner corner; round 2 (3.5 mm, cap 3 mm, none at the canthi) is smooth in front and 3/4. The profile shows
+the upper fold as a thin shelf: open.
+
+**The join** (`apply-caruncle-reach.py`, run after the sclera thread's caruncle scripts). The caruncle's edge ran 0.8
+to 1.2 of its width out from the inner tip, narrowest at the lids; the ball meets the lower lid 11.3 mm nasal of the
+pupil, so the mound's lower corner stopped 0.8 mm short of the ball and left a notch. The plica lies on the globe
+(Gray's), so its edge now reaches 0.5 mm onto the ball at every height. Seating the mound on the hard bed instead of
+the soft one changed nothing measurable and was dropped.
+
+Preview with all of it on the live creator: `/mnt/project-files/eye-shape/candidate/face-creator.html`.

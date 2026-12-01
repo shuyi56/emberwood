@@ -4,10 +4,10 @@ tapered to a fifth allows; G2 blends; docs/faces/eye-shape.md section 7), the li
 so the rounded tips sit on the measured corners, and the 40-pass corner smoothing of the wet line dropped (it rounded
 both corners alike to about 0.6 mm and cut 0.6 to 0.75 mm off each end of the opening).
 
-    python3 tools/face-creator/apply-canthus-cusps.py      (patches orbit.js, main.js and face-creator.html)"""
+    python3 tools/face-creator/apply-canthus-cusps.py      (patches orbit.js, main.js and face-creator.html, or the files named)"""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = [os.path.join(HERE, f) for f in ('orbit.js', 'main.js', 'face-creator.html')]
+FILES = sys.argv[1:] or [os.path.join(HERE, f) for f in ('orbit.js', 'main.js', 'face-creator.html')]
 
 LIFE_A = " lid_t: 1.4,"
 LIFE_B = " lid_t: 1.4, canthus_r_med: 1.0, canthus_r_lat: 0.4,"

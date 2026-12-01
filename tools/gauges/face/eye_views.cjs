@@ -55,8 +55,8 @@ const fs = require('fs'), path = require('path');
       const cam = new THREE.OrthographicCamera(-half * W / H, half * W / H, half, -half, 0.1, 100);
       const views = [['front', 0, 0], ['3q', 35, 0], ['side', 90, 0], ['below', 20, -25], ['above', 20, 30]];
       const outp = {}, bg = scene.background; scene.background = new THREE.Color(0x1d1f24);
-      for (const sh of ['clay', 'key']) {
-        scene.overrideMaterial = mats[sh];
+      for (const sh of ['clay', 'key', 'tex']) {
+        scene.overrideMaterial = mats[sh] || null;      // ('tex': the creator's own materials, for joins that only show in colour)
         for (const [name, az, el] of views) {
           const a = az * Math.PI / 180, e = el * Math.PI / 180;
           cam.position.set(ec.x + 30 * Math.sin(a) * Math.cos(e), ec.y + 30 * Math.sin(e), ec.z + 30 * Math.cos(a) * Math.cos(e)); cam.up.set(0, 1, 0); cam.lookAt(ec);
