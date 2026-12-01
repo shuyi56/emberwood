@@ -317,6 +317,55 @@ def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
         fill_push=ROD['fill_push'], mm=MM, styled=(Y, w), floor=(d0 * wset, 1.0), log=log), keep=2)
 
 
+# The stack (John, 2026-12-02: "Fix the flatness that wasn't there before"). The guides lie at the solver's clearance
+# and every hair is blended from them, so all the pulled hair lay in one sheet on the skin and the back of the head read
+# as painted on: the old ponytail's --volume stage laid the hair in layers (hair_volume.py). Hair combed to a tie is a
+# stack: at any place on the head its thickness is the volume of the hair passing over it over its packing
+# (hair_volume.PACKING: loose hair, 0.12), and a hair lies the higher in it the further it has come from its root
+# (hair rooted upstream lies over hair rooted under it). Each hair is raised off the skin by its share of that
+# thickness, eased in from its root and out into the tie over STACK_TIE_MM before its held node (the elastic packs it).
+STACK_R_MM = 6.0        # the column the thickness is measured over (DRAFT: a few hairs' spacing at the guides)
+STACK_MAX_MM = 14.0     # DRAFT: a cap on the thickness
+STACK_TIE_MM = (8.0, 30.0)
+
+
+def stack_lift(H, hairs, HR, sdf):
+    """H [hairs, nodes, 3] from the root to the tie. Returns the raised paths and a report."""
+    import hair_volume as HV
+    S_, N_ = H.shape[:2]
+    seg = np.linalg.norm(np.diff(H, axis=1), axis=2)
+    arc = np.c_[np.zeros(S_), np.cumsum(seg, 1)]
+    to_tie = arc[:, -1:] - arc
+    vol = (hairs[:, None] * np.c_[seg, seg[:, -1:]] / MM * HR.HAIR_AREA_MM2).ravel()     # mm3 per node
+    X = H.reshape(-1, 3)
+    # (on a voxel grid: a ball round every node held millions of neighbour lists and ran out of memory)
+    from scipy import ndimage
+    vx = STACK_R_MM / 2 * MM
+    lo = X.min(0) - 3 * vx
+    ijk = np.floor((X - lo) / vx).astype(int)
+    shp = tuple(ijk.max(0) + 4)
+    flat = np.ravel_multi_index(ijk.T, shp)
+    V = np.bincount(flat, vol, int(np.prod(shp))).reshape(shp)
+    A = np.zeros(int(np.prod(shp))); np.maximum.at(A, flat, arc.ravel()); A = A.reshape(shp)
+    side = 3                                                                   # (a cube of three voxels: STACK_R_MM * 1.5 a side)
+    Vs = ndimage.uniform_filter(V, side, mode='constant') * side ** 3
+    thick = Vs.ravel()[flat] / (side * vx / MM) ** 2 / HV.PACKING              # mm
+    thick = np.minimum(thick, STACK_MAX_MM)
+    a_ = arc.ravel()
+    amax = ndimage.maximum_filter(A, side, mode='constant').ravel()[flat]
+    frac = a_ / np.maximum(amax, 1e-9)
+    ease = (PF.sm(0.0, 10.0, a_ / MM) * PF.sm(STACK_TIE_MM[0], STACK_TIE_MM[1], to_tie.ravel() / MM))
+    h = thick * frac * ease * MM
+    _, g = HR._sample(sdf, X)
+    g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    Y = (X + g * h[:, None]).reshape(H.shape)
+    ok = ease.reshape(S_, N_) > 0.5
+    rep = dict(thick_mm_p50_p95=[round(float(v), 1) for v in np.percentile(thick.reshape(S_, N_)[ok], [50, 95])],
+               lift_mm_p50_p95=[round(float(v / MM), 1) for v in np.percentile(h.reshape(S_, N_)[ok], [50, 95])])
+    print('stack', rep, file=sys.stderr)
+    return Y, rep
+
+
 def children(B, R, nodes_head=44, nodes_tail=36):
     """Step 4: every root's hair from the guides. Returns paths [roots, nodes_head + nodes_tail - 1, 3]."""
     from scipy.spatial import cKDTree
@@ -334,9 +383,10 @@ def children(B, R, nodes_head=44, nodes_tail=36):
     off = B['P'][tied] - head_[:, 0]
     fade = 1 - PF.sm(0.0, 0.25, np.linspace(0, 1, nodes_head))
     head_ = head_ + off[:, None] * fade[None, :, None]
+    HR, sdf = R['HR'], R['sdf']
+    head_, R['stack'] = stack_lift(head_, B['hairs'][tied], HR, sdf)
     P = np.concatenate([head_, tail_[:, 1:]], 1)
     # (a blend of guides can cut a corner of the skin: back out to the clearance)
-    HR, sdf = R['HR'], R['sdf']
     for _ in range(3):
         dd, g = HR._sample(sdf, P.reshape(-1, 3))
         g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
