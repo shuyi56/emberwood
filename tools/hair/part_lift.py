@@ -182,6 +182,11 @@ NAT_END_Z = -0.36              # MEASURED on the mannequin: its side radius rise
                                 # and -0.4 (the shoulder's top). Shoulder length: each hair cut where it reaches here
                                 # (John, 2026-12-01: "Shoulder length hair at 1500"). None: NAT_LEN_MM
 NAT_END_STAGGER_MM = 15.0       # DRAFT: each root's own share of this lower, so the ends are not one straight cut
+# The kept hairline strip pulled up off its roots, as John's bridal photo (2026-12-01: "Pull the hair up from the
+# roots like the picture"): the face-framing pieces rise steeply from the hairline and stand off the head before
+# they fall. Same model as the part's root lift (American Salon: dried at 90 degrees off the scalp for lift), set
+# higher and held longer. DRAFT, by eye against the photo.
+KEPT_LIFT = dict(lift_mm=7.0, elev_deg=60.0, hold_mm=25.0)    # (14 mm held 45 mm stood out at the temples as bristles, round 7)
 NAT_FALL_SPREAD = (7.0, 6.0, 30.0)   # mm: a falling hair's spread round the head, out from it, over this much fall
 NAT_N = (900, 600)             # strands: over the whole scalp, and more in the front (about 3 minutes a round)
 NAT_SET_W = 0.3                # the set's pull per pass (DRAFT)
@@ -381,8 +386,13 @@ def with_depth(RD, surf):
 # hairline: the hair a stylist takes out first to frame the face before the rest goes back. DRAFT sizes, by eye
 # against the photo: SECTION_DEPTH_MM behind the hairline, out to SECTION_TH round the head from the front (the
 # temple, in front of the ear's top).
-SECTION_DEPTH_MM = 35.0
-SECTION_TH = 1.05
+# (John, 2026-12-01, marking the temple's corner on the side view: "Wrong section it's this one that needs to be
+# picked". The kept front is the thin strip along the front hairline from a little off the part down to the temple,
+# as his bridal photo's face-framing pieces; the hair at the part and behind the strip goes back to the tie. The
+# first cut, 35 mm deep from the part out, kept the whole top of the head loose.)
+SECTION_DEPTH_MM = 15.0
+SECTION_TH = 1.15
+SECTION_TH_MIN = 0.35
 SECTION_COL = {1: (0.85, 0.25, 0.45), 2: (0.15, 0.55, 0.85)}      # the right section pink, the left blue
 
 
@@ -390,7 +400,7 @@ def sections(B):
     """0: the rest; 1, 2: the front section on the right and the left of the part."""
     P = B['P']
     th = SF.theta(P)
-    front = (B['inside_mm'] < SECTION_DEPTH_MM) & (np.abs(th) < SECTION_TH) & (P[:, 1] < SF.AXIS[1])
+    front = (B['inside_mm'] < SECTION_DEPTH_MM) & (np.abs(th) < SECTION_TH) & (np.abs(th) > SECTION_TH_MIN) & (P[:, 1] < SF.AXIS[1])
     return np.where(front, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
 
 
@@ -476,20 +486,36 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     rb = np.where(Z < 0.2, rb + 1.5 * MM, head_radius(head, TH.ravel(), Z.ravel()).reshape(Z.shape) + 1.5 * MM)
     R = np.maximum.accumulate(np.maximum(rho0[:, None] + jr[:, None] * ramp, rb), axis=1)
     Pl = np.stack([SF.AXIS[0] + R * np.sin(TH), SF.AXIS[1] - R * np.cos(TH), Z], 2)
-    # lift on the skin's part, as the starts
+    # lift on the skin's part, as the starts; the kept hairline strip stands up steeply off its roots and holds it
+    # (KEPT_LIFT). Each hair's lift runs by its own walked length, and its plumb fall starts from its lifted end:
+    # by step count, a stopped walk's repeated end stacked a spike along the normal, and the fall began on the skin.
     k = W.shape[1]
-    sl = np.r_[0, np.cumsum(np.ones(k - 1) * step_mm)]
+    kept = sections(B) > 0
+    Wr = W.copy()
+    sl_u = np.r_[0, np.cumsum(np.ones(k - 1) * step_mm)]
     s0 = NAT_LIFT['lift_mm'] / np.tan(np.radians(NAT_LIFT['elev_deg']))
-    lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-sl / s0)) * (1 - 0.7 * PF.sm(20.0, 70.0, sl)) + 0.5) * MM
-    lift[0] = 0
-    W = W + Nn * lift[None, :, None]
+    lift_u = (NAT_LIFT['lift_mm'] * (1 - np.exp(-sl_u / s0)) * (1 - 0.7 * PF.sm(20.0, 70.0, sl_u)) + 0.5) * MM
+    lift_u[0] = 0
+    W = W + Nn * lift_u[None, :, None]
+
+    def lift_of(sl, kp):
+        L = KEPT_LIFT if kp else NAT_LIFT
+        s0_ = L['lift_mm'] / np.tan(np.radians(L['elev_deg']))
+        hold = L.get('hold_mm', 20.0)
+        f = L['lift_mm'] * (1 - np.exp(-sl / s0_)) * (1 - 0.7 * PF.sm(hold, hold + 50.0, sl)) + 0.5
+        f[0] = 0
+        return f * MM
     out = []
     for i in range(m):
-        w = W[i]
-        w = w[np.r_[True, np.linalg.norm(np.diff(w, axis=0), axis=1) > 1e-9]]      # (a stopped walk repeats its end)
+        keep = np.r_[True, np.linalg.norm(np.diff(Wr[i], axis=0), axis=1) > 1e-9]   # (a stopped walk repeats its end)
+        w0, n0 = Wr[i][keep], Nn[i][keep]
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(w0, axis=0), axis=1))] / MM
+        lf = lift_of(sl, kept[i])
+        w = w0 + n0 * lf[:, None]
         pl = Pl[i][Pl[i][:, 2] > ze[i]]
         if len(pl):
-            pl = pl + (w[-1] - (w[-1] - Nn[i, -1] * 0) )[None] * 0 + (Nn[i, -1] * lift[min(len(w), k) - 1])[None] * 0
+            off = (w[-1] - w0[-1]) * np.array([1.0, 1.0, 0.0])
+            pl = pl + off[None]
         pts = np.r_[w, pl]
         if w[-1, 2] <= ze[i]:
             pts = w[w[:, 2] > ze[i]] if (w[:, 2] > ze[i]).sum() >= 2 else w[:2]
@@ -563,6 +589,9 @@ def tied_paths(B, head, W, ze, sel, step_mm=2.0):
 # fixed 14 mm stood out over the ears like earmuffs); the tail is TAIL_R_MM across, not a strip; and the back's step
 # is gone with the back hair, which goes to the tie. Each hair keeps its length: what is left past the tie hangs as
 # the tail, never under TAIL_MIN_MM. DRAFT sizes, by eye against John's photo.
+# The pulled hair stands up off its roots before it lies back to the tie (John, 2026-12-01: "Pull the hair up from the
+# roots like the picture"; his photo has a soft rise all along the front hairline and the top). Same root-lift model.
+PULL_LIFT = dict(lift_mm=10.0, elev_deg=60.0, hold_mm=25.0)
 PULL_LAY_MM = (1.5, 5.0)        # off the skin at the root, and at the tie (9 stood the back out as a shelf, round 2)
 PULL_PART_MM = 12.0             # top hair first leaves the part over this much of its walk, then goes to the tie
 TAIL_R_MM = 22.0
@@ -598,6 +627,11 @@ def pulled_paths(B, head, W, sel, step_mm=2.0):
         t = np.linspace(0, 1, nA)[1:, None]
         Ua = np.sin((1 - t) * om) / so * U0 + np.sin(t * om) / so * UT
         lay = (PULL_LAY_MM[0] + (PULL_LAY_MM[1] - PULL_LAY_MM[0]) * t[:, 0] ** 2) * MM
+        # pulled up off the roots (PULL_LIFT), the most at the front and top, settling onto the head toward the tie
+        s_mm = (np.linalg.norm(np.diff(w, axis=0), axis=1).sum() + t[:, 0] * om * 0.45) / MM
+        s0 = PULL_LIFT['lift_mm'] / np.tan(np.radians(PULL_LIFT['elev_deg']))
+        rise = PULL_LIFT['lift_mm'] * (1 - np.exp(-s_mm / s0)) * (1 - PF.sm(PULL_LIFT['hold_mm'], PULL_LIFT['hold_mm'] + 60.0, s_mm))
+        lay = np.maximum(lay, (PULL_LAY_MM[0] + rise * (0.35 + 0.65 * wl[q])) * MM)
         A = surf.point(Ua) + surf.normals(Ua) * lay[:, None]
         nb = max(3, int(0.25 * len(A)))                  # (into the tie over its last quarter)
         bl = PF.sm(0.0, 1.0, np.linspace(0, 1, nb))[:, None]
