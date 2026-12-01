@@ -100,7 +100,12 @@ PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo 
                             # node (a bend radius of 18 mm at 2.5 mm a segment) the fairing took the waves, the end turns and
                             # the crown's curve for kinks and moved 46% of all points, up to 37 mm. 25 degrees (radius 6 mm)
                             # leaves the groom's own curves and still catches a true kink
-PHOTO_LOOK = dict(strand_tone=0.18, lock_tone=0.30, clump_tone=0.12, twist=0.7, glint=0.0)   # STYLE (John
+# the parting line (hair-fidelity.js look.part; part_line.py). skin: the creator's forehead as drawn (sRGB, MEASURED
+# on its front shot); skin_shade 0.3, STYLE: tried 0.75, 0.6, 0.5, 0.45 over the top view, all read as a pale stripe
+# under the key light; the line 1.6 mm wide plus 1 mm fade either side (a part shows a few mm of scalp, STYLE); the cap
+# beside it raised to 0.8 of the hair's tone out to 8 mm, so what shows between the raised roots is hair, not a furrow
+PART_LOOK = dict(skin='#c38d7e', skin_mm=0.8, fade_mm=1.0, skin_shade=0.3, tone=2.0, tone_mm=8)
+PHOTO_LOOK = dict(strand_tone=0.18, lock_tone=0.30, clump_tone=0.12, twist=0.7, glint=0.0, part=PART_LOOK)   # STYLE (John
                             # 2026-12-01, the creator "looks a lot worse" than the render): the render's look is lock against
                             # lock, a lit crest and a dark crease each; the shader's per-strand tone (0.32) and twist (0.7 rad)
                             # broke every lock into fine streaks, and with the key light baked at 0 on most of the fall
@@ -745,7 +750,11 @@ def main():
     dye, rep['dye'] = HD.paint(ps, (tier[keep] == 0) if tier is not None else np.ones(len(keep), bool),
                                front_hang[keep], lock[keep])
     log('dye %s' % rep['dye'])
-    asset = dict(lods=[], guides=0, cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4')),
+    # the parting line on the cap (part_line.py, John 2026-12-01 "fix shading on parting line")
+    import part_line as PLn
+    cap_part, rep['part'] = PLn.cap_part(V, Pc, counts)
+    log('part %s' % {k: v for k, v in rep['part'].items() if k != 'share_by_y'})
+    asset = dict(lods=[], guides=0, cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4'), part=cap_part),
                  strands=dict(n=int(len(ps)), counts=CA.b64(counts, '<u2'), pos=CA.b64(np.round(Pc / q), '<i2'), q=q,
                               hairs_per_strand=round(share_d, 2), ao=CA.b64(np.round(sao * 255), 'u1'), ids=CA.b64(ids, 'u1'),
                               light=CA.b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',

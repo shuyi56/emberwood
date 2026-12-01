@@ -276,6 +276,29 @@ function buildStyle(asset, tone, creatorMat) {
           '\t  diffuseColor.rgb *= 1.0 + ' + g(L.cap_streak) + ' * ( 2.0 * capN( cu * ' + g(L.cap_streak_n || 520) + ' ) - 1.0 ) + ' + g(L.cap_band) + ' * ( 2.0 * capN( cu * ' + g(L.cap_band_n || 40) + ' + 7.3 ) - 1.0 ); }');
     };
   }
+  // look.part with cap.part (tools/hair/part_line.py, per vertex: how strongly the hair parts there): the parting line.
+  // Raised roots stand up off the part and the cap showed between them in its dark root tone, a furrow 8 to 10 mm wide
+  // (John 2026-12-01, "fix shading on parting line"). A part shows a line of scalp, the skin, a few mm wide, and either
+  // side of it the hair's own base. look.part: skin_mm (half the line's width), fade_mm, skin and skin_shade (the skin in the
+  // part, against the face's own tone: under the hair it gets less light), tone (the cap's shade toward the hair's
+  // tone, against cap_shade) out to tone_mm. STYLE amounts. The distance is per pixel (the cap's triangles are 5 mm).
+  let partSkin = null;
+  if (asset.cap.part && (asset.look || {}).part) {
+    const LP = asset.look.part, g = x => Number(x).toFixed(4), mmPU = HEAD_MM / HH;
+    cg.setAttribute('capPart', new THREE.BufferAttribute(Float32Array.from(new Uint8Array(bytes(asset.cap.part)), v => v / 255), 1));
+    partSkin = { value: new THREE.Color(LP.skin || 0xd9a68c), fixed: !!LP.skin };    // (look.part.skin: the skin as the creator draws it, the face's sRGB at the forehead; else the face's skinTone, which leaves out the blush and the light through the skin and read nearly white)
+    const prev = capMat.onBeforeCompile;
+    capMat.onBeforeCompile = sh => {
+      if (prev) prev(sh);
+      sh.uniforms.partSkin = partSkin;
+      sh.vertexShader = 'attribute float capPart;\nvarying float vCapPart;\nvarying float vCapX;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCapPart = capPart; vCapX = transformed.x;');
+      sh.fragmentShader = 'uniform vec3 partSkin;\nvarying float vCapPart;\nvarying float vCapX;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' +
+        '\t{ float pd = abs( vCapX ) * ' + g(mmPU) + ' / max( vCapPart, 0.001 );\n' +
+        '\t  diffuseColor.rgb *= mix( 1.0, ' + g(LP.tone || 1) + ', 1.0 - smoothstep( ' + g(0.5 * (LP.tone_mm || 8)) + ', ' + g(LP.tone_mm || 8) + ', pd ) );\n' +
+        '\t  diffuseColor.rgb = mix( diffuseColor.rgb, partSkin * ' + g(LP.skin_shade || 0.8) + ', 1.0 - smoothstep( ' + g(LP.skin_mm || 1) + ', ' + g((LP.skin_mm || 1) + (LP.fade_mm || 1)) + ', pd ) ); }');
+    };
+    capMat.customProgramCacheKey = () => 'cap-part' + JSON.stringify(LP);
+  }
   parts.cap = new THREE.Mesh(cg, capMat); group.add(parts.cap);
   // The strands: each drawn child stands for `hairs_per_strand` real hairs (about 9.6), so it is a ribbon that wide:
   // that many hairs of HAIR_MM side by side, turned to face the camera, and never under a pixel. (As one-pixel lines
@@ -592,7 +615,7 @@ function buildStyle(asset, tone, creatorMat) {
   }
   group.add(parts.strands);
   const segs = idx.length / 6;
-  return { group, parts, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone };
+  return { group, parts, partSkin, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone };
 }
 
 // The body the groom was draped on (creator_asset.py --body: the character's sections, as the groom's colliders read
@@ -684,6 +707,7 @@ function start(fc) {
         if (A.body) { b.parts.body = buildBody(A.body); b.group.add(b.parts.body); }
         note.textContent = ''; }
       if (b.tone !== fc.P.hairTone) { const c = new THREE.Color(fc.P.hairTone); b.capMat.color.copy(c).multiplyScalar(b.capShade || SCALP_SHADE); b.strandMat.color.copy(c); b.tone = fc.P.hairTone; changed = true; }
+      if (b.partSkin && !b.partSkin.fixed && b.skin !== fc.P.skinTone && fc.P.skinTone) { b.partSkin.value.set(fc.P.skinTone); b.skin = fc.P.skinTone; changed = true; }
       show(b.group, true);
       show(b.parts.lod0, mode === 'lod0'); show(b.parts.lod1, mode === 'lod1'); show(b.parts.lod2, mode === 'lod2');
       show(b.parts.cap, true); show(b.parts.strands, mode === 'strands');
