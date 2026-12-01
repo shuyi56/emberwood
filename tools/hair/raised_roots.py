@@ -6,7 +6,7 @@
 John 2026-12-01: "swap to the ponytail branch with the new raised roots and rework from there", "ReUse the same solved
 roots". The natural part's hang (part_lift.natural) holds each root to its styled place, fully over the first
 NAT_SET_MM[0] (20 mm) and not at all past NAT_SET_MM[1] (45 mm): the parting and the lift live in that first stretch.
-Those solved strands are reused as they are, not solved again: each root of the groom takes the shape of the nearest
+Those solved strands are reused as they are, not solved again: each root of the groom takes the shape of the NEAR nearest
 solved root on its own side of the part (moved onto its own root), fully up to HELD_MM and blended into its own solved
 strand by GONE_MM, the same set the hang used. Past GONE_MM the groom's own comb and volume stand.
 
@@ -30,6 +30,7 @@ KEEP_MM = 70.0              # kept of each solved strand (past GONE_MM, so the b
 HELD_MM, GONE_MM = 20.0, 45.0   # part_lift.NAT_SET_MM: the root set, full to here and gone by here
 AXIS_X = 0.0                # the part's x (scalp_field.AXIS[0])
 CLEAR_MM = 1.0              # no node nearer the skin than this
+NEAR = 4                    # solved roots mixed for each root
 
 
 def extract(hang, start, out):
@@ -60,9 +61,12 @@ def graft(Xr, n, roots, sg, sdf=None, path=DATA, sample=None):
     tp = np.arange(P.shape[1]) * ps
     for k in range(len(Xr)):
         sd = int(roots[k, 0] < AXIS_X)
-        dd, j = kd[sd].query(roots[k]); j = side[sd][j]
-        m = int(min(pn[j], P.shape[1]))
-        Q = P[j, :m] - P[j, 0] + roots[k]                      # (the solved strand, moved onto this root)
+        dd, jj = kd[sd].query(roots[k], k=NEAR); jj = side[sd][jj]
+        # (the NEAR nearest solved roots, by inverse distance: with the one nearest, neighbouring roots took different
+        # solved shapes and the part read as a stitched seam, top view 2026-12-01)
+        ww = 1.0 / np.maximum(dd, 1.5 * MM); ww = ww / ww.sum(); dd = dd[0]
+        m = int(min(pn[jj].min(), P.shape[1]))
+        Q = sum(w_ * (P[j, :m] - P[j, 0]) for w_, j in zip(ww, jj)) + roots[k]   # (the solved strands, moved onto this root)
         on = s <= tp[m - 1]
         Qs = np.c_[[np.interp(s[on], tp[:m], Q[:, c]) for c in range(3)]].T
         Xg[k, on] = w[on] * Qs + (1 - w[on]) * Xr[k, on]
