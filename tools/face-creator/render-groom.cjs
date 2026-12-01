@@ -25,6 +25,8 @@ const fs = require('fs'), path = require('path');
   await p.evaluate(([s, tone]) => { __fc.P.hairStyle = s; if (tone) __fc.P.hairTone = tone; __fc.update(); __hairFidelity.set('strands'); __hairFidelity.body(false); }, [style, process.env.HAIR_TONE || '']);
   await p.waitForFunction(s => __hairFidelity.built[s], style, { timeout: 300000 });
   await p.waitForFunction(() => !(__fc.P.skinLayers > 0) || __skin.B.done, null, { timeout: 900000 });
+  // VIEWS_EXTRA='{"back":{"az":180,"el":4,"dist":44,"ty":0.3}}' adds camera views (the creator has no back view)
+  if (process.env.VIEWS_EXTRA) await p.evaluate(x => Object.assign(__fc.VIEWS, JSON.parse(x)), process.env.VIEWS_EXTRA);
   for (const v of views) {
     await p.evaluate(v => __fc.setView(v, true), v);
     await p.waitForTimeout(2500);
