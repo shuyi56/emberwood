@@ -36,7 +36,9 @@ MM = SF.MM
 # can style, right now you pulled everything back", "This is the type of locks to aim for"): one section a side, from
 # the forehead's corner (|theta| 0.58) back over the temple (1.06), 8 mm deep, cut below the chin, split in three pieces
 # so it breaks into a few waves rather than one. Overrides the thin pieces of the guides above (followed the photo).
-PIECES = ((0.66, 0.08), (0.82, 0.08), (0.98, 0.08))
+# Round 14 (John, 2026-12-01: "should be two, one larger than the other"): the same span in two pieces, the larger at
+# the front (forehead corner to mid temple), a thinner one behind it over the temple.
+PIECES = ((0.73, 0.15), (0.97, 0.09))
 TH = (0.58, 1.06)        # (the span, for the gauges)
 DEPTH_MM = 8.0           # DRAFT: a section's depth back from the hairline
 END_Z = -0.02            # HH: the longest hairs' end, below the chin, as the photo's section (round 6 cut at the jaw,
@@ -56,7 +58,8 @@ def length_mm(roots):
 def piece_of(roots):
     """Which piece each root is in (0, 1, ... per side; the left side's numbers after the right's)."""
     th = SF.theta(roots)
-    k = np.argmin(np.abs(np.abs(th)[:, None] - np.array([p[0] for p in PIECES])[None]), axis=1)
+    # (by each piece's own span: the pieces differ in width, so the nearest middle is not the piece)
+    k = np.argmin(np.abs(np.abs(th)[:, None] - np.array([p[0] for p in PIECES])[None]) / np.array([p[1] for p in PIECES])[None], axis=1)
     return k + len(PIECES) * (th < 0)
 
 
