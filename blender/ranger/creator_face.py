@@ -22,9 +22,10 @@ What is ported, and from where (the research behind each number is in the named 
   - the lips in two layers: the creator's lip map (red: the lip, green: how wet, blue: the lip print) driving the
     lips thread's two-layer surface (skin_layers' LIP_ numbers: a smooth, short-scattering under layer and a coat
     with the grooves in its own normal), with the creator's own coat weights and roughness for this face
-  - the eye whites: the creator's painting (cream base, cream and cool patches, warm shade: apply-sclera-milk.py;
-    the vessels from the corners: apply-sclera-veins.py) on the eyeball, with the tear film as the coat. The creator's
-    warm self-glow stands in for light scattered inside the sclera; here the white scatters for real
+  - the eye whites: the creator's painting, an albedo map with no light painted in (apply-sclera-albedo.py; the
+    vessels from the corners: apply-sclera-veins.py) on the eyeball, with the tear film (over the white) and the cornea
+    (over the iris) as the coat. The creator's wrap light stands in for light scattered inside the sclera; here the
+    white scatters for real, at the reach worked out from Hammer et al. 1995
   - left out on purpose: the creator's baked cavity shade (the head's vertex colour; apply-shade-fix.py) and its
     wrapped light. Both stand in for occlusion and scatter, which Cycles traces; multiplied in, the shade would be
     counted twice (CAVITY = True puts it back, for a comparison)
@@ -51,8 +52,14 @@ PORE_DIST = PORE_DEPTH_MM / PORE_TILE_SPAN / UNIT_MM
 # the eye: the cornea's index (Le Grand's schematic eye, 1.376), and the tear film as the coat
 CORNEA_IOR = 1.376
 # the sclera's scatter. Sclera scatters far more than it absorbs, forward (g = 0.9: Hammer et al. 1995, Phys Med Biol
-# 40:963). EXPERIMENTAL: the reach (about 0.3 mm, red furthest) is set to the creator's glow, not measured
-SCLERA_SSS = dict(weight=1.0, radius=(1.0, 0.7, 0.5), scale=0.3 / UNIT_MM, anisotropy=0.9)
+# 40:963). The reach is 1/mu_eff = 1/sqrt(3 mu_a (mu_a + mu_s (1 - g))) from Hammer's fig. 7 (mu_s about 80 / 95 / 115
+# per mm and mu_a about 0.42 / 0.55 / 0.65 per mm at 650 / 550 / 450 nm): 0.31 / 0.25 / 0.21 mm for R / G / B
+SCLERA_SSS = dict(weight=1.0, radius=(1.0, 0.81, 0.68), scale=0.31 / UNIT_MM, anisotropy=0.9)
+# the wet coat: the tear film over the white (n 1.337, near water) and the cornea over the iris (1.376); roughness 0.07 on
+# the white (EXPERIMENT) and 0.03 on the cornea (King-Smith et al. 2014: corneal surface SD 0.13 um). The creator drives
+# its own coat from a per-eye map (apply-sclera-albedo.py), so its dumped clearcoat numbers are not used here
+TEAR_IOR = 1.337
+COAT_ROUGH = dict(cornea=0.03, white=0.07)
 CAVITY = False
 # looks: 'full'; 'clay' (one grey albedo, the relief and the lips' coat kept); 'zones' (each part of the face's
 # surface in its own flat colour: layered skin, lips, painted brows and lashes, eye make-up, eye white, iris)
@@ -322,9 +329,9 @@ def eye_material(D, k, look='full'):
     p.inputs['Roughness'].default_value = mt['roughness']
     p.inputs['IOR'].default_value = mt['ior']
     p.inputs['Specular IOR Level'].default_value = 0.5 * mt['specularIntensity']      # (three.js scales F0 by it; Blender's 0.5 is F0 as is)
-    p.inputs['Coat Weight'].default_value = mt['clearcoat']
-    p.inputs['Coat Roughness'].default_value = mt['clearcoatRoughness']
-    p.inputs['Coat IOR'].default_value = CORNEA_IOR
+    p.inputs['Coat Weight'].default_value = 1.0
+    L(N.maprange(white, 0, 1, COAT_ROUGH['cornea'], COAT_ROUGH['white']), p.inputs['Coat Roughness'])
+    L(N.maprange(white, 0, 1, CORNEA_IOR, TEAR_IOR), p.inputs['Coat IOR'])
     p.subsurface_method = 'RANDOM_WALK'
     L(N.math('MULTIPLY', white, SCLERA_SSS['weight']), p.inputs['Subsurface Weight'])
     p.inputs['Subsurface Radius'].default_value = SCLERA_SSS['radius']

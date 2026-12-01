@@ -13,9 +13,11 @@ EXPERIMENT marks a magnitude chosen here, with a sourced direction. Measured wit
      reflectance 0.53 to 0.59; round 1 at Lab 79 sat 8.5 L* over the skin, the photos 11.5 to 14); the Yellowing slider runs to Lab 74, 5, 13 (darker, redder, yellower with age: Russell
      et al. 2014; magnitude EXPERIMENT). Cream patches at half strength, nasal 1.5x temporal (pinguecula, nasal more than
      temporal: EyeWiki; ratio EXPERIMENT), only in the open fissure. Corner pink only in the last tenth of the fissure.
-  3. Limbus: the iris blends into the white over 0.17 R at the sides and 0.25 R top and bottom (photos 0.14 to 0.18 R;
-     the 1.2 mm blue-grey surgical limbus, narrower horizontally; vertical EXPERIMENT), centred at 1.04 R as measured, with
-     a grey-blue middle (Lab 73, -1, -3: EXPERIMENT). Limbal ring default 0.5 -> 0.1 (photos 1 L*, Peshek 2011 keeps a
+  3. Limbus: the iris ends crisply at the cornea's edge (over 0.06 R) and a grey-blue rim (Lab 64, -1, -4 at the edge, so the rise matches the photos' L* about 60 to 75 just
+     outside the iris: EXPERIMENT)
+     fades from it into the white over 0.15 R at the sides and 0.25 R top and bottom (photos 0.14 to 0.18 R; the 1.2 mm
+     blue-grey surgical limbus, narrower horizontally; vertical EXPERIMENT). Round 2 faded the iris itself over the whole
+     band and read out of focus. Limbal ring default 0.5 -> 0.1 (photos 1 L*, Peshek 2011 keeps a
      soft ring; round 1 at 0.15 measured 12.5 L*; EXPERIMENT). The painted lid shade on the iris comes off too.
   4. Vessels: the map 2048 wide (about 70 px per mm, measured on Ranger's iris at 17.6 px per mm at 512); widths in mm
      (tips 16 um across: Shi et al. 2019; trunks capped at 100 um: EXPERIMENT), drawn coverage-weighted (a vessel under
@@ -26,6 +28,9 @@ EXPERIMENT marks a magnitude chosen here, with a sourced direction. Measured wit
      0.13 um, optically smooth; the white's value EXPERIMENT); base specular 0.005 (tear film on epithelium, F0 0.0002);
      the emissive glow (which glowed in shadow) replaced by wrap lighting on the white only, wrap 0.25 (Green 2004,
      GPU Gems ch. 16; EXPERIMENT), which follows the light and its shadows.
+  6. Occlusion: the lids' and corners' shade, taken out of the colour in 1, comes back as an ambient-occlusion map, which
+     three.js applies to ambient and environment light only, so direct light and its shadows stay the renderer's: upper
+     lid down to 0.6, lower lid 0.8, corners 0.7 (EXPERIMENT; three.js casts no occlusion of its own there).
 Idempotent; anchored; writes nothing if an anchor is missing.
 """
 import sys
@@ -67,7 +72,7 @@ MAIN_EDITS = [
     ("limbal: 0.5, warm: 0.45,", "limbal: 0.1, warm: 0.45,"),
     ("    var e = dz > 0 ? dz / Math.max(Tp, 0.02) : -dz / Math.max(Bt, 0.02), up = dz > 0 ? e : 0, lo = dz < 0 ? e : 0, ru = Math.abs(u);\n",
      "    var e = dz > 0 ? dz / Math.max(Tp, 0.02) : -dz / Math.max(Bt, 0.02), up = dz > 0 ? e : 0, lo = dz < 0 ? e : 0, ru = Math.abs(u);\n"
-     "    var SOCK = !!(E && E.S);      // " + MARK + " (a globe in a socket: no light painted in, the renderer shades it)\n"
+     "    var SOCK = !!(E && E.S); ao = 1;      // " + MARK + " (a globe in a socket: no light painted in, the renderer shades it)\n"
      "    if (!SOCK) {\n"),
     ("    blendTo(sc, [250, 236, 230], 0.5 * Math.exp(-Math.pow((lo - 0.93) / 0.025, 2)) * sm(0.97, 0.7, ru));      // (the tear meniscus: a wet bright line along the lower lid)\n",
      "    blendTo(sc, [250, 236, 230], 0.5 * Math.exp(-Math.pow((lo - 0.93) / 0.025, 2)) * sm(0.97, 0.7, ru));      // (the tear meniscus: a wet bright line along the lower lid)\n    }\n"),
@@ -78,26 +83,33 @@ MAIN_EDITS = [
      "    var wx = s * u * RX, wz = dz + u * RX * P.tilt, rr = Math.hypot(wx - icx * s, wz - icz), ai = clamp((IR - rr) * 520 + 0.5, 0, 1);\n",
      "    if (!SOCK) { blendTo(sc, [140, 70, 64], cs * 0.55 * sm(0.42, 0.76, ru)); blendTo(sc, [44, 18, 17], cs * 0.8 * sm(0.6, 0.87, ru)); }\n"
      "    var wx = s * u * RX, wz = dz + u * RX * P.tilt, rr = Math.hypot(wx - icx * s, wz - icz), ai = clamp((IR - rr) * 520 + 0.5, 0, 1);\n"
-     "    if (SOCK) {      // (the limbus: 10-90 % over 0.17 R at the sides, 0.25 R top and bottom, centred at 1.04 R, grey-blue in its middle)\n"
-     "      var s2 = rr > 1e-6 ? Math.pow((wz - icz) / rr, 2) : 0, lw = 0.17 + 0.08 * s2, lq = rr / IR;\n"
-     "      blendTo(sc, [175, 180, 185], 0.45 * Math.exp(-Math.pow((lq - 1.04) / (0.45 * lw), 2)));\n"
-     "      ai = 1 - sm(1.04 - 0.8 * lw, 1.04 + 0.8 * lw, lq);\n"
+     "    if (SOCK) {      // (the limbus: the iris ends crisply at the cornea's edge; a grey-blue rim outside it fades into the white over\n"
+     "      // 0.15 R at the sides and 0.25 R top and bottom, so the whole rise spans about 0.15 R as in the photos)\n"
+     "      var s2 = rr > 1e-6 ? Math.pow((wz - icz) / rr, 2) : 0, lw = 0.15 + 0.1 * s2, lq = rr / IR;\n"
+     "      blendTo(sc, [150, 155, 162], 0.8 * (1 - sm(0.99, 1.0 + lw, lq)));\n"
+     "      ai = 1 - sm(0.965, 1.025, lq);\n"
+     "      if (ad) ao = (1 - 0.4 * sm(0.5, 1.0, up)) * (1 - 0.2 * sm(0.7, 1.0, lo)) * (1 - 0.3 * sm(0.62, 0.84, ru));      // (occlusion by the lids and the corners, for ambient light only)\n"
      "    }\n"),
     ("sh = 1 - 0.22 * sm(0.55, 1.0, up) - 0.08 * sm(0.7, 1.0, lo);",
      "sh = SOCK ? 1 : 1 - 0.22 * sm(0.55, 1.0, up) - 0.08 * sm(0.7, 1.0, lo);"),
     ("    var o = i * 4; d[o] = sc[0]; d[o + 1] = sc[1]; d[o + 2] = sc[2]; d[o + 3] = 255;\n  }\n  c2.putImageData(im, 0, 0);\n}",
      "    var o = i * 4; d[o] = sc[0]; d[o + 1] = sc[1]; d[o + 2] = sc[2]; d[o + 3] = 255;\n"
      "    if (cd) { cd[o] = 255 * lerp(0.55, 0.62, ai); cd[o + 1] = 255 * lerp(0.07, 0.03, ai); cd[o + 2] = 0; cd[o + 3] = 255; }      // (coat: strength in R, roughness in G)\n"
-     "  }\n  c2.putImageData(im, 0, 0);\n  if (cd) { ccv.getContext('2d').putImageData(cim, 0, 0); eyeCcTexs[ck].needsUpdate = true; }\n}"),
+     "    if (ad) { ad[o] = ad[o + 1] = ad[o + 2] = 255 * ao; ad[o + 3] = 255; }\n"
+     "  }\n  c2.putImageData(im, 0, 0);\n  if (cd) { ccv.getContext('2d').putImageData(cim, 0, 0); eyeCcTexs[ck].needsUpdate = true; }\n"
+     "  if (ad) { eyeAoCanvases[ck].getContext('2d').putImageData(aim, 0, 0); eyeAoTexs[ck].needsUpdate = true; }\n}"),
     ("  var T = cache.sclera, I = cache.iris, c2 = canvas.getContext('2d'), im = c2.createImageData(EW, EH), d = im.data;",
      "  var T = cache.sclera, I = cache.iris, c2 = canvas.getContext('2d'), im = c2.createImageData(EW, EH), d = im.data;\n"
-     "  var ck = typeof eyeCanvases !== 'undefined' ? eyeCanvases.indexOf(canvas) : -1, ccv = ck >= 0 ? eyeCcCanvases[ck] : null, cim = ccv ? ccv.getContext('2d').createImageData(EW, EH) : null, cd = cim ? cim.data : null;"),
+     "  var ck = typeof eyeCanvases !== 'undefined' ? eyeCanvases.indexOf(canvas) : -1, ccv = ck >= 0 ? eyeCcCanvases[ck] : null, cim = ccv ? ccv.getContext('2d').createImageData(EW, EH) : null, cd = cim ? cim.data : null;\n"
+     "  var aim = ccv ? eyeAoCanvases[ck].getContext('2d').createImageData(EW, EH) : null, ad = aim ? aim.data : null, ao = 1;"),
     ("var eyeMats = eyeTexs.map(function (t) { return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.04, ior: 1.38, specularIntensity: 0.6, envMapIntensity: 1.0 }); });",
      "/* " + MARK.strip('/* ') + " the wet coat: strength and roughness from a per-eye map (cornea 0.62 and 0.03, white 0.55 and 0.07), base specular\n"
      "   near zero (tear film on epithelium), see apply-sclera-albedo.py */\n"
      "var eyeCcCanvases = [document.createElement('canvas'), document.createElement('canvas')];\n"
      "var eyeCcTexs = eyeCcCanvases.map(function (c) { c.width = EW; c.height = EH; var t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t; });\n"
-     "var eyeMats = eyeTexs.map(function (t, k) { return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.22, clearcoat: 1, clearcoatMap: eyeCcTexs[k], clearcoatRoughness: 1, clearcoatRoughnessMap: eyeCcTexs[k], ior: 1.38, specularIntensity: 0.005, envMapIntensity: 1.0 }); });"),
+     "var eyeAoCanvases = [document.createElement('canvas'), document.createElement('canvas')];\n"
+     "var eyeAoTexs = eyeAoCanvases.map(function (c) { c.width = EW; c.height = EH; return new THREE.CanvasTexture(c); });\n"
+     "var eyeMats = eyeTexs.map(function (t, k) { return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.22, clearcoat: 1, clearcoatMap: eyeCcTexs[k], clearcoatRoughness: 1, clearcoatRoughnessMap: eyeCcTexs[k], aoMap: eyeAoTexs[k], aoMapIntensity: 1, ior: 1.38, specularIntensity: 0.005, envMapIntensity: 1.0 }); });"),
     (r"""    sh.fragmentShader = 'uniform float eyeGlow;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  float egl = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));\n  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.2, 0.15, 0.1) * smoothstep(0.22, 0.6, egl) * eyeGlow;');""",
      r"""    // (no emissive glow: wrap lighting on the white only (Green 2004), so the scatter follows the light and its shadows)
     var lp = THREE.ShaderChunk.lights_physical_pars_fragment, la = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );\n}\nvoid RE_IndirectDiffuse_Physical';
