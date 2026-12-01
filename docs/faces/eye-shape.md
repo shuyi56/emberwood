@@ -172,9 +172,21 @@ fissure keeps its width, to 0.01 mm.
 has the inner corner rounder and wider than the outer, as the anatomy says. Sheet: `python3
 tools/face-creator/eye-curves/cusp_sheet.py OUT.png`.
 
-**Clay.** The cusps show on the clay at the inner corner (the tip blunts round the caruncle). The outer corner reads
-blunt in every clay render, plain or with cusps: the mesh there ends the margin strip in a short upright edge, so a
-sharp outer curve cannot show until `orbitCarve` closes the lateral commissure on the globe. That is the next step, a
-mesh change, not a curve change.
+**In the creator (applied, `apply-canthus-cusps.py`).** Measured first on the carved socket (the wet ring of the live
+Ranger, front view): `orbitCarve` smoothed the wet line's corners with 40 Laplacian passes, which rounded both corners
+alike (about 0.6 mm) and stopped the wet line 0.74 mm short of the outer corner and 0.61 mm short of the inner. That
+was the blunt outer corner in the clay, whatever curve was drawn. The smoothing is gone; `orbitWetLine` builds the
+wet line with the cusps above (inner tip radius 1.0 mm, outer 0.4 mm, `ORBIT_LIFE.canthus_r_med` and
+`canthus_r_lat`), the lids stretched across with their heights kept so the tips land on the measured corners. After:
+wet tips at 13.24 and -15.38 mm from the pupil against corners at 13.20 and -15.33 (the spokes' spacing). The gauge's
+canthus depths move 0.3 mm back (lateral 8.97 to 9.31 mm behind the corneal apex, medial 10.17 to 10.45) because the
+tips now reach round the ball. Blender: mirrored in `blender/shared/orbit.py` (`wet_line`), checked headless on the
+test head (tips 13.30 and -15.39 against 13.20 and -15.33, margin median 2.00 mm).
 
-**Status: EXPERIMENTAL**, previewed only; not in the creator.
+**Open: the pocket beside the inner corner** (the sclera thread's sections, John's "not fitting properly"). The inner
+canthus sits 3.3 mm nasal of the ball's edge, 2.3 mm in front of its centre, and the skin beside it climbs from 3 mm to
+8 mm in front of the ball's centre within 0.9 mm sideways, then to 13.5 mm within 3 mm: a near-upright wall that
+leaves a deep well in front of the caruncle. The skin field (`orbitSkinField`) needs the medial canthal slope set from
+a measured reference (a 3/4 or profile photo with refmeasure, or a 3D landmark set with endocanthion depth), not by eye.
+
+**Status:** the corner shapes are in the creator; the lid-curve variants of section 6 stay EXPERIMENTAL.

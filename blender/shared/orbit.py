@@ -40,6 +40,8 @@ LIFE = {
     'iris_back': 0.5,        # the iris lies this far behind the limbus's plane
     'film': 0.06,            # the tear film between the lids and the ball
     'margin_t': 2.0,         # the lid's thickness at its margin (Entokey, Anatomy of the Eyelids: about 2 mm)
+    'canthus_r_med': 1.0,    # the inner corner's tip radius: "slightly rounded" round the caruncle (docs/faces/eye-shape.md 7)
+    'canthus_r_lat': 0.4,    # the outer's: "sharply peaked", the floor the margin tapered to 0.4 mm allows
     'lid_t': 1.4,            # the skin and muscle of the lid over the ball, away from the margin
     'cover_up': 1.5,         # the upper lid covers this much of the top of the iris
     'cover_lo': 0.3,         # and the lower lid this much of its foot
@@ -166,7 +168,7 @@ def spec(H, ipd, pupil_z, front_y, scale=1.0, tilt=0.092, life=None, almond=None
          'margin_t': Lf['margin_t'] * e, 'lid_t': Lf['lid_t'] * e,
          'med': med, 'lat': lat, 'a': a, 'xc': xc, 'lift': lift, 'tilt': tilt, 'kt': kt, 'kb': kb,
          'crease': Lf['crease'] * e, 'crease_d': Lf['crease_d'] * e, 'lower_fold': Lf['lower_fold'] * e,
-         'caruncle_w': Lf['caruncle_w'] * e,
+         'caruncle_w': Lf['caruncle_w'] * e, 'canthus_r_med': Lf['canthus_r_med'] * e, 'canthus_r_lat': Lf['canthus_r_lat'] * e,
          'lid_u': us, 'lid_top': ht, 'lid_bot': hb,
          'measured': {'brow_y': brow, 'cheek_y': cheek, 'apex_y': apex_y, 'pupil_z': pupil_z,
                       'fissure_mm': 2 * a / mm, 'aperture_mm': None}}
@@ -185,6 +187,62 @@ def margin_point(S, xl, top):
         return xl, zline + h
     h = S['kb'] * S['a'] * np.interp(u, S['lid_u'], S['lid_bot'])
     return xl, zline - h
+
+
+def _arc(C):
+    return np.concatenate([[0], np.cumsum(np.hypot(*np.diff(C, axis=0).T))])
+
+
+def _cusp_blend(A, SA, B, SB, t):
+    def at(C, S_, s):
+        i = int(np.clip(np.searchsorted(S_, s) - 1, 0, len(C) - 2)); f = (s - S_[i]) / max(1e-12, S_[i + 1] - S_[i])
+        tg = C[min(len(C) - 1, i + 2)] - C[max(0, i - 1)]
+        return C[i] + (C[i + 1] - C[i]) * f, tg / np.linalg.norm(tg), i + 1
+    pa, ta, ia = at(A, SA, t); pb, tb, ib = at(B, SB, t)
+    m = 1.2 * np.linalg.norm(pb - pa)
+    s = np.linspace(0, 1, 121)[:, None]
+    H0 = 1 - 10 * s**3 + 15 * s**4 - 6 * s**5; H1 = s - 6 * s**3 + 8 * s**4 - 3 * s**5
+    H4 = -4 * s**3 + 7 * s**4 - 3 * s**5; H5 = 10 * s**3 - 15 * s**4 + 6 * s**5
+    return H0 * pa - H1 * ta * m + H4 * tb * m + H5 * pb, ia, ib
+
+
+def _abs_curv(Q):
+    d1 = np.gradient(Q, axis=0); d2 = np.gradient(d1, axis=0)
+    return np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.maximum(1e-30, np.hypot(d1[:, 0], d1[:, 1]) ** 3)
+
+
+def _round_corner(A, B, r):
+    """A, B: the two lids from their shared corner outward. A quintic blend leaving each lid in its own direction
+    with no curvature (G2), its setback solved so its tightest radius is r. Returns (A', B', tip)."""
+    SA, SB = _arc(A), _arc(B)
+    lo, hi = 1e-6, 0.45 * min(SA[-1], SB[-1])
+    for _ in range(40):
+        t = 0.5 * (lo + hi)
+        if 1 / max(1e-30, _abs_curv(_cusp_blend(A, SA, B, SB, t)[0])[3:-3].max()) < r: lo = t
+        else: hi = t
+    Q, ia, ib = _cusp_blend(A, SA, B, SB, hi)
+    k = _abs_curv(Q); k[:3] = 0; k[-3:] = 0; j = int(np.argmax(k))
+    return np.vstack([Q[:j + 1][::-1], A[ia:]]), np.vstack([Q[j:], B[ib:]]), Q[j]
+
+
+def wet_line(S, n=800):
+    """The wet line with its corners as the canthi are: the medial a soft U round the caruncle (tip radius
+    canthus_r_med), the lateral a sharp peak (canthus_r_lat); the lids stretched across (heights kept) until the
+    rounded tips sit on the measured corners. Returns (up: lateral -> medial, lo: medial -> lateral), [n', 2] each,
+    x absolute. The face creator's orbitWetLine (apply-canthus-cusps.py)."""
+    cx, cz = S['centre'][0], S['centre'][2]
+    a2, xc2 = S['a'], S['xc']
+    for _ in range(6):
+        xl = np.linspace(xc2 + a2, xc2 - a2, n); u = (xl - xc2) / a2
+        zl = cz - S['lift'] + S['tilt'] * xl
+        up = np.stack([cx + xl, zl + S['kt'] * S['a'] * np.interp(u, S['lid_u'], S['lid_top'])], 1)
+        lo = np.stack([cx + xl, zl - S['kb'] * S['a'] * np.interp(u, S['lid_u'], S['lid_bot'])], 1)[::-1]
+        A1, B1, tl = _round_corner(up, lo[::-1], S['canthus_r_lat'])
+        A2, B2, tm = _round_corner(A1[::-1], B1[::-1], S['canthus_r_med'])
+        dl, dm = cx + S['lat'] - tl[0], tm[0] - (cx - S['med'])
+        if max(abs(dl), abs(dm)) < 0.005 * S['mm']: break
+        a2 += 0.5 * (dl + dm); xc2 += 0.5 * (dl - dm)
+    return A2[::-1], B2
 
 
 # ------------------------------------------------------------------------------------------------ 2. the bed
@@ -469,9 +527,7 @@ def carve(G, Z, TH, block, S, head_y, out_rings=26, in_rings=9, side=1):
     cx, cy, cz = S['centre']
     # the wet line, in the front view: the upper lid from the outer corner to the inner, the lower lid back; each
     # half resampled by arc length to the border's half, so each spoke runs from the border to the lid
-    xs = np.linspace(S['lat'], -S['med'], 800)
-    up = np.stack(margin_point(S, xs, True), 1)
-    lo = np.stack(margin_point(S, xs[::-1], False), 1)
+    upw, low = wet_line(S, 800)          # (the corners rounded as the canthi are: wet_line)
     # (by the border's own arc length, so the spokes run roughly straight in from it)
     def by_border(L, Bh):
         sb = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(Bh, axis=0), axis=1))])
@@ -485,16 +541,11 @@ def carve(G, Z, TH, block, S, head_y, out_rings=26, in_rings=9, side=1):
         fl = (ang_l - ang_l[0]) / (ang_l[-1] - ang_l[0])
         f = 0.5 * sb + 0.5 * np.interp(fa, fl, sl)
         return np.stack([np.interp(f, sl, L[:, 0]), np.interp(f, sl, L[:, 1])], 1)
-    Mu = by_border(np.stack([cx + up[:, 0], up[:, 1]], 1), B[:nh + 1])
-    Ml = by_border(np.stack([cx + lo[:, 0], lo[:, 1]], 1), np.concatenate([B[nh:], B[:1]]))
+    Mu = by_border(upw, B[:nh + 1])
+    Ml = by_border(low, np.concatenate([B[nh:], B[:1]]))
     M = np.concatenate([Mu[:-1], Ml[:-1]])                     # [nb, 2], corners at 0 and nh
-    # (each corner rounded over a few spokes, about a millimetre across: a corner in one vertex is a fold where
-    # the two lids' margins meet face to face)
-    tt_ = np.arange(nb)
-    frac_ = np.minimum(tt_ % nh, nh - tt_ % nh)
-    wr = np.exp(-(frac_ / 4.0) ** 2)[:, None]
-    for _ in range(40):
-        M = M + 0.5 * wr * (0.5 * (np.roll(M, 1, 0) + np.roll(M, -1, 0)) - M)
+    # (no smoothing of the corners here any more: it rounded both alike to about 0.6 mm and cut each end of the
+    # opening short; wet_line now rounds each corner as its canthus is)
     upper = np.zeros(nb, bool)
     upper[1:nh] = True
     # ---- the lash line: the wet line (M, on the ball) pushed out along the ball's normal by the margin's thickness,
