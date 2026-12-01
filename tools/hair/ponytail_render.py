@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scalp_field as SF  # noqa: E402
 import ponytail_flow as PF  # noqa: E402
+import stage_cache as SC  # noqa: E402
 import render as RD  # noqa: E402
 
 NODES = 150                 # nodes per drawn fibre, even by length (3 mm on the longest)
@@ -25,6 +26,13 @@ RR_JIT = 0.06               # DRAFT: and along its radius (share of the bundle's
 FRONT_COPIES = 4            # the fringe and the lock are drawn finer, as render.py's FRONT_BOOST draws the front
 FRONT_SPREAD = 0.012        # HH: a front copy's offset from its root's line (about 1.3 mm each way)
 CUT_JIT = 0.10              # render.py's cut jitter: tips end within the last 10% of the length
+# The tied hair's front row drawn HAIRLINE_BOOST times as many strands within HAIRLINE_MM of the hairline (drawing
+# density only, as render.py's FRONT_BOOST: each strand carries its share of the root's hairs). Pulled back, the first
+# centimetre is covered only by the hair rooted in it, and at the field's density the scalp cap showed between the
+# strands there as a brown band (round 8 close-up from above; John's photos: the slicked front is opaque to the
+# hairline). DRAFT.
+HAIRLINE_BOOST = 2
+HAIRLINE_MM = 12.0
 
 
 def resample(p, n=NODES, keep=1.0):
@@ -38,29 +46,35 @@ def fibres(head, per_root=3, seed=7):
     B = PF.build(head)
     FF = PF.free_fall(B)
     psi, rr = PF.bundle_places(B)
-    rng = np.random.default_rng(seed)
+    # Every random draw belongs to its own root and copy (SC.unit_hash), not to its place in the run's one stream: drawn
+    # from the stream, moving a few roots from one basin to another changed every later hair's cut and offset, so the
+    # root solve could reuse none of them (John, 2026-11-30: "fix reuse")
+    pk = SC.point_keys(B['P'])
+    u = lambda i, c, j: float(SC.unit_hash(pk[i:i + 1] * 31 + c * 7 + j, seed)[0])
+    nrm = lambda i, c, j: float(np.sqrt(-2 * np.log(max(u(i, c, j), 1e-12))) * np.cos(2 * np.pi * u(i, c, j + 1)))
     paths, hairs, basin = [], [], []
     for i in np.where(B['basin'] == 0)[0]:
         p0, r0 = psi[i], rr[i]
-        for c in range(per_root):
+        nc = per_root * (HAIRLINE_BOOST if B['inside_mm'][i] < HAIRLINE_MM and B['P'][i, 1] < 0 else 1)
+        for c in range(nc):
             if c:
-                psi[i] = p0 + rng.normal(0, PSI_JIT); rr[i] = float(np.clip(r0 + rng.normal(0, RR_JIT), 0.0, 1.0))
+                psi[i] = p0 + PSI_JIT * nrm(i, c, 0); rr[i] = float(np.clip(r0 + RR_JIT * nrm(i, c, 2), 0.0, 1.0))
             pts, _ = PF.strand(B, FF, psi, rr, i)
-            paths.append(resample(pts, keep=1 - CUT_JIT * rng.random())); hairs.append(B['hairs'][i] / per_root)
+            paths.append(resample(pts, keep=1 - CUT_JIT * u(i, c, 4))); hairs.append(B['hairs'][i] / nc)
             basin.append(0)
         psi[i], rr[i] = p0, r0
     for i in np.where(B['basin'] == 1)[0]:
         pts = PF.bang_line(B, i, k=32)
         for c in range(FRONT_COPIES):
-            off = (rng.random(3) - 0.5) * FRONT_SPREAD * (c > 0)
-            paths.append(resample(pts + off, keep=1 - 0.04 * rng.random())); hairs.append(B['hairs'][i] / FRONT_COPIES)
+            off = (np.array([u(i, c, 5), u(i, c, 6), u(i, c, 7)]) - 0.5) * FRONT_SPREAD * (c > 0)
+            paths.append(resample(pts + off, keep=1 - 0.04 * u(i, c, 8))); hairs.append(B['hairs'][i] / FRONT_COPIES)
             basin.append(1)
     for k, (nm, cfg) in enumerate(PF.LOOSE.items()):
         for i in np.where(B['basin'] == 2 + k)[0]:
             pts = PF.loose_line(B, i, cfg['len'])
             for c in range(FRONT_COPIES):
-                off = (rng.random(3) - 0.5) * FRONT_SPREAD * (c > 0)
-                paths.append(resample(pts + off, keep=1 - 0.04 * rng.random())); hairs.append(B['hairs'][i] / FRONT_COPIES)
+                off = (np.array([u(i, c, 5), u(i, c, 6), u(i, c, 7)]) - 0.5) * FRONT_SPREAD * (c > 0)
+                paths.append(resample(pts + off, keep=1 - 0.04 * u(i, c, 8))); hairs.append(B['hairs'][i] / FRONT_COPIES)
                 basin.append(2 + k)
     return np.array(paths), np.array(hairs), np.array(basin), B
 

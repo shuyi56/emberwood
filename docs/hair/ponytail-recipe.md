@@ -153,6 +153,16 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
 - `--mid-layer` (`hair_layers.py`): coverage, mid, top. 40% of fibres gathered into clumps under the loose top. Build
   hair from the inside out: an opaque base layer, then breakup, then flyaways (Unreal Hair Card Generator layers;
   80.lv game-hair articles).
+- `--root-solve` (`root_solve.py`, after `--volume`): the roots solved in 3D, ported from the wavy hair (PR #99). Each
+  hair leaves the skin in the scalp field's growth direction at its exit angle (15 deg frontal, 12.5 lateral, 35
+  mid-scalp) and turns into the comb over the bend length a tensioned rod leaves, lambda = sqrt(E I / T): E 3.9 GPa,
+  80 um shaft, T the tail's weight per hair times PRETENSION (11, calibrated to the photo's 6.6 mm of hair over the
+  vertex; lambda about 6 mm). The turn goes over the skin's normal, never sideways. All roots settle in one
+  hang_rods solve (contact, friction, the stack as a floor, hair-on-hair fill), the combed line held lightly past the
+  turn. Replaces hair_volume's drawn 2 mm root stand. About 22 min, cached. Gauges print before and after: exit angle
+  against the field, heading against the growth, turn left at 1, 2, 3 lambda against exp(-k), crown height against
+  the photo, nodes under the skin. `--root-debug FILE --until-roots` is the quick mode for the root overlays.
+- `--cache DIR`: every stage after the fibres is cached on its own inputs and code (`stage_cache.py`).
 - `--trim` (`hair_trim.py`): the fringe and the loose locks cut to a line, point cut.
 - `--join-blend`, `--join-zigzag`: where the fringe meets the hair swept back from it, both sets leave the line, so
   cover is thinnest there. Thicken the swept-back hair at the join and interleave the two root sets with a zigzag
@@ -162,6 +172,48 @@ Each flag is one stage, in the order a stylist would do it. Leave a flag off to 
 - `--noise` (`noise_round.py`): lock noise shared within a lock, then smaller strand noise, then a few flyaways; all
   square to the hair, growing from the root. Keep it long and quiet for straight hair (short, strong noise read as
   frizz: rejection logged).
+- `--front-locks` (`front_locks.py`, with `root_solve.hang_free`): the front brushed back into the tie, with a thin
+  strip at each side hairline left out and hung from its own roots as curls (nothing is drawn: "let the locks come
+  from unbound hair from the roots"). Left out when tying, thin strands at the temples (HairsAide), jawline length or
+  shorter (Hershesons). The root solve keeps each solved hair by its root and re-solves only the changed hairs and
+  their neighbours (`root_solve._reuse`): 118 s instead of 1010 s when 34 hairs changed. Every random draw on the
+  way (root tilt, stack lift, cut length, copy offsets) is tied to its own root with `stage_cache.unit_hash`; drawn
+  from a shared stream, one moved root reshuffled all the rest and nothing could be reused.
+  Since round 5 (John's photo of a sleek pony with a loose front section) it is one section a side, from the
+  forehead's corner over the temple, 8 mm deep, cut below the chin, with a long soft wave (radius 7, pitch 110 mm).
+  Its start shape lies on the temple skin from the root and leaves the head at the cheekbone (`root_solve._coils`):
+  dropped plumb from the exit, it stood 13 mm off the cheek and read as a lock stuck onto the hairline. Reuse tests
+  contact within 2.5 mm and away from the tie, where every hair meets every other.
+- In order, as a stylist works (John, 2026-12-01: "roots not pulled back first, then only pull back some section"):
+  step 1, `loose_hang.py HEAD OUT --front-locks` hangs every root's hair loose (one guide per three roots, every
+  front-section hair its own), on the head, neck, shoulders and back, and writes `loose.npz`; steps 2 and 3,
+  `bangs_creator_asset.py ... --front-locks --loose OUT/loose.npz` pulls the tie sections back and starts the
+  left-out section from its loose hang, settling it again on the tied hair (`root_solve.hang_free(start=...)`),
+  unstyled. Step 4, `--style`: from that settled hang the section is gathered into its pieces and set in a soft
+  wave per piece (`root_solve._style`, `STYLE`), each hair keeping its length, and settled again.
+- `--mid-layer` with `--front-locks` (`hair_layers.sleek`): the tied front as combed lanes over a fine inner fuzz.
+  Each lane is lit as a low ridge (`LANE_TILT`) with darker seams (`LANE_SEAM`); the page draws each hair tapered at
+  its root (`look.root_taper_mm`: square ribbon ends read as spikes at the hairline) and the fuzz fine
+  (`look.mid_w`). The first 12 mm behind the front hairline is drawn twice as dense (`ponytail_render.HAIRLINE_BOOST`),
+  or the cap shows between the strands there. `--no-sleek` falls back to the mid layer.
+- The hair shell (`bangs_creator_asset.hair_shell`, with the sleek front): the cap is raised to the top of the combed
+  hair (the 92nd percentile of the top layer's height, from zero at the hairline over 12 mm) and the page draws it with
+  as polygon hair (`look.shell_hair`, Scheuermann 2004: the hair's colour times stretched noise along the flow, a
+  softened diffuse `saturate(lerp(0.25, 1, N.L))`, per-vertex occlusion, two highlights on tangents shifted along the
+  normal, the secondary in the hair's colour and broken by noise), with the highlights faded out toward the hairline
+  (Epic's Photorealistic Character lowers specularity toward the scalp). Its amounts are set by measuring the head's
+  hair against the tail's in the same render. Do not draw it with the strands' own shader: the scattered-light terms
+  sum on a closed surface into a dark saturated helmet (round 25, rejected). The drawn strands are too few to close a combed
+  sheet (about 60 cross the top seen from the front), so without it the front view is a brush of separate strands.
+  Check a shading fault there by drawing each layer alone and each strand attribute in false colour before changing
+  a tone: the dark dashes of rounds 19 to 24 were the strands at their true tone on a shell painted as a matt
+  surface, which only matches a fibre from one side (a fibre is lit across, not along: Kajiya & Kay 1989).
+- `--bang-comb` (`bang_comb.py`, after `--noise`): the fringe combed and cut as a stylist finishes a curtain fringe,
+  replacing `--trim`'s fringe cut (which ran before the noise and the root solve, so both moved the ends again). Comb
+  forward, each fibre's heading drawn to its neighbours' and the tip's flick combed out (Sam Villa, twist cut fringe);
+  fibres that end above `hair_trim.line` grown on to it ("cut longer first", behindthechair); then the umbrella cut on
+  that line with a point cut (Kenra, Fringe 101). `bang_comb.gauge` reports tip kick, strays against neighbours and
+  the tips against the line by |x|.
 
 ## 6. How the tail's locks diverge toward the ends
 
