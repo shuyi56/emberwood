@@ -710,6 +710,10 @@ WAVE_OUT_Z = 0.57           # MEASURED on the photo 2026-11-29: the outline's fi
                             # height at which the sides' wave is first fully out (it was at the release, z 0.56, where the wave
                             # has no size yet, so the first curve seen was a whole wave lower, at the chin); it grows in from
                             # the release (WAVE start_z) to full by the cheekbone (full_z)
+NAPE_HUG = (0.95, 0.55, 1.6, 0.8, 0.18)   # John 2026-12-01 (yes, close the hollow at the nape): the share of the gap
+                            # over the neck closed for the innermost and the outermost layer, from the angle round the
+                            # body (rad) over this range, and over this drop (HH) below where the hair leaves the head.
+                            # STYLE. () to turn it off
 BODY_AT_Z = -0.40           # where the tent from the head lands: the mannequin's shoulder (its neck is bare from the chin
                             # to z -0.3; the Warden's collar put the 'shoulder' at -0.15)
 
@@ -1540,6 +1544,13 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
         over0 = max(float(floor[0] - r0[q]), 0.0)                        # (the floor meets the head where the hair leaves it)
         fl0 = floor - over0 * np.exp(-np.arange(len(z)) / (FAIR_MM / SEG_MM))
         out_ = tent + flare
+        if not front[q] and NAPE_HUG:
+            # (behind the neck the tent from the occiput to the upper back bridged a hollow 26 to 62 mm deep over the
+            # nape: the 3/4 view looked past the side hair into it, John 2026-12-01 "what causes this". The back fall
+            # closes in onto the neck below the skull, the under layers most, as hair lies on the hair beneath it)
+            wb = np.clip((a - NAPE_HUG[2]) / NAPE_HUG[3], 0, 1)
+            k = SF.sm(rel[q, 2], rel[q, 2] - NAPE_HUG[4], z) * wb * (NAPE_HUG[0] + (NAPE_HUG[1] - NAPE_HUG[0]) * d[q])
+            out_ = out_ - np.maximum(out_ - fl0, 0.0) * k
         if inner[q] and not ON_TOP['on']:                                # (on the neck while it turns; out to the fall's course below)
             out_ = fl0 + (out_ - fl0) * (INNER_LOCKS['loose'] + (1 - INNER_LOCKS['loose']) * SF.sm(INNER_LOCKS['turn_z'][1] + 0.25, INNER_LOCKS['turn_z'][1] - 0.25, z))
         R = np.maximum(fl0, out_)
