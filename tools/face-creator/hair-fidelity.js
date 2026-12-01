@@ -291,9 +291,13 @@ function buildStyle(asset, tone, creatorMat) {
     capMat.onBeforeCompile = sh => {
       if (prev) prev(sh);
       sh.uniforms.partSkin = partSkin;
-      sh.vertexShader = 'attribute float capPart;\nvarying float vCapPart;\nvarying float vCapX;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCapPart = capPart; vCapX = transformed.x;');
-      sh.fragmentShader = 'uniform vec3 partSkin;\nvarying float vCapPart;\nvarying float vCapX;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' +
-        '\t{ float pd = abs( vCapX ) * ' + g(mmPU) + ' / max( vCapPart, 0.001 );\n' +
+      sh.vertexShader = 'attribute float capPart;\nvarying float vCapPart;\nvarying float vCapX;\nvarying float vCapZ;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCapPart = capPart; vCapX = transformed.x; vCapZ = transformed.z;');
+      sh.fragmentShader = 'uniform vec3 partSkin;\nvarying float vCapPart;\nvarying float vCapX;\nvarying float vCapZ;\nfloat partN( float x ) { float i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( fract( sin( i * 91.7 ) * 43758.5453 ), fract( sin( ( i + 1.0 ) * 91.7 ) * 43758.5453 ), f ); }\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' +
+        // (look.part.zig_mm, zig_w: the line wanders by up to zig_mm off the midline and its width by zig_w, over about
+        // zig_len mm along it, as the hairs either side lie over its edges unevenly. A ruled even stripe of skin read as
+        // a bald strip, John 2026-12-01 "it's bald now")
+        '\t{ float al = vCapZ * ' + g(mmPU) + ' / ' + g(LP.zig_len || 4) + ';\n' +
+        '\t  float pd = abs( vCapX * ' + g(mmPU) + ' - ' + g(LP.zig_mm || 0) + ' * ( 2.0 * partN( al ) - 1.0 ) ) / max( vCapPart, 0.001 ) / ( 1.0 + ' + g(LP.zig_w || 0) + ' * ( 2.0 * partN( 1.7 * al + 5.1 ) - 1.0 ) );\n' +
         '\t  diffuseColor.rgb *= mix( 1.0, ' + g(LP.tone || 1) + ', 1.0 - smoothstep( ' + g(0.5 * (LP.tone_mm || 8)) + ', ' + g(LP.tone_mm || 8) + ', pd ) );\n' +
         '\t  diffuseColor.rgb = mix( diffuseColor.rgb, partSkin * ' + g(LP.skin_shade || 0.8) + ', 1.0 - smoothstep( ' + g(LP.skin_mm || 1) + ', ' + g((LP.skin_mm || 1) + (LP.fade_mm || 1)) + ', pd ) ); }');
     };

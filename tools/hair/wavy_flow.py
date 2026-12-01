@@ -104,7 +104,10 @@ PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo 
 # on its front shot); skin_shade 0.3, STYLE: tried 0.75, 0.6, 0.5, 0.45 over the top view, all read as a pale stripe
 # under the key light; the line 1.6 mm wide plus 1 mm fade either side (a part shows a few mm of scalp, STYLE); the cap
 # beside it raised to 0.8 of the hair's tone out to 8 mm, so what shows between the raised roots is hair, not a furrow
-PART_LOOK = dict(skin='#c38d7e', skin_mm=0.8, fade_mm=1.0, skin_shade=0.3, tone=2.0, tone_mm=8)
+# John 2026-12-01 "it's bald now": at 1.6 mm, ruled straight and even, the line read as a bald strip. Now 0.7 mm plus
+# 0.5 mm fade either side, darker (0.22), wandering up to 0.8 mm off the midline and 60% in width over about 4 mm
+# along it, as the hairs either side lie over its edges unevenly (STYLE; tried 1.0 mm with 0.26, a touch heavier)
+PART_LOOK = dict(skin='#c38d7e', skin_mm=0.35, fade_mm=0.5, skin_shade=0.22, tone=2.0, tone_mm=8, zig_mm=0.8, zig_w=0.6, zig_len=4)
 PHOTO_LOOK = dict(strand_tone=0.18, lock_tone=0.30, clump_tone=0.12, twist=0.7, glint=0.0, part=PART_LOOK)   # STYLE (John
                             # 2026-12-01, the creator "looks a lot worse" than the render): the render's look is lock against
                             # lock, a lit crest and a dark crease each; the shader's per-strand tone (0.32) and twist (0.7 rad)
