@@ -365,7 +365,7 @@ function eyeReliefAt(xm, zm, eyes) {
    5. orbitCaruncle the caruncle in the inner corner
    ====================================================================================================== */
 var ORBIT_LIFE = {
-  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 1.8, lid_t: 1.4,
+  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4,
   cover_up: 1.5, cover_lo: 0.3, lift: 1.3, lateral: 1.1, medial: 0.25, crease: 8.0, crease_d: 0.5, lower_fold: 9.0,
   brow_ahead: 10.0, cheek_behind: 2.0, caruncle_w: 5.0
 };
@@ -646,11 +646,32 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   var hy = function (x, z) { return headY(side * x, z); };
   if (headY.base) hy.base = function (x, z) { return headY.base(side * x, z); };
   var field = orbitSkinField(S, hy, [bx0, bx1, bz0, bz1], M, nh);
+  // (the lash line: the wet line pushed out along the ball's normal by the margin's thickness, so the margin is a strip
+  // square to the ball and not a step along the view axis: apply-lid-margin.py. Tapered to a fifth at the corners, where the two margins meet in the commissure against the ball)
+  // (the normal from the soft bed over 1 mm, then averaged along the margin over about 2 mm each way: where the ball
+  // meets the socket's tissue the bed's slope turns sharply, and a raw normal there threw the lash line out in a notch)
+  var fr0 = [], Wy0 = [], NB0 = [], NB = [], LA = [], hq = 1.0 * S.e, q;
+  for (t = 0; t < nb; t++) fr0.push(Math.min(t % nh, nh - t % nh) / nh);
+  for (t = 0; t < nb; t++) {
+    var mx = M[t][0], mz = M[t][1];
+    var gx = (orbitBed(S, mx + hq, mz, true) - orbitBed(S, mx - hq, mz, true)) / (2 * hq), gz = (orbitBed(S, mx, mz + hq, true) - orbitBed(S, mx, mz - hq, true)) / (2 * hq);
+    var gl = Math.sqrt(1 + gx * gx + gz * gz);
+    Wy0.push(orbitBed(S, mx, mz) - S.film); NB0.push([gx / gl, -1 / gl, gz / gl]);
+  }
+  var nsm = Math.max(2, Math.round(nb / 40));
+  for (t = 0; t < nb; t++) {
+    var sx = 0, sy = 0, sz = 0;
+    for (q = -2 * nsm; q <= 2 * nsm; q++) { var wq = Math.exp(-Math.pow(q / nsm, 2)), nq = NB0[(t + q + nb) % nb]; sx += wq * nq[0]; sy += wq * nq[1]; sz += wq * nq[2]; }
+    var sl = Math.hypot(sx, sy, sz), T0 = S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t]));
+    NB.push([sx / sl, sy / sl, sz / sl]); LA.push([M[t][0] + T0 * sx / sl, Wy0[t] + T0 * sy / sl, M[t][1] + T0 * sz / sl]);
+  }
+  var LAd = LA.map(function (q) { return q[1] - field(q[0], q[2]); });
   var skin = [];
   for (k = 0; k < outRings; k++) {
     var rk = k / outRings, fk = Math.pow(rk, 1.35), wb = osm(0.94, 1.0, rk), ring = [];
     for (t = 0; t < nb; t++) {
-      var x = M[t][0] + (B[t][0] - M[t][0]) * fk, z = M[t][1] + (B[t][1] - M[t][1]) * fk, y = field(x, z);
+      var x = LA[t][0] + (B[t][0] - LA[t][0]) * fk, z = LA[t][2] + (B[t][1] - LA[t][2]) * fk, y = field(x, z);
+      y += LAd[t] * (1 - osm(0, 2.5 * S.e, Math.hypot(x - LA[t][0], z - LA[t][2])));      // (the skin meets the lash line exactly, eased into the field over 2.5 mm)
       if (wb > 0) y = y + (headY(side * x, z) - y) * wb;
       ring.push([side * x, y, z]);
     }
@@ -668,13 +689,17 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
     ix = ix * (1 - wc) + ccx / cl * wc; iz = iz * (1 - wc) + ccz / cl * wc; il = Math.max(1e-9, Math.hypot(ix, iz));
     inward.push([ix / il, iz / il]); frac.push(f2);
   }
-  var PROF = [[0.88, 0.10], [0.65, 0.16], [0.45, 0.17], [0.25, 0.14], [0.08, 0.07]], mt = S.margin_t, rim = [], wet = [];
-  var Ay = M.map(function (p) { return field(p[0], p[1]); }), Wy = M.map(function (p) { return orbitBed(S, p[0], p[1]) - S.film; });
-  PROF.forEach(function (pr) {
-    var ring = [];
+  // the margin: a strip from the lash line in along the ball's normal to the wet line, its anterior lip rounded (a bulge
+  // of 0.3 of its thickness, heaviest a third of the way in), its posterior edge sharp on the ball (apply-lid-margin.py)
+  var PROF = [0.12, 0.3, 0.5, 0.7, 0.88], mt = S.margin_t, rim = [], wet = [], Wy = Wy0;
+  PROF.forEach(function (s) {
+    var ring = [], bump = 6.75 * s * (1 - s) * (1 - s) * 0.3;
     for (t = 0; t < nb; t++) {
-      var tp = 0.5 + 0.5 * osm(0, 0.18, frac[t]), xx = M[t][0] + pr[1] * mt * tp * inward[t][0], zz = M[t][1] + pr[1] * mt * tp * inward[t][1];
-      var yy = Math.min(Wy[t] + (Ay[t] - Wy[t]) * pr[0], orbitBed(S, xx, zz) - 2 * S.film);
+      var tp = 0.2 + 0.8 * osm(0, 0.22, frac[t]), T1 = mt * tp, n3 = NB[t], iw = inward[t], dn = iw[0] * n3[0] + iw[1] * n3[2];
+      var ex = iw[0] - dn * n3[0], ey = -dn * n3[1], ez = iw[1] - dn * n3[2], el = Math.max(1e-9, Math.hypot(ex, ey, ez));      // (the bulge's direction: into the opening, square to the strip)
+      ex /= el; ey /= el; ez /= el;
+      var xx = LA[t][0] + (M[t][0] - LA[t][0]) * s + ex * bump * T1, zz = LA[t][2] + (M[t][1] - LA[t][2]) * s + ez * bump * T1;
+      var yy = Math.min(LA[t][1] + (Wy[t] - LA[t][1]) * s + ey * bump * T1, orbitBed(S, xx, zz) - 2 * S.film);
       ring.push([side * xx, yy, zz]);
     }
     rim.push(ring);

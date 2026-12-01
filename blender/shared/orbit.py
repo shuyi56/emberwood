@@ -39,7 +39,7 @@ LIFE = {
     'limbus_r': 5.85,        # the cornea's (and the visible iris's) radius: 11.7 mm across
     'iris_back': 0.5,        # the iris lies this far behind the limbus's plane
     'film': 0.06,            # the tear film between the lids and the ball
-    'margin_t': 1.8,         # the lid's thickness at its margin
+    'margin_t': 2.0,         # the lid's thickness at its margin (Entokey, Anatomy of the Eyelids: about 2 mm)
     'lid_t': 1.4,            # the skin and muscle of the lid over the ball, away from the margin
     'cover_up': 1.5,         # the upper lid covers this much of the top of the iris
     'cover_lo': 0.3,         # and the lower lid this much of its foot
@@ -497,18 +497,41 @@ def carve(G, Z, TH, block, S, head_y, out_rings=26, in_rings=9, side=1):
         M = M + 0.5 * wr * (0.5 * (np.roll(M, 1, 0) + np.roll(M, -1, 0)) - M)
     upper = np.zeros(nb, bool)
     upper[1:nh] = True
+    # ---- the lash line: the wet line (M, on the ball) pushed out along the ball's normal by the margin's thickness,
+    # so the margin is a strip square to the ball, 2 mm (Entokey), not a step along the view axis (eye shape thread,
+    # tools/face-creator/apply-lid-margin.py). The normal is taken from the soft bed over 1 mm and averaged along the
+    # margin over about 2 mm each way (where the ball meets the socket's tissue the bed's slope turns sharply);
+    # the thickness tapers to a fifth at the corners, where the two margins meet in the commissure
+    tt_ = np.arange(nb)
+    fr0 = np.minimum(tt_ % nh, nh - tt_ % nh) / nh
+    hq = 1.0 * S['e']
+    W_y0 = bed(S, M[:, 0], M[:, 1]) - S['film']
+    gx = (bed(S, M[:, 0] + hq, M[:, 1], soft=True) - bed(S, M[:, 0] - hq, M[:, 1], soft=True)) / (2 * hq)
+    gz = (bed(S, M[:, 0], M[:, 1] + hq, soft=True) - bed(S, M[:, 0], M[:, 1] - hq, soft=True)) / (2 * hq)
+    gl = np.sqrt(1 + gx * gx + gz * gz)
+    N0 = np.stack([gx / gl, -1 / gl, gz / gl], 1)
+    nsm = max(2, round(nb / 40))
+    NB = np.zeros_like(N0)
+    for q in range(-2 * nsm, 2 * nsm + 1):
+        NB += math.exp(-(q / nsm) ** 2) * np.roll(N0, -q, axis=0)
+    NB /= np.linalg.norm(NB, axis=1)[:, None]
+    T0 = S['margin_t'] * (0.2 + 0.8 * smooth(0.0, 0.22, fr0))
+    LA = np.stack([M[:, 0], W_y0, M[:, 1]], 1) + T0[:, None] * NB          # [nb, 3]: x, y, z
+    LAxz = LA[:, [0, 2]]
     # ---- the skin, from the lash line out to the border: rings eased from the lid's shape to the block's
     rho = (np.arange(out_rings + 1) / out_rings)
     f = rho ** 1.35
-    rings_xz = [M + (B - M) * fk for fk in f]
+    rings_xz = [LAxz + (B - LAxz) * fk for fk in f]
     box = (B[:, 0].min(), B[:, 0].max(), B[:, 1].min(), B[:, 1].max())
     field = skin_field(S, lambda x, z: head_y(side * x, z), box, M, nh)
+    LAd = LA[:, 1] - field(LAxz[:, 0], LAxz[:, 1])
     pts = []
     for k, (rk, Pk) in enumerate(zip(rho, rings_xz)):
         if k == out_rings:
             break                                               # (the border: the grid's own points)
         x, z = Pk[:, 0], Pk[:, 1]
         y = field(x, z)
+        y = y + LAd * (1 - smooth(0, 2.5 * S['e'], np.hypot(x - LAxz[:, 0], z - LAxz[:, 1])))      # (meets the lash line exactly)
         # (into the head's exact surface over the last rings, which the field only samples)
         wb = smooth(0.94, 1.0, rk)
         if wb.any():
@@ -541,16 +564,21 @@ def carve(G, Z, TH, block, S, head_y, out_rings=26, in_rings=9, side=1):
     # (W), as (depth from W toward A in margin thicknesses, push toward the opening): a rounded edge at the lash
     # line, the margin's face bowed slightly into the opening, a softer edge at the wet line. No step between
     # rings turns by more than about 50 degrees (the lash line's edge, the sharpest, is a right angle in life)
-    A_y = field(bx, bz)
-    W_y = b0 - S['film']
-    taper = 0.5 + 0.5 * smooth(0.0, 0.18, frac)
-    PROF = ((0.88, 0.10), (0.65, 0.16), (0.45, 0.17), (0.25, 0.14), (0.08, 0.07))
+    # (apply-lid-margin.py: the strip from the lash line LA in to the wet line W along the ball's normal, its anterior
+    # lip rounded by a bulge of 0.3 of its thickness into the opening, heaviest a third of the way in; the posterior
+    # edge sharp on the ball. Gray's Anatomy: the margin's anterior edge rounded, the posterior sharp)
+    W_y = W_y0
+    taper = 0.2 + 0.8 * smooth(0.0, 0.22, frac)
+    iw3 = np.stack([inward[:, 0], np.zeros(nb), inward[:, 1]], 1)
+    eb = iw3 - np.sum(iw3 * NB, axis=1)[:, None] * NB
+    eb /= np.maximum(1e-9, np.linalg.norm(eb, axis=1))[:, None]
+    Wp = np.stack([bx, W_y, bz], 1)
     rim = []
-    for dn, push in PROF:
-        xx, zz = bx + push * mt * taper * inward[:, 0], bz + push * mt * taper * inward[:, 1]
-        yy = W_y + (A_y - W_y) * dn
-        yy = np.minimum(yy, bed(S, xx, zz) - 2 * S['film'])
-        rim.append(np.stack([side * xx, yy, zz], 1))
+    for s_ in (0.12, 0.3, 0.5, 0.7, 0.88):
+        bump = 6.75 * s_ * (1 - s_) ** 2 * 0.3
+        Q = LA + (Wp - LA) * s_ + eb * (bump * mt * taper)[:, None]
+        yy = np.minimum(Q[:, 1], bed(S, Q[:, 0], Q[:, 2]) - 2 * S['film'])
+        rim.append(np.stack([side * Q[:, 0], yy, Q[:, 2]], 1))
     wet = np.stack([side * bx, b0 - S['film'], bz], 1)
     # ---- the conjunctiva: from the wet line back round the ball, under the lids, to behind its equator
     C = np.array([side * cx, cy, cz])
