@@ -186,7 +186,9 @@ NAT_END_STAGGER_MM = 15.0       # DRAFT: each root's own share of this lower, so
 # roots like the picture"): the face-framing pieces rise steeply from the hairline and stand off the head before
 # they fall. Same model as the part's root lift (American Salon: dried at 90 degrees off the scalp for lift), set
 # higher and held longer. DRAFT, by eye against the photo.
-KEPT_LIFT = dict(lift_mm=7.0, elev_deg=60.0, hold_mm=25.0)    # (14 mm held 45 mm stood out at the temples as bristles, round 7)
+KEPT_LIFT = dict(lift_mm=15.0, elev_deg=75.0, hold_mm=45.0)
+# (14 mm held 45 mm stood out as bristles when the strip began at the temple, round 7; from the part, the lift is spent
+# on the arch over the forehead, as John marked on the photo: "You have to pull the hair up from the roots")
 NAT_FALL_SPREAD = (7.0, 6.0, 30.0)   # mm: a falling hair's spread round the head, out from it, over this much fall
 NAT_N = (900, 600)             # strands: over the whole scalp, and more in the front (about 3 minutes a round)
 NAT_SET_W = 0.3                # the set's pull per pass (DRAFT)
@@ -390,9 +392,12 @@ def with_depth(RD, surf):
 # picked". The kept front is the thin strip along the front hairline from a little off the part down to the temple,
 # as his bridal photo's face-framing pieces; the hair at the part and behind the strip goes back to the tie. The
 # first cut, 35 mm deep from the part out, kept the whole top of the head loose.)
-SECTION_DEPTH_MM = 15.0
-SECTION_TH = 1.15
-SECTION_TH_MIN = 0.35
+# (Then, round 8: "the locks come from the fringes of the front look at the picture". The photo's locks start at the
+# front hairline on each side of the part, over the forehead, and swing down past the temple to frame the face: the
+# strip is the forehead's hairline beside the part, not the temple's.)
+SECTION_DEPTH_MM = 25.0          # (his marked lock reaches back from the hairline at the part, about the width of a finger and more)
+SECTION_TH = 0.7
+SECTION_TH_MIN = 0.05
 SECTION_COL = {1: (0.85, 0.25, 0.45), 2: (0.15, 0.55, 0.85)}      # the right section pink, the left blue
 
 
