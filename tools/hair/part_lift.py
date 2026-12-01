@@ -405,7 +405,11 @@ def sections(B):
     """0: the rest; 1, 2: the front section on the right and the left of the part."""
     P = B['P']
     th = SF.theta(P)
-    front = (B['inside_mm'] < SECTION_DEPTH_MM) & (np.abs(th) < SECTION_TH) & (np.abs(th) > SECTION_TH_MIN) & (P[:, 1] < SF.AXIS[1])
+    # (a triangle, deepest at the part and run out at SECTION_TH: "SECTION the fringe to create a 1-inch-deep triangle",
+    # Sexy Hair Education Workbook, Upstyling, 2025; "pull out two small pieces of hair on either side of the part",
+    # TRESemme, Milly low pony with middle part)
+    depth = SECTION_DEPTH_MM * (1 - 0.5 * np.abs(th) / SECTION_TH)      # (run out to nothing, each lock was 150 roots: wisps)
+    front = (B['inside_mm'] < depth) & (np.abs(th) < SECTION_TH) & (np.abs(th) > SECTION_TH_MIN) & (P[:, 1] < SF.AXIS[1])
     return np.where(front, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
 
 

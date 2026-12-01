@@ -1,0 +1,311 @@
+"""Pull solve: a low ponytail with the front locks left out, SOLVED from the roots as rods on the head's own geometry.
+
+Why (John, 2026-12-01: "Stop being lazy and do it properly from the roots with proper 3d solving for the pulling of
+the hand and the proper 3d geometry"): part_lift.py's pulled-back rounds DREW every hair (a walk off the part, a great
+arc to the tie with a set height, a plumb line for the loose locks). A drawn path is right only where its author
+looked: the locks lay painted on the cheek, hung as a bundle, stood off the neck. Here nothing past the root is drawn.
+
+The solve, in the order a stylist's hands work:
+  1. THE HAND'S PULL (`taut`). Each tied hair is drawn taut from its root to its place in the tie: a string under
+     tension over the head's signed distance field comes to the shortest way round the skull that stays outside the
+     skin (over or behind the ear, whichever is shorter). Its length is how much of the hair the hand has drawn
+     through to the tie; what is left of the hair's own length is the tail.
+  2. THE TIE (`ring`). The tie's section is a disc sized by the hair in it (all the tied hairs' cross-sections at
+     TIE_PACKING); a hair's place in it follows where it comes from: hair from above lies on the outside of the bundle,
+     the nape's on the inside, left on the left, the farthest roots outermost.
+  3. THE RODS (solvers/hair/hang_rods.py). Every guide hair is an inextensible rod of its own length, clamped at its
+     root along the direction it leaves the scalp (root_solve._exit: the field's exit angle, toward where it is
+     pulled), bent by its stiffness, weighed by gravity, kept out of the head and the body by their signed distance
+     field with friction, and stacked on the other hair by the fill. A tied rod's node at the taut length (plus SLACK
+     for the root's bend and the stack) is held at its place in the tie for the whole solve: the elastic. Past it the
+     rod hangs as the tail and lies on the neck and the back. The kept front locks are not held anywhere: they are
+     set at the root (the blow-dried lift: hang_rods `styled` and `floor` over the first 45 mm, Iben et al. 2019) and
+     fall where their weight and the face, the neck and the collarbone leave them.
+  4. EVERY HAIR FROM THE GUIDES (`children`). A third of the tied roots are guides carrying their neighbours' hair;
+     each other root takes the blend of its three nearest guides, starting at its own root (the offset fades over the
+     first quarter of the way to the tie). Every kept root is its own guide.
+
+    python3 tools/hair/pull_solve.py HEAD OUT --field-cache DIR --cache DIR [--guides N] [--passes N]
+      writes OUT/pull-solve.png (front, 3/4, side, back; and close) and OUT/pull-solve.json (the gauges)
+
+Gauges (pull-solve.json): the rod solve's own (moved_mm at the last pass: over 0.5 is not at rest; inside: nodes
+under the skin; stretch_worst: over 2% means a hair is too short for where it is held), the taut length against the
+hair's length (too_short: hairs that cannot reach the tie), the tie's radius, and the kept locks' height off the skin
+at 5, 10, 20 and 40 mm from the root.
+
+Constants are DRAFT unless cited.
+"""
+import gzip
+import json
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scalp_field as SF  # noqa: E402
+import ponytail_flow as PF  # noqa: E402
+import part_lift as PL  # noqa: E402
+
+MM = SF.MM
+SEG_MM = 3.0                    # the rod's step
+GUIDE_SHARE = 1 / 3             # tied roots solved as rods (loose_hang.GUIDE_SHARE: every root at once is too many)
+SLACK = 0.03                    # a tied rod's length to the tie over its taut length (the root's bend, the stack under it)
+TIE_PACKING = 0.5               # hair volume per volume inside the tie (hair_volume.py: "a tie packs to about 0.5")
+TIE_GAP_MM = 2.0                # the bundle's inner edge off the skin
+TAUT = dict(nodes=48, passes=260, clear_mm=1.5)
+ROD = dict(passes=500, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, friction=0.6, fill_voxel_mm=5.0, fill_push=0.15)
+# (fill_push: the tie packs the hair to TIE_PACKING, four times the loose fill; at the solver's 0.5 the fill threw the
+# tail's first nodes out of the tie each pass faster than the lengths were restored: segments stretched to 3x)
+# The kept locks' set is a COMB-OVER's (John, 2026-12-01: "Research combovers which is really what needs to be done to
+# get that sweep"). What the barbers say:
+#   - the root is dried against the fall, then laid over: "pull the hair in the opposite direction of where they want
+#     it to fall, blow-dry it at the roots, then smooth it back" (Matty Conrad, behindthechair.com, 4 blow-drying tips);
+#   - at 90 degrees off the scalp for lift, past it for the most: "Blow-dry at 90 degrees off the scalp in areas where
+#     volume is desired" (American Salon, directional blow-dry); a roller base at 135 degrees gives "maximum volume and
+#     root lift" (cosmetology roller-base scale);
+#   - the lengths go "back off your face and over to the side" (Man For Himself, comb over), a centre part's fronts
+#     "outward and slightly back" (Dyson, how to style bangs);
+#   - and it holds because it cooled there: the bonds "reform in the new position as the hair dries and cools".
+# So: the root leaves at COMB_EXIT_DEG from the sweep's direction (past upright, leaning back toward the part), the
+# sweep off the part and round to the temple is the rod's REST shape and is held as a set over SET_MM (the length a
+# brush dries in one pass), and past it the lock is free. No source gives the arc's height: KEPT_LIFT is by eye.
+COMB_EXIT_DEG = 110.0
+SET_MM = (45.0, 95.0)
+SET_W = 0.3
+HAIR_MM = PL.HAIR_MM
+
+
+def log(m):
+    print(m, file=sys.stderr, flush=True)
+
+
+def ring(B, sel, radius):
+    """Each tied hair's place in the tie's disc (see the module's docstring), and the disc's centre."""
+    import stage_cache as SC
+    T, nT = PL.tie_point(B)
+    C = T + nT * (radius + TIE_GAP_MM * MM)
+    P = B['P'][sel]
+    e1 = np.array([1.0, 0.0, 0.0])
+    e2 = PF.unit(nT - np.array([0, 0, 1.0]) * nT[2])            # (out from the neck, level: the tail hangs down)
+    v = P - T
+    phi = np.arctan2(v[:, 2], v[:, 0] * 1.0)                    # above the tie: outside; below: inside; left stays left
+    far = np.linalg.norm(v, axis=1)
+    rank = np.argsort(np.argsort(far)) / max(len(sel) - 1, 1)
+    u = SC.unit_hash(SC.point_keys(P), 71)
+    r = radius * np.sqrt(0.75 * rank + 0.25 * u)
+    return C[None] + r[:, None] * (np.cos(phi)[:, None] * e1[None] + np.sin(phi)[:, None] * e2[None]), C
+
+
+def taut(B, sel, pts, sdf, HR):
+    """The hand's pull: each hair a string from its root to its place in the tie, shortened (every node toward the
+    middle of its neighbours) and kept outside the skin, until it is the shortest way round. Returns (X [S, M, 3],
+    length [S])."""
+    surf = B['surf']
+    M = TAUT['nodes']
+    P = B['P'][sel]
+    T, nT = PL.tie_point(B)
+    U0 = PF.unit(P - SF.CENTRE); UT = PF.unit(T - SF.CENTRE)
+    om = np.arccos(np.clip(U0 @ UT, -1, 1))[:, None, None]; so = np.maximum(np.sin(om), 1e-9)
+    t = np.linspace(0, 1, M)[None, :, None]
+    Ua = PF.unit(np.sin((1 - t) * om) / so * U0[:, None] + np.sin(t * om) / so * UT[None, None])
+    X = (surf.point(Ua.reshape(-1, 3)) + surf.normals(Ua.reshape(-1, 3)) * 2 * MM).reshape(len(sel), M, 3)
+    bl = PF.sm(0.7, 1.0, t)
+    X = X * (1 - bl) + pts[:, None] * bl
+    X[:, 0] = P; X[:, -1] = pts
+    clear = TAUT['clear_mm'] * MM
+    for _ in range(TAUT['passes']):
+        X[:, 1:-1] += 0.5 * (0.5 * (X[:, 2:] + X[:, :-2]) - X[:, 1:-1])
+        d, g = HR._sample(sdf, X[:, 1:-1].reshape(-1, 3))
+        g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+        X[:, 1:-1] += (g * np.maximum(clear - d, 0)[:, None]).reshape(len(sel), M - 2, 3)
+    return X, np.linalg.norm(np.diff(X, axis=1), axis=2).sum(1)
+
+
+def _resample_len(p, sg, n):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    t = np.minimum(np.arange(n) * sg, s[-1])
+    return np.c_[[np.interp(t, s, p[:, c]) for c in range(3)]].T
+
+
+def _even(p, n):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    t = np.linspace(0, s[-1], n)
+    return np.c_[[np.interp(t, s, p[:, c]) for c in range(3)]].T
+
+
+def rods(B, head, cache, n_guides=None, passes=None):
+    """Steps 1 to 3. Returns dict(tied, gid (the tied guides), kept, Xg, n, knode, hairs, report)."""
+    import hair_volume as HV
+    import loose_hang as LH
+    import root_solve as RS
+    import stage_cache as SC
+    HR = RS.HR
+    surf = B['surf']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    sdf = LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
+    sec = PL.sections(B)
+    tied = np.where(sec == 0)[0]; kept = np.where(sec > 0)[0]
+    keys = SC.point_keys(B['P'])
+    share = GUIDE_SHARE if n_guides is None else min(1.0, n_guides / len(tied))
+    gid = tied[SC.unit_hash(keys[tied], 83) < share]
+    sg = SEG_MM * MM
+    # 2. the tie
+    area = B['hairs'][tied].sum() * HR.HAIR_AREA_MM2 / TIE_PACKING
+    radius = np.sqrt(area / np.pi) * MM
+    pts_all, C = ring(B, tied, radius)
+    pts = pts_all[np.searchsorted(tied, gid)]
+    # 1. the pull
+    Xs, taut_len = SC.cached(cache, 'pulltaut', (SC.arr_key(B['P'][gid], pts), sorted(TAUT.items()), SC.src_key(open(__file__).read().split('def _resample_len')[0])),
+                             lambda: taut(B, gid, pts, sdf, HR), keep=2)
+    # 3. the rods
+    Lh = (HAIR_MM[0] + (HAIR_MM[1] - HAIR_MM[0]) * SC.unit_hash(keys, 53)) * MM
+    ids = np.r_[gid, kept]; S = len(ids)
+    n = np.maximum((Lh[ids] / sg).astype(int) + 1, 6); N = int(n.max())
+    X0 = np.zeros((S, N, 3)); knode = np.ones(S, int); hpt = np.zeros((S, 3))
+    # the direction each root leaves along: the field's exit angle, toward where the hair is drawn
+    from scipy.spatial import cKDTree
+    F = B['F']
+    _, site = cKDTree(F['P']).query(B['P'][ids])
+    Nn = F['N'][site]
+    paths_k, _, _ = PL.grown_paths(B, head)                            # (the kept locks' start: laid off the part, lifted, falling)
+    lead = np.zeros((S, 3))
+    lead[:len(gid)] = Xs[:, 2] - Xs[:, 0]
+    lead[len(gid):] = paths_k[kept][:, 3] - paths_k[kept][:, 0]
+    ex = np.r_[F['exit_deg'][site][:len(gid)], np.full(len(kept), COMB_EXIT_DEG)]
+    T1 = RS._exit(B['P'][ids], Nn, lead.copy(), ex)
+    too_short = 0
+    for q in range(len(gid)):
+        k = int(np.ceil(taut_len[q] * (1 + SLACK) / sg))
+        if k > n[q] - 3:
+            too_short += 1; k = n[q] - 3
+        X0[q, :k + 1] = _even(Xs[q], k + 1)
+        j = np.arange(1, N - k)
+        X0[q, k + 1:] = pts[q] + np.c_[np.zeros(len(j)), 0.15 * j * sg, -j * sg] / np.hypot(1, 0.15)
+        knode[q] = k; hpt[q] = pts[q]
+    for q, i in enumerate(kept):
+        p = paths_k[i]
+        s_len = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
+        m_ = min(N, int(s_len / sg) + 1)
+        X0[len(gid) + q, :m_] = _resample_len(p, sg, m_)
+        j = np.arange(1, N - m_ + 1)                                    # (the hair's own length: straight on down past the start's end)
+        X0[len(gid) + q, m_:] = X0[len(gid) + q, m_ - 1] + np.c_[np.zeros(len(j)), np.zeros(len(j)), -j * sg]
+    X0[:, 0] = B['P'][ids]
+    X0[:, 1] = X0[:, 0] + T1 * sg
+    hpt[len(gid):] = X0[len(gid):, 1]
+    # each guide carries the hair of the tied roots nearest it
+    _, near = cKDTree(B['P'][gid]).query(B['P'][tied])
+    hairs = np.r_[np.bincount(near, B['hairs'][tied], len(gid)), B['hairs'][kept]]
+    # the kept locks' root set
+    arc = np.arange(N)[None] * sg * np.ones((S, 1))
+    wset = (1 - PF.sm(SET_MM[0] * MM, SET_MM[1] * MM, arc)) * (np.arange(S) >= len(gid))[:, None]
+    d0 = HR._sample(sdf, X0.reshape(-1, 3))[0].reshape(S, N)
+    R = dict(ROD, passes=passes or ROD['passes'])
+    # the rest shape: straight for tied hair; the kept locks' own sweep (the heat set: Takahashi and Batty's rest shape)
+    rest = np.zeros_like(X0); rest[..., 2] = -np.arange(N)[None] * sg
+    rest[len(gid):] = X0[len(gid):]
+    rest[len(gid):] = X0[len(gid):, :1] + (X0[len(gid):] - X0[len(gid):, :1]) * 1.0
+    wr = wset[..., None]
+    line = X0[:, :1] + (X0[:, 1:2] - X0[:, :1]) * np.arange(N)[None, :, None]
+    rest = rest * wr + line * (1 - wr)                                  # (past the set the hair's rest is straight)
+    key = (SC.arr_key(X0, n, hairs, knode, hpt, rest), sorted(R.items()), HV.PACKING, SET_MM, SET_W, SC.src_key(open(HR.__file__).read()))
+    Xg, rep = SC.cached(cache, 'pullrods', key, lambda: HR.solve(
+        X0, n, sdf, sg, hairs=hairs, rest=rest, passes=R['passes'], gravity=R['gravity'], bend=R['bend'], bend_tip=R['bend_tip'],
+        clear=R['clear_mm'] * MM, friction=R['friction'], fill_rest=HV.PACKING, fill_voxel=R['fill_voxel_mm'] * MM, fill_push=R['fill_push'], mm=MM,
+        hold=(knode, hpt, 10 ** 9, True), styled=(X0, wset * SET_W), floor=(np.maximum(d0, 0) * wset, 1.0), log=log), keep=2)
+    # every segment at its exact length, from the root down (the solve restores lengths by tension passes and leaves
+    # the tail's first few segments past the tie a little long, where the fill opens the bundle); how far that moved
+    # a held node off its place in the tie is gauged (tie_miss_mm)
+    rep = dict(rep); rep['stretch_worst_in_solve'] = rep.pop('stretch_worst')
+    Xg = HR._lengths(Xg.copy(), n, sg, newton=0, final=True)
+    G_ = len(gid)
+    rep['tie_miss_mm_p50_p95'] = [round(float(v / MM), 1) for v in np.percentile(np.linalg.norm(Xg[np.arange(G_), knode[:G_]] - hpt[:G_], axis=1), [50, 95])]
+    dr = HR._sample(sdf, Xg.reshape(-1, 3))[0].reshape(S, N)
+    live = np.arange(N)[None] < n[:, None]
+    rep['inside_past_root'] = int(((dr < 0) & live)[:, 2:].sum())
+    rep.update(tied_roots=int(len(tied)), tied_guides=int(len(gid)), kept_roots=int(len(kept)), seg_mm=SEG_MM,
+               tie_radius_mm=round(float(radius / MM), 1), too_short=int(too_short),
+               taut_mm_p5_p50_p95=[round(float(v / MM), 0) for v in np.percentile(taut_len, [5, 50, 95])],
+               tail_mm_p5_p50_p95=[round(float(v), 0) for v in np.percentile((n[:len(gid)] - 1 - knode[:len(gid)]) * SEG_MM, [5, 50, 95])],
+               kept_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[len(gid):, int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)],
+               tied_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[:len(gid), int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)])
+    return dict(tied=tied, gid=gid, kept=kept, Xg=Xg, n=n, knode=knode, hairs=hairs, report=rep, sdf=sdf, HR=HR)
+
+
+def children(B, R, nodes_head=44, nodes_tail=36):
+    """Step 4: every root's hair from the guides. Returns paths [roots, nodes_head + nodes_tail - 1, 3]."""
+    from scipy.spatial import cKDTree
+    import ponytail_render as PR
+    tied, gid, kept, Xg, n, knode = R['tied'], R['gid'], R['kept'], R['Xg'], R['n'], R['knode']
+    m = len(B['P']); G = len(gid)
+    Hh = np.array([_even(Xg[q, :knode[q] + 1], nodes_head) for q in range(G)])
+    Tt = np.array([_even(Xg[q, knode[q]:n[q]], nodes_tail) for q in range(G)])
+    d, j = cKDTree(B['P'][gid]).query(B['P'][tied], k=3)
+    w = 1.0 / np.maximum(d, 0.2 * MM) ** 2
+    w[d[:, 0] < 1e-9, 1:] = 0                                          # (a guide is itself)
+    w /= w.sum(1, keepdims=True)
+    head_ = (Hh[j] * w[..., None, None]).sum(1)
+    tail_ = (Tt[j] * w[..., None, None]).sum(1)
+    off = B['P'][tied] - head_[:, 0]
+    fade = 1 - PF.sm(0.0, 0.25, np.linspace(0, 1, nodes_head))
+    head_ = head_ + off[:, None] * fade[None, :, None]
+    P = np.concatenate([head_, tail_[:, 1:]], 1)
+    # (a blend of guides can cut a corner of the skin: back out to the clearance)
+    HR, sdf = R['HR'], R['sdf']
+    for _ in range(3):
+        dd, g = HR._sample(sdf, P.reshape(-1, 3))
+        g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+        push = (g * np.maximum(0.5 * MM - dd, 0)[:, None]).reshape(P.shape)
+        push[:, 0] = 0
+        P = P + push
+    out = np.zeros((m, PR.NODES, 3))
+    for q, i in enumerate(tied):
+        out[i] = PR.resample(P[q])
+    for q, i in enumerate(kept):
+        out[i] = PR.resample(Xg[G + q, :n[G + q]])
+    return out
+
+
+def render(B, paths, out, head, size=750, name='pull-solve'):
+    from PIL import Image
+    import render as RD
+    RD.HEAD_CLOUD = SF.load_head(head)
+    RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    H = np.maximum(B['hairs'], 1e-3)
+    orig = PL.with_depth(RD, B['surf'])
+    rows = []
+    for box, azs in (((-0.75, 0.75, -0.55, 1.2), (0, 45, 90, 180)), ((-0.5, 0.5, 0.35, 1.15), (0, 30, 90, 150))):
+        row = []
+        for az in azs:
+            cv = RD.Canvas(size, az, box)
+            PL.DEPTH['px'] = cv.px
+            bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
+        rows.append(np.concatenate(row, 1))
+    RD.shade = orig
+    w = min(r.shape[1] for r in rows)
+    Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(os.path.join(out, name + '.png'))
+
+
+def main():
+    a = sys.argv[1:]
+    head, out = a[0], a[1]
+    os.makedirs(out, exist_ok=True)
+    PF.HEAD = head
+    PF.CACHE = a[a.index('--field-cache') + 1] if '--field-cache' in a else os.path.join(out, 'cache')
+    cache = a[a.index('--cache') + 1] if '--cache' in a else None
+    import front_locks as FL
+    FL.install()
+    PL.install()
+    B = PF.build(head)
+    R = rods(B, head, cache, n_guides=int(a[a.index('--guides') + 1]) if '--guides' in a else None,
+             passes=int(a[a.index('--passes') + 1]) if '--passes' in a else None)
+    json.dump(R['report'], open(os.path.join(out, 'pull-solve.json'), 'w'), indent=1)
+    print(json.dumps(R['report']))
+    if '--no-render' not in a:
+        render(B, children(B, R), out, head)
+
+
+if __name__ == '__main__':
+    main()

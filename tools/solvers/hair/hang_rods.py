@@ -32,7 +32,10 @@ The model (the shared pattern of the hair statics literature):
       under          (X [k, 3], hair volume per point) already at rest: a fixed fill the strands lie on
       hold           (node per strand [S], point per strand [S, 3], passes): the stylist's hand. A section brought
                      somewhere and let go: that node is kept at that point for the first passes while the rest of the
-                     strand settles on the body, then freed. Hair only falls; where it was laid is the styling
+                     strand settles on the body, then freed. Hair only falls; where it was laid is the styling.
+                     A fourth entry (True) makes it a TIE: while held, the node does not move under the strand's
+                     tension either (it takes the pull, as the root does), so a hair drawn taut to an elastic
+                     stays taut from the root to it and hangs free past it (pull_solve.py)
       styled         (target [S, N, 3], weight [S, N] in 0..1): the SET. Each node is drawn to its styled place by its
                      weight every pass: 1 holds it there, 0 leaves it free. Weight the first 45 mm from the root,
                      what a blow-dried set holds, falling to 0 (Iben et al. 2019, a soft constraint to the groom)
@@ -182,7 +185,10 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         X[:, :2] = X0[:, :2]
         if hold is not None and it < hold[2]:                          # (the hand: a node of each strand kept where it was laid)
             X[np.arange(S), hold[0]] = hold[1]
-        X = _lengths(X, n, seg, final=False)
+        tied = hold is not None and len(hold) > 3 and it < hold[2]      # (a TIE: the held node takes the tension, as the root does)
+        if tied:
+            wt = np.ones((S, N)); wt[np.arange(S), hold[0]] = 0.0
+        X = _lengths(X, n, seg, final=False, w=wt if tied else None)
         d, g = _sample(sdf, X.reshape(-1, 3))
         d = d.reshape(S, N); g = g.reshape(S, N, 3)
         g = g / np.maximum(np.linalg.norm(g, axis=2, keepdims=True), 1e-9)
@@ -199,7 +205,9 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         # front drew every draped strand into a taut straight line from the root to the shoulder)
         combing = comb is not None and it < comb[2]                      # (the comb overcomes friction: no hold while it draws)
         wn = 1.0 - (0.0 if combing else 1.0 - stick) * hit * np.clip(g[..., 2], 0.0, 1.0)
-        X = _lengths(X, n, seg, newton=3, final=False, w=wn)
+        X = _lengths(X, n, seg, newton=3, final=False, w=wn * wt if tied else wn)
+        if tied:
+            X[np.arange(S), hold[0]] = hold[1]
         V = (X - Xo) * live[..., None]
         moved = float(np.linalg.norm(V, axis=2).max()) / mm
         if it > 50 + (0 if hold is None else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
