@@ -303,7 +303,7 @@ def creator_front(strands):
     return np.array(th), np.array(fr), np.array(at), np.array(end)
 
 
-def hang_locks(paths, lockkey, hairs, coll, rest_gain, log, seed=9, creator=None, blend=None, volume=None, hand=None):
+def hang_locks(paths, lockkey, hairs, coll, rest_gain, log, seed=9, creator=None, blend=None, volume=None, hand=None, coil=None, min_curl_mm=0.0):
     """The hair below the hand-over as wave locks solved in 3D (see the module's note 2 and 3). paths: list of (k, 3)
     head-height lines at SEG_OUT_MM. Returns the new lines, each line's lock (-1: none), each point's lock "out"
     (zero off a lock) and the report."""
@@ -427,6 +427,8 @@ def hang_locks(paths, lockkey, hairs, coll, rest_gain, log, seed=9, creator=None
         hl = np.array([np.sign(np.sum(hand[lock == k])) for k in range(nl)])
         on_curl = (hl != 0).astype(float)
         tsign = np.where(hl != 0, hl * side, tsign)                 # (+1: the helix turns toward the back first, away from the face)
+    on_curl = on_curl * (length >= min_curl_mm)                      # (a lock shorter than this takes no coil: on a short
+    #  lock the coil is one hook, which stood out from the face as a loop in the first full solve with the iron's coil)
     phi = tsign * (ph + np.pi / 2)
     EI, w = nh * TR.EI_HAIR, nh * TR.W_HAIR
     Lb3 = EI / w                                                       # mm^3: (EI / w), the bending length cubed
@@ -446,6 +448,17 @@ def hang_locks(paths, lockkey, hairs, coll, rest_gain, log, seed=9, creator=None
         kap = A_mm / (A_mm ** 2 + c * c)
         # (the turn rate along the hair: one turn per vertical wavelength on a helix of the settled radius, whose
         # arc per turn is 2 pi sqrt(A^2 + c^2))
+        if coil is not None:
+            # a curling iron's coil (wave_set.py, John 2026-12-02 "Do some test on one curl and get it right"): the
+            # helix of the barrel's radius and the section's pitch as the lock's rest, its curvature R / (R^2 + c^2)
+            # preloaded as above, and its TORSION c / (R^2 + c^2) as the rate the curl turns round the lock (the Bishop
+            # frame's normal turns at the torsion). The turn rate 1 / sqrt(A^2 + c^2) above is the tangent's turn
+            # round the axis, not the torsion: tried on one lock, it settled to a 6 mm wiggle where the iron's coil
+            # settles to 10 mm (scratch curl/one.py)
+            Rc, cc = coil[0], coil[1] / (2 * np.pi)
+            pre_c = 1.0 + h / (Lb3[:, None] * (2 * np.pi / coil[1]) ** 2)
+            return (rest_gain * on_curl[:, None] * (Rc / (Rc * Rc + cc * cc)) * Wc * end * pre_c,
+                    tsign * cc / (Rc * Rc + cc * cc), phi)
         return rest_gain * on_curl[:, None] * kap * Wc * end * pre, tsign / np.sqrt(A_mm ** 2 + c[:, 0] ** 2), phi
     log('locks %d, hairs per lock median %.0f, lock radius median %.1f mm, length median %.0f mm, bending length %.0f mm'
         % (nl, np.median(nh), np.median(lock_r), np.median(length), np.median(Lb3 ** (1 / 3))))

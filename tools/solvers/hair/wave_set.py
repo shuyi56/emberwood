@@ -58,6 +58,7 @@ SEC_MM = (38.0, 50.0)       # 1.5 to 2 in, varied
 FRAME_MM = 25.0             # the face frame: roots this near the front hairline, in front of the ear
 FRAME_TH = 1.3
 CROWN_EL = 1.15             # roots above this elevation (rad) are the crown, curled last
+FRAME_HAND = 1             # the face frame's hand against the side (1: as hang_locks reads +1, toward the back first)
 SKIP = 0.08                 # DRAFT: share of sections left uncurled
 # curl
 CURL_FROM_MM = 60.0         # past the raised root's set (raised_roots HELD 35, GONE 80)
@@ -106,7 +107,7 @@ def sections(R, front_d_mm, keys):
             continue
         cut = np.median(np.abs(th[m]))
         for k, mm_ in enumerate((m[np.abs(th[m]) < cut], m[np.abs(th[m]) >= cut])):
-            sec[mm_] = len(info); info.append(dict(row=-1, hand=s, frame=True, skip=False, side=s))
+            sec[mm_] = len(info); info.append(dict(row=-1, hand=s * FRAME_HAND, frame=True, skip=False, side=s))
     rest = np.where(~frame)[0]
     elmin = el[rest].min()
     rr = np.median(r[rest]) / MM
