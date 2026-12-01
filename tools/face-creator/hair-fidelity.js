@@ -298,8 +298,22 @@ function buildStyle(asset, tone, creatorMat) {
         // a bald strip, John 2026-12-01 "it's bald now")
         '\t{ float al = vCapZ * ' + g(mmPU) + ' / ' + g(LP.zig_len || 4) + ';\n' +
         '\t  float pd = abs( vCapX * ' + g(mmPU) + ' - ' + g(LP.zig_mm || 0) + ' * ( 2.0 * partN( al ) - 1.0 ) ) / max( vCapPart, 0.001 ) / ( 1.0 + ' + g(LP.zig_w || 0) + ' * ( 2.0 * partN( 1.7 * al + 5.1 ) - 1.0 ) );\n' +
-        '\t  diffuseColor.rgb *= mix( 1.0, ' + g(LP.tone || 1) + ', 1.0 - smoothstep( ' + g(0.5 * (LP.tone_mm || 8)) + ', ' + g(LP.tone_mm || 8) + ', pd ) );\n' +
-        '\t  diffuseColor.rgb = mix( diffuseColor.rgb, partSkin * ' + g(LP.skin_shade || 0.8) + ', 1.0 - smoothstep( ' + g(LP.skin_mm || 1) + ', ' + g((LP.skin_mm || 1) + (LP.fade_mm || 1)) + ', pd ) ); }');
+        // (look.part.streak, band: beside the part the cap is painted as hair, as UE's Photorealistic Character paints a
+        // hair texture on the scalp under thick hair: fine streaks (0.35 mm) and broad bands (3 mm) that run away from
+        // the part with the hair, so what shows between the raised roots reads as more hair. Flat, at the hair's tone,
+        // it read as pale skin between the strands up close: "it's bald now", John 2026-12-01)
+        '\t  float ptw = 1.0 - smoothstep( ' + g(0.5 * (LP.tone_mm || 8)) + ', ' + g(LP.tone_mm || 8) + ', pd );\n' +
+        '\t  float alm = vCapZ * ' + g(mmPU) + ';\n' +
+        '\t  diffuseColor.rgb *= mix( 1.0, ' + g(LP.tone || 1) + ' * ( 1.0 + ' + g(LP.streak || 0) + ' * ( 2.0 * partN( alm / 0.35 + 3.3 ) - 1.0 ) + ' + g(LP.band || 0) + ' * ( 2.0 * partN( alm / 3.0 + 9.1 ) - 1.0 ) ), ptw );\n' +
+        // (look.part.edge_ao: the scalp in a part lies in a groove between the two walls of hair and gets less light at
+        // its edges than at its middle (the occlusion UE's scalp paint and depth texture stand in for); look.part.ragged:
+        // its edge is broken hair by hair at about the hair-ribbon's width (0.5 mm cells), the hairs at the edge lying
+        // over it unevenly, where a smooth fade read as a painted stripe. Both STYLE amounts.)
+        '\t  float pc = floor( vCapX * ' + g(mmPU) + ' / 0.5 ) * 17.0 + floor( vCapZ * ' + g(mmPU) + ' / 0.5 );\n' +
+        '\t  float rg = ' + g(LP.ragged || 0) + ' * ( fract( sin( pc * 12.9898 ) * 43758.5453 ) - 0.5 );\n' +
+        '\t  float se = clamp( ( pd - ' + g(LP.skin_mm || 1) + ' ) / ' + g(LP.fade_mm || 1) + ' + rg, 0.0, 1.0 );\n' +
+        '\t  float sao = mix( 1.0, ' + g(LP.edge_ao || 1) + ', smoothstep( 0.0, ' + g(LP.skin_mm || 1) + ', pd ) );\n' +
+        '\t  diffuseColor.rgb = mix( diffuseColor.rgb, partSkin * ' + g(LP.skin_shade || 0.8) + ' * sao, 1.0 - smoothstep( 0.0, 1.0, se ) ); }');
     };
     capMat.customProgramCacheKey = () => 'cap-part' + JSON.stringify(LP);
   }

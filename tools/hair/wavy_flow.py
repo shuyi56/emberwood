@@ -107,7 +107,12 @@ PHOTO_FAIR_DEG = 25.0       # John 2026-12-01 "it looks a lot worse" (the photo 
 # John 2026-12-01 "it's bald now": at 1.6 mm, ruled straight and even, the line read as a bald strip. Now 0.7 mm plus
 # 0.5 mm fade either side, darker (0.22), wandering up to 0.8 mm off the midline and 60% in width over about 4 mm
 # along it, as the hairs either side lie over its edges unevenly (STYLE; tried 1.0 mm with 0.26, a touch heavier)
-PART_LOOK = dict(skin='#c38d7e', skin_mm=0.35, fade_mm=0.5, skin_shade=0.22, tone=2.0, tone_mm=8, zig_mm=0.8, zig_w=0.6, zig_len=4)
+# John 2026-12-01 "read how to shade parting line properly": as game hair shades the scalp under hair (UE4
+# Photorealistic Character: a hair texture painted on the scalp, fully rough; a root mask darkening the strands at the
+# root), the part is now a groove: the skin darker at its edges than its middle (edge_ao), its edge broken hair by hair
+# (ragged), and beside it the cap painted as hair streaks running away from the part (streak, band) at 1.4 of cap_shade
+PART_LOOK = dict(skin='#c38d7e', skin_mm=0.5, fade_mm=0.6, skin_shade=0.26, edge_ao=0.6, ragged=0.9, tone=1.4, streak=0.4,
+                 band=0.2, tone_mm=8, zig_mm=0.8, zig_w=0.6, zig_len=4)
 PHOTO_LOOK = dict(strand_tone=0.18, lock_tone=0.30, clump_tone=0.12, twist=0.7, glint=0.0, part=PART_LOOK)   # STYLE (John
                             # 2026-12-01, the creator "looks a lot worse" than the render): the render's look is lock against
                             # lock, a lit crest and a dark crease each; the shader's per-strand tone (0.32) and twist (0.7 rad)
