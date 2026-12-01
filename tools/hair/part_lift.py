@@ -414,8 +414,10 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     q = surf.point(U)
     # (each root falls from its own place round the face's edge, by its own root's place across the section: all at
     # NAT_FACE_TH, the kept front hung as one strip edge-on beside the face, pulled-back round 1)
+    # (and never inside the face's edge: from 0.6 rad the inner hair hung plumb over the cheeks, pulled-back round 2;
+    # the inner hair now falls at the face's edge and the outer toward the ear, so the section frames the face)
     th_root = np.abs(SF.theta(P))
-    face_th = np.clip(NAT_FACE_TH - 0.35 + 0.6 * th_root, 0.6, NAT_FACE_TH)
+    face_th = np.clip(NAT_FACE_TH - 0.15 + 0.45 * th_root, NAT_FACE_TH - 0.15, NAT_FACE_TH + 0.35)
     for j in range(200):
         nq = surf.normals(U)
         walk.append(q.copy()); nrm.append(nq.copy())
@@ -468,8 +470,8 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
 # photo's first step: each front section is swept back from the part over the ear and the two meet in a low tie at
 # the back (TIE_Z on the midline, TIE_OFF_MM off the skin), the rest still loose under it; from the tie they hang
 # as one tail, TIE_R_MM across. DRAFT, by eye against the photo (the tie at the ear lobe's height, behind).
-TIE_Z = 0.36
-TIE_OFF_MM = 10.0
+TIE_Z = 0.33                    # (0.36 sat level with the nape's hairline: the back ended in a flat shelf, round 2)
+TIE_OFF_MM = 5.0
 TIE_R_MM = 9.0
 SECTION_LAY_MM = 14.0           # the swept section lies this far off the skin, on the loose hair under it
 
@@ -530,11 +532,12 @@ def tied_paths(B, head, W, ze, sel, step_mm=2.0):
 # fixed 14 mm stood out over the ears like earmuffs); the tail is TAIL_R_MM across, not a strip; and the back's step
 # is gone with the back hair, which goes to the tie. Each hair keeps its length: what is left past the tie hangs as
 # the tail, never under TAIL_MIN_MM. DRAFT sizes, by eye against John's photo.
-PULL_LAY_MM = (1.5, 9.0)        # off the skin at the root, and at the tie
+PULL_LAY_MM = (1.5, 5.0)        # off the skin at the root, and at the tie (9 stood the back out as a shelf, round 2)
 PULL_PART_MM = 12.0             # top hair first leaves the part over this much of its walk, then goes to the tie
 TAIL_R_MM = 22.0
 HAIR_MM = (300.0, 340.0)        # every hair's length (a shoulder-length cut, measured from the crown to the shoulder)
 TAIL_MIN_MM = 30.0
+TAIL_SPREAD = 0.18              # the tail widens by this much of its length below the tie (a straight column, round 2)
 
 
 def pulled_paths(B, head, W, sel, step_mm=2.0):
@@ -575,7 +578,8 @@ def pulled_paths(B, head, W, sel, step_mm=2.0):
         a = 2 * np.pi * u[q]; r = TAIL_R_MM * MM * np.sqrt(v[q])
         off = np.array([np.cos(a) * r, np.sin(a) * r * 0.55, 0.0])
         fan = PF.sm(0.0, 40 * MM, dz)[:, None]           # (the tail opens out of the tie over its first 40 mm)
-        tail = C[None] + off[None] * (0.35 + 0.65 * fan) + np.c_[np.zeros((len(dz), 2)), -dz]
+        spread = 1 + TAIL_SPREAD * dz / (TAIL_R_MM * MM) * 0.5
+        tail = C[None] + off[None] * (0.35 + 0.65 * fan) * spread[:, None] + np.c_[np.zeros((len(dz), 2)), -dz]
         rb = LH.body_radius(body, np.full(len(dz), np.pi), tail[:, 2]) + 2 * MM
         rho = np.hypot(tail[:, 0] - SF.AXIS[0], tail[:, 1] - SF.AXIS[1])
         tail[:, 1] += np.maximum.accumulate(np.maximum(rb - rho, 0) * (tail[:, 2] < 0.2))
