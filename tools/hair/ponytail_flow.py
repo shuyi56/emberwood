@@ -92,6 +92,18 @@ CURL_PHASE = 1.1                # DRAFT, rad: the spread of the locks' phases
 CURL_ON_MM = 120.0              # DRAFT: the locks form over this length below the handover (one wave)
 # ---- the basins that do not go to the tie
 BANG_TH = 0.75                  # |theta|: the fringe's section, corner to corner (groom.py's bang section)
+# A centre part (John, 2026-12-01, a photo of a parted low pony: "the front should not be pulled back like that it
+# should be two sides ... get the parting and lift correct"). None: no part, every hair the shortest way to the tie.
+#   * The part is a barrier on the midline: hair on each side belongs to that side only (Houdini's parting line "stops
+#     any generated hair from being influenced by guide curves on the other side of the line"). Here the flow on top
+#     of the head has a push away from the midline across the way to the tie (g), fading out down the sides (side, in
+#     |x| of the unit direction from the skull's centre) and behind the crown (back, in y), and near the tie as the
+#     sag does. The push depends on the place only, so the lines are streamlines of one field and cannot cross.
+#   * Lift: the hair leaves the skin at elev_deg in the plane across the part and bends over within about its bending
+#     length (SOURCED: "blow-dry at 90 degrees off the scalp in areas where volume is desired", American Salon,
+#     directional blow-dry; a hair's bending length 5 cm and the clamp's own direction holding over about 2 cm,
+#     [GWB12]). lift_mm, elev_deg, g: DRAFT, by eye against John's photo (no source gives a number).
+PART = None                     # part_lift.install() sets dict(g, lift_mm, elev_deg, back, side)
 FRONT_LOCKS = None              # front_locks.install() sets it: basin 1 is then the front locks' patches, not the fringe
 BANG_DEPTH_MM = 60.0            # the section's depth behind the hairline: the creator's (groom.py BANG_DEPTH note)
 BANG_EDGE_Z = PH['bang_edge_h'] * (1 + PH['head_top_hair'])   # MEASURED: the fringe's edge, HH above the chin
@@ -318,6 +330,34 @@ def build(head):
             out[:, 1:-1] = 0.25 * out[:, :-2] + 0.5 * out[:, 1:-1] + 0.25 * out[:, 2:]
         return unit(out.reshape(-1, 3)).reshape(len(Ul), K, 3)
 
+    part_w = np.zeros(n)
+    if PART:
+        def part_push(Uc):
+            """The push away from the part at each place: across the midline's plane, in the skin's plane."""
+            e = np.sign(Uc[:, :1]) * np.array([[1.0, 0, 0]])
+            lat = e - (e * Uc).sum(1, keepdims=True) * Uc
+            w = (1 - sm(PART['side'][0], PART['side'][1], np.abs(Uc[:, 0]))) * (1 - sm(PART['back'][0], PART['back'][1], Uc[:, 1]))
+            return lat * w[:, None], w
+
+        def part_steps(Uc, steps):
+            out = [Uc]
+            for k in range(1, steps):
+                om = np.arccos(np.clip(Uc @ UT, -1, 1))
+                d = unit(UT[None] - (Uc @ UT)[:, None] * Uc)
+                lp, _ = part_push(Uc)
+                lp = lp - (lp * d).sum(1, keepdims=True) * d
+                v = d + PART['g'] * sm(SAG_FADE[0], SAG_FADE[1], om)[:, None] * lp
+                h = om / (steps - k) * np.linalg.norm(v, axis=1)
+                Uc = unit(Uc + unit(v) * h[:, None])
+                out.append(Uc)
+            out[-1] = np.repeat(UT[None], len(Uc), 0)
+            return np.stack(out, 1)
+        part_w = part_push(U0)[1] * (tie & (resolve == 0))
+        rp = np.where(part_w > 0.02)[0]
+        U[rp] = even(part_steps(U0[rp].copy(), K))
+        U[rp, 0] = U0[rp]; U[rp, -1] = UT
+        S[rp] = surf.point(U[rp].reshape(-1, 3)).reshape(len(rp), K, 3)
+        NL[rp] = surf.normals(U[rp].reshape(-1, 3)).reshape(len(rp), K, 3)
     rn = np.where(resolve == 2)[0]                          # the nape: straight into the sag field
     if len(rn):
         U[rn] = sag_steps(U0[rn].copy(), K)
@@ -405,6 +445,10 @@ def build(head):
     for _ in range(6):                                                       # (the stack is read in bins: eased along)
         lift[:, 1:-1] = 0.25 * lift[:, :-2] + 0.5 * lift[:, 1:-1] + 0.25 * lift[:, 2:]
     lift_mm = lift * sm(0.0, 12.0, (rho0[:, None] - rho)) + 0.5
+    if PART:                                                                 # the root lift at the part
+        sl = rho0[:, None] - rho                                             # mm along the skin from the root
+        s0 = PART['lift_mm'] / math.tan(math.radians(PART['elev_deg']))
+        lift_mm = lift_mm + part_w[:, None] * PART['lift_mm'] * (1 - np.exp(-sl / s0)) * (1 - 0.7 * sm(20.0, 70.0, sl))
     X = S + NL * (lift_mm * MM)[..., None]
     ed = ear_depth(X.reshape(-1, 3)).reshape(n, K)
     over_ear = (ed > -EAR_DELTA_MM * MM)
@@ -435,7 +479,7 @@ def build(head):
     lift_mm = lift_mm + bump / MM
     return dict(surf=surf, F=F, P=P, N=N, th=th, hairs=hairs, basin=basin, names=names, T=T, nT=nT, axis=axis, C=C,
                 r_tie=r_tie, X=X, S=S, Ss=Ss, resolve=resolve, dist=dist, rho=rho, rho0=rho0, alpha=alpha, ab=ab, na=na, rho_ax=rho_ax, Fmap=Fmap,
-                reach=reach, flux=flux, lift_mm=lift_mm, over_ear=over_ear, grow=grow, e_up=e_up, e_sd=e_sd,
+                reach=reach, flux=flux, lift_mm=lift_mm, part_w=part_w, over_ear=over_ear, grow=grow, e_up=e_up, e_sd=e_sd,
                 inside_mm=inside_mm, hl=hl, Rs=Rs, width=width)
 
 
