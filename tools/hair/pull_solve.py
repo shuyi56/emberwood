@@ -50,10 +50,13 @@ import part_lift as PL  # noqa: E402
 MM = SF.MM
 SEG_MM = 3.0                    # the rod's step
 GUIDE_SHARE = 1 / 3             # tied roots solved as rods (loose_hang.GUIDE_SHARE: every root at once is too many)
-SLACK = 0.03                    # a tied rod's length to the tie over its taut length (the root's bend, the stack under it)
+SLACK = 0.005                   # a tied rod's length to the tie over its taut length (the root's bend). 0.03 let the side hair sag
+#   about 16 mm under gravity between root and tie (sag ~ sqrt(3/8 L dL)): it hung low round the ear, John 2026-12-02:
+#   "hair still not pulled up above the ear". A hand pulls it taut; the stack is laid on after (stack_lift)
 TIE_PACKING = 0.5               # hair volume per volume inside the tie (hair_volume.py: "a tie packs to about 0.5")
 TIE_GAP_MM = 2.0                # the bundle's inner edge off the skin
 TAUT = dict(nodes=48, passes=260, clear_mm=1.5)
+TAUT_BRUSH = 0.0               # mm a pass: the brush's lift on the side hair's pull (see taut)
 ROD = dict(passes=1200, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, friction=0.6, fill_voxel_mm=5.0, fill_push=0.15)
 # (fill_push: the tie packs the hair to TIE_PACKING, four times the loose fill; at the solver's 0.5 the fill threw the
 # tail's first nodes out of the tie each pass faster than the lengths were restored: segments stretched to 3x)
@@ -133,8 +136,15 @@ def taut(B, sel, pts, sdf, HR):
     X = X * (1 - bl) + pts[:, None] * bl
     X[:, 0] = P; X[:, -1] = pts
     clear = TAUT['clear_mm'] * MM
+    # the brush (John, 2026-12-02: "hair still not pulled up above the ear", "Push the locks more diagonally"): the
+    # shortest way from above the ear to the band wraps round the back of the skull nearly level (2.4 deg through its
+    # middle, measured). A brush drawn up and back lifts the side hair on a rising diagonal: an upward pull on the
+    # string's middle, TAUT_BRUSH of the tension's step a pass, for hair rooted on the side (none on the crown or nape)
+    side_w = PF.sm(0.35, 0.75, np.abs(PF.unit(P - SF.CENTRE)[:, 0]))[:, None]
+    lift = np.sin(np.pi * np.linspace(0, 1, M))[None, 1:-1] * side_w * TAUT_BRUSH * MM
     for _ in range(TAUT['passes']):
         X[:, 1:-1] += 0.5 * (0.5 * (X[:, 2:] + X[:, :-2]) - X[:, 1:-1])
+        X[:, 1:-1, 2] += lift
         d, g = HR._sample(sdf, X[:, 1:-1].reshape(-1, 3))
         g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
         X[:, 1:-1] += (g * np.maximum(clear - d, 0)[:, None]).reshape(len(sel), M - 2, 3)
@@ -280,7 +290,8 @@ def rods(B, head, cache, n_guides=None, passes=None):
                 tie=dict(c=C, r=radius))
 
 
-LOCK_IN = 0.45          # DRAFT: the share of a lock's gap off the cheek left once drawn in
+LOCK_IN = 1.0           # the share of a lock's gap off the cheek kept: 1, not drawn in (0.45 lay on the face, "too close"; John then:
+#   "Just go back to the old locks")
 LOCK_CLEAR_MM = 3.0     # (it still lies this far off the skin at least)
 
 

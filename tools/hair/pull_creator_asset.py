@@ -54,6 +54,7 @@ def graft_tail(ps, tied, old):
     lock tone (-1: none)."""
     from scipy.spatial import cKDTree
     c = np.asarray(old['tie']['c'], float); t = PF.unit(np.asarray(old['tie']['t'], float)); r = float(old['tie']['r'])
+    cn = np.asarray(old.get('tie_new', c), float)                    # (the new hair's band, if it was moved)
     e1 = np.array([1.0, 0.0, 0.0]); e2 = np.cross(t, e1)
     cut = np.r_[0, np.cumsum(old['counts'])]
     ab, src = [], []
@@ -75,9 +76,9 @@ def graft_tail(ps, tied, old):
     for q, p in enumerate(ps):
         if not tied[q]:
             new.append(None); continue
-        h = (p - c) @ t
+        h = (p - cn) @ t
         i = np.where((h[:-1] < 0) & (h[1:] >= 0))[0]
-        new.append(None if not len(i) else (i[0] + 1, p[i[0] + 1] - c - h[i[0] + 1] * t))
+        new.append(None if not len(i) else (i[0] + 1, p[i[0] + 1] - cn - h[i[0] + 1] * t))
     lat = np.array([[v[1] @ e1, v[1] @ e2] for v in new if v is not None])
     rn = np.percentile(np.linalg.norm(lat, axis=1), 95)
     out_ps, osrc, oout, oclump = [], [], [], []
@@ -113,7 +114,15 @@ def main():
     old = None
     if '--tail-from' in a:                                          # the existing ponytail: its tie, and its solved tail
         old = read_asset(a[a.index('--tail-from') + 1])
-        PS.TIE = dict(c=old['tie']['c'], t=old['tie']['t'])
+        c0 = np.asarray(old['tie']['c'], float)
+        if '--tie-raise-mm' in a:                                   # the band moved up the back of the skull toward the
+            v = c0 - SF.CENTRE                                      # crown, round the skull's centre (its tail keeps its
+            ang = float(a[a.index('--tie-raise-mm') + 1]) * MM / np.hypot(v[1], v[2])     # direction, moved with it)
+            r_, phi = np.hypot(v[1], v[2]), np.arctan2(v[2], v[1]) + ang
+            c0 = SF.CENTRE + np.array([v[0], r_ * np.cos(phi), r_ * np.sin(phi)])
+            print('tie raised to z %.3f (from %.3f)' % (c0[2], old['tie']['c'][2]), file=sys.stderr)
+        old['tie_new'] = c0
+        PS.TIE = dict(c=c0, t=old['tie']['t'])
     R = PS.rods(B, head, cache, n_guides=int(a[a.index('--guides') + 1]) if '--guides' in a else None)
     paths = SC.cached(cache, 'pullchildren', (SC.arr_key(R['Xg'], R['n'], R['knode'], R['gid'], R['kept'], R['tied']),
                                               SC.module_key(PS)), lambda: PS.children(B, R), keep=2)
@@ -131,7 +140,7 @@ def main():
     ps = [paths[i] for i in keep]
     graft = None
     if old is not None:
-        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts']), SC.src_key(inspect.getsource(graft_tail))),
+        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts'], old['tie_new']), SC.src_key(inspect.getsource(graft_tail))),
                               lambda: graft_tail(ps, basin[keep] == 0, old), keep=2)
     counts = np.array([len(p) for p in ps])
     P = np.concatenate(ps)
@@ -186,7 +195,7 @@ def main():
         wt = np.where(on, 1.0, wt)
         ids = ids.copy(); tl = graft['clump'] >= 0
         ids[tl, 1] = graft['clump'][tl]
-        tie = dict(old['tie'])
+        tie = dict(old['tie']); tie['c'] = [float(x) for x in old['tie_new']]
     rep = dict(lods=[], guides=int(len(R['gid'])), tie=tie,
                cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4'), flow=CA.b64(flow, '<f4')),
                strands=dict(n=int(len(ps)), counts=CA.b64(counts, '<u2'), pos=CA.b64(np.round(P / q), '<i2'), q=q,
