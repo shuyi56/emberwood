@@ -1944,6 +1944,12 @@ def field2(F, surf, depth, n=24000, seed=11, log=print, cache=None, head_key=Non
                                             fill_rest=RS['fill'], fill_voxel=RS['fill_voxel_mm'] * MM,
                                             comb=(np.array(pull), RS['pull'][0], RS['passes'], RS['pull'][1]), mm=MM, log=log), log, keep=8)
         log('root_solve %s' % {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rrep.items()})
+        if RAISED_ROOTS:
+            # (John 2026-12-01: "swap to the ponytail branch with the new raised roots", "ReUse the same solved roots":
+            # the natural part's solved roots, part and lift, over the first 20 to 45 mm; see raised_roots.py)
+            import raised_roots as RRt
+            Xr, grep_ = RRt.graft(Xr, ns, np.array([lines[i][0] for i in sel_]), sg_, hsdf, sample=HR._sample)
+            log('raised_roots %s' % grep_)
         if globals().get('ROOT_DEBUG'):
             __import__('pickle').dump(dict(X0=X0r, X=Xr, n=ns, sets=sets, rest=rest_, sdf=hsdf), open(ROOT_DEBUG, 'wb'))
         # (each line takes the change of the three solved roots nearest its own, on its side of the part, by arc length
@@ -2189,6 +2195,7 @@ LOCK_DEPTH_MM = 3.0         # DRAFT: and the lock's own swing out of the fall wi
 # turns over into the combed way (a curve in 3D), and the solve bends it from there under its weight and the hair on
 # it. This is the rest-shape hold of Iben et al., "Holding the Shape in Hair Simulation" (Pixar, SIGGRAPH 2019 Talks).
 # lift_deg DRAFT, fitted to the photo's width on the head.)
+RAISED_ROOTS = True          # the natural part's solved roots laid over the root solve's first 45 mm (raised_roots.py)
 ROOT_SOLVE = dict(on=True, seg_mm=4.0, over_mm=40.0, every=4, passes=1200, gravity=0.05, bend=0.6, bend_tip=0.25, clear_mm=1.0,
                   friction=0.6, stick=0.05, fill=0.05, fill_voxel_mm=4.0, voxel_mm=3.0, pull=(0.1, 0.2), jitter_deg=(6.0, 12.0), fade_mm=30.0, set_mm=45.0, lift_deg=25.0, depth=(0.55, 1.0), floor_w=0.5, comb_hold=0.05)
 
