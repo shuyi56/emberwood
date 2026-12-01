@@ -375,6 +375,197 @@ def with_depth(RD, surf):
     return orig
 
 
+# The front sections (John, 2026-12-01: "Grow the hair longer then show the sectioning for the front"; his photo of
+# the parted low pony): one section each side of the part, from the part out to the temple, a band behind the front
+# hairline: the hair a stylist takes out first to frame the face before the rest goes back. DRAFT sizes, by eye
+# against the photo: SECTION_DEPTH_MM behind the hairline, out to SECTION_TH round the head from the front (the
+# temple, in front of the ear's top).
+SECTION_DEPTH_MM = 35.0
+SECTION_TH = 1.05
+SECTION_COL = {1: (0.85, 0.25, 0.45), 2: (0.15, 0.55, 0.85)}      # the right section pink, the left blue
+
+
+def sections(B):
+    """0: the rest; 1, 2: the front section on the right and the left of the part."""
+    P = B['P']
+    th = SF.theta(P)
+    front = (B['inside_mm'] < SECTION_DEPTH_MM) & (np.abs(th) < SECTION_TH) & (P[:, 1] < SF.AXIS[1])
+    return np.where(front, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
+
+
+def grown_paths(B, head, end_z=None, step_mm=2.0):
+    """Every root grown to its full length as the part lays it, no gravity: over the skin away from the part (front
+    hair until past the face's edge), then plumb from where the skin turns under, kept out of the neck and shoulders by
+    the mannequin's radius, cut at the shoulder line (NAT_END_Z, each root its own share lower). All roots at once."""
+    import gzip
+    import loose_hang as LH
+    import stage_cache as SC
+    import ponytail_render as PR
+    end_z = NAT_END_Z if end_z is None else end_z
+    surf, P = B['surf'], B['P']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    m = len(P)
+    side = np.where(P[:, 0] >= SF.AXIS[0], 1.0, -1.0)
+    U = PF.unit(P - SF.CENTRE)
+    wl = 1 - PF.sm(PART['back'][0], PART['back'][1], U[:, 1])
+    back = 0.6 * (1 - wl)
+    walk, nrm = [], []
+    going = np.ones(m, bool)
+    q = surf.point(U)
+    for j in range(200):
+        nq = surf.normals(U)
+        walk.append(q.copy()); nrm.append(nq.copy())
+        th_q = np.abs(SF.theta(q))
+        stop = (nq[:, 2] < 0.25) & (j > 3) & ((q[:, 1] > SF.AXIS[1]) | (th_q > NAT_FACE_TH))
+        going &= ~stop
+        if not going.any():
+            break
+        v = np.c_[side * NAT_LAT * wl, back, -np.ones(m)]
+        v = v - (v * nq).sum(1, keepdims=True) * nq
+        Un = PF.unit(q + PF.unit(v) * step_mm * MM - SF.CENTRE)
+        U = np.where(going[:, None], Un, U)
+        q = np.where(going[:, None], surf.point(U), q)
+    W = np.stack(walk, 1); Nn = np.stack(nrm, 1)
+    W[:, 0] = P
+    # plumb below: x, y on the ray out from the axis through the walk's end, never inside the head or the body
+    q = W[:, -1]
+    th = SF.theta(q); rho0 = np.hypot(q[:, 0] - SF.AXIS[0], q[:, 1] - SF.AXIS[1])
+    d = np.c_[np.sin(th), -np.cos(th)]
+    u = SC.unit_hash(SC.point_keys(P), 41)
+    ze = end_z - NAT_END_STAGGER_MM * MM * u
+    dz = np.arange(1, 400) * step_mm * MM
+    Z = q[:, 2:3] - dz[None]
+    rb = LH.body_radius(body, np.repeat(th[:, None], len(dz), 1).ravel(), Z.ravel()).reshape(Z.shape)
+    rb = np.where(Z < 0.2, rb + 1.5 * MM, 0)
+    R = np.maximum.accumulate(np.maximum(rho0[:, None], rb), axis=1)
+    Pl = np.stack([SF.AXIS[0] + R * d[:, :1], SF.AXIS[1] + R * d[:, 1:], Z], 2)
+    # lift on the skin's part, as the starts
+    k = W.shape[1]
+    sl = np.r_[0, np.cumsum(np.ones(k - 1) * step_mm)]
+    s0 = NAT_LIFT['lift_mm'] / np.tan(np.radians(NAT_LIFT['elev_deg']))
+    lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-sl / s0)) * (1 - 0.7 * PF.sm(20.0, 70.0, sl)) + 0.5) * MM
+    lift[0] = 0
+    W = W + Nn * lift[None, :, None]
+    out = []
+    for i in range(m):
+        w = W[i]
+        w = w[np.r_[True, np.linalg.norm(np.diff(w, axis=0), axis=1) > 1e-9]]      # (a stopped walk repeats its end)
+        pl = Pl[i][Pl[i][:, 2] > ze[i]]
+        if len(pl):
+            pl = pl + (w[-1] - (w[-1] - Nn[i, -1] * 0) )[None] * 0 + (Nn[i, -1] * lift[min(len(w), k) - 1])[None] * 0
+        pts = np.r_[w, pl]
+        if w[-1, 2] <= ze[i]:
+            pts = w[w[:, 2] > ze[i]] if (w[:, 2] > ze[i]).sum() >= 2 else w[:2]
+        out.append(PR.resample(pts))
+    return np.array(out), W, ze
+
+
+# The front sections' tie (John, 2026-12-01, edited: "show the sectioning and tie for the front"). Read here as his
+# photo's first step: each front section is swept back from the part over the ear and the two meet in a low tie at
+# the back (TIE_Z on the midline, TIE_OFF_MM off the skin), the rest still loose under it; from the tie they hang
+# as one tail, TIE_R_MM across. DRAFT, by eye against the photo (the tie at the ear lobe's height, behind).
+TIE_Z = 0.36
+TIE_OFF_MM = 10.0
+TIE_R_MM = 9.0
+SECTION_LAY_MM = 14.0           # the swept section lies this far off the skin, on the loose hair under it
+
+
+def tie_point(B):
+    el = np.linspace(-0.6, 0.9, 3000)
+    Pm = B['surf'].point(np.c_[np.zeros_like(el), np.cos(el), np.sin(el)])
+    T = Pm[np.argmin(np.abs(Pm[:, 2] - TIE_Z) + 10 * (Pm[:, 1] < SF.AXIS[1]))]
+    n = B['surf'].normals(PF.unit(T - SF.CENTRE)[None])[0]
+    return T, n
+
+
+def tied_paths(B, head, W, ze, sel, step_mm=2.0):
+    """The front sections' strands: their own walk off the part as far as the face's edge, then over the head to the
+    tie on the shortest way over the skull (a great arc, as ponytail_flow's blue lines), lying on the loose hair, then
+    down from the tie as one tail, each strand at its own place in the tail's round section, cut at its own end."""
+    import gzip
+    import loose_hang as LH
+    import stage_cache as SC
+    import ponytail_render as PR
+    surf = B['surf']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    T, nT = tie_point(B)
+    C = T + nT * TIE_OFF_MM * MM
+    UT = PF.unit(T - SF.CENTRE)
+    u = SC.unit_hash(SC.point_keys(B['P'][sel]), 43); v = SC.unit_hash(SC.point_keys(B['P'][sel]), 47)
+    out = {}
+    for q, i in enumerate(sel):
+        w = W[i]
+        w = w[np.r_[True, np.linalg.norm(np.diff(w, axis=0), axis=1) > 1e-9]]
+        th = np.abs(SF.theta(w))
+        k = int(np.argmax(th > NAT_FACE_TH)) if (th > NAT_FACE_TH).any() else len(w) - 1
+        k = max(k, 2)
+        w = w[:k + 1]
+        U0 = PF.unit(w[-1] - SF.CENTRE)
+        t = np.linspace(0, 1, 80)[1:, None]
+        om = np.arccos(np.clip(U0 @ UT, -1, 1)); so = max(np.sin(om), 1e-9)
+        Ua = np.sin((1 - t) * om) / so * U0 + np.sin(t * om) / so * UT
+        A = surf.point(Ua) + surf.normals(Ua) * SECTION_LAY_MM * MM * PF.sm(0.0, 0.25, t)
+        A[-1] = C
+        # into the tail: each strand at its place in the tail's section (around the tie's axis, which hangs down)
+        a = 2 * np.pi * u[q]; r = TIE_R_MM * MM * np.sqrt(v[q])
+        off = np.array([np.cos(a) * r, np.sin(a) * r * 0.6, 0.0])
+        dz = np.arange(1, 400) * step_mm * MM
+        tail = C[None] + off[None] + np.c_[np.zeros((len(dz), 2)), -dz]
+        rb = LH.body_radius(body, np.full(len(dz), np.pi), tail[:, 2]) + 2 * MM
+        rho = np.hypot(tail[:, 0] - SF.AXIS[0], tail[:, 1] - SF.AXIS[1])
+        push = np.maximum.accumulate(np.maximum(rb - rho, 0) * (tail[:, 2] < 0.2))
+        tail[:, 1] += push
+        tail = tail[tail[:, 2] > ze[i]]
+        out[i] = PR.resample(np.r_[w, A, tail])
+    return out
+
+
+def render_sections(B, out, head, size=750, name='front-sections', tie=False):
+    """The grown groom with the front sections coloured (sections()), from the front, three-quarter, side and back,
+    and the front close up. Shaded with the depth cues (with_depth)."""
+    import gzip
+    from PIL import Image
+    from scipy.spatial import cKDTree
+    import render as RD
+    RD.HEAD_CLOUD = SF.load_head(head)
+    RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    paths, W, ze = grown_paths(B, head)
+    sec = sections(B)
+    if tie:
+        for i, pth in tied_paths(B, head, W, ze, np.where(sec > 0)[0]).items():
+            paths[i] = pth
+    H = np.maximum(B['hairs'], 1e-3)
+    pts = paths[:, ::2].reshape(-1, 3)
+    lab = np.repeat(sec, paths[:, ::2].shape[1])
+    tree = cKDTree(pts)
+    orig = with_depth(RD, B['surf'])
+    depth_shade = RD.shade
+
+    def shade(P_, T, along, view, mode, shadow):
+        c = depth_shade(P_, T, along, view, mode, shadow)
+        l = lab[tree.query(P_, k=1)[1]]
+        lum = c.mean(1, keepdims=True) * 3.2
+        for kk, col in SECTION_COL.items():
+            c = np.where((l == kk)[:, None], lum * np.array(col), c)
+        return c
+    RD.shade = shade
+    rows = []
+    for box, azs in (((-0.75, 0.75, -0.55, 1.2), (0, 45, 90, 180)), ((-0.5, 0.5, 0.35, 1.15), (0, 30, 90, 150) if tie else (0, 30, 60, 90))):
+        row = []
+        for az in azs:
+            cv = RD.Canvas(size, az, box)
+            DEPTH['px'] = cv.px
+            bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
+        rows.append(np.concatenate(row, 1))
+    RD.shade = orig
+    w = min(r.shape[1] for r in rows)
+    Image.fromarray(np.concatenate([r[:, :w] for r in rows], 0)).save(os.path.join(out, name + '.png'))
+    return dict(roots=len(paths), section_roots={int(k): int((sec == k).sum()) for k in (1, 2)},
+                section_hair_share=round(float(B['hairs'][sec > 0].sum() / B['hairs'].sum()), 3))
+
+
 def render_scalp(B, out, head, size=750, name='scalp-part', depth=True):
     import gzip
     from PIL import Image
@@ -423,6 +614,12 @@ def main():
         print('front render: %d strands' % len(fr), file=sys.stderr)
     if '--scalp' in a:
         print('scalp roots: %d' % render_scalp(B, out, head), file=sys.stderr)
+    if '--sections' in a:
+        if '--tie' in a:
+            rep['sections_tied'] = render_sections(B, out, head, name='front-sections-tied', tie=True)
+        else:
+            rep['sections'] = render_sections(B, out, head)
+        print('sections', rep.get('sections') or rep.get('sections_tied'), file=sys.stderr)
     if '--natural' in a:
         cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
         sel_n = list({i: x for x in scalp_sample(B, NAT_N[0]) + front(B, NAT_N[1]) for i in [x[0]]}.values())
