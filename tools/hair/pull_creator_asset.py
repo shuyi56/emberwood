@@ -33,6 +33,72 @@ MM = SF.MM
 TAIL_OUT_FROM_MM = (0.0, 25.0)     # "out" turns from the head's to the tail's over this much below the tie (bangs_creator_asset: sj)
 
 
+def read_asset(f):
+    """A creator strand asset's points, strand counts, ids, "out" per point and tie."""
+    import base64
+    A = json.load(open(f)); st = A['strands']
+    dec = lambda k, dt: np.frombuffer(base64.b64decode(st[k]), dt)
+    return dict(P=dec('pos', '<i2').reshape(-1, 3) * st['q'], counts=dec('counts', '<u2').astype(int),
+                ids=dec('ids', 'u1').reshape(-1, 2), out=dec('out', 'i1').reshape(-1, 3) / 127.0, tie=A['tie'])
+
+
+GRAFT_LATERAL = 1.5     # a strand of the existing ponytail is in its tail where it crosses the band's plane within this
+GRAFT_MIN_MM = 20.0     # many band radii of the axis, and runs on at least this far
+
+
+def graft_tail(ps, tied, old):
+    """Each tied strand's own way from its root to the tie (the new roots, pulled), then the existing ponytail's solved
+    tail from the tie on: the tail of the strand of that ponytail that crosses the band's plane nearest the same place
+    in the band (both as a share of their band's radius), moved to start where this strand crosses the plane. Returns
+    the new strands, per point the source strand's index (-1: not grafted) and its "out", and per strand its
+    lock tone (-1: none)."""
+    from scipy.spatial import cKDTree
+    c = np.asarray(old['tie']['c'], float); t = PF.unit(np.asarray(old['tie']['t'], float)); r = float(old['tie']['r'])
+    e1 = np.array([1.0, 0.0, 0.0]); e2 = np.cross(t, e1)
+    cut = np.r_[0, np.cumsum(old['counts'])]
+    ab, src = [], []
+    for k in range(len(old['counts'])):
+        Q = old['P'][cut[k]:cut[k + 1]]
+        h = (Q - c) @ t
+        i = np.where((h[:-1] < 0) & (h[1:] >= 0))[0]
+        if not len(i):
+            continue
+        i = i[0] + 1
+        lat = Q[i] - c - h[i] * t
+        if np.linalg.norm(lat) > GRAFT_LATERAL * r or np.linalg.norm(np.diff(Q[i:], axis=0), axis=1).sum() < GRAFT_MIN_MM * MM:
+            continue
+        ab.append([lat @ e1 / r, lat @ e2 / r]); src.append((k, i))
+    ab = np.array(ab)
+    tree = cKDTree(ab)
+    # the new strands' crossings, as a share of their own spread in the plane (the new band's radius is the hair's)
+    new = []
+    for q, p in enumerate(ps):
+        if not tied[q]:
+            new.append(None); continue
+        h = (p - c) @ t
+        i = np.where((h[:-1] < 0) & (h[1:] >= 0))[0]
+        new.append(None if not len(i) else (i[0] + 1, p[i[0] + 1] - c - h[i[0] + 1] * t))
+    lat = np.array([[v[1] @ e1, v[1] @ e2] for v in new if v is not None])
+    rn = np.percentile(np.linalg.norm(lat, axis=1), 95)
+    out_ps, osrc, oout, oclump = [], [], [], []
+    for q, p in enumerate(ps):
+        if new[q] is None:
+            out_ps.append(p); osrc.append(np.full(len(p), -1)); oout.append(np.zeros((len(p), 3))); oclump.append(-1)
+            continue
+        i, v = new[q]
+        k, j = src[tree.query([v @ e1 / rn, v @ e2 / rn])[1]]
+        Q = old['P'][cut[k]:cut[k + 1]]
+        tail = Q[j:] - Q[j] + p[i]
+        np_ = np.r_[p[:i], tail]
+        out_ps.append(np_)
+        osrc.append(np.r_[np.full(i, -1), np.full(len(tail), k)])
+        oout.append(np.r_[np.zeros((i, 3)), old['out'][cut[k] + j:cut[k + 1]]])
+        oclump.append(int(old['ids'][k, 1]))
+    print('graft: %d of the old strands in its tail, %d new strands grafted, band radius old %.1f mm, new spread %.1f mm'
+          % (len(src), sum(v is not None for v in new), r / MM, rn / MM), file=sys.stderr)
+    return out_ps, dict(src=np.concatenate(osrc), out=np.concatenate(oout), clump=np.array(oclump))
+
+
 def main():
     a = sys.argv[1:]
     head, out = a[:2]
@@ -44,6 +110,10 @@ def main():
     FL.install()
     PL.install()
     B = PF.build(head)
+    old = None
+    if '--tail-from' in a:                                          # the existing ponytail: its tie, and its solved tail
+        old = read_asset(a[a.index('--tail-from') + 1])
+        PS.TIE = dict(c=old['tie']['c'], t=old['tie']['t'])
     R = PS.rods(B, head, cache, n_guides=int(a[a.index('--guides') + 1]) if '--guides' in a else None)
     paths = SC.cached(cache, 'pullchildren', (SC.arr_key(R['Xg'], R['n'], R['knode'], R['gid'], R['kept'], R['tied']),
                                               SC.module_key(PS)), lambda: PS.children(B, R), keep=2)
@@ -59,6 +129,10 @@ def main():
     scale = np.where(basin[keep] == 1, 1.0, hairs[tied].sum() / hairs[pick].sum())
     hk = hairs[keep] * scale
     ps = [paths[i] for i in keep]
+    graft = None
+    if old is not None:
+        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts']), SC.src_key(inspect.getsource(graft_tail))),
+                              lambda: graft_tail(ps, basin[keep] == 0, old), keep=2)
     counts = np.array([len(p) for p in ps])
     P = np.concatenate(ps)
     q = 2.5 / 32767
@@ -104,6 +178,15 @@ def main():
     sao, ids, occ, outv, flow, wt = AT['sao'], AT['ids'], AT['occ'], AT['outv'], AT['flow'], AT['wt']
     ax = np.array([0.0, 0.0, -1.0])
     tie = dict(c=[float(x) for x in C], t=[float(x) for x in ax], r=rt, s_mm=27.0, fit='hair')
+    if graft is not None:
+        # the grafted tail keeps the existing ponytail's own "out" (round each tail lock) and its lock tone, and the band
+        # is that ponytail's
+        on = graft['src'] >= 0
+        outv = outv.copy(); outv[on] = graft['out'][on]
+        wt = np.where(on, 1.0, wt)
+        ids = ids.copy(); tl = graft['clump'] >= 0
+        ids[tl, 1] = graft['clump'][tl]
+        tie = dict(old['tie'])
     rep = dict(lods=[], guides=int(len(R['gid'])), tie=tie,
                cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4'), flow=CA.b64(flow, '<f4')),
                strands=dict(n=int(len(ps)), counts=CA.b64(counts, '<u2'), pos=CA.b64(np.round(P / q), '<i2'), q=q,

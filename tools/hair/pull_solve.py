@@ -86,6 +86,14 @@ def log(m):
     print(m, file=sys.stderr, flush=True)
 
 
+# Another ponytail's tie to pull to (John, 2026-12-01: "Port over the new locks to the existing pony tail update it to
+# use the new roots"): dict(c=centre, t=the tail's axis) from that ponytail's asset (pull_creator_asset --tail-from).
+# None: the low tie at part_lift.TIE_Z. With it, a tied rod is solved only a few nodes past the tie (TIE_STUB): its
+# tail is that ponytail's own solved tail, grafted on at the tie.
+TIE = None
+TIE_STUB = 4
+
+
 def ring(B, sel, radius):
     """Each tied hair's place in the tie's disc (see the module's docstring), and the disc's centre."""
     import stage_cache as SC
@@ -95,6 +103,11 @@ def ring(B, sel, radius):
     e1 = np.array([1.0, 0.0, 0.0])
     e2 = PF.unit(nT - np.array([0, 0, 1.0]) * nT[2])            # (out from the neck, level: the tail hangs down)
     v = P - T
+    if TIE is not None:                                          # (the disc square to the given tail's axis; "up" in it
+        C = np.asarray(TIE['c'], float)                          #  is the side away from the head, where hair from
+        t_ = PF.unit(np.asarray(TIE['t'], float))                #  above lies)
+        e2 = PF.unit(np.array([0, 0, 1.0]) - t_[2] * t_)
+        v = P - C
     phi = np.arctan2(v[:, 2], v[:, 0] * 1.0)                    # above the tie: outside; below: inside; left stays left
     far = np.linalg.norm(v, axis=1)
     rank = np.argsort(np.argsort(far)) / max(len(sel) - 1, 1)
@@ -192,6 +205,9 @@ def rods(B, head, cache, n_guides=None, passes=None):
         X0[q, :k + 1] = _even(Xs[q], k + 1)
         j = np.arange(1, N - k)
         X0[q, k + 1:] = pts[q] + np.c_[np.zeros(len(j)), 0.15 * j * sg, -j * sg] / np.hypot(1, 0.15)
+        if TIE is not None:                                         # (the tail comes from the other ponytail: a stub)
+            X0[q, k + 1:] = pts[q] + np.outer(j, PF.unit(np.asarray(TIE['t'], float))) * sg
+            n[q] = min(n[q], k + 1 + TIE_STUB)
         knode[q] = k; hpt[q] = pts[q]
     # the kept locks are cut where the front locks of the wavy hair are (front_locks.py: ends below the chin, END_Z, each
     # hair its own share of STAGGER_HH higher, more short ones than long so a piece tapers to wisps): without it every
