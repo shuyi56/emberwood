@@ -73,6 +73,8 @@ paths, pid, qid = [], [], []; DIAG = []
 for s in (+1, -1):
     m = np.where(np.sign(R[:, 0] + 1e-9) == s)[0]
     f = np.c_[SF.theta(R[m]) * 3, R[m, 2] * 3]
+    if V.get('BY_ANGLE'):                     # side by side: wedges from the part out, front to back of the section together
+        f = np.c_[np.abs(SF.theta(R[m])) * 3, 0 * R[m, 2]]
     _, lab = kmeans2(f, V['PIECES'], seed=V['SEED'] + s, minit='++')
     # stagger (stylists: a chunky fringe cut in alternating directions): pieces ranked part to temple, every other one
     # ends STAGGER (HH) shorter, so each point is seen against skin and not against its neighbour
@@ -220,15 +222,45 @@ if V.get('GATHER', 0) > 0:
             ok = grid <= a[-1]
             acc[ok] += np.stack([np.interp(grid[ok], a, paths[i][:, c]) for c in range(3)], 1); cnt[ok] += 1
         Mn = acc / np.maximum(cnt, 1)[:, None]
-        for i, a in zip(ii, A):
+        A_ = [np.linalg.norm(np.diff(paths[i], axis=0), axis=1).sum() for i in ii]
+        for k_, (i, a) in enumerate(zip(ii, A)):
             tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
             w = V['GATHER'] * PF.sm(g0, g1, a / a[-1])[:, None]
+            if V.get('TIP_MM'):
+                # full pieces that meet only at their tips: no pull until the last TIP_MM of the strand
+                w = V['GATHER'] * PF.sm(1 - V['TIP_MM'] * MM / max(A_[k_], 1e-9), 1.0, (a / a[-1]))[:, None]
+            if V.get('CLUMP'):
+                # a clump (docs/hair-building-guide.md, Layer 3): the strands together from just past the root, parting
+                # a little toward the end, never pinched to one point (John: "Gather the bangs properly")
+                tt_ = (a / a[-1])[:, None]
+                w = V['GATHER'] * PF.sm(0.0, V.get('CLUMP_IN', 0.12), tt_) * (1 - V.get('PART_F', 0.35) * PF.sm(0.45, 1.0, tt_))
             if V.get('GATHER_NORM'): tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
             Y = paths[i] + w * (tgt - paths[i])
             dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
             Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
             moved.append(np.linalg.norm(Y - paths[i], axis=1).max() / MM); paths[i] = Y
     print('gather moved mm p50/p90', np.round(np.percentile(moved, [50, 90]), 1))
+KCH = int(V.get('CHILDREN', 1)); hch = np.ones(len(paths))
+if KCH > 1:
+    # the guide's hair spread across the gap to its neighbour (docs/hair-building-guide.md Layer 3.6: spread the
+    # strands across the whole gap so the fringe reads as one mass); the same hair, RENDER_HAIRS shared by the children
+    K = 60; Rs = np.zeros((len(paths), K, 3))
+    for i, y in enumerate(paths):
+        a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))]
+        Rs[i] = np.stack([np.interp(np.linspace(0, a[-1], K), a, y[:, c]) for c in range(3)], 1)
+    mid = Rs[:, K // 2]; sd = np.sign(Rs[:, 0, 0] + 1e-9)
+    _, nn = cKDTree(mid).query(mid, k=4)
+    rng2 = np.random.default_rng(11); new = []
+    for i in range(len(paths)):
+        cand = [j for j in nn[i, 1:] if sd[j] == sd[i]] or [i]
+        for c_ in range(KCH):
+            j = cand[c_ % len(cand)]; u_ = 0.0 if c_ == 0 else rng2.uniform(0.15, 0.85)
+            Y = (1 - u_) * Rs[i] + u_ * Rs[j]
+            dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+            Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
+            new.append(Y)
+    paths = new; pid = list(np.repeat(pid, KCH)); hch = np.full(len(paths), 1.0 / KCH)
+    print('children', KCH, 'fringe paths', len(paths))
 tips = np.array([p[-1] for p in paths]); tz = tips[:, 2]; tt = SF.theta(tips)
 for sd_ in (1, -1):
     m_ = np.sign(tips[:, 0]) == sd_
@@ -237,8 +269,8 @@ from PIL import Image
 RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
 keep = np.where(~gone)[0]
 allp = np.array([PR.resample(X[q, :n[q]]) for q in keep] + [PR.resample(y) for y in paths])
-H = np.r_[np.full(len(keep), PL.RENDER_HAIRS), np.full(len(paths), PL.RENDER_HAIRS * (1 if V['OWN'] else V['DENS'] / V['PER']))]
-np.save(O + '/%s-paths.npy' % name, np.array([PR.resample(y) for y in paths]))
+H = np.r_[np.full(len(keep), PL.RENDER_HAIRS), PL.RENDER_HAIRS * hch * (1 if V['OWN'] else V['DENS'] / V['PER'])]
+np.save(O + '/%s-paths.npy' % name, np.array([PR.resample(y) for y in paths])); np.save(O + '/%s-pid.npy' % name, np.array(pid)); np.save(O + '/%s-raw.npy' % name, np.array(paths, dtype=object), allow_pickle=True)
 rows = []
 for box, azs in (((-1.0, 1.0, -0.9, 1.2), (0, 35, 90, 180)), ((-0.5, 0.5, 0.36, 1.12), tuple(V.get('CLOSE_AZ', (0, 25, 55, 90))))):
     row = []
