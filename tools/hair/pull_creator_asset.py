@@ -419,7 +419,8 @@ def main():
         # strand-to-strand variation. The page's defaults are brighter on every count: glints at 0.5, strands varying by
         # 0.32 and twisted by 0.7 rad, locks by 0.2. Smaller amounts here, the same shader.
         rep['look'].update(glint=0.0, spec1=0.06, spec2=0.2, spec_jitter=0.02, strand_tone=0.06, clump_tone=0.05,
-                           lock_tone=0.05, strand_twist=0.15, kk_gain=2.0, sleek_glint=1.0)
+                           lock_tone=0.05, strand_twist=0.15, kk_gain=2.0,
+                           light_gain=[1.0, 1.0, 2.6], sleek_glint=1.0)
     json.dump(rep, open(out, 'w'))
     print(out, os.path.getsize(out) // 1024, 'KB', len(ps), 'strands, %.1f hairs each' % share)
 
