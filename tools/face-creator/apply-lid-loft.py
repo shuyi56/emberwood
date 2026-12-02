@@ -1,0 +1,89 @@
+"""EXPERIMENTAL. The lids as 3D curves on the ball: the skin's rings are lofted through guide curves that are all drawn
+from the lid's own line, instead of being read off a front-view height field along straight spokes.
+
+Why: cut in six eye shapes on the Warden, the line above the lid was the bottom of the head's fixed socket oval (at
++7.9 mm over the eye centre whatever the lid did, 1.5 mm over the lash at the nose and 5 to 6 mm at the temple), and
+the lid lay on the ball for only 4 mm through the pupil and not at all toward the nose
+(/mnt/project-files/eye-shape/lid-wrap-diagnosis.png). A height field cannot carry a fold, and its rings did not land
+on the crease (rejections 314, 315).
+
+The curves, per spoke (lash point toward the block's border):
+1. the lash line (as before: the wet line a margin's thickness off the ball);
+2. the plate: the lid lies on the ball, a lid's thickness out, for lid_show in the front view (as the reference was measured);
+3. the fold line: the plate's end, its own ring of the mesh (the crease as one edge loop across all shapes: Petikam et
+   al., Eyelid Fold Consistency in Facial Modeling, arXiv 2410.13760), parallel to the lash line;
+4. the fold: the skin rolls forward from the fold line (a quarter round of fold_r, then fold_k forward per unit up)
+   and gives way to the face's own surface over fold_w.
+
+Grounding:
+- "The eyelids have thickness and wrap around that ball" (Life Drawing Academy, How to Sculpt Eyes); the lids apposed
+  to the globe (Gray's).
+- The crease "should parallel the lash line" (Pocketdentistry, Forehead, Eyebrows, and Eyes); it "should parallel the
+  normal curvature of the eyelid margin" (EyeWiki, Asian Blepharoplasty).
+- lid_show 4.5 mm: the band between lash and fold on John's reference, 3.8 to 5.1 mm, nearly constant along the lid
+  (iris 267 px = 11.7 mm; /mnt/project-files/eye-shape/ref-wrap/). The anatomical crease is higher (margin to crease
+  8-10 mm, Wolfort, Baker and Kanter; 9-11 mm, Putterman): with the eye open the fold hangs over it. The creator's
+  reference wins over the cited height, as measured on the open eye.
+- The lower plate 4 mm (Entokey: the lower tarsus about 4 mm), as before.
+- EXPERIMENTAL, no source reached: fold_r 1.2 mm, fold_k 0.6, fold_w 6 mm, the lower lid's fold_r_lo 1.5 mm and
+  fold_k_lo 0.3, and the taper of lid_show to 0.55 at the canthi.
+
+Replaces the ring loop's height-field read and apply-tarsal-apposition.py's block. The old crease Gaussian is dropped.
+
+    python3 tools/face-creator/apply-lid-loft.py [FILES...]"""
+import os, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = sys.argv[1:] or [os.path.join(HERE, f) for f in ('main.js', 'face-creator.html')]
+LIFE_A = " lid_t: 1.4,"
+LIFE_B = " lid_t: 1.4, lid_show: 4.5, fold_r: 1.2, fold_k: 0.6, fold_w: 6.0, fold_r_lo: 1.5, fold_k_lo: 0.3,"
+SPEC_A = "tarsus_up: L.tarsus_up * e,"
+SPEC_B = "tarsus_up: L.tarsus_up * e, lid_show: L.lid_show * e, fold_r: L.fold_r * e, fold_k: L.fold_k, fold_w: L.fold_w * e, fold_r_lo: L.fold_r_lo * e, fold_k_lo: L.fold_k_lo,"
+CR_A = "    var cr = wu[k] * S.crease_d *"
+CR_B = "    var cr = (S.lid_show > 0 ? 0 : 1) * wu[k] * S.crease_d *"
+LOOP_A = "  var skin = [];\n  for (k = 0; k < outRings; k++) {\n"
+LOOP_END = "      if (wb > 0) y = y + (headY(side * x, z) - y) * wb;\n"
+LOOP_B = """  var skin = [];
+  // the lids as curves on the ball (apply-lid-loft.py, EXPERIMENTAL): per spoke, the plate's reach in the front view
+  // (dC: lid_show from the lash line, or the lower plate's height), the fold
+  // line's depth there (yC) and how far the corner's tie fades it (wC)
+  var KP = 9, KF = 5, Lsp = [], Ux = [], Uz = [], dC = [], yC = [], wC = [], off0 = [];
+  function plateY(t, x, z, sT) {
+    var thT = S.lid_t + (S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t])) - S.lid_t) * (1 - osm(0, 2 * S.e, sT));
+    return orbitBed(S, x, z) - S.film - thT;
+  }
+  for (t = 0; t < nb; t++) {
+    var Lt0 = Math.max(1e-9, Math.hypot(B[t][0] - LA[t][0], B[t][1] - LA[t][2])), ux0 = (B[t][0] - LA[t][0]) / Lt0, uz0 = (B[t][1] - LA[t][2]) / Lt0;
+    var uT0 = 2 * ((t % nh) / nh) - 1, up0 = t > 0 && t < nh;
+    var cT = up0 ? S.lid_show * (0.55 + 0.45 * osm(0, 0.3, fr0[t])) : S.tarsus_lo * Math.sqrt(Math.max(0, 1 - uT0 * uT0));
+    cT = 1.0 * S.e + (cT - 1.0 * S.e) * osm(0, 0.1, fr0[t]);      // (both lids' plates run down to the same 1 mm at the canthi, so the rings do not collapse or jump there)
+    // (the band's height is taken in the front view along the spoke, as it was measured on the reference)
+    var o0 = LA[t][1] - plateY(t, LA[t][0], LA[t][2], 0), d0 = Math.min(cT, 0.6 * Lt0);
+    var yp = plateY(t, LA[t][0] + ux0 * d0, LA[t][2] + uz0 * d0, d0) + o0 * (1 - osm(0, 2.5 * S.e, d0));
+    Lsp.push(Lt0); Ux.push(ux0); Uz.push(uz0); dC.push(d0); yC.push(yp); wC.push(osm(0.02, 0.2, fr0[t])); off0.push(o0);
+  }
+  for (k = 0; k < outRings; k++) {
+    var rk = k / outRings, wb = osm(0.94, 1.0, rk), ring = [];
+    for (t = 0; t < nb; t++) {
+      // (the rings: KP on the plate, the fold line on ring KP, KF round the fold's roll, the rest eased to the border)
+      var upT = t > 0 && t < nh, fR = upT ? S.fold_r : S.fold_r_lo, fK = upT ? S.fold_k : S.fold_k_lo, dF = Math.min(2 * fR, 0.5 * (Lsp[t] - dC[t])), D;
+      if (k <= KP) D = dC[t] * k / KP;
+      else if (k <= KP + KF) D = dC[t] + dF * (k - KP) / KF;
+      else D = dC[t] + dF + (Lsp[t] - dC[t] - dF) * Math.pow((k - KP - KF) / (outRings - KP - KF), 1.25);
+      var x = LA[t][0] + Ux[t] * D, z = LA[t][2] + Uz[t] * D, y = field(x, z) + LAd[t] * (1 - osm(0, 2.5 * S.e, D)), nw;
+      if (D <= dC[t]) nw = plateY(t, x, z, D) + off0[t] * (1 - osm(0, 2.5 * S.e, D));
+      else {
+        var sF = D - dC[t], fwd = !upT ? fK * sF : sF < fR ? Math.sqrt(Math.max(0, 2 * fR * sF - sF * sF)) : fR + fK * (sF - fR);      // (the lower lid has no fold: it leaves the ball in a plain slope)
+        nw = yC[t] - fwd; nw = nw + (y - nw) * osm(0, S.fold_w, sF);
+      }
+      y = y + (nw - y) * wC[t];
+"""
+for fn in FILES:
+    s = open(fn).read()
+    if 'apply-lid-loft.py' in s: print('already', fn); continue
+    for a, b in ((LIFE_A, LIFE_B), (SPEC_A, SPEC_B), (CR_A, CR_B)):
+        if s.count(a) != 1: sys.exit('%s: anchor found %d times: %r' % (fn, s.count(a), a[:60]))
+        s = s.replace(a, b)
+    if s.count(LOOP_A) != 1 or s.count(LOOP_END) != 1: sys.exit('%s: ring loop anchors not found once' % fn)
+    i = s.index(LOOP_A); j = s.index(LOOP_END)
+    s = s[:i] + LOOP_B + s[j:]
+    open(fn, 'w').write(s); print('patched', fn)
