@@ -122,8 +122,12 @@ for s in (+1, -1):
                     Ln_ = so[-1]; f_ = (so / Ln_) ** 1.3
                     thz_ = np.c_[SF.theta(own) + s * V['SWEEP'] * f_, own[:, 2] - V.get('DROPZ', 0.0) * f_]
                     off_ = np.maximum(smp(own)[0], 1.5 * MM)
-                    Y = skin_out(thz_, off_); kk = so < 12 * MM; Y[kk] = own[kk]     # (over the part theta is undefined: the root as solved)
-                    wb_ = PF.sm(12 * MM, 30 * MM, so)[:, None]; Y = (1 - wb_) * own + wb_ * Y
+                    if V['SWEEP'] == 0 and V.get('DROPZ', 0.0) == 0:
+                        Y = own.copy()          # (no sweep: the strand exactly as it fell; re-projecting it from the axis
+                                                #  bent the top of the head into hooks at the part)
+                    else:
+                        Y = skin_out(thz_, off_); kk = so < 12 * MM; Y[kk] = own[kk]     # (over the part theta is undefined: the root as solved)
+                        wb_ = PF.sm(12 * MM, 30 * MM, so)[:, None]; Y = (1 - wb_) * own + wb_ * Y
                     below = np.where((Y[:, 2] < tip[1]) & (so > 20 * MM))[0]
                     Y = Y[:below[0] + 1] if len(below) else Y
                 elif V['HAND_MM'] > 0:
@@ -220,7 +224,11 @@ if KCH > 1:
         cand = [j for j in nn[i, 1:] if sd[j] == sd[i]] or [i]
         for c_ in range(KCH):
             j = cand[c_ % len(cand)]; u_ = 0.0 if c_ == 0 else rng2.uniform(0.15, 0.85)
-            Y = (1 - u_) * Rs[i] + u_ * Rs[j]
+            # (each child grows from its own guide's root and fans out toward the neighbour only below the
+            # hairline: a blend from the root put roots in the air between two roots and crossed the part, John
+            # 2026-12-02 "What are those clumps")
+            zr = Rs[i, 0, 2]; fan = PF.sm(zr - 0.01, zr - 0.09, Rs[i, :, 2])[:, None]
+            Y = Rs[i] + u_ * fan * (Rs[j] - Rs[i])
             dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
             Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
             new.append(Y)
