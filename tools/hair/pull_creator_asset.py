@@ -33,6 +33,90 @@ MM = SF.MM
 TAIL_OUT_FROM_MM = (0.0, 25.0)     # "out" turns from the head's to the tail's over this much below the tie (bangs_creator_asset: sj)
 
 
+# The band on the head (John, 2026-12-02: "Look at the join it's messed up"). Measured on the build before this: the
+# band's centre stood 28.8 mm off the skin (the old ponytail's band sat on its funnel's neck, in the air), so the hair
+# left the skull 28 mm short of it, crossed to it as a cone and turned 52 degrees at one node. A band sits against the
+# head: its disc, square to the tail's axis, as near the skin as its rim clears it by SEAT_GAP_MM.
+SEAT_GAP_MM = 2.0
+# and the hair turns into the tail in a curve under the band, not at a node: from FILLET_MM[0] before the band's plane
+# to FILLET_MM[1] past it, through its own place in the band (two cubic Hermite pieces, direction-continuous)
+FILLET_MM = (12.0, 16.0)
+
+
+def seat_band(B, head, cache, c, t, r):
+    """The band's centre moved along the tail's axis toward the head until its rim is SEAT_GAP_MM off the skin."""
+    import gzip
+    import loose_hang as LH
+    import root_solve as RS
+    t = PF.unit(t)
+    surf = B['surf']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    sdf = LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
+    e1 = np.array([1.0, 0.0, 0.0]); e2 = np.cross(t, e1)
+    ang = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    rim = r * (np.cos(ang)[:, None] * e1 + np.sin(ang)[:, None] * e2)
+    best = c
+    for s_ in np.arange(0.0, 60.0, 0.5):
+        cc = c - t * s_ * MM
+        d = RS.HR._sample(sdf, cc + rim)[0].min() / MM
+        if d < SEAT_GAP_MM:
+            break
+        best = cc
+    d0 = RS.HR._sample(sdf, c[None])[0][0] / MM; d1 = RS.HR._sample(sdf, best[None])[0][0] / MM
+    print('band seated: centre %.1f mm off the skin (was %.1f), moved %.1f mm along the tail axis' % (d1, d0, np.linalg.norm(best - c) / MM), file=sys.stderr)
+    return best
+
+
+def _hermite(p0, m0, p1, m1, k):
+    u = np.linspace(0, 1, k)[:, None]
+    return (2 * u ** 3 - 3 * u ** 2 + 1) * p0 + (u ** 3 - 2 * u ** 2 + u) * m0 + (-2 * u ** 3 + 3 * u ** 2) * p1 + (u ** 3 - u ** 2) * m1
+
+
+def fillet(head_p, tail_p):
+    """head_p ends at the band's plane where tail_p starts. Returns (head part, tail part) with the turn rounded."""
+    sa = np.r_[0, np.cumsum(np.linalg.norm(np.diff(head_p[::-1], axis=0), axis=1))]      # back from the band
+    sb = np.r_[0, np.cumsum(np.linalg.norm(np.diff(tail_p, axis=0), axis=1))]
+    ia = min(int(np.searchsorted(sa, FILLET_MM[0] * MM)), len(head_p) - 2)
+    ib = min(int(np.searchsorted(sb, FILLET_MM[1] * MM)), len(tail_p) - 2)
+    if ia < 1 or ib < 1:
+        return head_p, tail_p
+    A = head_p[len(head_p) - 1 - ia]; X = tail_p[0]; Bp = tail_p[ib]
+    dA = PF.unit(head_p[len(head_p) - ia] - head_p[len(head_p) - 2 - ia]) if ia + 2 <= len(head_p) - 1 else PF.unit(X - A)
+    dB = PF.unit(tail_p[ib + 1] - tail_p[ib - 1])
+    la, lb = np.linalg.norm(X - A), np.linalg.norm(Bp - X)
+    m = PF.unit(PF.unit(X - A) + PF.unit(Bp - X))
+    h1 = _hermite(A, dA * la, X, m * la, ia + 1)
+    h2 = _hermite(X, m * lb, Bp, dB * lb, ib + 1)
+    return np.r_[head_p[:len(head_p) - 1 - ia], h1], np.r_[h2, tail_p[ib + 1:]]
+
+
+def clay(B, head, ps, out_dir, name, size=600):
+    """Clay views of strands (mannequin renderer): side, back 3/4 and back, whole and close on the band."""
+    import gzip
+    from PIL import Image
+    import render as RD
+    import ponytail_render as PR
+    paths = np.array([PR.resample(p) for p in ps])
+    RD.HEAD_CLOUD = SF.load_head(head)
+    RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    orig = PL.with_depth(RD, B['surf'])
+    H = np.ones(len(paths)) * 5.0
+    rows = []
+    for box in ((-0.9, 0.9, -0.3, 1.2), (-0.75, 0.75, 0.3, 1.2)):
+        row = []
+        for az in (90, 135, 180):
+            cv = RD.Canvas(size, az, box)
+            PL.DEPTH['px'] = cv.px
+            bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            row.append((RD.to_srgb(RD.render_hair(cv, paths, 'full', bg, zb, H)) * 255).astype(np.uint8))
+        rows.append(np.concatenate(row, 1))
+    RD.shade = orig
+    w = min(r_.shape[1] for r_ in rows)
+    os.makedirs(out_dir, exist_ok=True)
+    Image.fromarray(np.concatenate([r_[:, :w] for r_ in rows], 0)).save(os.path.join(out_dir, name + '.png'))
+
+
 def read_asset(f):
     """A creator strand asset's points, strand counts, ids, "out" per point and tie."""
     import base64
@@ -120,10 +204,13 @@ def graft_tail(ps, tied, old):
         k, j = src[tree.query([v @ e1 / rn, v @ e2 / rn])[1]]
         Q = old['P'][cut[k]:cut[k + 1]]
         tail = Q[j:] - Q[j] + p[i]
-        np_ = np.r_[p[:i], tail]
+        hp, tp = fillet(p[:i + 1], tail)
+        np_ = np.r_[hp[:-1], tp]
         out_ps.append(np_)
-        osrc.append(np.r_[np.full(i, -1), np.full(len(tail), k)])
-        oout.append(np.r_[np.zeros((i, 3)), old['out'][cut[k] + j:cut[k + 1]]])
+        i = len(hp) - 1
+        osrc.append(np.r_[np.full(i, -1), np.full(len(tp), k)])
+        oo = old['out'][cut[k] + j:cut[k + 1]]
+        oout.append(np.r_[np.zeros((i, 3)), oo[np.minimum(np.arange(len(tp)), len(oo) - 1)]])
         oclump.append(int(old['ids'][k, 1]))
     print('graft: %d of the old strands in its tail, %d new strands grafted, band radius old %.1f mm, new spread %.1f mm'
           % (len(src), sum(v is not None for v in new), r / MM, rn / MM), file=sys.stderr)
@@ -157,6 +244,8 @@ def main():
             r_, phi = np.hypot(v[1], v[2]), np.arctan2(v[2], v[1]) + ang
             c0 = SF.CENTRE + np.array([v[0], r_ * np.cos(phi), r_ * np.sin(phi)])
             print('tie raised to z %.3f (from %.3f)' % (c0[2], old['tie']['c'][2]), file=sys.stderr)
+        if '--tie-seat' in a:
+            c0 = seat_band(B, head, cache, c0, np.asarray(old['tie']['t'], float), float(old['tie']['r']))
         old['tie_new'] = c0
         PS.TIE = dict(c=c0, t=old['tie']['t'])
     R = PS.rods(B, head, cache, n_guides=int(a[a.index('--guides') + 1]) if '--guides' in a else None)
@@ -176,12 +265,32 @@ def main():
     ps = [paths[i] for i in keep]
     graft = None
     if old is not None:
-        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts'], old['tie_new']), SC.src_key(inspect.getsource(graft_tail) + inspect.getsource(wrap_strands)), WRAP_STRANDS, WRAP_TURNS, WRAP_PITCH_MM, WRAP_FLAT_MM, WRAP_OFF_MM),
+        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts'], old['tie_new']), SC.src_key(inspect.getsource(graft_tail) + inspect.getsource(wrap_strands) + inspect.getsource(fillet)), FILLET_MM, WRAP_STRANDS, WRAP_TURNS, WRAP_PITCH_MM, WRAP_FLAT_MM, WRAP_OFF_MM),
                               lambda: graft_tail(ps, basin[keep] == 0, old), keep=2)
         nw = len(ps) - len(keep)                                    # (the wrap's strands: tied hair of the nape's)
         if nw > 0:
             keep = np.r_[keep, np.full(nw, tied[np.argmin(B['P'][tied, 2])])]
             hk = np.r_[hk, np.full(nw, WRAP_HAIRS / nw)]
+    if '--clay' in a:                                               # a step's look in clay, then stop (John: "go step by step")
+        cd_ = a[a.index('--clay') + 1]
+        cut_mm = float(a[a.index('--clay-tail-mm') + 1]) if '--clay-tail-mm' in a else None
+        sel = np.ones(len(ps), bool) if '--clay-locks' in a else (basin[keep] == 0)
+        qs = [p for q_, p in enumerate(ps) if sel[q_]]
+        if cut_mm is not None and graft is not None:
+            off = np.r_[0, np.cumsum([len(p) for p in ps])]
+            qs = []
+            for q_, p in enumerate(ps):
+                if not sel[q_]:
+                    continue
+                src_ = graft['src'][off[q_]:off[q_ + 1]]
+                j0 = np.where(src_ >= 0)[0]
+                if len(j0):
+                    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[j0[0]:], axis=0), axis=1))]
+                    p = p[:j0[0] + int(np.searchsorted(sl, cut_mm * MM)) + 1]
+                qs.append(p)
+        clay(B, head, qs, cd_, a[a.index('--clay-name') + 1] if '--clay-name' in a else 'clay')
+        print('clay written', cd_)
+        return
     counts = np.array([len(p) for p in ps])
     P = np.concatenate(ps)
     q = 2.5 / 32767
