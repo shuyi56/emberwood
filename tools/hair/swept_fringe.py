@@ -136,6 +136,19 @@ for s in (+1, -1):
                             uu = rho * th_o; zz = own[:, 2]
                             du = np.diff(uu); dz = np.diff(zz); b = s * ang[1:]
                             du2 = du * np.cos(b) - dz * np.sin(b); dz2 = du * np.sin(b) + dz * np.cos(b)
+                            if V.get('BELL'):
+                                # the bell (John 2026-12-02: "that bell shape near the forehead"; the photo's opening is
+                                # a rounded arch, pupil-wide at the brow, bell.py): each step's heading on the forehead,
+                                # off straight down, set absolutely: phi0 (inner piece to outer) past the hairline,
+                                # flaring to phi1 over mm0..mm1 (the sheet falls first, then sweeps out)
+                                f0i, f0o, f1i, f1o, m0, m1 = V['BELL']
+                                ph = np.radians(f0i + (f0o - f0i) * u + ((f1i + (f1o - f1i) * u) - (f0i + (f0o - f0i) * u)) * PF.sm(m0 * MM, m1 * MM, sp))[1:]
+                                ln_ = np.hypot(du, dz); wbl = PF.sm(0.0, 8 * MM, sp)[1:]
+                                tu, tz = s * np.sin(ph), -np.cos(ph)
+                                hu, hz = du / np.maximum(ln_, 1e-12), dz / np.maximum(ln_, 1e-12)
+                                hu, hz = (1 - wbl) * hu + wbl * tu, (1 - wbl) * hz + wbl * tz
+                                nh_ = np.maximum(np.hypot(hu, hz), 1e-12)
+                                du2, dz2 = ln_ * hu / nh_, ln_ * hz / nh_
                             u2 = np.r_[uu[:p0 + 1], uu[p0] + np.cumsum(du2[p0:])]; z2 = np.r_[zz[:p0 + 1], zz[p0] + np.cumsum(dz2[p0:])]
                             off_b = np.maximum(smp(own)[0], 1.5 * MM)
                             Q = skin_out(np.c_[u2 / np.maximum(rho, 1e-6), z2], off_b)

@@ -43,12 +43,23 @@ for k, bd in enumerate(V['BANDS']):
     # hanging not on the skin". Its lift is held past the hairline and given up toward the brow.)
     drop_k = bd[4] if len(bd) > 4 else V['DROP']; dmm_k = tuple(bd[5]) if len(bd) > 5 else tuple(V['DROP_MM'])
     set_k = tuple(bd[6]) if len(bd) > 6 else (35.0, 80.0)
-    ii = sel[band[sel] == k]
-    if len(ii) == 0: continue
-    PL.NAT_LIFT = dict(lift_mm=lm, elev_deg=el, drop=drop_k, drop_mm=dmm_k)
-    X0k, nk, _ = SC.cached(L + '/stages', 'frontstart', (SC.arr_key(roots[ii]), sorted(PL.NAT_LIFT.items()), PL.NAT_LAT, SC.src_key(open(PL.__file__).read())),
-                           lambda: PL.natural_starts(B, roots[ii], head, sg))
-    parts.append((ii, X0k, nk, set_k))
+    iall = sel[band[sel] == k]
+    if len(iall) == 0: continue
+    # (the part's lift: John 2026-12-02, "The inner strands are not being lifted properly". The stylist lifts the
+    # fringe most where it is over-directed against the part; grav7's lift was flat, 11 mm from the part to the temple.
+    # Band entry 8: [lift at the part mm, reach mm]: the lift eases from that at the part to the band's own by reach)
+    pl_ = bd[7] if len(bd) > 7 else None
+    ax_ = np.abs(roots[iall, 0]) / SF.MM
+    edges_ = [0, 6, 12, 20, 30, 1e9] if pl_ else [0, 1e9]
+    for g0, g1 in zip(edges_[:-1], edges_[1:]):
+        ii = iall[(ax_ >= g0) & (ax_ < g1)]
+        if len(ii) == 0: continue
+        lmg = lm if not pl_ else lm + (pl_[0] - lm) * (1 - PF.sm(0.0, pl_[1], 0.5 * (g0 + min(g1, 60.0))))
+        PL.NAT_LIFT = dict(lift_mm=float(lmg), elev_deg=el, drop=drop_k, drop_mm=dmm_k)
+        X0k, nk, _ = SC.cached(L + '/stages', 'frontstart', (SC.arr_key(roots[ii]), sorted(PL.NAT_LIFT.items()), PL.NAT_LAT, SC.src_key(open(PL.__file__).read())),
+                               lambda: PL.natural_starts(B, roots[ii], head, sg))
+        parts.append((ii, X0k, nk, set_k))
+        print('band', k, 'part distance %.0f-%.0f mm: lift %.1f mm, %d strands' % (g0, min(g1, 99), lmg, len(ii)))
 N = max(p[1].shape[1] for p in parts)
 order = np.concatenate([p[0] for p in parts])
 X0 = np.concatenate([np.pad(p[1], ((0, 0), (0, N - p[1].shape[1]), (0, 0)), mode='edge') for p in parts])
