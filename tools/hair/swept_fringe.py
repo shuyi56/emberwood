@@ -38,7 +38,7 @@ def section(R):
     D = V['SECT_MM'] * (np.clip(1 - t / V['SECT_TH'], 0, 1) if V['TRI'] else np.sqrt(np.clip(1 - (t / V['SECT_TH']) ** 2, 0, 1)))
     return (t < V['SECT_TH']) & (d < D) & (R[:, 1] < 0.1), d
 
-d3 = dict(np.load(L + '/grav3.npz')); X, n, hairs, roots = d3['X'], d3['n'], d3['hairs'], d3['roots']
+d3 = dict(np.load(L + '/%s.npz' % V.get('BASE', 'grav3'))); X, n, hairs, roots = d3['X'], d3['n'], d3['hairs'], d3['roots']
 gone, _ = section(roots)
 # fringe roots: the scalp points in the section, PER per replaced guide
 cand = B['P'][B['hairs'] > 0]; ins, dep = section(cand)
@@ -112,7 +112,19 @@ for s in (+1, -1):
                 i30 = int(np.searchsorted(sy, 30 * MM)); i10 = int(np.searchsorted(sy, 8 * MM))
                 a_, b_ = Oy[i30] - Oy[i10], Y[i30] - Y[i10]
                 DIAG.append((s, np.degrees(np.arccos(np.clip(a_ @ b_ / np.linalg.norm(a_) / np.linalg.norm(b_), -1, 1))), a_[0] / np.linalg.norm(a_) * s, a_[2] / np.linalg.norm(a_), b_[0] / np.linalg.norm(b_) * s, b_[2] / np.linalg.norm(b_), R[q, 0]))
-                if V['HAND_MM'] > 0:
+                if V.get('FOLLOW'):
+                    # the bangs cut from the fallen strand itself (John: "let the front fall more then do the bangs",
+                    # "you are fighting the roots"): the strand as it fell, swept to its side by a turn round the head
+                    # that grows down its length (comb direction, pow(along, 1.3)), and cut where it crosses the piece's
+                    # line (the umbrella cut). Nothing is turned at the root.
+                    Ln_ = so[-1]; f_ = (so / Ln_) ** 1.3
+                    thz_ = np.c_[SF.theta(own) + s * V['SWEEP'] * f_, own[:, 2] - V.get('DROPZ', 0.0) * f_]
+                    off_ = np.maximum(smp(own)[0], 1.5 * MM)
+                    Y = skin_out(thz_, off_); kk = so < 12 * MM; Y[kk] = own[kk]     # (over the part theta is undefined: the root as solved)
+                    wb_ = PF.sm(12 * MM, 30 * MM, so)[:, None]; Y = (1 - wb_) * own + wb_ * Y
+                    below = np.where((Y[:, 2] < tip[1]) & (so > 20 * MM))[0]
+                    Y = Y[:below[0] + 1] if len(below) else Y
+                elif V['HAND_MM'] > 0:
                     # follow the root (John: "your choice of direction is fighting the roots"): the solved strand as it is up
                     # to HAND_MM, then a curve leaving it along its own heading there and bending to the piece's tip
                     h = int(np.searchsorted(so, V['HAND_MM'] * MM)); P0 = own[h]; tg = own[h] - own[h - 2]; tg /= np.linalg.norm(tg)
