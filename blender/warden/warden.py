@@ -1777,6 +1777,82 @@ def creator_hair(head):
     return cap, locks
 
 
+# ---------------------------------------------------------------- the creator's strand groom (Cycles hair curves)
+# John 2026-12-01 "update the new groom then render it in blender": the photo-built wavy groom the Face Creator shows
+# (tools/hair/wavy_flow.py photo-field, 10,000 strands), converted by tools/hair/groom_to_blender.py into
+# hair_groom.npz beside this file and drawn as Cycles hair curves in place of creator_hair's ribbons. Its colour is
+# the creator's (tone, lock and piece variation, dye); light, shade and depth are traced, not baked. The groom was
+# hung on the bare mannequin, so no clearance against the clothes is run (GROOM = '' builds the old creator hair).
+GROOM = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hair_groom.npz')
+GROOM_W_MM = 1.4       # STYLE: a strand's width (it stands for about 9 hairs; the creator draws 9 x 0.07 mm x 2.0)
+GROOM_FINE = 0.4       # the loose single hairs' share of that width (the creator's FINE_W against FUZZ_W)
+GROOM_ROUGH = (0.28, 0.35)   # STYLE: the hair BSDF's roughness along and round the strand
+
+
+def groom_material():
+    m = bpy.data.materials.new('groom hair')
+    m.use_nodes = True
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    bs = nt.nodes.new('ShaderNodeBsdfHairPrincipled')
+    try:
+        bs.parametrization = 'COLOR'
+    except (AttributeError, TypeError):
+        pass
+    at = nt.nodes.new('ShaderNodeAttribute')
+    at.attribute_name = 'hair_col'
+    nt.links.new(at.outputs['Color'], bs.inputs['Color'])
+    for k, v in (('Roughness', GROOM_ROUGH[0]), ('Radial Roughness', GROOM_ROUGH[1])):
+        if k in bs.inputs:
+            bs.inputs[k].default_value = v
+    nt.links.new(bs.outputs[0], out.inputs['Surface'])
+    return m
+
+
+def groom_hair(head):
+    """The groom on the head: 'Hair' the scalp cap under the roots, 'Hair groom' the strands as hair curves."""
+    import numpy as np
+    d = np.load(GROOM)
+    H = HEAD_H
+    P = d['p'].astype(np.float32) * H
+    cnt = d['counts'].astype(np.int64)
+    m_ = groom_material()
+    # ---- the cap, in the hair's darkest tone
+    cm = bpy.data.materials.new('groom cap')
+    cm.use_nodes = True
+    base = np.asarray(d['col'], np.float32)
+    dark = np.percentile(base, 20, axis=0) * 0.6
+    cm.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*dark.tolist(), 1.0)
+    cm.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.6
+    me = bpy.data.meshes.new('Hair')
+    me.from_pydata((d['cap_p'] * H).tolist(), [], d['cap_f'].tolist())
+    me.materials.append(cm)
+    for f in me.polygons:
+        f.use_smooth = True
+    cap = link(bpy.data.objects.new('Hair', me), head)
+    # ---- the strands as hair curves (Cycles draws them as round strands; a mesh of edges through geometry nodes
+    # comes out as a legacy curve, which Cycles does not draw)
+    hc = bpy.data.hair_curves.new('Hair groom')
+    hc.add_curves(cnt.tolist())
+    hc.attributes['position'].data.foreach_set('vector', P.ravel())
+    t = np.concatenate([np.linspace(0, 1, c) for c in cnt])
+    w = np.repeat(np.where(d['fine'] > 0, GROOM_FINE, 1.0), cnt)
+    r = 0.5 * GROOM_W_MM / 219.0 * H * w * (1 - 0.6 * np.clip((t - 0.85) / 0.15, 0, 1))
+    ra = hc.attributes.get('radius') or hc.attributes.new('radius', 'FLOAT', 'POINT')
+    ra.data.foreach_set('value', r.astype(np.float32))
+    ca = hc.attributes.new('hair_col', 'FLOAT_COLOR', 'POINT')
+    # (the 3D views' lights lift a dark colour well past the creator's dim viewport, as for the old hair: taken down
+    # by HAIR_ONSCREEN so she reads as dark as the creator's Warden; the first render at full colour read ash brown)
+    cc = base * HAIR_ONSCREEN
+    ca.data.foreach_set('color', np.concatenate([cc, np.ones((len(cc), 1), np.float32)], 1).ravel())
+    hc.materials.append(m_)
+    o = link(bpy.data.objects.new('Hair groom', hc), head)
+    print('groom: %d strands, %d points' % (len(cnt), len(P)), flush=True)
+    return cap, o
+
+
 def creator_hair_clearance(cols=range(10), gap=0.2):
     """After the rig and the walk: the creator's head has no shoulders, so its long hair falls straight through
     the collar, the cape and the shoulders. In each pose of the sheet, find the points of the hair that are inside
@@ -2565,7 +2641,10 @@ def build():
     global CAPE_UNDER
     CAPE_UNDER = under_table()     # (what is built so far, for the cape to lie over)
     if not female.MANNEQUIN:
-        creator_hair(head)
+        if GROOM and os.path.exists(GROOM):
+            groom_hair(head)
+        else:
+            creator_hair(head)
 
     # ---- the rig (the base figure's)
     build_rig(body)
@@ -3053,7 +3132,7 @@ def build():
     velvet_closeup('robe')
     velvet_closeup('cape')
     patina_closeup('bracers')
-    if not os.environ.get('WARDEN_NO_CLEARANCE') and not female.MANNEQUIN:
+    if not os.environ.get('WARDEN_NO_CLEARANCE') and not female.MANNEQUIN and not (GROOM and os.path.exists(GROOM)):
         # (twice: the first pass's easing lets a little back in where a lock crosses the shoulder in the walk)
         import time
         t_ = time.time()

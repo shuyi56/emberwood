@@ -33,6 +33,7 @@ lock can take one tone.
 import math
 import numpy as np
 import scalp_field as SF
+import stage_cache as SC
 
 MM = SF.MM
 ROOT_PER_MM2 = 2.0
@@ -82,7 +83,7 @@ def layer(paths, sel, shell, tie_c, tie_r, tie_axis=None, seed=3, junction=None)
     cell = np.floor(P[:, 0] / (LOCK_MM * MM)).astype(np.int64)
     key = (cell[:, 0] * 73856093) ^ (cell[:, 1] * 19349663) ^ (cell[:, 2] * 83492791)
     uk, lock = np.unique(key, return_inverse=True)
-    var = 1 + LOCK_VAR * (2 * rng.random(len(uk)) - 1)
+    var = 1 + LOCK_VAR * (2 * SC.unit_hash(uk, seed) - 1)            # (by the lock's own cell, not its place in the list: SC.unit_hash)
     flat = P.reshape(-1, 3)
     U = flat - SF.CENTRE
     r = np.linalg.norm(U, axis=1); U /= np.maximum(r[:, None], 1e-12)
@@ -98,7 +99,7 @@ def layer(paths, sel, shell, tie_c, tie_r, tie_axis=None, seed=3, junction=None)
     # sections, as hair is parted to be dressed: the top (inside the horseshoe) is combed over the sides, the sides over
     # the nape. Each root cell goes whole to one section (its edge is a parting between locks, not a ruled line).
     u0 = P[:, 0] - SF.CENTRE; u0 /= np.linalg.norm(u0, axis=1, keepdims=True)
-    el = np.degrees(np.arcsin(u0[:, 2])) + 4.0 * (2 * rng.random(len(uk)) - 1)[lock]
+    el = np.degrees(np.arcsin(u0[:, 2])) + 4.0 * (2 * SC.unit_hash(uk, seed + 1) - 1)[lock]
     top = el > TOP_EL_DEG
     nape = (el < NAPE_EL_DEG) & (P[:, 0, 1] > SF.CENTRE[1])
     section = np.where(top, 1.0, np.where(nape, 0.3, 0.6))             # how far out the section lies (1 outermost)

@@ -257,6 +257,17 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 ## Hair
 
+### Growth follows the flow: `hair/growth_follow.py`
+
+Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what
+angle, at 2 to 95% of their length, per fall. Run it after any change to the growth (`photo_render.strands`,
+`render.grow_children`) or to the stages laid on it. Target: under 1 mm and under 10 degrees (median) everywhere.
+Round 52 it read 57 degrees at the fringe's roots; with the fringe grown along its own flow line it reads 2 to 8.
+
+```
+python3 tools/gauges/hair/growth_follow.py HEAD.json.gz CACHE [layers,noise]
+```
+
 ### Join cover: `hair/join_cover.py`
 
 **What it is for.** The interface between two sets of hair combed opposite ways (a fringe and the hair swept back from
@@ -278,6 +289,48 @@ light differently. Check the render from above as well.
 
 **Grounded in.** Counting: cover is root density x distance from a line the hair leaves x a hair's width, so it must
 fall to nothing at an unblended join. The thresholds are DRAFT.
+
+### Face edge: `hair/face_edge.py`
+
+**What it is for.** Hair that seems to cut the face or change its shape. An under layer of the strand asset (the
+coverage layer, the mid layer) is drawn "in" from its strand; beside the face "in" is onto the cheek, so the layer
+lies past the top hair as a dark line down each side and the face reads narrower.
+
+**In and out.** Two close-ups of the face from the same camera, the creator's own hair and the groom
+(`creator_shots.cjs PAGE PREFIX STYLE FACE creator|strands face=0/4/22/0.42`). The groom's face width against the
+creator's, each edge's offset, and the tone of the hair right at the skin against the hair farther out.
+```
+python3 tools/gauges/hair/face_edge.py CREATOR-face.png GROOM-face.png
+```
+
+**Trouble.** Face width more than 1 mm under the creator's; the edge band's ratio well under the creator's. On the
+Warden's wavy hair: -2.9 mm before, -0.6 mm after the hair beside the face lost its coverage and mid layers.
+
+**Misses.** Which layer it is: render the layers in false colour for that (swap the strand shader's output per
+layer). The skin test is by colour and assumes the creator's lighting. The mm scale is rough.
+
+### Flow smoothness: `hair/flow_smooth.py`
+
+**What it is for.** A hair flow that turns in corners. A flow built from separate eases (back behind the cheek, then
+forward to the chest, then onto the body) can join them sharply and read as a zigzag; rank, turning-back and flux
+gauges do not see it (John 2026-11-28 on the photo style's front fall).
+
+**In and out.** The field's lines before any wave or curl is laid on them, and for each the node where it leaves the
+head. Out: the bend radius read over 10 mm (minimum, 1st percentile, median), the share of nodes under the bound, the
+worst lines with their heights, and the count of lines whose course round the body reverses more than once.
+```
+from flow_smooth import gauge;  gauge(lines, release, 'free')   # or 'set' for a fringe dried on a brush
+```
+
+**Trouble.** `ok` False. Free hair: over 1% of nodes under 45 mm (a hair's bending length: Goldstein, Warren, Ball
+2012, "about 5 cm"; 45.4 mm from Robbins' modulus in `tail_lock_rods.py`), any node under 25 mm, or a line with more
+than one reversal. Set hair: over 1% under 17.5 mm (a 35 mm round brush, ghd). The photo style's field v4: minimum
+7 mm, 3.4% under the bound; after fairing: minimum 59 mm, none under.
+
+**Misses.** Bends held by a contact (over an ear, at a tie) are real and will fail the free bound: pass only the free
+part. It reads single lines, not whether neighbours stay parallel (that is the rank gauge).
+
+**Grounded in.** The creator's own outline as ground truth (the project's hair rule). Thresholds DRAFT.
 
 ### Hair surface check: `hair/hair_check.py`
 
@@ -457,3 +510,18 @@ All on open PRs; they land here under `gauges/face/` and `gauges/measuring/`.
   differ.
 - `rq_flags.py` (PR #57): post-render artifact flags on every finished job.
 - `rq_reject.py`: log every rejection before fixing it (project rule).
+
+### Part cleft and bang seam: `hair/part_profile.py`, `hair/crown_step.py`
+
+**Measures.** `part_profile.py`: the 95th percentile of the hair's height over the skull (mm) in 4 mm bands of distance
+from the centre part, on top of the head and behind it. A cleft shows as a low first band. `crown_step.py`: where a
+bang hair and a hair of the falls lie within 4 mm of each other on top of the head, the difference in their heights
+over the skull (median, 10th and 90th percentile, mm). A seam shows as a step.
+
+**Run.** `python3 tools/gauges/hair/part_profile.py HEAD.json.gz CACHE_DIR` and
+`python3 tools/gauges/hair/crown_step.py HEAD.json.gz CACHE_DIR` (the photo field, `photo_waves.field2`, 16,000 lines).
+
+**Read.** 2026-11-29, wavy photo hair: the cleft was 8 mm at the part against 25 mm 24 mm away (17 mm deep, two humps
+in the front and back outlines); with the roots stood up at the part (`photo_waves._stand_at_part`) 17.7 against 24 mm.
+The bang seam: 9.5 mm median once the bang's root lift used the falls' arc and envelope. Look at the crown as well
+(`photo_render.py --crown`): the numbers do not show a ragged edge.
