@@ -122,13 +122,34 @@ for s in (+1, -1):
                     Ln_ = so[-1]; f_ = (so / Ln_) ** 1.3
                     thz_ = np.c_[SF.theta(own) + s * V['SWEEP'] * f_, own[:, 2] - V.get('DROPZ', 0.0) * f_]
                     off_ = np.maximum(smp(own)[0], 1.5 * MM)
-                    if V['SWEEP'] == 0 and V.get('DROPZ', 0.0) == 0:
+                    if V.get('BRUSH_DEG'):
+                        # the round-brush sweep (ghd, Brad Mondo, Sam Villa): the direction is set at the root, where the
+                        # brush lifts the hair and pulls it toward its own temple; past that the hair hangs straight on
+                        # the diagonal. The strand's own steps, from where it passes the hairline, are turned outward on
+                        # the forehead by an angle that rises over BRUSH_MM and then holds (inner pieces more than outer)
+                        zh = V.get('HAIRLINE_Z', 0.85); kp = np.where(own[:, 2] < zh)[0]
+                        Y = own.copy()
+                        if len(kp) and kp[0] > 0:
+                            p0 = kp[0]; sp = so - so[p0]
+                            ang = np.radians(V['BRUSH_DEG'][0] + (V['BRUSH_DEG'][1] - V['BRUSH_DEG'][0]) * u) * PF.sm(0.0, V.get('BRUSH_MM', 30.0) * MM, sp)
+                            rho = np.hypot(own[:, 0] - SF.AXIS[0], own[:, 1] - SF.AXIS[1]); th_o = SF.theta(own)
+                            uu = rho * th_o; zz = own[:, 2]
+                            du = np.diff(uu); dz = np.diff(zz); b = s * ang[1:]
+                            du2 = du * np.cos(b) - dz * np.sin(b); dz2 = du * np.sin(b) + dz * np.cos(b)
+                            u2 = np.r_[uu[:p0 + 1], uu[p0] + np.cumsum(du2[p0:])]; z2 = np.r_[zz[:p0 + 1], zz[p0] + np.cumsum(dz2[p0:])]
+                            off_b = np.maximum(smp(own)[0], 1.5 * MM)
+                            Q = skin_out(np.c_[u2 / np.maximum(rho, 1e-6), z2], off_b)
+                            wq = PF.sm(0.0, 6 * MM, sp)[:, None] * (sp > 0)[:, None]
+                            Y = (1 - wq) * own + wq * Q
+                        below = np.where((Y[:, 2] < tip[1]) & (so > 20 * MM))[0]
+                        Y = Y[:below[0] + 1] if len(below) else Y
+                    elif V['SWEEP'] == 0 and V.get('DROPZ', 0.0) == 0:
                         Y = own.copy()          # (no sweep: the strand exactly as it fell; re-projecting it from the axis
                                                 #  bent the top of the head into hooks at the part)
                     else:
                         Y = skin_out(thz_, off_); kk = so < 12 * MM; Y[kk] = own[kk]     # (over the part theta is undefined: the root as solved)
                         wb_ = PF.sm(12 * MM, 30 * MM, so)[:, None]; Y = (1 - wb_) * own + wb_ * Y
-                    below = np.where((Y[:, 2] < tip[1]) & (so > 20 * MM))[0]
+                    below = np.where((Y[:, 2] < tip[1]) & (so[:len(Y)] > 20 * MM))[0]
                     Y = Y[:below[0] + 1] if len(below) else Y
                 elif V['HAND_MM'] > 0:
                     # follow the root (John: "your choice of direction is fighting the roots"): the solved strand as it is up
