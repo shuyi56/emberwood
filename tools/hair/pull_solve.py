@@ -49,6 +49,7 @@ import part_lift as PL  # noqa: E402
 
 MM = SF.MM
 SEG_MM = 3.0                    # the rod's step
+GUIDE_MIRROR = -1             # the side the guides are picked on (-1: her right, x < 0) and mirrored from; 0: each side by hash
 GUIDE_SHARE = 1 / 3             # tied roots solved as rods (loose_hang.GUIDE_SHARE: every root at once is too many)
 SLACK = 0.005                   # a tied rod's length to the tie over its taut length (the root's bend). 0.03 let the side hair sag
 #   about 16 mm under gravity between root and tie (sag ~ sqrt(3/8 L dL)): it hung low round the ear, John 2026-12-02:
@@ -76,6 +77,8 @@ ROD = dict(passes=1200, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, fric
 COMB_EXIT_DEG = 90.0     # was 110 (leaning back against the sweep): with the turn below, straight off the scalp is
                          # the lift ("Blow-dry at 90 degrees off the scalp", American Salon) without the hook
 ROOT_TURN_MM = 18.0      # DRAFT: the root's turn from its exit into the sweep (a round brush's radius, 1 to 1.5 in)
+LOCK_ROUND_MM = 9.0      # DRAFT: the lock's line smoothed over this (a Gaussian's sigma along it), past ...
+LOCK_ROUND_FROM_MM = 12.0  # ... this far from the root, eased in
 ROOT_TURN_T = (0.6, 1.0) # Hermite tangent lengths (exit, sweep) over the chord
 SET_MM = (45.0, 95.0)
 SET_W = 0.3
@@ -181,6 +184,19 @@ def rods(B, head, cache, n_guides=None, passes=None):
     keys = SC.point_keys(B['P'])
     share = GUIDE_SHARE if n_guides is None else min(1.0, n_guides / len(tied))
     gid = tied[SC.unit_hash(keys[tied], 83) < share]
+    if GUIDE_MIRROR:
+        # the same guides on both sides: picked on one side and mirrored to the root nearest each on the other. Picked
+        # by hash on each side, her left had 62 guides over the front of the head to her right's 70, none at the top
+        # corner behind the front lock (her right had one 3 mm from it), so the hair there was blended from guides
+        # 12 mm further back and rolled into a ridge above the temple (John, 2026-12-02: "Your solve for this side is
+        # wrong compare with the left where it's a smoove deformation from the top")
+        from scipy.spatial import cKDTree
+        P_ = B['P']; src = GUIDE_MIRROR
+        g1 = gid[np.sign(P_[gid, 0] - SF.AXIS[0]) == src]
+        oth = tied[np.sign(P_[tied, 0] - SF.AXIS[0]) == -src]
+        _, j = cKDTree(P_[oth]).query(P_[g1] * np.array([-1.0, 1.0, 1.0]))
+        mid = gid[np.abs(P_[gid, 0] - SF.AXIS[0]) < 1e-9]
+        gid = np.unique(np.r_[g1, oth[j], mid])
     sg = SEG_MM * MM
     # 2. the tie
     area = B['hairs'][tied].sum() * HR.HAIR_AREA_MM2 / TIE_PACKING
@@ -255,6 +271,20 @@ def rods(B, head, cache, n_guides=None, passes=None):
         h = np.linspace(0, 1, 40)[:, None]
         hp = (2 * h ** 3 - 3 * h ** 2 + 1) * p0 + (h ** 3 - 2 * h ** 2 + h) * m0 + (-2 * h ** 3 + 3 * h ** 2) * p1 + (h ** 3 - h ** 2) * m1
         X0[r, :m_] = _resample_len(np.r_[hp, X0[r, K + 1:m_]], sg, m_)
+    # and its corner where the walk over the skin ends and the plumb fall begins (part_lift.grown_paths joins the two
+    # with no turn) rounded: the lock turned 100 deg in 10 mm there, 40 mm from its root, inside the set, a break above
+    # the temple (John, 2026-12-02: "Follow the roots more smoothly like the left"; the tied hair beside it turns 33)
+    from scipy.ndimage import gaussian_filter1d
+    for q in range(len(kept)):
+        r = len(gid) + q; m_ = int(n[r])
+        if m_ < 8:
+            continue
+        c0 = X0[r, :m_].copy()
+        sm_ = gaussian_filter1d(c0, LOCK_ROUND_MM / SEG_MM, axis=0, mode='nearest')
+        w_ = PF.sm(0.0, LOCK_ROUND_FROM_MM, np.arange(m_) * SEG_MM)[:, None]
+        c1 = c0 * (1 - w_) + sm_ * w_
+        tail = c1[-1] + np.outer(np.arange(1, m_ + 1), [0.0, 0.0, -sg])        # (the length the rounding took, back at the end)
+        X0[r, :m_] = _resample_len(np.r_[c1, tail], sg, m_)
     hpt[len(gid):] = X0[len(gid):, 1]
     # each guide carries the hair of the tied roots nearest it
     _, near = cKDTree(B['P'][gid]).query(B['P'][tied])
