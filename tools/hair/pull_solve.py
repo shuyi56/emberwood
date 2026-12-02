@@ -352,6 +352,10 @@ STACK_TIE_MM = (8.0, 30.0)
 STACK_SOFT = 1.5        # voxels: the thickness and the longest way measured over a soft neighbourhood
 STACK_SIDES = 0.15       # DRAFT: the share of the stack kept on the sides and the nape (pulled tight)
 STACK_CROWN_NZ = (0.3, 0.75)   # the skin's upward share where the crown's full stack begins and is whole
+BACKCOMB_MM = 12.0      # DRAFT, by eye from John's photo: the teased cushion's height at the crown
+BACKCOMB_ROOT_MM = 20.0
+BACKCOMB_NZ = (0.25, 0.7)    # where the skin faces up (normal's z) ...
+BACKCOMB_NY = (-0.35, 0.25)  # ... and back (normal's y, back positive): the crown behind the head's top
 STACK_ALONG = 7         # nodes: the lift eased along each hair
 
 
@@ -391,10 +395,20 @@ def stack_lift(H, hairs, HR, sdf):
     tight = STACK_SIDES + (1 - STACK_SIDES) * PF.sm(STACK_CROWN_NZ[0], STACK_CROWN_NZ[1], g[:, 2])
     tight = np.array([np.convolve(np.pad(r, STACK_ALONG // 2, mode='edge'), np.ones(STACK_ALONG) / STACK_ALONG, 'valid') for r in tight.reshape(S_, N_)]).ravel()
     h = h * tight
+    # the backcombed crown (the stylists' step before the top section is smoothed over and tied: "backcomb the crown",
+    # Natalie Anne, Bangstyle, HJI; "backbrush for height", Biolage): a teased cushion under the top hair where the skin
+    # faces up and back, behind the head's top and ahead of the tie. No guide gives its depth: BACKCOMB_MM from John's
+    # photo (2026-12-02), by eye. Every hair passing over it lies on it; it eases in over the first BACKCOMB_ROOT_MM of a
+    # hair (the teased roots stand under the smoothed lengths) and out into the band as the stack does
+    crown = PF.sm(BACKCOMB_NZ[0], BACKCOMB_NZ[1], g[:, 2]) * PF.sm(BACKCOMB_NY[0], BACKCOMB_NY[1], g[:, 1]) * (1 - PF.sm(0.45, 0.8, np.abs(g[:, 0])))
+    cush = BACKCOMB_MM * crown * PF.sm(0.0, BACKCOMB_ROOT_MM, a_ / MM) * PF.sm(STACK_TIE_MM[0], STACK_TIE_MM[1], to_tie.ravel() / MM)
+    cush = np.array([np.convolve(np.pad(r, STACK_ALONG // 2, mode='edge'), np.ones(STACK_ALONG) / STACK_ALONG, 'valid') for r in cush.reshape(S_, N_)]).ravel()
+    h = h + cush * MM
     Y = (X + g * h[:, None]).reshape(H.shape)
     ok = ease.reshape(S_, N_) > 0.5
     rep = dict(thick_mm_p50_p95=[round(float(v), 1) for v in np.percentile(thick.reshape(S_, N_)[ok], [50, 95])],
-               lift_mm_p50_p95=[round(float(v / MM), 1) for v in np.percentile(h.reshape(S_, N_)[ok], [50, 95])])
+               lift_mm_p50_p95=[round(float(v / MM), 1) for v in np.percentile(h.reshape(S_, N_)[ok], [50, 95])],
+               crown_cushion_mm_max=round(float(cush.max()), 1))
     print('stack', rep, file=sys.stderr)
     return Y, rep
 
