@@ -1,0 +1,56 @@
+# Blonde dyed as a colourist would (tools/hair/hair_blonde.py)
+
+The Warden's wavy groom (`asset-wavyFull-groom157.json`) recoloured from her natural level 3 dark brown to a
+lived-in blonde, by the steps a colourist takes. Every point of the groom gets a colour (`strands.col`) and a
+porosity (`strands.por`) from its own root-to-tip distance and its strand's place in the groom (face frame, under
+layer, the balayage pieces and lowlights `hair_dye.py` already marks). Nothing is painted by hand.
+
+    python3 tools/hair/hair_blonde.py ASSET.json OUT_DIR
+    python3 tools/face-creator/apply-hair-fidelity.py tools/face-creator/face-creator.html PAGE.html wavyFull=OUT_DIR/asset-wavyFull-blonde.json
+    node tools/hair/creator_shots.cjs PAGE.html PREFIX wavyFull Warden strands front,profile,back
+
+## The recipe and its sources
+
+| Step | What | Numbers | Source |
+|---|---|---|---|
+| 1 | Natural level 3 dark brown | creator tone #36251c; eumelanin with trace pheomelanin | Ito & Wakamatsu 2011 (PubMed 22077870) |
+| 2 | Lighten in foils, through the underlying pigment | L4 red, L5 red-orange, L6 orange, L7 yellow-orange, L8 yellow, L9 pale yellow, L10 extra pale yellow; target L9 mid-lengths, L10 ends | open-exam-prep CA cosmetology 5.1 chart; OpenTextBC Hair Colour L2 ch. 4 (7, 8, 9) |
+| 2 | Why it goes warm | "pheomelanin in hair is more resistant than eumelanin to oxidative or photo-degradation"; the red shift is pigment breakdown and solubilisation | Albrecht et al. 1987, J Soc Cosmet Chem 38:3 |
+| 3 | Shadow root, 7N | full over 25 mm, melted to 51 mm front and sides, 76 mm back, face frame left out | OpenTextBC ch. 5 (3/4 to 1 in); J. Park, BTC "Rooty blonde blend" (2 in, 3 in back); M. Hancock, BTC "Shadow root + blonde balayage" |
+| 3 | Smudge within 2 to 3 levels of the toner | 7N under a level 9 gloss | E. Faye, BTC "6 toning & root smudge tips" (level 3 base lifted to 8/9, corrected with 7N/7NA) |
+| 4 | Lowlights, golden level 7 demi | 15% of the top, 35% of the under layer (STYLE) | Hancock's golden lowlight in foils |
+| 5 | Gloss | violet on yellow, blue-violet on yellow-orange; ends 3:1 violet to gold because porous hair "absorb[s] cool tones" | OpenTextBC ch. 4 (Uneven porosity: 20 ml 9V; ends 15 ml 9V + 5 ml 9G) |
+
+## The optics
+
+- Absorption per melanin unit: eumelanin (0.506, 0.841, 1.653), pheomelanin (0.343, 0.733, 1.924) (d'Eon et al. 2011,
+  as in Blender's Principled Hair BSDF). Colour from absorption: Chiang et al. 2016, c = exp(-sqrt(sigma_a) D(beta_n)),
+  beta_n 0.3.
+- The creator draws a hair at A c + B: B the uncoloured surface reflection (Marschner et al. 2003, the R lobe), A the
+  light that went inside the fibre. A, B and the natural eumelanin are fitted to the tone, so the roots draw as before.
+- The oxidised eumelanin is one intermediate species (eu -> ox -> colourless). Its absorption, its decay rate and the
+  pheomelanin's rate and amount are fitted to the underlying pigment chart's hues (levels equal steps in L* from the
+  natural, L* 16.5, to level 10, L* 88). The fit's hues land within a degree or two of the chart's names: L4 36 deg
+  (red), L5 47, L6 60, L7 71, L8 80, L9 87, L10 92.
+- The gloss amount is solved: it takes the bleached hair to the chroma of natural (never bleached) blonde at the same
+  lightness, and may take it down at most one level (a level 9 demi). L9 pale yellow #dabc7c becomes #c1ab7a.
+- Melanin gone, light crosses the fibre: the TRT glints scale with transmittance squared (two diameters' path), 0.95 at
+  level 9 against 0.10 natural, so the blonde switches its glints back on (look.glint 0.47). The primary highlight is
+  kept near white (spec1_hue 0.35), and porous ends lose up to 45% of it (look.por_spec; Robbins ch. 5 on bleach damage).
+- The scalp cap takes the dyed root zone's colour (look.cap_col): at the natural tone it showed as dark gaps on the
+  crown under blonde.
+
+## Colour map (mean colours against the neighbours, colorcheck.py's limits)
+
+- Passes: root, mid-length and ends against the robe (#2e1d33), the cape (#23162a), its lining and the backdrop; the
+  mid-lengths against her skin once the gloss had its ash share (hue gap 16 -> 24 deg).
+- Flags left for John: the gold robe trim #9c7c45 sits on the same hue as the root and mid-length hair (2 and 6 deg);
+  the lightest ends are 6 L* from her skin (they lie on the chest and shoulders, over the robe, in her pose).
+
+## Lessons
+
+- The creator's own tone is a display colour, not a melanin albedo: the physical model is fitted to it (A c + B), or
+  ratios of absorption blow up in blue.
+- A toner solved on chroma alone found its answer by darkening the hair to near black. Bound it by level.
+- Anything left at the natural tone under blonde (cap, shell) reads as a dark gap.
+- A smudge melted to one length draws a line round the head; melt it strand by strand.
