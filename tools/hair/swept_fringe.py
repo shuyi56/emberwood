@@ -210,6 +210,10 @@ if V.get('GATHER', 0) > 0:
         ii = np.where(pid_ == g)[0]
         if len(ii) < 2: continue
         A = [np.r_[0, np.cumsum(np.linalg.norm(np.diff(paths[i], axis=0), axis=1))] for i in ii]
+        if V.get('GATHER_NORM'):
+            # (by each strand's own share of its length: the ends all meet at the piece's mean end, so no strand
+            # outlasting the others drags the mean round into a hook, John 2026-12-02: "Fix these ugly curves")
+            A = [a / a[-1] for a in A]
         amax = max(a[-1] for a in A); grid = np.linspace(0, amax, 80)
         acc = np.zeros((80, 3)); cnt = np.zeros(80)
         for i, a in zip(ii, A):
@@ -219,6 +223,7 @@ if V.get('GATHER', 0) > 0:
         for i, a in zip(ii, A):
             tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
             w = V['GATHER'] * PF.sm(g0, g1, a / a[-1])[:, None]
+            if V.get('GATHER_NORM'): tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
             Y = paths[i] + w * (tgt - paths[i])
             dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
             Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
