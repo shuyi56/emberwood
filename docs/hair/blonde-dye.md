@@ -54,3 +54,26 @@ layer, the balayage pieces and lowlights `hair_dye.py` already marks). Nothing i
 - A toner solved on chroma alone found its answer by darkening the hair to near black. Bound it by level.
 - Anything left at the natural tone under blonde (cap, shell) reads as a dark gap.
 - A smudge melted to one length draws a line round the head; melt it strand by strand.
+
+## Under the mannequin light (John, 2026-12-02: "different lighting, use the mannequin light")
+
+`tools/face-creator/mannequin_light.py` reads the mannequin's rig from `blender/base/views.py` (`look_3d`) and
+restates it for the creator. The hair's baked light (`strands.light`) is re-baked toward the same rig.
+
+| Light | From the head (page x, y, z) | Irradiance at the head | Creator intensity |
+|---|---|---|---|
+| Key | (-40, 21.5, 48) | 3.68 | 2.6 (the anchor) |
+| Rim | (20, 11.5, -60) | 1.93 | 1.36 |
+| Fill | (46, -8.5, 36) | 1.04 | 0.74 |
+| Floor bounce | (-15, -118.5, 70) | 0.49 | 0.35 |
+| Grey world | (all round) | 0.21 | 0.15 (hemisphere) |
+
+The irradiance is E = P cos(theta) / (pi d^2) for each area light and pi c s for the world. The view is AgX, as in
+Blender, and the creator's room environment is off.
+
+    python3 tools/face-creator/mannequin_light.py rig RIG.json
+    python3 tools/face-creator/mannequin_light.py bake ASSET.json ASSET-mq.json --cache DIR     # 5 s, then cached
+    LIGHT_RIG=RIG.json node tools/hair/creator_shots.cjs PAGE.html PREFIX wavyFull Warden strands front,profile,back
+
+Under this light the blonde reads lighter and more neutral than under the creator's warm key. The dark band across
+the back of the head under the creator's light was its baked light, not the dye, and it is gone here.
