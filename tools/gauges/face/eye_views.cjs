@@ -31,7 +31,7 @@ const fs = require('fs'), path = require('path');
         if (!m.isMesh || !m.visible) return;
         const mat = Array.isArray(m.material) ? m.material[0] : m.material, n = m.geometry.attributes.position ? m.geometry.attributes.position.count : 0;
         const hair = mat === FC.hairCapMat || (mat && mat.alphaMap) || /hair/i.test(m.name || '');
-        if (keep.has(m) || (!hair && n > 5000 && n < 20000)) return;
+        if (keep.has(m) || (m.userData && m.userData.lash) || (!hair && n > 5000 && n < 20000)) return;      // (the grown lashes stay: apply-lash-strands.py)
         m.visible = false; hidden.push(m);
       });
       function matcap(kind) {
