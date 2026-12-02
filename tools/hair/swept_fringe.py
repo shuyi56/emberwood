@@ -617,7 +617,7 @@ RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
 keep = np.where(~gone)[0]
 allp = np.array([PR.resample(X[q, :n[q]]) for q in keep] + [PR.resample(y) for y in paths])
 H = np.r_[np.full(len(keep), PL.RENDER_HAIRS), PL.RENDER_HAIRS * hch * (1 if V['OWN'] else V['DENS'] / V['PER'])]
-np.save(O + '/%s-paths.npy' % name, np.array([PR.resample(y) for y in paths])); np.save(O + '/%s-pid.npy' % name, np.array(pid)); np.save(O + '/%s-raw.npy' % name, np.array(paths, dtype=object), allow_pickle=True)
+np.save(O + '/%s-paths.npy' % name, np.array([PR.resample(y) for y in paths])); np.save(O + '/%s-pid.npy' % name, np.array(pid)); np.save(O + '/%s-gone.npy' % name, np.where(gone)[0]); np.save(O + '/%s-raw.npy' % name, np.array(paths, dtype=object), allow_pickle=True)
 if V.get('NO_RENDER'): print('wrote', name); sys.exit()
 rows = []
 for box, azs in (((-1.0, 1.0, -0.9, 1.2), (0, 35, 90, 180)), ((-0.5, 0.5, 0.36, 1.12), tuple(V.get('CLOSE_AZ', (0, 25, 55, 90))))):
