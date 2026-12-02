@@ -13,6 +13,10 @@ canthus_med_fwd 3.5 mm: the bed's forward shift at the inner corner, eased in fr
 edge lies, so the plica stays on the ball), on the nasal side only. It puts the inner corner about 2 mm forward of the outer. EXPERIMENTAL: no source reached gives the
 medial canthus's depth.
 
+The lids do not follow that floor: they are slung between the ball and the corner. Their bed (the hard bed) is a shelf
+at the corner's depth, which the ball rises through about 10.5 mm from its centre. Raising the lids' bed along the
+floor instead left a valley across both lids where they crossed the ball's edge (rejection 322).
+
     python3 tools/face-creator/apply-canthal-anchors.py [FILES...]"""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,8 +26,18 @@ EDITS = [
   ("tarsus_up: L.tarsus_up * e,", "tarsus_up: L.tarsus_up * e, canthus_med_fwd: L.canthus_med_fwd * e,"),
   ("  return S.cy + ointerp(d, p.D, p.Y) + (d > Dl ? p.G[p.G.length - 1] * (d - Dl) : 0);\n}",
    "  // (the nasal side comes forward to the medial tendon's anchor on the rim: apply-canthal-anchors.py)\n"
-   "  var anc = S.canthus_med_fwd > 0 && d > 1e-9 ? S.canthus_med_fwd * osm(S.r - 0.5 * S.e, S.med, d) * osm(0.35, 0.9, -(x - S.cx) / d) : 0;\n"
-   "  return S.cy + ointerp(d, p.D, p.Y) + (d > Dl ? p.G[p.G.length - 1] * (d - Dl) : 0) - anc;\n}"),
+   "  var base = ointerp(d, p.D, p.Y) + (d > Dl ? p.G[p.G.length - 1] * (d - Dl) : 0);\n"
+   "  if (S.canthus_med_fwd > 0 && d > 1e-9) {\n"
+   "    var wN = osm(0.35, 0.9, -(x - S.cx) / d);\n"
+   "    if (wN > 0) {\n"
+   "      // (soft: the floor the caruncle lies on, raised from the ball's edge to the corner. Hard: what the lids lie on.\n"
+   "      // They are slung from the ball to the corner and do not follow the floor down between the two, so their bed is a\n"
+   "      // shelf at the corner's depth, met by the ball where the ball falls behind it)\n"
+   "      if (soft) base -= wN * S.canthus_med_fwd * osm(S.r - 0.5 * S.e, S.med, d);\n"
+   "      else { var Fc = S.canthus_med_fwd - ointerp(S.med, p.D, p.Y); base += wN * (-osmax(-base, Fc, 1.5 * S.e) - base); }\n"
+   "    }\n"
+   "  }\n"
+   "  return S.cy + base;\n}"),
   # the caruncle's faces were each turned to face away from the ball's centre. Raised to the corner, its slope down
   # onto the ball faces the centre more than the viewer, so those faces turned their backs and were culled: a hole
   # with a sawtooth edge (rejection 317). One winding for the whole sheet, by the majority.
