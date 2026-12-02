@@ -73,7 +73,10 @@ ROD = dict(passes=1200, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, fric
 # So: the root leaves at COMB_EXIT_DEG from the sweep's direction (past upright, leaning back toward the part), the
 # sweep off the part and round to the temple is the rod's REST shape and is held as a set over SET_MM (the length a
 # brush dries in one pass), and past it the lock is free. No source gives the arc's height: KEPT_LIFT is by eye.
-COMB_EXIT_DEG = 110.0
+COMB_EXIT_DEG = 90.0     # was 110 (leaning back against the sweep): with the turn below, straight off the scalp is
+                         # the lift ("Blow-dry at 90 degrees off the scalp", American Salon) without the hook
+ROOT_TURN_MM = 18.0      # DRAFT: the root's turn from its exit into the sweep (a round brush's radius, 1 to 1.5 in)
+ROOT_TURN_T = (0.6, 1.0) # Hermite tangent lengths (exit, sweep) over the chord
 SET_MM = (45.0, 95.0)
 SET_W = 0.3
 HAIR_MM = PL.HAIR_MM
@@ -236,6 +239,22 @@ def rods(B, head, cache, n_guides=None, passes=None):
         X0[len(gid) + q, m_:] = X0[len(gid) + q, m_ - 1] + np.c_[np.zeros(len(j)), np.zeros(len(j)), -j * sg]
     X0[:, 0] = B['P'][ids]
     X0[:, 1] = X0[:, 0] + T1 * sg
+    # the kept lock's root turned into its sweep over ROOT_TURN_MM, not in one step: with only the first segment along
+    # the exit and the sweep's own path from the second node on, the lock stood out of the hairline and turned 70 deg
+    # out to the side within 5 mm, held there by the set (John, 2026-12-02: "Fix that awkward bend", a hook above the
+    # temple in the three-quarter view; measured on the asset: 2.5 deg/mm at the root, 5.3 at 15 mm)
+    K = int(round(ROOT_TURN_MM / SEG_MM))
+    for q in range(len(kept)):
+        r = len(gid) + q; m_ = int(n[r])
+        if m_ <= K + 2:
+            continue
+        p0, p1 = X0[r, 0], X0[r, K]
+        L_ = np.linalg.norm(p1 - p0)
+        m0 = T1[r] * L_ * ROOT_TURN_T[0]
+        m1 = PF.unit(X0[r, K + 1] - X0[r, K - 1]) * L_ * ROOT_TURN_T[1]
+        h = np.linspace(0, 1, 40)[:, None]
+        hp = (2 * h ** 3 - 3 * h ** 2 + 1) * p0 + (h ** 3 - 2 * h ** 2 + h) * m0 + (-2 * h ** 3 + 3 * h ** 2) * p1 + (h ** 3 - h ** 2) * m1
+        X0[r, :m_] = _resample_len(np.r_[hp, X0[r, K + 1:m_]], sg, m_)
     hpt[len(gid):] = X0[len(gid):, 1]
     # each guide carries the hair of the tied roots nearest it
     _, near = cKDTree(B['P'][gid]).query(B['P'][tied])
