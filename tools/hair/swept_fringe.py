@@ -84,7 +84,7 @@ def turn_line(own, s, u):
         ph = ph + np.radians(dd_ * (1 - u) * (1 - PF.sm(0.0, dm_ * MM, sp)))[1:]
     e_ = np.diff(own, axis=0)
     nn_ = smp(own[:-1])[1]; nn_ /= np.maximum(np.linalg.norm(nn_, axis=1, keepdims=True), 1e-12)
-    dv = np.array([0, 0, -1.0]) - nn_[:, 2:3] * nn_; dv /= np.maximum(np.linalg.norm(dv, axis=1, keepdims=True), 1e-12)
+    dv = np.array([0, 0, -1.0]) + nn_[:, 2:3] * nn_; dv /= np.maximum(np.linalg.norm(dv, axis=1, keepdims=True), 1e-12)
     ov = s * np.cross(nn_, dv)
     en_ = (e_ * nn_).sum(1, keepdims=True) * nn_; et_ = e_ - en_
     mg = np.linalg.norm(et_, axis=1, keepdims=True)
@@ -102,11 +102,19 @@ def turn_line(own, s, u):
     fa = f_own + wq_ * be
     hd_ = np.cos(fa)[:, None] * dv + np.sin(fa)[:, None] * ov
     e2 = np.where((np.arange(len(e_)) >= ps_)[:, None], en_ + mg * hd_, e_)
+    # (below the brow the line keeps the direction it had there, and its height is no longer matched to the unswept
+    # line's: that one runs on down over the eye socket and the cheek, and matched to it the swept line swung 100
+    # degrees and back within 20 mm, which pulled the last 15 mm above the brow inward, f127)
+    hw_ = np.ones(len(own))
+    if V.get('BROW_STRAIGHT') and len(ib) and ib[0] > 6:
+        dr_ = e2[ib[0] - 5:ib[0]].sum(0); dr_ /= np.linalg.norm(dr_)
+        e2[ib[0]:] = np.linalg.norm(e2[ib[0]:], axis=1, keepdims=True) * dr_
+        hw_ = 1 - PF.sm(so[ib[0]] - 10 * MM, so[ib[0]], so)
     Y = np.r_[own[:1], own[0] + np.cumsum(e2, 0)]
     hown = smp(own)[0]
     for _ in range(4):
         dd_, gg_ = smp(Y); gg_ /= np.maximum(np.linalg.norm(gg_, axis=1, keepdims=True), 1e-12)
-        df_ = (hown - dd_) * (np.arange(len(Y)) > ps_)
+        df_ = (hown - dd_) * (np.arange(len(Y)) > ps_) * hw_ + np.maximum(2.0 * MM - dd_, 0) * (1 - hw_)
         df_ = np.convolve(np.pad(df_, 4, mode='edge'), np.ones(9) / 9, mode='valid')
         gg_ = np.stack([np.convolve(np.pad(gg_[:, c], 4, mode='edge'), np.ones(9) / 9, mode='valid') for c in range(3)], 1)
         gg_ /= np.maximum(np.linalg.norm(gg_, axis=1, keepdims=True), 1e-12)
@@ -243,7 +251,7 @@ for s in (+1, -1):
                                 # come over the hairline heading forward, a turn of 150 degrees in one node, f85)
                                 e_ = np.diff(own, axis=0)
                                 nn_ = smp(own[:-1])[1]; nn_ /= np.maximum(np.linalg.norm(nn_, axis=1, keepdims=True), 1e-12)
-                                dv = np.array([0, 0, -1.0]) - nn_[:, 2:3] * nn_; dv /= np.maximum(np.linalg.norm(dv, axis=1, keepdims=True), 1e-12)
+                                dv = np.array([0, 0, -1.0]) + nn_[:, 2:3] * nn_; dv /= np.maximum(np.linalg.norm(dv, axis=1, keepdims=True), 1e-12)
                                 ov = s * np.cross(nn_, dv)      # (toward the piece's own side everywhere: signed by its own x it flipped node to node over the part, and hairs crossed the forehead)
                                 en_ = (e_ * nn_).sum(1, keepdims=True) * nn_; et_ = e_ - en_
                                 mg = np.linalg.norm(et_, axis=1, keepdims=True)
@@ -453,7 +461,11 @@ if V.get('SHEET'):
             bad = np.isnan(mid[:, c])
             if bad.any(): mid[bad, c] = np.interp(np.where(bad)[0], np.where(~bad)[0], mid[~bad, c])
         for _ in range(8): mid[1:-1] = 0.5 * mid[1:-1] + 0.25 * (mid[:-2] + mid[2:])
-        if V.get('MID_TURN'): mid = turn_line(mid, s_, u_piece)        # (the piece swept as one sheet: its middle line turned, not each hair)
+        if V.get('MID_TURN'):
+            _m0 = mid.copy(); mid = turn_line(mid, s_, u_piece)
+            _hd = lambda m_: ' '.join('%4.0f' % np.degrees(np.arctan2((m_[min(k_ + 5, Nm - 1), 0] - m_[k_ - 5, 0]) * s_, -(m_[min(k_ + 5, Nm - 1), 2] - m_[k_ - 5, 2]))) for k_ in range(NBk, min(NBk + 91, Nm - 5), 10))
+            print('middle %3d u %.2f heading off down, front view, per 10 mm past the hairline: own %s | swept %s' % (p_, u_piece, _hd(_m0), _hd(mid)))
+        if False: pass        # (the piece swept as one sheet: its middle line turned, not each hair)
         T = np.gradient(mid, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
         k0 = NBk
         nrm = smp(mid[k0:k0 + 1])[1][0]; nrm /= np.linalg.norm(nrm)
