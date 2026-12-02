@@ -1,7 +1,7 @@
 """The dyed groom on the mannequin head (render.py, as groom_full_render.py draws the groom), before and after.
 
     python3 tools/hair/blonde_render.py ASSET.json OUT_DIR --lift-dir DIR [--views front,side,back] [--size 600]
-            [--copies 3] [--natural]
+            [--copies 3] [--natural] [--mode full|clay|layers]
 
 ASSET is the undyed creator asset (asset-wavyFull-groom157.json): its strands are the groom (wave lines in two copies
 and the bangs), drawn here as --copies fibres each (groom_full_render.fibres), the strand's hairs shared among them.
@@ -27,6 +27,7 @@ def main():
     ap.add_argument('--views', default='front,side,back'); ap.add_argument('--size', type=int, default=600)
     ap.add_argument('--copies', type=int, default=3); ap.add_argument('--natural', action='store_true')
     ap.add_argument('--close', action='store_true')
+    ap.add_argument('--mode', default='full', choices=['full', 'clay', 'layers'])   # layers: clay, colour-coded by layer
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
     code = SC.file_key(HB.__file__)
@@ -67,6 +68,12 @@ def main():
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
     RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28          # (groom_full_render.py's defaults)
     RD.TOP_LAYER = bang[sid]
+    tier = np.zeros(len(lines), int)                 # (inner_layer.py's tier: 1 the inner layer)
+    if 'tier' in asset['strands']:
+        tier = np.frombuffer(base64.b64decode(asset['strands']['tier']), np.uint8).astype(int)
+    if a.mode == 'layers':                           # top warm grey, inner blue, bangs orange
+        tint = np.where(bang[:, None], [1.25, 0.8, 0.45], np.where(tier[:, None] == 1, [0.5, 0.75, 1.3], [1.0, 1.0, 1.0]))
+        RD.LAYER_TINT = tint[sid]
 
     def dye_at(child, along):
         k = sid[child]; n = np.clip(np.round(along).astype(int), 0, GF.NODES - 1)
@@ -79,8 +86,8 @@ def main():
         az = VIEWS[v]
         def make():
             cv = RD.Canvas(a.size, az, box); bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
-            return (RD.to_srgb(RD.render_hair(cv, allp, 'full', bg, zb, H)) * 255).astype(np.uint8)
-        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies), make, keep=16)
+            return (RD.to_srgb(RD.render_hair(cv, allp, 'clay' if a.mode != 'full' else 'full', bg, zb, H)) * 255).astype(np.uint8)
+        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies, a.mode), make, keep=16)
         print('view %s %.0f s' % (v, time.time() - t), flush=True)
         Image.fromarray(im).save(os.path.join(a.out, '%s.png' % v)); out.append(im)
     Image.fromarray(np.concatenate(out, 1)).save(os.path.join(a.out, 'row.png'))

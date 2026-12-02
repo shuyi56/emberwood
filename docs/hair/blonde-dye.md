@@ -91,3 +91,30 @@ the back of the head under the creator's light was its baked light, not the dye,
   (render.DYE). Back view median L* 39, chroma 19, hue 76 (before: L* 16, chroma 7).
 - Colour map after round 2: the mid-lengths now match the gold robe trim (#9c7c45, dE 5), and the ends sit 18 deg of
   hue from her skin. Both are for John.
+
+## Round 3: the inner layer first (John 2026-12-02, "the color is completely wrong it's green now you need proper layering"; "you need the proper inner layer first")
+
+Section cuts of the full groom (`tools/hair/inner_layer.py --gauge-only`):
+
+| measure | full groom (groom157) | photo-field groom (wavy_flow) | after the inner layer |
+|---|---|---|---|
+| roots, back, hairs/cm2 at z 0.3 / 0.5 / 0.9 HH | 16 / 43 / 57 | 26 / 112 / 188 | 27 / 73 / 80 |
+| nape cut, nearest hair to the skin (p5), back | 11.7 mm | 4.5 mm | 6.0 mm |
+| stacking at the ear (Spearman, height vs root height), back / side | -0.17 / -0.30 | +0.90 / +0.80 | +0.14 / -0.23 (top layer unchanged) |
+
+LS20 has the occipital scalp as dense as the vertex (160.1 against 162.6 hairs/cm2). The wave set roots mostly at the
+part (part_lift), so the lower scalp was 3 to 8 times too sparse and nothing lay under the waves at the nape. The cuts
+also show that the hair rooted at the crown lies under the hair from the mid-back. That is the reverse of a blunt cut,
+where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7.3).
+
+- Round 1 restacked the whole groom by root height. The order came out right (+0.86 to +0.96), but points moved
+  43 mm at the median and 103 mm at p95, and the waves went flat. Rejected (327).
+- Round 2 leaves the top layer as it is and adds the inner layer as new hair. Roots go first where the root density
+  falls short of LS20 at the groom's own scale (0.42 of LS20), then elsewhere until the inner layer makes up 200/700
+  of the strands (Unreal's Hair Card Generator mid-to-top ratio). Each inner hair follows the top-layer hair that
+  passes over its root, lowered under that place's top-layer floor (its p10 height) by its stacking share. That gives
+  2,043 inner strands, 25% of the total, and they sit at the top layer's p5 to p10 height.
+- The outline is unchanged: 0.9% more dark-hair pixels, none lost.
+- `blonde_render.py --mode layers` draws the colour-coded layer pass (render.LAYER_TINT).
+- Open: the top layer's own reversed order is the wave set's. Fixing it means re-rooting the wave lines, not moving
+  points.

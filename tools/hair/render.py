@@ -284,6 +284,8 @@ TOP_SHADE = (0.65, 1.10, 2)        # John 2026-11-30: "change the shading so the
 DYE = None                         # optional: DYE(child, along) -> (sigma_a per sample (N, 3), fill per sample (N, 3), linear):
                                    # a dyed groom's colour per point (hair_blonde.py, blonde_render.py), in place of CE, CP and
                                    # FILL_SRGB
+LAYER_TINT = None                  # optional: per path, an RGB multiplier in 'clay' mode (the colour-coded layer pass:
+                                   # top, inner, bangs each one flat colour, blonde_render.py --mode layers)
 PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
@@ -368,6 +370,8 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc) ** SHADOW_SOFT
     sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d)) for d in AO_DIRS], axis=0)
     c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
+    if mode == 'clay' and LAYER_TINT is not None:
+        c = c * np.asarray(LAYER_TINT, float)[child]
     if TOP_LAYER is not None and mode == 'full' and TOP_SHADE[0] > 0:
         top = np.asarray(TOP_LAYER, bool)[child]
         if top.any():
