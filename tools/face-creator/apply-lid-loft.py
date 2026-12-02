@@ -63,7 +63,7 @@ LOOP_B = """  var skin = [];
     var Lt0 = Math.max(1e-9, Math.hypot(B[t][0] - LA[t][0], B[t][1] - LA[t][2])), ux0 = (B[t][0] - LA[t][0]) / Lt0, uz0 = (B[t][1] - LA[t][2]) / Lt0;
     var uT0 = 2 * ((t % nh) / nh) - 1, up0 = t > 0 && t < nh;
     var cT = up0 ? S.lid_show * (0.55 + 0.45 * osm(0, 0.3, fr0[t])) : S.tarsus_lo * Math.sqrt(Math.max(0, 1 - uT0 * uT0));
-    cT = 1.0 * S.e + (cT - 1.0 * S.e) * osm(0, 0.1, fr0[t]);      // (both lids' plates run down to the same 1 mm at the canthi, so the rings do not collapse or jump there)
+    cT = 1.0 * S.e + (cT - 1.0 * S.e) * osm(0, 0.2, fr0[t]);      // (both lids' plates run down to the same 1 mm at the canthi, so the rings do not collapse or jump there)
     // (the band's height is taken in the front view along the spoke, as it was measured on the reference)
     var o0 = LA[t][1] - plateY(t, LA[t][0], LA[t][2], 0), d0 = Math.min(cT, 0.6 * Lt0);
     var yp = plateY(t, LA[t][0] + ux0 * d0, LA[t][2] + uz0 * d0, d0) + o0 * (1 - osm(0, 2.5 * S.e, d0));
@@ -73,7 +73,7 @@ LOOP_B = """  var skin = [];
     var qa = vx * vx + vz * vz, qb = 2 * (qx * vx + qz * vz), qc = qx * qx + qz * qz - 1, dR0 = Math.min(0.96 * Lt0, (-qb + Math.sqrt(Math.max(0, qb * qb - 4 * qa * qc))) / (2 * qa));
     dR0 = Math.max(dR0, d0 + 2 * S.e);
     var hB = 1.0 * S.e, xr = LA[t][0] + ux0 * dR0, zr = LA[t][2] + uz0 * dR0, yb0 = headY(side * xr, zr); yBd.push(yb0); mB.push((headY(side * (xr + ux0 * hB), zr + uz0 * hB) - headY(side * (xr - ux0 * hB), zr - uz0 * hB)) / (2 * hB)); dRim.push(dR0);
-    var wc0 = osm(0.02, 0.2, fr0[t]), yf0 = field(LA[t][0] + ux0 * d0, LA[t][2] + uz0 * d0) + (LA[t][1] - field(LA[t][0], LA[t][2])) * (1 - osm(0, 2.5 * S.e, d0)); yp = yf0 + (yp - yf0) * wc0;      // (at the canthi the plate fades to the corner's own skin, and the sheet starts from that)
+    var wc0 = osm(0.02, 0.2, fr0[t]), yf0 = field(LA[t][0] + ux0 * d0, LA[t][2] + uz0 * d0) + (LA[t][1] - field(LA[t][0], LA[t][2])) * (1 - osm(0, 2.5 * S.e, d0));       // (at the canthi the plate fades to the corner's own skin, and the sheet starts from that)
     Lsp.push(Lt0); Ux.push(ux0); Uz.push(uz0); dC.push(d0); yC.push(yp); wC.push(osm(0.02, 0.2, fr0[t])); off0.push(o0);
   }
   for (k = 0; k < outRings; k++) {
@@ -94,7 +94,7 @@ LOOP_B = """  var skin = [];
         var Lr = Math.max(1e-6, dRim[t] - dC[t]), uF = (D - dC[t]) / Lr, u2 = uF * uF, u3 = u2 * uF;
         nw = D >= dRim[t] ? headY(side * x, z) : (2 * u3 - 3 * u2 + 1) * yC[t] + (u3 - 2 * u2 + uF) * Lr * (-fK * wC[t]) + (-2 * u3 + 3 * u2) * yBd[t] + (u3 - u2) * Lr * mB[t];
       }
-      y = D > dC[t] ? nw : y + (nw - y) * wC[t];
+      y = nw;      // (the plate all the way to the corners: mixing in the old skin field there put a 43 to 65 degree turn in the rings 2 mm inside each corner)
 """
 for fn in FILES:
     s = open(fn).read()

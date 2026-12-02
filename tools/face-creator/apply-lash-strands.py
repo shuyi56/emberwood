@@ -70,11 +70,16 @@ function growLashes(SO) {
         var al = K.norm(K.sub(ring(rL, t + 1), ring(rL, t - 1))), latD = top ? K.scl(al, -1) : al;
         var mid = Math.sin(Math.PI * Math.min(1, Math.max(0, (lat - 0.03) / 0.83)));
         var Lmm = (top ? 7.5 * (0.6 + 0.4 * Math.pow(mid, 0.7)) : 5.5 * (0.5 + 0.5 * Math.pow(mid, 0.7))) * (0.85 + 0.3 * r()) * P.lashLen;
-        var a0 = (top ? 0.12 : 0.0) + 0.1 * (r() - 0.5), curl = (top ? 0.35 + 0.9 * P.lashCurl : 0.12) * (0.8 + 0.4 * r());      // (round 2: the first take-off, 26 deg and 0.97 rad of curl, laid the lashes flat on the lid)
-        var sweep = P.lashLean * 0.45 * Math.pow(lat, 1.3) + 0.08 * (r() - 0.5), NSG = 12, L = Lmm * mmK, pth = [p0], O = [], p = p0;
+        var a0 = (top ? 0.2 : 0.0) + 0.1 * (r() - 0.5), curl = (top ? 0.35 + 0.9 * P.lashCurl : 0.12) * (0.8 + 0.4 * r());      // (round 2: the first take-off, 26 deg and 0.97 rad of curl, laid the lashes flat on the lid)
+        // (round 3, measured on John's reference, iris 267 px = 11.7 mm: the lashes fan, leaning 55 deg to the nose at the
+        // inner end, 16 deg out at the middle, 57 deg out at the outer end, and stand 3.2, 4.6 and 5.3 mm tall from the
+        // front. They also gather at the tips in threes: each leans toward the middle one of its group)
+        var gN = 3, gc = Math.floor(i / gN) * gN + (gN - 1) / 2, latC = (top ? 0.03 : 0.05) + (top ? 0.83 : 0.75) * (gc + 0.5) / N;
+        var fan = P.lashLean * (-0.96 + 1.95 * lat) + 0.7 * (latC - lat) * 29 / (0.6 * Lmm) + 0.1 * (r() - 0.5), fdir = K.norm(K.add(K.scl(up, Math.cos(fan)), K.scl(latD, Math.sin(fan))));
+        var NSG = 12, L = Lmm * mmK, pth = [p0], O = [], p = p0;
         for (var k = 1; k <= NSG; k++) {
           var s = (k - 0.5) / NSG, a = a0 + curl * Math.pow(s, 1.3);
-          var d = K.norm(K.add(K.add(K.scl(n, Math.cos(a)), K.scl(up, Math.sin(a))), K.scl(latD, sweep * s)));
+          var d = K.norm(K.add(K.scl(n, Math.cos(a)), K.scl(fdir, Math.sin(a))));
           p = K.add(p, K.scl(d, L / NSG)); pth.push(p);
         }
         for (k = 0; k < pth.length; k++) { var T = K.norm(K.sub(pth[Math.min(NSG, k + 1)], pth[Math.max(0, k - 1)])); O.push(K.norm(K.cross(al, T))); }
