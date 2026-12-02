@@ -49,7 +49,7 @@ GRAFT_MIN_MM = 20.0     # many band radii of the axis, and runs on at least this
 # The wrap (every guide: "take a small section from underneath and wrap it around the base", pinned; "about half an
 # inch in width", TRESemme): a ribbon of hair from under the tail wound round the band and tucked under. WRAP_TURNS
 # turns at WRAP_PITCH_MM a turn, flattened to WRAP_FLAT_MM across, just outside the band's hair
-WRAP_STRANDS = 360
+WRAP_STRANDS = 0
 WRAP_HAIRS = 1200           # a half-inch section's hairs (a scalp's ~2 hairs per mm2 over about 12 x 50 mm), DRAFT
 WRAP_TURNS = 2.5
 WRAP_PITCH_MM = 3.0
@@ -127,7 +127,7 @@ def graft_tail(ps, tied, old):
         oclump.append(int(old['ids'][k, 1]))
     print('graft: %d of the old strands in its tail, %d new strands grafted, band radius old %.1f mm, new spread %.1f mm'
           % (len(src), sum(v is not None for v in new), r / MM, rn / MM), file=sys.stderr)
-    wp, wo = wrap_strands(cn, t, max(r, rn))                          # (over the band and its hair: at the new spread
+    wp, wo = wrap_strands(cn, t, max(r, rn)) if WRAP_STRANDS else ([], [])                          # (over the band and its hair: at the new spread
                                                                        #  alone the wrap lay inside the band, hidden)
     out_ps += wp
     osrc += [np.full(len(p), 10 ** 9) for p in wp]
@@ -236,7 +236,8 @@ def main():
         ids = ids.copy(); tl = graft['clump'] >= 0
         ids[tl, 1] = graft['clump'][tl]
         tie = dict(old['tie']); tie['c'] = [float(x) for x in old['tie_new']]
-        tie['r'] = 0.8 * float(old['tie']['r'])                    # (the band under the wrap)
+        if WRAP_STRANDS:
+            tie['r'] = 0.8 * float(old['tie']['r'])                # (the band under the wrap)
     rep = dict(lods=[], guides=int(len(R['gid'])), tie=tie,
                cap=dict(pos=CA.b64(V, '<f4'), idx=CA.b64(Fc, '<u4'), flow=CA.b64(flow, '<f4')),
                strands=dict(n=int(len(ps)), counts=CA.b64(counts, '<u2'), pos=CA.b64(np.round(P / q), '<i2'), q=q,
