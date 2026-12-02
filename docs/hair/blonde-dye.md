@@ -77,3 +77,17 @@ Blender, and the creator's room environment is off.
 
 Under this light the blonde reads lighter and more neutral than under the creator's warm key. The dark band across
 the back of the head under the creator's light was its baked light, not the dye, and it is gone here.
+
+## Round 2 (John, 2026-12-02: "too light, it's looking like platinum and it's too washed"; "use the head mannequin render")
+
+- Measured on the creator draft: median L* 48, chroma 15 to 17, hue 81 to 84. Level 10 is the chart's "lightest pale
+  yellow / platinum" (open-exam-prep NY 11.2), and the ends were lifted to it.
+- Lift lowered a level: L8 mid-lengths, L9 ends (pieces 8.5, face frame 8.8, under layer 7.5); shadow root 6N and
+  lowlights L6 (two levels under the mids, within 2 to 3 of the gloss: Faye).
+- The gloss's ash share 0.4 -> 0.15: at 0.4 the hair read olive (hue 83) on the mannequin head.
+- Glints take the hair's colour (glint_hue 0.8: TRT light crosses the fibre twice, Marschner 2003 5.2.3).
+- Rendered on the mannequin head: `tools/hair/blonde_render.py` draws the groom with render.py (the renderer of
+  groom_full_render.py), each fibre point given the recipe's fill colour and its absorption for the TT and TRT lobes
+  (render.DYE). Back view median L* 39, chroma 19, hue 76 (before: L* 16, chroma 7).
+- Colour map after round 2: the mid-lengths now match the gold robe trim (#9c7c45, dE 5), and the ends sit 18 deg of
+  hue from her skin. Both are for John.

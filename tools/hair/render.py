@@ -281,6 +281,9 @@ TOP_SHADE = (0.65, 1.10, 2)        # John 2026-11-30: "change the shading so the
                                    # The top layer now casts its own shadow on the hair under it at full strength (the general
                                    # shadow is softened by SHADOW_SOFT and blurred over 4 px, which washed out this one), on a
                                    # fine texel (px), and is itself lifted by the second share: (shadow strength, lift, texel)
+DYE = None                         # optional: DYE(child, along) -> (sigma_a per sample (N, 3), fill per sample (N, 3), linear):
+                                   # a dyed groom's colour per point (hair_blonde.py, blonde_render.py), in place of CE, CP and
+                                   # FILL_SRGB
 PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
@@ -311,11 +314,14 @@ def shade(P, T, along, view, mode, shadow, sky=None, child=None):
     N_TT = np.exp(-0.5 * ((np.pi - phi) / 0.35) ** 2) * 0.6
     N_TRT = 0.15 + 0.1 * np.cos(phi)
     sig = CE * EU_SIG + CP * PHEO_SIG
+    dye = DYE(child, along) if (DYE is not None and child is not None) else None     # (per sample: absorption, fill)
+    if dye is not None:
+        sig = dye[0]
     A_R = F0
     A_TT = (1 - F0) ** 2 * np.exp(-2 * sig)
     A_TRT = (1 - F0) ** 2 * F0 * np.exp(-4 * sig) * 6       # (the TRT glints' energy: caustic boost, DRAFT)
     spec = (M_R * N_R * A_R)[:, None] * np.ones(3) + (M_TT * N_TT)[:, None] * A_TT + (M_TRT * N_TRT)[:, None] * A_TRT
-    fill = (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
+    fill = dye[1] if dye is not None else (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
                                                                # tone, lifted so the lit side reaches it (DRAFT)
     ms = shadow ** MS_SOFT
     t_ = np.clip(along / ROOT_SHADE[1], 0, 1)

@@ -65,11 +65,12 @@ PH = np.array([0.343, 0.733, 1.924])
 VIOLET = np.array([0.35, 1.0, 0.25])     # SOURCED as a rule (violet absorbs yellow-green, its complement: OpenTextBC
 GOLD = np.array([0.05, 0.3, 1.0])        # ch. 1 colour wheel); the spectra are complementary-colour assumptions
 BLUE = np.array([1.0, 0.55, 0.1])       # blue absorbs orange-red, its complement
-ASH = 0.4                                # the blue share of the gloss: a blue-violet (ash) gloss, as "the recommended
+ASH = 0.15                                # the blue share of the gloss: a blue-violet (ash) gloss, as "the recommended
                                          # corrective tone for the yellow-orange underlying pigment is a blue-violet"
                                          # (OpenTextBC ch. 4), and her skin is "fair and cool" (main.js, Warden): a cool
                                          # fair skin takes a beige/ash blonde, and at ASH 0 the hair sat 16 deg of hue
-                                         # from the skin (colour-map flag, round 1)
+                                         # from the skin (colour-map flag, round 1). 0.4 read olive and washed on the
+                                         # mannequin head (render hue 83, chroma 19; John 2026-12-02 "too washed"): 0.15
 TONER = (1 - ASH) * VIOLET + ASH * BLUE
 NEUTRAL = EU / EU[0] * 0.506            # an N shade: brown like eumelanin
 BETA_N = 0.3                             # Chiang et al. 2016 default azimuthal roughness
@@ -81,14 +82,17 @@ UP_NAME = {3: 'natural dark brown', 4: 'red', 5: 'red-orange', 6: 'orange', 7: '
 
 # --- the recipe (step numbers as in the docstring)
 DROP_MM = 3.0            # STYLE: the foils start this far off the scalp
-LV_MID, LV_END = 9.0, 10.0
-LV_PIECE, LV_FRAME, LV_UNDER = 9.5, 9.8, 8.5     # balayage pieces, face frame, under layer (fewer, finer foils)
+LV_MID, LV_END = 8.0, 9.0      # John 2026-12-02 "too light, it's looking like platinum": 9/10 is the chart's
+                                # pale yellow to "lightest pale yellow / platinum" (open-exam-prep NY 11.2); a golden
+                                # light blonde is level 8 at mid-length with level 9 ends
+LV_PIECE, LV_FRAME, LV_UNDER = 8.5, 8.8, 7.5     # balayage pieces, face frame, under layer (fewer, finer foils)
 FOIL_SPREAD = 0.35       # STYLE: each foil packet lifts its own way (saturation, timing), +- levels
 END_FROM = 0.55          # STYLE: the ends' extra lift grows from this share of the length
 ROOT_FULL_MM, MELT_FRONT_MM, MELT_BACK_MM = 25.0, 51.0, 76.0     # OpenTextBC; Park (2 in front/sides, 3 in back)
 MELT_JIT = 0.3          # STYLE: each strand's smudge length +-30%: a flat 76 mm edge drew a band across the back (draft r2)
 FRAME_ROOT_MM = 8.0      # STYLE: the face frame left out of the smudge: only a touch at the very root
-ROOT_LV, LOW_LV = 7.0, 7.0                        # 7N shadow root; level 7 golden lowlights
+ROOT_LV, LOW_LV = 6.0, 6.0                        # 6N shadow root (within 2-3 levels of the gloss, Faye);
+                                                  # golden lowlights two levels under the mid-lengths
 LOW_SHARE, LOW_SHARE_UNDER = 0.15, 0.35           # STYLE
 LOW_GOLD = 0.35          # STYLE: the lowlight's gold share against neutral
 END_TONER_GOLD = 0.25    # 5 ml 9G in 20 ml (OpenTextBC)
@@ -277,13 +281,14 @@ def recipe(info, T, seed=7):
     sig = sig + (wl * (1 - wr) * T.at(T.dep_low, x))[:, None] * ((1 - LOW_GOLD) * NEUTRAL + LOW_GOLD * GOLD * 0.5)
     tm, te = T.at(T.ton_mid, x), T.at(T.ton_end, x)
     ton = (up * (1 - wr))[:, None] * ((1 - we) * tm)[:, None] * TONER + (up * (1 - wr) * we * te)[:, None] * ((1 - END_TONER_GOLD) * TONER + END_TONER_GOLD * GOLD)
-    col = P.show(sig + ton)
+    sig = sig + ton
+    col = P.show(sig)
     L = lab(col)
     rep = dict(strands=n, frame=int(fr.sum()), under=int(un.sum()), pieces=int(pc.sum()), lowlights=int(low.sum()),
                level_mid_mean=round(float(lv_mid.mean()), 2),
                L_root_mean=round(float(L[s < 15, 0].mean()), 1), L_mid_mean=round(float(L[(t > 0.4) & (t < 0.6), 0].mean()), 1),
                L_end_mean=round(float(L[t > 0.9, 0].mean()), 1), por_mean=round(float(por.mean()), 3))
-    return col, por, rep
+    return col, por, rep, sig
 
 
 def make_asset(asset, col, por, P, name, cap_col):
@@ -297,7 +302,9 @@ def make_asset(asset, col, por, P, name, cap_col):
     x9 = brentq(lambda x: lab(P.show(P.sigma(x)))[0] - P.level_L(9), 0, 40)
     T2 = np.exp(-2 * 2 * P.sigma(x9)); T2n = np.exp(-2 * 2 * P.sigma(0))
     Y = lambda v: float(v @ np.array([0.2126, 0.7152, 0.0722]))
-    lk.update(glint=round(0.5 * Y(T2), 3), glint_hue=0.5, spec1_hue=0.35, por_spec=POR_SPEC,
+    # (glint_hue 0.8: TRT light crosses the fibre twice and carries its colour, Marschner et al. 2003 sect. 5.2.3; at
+    # 0.5 the glints read white over the blonde and washed it out, John 2026-12-02 "too washed")
+    lk.update(glint=round(0.5 * Y(T2), 3), glint_hue=0.8, spec1_hue=0.35, por_spec=POR_SPEC,
               cap_col='#%02x%02x%02x' % tuple(int(round(u)) for u in l2s(cap_col)))   # (the cap: the dyed root zone's colour)
     A['dye_recipe'] = dict(name=name, builder='tools/hair/hair_blonde.py', glint_T2=[round(Y(T2n), 4), round(Y(T2), 4)])
     A['strands'] = S
@@ -376,7 +383,7 @@ def main():
     asset = json.load(open(a.asset))
     cnt, pos, dye, ao = decode(asset)
     info = SC.cached(cache, 'groom', (akey, code), lambda: strand_info(cnt, pos, dye, ao), keep=4)
-    col, por, rep = SC.cached(cache, 'recipe', (akey, code, list(np.round(par, 6))), lambda: recipe(info, T), keep=4)
+    col, por, rep, _sig = SC.cached(cache, 'recipe', (akey, code, list(np.round(par, 6))), lambda: recipe(info, T), keep=4)
     st = np.r_[0, np.cumsum(cnt)[:-1]]
     def pick(mask):
         # (the lightest at mid-length of the mask's 40 longest strands: a lifted one, not a woven-back lowlight)

@@ -1,0 +1,91 @@
+"""The dyed groom on the mannequin head (render.py, as groom_full_render.py draws the groom), before and after.
+
+    python3 tools/hair/blonde_render.py ASSET.json OUT_DIR --lift-dir DIR [--views front,side,back] [--size 600]
+            [--copies 3] [--natural]
+
+ASSET is the undyed creator asset (asset-wavyFull-groom157.json): its strands are the groom (wave lines in two copies
+and the bangs), drawn here as --copies fibres each (groom_full_render.fibres), the strand's hairs shared among them.
+The colour of every fibre point is hair_blonde.py's recipe at that point: the fill (the multiple-scattering colour) is
+the dyed colour, and the absorption that sets the TT and TRT lobes is the dyed sigma_a (melanin left after the
+lightener plus the deposited dyes). --natural draws the same groom with no dye (the natural level 3), for the before.
+The light is groom_full_render.py's (key near the camera and high, raised fill: John 2026-12-02).
+
+Stages cached (stage_cache): hair_blonde's own (pigment, tables, recipe), the fibres, each view.
+"""
+import argparse, base64, gzip, json, os, sys, time
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scalp_field as SF, stage_cache as SC, part_lift as PL, ponytail_flow as PF
+import hair_blonde as HB, groom_full_render as GF
+
+VIEWS = dict(front=0, three=45, side=90, back3q=135, back=180)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('asset'); ap.add_argument('out'); ap.add_argument('--lift-dir', required=True)
+    ap.add_argument('--views', default='front,side,back'); ap.add_argument('--size', type=int, default=600)
+    ap.add_argument('--copies', type=int, default=3); ap.add_argument('--natural', action='store_true')
+    ap.add_argument('--close', action='store_true')
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
+    code = SC.file_key(HB.__file__)
+    import inspect
+    pkey = [SC.src_key(inspect.getsource(f)) for f in (HB.fit_pigment, HB.Pigment, HB.albedo, HB.D, HB.lab, HB.hexlin)]
+    par, _ = SC.cached(cache, 'pigment', (pkey, HB.TONE, HB.L10_STAR, HB.BETA_N, list(HB.EU), list(HB.PH), sorted(HB.UP_HUE.items())), HB.fit_pigment, keep=4)
+    P = HB.Pigment(par)
+    T = SC.cached(cache, 'tables', (code, list(np.round(par, 6))), lambda: HB.Tables(P), keep=4); T.P = P
+    asset = json.load(open(a.asset)); akey = SC.arr_key(np.frombuffer(open(a.asset, 'rb').read(), np.uint8))
+    cnt, pos, dye, ao = HB.decode(asset)
+    info = SC.cached(cache, 'groom', (akey, code), lambda: HB.strand_info(cnt, pos, dye, ao), keep=4)
+    if a.natural:
+        sig = P.sigma(np.zeros(len(pos))); col = P.show(sig)
+    else:
+        col, por, rep, sig = SC.cached(cache, 'recipe', (akey, code, list(np.round(par, 6))), lambda: HB.recipe(info, T), keep=4)
+    # the strands as fibres: each strand --copies times, its hairs shared, its colour carried by the share of its length
+    st = np.r_[0, np.cumsum(cnt)[:-1]]
+    lines = [pos[s:s + c] for s, c in zip(st, cnt)]
+    fk = (akey, a.copies, GF.COPY_MM, GF.CUT_JIT, GF.NODES)
+    allp = SC.cached(cache, 'fibres', fk, lambda: GF.fibres(lines, a.copies, GF.CUT_JIT[0], 1), keep=4)
+    sid = np.repeat(np.arange(len(lines)), a.copies)
+    bang = np.zeros(len(lines), bool)       # (the bangs are the asset's strands with no lock: nocover marks them)
+    if 'nocover' in asset['strands']:
+        bang = np.frombuffer(base64.b64decode(asset['strands']['nocover']), np.uint8).astype(bool)
+    H = np.full(len(allp), asset['strands']['hairs_per_strand'] / a.copies)
+    # per fibre node: the strand's colour and absorption at the same share of its length (fibres are cut within 6%)
+    tt = np.linspace(0, 1, GF.NODES)
+    FILL = np.zeros((len(lines), GF.NODES, 3), np.float32); SIG = np.zeros_like(FILL)
+    for k, (s, c) in enumerate(zip(st, cnt)):
+        u = np.linspace(0, 1, c)
+        for ch in range(3):
+            FILL[k, :, ch] = np.interp(tt, u, col[s:s + c, ch]); SIG[k, :, ch] = np.interp(tt, u, sig[s:s + c, ch])
+    head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
+    import front_locks as FL; FL.install(); PL.install()
+    B = PF.build(head); body = json.load(gzip.open(head))['bodies']['mannequin']
+    import render as RD
+    from PIL import Image
+    RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
+    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28          # (groom_full_render.py's defaults)
+    RD.TOP_LAYER = bang[sid]
+
+    def dye_at(child, along):
+        k = sid[child]; n = np.clip(np.round(along).astype(int), 0, GF.NODES - 1)
+        return SIG[k, n].astype(float), FILL[k, n].astype(float)
+    RD.DYE = dye_at
+    dk = SC.arr_key(FILL[:, ::8], SIG[:, ::8]); rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR)
+    box = (-0.55, 0.55, 0.2, 1.12) if a.close else (-1.0, 1.0, -0.9, 1.2)
+    out = []
+    for v in a.views.split(','):
+        az = VIEWS[v]
+        def make():
+            cv = RD.Canvas(a.size, az, box); bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            return (RD.to_srgb(RD.render_hair(cv, allp, 'full', bg, zb, H)) * 255).astype(np.uint8)
+        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies), make, keep=16)
+        print('view %s %.0f s' % (v, time.time() - t), flush=True)
+        Image.fromarray(im).save(os.path.join(a.out, '%s.png' % v)); out.append(im)
+    Image.fromarray(np.concatenate(out, 1)).save(os.path.join(a.out, 'row.png'))
+    print(json.dumps(SC.report()))
+
+
+if __name__ == '__main__':
+    main()
