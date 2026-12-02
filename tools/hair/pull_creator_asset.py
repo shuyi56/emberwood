@@ -404,7 +404,7 @@ def main():
                             light=CA.b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
                             out=CA.b64(np.round(outv * 127), 'i1'),
                             iso=CA.b64(np.round(AT['iso'] * 255), 'u1'),
-                            nocover=CA.b64((basin[keep] == 1).astype('u1'), 'u1'),
+                            nocover=CA.b64((basin[keep] == 1).astype('u1'), 'u1'), noshadow=CA.b64((basin[keep] == 1).astype('u1'), 'u1'),
                             sleek=CA.b64(np.round(255 * (1 - np.clip(wt, 0, 1)) * np.repeat(basin[keep] == 0, counts)), 'u1')),
                source=dict(solve='pull_solve', roots=int(len(paths))))
     rep['look'] = dict(cast_shadow=True, view_side=True, cap_fade_mm=BCA.LOOK_CAP_FADE_MM, root_taper_mm=BCA.LOOK_ROOT_TAPER_MM,
