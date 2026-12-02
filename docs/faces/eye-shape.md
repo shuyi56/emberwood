@@ -225,3 +225,56 @@ pupil, so the mound's lower corner stopped 0.8 mm short of the ball and left a n
 the soft one changed nothing measurable and was dropped.
 
 Preview with all of it on the live creator: `/mnt/project-files/eye-shape/candidate/face-creator.html`.
+
+## 9. Foundations from anatomy: what gives the eye its shape (audit and rebuild order)
+
+John, 2 Dec: "Redo foundations for the eye. Read the actual anatomy what gives the eye shapes and figure out the proper
+connection between eye socket eyelids and eyes so the join look correct." Sheet:
+`/mnt/project-files/eye-shape/eye-foundation-audit.png`.
+
+### The structures, outside in
+
+| Structure | What it is | Numbers | Source |
+| --- | --- | --- | --- |
+| Orbital rim | The bony opening the eye sits in. Medial wall parallel to the sagittal plane, lateral wall 45 degrees to it; the lateral rim "is the least projected". | 40 mm wide, 35 mm high | Turvey and Golden 2012 (PMC3566239); Hu and Colley 2019 (PMC6486368); AO Surgery Reference |
+| Globe in the orbit | Corneal apex ahead of the lateral rim (Hertel); upper rim ahead of the cornea. | apex to lateral rim 15.4 mm women, 16.5 men (normal 12-21); upper bony rim 8-10 mm ahead of the corneal plane | EyeWiki, Exophthalmometry; Pocketdentistry, Forehead, Eyebrows, and Eyes |
+| Canthal tendons | The two anchors of both lids. Medial: mainly on the anterior lacrimal crest (the medial rim). Lateral: Whitnall's tubercle inside the lateral rim. | lateral 3-4 mm behind the rim (StatPearls; 1.5 mm to 1 cm in other sources) | StatPearls NBK537078; Turvey and Golden |
+| Tarsal plates | The lids' stiff plates, slung between the tendons, riding the ball. Their free edges are the lid margins. | upper 10-12 mm high (10.1 Caucasian, 8.2 Japanese), lower up to 4 mm, both about 29 mm long, about 1 mm thick | StatPearls NBK482304, NBK537078 |
+| Orbital septum and fat | A sheet from the rim (arcus marginalis) to the levator aponeurosis above the upper plate, and to the capsulopalpebral fascia just under the lower plate; fat behind it (2 pads upper, 3 lower). | no depth found | StatPearls NBK482304, NBK537078 |
+| Crease | Where the levator's front fibres insert into the skin through the orbicularis. | 8-10 mm (Wolfort), 9-11 mm (Putterman); 1-3 mm in Asian lids | StatPearls NBK537078; Pocketdentistry |
+| Skin | No fat under it, the thinnest on the body. | about 0.85 mm | StatPearls NBK537078 |
+| Lashes | 2-3 rows on the margin's front edge. | about 100 upper, 50 lower (StatPearls); 7-8 mm and 5-6 mm long | StatPearls NBK482304; Wikipedia, Eyelash |
+
+So the eye's shape is set by: the rim's shape and how far back the ball sits in it (deep-set or prominent), the two
+anchors' heights (the tilt), how far the upper plate is drawn up (the opening), and how full the fat behind the septum
+is (hooded, full or hollow lids).
+
+### Audit of the live model (Warden, open 0.64)
+
+| Check | Anatomy | Ours | |
+| --- | --- | --- | --- |
+| Brow over the eye centre | 17.5 mm (a 35 mm opening) | +18 to +22 mm | ok |
+| Skin at the lateral rim behind the corneal apex | 15.4 mm | 15 mm at 20 mm lateral | ok |
+| Slit length | 29 mm (plates) | 29.1 mm | ok |
+| Upper margin over the pupil centre | 3.5-4 mm | 3.3 mm | ok |
+| Corners in depth | inner forward of outer (inner on the medial rim, outer inside the set-back lateral rim) | inner 1.9 mm forward of the ball centre, outer 3.4 mm: reversed | wrong |
+| Lid on the ball | 10 mm of plate | 4 mm through the pupil, none toward the nose | wrong |
+| Skin above the plate | a sheet from the plate's edge to the rim | a Coons patch to a rectangular mesh block's border | wrong |
+| Lid line | a sling between two anchors over the ball | a 2D outline projected on the ball, with depth patches at the corners | wrong |
+
+Not found in any source reached: the medial canthus's depth behind the corneal apex, the superior sulcus's depth, the
+canthal height difference, and lash curl angles. Anything built on those is EXPERIMENTAL.
+
+### Rebuild order
+
+1. The rim as a closed 3D curve from the head's measure (40 x 35 mm, medial side forward, lateral side set back by the
+   Hertel distance).
+2. The ball placed in it (apex 15.4 mm ahead of the lateral rim).
+3. Two anchors: medial on the rim's medial edge, lateral 3-4 mm inside the lateral rim. Their heights set the tilt.
+4. The plates slung between the anchors on the ball; their free edges are the margins; the opening draws the upper plate up.
+5. The septum sheets from the plates' far edges to the rim curve; a fat fullness setting bulges or hollows them. Outside
+   the rim the head's own surface is left alone.
+6. Skin and fold over that, then the lashes on the margin.
+
+Drafts from before this (lid loft, socket shade, grown lashes: `apply-lid-loft.py`, `apply-socket-shade.py`,
+`apply-lash-strands.py`) stay on the branch, not live; steps 4 to 6 reuse them on the new base.
