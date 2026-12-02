@@ -97,10 +97,10 @@ def main():
     # 221-lock walk the 99th-percentile shiver by SHAPE was 0.1 0.6 mm, 0.2 1.0, 0.3 2.1, 0.4 5.3, 0.712 18.4, 0.95 6.7,
     # 0.98 3.0 and 0.99 2.5 (near 0.7 the tips jump 50 to 90 mm a frame). The creator's own wavyFull shivered the same at
     # 0.712, so it is the setting, not the groom. More damping and more solver passes did not help; body contact is a third.
-    ap.add_argument('--shape', type=float, default=0.99)
+    ap.add_argument('--shape', type=float, default=0.3)
     # --smooth-mm: solve each wave line's centre line (window = one wave, 94 mm) and carry the curl on it, so the curl is
     # held by construction and --shape only sets how freely the lock itself swings (0 keeps the lines as drawn)
-    ap.add_argument('--smooth-mm', type=float, default=0.0)
+    ap.add_argument('--smooth-mm', type=float, default=94.0)
     ap.add_argument('--gauge', action='store_true')   # settle and solve only, then report shiver, tip swing and curl kept
     a = ap.parse_args()
     d_in = os.path.join(a.out, 'in'); os.makedirs(d_in, exist_ok=True)
