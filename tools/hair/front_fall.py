@@ -3,7 +3,7 @@ roots again"). grav3's front hair took the crown's blow-dry lift (22 mm at 75 de
 the part, ran flat 20 mm off the skin and turned down at 40 mm. The photo leaves the part 6 deg below level and curves
 down steadily (22, 32, 48, 65 deg at 25 mm steps). Re-solve the same roots of the front section with a low lift that is
 given up down the strand, graded by depth back from the hairline so the volume steps nowhere."""
-import sys, json, gzip, time
+import sys, os, json, gzip, time
 sys.path.insert(0, '/home/user/emberwood/tools/hair')
 import numpy as np
 import part_lift as PL, ponytail_flow as PF, scalp_field as SF, loose_hang as LH, root_solve as RS, hair_volume as HV
