@@ -155,11 +155,46 @@ for s in (+1, -1):
                                 hu, hz = (1 - wbl) * hu + wbl * tu, (1 - wbl) * hz + wbl * tz
                                 nh_ = np.maximum(np.hypot(hu, hz), 1e-12)
                                 du2, dz2 = ln_ * hu / nh_, ln_ * hz / nh_
-                            u2 = np.r_[uu[:p0 + 1], uu[p0] + np.cumsum(du2[p0:])]; z2 = np.r_[zz[:p0 + 1], zz[p0] + np.cumsum(dz2[p0:])]
-                            off_b = np.maximum(smp(own)[0], 1.5 * MM)
-                            Q = skin_out(np.c_[u2 / np.maximum(rho, 1e-6), z2], off_b)
-                            wq = PF.sm(0.0, 6 * MM, sp)[:, None] * (sp > 0)[:, None]
-                            Y = (1 - wq) * own + wq * Q
+                            if V.get('BELL') and V.get('TANGENT', 1):
+                                # (in 3D, on the skin's tangent plane: each step keeps its part along the skin's normal
+                                # and its length, and only its heading across the skin is turned. The (u, z) map
+                                # re-projected from the head's axis folded the inner hairs back on themselves where they
+                                # come over the hairline heading forward, a turn of 150 degrees in one node, f85)
+                                e_ = np.diff(own, axis=0)
+                                nn_ = smp(own[:-1])[1]; nn_ /= np.maximum(np.linalg.norm(nn_, axis=1, keepdims=True), 1e-12)
+                                dv = np.array([0, 0, -1.0]) - nn_[:, 2:3] * nn_; dv /= np.maximum(np.linalg.norm(dv, axis=1, keepdims=True), 1e-12)
+                                ov = np.cross(nn_, dv); ov *= np.sign(ov[:, :1] * s + 1e-12)
+                                en_ = (e_ * nn_).sum(1, keepdims=True) * nn_; et_ = e_ - en_
+                                mg = np.linalg.norm(et_, axis=1, keepdims=True)
+                                tg_ = np.cos(ph)[:, None] * dv + np.sin(ph)[:, None] * ov
+                                if V.get('BROW_HOLD'):
+                                    # (below the brow the skin under the hair is the eye socket, whose normal swings: the
+                                    # heading turned against it curled the ends into hooks within 10 mm. There the hair
+                                    # keeps the heading it had at the brow)
+                                    zb_ = SF.PUPIL[1] + 0.06
+                                    hold_ = PF.sm(zb_ - 0.01, zb_ + 0.02, own[:-1, 2])
+                                    tg_ = tg_ * hold_[:, None] + (1 - hold_[:, None]) * tg_[np.maximum(np.argmax(hold_ < 0.5) - 1, 0)] if (hold_ < 0.5).any() else tg_
+                                if V.get('FREEZE'):
+                                    # (past the flare the heading is held in space: turned against the skin's normal it
+                                    # followed the temple round and the outer ends curled back into loops, f95)
+                                    i1 = np.where(sp[1:] > m1 * MM)[0]
+                                    if len(i1): tg_[i1[0]:] = tg_[i1[0]]
+                                hd_ = (1 - wbl[:, None]) * et_ / np.maximum(mg, 1e-12) + wbl[:, None] * tg_
+                                hd_ /= np.maximum(np.linalg.norm(hd_, axis=1, keepdims=True), 1e-12)
+                                e2 = np.where((np.arange(len(e_)) >= p0)[:, None], en_ + mg * hd_, e_)
+                                Y = np.r_[own[:1], own[0] + np.cumsum(e2, 0)]
+                                # (and each point held at the solved hair's own height off the skin: the turned steps
+                                # keep their normal part, which near the brow points into the skin)
+                                hown = smp(own)[0]
+                                for _ in range(4):
+                                    dd_, gg_ = smp(Y); gg_ /= np.maximum(np.linalg.norm(gg_, axis=1, keepdims=True), 1e-12)
+                                    Y = Y + gg_ * (hown - dd_)[:, None] * (np.arange(len(Y)) > p0)[:, None]
+                            else:
+                                u2 = np.r_[uu[:p0 + 1], uu[p0] + np.cumsum(du2[p0:])]; z2 = np.r_[zz[:p0 + 1], zz[p0] + np.cumsum(dz2[p0:])]
+                                off_b = np.maximum(smp(own)[0], 1.5 * MM)
+                                Q = skin_out(np.c_[u2 / np.maximum(rho, 1e-6), z2], off_b)
+                                wq = PF.sm(0.0, 6 * MM, sp)[:, None] * (sp > 0)[:, None]
+                                Y = (1 - wq) * own + wq * Q
                         below = np.where((Y[:, 2] < tip[1]) & (so > 20 * MM))[0]
                         Y = Y[:below[0] + 1] if len(below) else Y
                     elif V['SWEEP'] == 0 and V.get('DROPZ', 0.0) == 0:
@@ -263,7 +298,7 @@ if V.get('SHEET'):
     pid_a = np.array(pid)
     for p_ in np.unique(pid_a):
         gi_ = np.where(pid_a == p_)[0]; s_ = np.sign(p_)
-        G = []; Lg = []; C0 = []
+        u_piece = float(np.clip(np.median(np.abs(SF.theta(np.array([paths[i][0] for i in gi_])))) / V['SECT_TH'], 0, 1)); G = []; Lg = []; C0 = []
         zh_ = V.get('HAIRLINE_Z', 0.85) - 0.02
         for i in gi_:
             y = paths[i]; a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))]
@@ -276,7 +311,15 @@ if V.get('SHEET'):
         C0 = np.array(C0); post = np.array(Lg) - C0
         Nm = int(post.max()); A = np.full((len(G), Nm, 3), np.nan)
         for k_, g in enumerate(G): A[k_, :post[k_]] = g[C0[k_]:]
-        alive = (~np.isnan(A[..., 0])).sum(0); Nm = max(4, int(np.searchsorted(-alive, -max(2, len(G) // 3))))
+        alive = (~np.isnan(A[..., 0])).sum(0); Nm = max(4, int(np.searchsorted(-alive, -V.get('MID_ALIVE', max(2, len(G) // 3)))))
+        if V.get('MID_PAD', 1):
+            # (each hair carried on along its last heading to the middle's end before the mean: as hairs ended the mean
+            # of those left jumped sideways, and the sheet's ends followed it into hooks)
+            for k_ in range(len(G)):
+                e_ = post[k_]
+                if e_ < Nm:
+                    tl = A[k_, e_ - 1] - A[k_, e_ - 2] if e_ > 1 else np.array([0, 0, -ds])
+                    A[k_, e_:Nm] = A[k_, e_ - 1] + np.outer(np.arange(1, Nm - e_ + 1), tl)
         mid = np.nanmean(A[:, :Nm], 0)
         for _ in range(8): mid[1:-1] = 0.5 * mid[1:-1] + 0.25 * (mid[:-2] + mid[2:])
         T = np.gradient(mid, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
@@ -301,12 +344,16 @@ if V.get('SHEET'):
             for c_ in range(KCH):
                 u_ = 0.0 if c_ == 0 else rng3.uniform(0.0, 1.0) * (1 if r_ < len(order) - 1 else 0.5)
                 own = G[k_]; c0_ = C0[k_]
-                pk_ = int(post[k_] + u_ * (post[j_] - post[k_])); pk_ = max(2, min(pk_, Nm + 4))
+                pk_ = int(post[k_] + u_ * (post[j_] - post[k_])); pk_ = max(2, min(pk_, Nm + (0 if V.get('NO_EXT') else 4)))
                 Lc = c0_ + pk_
                 if len(own) < Lc: own = np.r_[own, own[-1] + np.outer(np.arange(1, Lc - len(own) + 1), own[-1] - own[-2])]
                 own = own[:Lc]
                 # the neighbour's line, aligned at the hairline too, for the child's fan
-                oj = G[j_][C0[j_]:]; oj = np.r_[oj, np.repeat(oj[-1:], max(0, pk_ - len(oj)), 0)][:pk_]
+                oj = G[j_][C0[j_]:]
+                if len(oj) < pk_:                # (on along its last heading: padded with its last point, the neighbour stood
+                    tj = oj[-1] - oj[-2] if len(oj) > 1 else T[-1] * ds          #  still and drew the child's end back into a loop)
+                    oj = np.r_[oj, oj[-1] + np.outer(np.arange(1, pk_ - len(oj) + 1), tj)]
+                oj = oj[:pk_]
                 a_, b_ = ab[k_] + u_ * (ab[j_] - ab[k_]); b_ += (rng3.random() - 0.5) * 1.0 * MM
                 jj = np.arange(pk_); kk = np.minimum(jj, Nm - 1)
                 cu, su = np.cos(psi[kk]), np.sin(psi[kk])
@@ -322,6 +369,43 @@ if V.get('SHEET'):
                     dd, gg = smp(Yp); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
                     Yp += gg * np.maximum(d0_ - dd, 0)[:, None]
                 Y = np.r_[own[:c0_], Yp]
+                if V.get('END_LIFT'):
+                    # (the round brush lifts the ends off the face, John 2026-12-02: "not lifting on the bottom properly":
+                    # each hair's last END_LIFT[1] share stands off the skin by up to END_LIFT[0] mm at the tip, more on
+                    # the inner pieces, whose ends lay on the forehead)
+                    fr_ = np.arange(len(Y)) / max(len(Y) - 1, 1)
+                    gl_ = PF.sm(1 - V['END_LIFT'][1], 1.0, fr_) * (1 - 0.5 * u_piece)
+                    nn2 = smp(Y)[1]; nn2 /= np.maximum(np.linalg.norm(nn2, axis=1, keepdims=True), 1e-9)
+                    ns_ = np.stack([np.convolve(np.pad(nn2[:, c], 4, mode='edge'), np.ones(9) / 9, mode='valid') for c in range(3)], 1)
+                    Y = Y + ns_ * (V['END_LIFT'][0] * MM * gl_)[:, None]
+                if V.get('FAIR', 0):
+                    # (faired as the ponytail's lines are, docs/hair/ponytail-recipe.md: no node turning over 20 degrees;
+                    # the root's first nodes kept, then held off the skin at the height it had)
+                    hY = np.maximum(smp(Y)[0], 1.5 * MM)
+                    # (the solve crumples the inner hairs where they crest the lift, 20 to 50 mm from the root: zigzags
+                    # 1 to 3 mm across that turn 90 to 170 degrees, 254 of 825 front strands; a box of FAIR_W nodes
+                    # passed three times takes them out, the root's first nodes held)
+                    w_ = int(V.get('FAIR_W', 7)); w_ += 1 - w_ % 2
+                    for _ in range(int(V['FAIR'])):
+                        Z_ = np.stack([np.convolve(np.pad(Y[:, c], w_ // 2, mode='reflect', reflect_type='odd'), np.ones(w_) / w_, mode='valid') for c in range(3)], 1)
+                        ramp = PF.sm(2.0, 8.0, np.arange(len(Y)).astype(float))[:, None]
+                        Y = Y + ramp * (Z_ - Y)
+                    for _ in range(3):
+                        dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+                        df = np.maximum(hY - dd, 0)
+                        for _ in range(3):              # (the push eased along the hair: a node-by-node push made bumps)
+                            df = np.maximum(df, np.convolve(np.pad(df, 4, mode='edge'), np.ones(9) / 9, mode='valid'))
+                            df = np.convolve(np.pad(df, 4, mode='edge'), np.ones(9) / 9, mode='valid')
+                        gs = np.stack([np.convolve(np.pad(gg[:, c], 4, mode='edge'), np.ones(9) / 9, mode='valid') for c in range(3)], 1)
+                        gs /= np.maximum(np.linalg.norm(gs, axis=1, keepdims=True), 1e-9)      # (and the push's direction eased too:
+                        Y[3:] += (gs * df[:, None])[3:]                                      #  under the brow it swings node to node)
+                if V.get('TRUE_LEN', 1):
+                    # (each hair at its own length along its own path, John 2026-12-02: "The inner hairs are still
+                    # strained". Offset copies of a turning middle line stretched the hairs on the outside of the turn
+                    # 1.2x, 2.4x the worst; drawn at its own length a hair outside the turn ends sooner)
+                    sa_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Y, axis=0), axis=1))]
+                    want = np.arange(len(Y)) * ds
+                    Y = np.stack([np.interp(want, sa_, Y[:, c]) for c in range(3)], 1)[want <= sa_[-1] + 1e-12]
                 # (the umbrella cut kept: the sheet hair ends where it passes its guide's cut height)
                 zc_ = G[k_][-1, 2] + u_ * (G[j_][-1, 2] - G[k_][-1, 2])
                 cut_ = np.where((Y[:, 2] < zc_) & (np.arange(len(Y)) > c0_ + 5))[0]
