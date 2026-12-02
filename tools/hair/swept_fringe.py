@@ -141,8 +141,14 @@ for s in (+1, -1):
                                 # a rounded arch, pupil-wide at the brow, bell.py): each step's heading on the forehead,
                                 # off straight down, set absolutely: phi0 (inner piece to outer) past the hairline,
                                 # flaring to phi1 over mm0..mm1 (the sheet falls first, then sweeps out)
-                                f0i, f0o, f1i, f1o, m0, m1 = V['BELL']
+                                f0i, f0o, f1i, f1o, m0, m1 = V['BELL'][:6]
                                 ph = np.radians(f0i + (f0o - f0i) * u + ((f1i + (f1o - f1i) * u) - (f0i + (f0o - f0i) * u)) * PF.sm(m0 * MM, m1 * MM, sp))[1:]
+                                if len(V['BELL']) > 6:
+                                    # (the bell's dome: the inner pieces leave the part heading out by DOME degrees more and
+                                    # turn down over dome_mm, so the opening widens fast at the top and its sides fall
+                                    # straight, as the photo's arch: 0.09 HH wide at a fifth of the way to the brow)
+                                    dd_, dm_ = V['BELL'][6], V['BELL'][7]
+                                    ph = ph + np.radians(dd_ * (1 - u) * (1 - PF.sm(0.0, dm_ * MM, sp)))[1:]
                                 ln_ = np.hypot(du, dz); wbl = PF.sm(0.0, 8 * MM, sp)[1:]
                                 tu, tz = s * np.sin(ph), -np.cos(ph)
                                 hu, hz = du / np.maximum(ln_, 1e-12), dz / np.maximum(ln_, 1e-12)
@@ -257,61 +263,69 @@ if V.get('SHEET'):
     pid_a = np.array(pid)
     for p_ in np.unique(pid_a):
         gi_ = np.where(pid_a == p_)[0]; s_ = np.sign(p_)
-        G = []; Lg = []
+        G = []; Lg = []; C0 = []
+        zh_ = V.get('HAIRLINE_Z', 0.85) - 0.02
         for i in gi_:
             y = paths[i]; a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))]
-            ss = np.arange(0, a[-1], ds); G.append(np.stack([np.interp(ss, a, y[:, c]) for c in range(3)], 1)); Lg.append(len(ss))
-        Nm = max(Lg); A = np.full((len(G), Nm, 3), np.nan)
-        for k_, g in enumerate(G): A[k_, :len(g)] = g
-        mid = np.nanmean(A, 0)
-        alive = (~np.isnan(A[..., 0])).sum(0); Nm = int(np.searchsorted(-alive, -max(2, len(G) // 3)))   # (the middle runs while a third of the hairs do)
-        mid = mid[:Nm]
+            ss = np.arange(0, a[-1], ds); g = np.stack([np.interp(ss, a, y[:, c]) for c in range(3)], 1)
+            G.append(g); Lg.append(len(ss))
+            below = np.where(g[:, 2] < zh_)[0]; C0.append(int(below[0]) if len(below) else len(g) - 1)
+        # (each hair is placed by its arc past where it crosses the hairline, not from its root: the pieces span 60 mm of
+        # depth, and averaging a hair still on top of the head with one already on the forehead bent the middle line
+        # and cut the left inner piece 7 mm high, f76)
+        C0 = np.array(C0); post = np.array(Lg) - C0
+        Nm = int(post.max()); A = np.full((len(G), Nm, 3), np.nan)
+        for k_, g in enumerate(G): A[k_, :post[k_]] = g[C0[k_]:]
+        alive = (~np.isnan(A[..., 0])).sum(0); Nm = max(4, int(np.searchsorted(-alive, -max(2, len(G) // 3))))
+        mid = np.nanmean(A[:, :Nm], 0)
         for _ in range(8): mid[1:-1] = 0.5 * mid[1:-1] + 0.25 * (mid[:-2] + mid[2:])
         T = np.gradient(mid, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
-        zr = np.nanmean(A[:, 0, 2]); k0 = int(np.argmax(mid[:, 2] < zr - 0.03))
-        Q = A[:, k0] - mid[k0]; Q = Q[~np.isnan(Q[:, 0])]; Q -= np.outer(Q @ T[k0], T[k0])
+        zr = np.nanmean(A[:, 0, 2]); k0 = 0
         nrm = smp(mid[k0:k0 + 1])[1][0]; nrm /= np.linalg.norm(nrm)
         d1 = np.cross(T[k0], nrm); d1 /= np.linalg.norm(d1)        # across the piece, on the skin
         D1 = np.zeros_like(mid); D1[k0] = d1
         for k_ in range(k0 + 1, Nm):                               # (Bishop frame: no spin of its own)
             v = D1[k_ - 1] - (D1[k_ - 1] @ T[k_]) * T[k_]; D1[k_] = v / np.linalg.norm(v)
-        for k_ in range(k0 - 1, -1, -1):
-            v = D1[k_ + 1] - (D1[k_ + 1] @ T[k_]) * T[k_]; D1[k_] = v / np.linalg.norm(v)
         D2 = np.cross(T, D1)
-        sm_ = (np.arange(Nm) - k0) * ds                            # arc past the hairline
-        psi = s_ * roll * np.maximum(sm_, 0)                       # the roll, the same hand toward the face on both sides
+        sm_ = np.arange(Nm) * ds                                   # arc past the hairline
+        psi = s_ * roll * sm_
         flat = 1 - (1 - rib) * PF.sm(jn[0] * MM, jn[1] * MM, sm_)
         gw = 1 - (1 - gtip) * PF.sm(0.5, 1.0, np.arange(Nm) / max(Nm - 1, 1))
         wj = PF.sm(jn[0] * MM, jn[1] * MM, sm_)
-        # each guide's place across the sheet at k0, and the sheet's width
-        ab = np.array([[np.nan_to_num((A[k_, k0] - mid[k0]) @ D1[k0]), np.nan_to_num((A[k_, k0] - mid[k0]) @ D2[k0])] for k_ in range(len(G))])
+        ab = np.array([[(A[k_, 0] - mid[0]) @ D1[0], (A[k_, 0] - mid[0]) @ D2[0]] for k_ in range(len(G))])
         order = np.argsort(ab[:, 0])
         SHEET_REPORT[int(p_)] = dict(width_mm=round(float(np.ptp(ab[:, 0]) / MM), 1), thick_mm=round(float(np.ptp(ab[:, 1]) / MM), 1),
-                                     length_mm=round(float((Nm - k0) * ds / MM), 0), hairs=len(G))
+                                     length_mm=round(float(Nm * ds / MM), 0), hairs=len(G))
         for r_, k_ in enumerate(order):
-            j_ = order[min(r_ + 1, len(order) - 1)] if r_ < len(order) - 1 else order[max(r_ - 1, 0)]
+            j_ = order[r_ + 1] if r_ < len(order) - 1 else order[max(r_ - 1, 0)]
             for c_ in range(KCH):
                 u_ = 0.0 if c_ == 0 else rng3.uniform(0.0, 1.0) * (1 if r_ < len(order) - 1 else 0.5)
-                Lc = int(Lg[k_] + u_ * (Lg[j_] - Lg[k_])); Lc = max(3, min(Lc, Nm + 4))
-                own = G[k_][:Lc]
-                if len(own) < Lc: own = np.r_[own, G[j_][len(own):Lc]] if len(G[j_]) >= Lc else own
-                Lc = len(own)
+                own = G[k_]; c0_ = C0[k_]
+                pk_ = int(post[k_] + u_ * (post[j_] - post[k_])); pk_ = max(2, min(pk_, Nm + 4))
+                Lc = c0_ + pk_
+                if len(own) < Lc: own = np.r_[own, own[-1] + np.outer(np.arange(1, Lc - len(own) + 1), own[-1] - own[-2])]
+                own = own[:Lc]
+                # the neighbour's line, aligned at the hairline too, for the child's fan
+                oj = G[j_][C0[j_]:]; oj = np.r_[oj, np.repeat(oj[-1:], max(0, pk_ - len(oj)), 0)][:pk_]
                 a_, b_ = ab[k_] + u_ * (ab[j_] - ab[k_]); b_ += (rng3.random() - 0.5) * 1.0 * MM
-                kk = np.minimum(np.arange(Lc), Nm - 1)
+                jj = np.arange(pk_); kk = np.minimum(jj, Nm - 1)
                 cu, su = np.cos(psi[kk]), np.sin(psi[kk])
                 pa, pb = a_ * gw[kk], b_ * flat[kk] * gw[kk]
                 sheet = mid[kk] + (pa * cu - pb * su)[:, None] * D1[kk] + (pa * su + pb * cu)[:, None] * D2[kk]
-                over = np.maximum(np.arange(Lc) - (Nm - 1), 0)[:, None] * ds * T[-1]          # (past the middle's end: on along it)
-                sheet = sheet + over
-                fan = PF.sm(zr - 0.01, zr - 0.09, own[:, 2])[:, None]
-                base = own + u_ * fan * (np.r_[G[j_], np.repeat(G[j_][-1:], max(0, Lc - len(G[j_])), 0)][:Lc] - own)
-                Y = base + wj[kk][:, None] * (sheet - base)
-                # (the sheet never sits lower than the solved hair it came from: the roll turns one edge toward the
-                # skin, and John 2026-12-02 "it should be hanging not on the skin". Floor: the hair's own height)
+                sheet = sheet + np.maximum(jj - (Nm - 1), 0)[:, None] * ds * T[-1]
+                post_own = own[c0_:]
+                fan = PF.sm(0.0, 15 * MM, jj * ds)[:, None]
+                base = post_own + u_ * fan * (oj - post_own)
+                Yp = base + wj[kk][:, None] * (sheet - base)
                 d0_ = np.maximum(smp(base)[0], 1.5 * MM)
                 for _ in range(3):
-                    dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
-                    Y[1:] += (gg * np.maximum(d0_ - dd, 0)[:, None])[1:]
+                    dd, gg = smp(Yp); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+                    Yp += gg * np.maximum(d0_ - dd, 0)[:, None]
+                Y = np.r_[own[:c0_], Yp]
+                # (the umbrella cut kept: the sheet hair ends where it passes its guide's cut height)
+                zc_ = G[k_][-1, 2] + u_ * (G[j_][-1, 2] - G[k_][-1, 2])
+                cut_ = np.where((Y[:, 2] < zc_) & (np.arange(len(Y)) > c0_ + 5))[0]
+                if len(cut_): Y = Y[:cut_[0] + 1]
                 new.append(Y); npid.append(p_); hch.append(1.0 / KCH)
         # the bend per 10 mm along the middle past the hairline
         tt_ = T[k0:]; ang = np.degrees(np.arccos(np.clip((tt_[10:] * tt_[:-10]).sum(1), -1, 1)))
