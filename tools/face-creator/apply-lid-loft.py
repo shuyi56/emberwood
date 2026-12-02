@@ -12,8 +12,10 @@ The curves, per spoke (lash point toward the block's border):
 2. the plate: the lid lies on the ball, a lid's thickness out, for lid_show in the front view (as the reference was measured);
 3. the fold line: the plate's end, its own ring of the mesh (the crease as one edge loop across all shapes: Petikam et
    al., Eyelid Fold Consistency in Facial Modeling, arXiv 2410.13760), parallel to the lash line;
-4. the fold: the skin rolls forward from the fold line (a quarter round of fold_r, then fold_k forward per unit up)
-   and gives way to the face's own surface over fold_w.
+4. above the fold line: the skin's own span, a cubic from the fold line (leaving it fold_k forward per unit) to the
+   face at the block's border with the face's slope there. It replaces the Coons patch over the block's box, whose
+   steepest rise sat at +8 mm over the eye centre in every shape (the line that did not follow the lid). Rounds 1-2,
+   filling the old span's hollow, gave a sharp second ring (rejections 315, 316); this span has no ring.
 
 Grounding:
 - "The eyelids have thickness and wrap around that ball" (Life Drawing Academy, How to Sculpt Eyes); the lids apposed
@@ -25,8 +27,8 @@ Grounding:
   8-10 mm, Wolfort, Baker and Kanter; 9-11 mm, Putterman): with the eye open the fold hangs over it. The creator's
   reference wins over the cited height, as measured on the open eye.
 - The lower plate 4 mm (Entokey: the lower tarsus about 4 mm), as before.
-- EXPERIMENTAL, no source reached: fold_r 1.2 mm, fold_k 0.6, fold_w 6 mm, the lower lid's fold_r_lo 1.5 mm and
-  fold_k_lo 0.3, and the taper of lid_show to 0.55 at the canthi.
+- EXPERIMENTAL, no source reached: fold_k 0.6 and the lower lid's fold_k_lo 0.8 (round 4: hollow under the lower
+  lid 3.8 -> 3.6 mm, the last small gain, so iteration stopped); fold_r, fold_w and fold_r_lo are kept but unused, and the taper of lid_show to 0.55 at the canthi.
 
 Replaces the ring loop's height-field read and apply-tarsal-apposition.py's block. The old crease Gaussian is dropped.
 
@@ -35,7 +37,7 @@ import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = sys.argv[1:] or [os.path.join(HERE, f) for f in ('main.js', 'face-creator.html')]
 LIFE_A = " lid_t: 1.4,"
-LIFE_B = " lid_t: 1.4, lid_show: 4.5, fold_r: 1.2, fold_k: 0.6, fold_w: 6.0, fold_r_lo: 1.5, fold_k_lo: 0.3,"
+LIFE_B = " lid_t: 1.4, lid_show: 4.5, fold_r: 1.2, fold_k: 0.6, fold_w: 6.0, fold_r_lo: 1.5, fold_k_lo: 0.8,"
 SPEC_A = "tarsus_up: L.tarsus_up * e,"
 SPEC_B = "tarsus_up: L.tarsus_up * e, lid_show: L.lid_show * e, fold_r: L.fold_r * e, fold_k: L.fold_k, fold_w: L.fold_w * e, fold_r_lo: L.fold_r_lo * e, fold_k_lo: L.fold_k_lo,"
 CR_A = "    var cr = wu[k] * S.crease_d *"
@@ -46,7 +48,7 @@ LOOP_B = """  var skin = [];
   // the lids as curves on the ball (apply-lid-loft.py, EXPERIMENTAL): per spoke, the plate's reach in the front view
   // (dC: lid_show from the lash line, or the lower plate's height), the fold
   // line's depth there (yC) and how far the corner's tie fades it (wC)
-  var KP = 9, KF = 5, Lsp = [], Ux = [], Uz = [], dC = [], yC = [], wC = [], off0 = [];
+  var KP = 9, KF = 5, yBd = [], mB = [], Lsp = [], Ux = [], Uz = [], dC = [], yC = [], wC = [], off0 = [];
   function plateY(t, x, z, sT) {
     var thT = S.lid_t + (S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t])) - S.lid_t) * (1 - osm(0, 2 * S.e, sT));
     return orbitBed(S, x, z) - S.film - thT;
@@ -59,6 +61,7 @@ LOOP_B = """  var skin = [];
     // (the band's height is taken in the front view along the spoke, as it was measured on the reference)
     var o0 = LA[t][1] - plateY(t, LA[t][0], LA[t][2], 0), d0 = Math.min(cT, 0.6 * Lt0);
     var yp = plateY(t, LA[t][0] + ux0 * d0, LA[t][2] + uz0 * d0, d0) + o0 * (1 - osm(0, 2.5 * S.e, d0));
+    var hB = 1.0 * S.e, yb0 = field(B[t][0], B[t][1]); yBd.push(yb0); mB.push((yb0 - field(B[t][0] - ux0 * hB, B[t][1] - uz0 * hB)) / hB);
     Lsp.push(Lt0); Ux.push(ux0); Uz.push(uz0); dC.push(d0); yC.push(yp); wC.push(osm(0.02, 0.2, fr0[t])); off0.push(o0);
   }
   for (k = 0; k < outRings; k++) {
@@ -72,8 +75,12 @@ LOOP_B = """  var skin = [];
       var x = LA[t][0] + Ux[t] * D, z = LA[t][2] + Uz[t] * D, y = field(x, z) + LAd[t] * (1 - osm(0, 2.5 * S.e, D)), nw;
       if (D <= dC[t]) nw = plateY(t, x, z, D) + off0[t] * (1 - osm(0, 2.5 * S.e, D));
       else {
-        var sF = D - dC[t], fwd = !upT ? fK * sF : sF < fR ? Math.sqrt(Math.max(0, 2 * fR * sF - sF * sF)) : fR + fK * (sF - fR);      // (the lower lid has no fold: it leaves the ball in a plain slope)
-        nw = yC[t] - fwd; nw = nw + (y - nw) * osm(0, S.fold_w, sF);
+        // (above the fold line the skin is its own span to the block's border: a cubic from the fold line, leaving it
+        // fold_k forward per unit, to the face at the border with the face's own slope there. The old span was a Coons
+        // patch over the block's box, the same whatever the lid did, and its steepest rise sat at +8 mm over the eye's
+        // centre in every shape: the line that did not follow the lid)
+        var Lr = Math.max(1e-6, Lsp[t] - dC[t]), uF = (D - dC[t]) / Lr, u2 = uF * uF, u3 = u2 * uF;
+        nw = (2 * u3 - 3 * u2 + 1) * yC[t] + (u3 - 2 * u2 + uF) * Lr * (-fK) + (-2 * u3 + 3 * u2) * yBd[t] + (u3 - u2) * Lr * mB[t];
       }
       y = y + (nw - y) * wC[t];
 """
