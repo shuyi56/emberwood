@@ -90,6 +90,9 @@ def fillet(head_p, tail_p):
     return np.r_[head_p[:len(head_p) - 1 - ia], h1], np.r_[h2, tail_p[ib + 1:]]
 
 
+VIEWS_CLAY = (90, 135, 180)
+
+
 def clay(B, head, ps, out_dir, name, size=600):
     """Clay views of strands (mannequin renderer): side, back 3/4 and back, whole and close on the band."""
     import gzip
@@ -105,7 +108,7 @@ def clay(B, head, ps, out_dir, name, size=600):
     rows = []
     for box in ((-0.9, 0.9, -0.3, 1.2), (-0.75, 0.75, 0.3, 1.2)):
         row = []
-        for az in (90, 135, 180):
+        for az in VIEWS_CLAY:
             cv = RD.Canvas(size, az, box)
             PL.DEPTH['px'] = cv.px
             bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
@@ -160,7 +163,50 @@ def wrap_strands(c, t, r):
     return ps, outs
 
 
-def graft_tail(ps, tied, old):
+# The kick out of the band (John's photo, 2026-12-02: the tail leaves the band outward before it falls). The old tail
+# was solved from a band 27 mm out in the air; hung from the seated band it fell straight down the back of the head.
+# The whole tail is moved off the head as one bundle: at each station along it, by what its inner hairs (10th
+# percentile) lack of KICK_MM clearance, eased in over KICK_OVER_MM from the band, the same shift for every hair there.
+KICK_MM = 25.0
+KICK_OVER_MM = 45.0
+KICK_STATION_MM = 5.0
+
+
+def kick_out(out_ps, osrc, sdf, HR):
+    from scipy import ndimage
+    tails = [(q, np.where(sr >= 0)[0][0]) for q, sr in enumerate(osrc) if (sr >= 0).any() and sr.max() < 10 ** 9]
+    P = np.concatenate([out_ps[q][j:] for q, j in tails])
+    arc = np.concatenate([np.r_[0, np.cumsum(np.linalg.norm(np.diff(out_ps[q][j:], axis=0), axis=1))] for q, j in tails]) / MM
+    d, g = HR._sample(sdf, P)
+    d = d / MM
+    g[:, 2] = 0                                                      # (level: out from the head, not up)
+    g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    st = (arc / KICK_STATION_MM).astype(int); n_st = st.max() + 1
+    off = np.zeros((n_st, 3))
+    for k in range(n_st):
+        m = st == k
+        if m.sum() < 20:
+            continue
+        want = KICK_MM * PF.sm(0.0, KICK_OVER_MM, (k + 0.5) * KICK_STATION_MM)
+        need = max(0.0, want - np.percentile(d[m], 10))
+        off[k] = need * PF.unit(g[m].mean(0))
+    off = ndimage.gaussian_filter1d(off, 2.0, axis=0, mode='nearest')
+    P2 = P + off[st] * MM
+    d2 = HR._sample(sdf, P2)[0] / MM
+    rep = dict(tail_points=int(len(P)), inside_before=int((d < 0).sum()), inside_after=int((d2 < 0).sum()),
+               nearest_mm_before=round(float(d.min()), 1), nearest_mm_after=round(float(d2.min()), 1),
+               shift_mm_max=round(float(np.linalg.norm(off, axis=1).max()), 1),
+               off_skin_mm_at_50_100_150=[round(float(np.median(d2[(arc > a_ - 5) & (arc < a_ + 5)])), 1) for a_ in (50, 100, 150)])
+    print('kick', rep, file=sys.stderr)
+    i0 = 0
+    for q, j in tails:
+        n_ = len(out_ps[q]) - j
+        out_ps[q] = np.r_[out_ps[q][:j], P2[i0:i0 + n_]]
+        i0 += n_
+    return out_ps, rep
+
+
+def graft_tail(ps, tied, old, sdf=None, HR=None):
     """Each tied strand's own way from its root to the tie (the new roots, pulled), then the existing ponytail's solved
     tail from the tie on: the tail of the strand of that ponytail that crosses the band's plane nearest the same place
     in the band (both as a share of their band's radius), moved to start where this strand crosses the plane. Returns
@@ -214,6 +260,8 @@ def graft_tail(ps, tied, old):
         oclump.append(int(old['ids'][k, 1]))
     print('graft: %d of the old strands in its tail, %d new strands grafted, band radius old %.1f mm, new spread %.1f mm'
           % (len(src), sum(v is not None for v in new), r / MM, rn / MM), file=sys.stderr)
+    if sdf is not None:
+        out_ps, _ = kick_out(out_ps, osrc, sdf, HR)
     wp, wo = wrap_strands(cn, t, max(r, rn)) if WRAP_STRANDS else ([], [])                          # (over the band and its hair: at the new spread
                                                                        #  alone the wrap lay inside the band, hidden)
     out_ps += wp
@@ -265,8 +313,8 @@ def main():
     ps = [paths[i] for i in keep]
     graft = None
     if old is not None:
-        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts'], old['tie_new']), SC.src_key(inspect.getsource(graft_tail) + inspect.getsource(wrap_strands) + inspect.getsource(fillet)), FILLET_MM, WRAP_STRANDS, WRAP_TURNS, WRAP_PITCH_MM, WRAP_FLAT_MM, WRAP_OFF_MM),
-                              lambda: graft_tail(ps, basin[keep] == 0, old), keep=2)
+        ps, graft = SC.cached(cache, 'pullgraft', (SC.arr_key(*ps), SC.arr_key(old['P'], old['counts'], old['tie_new']), SC.src_key(inspect.getsource(graft_tail) + inspect.getsource(wrap_strands) + inspect.getsource(fillet) + inspect.getsource(kick_out)), FILLET_MM, KICK_MM, KICK_OVER_MM, WRAP_STRANDS, WRAP_TURNS, WRAP_PITCH_MM, WRAP_FLAT_MM, WRAP_OFF_MM),
+                              lambda: graft_tail(ps, basin[keep] == 0, old, R['sdf'], R['HR']), keep=2)
         nw = len(ps) - len(keep)                                    # (the wrap's strands: tied hair of the nape's)
         if nw > 0:
             keep = np.r_[keep, np.full(nw, tied[np.argmin(B['P'][tied, 2])])]
@@ -275,6 +323,8 @@ def main():
         cd_ = a[a.index('--clay') + 1]
         cut_mm = float(a[a.index('--clay-tail-mm') + 1]) if '--clay-tail-mm' in a else None
         sel = np.ones(len(ps), bool) if '--clay-locks' in a else (basin[keep] == 0)
+        if '--clay-locks' in a:
+            globals()['VIEWS_CLAY'] = (0, 45, 90)
         qs = [p for q_, p in enumerate(ps) if sel[q_]]
         if cut_mm is not None and graft is not None:
             off = np.r_[0, np.cumsum([len(p) for p in ps])]
