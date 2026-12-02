@@ -79,7 +79,9 @@ COMB_EXIT_DEG = 90.0     # was 110 (leaning back against the sweep): with the tu
 ROOT_TURN_MM = 18.0      # DRAFT: the root's turn from its exit into the sweep (a round brush's radius, 1 to 1.5 in)
 LOCK_ROUND_MM = 9.0      # DRAFT: the lock's line smoothed over this (a Gaussian's sigma along it), past ...
 LOCK_ROUND_FROM_MM = 12.0  # ... this far from the root, eased in
-ROOT_TURN_T = (0.6, 1.0) # Hermite tangent lengths (exit, sweep) over the chord
+ROOT_TURN_T = (0.6, 1.0)
+LIFT_LEFT_MM = 6.0        # DRAFT, by eye: her left's lock arch raised this much more (0: both sides alike)
+LIFT_LEFT_AT_MM = (20.0, 45.0, 95.0)   # up over the first, held to the second, gone by the third (the set's span) # Hermite tangent lengths (exit, sweep) over the chord
 SET_MM = (45.0, 95.0)
 SET_W = 0.3
 HAIR_MM = PL.HAIR_MM
@@ -285,6 +287,17 @@ def rods(B, head, cache, n_guides=None, passes=None):
         c1 = c0 * (1 - w_) + sm_ * w_
         tail = c1[-1] + np.outer(np.arange(1, m_ + 1), [0.0, 0.0, -sg])        # (the length the rounding took, back at the end)
         X0[r, :m_] = _resample_len(np.r_[c1, tail], sg, m_)
+    # her left's lock lifted further off the scalp (John, 2026-12-02: "Left needs more lift like the right"). Both sides
+    # stood the same height off the scalp (to 0.5 mm, and the same with the hair mirrored), but the key light is on her
+    # right: her left's arch is in its shade and read flat. LIFT_LEFT_MM more along the root's normal over the arch.
+    if LIFT_LEFT_MM:
+        for q, i in enumerate(kept):
+            if B['P'][i, 0] <= SF.AXIS[0]:
+                continue
+            r = len(gid) + q; m_ = int(n[r]); a_ = np.arange(m_) * SEG_MM
+            prof = PF.sm(0.0, LIFT_LEFT_AT_MM[0], a_) * (1 - PF.sm(LIFT_LEFT_AT_MM[1], LIFT_LEFT_AT_MM[2], a_))
+            X0[r, :m_] = X0[r, :m_] + Nn[len(gid) + q][None] * (LIFT_LEFT_MM * MM * prof)[:, None]
+            X0[r, :m_] = _resample_len(np.r_[X0[r, :m_], X0[r, m_ - 1] + np.outer(np.arange(1, m_ + 1), [0.0, 0.0, -sg])], sg, m_)
     hpt[len(gid):] = X0[len(gid):, 1]
     # each guide carries the hair of the tied roots nearest it
     _, near = cKDTree(B['P'][gid]).query(B['P'][tied])
