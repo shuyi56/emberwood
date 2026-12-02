@@ -8,6 +8,9 @@
              --refs FILE ...  (more text to treat as references: open PR bodies, a thread's current files)
              --hold PATH ...  (paths that stay whatever the rules say: a thread's current work)
              --merged FILE    (JSON list of merged pull requests, [{"branch", "merged_at", "number"}], for the post-merge rule)
+             --only-branch B ...  (the post-merge rule covers only these merged branches)
+             --merged-grace-h N   (hours after a merge before its work goes; default GRACE_H, 0 for a merge just done)
+             --merged-only    (the delete list holds only post-merge items; the other rules' items stay)
 
 One run, one list (John, 2026-12-02: the 12-02 apply deleted 13 items where the dry run listed 3, because --apply used to
 compute its own list). --apply is gone. A plan is written by one run, applied once (the plan file is renamed to
@@ -53,6 +56,7 @@ import argparse, collections, datetime as dt, hashlib, json, os, re, shutil, sub
 DRAFT_DAYS = 3
 GRACE_H = 24
 PLAN_MAX_H = 12
+MERGED_GRACE_H = GRACE_H                # --merged-grace-h overrides it for the post-merge rule
 LOCK_STALE_H = 2
 KEEP_SHEETS = 2
 MEDIA = ('.png', '.gif', '.jpg', '.jpeg', '.webp', '.glb', '.blend', '.mp4', '.exr', '.npz', '.npy')
@@ -139,7 +143,7 @@ def main_commits(repo):
     return set(out), (out[0] if out else None)
 
 
-def load_merged(path, repo):
+def load_merged(path, repo, only=None):
     """branch -> merge time (epoch), the latest merge when a branch name was reused. From the --merged file of merged
     pull requests, and from the repo: a pushed branch whose tip is already in origin/main (merge time = the tip's commit
     time, so a fresh branch cut from main has results newer than that and is never taken for merged work)."""
@@ -159,7 +163,7 @@ def load_merged(path, repo):
                 continue
             if subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', sha, 'origin/main']).returncode == 0:
                 merged[b] = float(when)
-    return merged
+    return {b: t for b, t in merged.items() if not only or b in only}
 
 
 def branch_tokens(b):
@@ -216,7 +220,7 @@ def result_candidates(rq, refs, main_set, main_head, now, hold, merged=None):
         elif (merged and r['branches'] and all(b in merged for b in r['branches'])
               and (r['check'] or r['failed']) and not (r['commit'] and r['commit'] == main_head)
               and r['finished'] <= min(merged[b] for b in r['branches'])
-              and now - max(merged[b] for b in r['branches']) > GRACE_H * 3600):
+              and now - max(merged[b] for b in r['branches']) > MERGED_GRACE_H * 3600):
             why = 'merged work: %s merged %s' % (', '.join(r['branches']),
                                                  dt.datetime.fromtimestamp(min(merged[b] for b in r['branches']),
                                                                            dt.timezone.utc).strftime('%Y-%m-%d'))
@@ -339,7 +343,7 @@ def merged_scratch(root, rq, files, now, merged):
         return out
     pats = []
     for b, t in merged.items():
-        if now - t > GRACE_H * 3600:
+        if now - t > MERGED_GRACE_H * 3600:
             for tok in branch_tokens(b):
                 pats.append((re.compile(r'(?<![0-9A-Za-z])' + re.escape(tok) + r'(?![0-9A-Za-z])'), b, t))
     for p, typ in files:
@@ -412,7 +416,7 @@ def cache_candidates(root, rq, now, merged=None, main_head=None):
             continue
         if (merged and e['uses'] and all(b in merged and fin <= merged[b] for fin, b in e['uses'])
                 and os.path.getmtime(e['path']) <= min(merged[b] for _, b in e['uses'])
-                and now - max(merged[b] for _, b in e['uses']) > GRACE_H * 3600):
+                and now - max(merged[b] for _, b in e['uses']) > MERGED_GRACE_H * 3600):
             out.append({'path': e['path'], 'rel': rel, 'rule': 'delete',
                         'why': 'merged work: fold cache only %s used, merged' % ', '.join(sorted({b for _, b in e['uses']}))})
         elif not e['uses']:
@@ -473,7 +477,7 @@ class Lock:
 def build(a, root, rq, now):
     refs = Refs(root, rq, a.repo, a.refs)
     main_set, main_head = main_commits(a.repo)
-    merged = load_merged(a.merged, a.repo) if (a.merged or a.repo) else {}
+    merged = load_merged(a.merged, a.repo, a.only_branch) if (a.merged or a.repo) else {}
     pre = [os.path.basename(p) for p, _ in folder_files(root, rq)]
     keys = os.listdir(os.path.join(rq, 'results')) if os.path.isdir(os.path.join(rq, 'results')) else []
     refs.load_repo({n for n in pre + keys if len(n) > 6})
@@ -484,6 +488,10 @@ def build(a, root, rq, now):
     for c in cands:
         c['bytes'] = size(c['path']) if os.path.exists(c['path']) else 0
         c['mtime'] = newest_mtime(c['path']) if os.path.exists(c['path']) else None
+    if a.merged_only:
+        for c in cands:
+            if c['rule'] == 'delete' and not c['why'].startswith('merged work'):
+                c['rule'], c['why'] = 'kept: not selected', c['why'] + ' (left out by --merged-only)'
     return cands
 
 
@@ -576,6 +584,9 @@ def main():
     ap.add_argument('--refs', nargs='*', default=[])
     ap.add_argument('--hold', nargs='*', default=[])
     ap.add_argument('--merged', default=None, help='JSON list of merged pull requests: branch, merged_at, number')
+    ap.add_argument('--only-branch', nargs='*', default=None)
+    ap.add_argument('--merged-grace-h', type=float, default=None)
+    ap.add_argument('--merged-only', action='store_true')
     ap.add_argument('--plan', default=None, help='write this run\'s delete list to FILE (one run, one list)')
     ap.add_argument('--apply-plan', default=None, help='delete exactly the list in a plan FILE; nothing is recomputed')
     ap.add_argument('--apply', action='store_true', help=argparse.SUPPRESS)
@@ -586,6 +597,9 @@ def main():
     root = os.path.abspath(a.root)
     rq = os.path.abspath(a.rq or os.path.join(root, 'render-queue'))
     now = time.time()
+    global MERGED_GRACE_H
+    if a.merged_grace_h is not None:
+        MERGED_GRACE_H = a.merged_grace_h
     if a.apply_plan:
         with Lock(rq):
             apply_plan(a.apply_plan, root, rq, now)
