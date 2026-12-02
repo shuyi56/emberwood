@@ -8,7 +8,7 @@ from scipy.cluster.vq import kmeans2
 import part_lift as PL, ponytail_flow as PF, scalp_field as SF, loose_hang as LH, root_solve as RS
 import stage_cache as SC, hair_volume as HV
 MM = SF.MM
-S = os.environ.get('FRINGE_SCRATCH', '.')
+S = os.environ.get('FRINGE_SCRATCH', '/tmp/claude-0/-home-user/f494d1aa-4f09-545a-a714-77e6aafe2d25/scratchpad')
 L = S + '/lift'; O = S + '/fringe'
 head = L + '/warden-head.json.gz'
 PF.HEAD = head; PF.CACHE = L + '/field'
@@ -82,7 +82,7 @@ for s in (+1, -1):
         dp = np.clip(dR[mm].mean() / V['SECT_MM'], 0, 1)                       # hairline (0) to the back of the section (1)
         tip = np.array([s * (V['TIP_TH'][0] + (V['TIP_TH'][1] - V['TIP_TH'][0]) * u), V['TIP_Z'][0] + (V['TIP_Z'][1] - V['TIP_Z'][0]) * u])
         tip[1] += (SC.unit_hash(SC.point_keys(R[mm].mean(0)[None]), 82)[0] - 0.5) * 0.03 - 0.03 * dp
-        mid = np.array([s * (V['MID_TH'][0] + (V['MID_TH'][1] - V['MID_TH'][0]) * u), V['MID_Z'] - 0.03 * u])
+        mid = np.array([s * (V['MID_TH'][0] + (V['MID_TH'][1] - V['MID_TH'][0]) * u), (V['MID_Z'] - 0.03 * u) if np.isscalar(V['MID_Z']) else V['MID_Z'][0] + (V['MID_Z'][1] - V['MID_Z'][0]) * u])
         C = [np.r_[c0, 0.0], np.r_[c0[0] + s * V['P1'][0], c0[1] - V['P1'][1], V['LIFT_MM']], np.r_[mid, V['MID_OFF'] * V['LIFT_MM']], np.r_[tip, V['TIP_OFF']]]
         C = [np.array(c) for c in C]
         cen = bez(C, t)
@@ -128,7 +128,7 @@ for s in (+1, -1):
                 Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
             te = 1 - V['POINT'] * rad[j] ** 1.5 * (0.6 + 0.4 * HK[2][q])                 # point cut: the edges shorter
             ne = max(3, int(round(te * len(Y))))
-            paths.append(Y[:ne]); pid.append(p * s); qid.append(q)
+            paths.append(Y[:ne]); pid.append((p + 1) * s); qid.append(q)
 print('pieces', len(set(pid)))
 DG = np.array(DIAG)
 for sd_ in (1, -1):
@@ -185,6 +185,32 @@ if V['OWN'] and V['SOLVE']:
     brow = SF.PUPIL[1] + 0.06
     tips = np.array([p[-1] for p in paths]); ht = smp(tips)[0] / MM
     print('fringe off skin mm: above brow p50 %.1f, below brow p50 %.1f p90 %.1f, tips p50 %.1f p90 %.1f' % (np.median(hh[zz > brow + 0.05]), np.median(hh[zz < brow]), np.percentile(hh[zz < brow], 90), np.median(ht), np.percentile(ht, 90)))
+if V.get('GATHER', 0) > 0:
+    # pieces (stylists: twist cut, chipped at 45 degrees, then worked apart with product): the strands of each piece
+    # drawn to the piece's own mean path over their last part, so each piece ends in one sharp point
+    pid_ = np.array(pid); g0, g1 = V.get('GATHER_AT', (0.35, 0.9)); moved = []
+    for g in set(pid):
+        ii = np.where(pid_ == g)[0]
+        if len(ii) < 2: continue
+        A = [np.r_[0, np.cumsum(np.linalg.norm(np.diff(paths[i], axis=0), axis=1))] for i in ii]
+        amax = max(a[-1] for a in A); grid = np.linspace(0, amax, 80)
+        acc = np.zeros((80, 3)); cnt = np.zeros(80)
+        for i, a in zip(ii, A):
+            ok = grid <= a[-1]
+            acc[ok] += np.stack([np.interp(grid[ok], a, paths[i][:, c]) for c in range(3)], 1); cnt[ok] += 1
+        Mn = acc / np.maximum(cnt, 1)[:, None]
+        for i, a in zip(ii, A):
+            tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
+            w = V['GATHER'] * PF.sm(g0, g1, a / a[-1])[:, None]
+            Y = paths[i] + w * (tgt - paths[i])
+            dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+            Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
+            moved.append(np.linalg.norm(Y - paths[i], axis=1).max() / MM); paths[i] = Y
+    print('gather moved mm p50/p90', np.round(np.percentile(moved, [50, 90]), 1))
+tips = np.array([p[-1] for p in paths]); tz = tips[:, 2]; tt = SF.theta(tips)
+for sd_ in (1, -1):
+    m_ = np.sign(tips[:, 0]) == sd_
+    print('side', sd_, 'tip theta p10/50/90', np.round(np.percentile(np.abs(tt[m_]), [10, 50, 90]), 2), 'tip z p10/50/90', np.round(np.percentile(tz[m_], [10, 50, 90]), 2))
 from PIL import Image
 RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
 keep = np.where(~gone)[0]
@@ -192,7 +218,7 @@ allp = np.array([PR.resample(X[q, :n[q]]) for q in keep] + [PR.resample(y) for y
 H = np.r_[np.full(len(keep), PL.RENDER_HAIRS), np.full(len(paths), PL.RENDER_HAIRS * (1 if V['OWN'] else V['DENS'] / V['PER']))]
 np.save(O + '/%s-paths.npy' % name, np.array([PR.resample(y) for y in paths]))
 rows = []
-for box, azs in (((-1.0, 1.0, -0.9, 1.2), (0, 35, 90, 180)), ((-0.5, 0.5, 0.36, 1.12), (0, 25, 55, 90))):
+for box, azs in (((-1.0, 1.0, -0.9, 1.2), (0, 35, 90, 180)), ((-0.5, 0.5, 0.36, 1.12), tuple(V.get('CLOSE_AZ', (0, 25, 55, 90))))):
     row = []
     for az in azs:
         cv = RD.Canvas(750, az, box)
