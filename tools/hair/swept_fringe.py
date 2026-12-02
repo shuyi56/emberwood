@@ -563,6 +563,25 @@ if V.get('SHEET'):
                 if V.get('MID_TURN'): zc_ += 0.2                   # (the hairs came uncut by 0.2 HH: cut here, after the sweep)
                 cut_ = np.where((Y[:, 2] < zc_) & (np.arange(len(Y)) > c0_ + 5))[0]
                 if len(cut_): Y = Y[:cut_[0] + 1]
+                if V.get('END_CUT'):
+                    # (the ends point cut and thinned, John 2026-12-02: "Improve the ends of the bangs they are clumps":
+                    # the umbrella cut left every tip within 2 mm of one height and the guide's children ending together,
+                    # 46% of tips within 1 mm of four others. A stylist point cuts into the ends with the scissors held
+                    # upright, a few mm to 20 mm deep, deeper at a piece's edges so each piece ends in a soft point, and
+                    # the cut hairs separate. Here each hair loses a random length, up to END_CUT[0] mm, more toward the
+                    # piece's edges (END_CUT[1] the edge's extra share), and its last END_CUT[2] mm drift apart across
+                    # the piece and off the skin by up to END_CUT[3] mm, eased in, so the tips fan instead of bunching)
+                    dep_, edge_, fan_mm, fan_ = V['END_CUT']
+                    wpc = max(np.ptp(ab[:, 0]), 1e-9); ed_ = np.clip(abs(a_ - np.median(ab[:, 0])) / (0.5 * wpc), 0, 1)
+                    cut_mm = dep_ * rng3.random() ** 1.5 * (1 - edge_ + edge_ * ed_ ** 1.5) + edge_ * dep_ * 0.5 * ed_ ** 2
+                    nk = int(round(cut_mm * MM / ds))
+                    if len(Y) - nk > c0_ + 10: Y = Y[:len(Y) - nk]
+                    sY = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Y, axis=0), axis=1))]
+                    wf = PF.sm(sY[-1] - fan_mm * MM, sY[-1], sY)[:, None]
+                    kq = np.minimum(np.arange(len(Y)) - c0_ + off[k_], Nm - 1).clip(0)
+                    ac_ = D1[kq] * np.cos(psi[kq])[:, None] + D2[kq] * np.sin(psi[kq])[:, None]
+                    nrm_ = smp(Y)[1]; nrm_ /= np.maximum(np.linalg.norm(nrm_, axis=1, keepdims=True), 1e-9)
+                    Y = Y + wf * (fan_ * MM * ((rng3.random() - 0.5) * 2 * ac_ + rng3.random() * 0.6 * nrm_))
                 new.append(Y); npid.append(p_); hch.append(1.0 / KCH); ACR.append((p_, a_, c0_))
         # the bend per 10 mm along the middle past the hairline
         tt_ = T[k0:]; ang = np.degrees(np.arccos(np.clip((tt_[10:] * tt_[:-10]).sum(1), -1, 1)))
