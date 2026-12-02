@@ -338,3 +338,44 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Open the creator export itself in the front and side views at the creator's own camera before reporting. Bake the
   light smoothed along each strand and over voxels, keep the glint at 0 until the flecks are gone, and vary a painted strip per
   strand instead of per piece.
+
+## R019 Bangs shaped after the root solve by a sweep, a gather or a cut
+
+- **Seen:** 9 rejections on the wavy Warden hair (2026-12-01 15:57Z to 2026-12-02 08:29Z, 8 by John): the right fringe's
+  sweep fought the solved roots (roots leave out and up, the sweep turned 47 degrees down in the first 30 mm, a hook; 15:57Z),
+  the gravity solve's front hair rose 39 degrees off the part, ran flat and turned down at 40 mm and the bangs bent against it
+  (a shelf; 00:25Z), bangs cut from the fallen front strands came out as stubs at the temples with a tuft at the part (00:43Z),
+  hooked scalloped ends from a sweep plus a gather to a mean path (01:01Z), thin strands because the gather squeezed pieces to
+  2-5 mm ropes (02:26Z), tangled clumps at the part where children blended two guides from the root (03:02Z), and a bend that was
+  not smooth and not following the arch of the roots, with only the ends bent and the inner hairs curving inwards (08:17Z,
+  08:17Z, 08:29Z).
+- **Spot:** The diff shapes the bangs or fringe with a step that runs after the root solve (a sweep, a gather to a mean path, a
+  cut from fallen strands, a bend over the last part of the length) and gives that step its own direction instead of the roots'.
+- **Fix:** Let the root solve own the bangs' direction from the root out: the twist and bend start in the roots, follow the
+  arch of the roots over the first 30 to 40 mm, and the sweep only continues that line. Gather by clump (pieces of the measured
+  width), not to one mean path. Compare the first 40 mm against the solved roots in the side and front views and check that the
+  inner hairs curve outward before the render.
+
+## R020 Parting line set by a cap tone or a straight strip
+
+- **Seen:** 3 rejections on the wavy Warden hair (2026-12-01 10:29Z to 12:24Z, 2 by John): raised roots reused from the natural
+  part so the part read as a stitched seam (10:29Z), the cap's root tone (0.4 of the hair) showing between the raised roots as a
+  dark furrow (11:40Z), and a 1.6 mm even, straight line of scalp that read as a bald strip (12:24Z).
+- **Spot:** The diff changes the part (root reuse, the cap's tone, the width or the straightness of the scalp line) and the part
+  is checked only from the front.
+- **Fix:** Give the part a width that varies along its length with the roots on each side of it taking their own solved shape,
+  shade the scalp at the hair's own tone (not a darker cap), and break the line where the photo's part wanders. Check it from
+  above and at an angle, not only from the front.
+
+## R021 A join between eye parts made by projection or by matching tone
+
+- **Seen:** 3 rejections on the eye (2026-12-01 16:29Z to 17:15Z, 1 by John): the caruncle's outer edge (plica) drew as a hard white
+  outline with facets against the eye white (16:29Z), pulling the plica band onto the eyeball's sphere crumpled the edge into a
+  zigzag because the caruncle lies beyond 11.4 mm from the axis where the sphere is steep (16:29Z), and toning the band down to the
+  white's level darkened the groove at the edge and left the vertical line, which is the eyeball's own side turning away
+  (17:15Z).
+- **Spot:** The diff joins two eye parts (caruncle, plica, eyeball, lid margin) by projecting one onto the other's surface or by
+  matching their tones, and the check is a single close-up.
+- **Fix:** Build the join as one surface (a shared edge loop or a blend that follows the sphere's own turn) rather than a
+  projection beyond the sphere's steep zone, check the groove value on both sides of the edge, and look at the inner corner from
+  the front, the three-quarter and the side before the next round.
