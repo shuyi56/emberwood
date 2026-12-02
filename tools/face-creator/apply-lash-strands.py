@@ -66,8 +66,15 @@ function growLashes(SO) {
         // (along the lid: lat 1 at the outer corner, 0 at the inner; none on the lacrimal part, medial to the punctum)
         var lat = (top ? 0.03 : 0.05) + ((top ? 0.83 : 0.75) * (i + 0.5 + 0.8 * (r() - 0.5)) / N), t = top ? (1 - lat) * nh : nh + lat * nh;
         var root0 = ring(rL, t), lip = ring(I.nSkin + 1, t), row = 0.55 * r(), p0 = K.mixv(root0, lip, row);
-        var n = K.norm(K.sub(p0, cK)), up = K.sub(ring(rL - 1, t), root0); up = K.norm(K.sub(up, K.scl(n, K.dot(up, n))));
+        // (round 4: the lash leaves forward, leaning only a third of the way to the ball's own normal. On the ball's normal
+        // alone the outer lashes left 50 deg sideways and lay along the lid: 4.7 mm sideways against 4.0 forward, median)
+        var nR = K.norm(K.sub(p0, cK)), n = K.norm(K.add(K.scl([0, -1, 0], 0.65), K.scl(nR, 0.35))), up = K.sub(ring(rL - 1, t), root0); up = K.norm(K.sub(up, K.scl(n, K.dot(up, n))));
         var al = K.norm(K.sub(ring(rL, t + 1), ring(rL, t - 1))), latD = top ? K.scl(al, -1) : al;
+        // (round 5: the fan is measured from the face's own up and outward, as it was on the photograph, not from the
+        // lid line's perpendicular, which swings round at the corners and laid the inner lashes flat toward the nose)
+        var fo = osm(0, 0.18, Math.min(lat, 1 - lat) + 0.02), uW = [0, 0, top ? 1 : -1], xW = [side, 0, 0];
+        uW = K.norm(K.sub(uW, K.scl(n, K.dot(uW, n)))); xW = K.norm(K.sub(xW, K.scl(n, K.dot(xW, n))));
+        up = uW; latD = xW;
         var mid = Math.sin(Math.PI * Math.min(1, Math.max(0, (lat - 0.03) / 0.83)));
         var Lmm = (top ? 7.5 * (0.6 + 0.4 * Math.pow(mid, 0.7)) : 5.5 * (0.5 + 0.5 * Math.pow(mid, 0.7))) * (0.85 + 0.3 * r()) * P.lashLen;
         var a0 = (top ? 0.2 : 0.0) + 0.1 * (r() - 0.5), curl = (top ? 0.35 + 0.9 * P.lashCurl : 0.12) * (0.8 + 0.4 * r());      // (round 2: the first take-off, 26 deg and 0.97 rad of curl, laid the lashes flat on the lid)
