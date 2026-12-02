@@ -204,42 +204,7 @@ if V['OWN'] and V['SOLVE']:
     brow = SF.PUPIL[1] + 0.06
     tips = np.array([p[-1] for p in paths]); ht = smp(tips)[0] / MM
     print('fringe off skin mm: above brow p50 %.1f, below brow p50 %.1f p90 %.1f, tips p50 %.1f p90 %.1f' % (np.median(hh[zz > brow + 0.05]), np.median(hh[zz < brow]), np.percentile(hh[zz < brow], 90), np.median(ht), np.percentile(ht, 90)))
-if V.get('GATHER', 0) > 0:
-    # pieces (stylists: twist cut, chipped at 45 degrees, then worked apart with product): the strands of each piece
-    # drawn to the piece's own mean path over their last part, so each piece ends in one sharp point
-    pid_ = np.array(pid); g0, g1 = V.get('GATHER_AT', (0.35, 0.9)); moved = []
-    for g in set(pid):
-        ii = np.where(pid_ == g)[0]
-        if len(ii) < 2: continue
-        A = [np.r_[0, np.cumsum(np.linalg.norm(np.diff(paths[i], axis=0), axis=1))] for i in ii]
-        if V.get('GATHER_NORM'):
-            # (by each strand's own share of its length: the ends all meet at the piece's mean end, so no strand
-            # outlasting the others drags the mean round into a hook, John 2026-12-02: "Fix these ugly curves")
-            A = [a / a[-1] for a in A]
-        amax = max(a[-1] for a in A); grid = np.linspace(0, amax, 80)
-        acc = np.zeros((80, 3)); cnt = np.zeros(80)
-        for i, a in zip(ii, A):
-            ok = grid <= a[-1]
-            acc[ok] += np.stack([np.interp(grid[ok], a, paths[i][:, c]) for c in range(3)], 1); cnt[ok] += 1
-        Mn = acc / np.maximum(cnt, 1)[:, None]
-        A_ = [np.linalg.norm(np.diff(paths[i], axis=0), axis=1).sum() for i in ii]
-        for k_, (i, a) in enumerate(zip(ii, A)):
-            tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
-            w = V['GATHER'] * PF.sm(g0, g1, a / a[-1])[:, None]
-            if V.get('TIP_MM'):
-                # full pieces that meet only at their tips: no pull until the last TIP_MM of the strand
-                w = V['GATHER'] * PF.sm(1 - V['TIP_MM'] * MM / max(A_[k_], 1e-9), 1.0, (a / a[-1]))[:, None]
-            if V.get('CLUMP'):
-                # a clump (docs/hair-building-guide.md, Layer 3): the strands together from just past the root, parting
-                # a little toward the end, never pinched to one point (John: "Gather the bangs properly")
-                tt_ = (a / a[-1])[:, None]
-                w = V['GATHER'] * PF.sm(0.0, V.get('CLUMP_IN', 0.12), tt_) * (1 - V.get('PART_F', 0.35) * PF.sm(0.45, 1.0, tt_))
-            if V.get('GATHER_NORM'): tgt = np.stack([np.interp(a, grid, Mn[:, c]) for c in range(3)], 1)
-            Y = paths[i] + w * (tgt - paths[i])
-            dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
-            Y[1:] += (gg * np.maximum(1.5 * MM - dd, 0)[:, None])[1:]
-            moved.append(np.linalg.norm(Y - paths[i], axis=1).max() / MM); paths[i] = Y
-    print('gather moved mm p50/p90', np.round(np.percentile(moved, [50, 90]), 1))
+# (John 2026-12-02: "Fix your code for the ends get rid of it": the end gather is gone; the ends are as cut)
 KCH = int(V.get('CHILDREN', 1)); hch = np.ones(len(paths))
 if KCH > 1:
     # the guide's hair spread across the gap to its neighbour (docs/hair-building-guide.md Layer 3.6: spread the
