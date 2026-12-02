@@ -231,7 +231,82 @@ if V['OWN'] and V['SOLVE']:
     print('fringe off skin mm: above brow p50 %.1f, below brow p50 %.1f p90 %.1f, tips p50 %.1f p90 %.1f' % (np.median(hh[zz > brow + 0.05]), np.median(hh[zz < brow]), np.percentile(hh[zz < brow], 90), np.median(ht), np.percentile(ht, 90)))
 # (John 2026-12-02: "Fix your code for the ends get rid of it": the end gather is gone; the ends are as cut)
 KCH = int(V.get('CHILDREN', 1)); hch = np.ones(len(paths))
-if KCH > 1:
+SHEET_REPORT = {}
+if V.get('SHEET'):
+    # Each piece as one sheet, as the creator's ponytail does it (bangs_creator_asset.tail_locks and root_solve._style,
+    # John 2026-12-02: "Look at how the pony tail bent and twisted a sheet of hair and do the same for bangs"): the
+    # piece's middle line carries a frame (Bishop: carried along the line without spin), every hair keeps its place
+    # across the sheet in that frame, the sheet is flattened to RIBBON of its width, and the frame rolls at ROLL_DEG per
+    # 10 mm past the hairline. Hairs keep their own roots and join the sheet over JOIN_MM past the hairline.
+    ds = 1.0 * MM; rib = V.get('RIBBON', 0.5); roll = np.radians(V.get('ROLL_DEG', 12.0)) / (10 * MM)
+    jn = V.get('JOIN_MM', [5.0, 25.0]); gtip = V.get('SHEET_TIP', 1.0)
+    rng3 = np.random.default_rng(13); new = []; npid = []; hch = []
+    pid_a = np.array(pid)
+    for p_ in np.unique(pid_a):
+        gi_ = np.where(pid_a == p_)[0]; s_ = np.sign(p_)
+        G = []; Lg = []
+        for i in gi_:
+            y = paths[i]; a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))]
+            ss = np.arange(0, a[-1], ds); G.append(np.stack([np.interp(ss, a, y[:, c]) for c in range(3)], 1)); Lg.append(len(ss))
+        Nm = max(Lg); A = np.full((len(G), Nm, 3), np.nan)
+        for k_, g in enumerate(G): A[k_, :len(g)] = g
+        mid = np.nanmean(A, 0)
+        alive = (~np.isnan(A[..., 0])).sum(0); Nm = int(np.searchsorted(-alive, -max(2, len(G) // 3)))   # (the middle runs while a third of the hairs do)
+        mid = mid[:Nm]
+        for _ in range(8): mid[1:-1] = 0.5 * mid[1:-1] + 0.25 * (mid[:-2] + mid[2:])
+        T = np.gradient(mid, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
+        zr = np.nanmean(A[:, 0, 2]); k0 = int(np.argmax(mid[:, 2] < zr - 0.03))
+        Q = A[:, k0] - mid[k0]; Q = Q[~np.isnan(Q[:, 0])]; Q -= np.outer(Q @ T[k0], T[k0])
+        nrm = smp(mid[k0:k0 + 1])[1][0]; nrm /= np.linalg.norm(nrm)
+        d1 = np.cross(T[k0], nrm); d1 /= np.linalg.norm(d1)        # across the piece, on the skin
+        D1 = np.zeros_like(mid); D1[k0] = d1
+        for k_ in range(k0 + 1, Nm):                               # (Bishop frame: no spin of its own)
+            v = D1[k_ - 1] - (D1[k_ - 1] @ T[k_]) * T[k_]; D1[k_] = v / np.linalg.norm(v)
+        for k_ in range(k0 - 1, -1, -1):
+            v = D1[k_ + 1] - (D1[k_ + 1] @ T[k_]) * T[k_]; D1[k_] = v / np.linalg.norm(v)
+        D2 = np.cross(T, D1)
+        sm_ = (np.arange(Nm) - k0) * ds                            # arc past the hairline
+        psi = s_ * roll * np.maximum(sm_, 0)                       # the roll, the same hand toward the face on both sides
+        flat = 1 - (1 - rib) * PF.sm(jn[0] * MM, jn[1] * MM, sm_)
+        gw = 1 - (1 - gtip) * PF.sm(0.5, 1.0, np.arange(Nm) / max(Nm - 1, 1))
+        wj = PF.sm(jn[0] * MM, jn[1] * MM, sm_)
+        # each guide's place across the sheet at k0, and the sheet's width
+        ab = np.array([[np.nan_to_num((A[k_, k0] - mid[k0]) @ D1[k0]), np.nan_to_num((A[k_, k0] - mid[k0]) @ D2[k0])] for k_ in range(len(G))])
+        order = np.argsort(ab[:, 0])
+        SHEET_REPORT[int(p_)] = dict(width_mm=round(float(np.ptp(ab[:, 0]) / MM), 1), thick_mm=round(float(np.ptp(ab[:, 1]) / MM), 1),
+                                     length_mm=round(float((Nm - k0) * ds / MM), 0), hairs=len(G))
+        for r_, k_ in enumerate(order):
+            j_ = order[min(r_ + 1, len(order) - 1)] if r_ < len(order) - 1 else order[max(r_ - 1, 0)]
+            for c_ in range(KCH):
+                u_ = 0.0 if c_ == 0 else rng3.uniform(0.0, 1.0) * (1 if r_ < len(order) - 1 else 0.5)
+                Lc = int(Lg[k_] + u_ * (Lg[j_] - Lg[k_])); Lc = max(3, min(Lc, Nm + 4))
+                own = G[k_][:Lc]
+                if len(own) < Lc: own = np.r_[own, G[j_][len(own):Lc]] if len(G[j_]) >= Lc else own
+                Lc = len(own)
+                a_, b_ = ab[k_] + u_ * (ab[j_] - ab[k_]); b_ += (rng3.random() - 0.5) * 1.0 * MM
+                kk = np.minimum(np.arange(Lc), Nm - 1)
+                cu, su = np.cos(psi[kk]), np.sin(psi[kk])
+                pa, pb = a_ * gw[kk], b_ * flat[kk] * gw[kk]
+                sheet = mid[kk] + (pa * cu - pb * su)[:, None] * D1[kk] + (pa * su + pb * cu)[:, None] * D2[kk]
+                over = np.maximum(np.arange(Lc) - (Nm - 1), 0)[:, None] * ds * T[-1]          # (past the middle's end: on along it)
+                sheet = sheet + over
+                fan = PF.sm(zr - 0.01, zr - 0.09, own[:, 2])[:, None]
+                base = own + u_ * fan * (np.r_[G[j_], np.repeat(G[j_][-1:], max(0, Lc - len(G[j_])), 0)][:Lc] - own)
+                Y = base + wj[kk][:, None] * (sheet - base)
+                # (the sheet never sits lower than the solved hair it came from: the roll turns one edge toward the
+                # skin, and John 2026-12-02 "it should be hanging not on the skin". Floor: the hair's own height)
+                d0_ = np.maximum(smp(base)[0], 1.5 * MM)
+                for _ in range(3):
+                    dd, gg = smp(Y); gg /= np.maximum(np.linalg.norm(gg, axis=1, keepdims=True), 1e-9)
+                    Y[1:] += (gg * np.maximum(d0_ - dd, 0)[:, None])[1:]
+                new.append(Y); npid.append(p_); hch.append(1.0 / KCH)
+        # the bend per 10 mm along the middle past the hairline
+        tt_ = T[k0:]; ang = np.degrees(np.arccos(np.clip((tt_[10:] * tt_[:-10]).sum(1), -1, 1)))
+        SHEET_REPORT[int(p_)]['bend_deg_per_10mm'] = round(float(np.median(ang)), 1) if len(ang) else 0
+    paths = new; pid = npid; hch = np.array(hch)
+    print('sheets', json.dumps(SHEET_REPORT))
+    print('roll %.0f deg per 10 mm, ribbon %.2f of width' % (V.get('ROLL_DEG', 12.0), rib))
+elif KCH > 1:
     # the guide's hair spread across the gap to its neighbour (docs/hair-building-guide.md Layer 3.6: spread the
     # strands across the whole gap so the fringe reads as one mass); the same hair, RENDER_HAIRS shared by the children
     K = 60; Rs = np.zeros((len(paths), K, 3))
@@ -255,6 +330,20 @@ if KCH > 1:
             new.append(Y)
     paths = new; pid = list(np.repeat(pid, KCH)); hch = np.full(len(paths), 1.0 / KCH)
     print('children', KCH, 'fringe paths', len(paths))
+# the lift gauge (John 2026-12-02: "Your comb messed with the lift again it should be hanging not on the skin"): every
+# step after the solve may move the fringe but not lower it. Median height off the skin at 10/20/40/60 mm of arc,
+# bangs against the base solve's strand on the same root; more than LIFT_TOL_MM lower fails the build.
+def _prof(y, at=(10, 20, 40, 60)):
+    a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(y, axis=0), axis=1))] / MM
+    pts = np.array([[np.interp(m_, a, y[:, c]) for c in range(3)] for m_ in at])
+    h = smp(pts)[0] / MM; h[np.array(at) > a[-1]] = np.nan
+    return h
+_ri = cKDTree(roots).query(np.array([p[0] for p in paths[::7]]))[1]
+_hb = np.array([_prof(X[i, :n[i]]) for i in _ri]); _hf = np.array([_prof(p) for p in paths[::7]])
+_lb, _lf = np.nanmedian(_hb, 0), np.nanmedian(_hf, 0)
+print('lift gauge, off skin mm at 10/20/40/60: base %s  bangs %s' % (np.round(_lb, 1), np.round(_lf, 1)))
+if np.nanmax(_lb - _lf) > V.get('LIFT_TOL_MM', 1.0):
+    sys.exit('FAIL lift gauge: the bangs sit %.1f mm lower than the solve (limit %.1f)' % (np.nanmax(_lb - _lf), V.get('LIFT_TOL_MM', 1.0)))
 tips = np.array([p[-1] for p in paths]); tz = tips[:, 2]; tt = SF.theta(tips)
 for sd_ in (1, -1):
     m_ = np.sign(tips[:, 0]) == sd_

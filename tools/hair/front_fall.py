@@ -15,7 +15,6 @@ from scipy.spatial import cKDTree
 V = dict(BANDS=[[60, 10.0, 75.0], [100, 14.0, 75.0], [135, 18.0, 75.0]], TH=1.15, DROP=0.8, DROP_MM=[15.0, 55.0], SET_W=0.5)
 V.update(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {})
 name = sys.argv[2] if len(sys.argv) > 2 else 'grav4'
-import os
 L = os.environ.get('FRONT_SCRATCH', '/tmp/claude-0/-home-user/f494d1aa-4f09-545a-a714-77e6aafe2d25/scratchpad/lift')
 head = L + '/warden-head.json.gz'
 PL.NAT_SET_MM = (35.0, 80.0); PL.NAT_SET_W = V['SET_W']
@@ -39,12 +38,17 @@ sg = PL.NAT_SEG_MM * SF.MM
 parts = []
 for k, bd in enumerate(V['BANDS']):
     dmax, lm, el = bd[:3]; PL.NAT_LAT = bd[3] if len(bd) > 3 else 1.5
+    # (per band: the share of the lift given up and over what arc, and the set's reach. The fringe's roots sit up to
+    # 60 mm behind the hairline, so a lift let go by 55 mm left it on the forehead skin, John 2026-12-02: "it should be
+    # hanging not on the skin". Its lift is held past the hairline and given up toward the brow.)
+    drop_k = bd[4] if len(bd) > 4 else V['DROP']; dmm_k = tuple(bd[5]) if len(bd) > 5 else tuple(V['DROP_MM'])
+    set_k = tuple(bd[6]) if len(bd) > 6 else (35.0, 80.0)
     ii = sel[band[sel] == k]
     if len(ii) == 0: continue
-    PL.NAT_LIFT = dict(lift_mm=lm, elev_deg=el, drop=V['DROP'], drop_mm=tuple(V['DROP_MM']))
+    PL.NAT_LIFT = dict(lift_mm=lm, elev_deg=el, drop=drop_k, drop_mm=dmm_k)
     X0k, nk, _ = SC.cached(L + '/stages', 'frontstart', (SC.arr_key(roots[ii]), sorted(PL.NAT_LIFT.items()), PL.NAT_LAT, SC.src_key(open(PL.__file__).read())),
                            lambda: PL.natural_starts(B, roots[ii], head, sg))
-    parts.append((ii, X0k, nk))
+    parts.append((ii, X0k, nk, set_k))
 N = max(p[1].shape[1] for p in parts)
 order = np.concatenate([p[0] for p in parts])
 X0 = np.concatenate([np.pad(p[1], ((0, 0), (0, N - p[1].shape[1]), (0, 0)), mode='edge') for p in parts])
@@ -53,12 +57,12 @@ body = json.load(gzip.open(head))['bodies']['mannequin']
 hsdf = LH.body_sdf(B['surf'], body, L + '/stages', SC.arr_key(B['surf'].u, B['surf'].r))
 Lp = dict(LH.LOOSE, seg_mm=PL.NAT_SEG_MM)
 arc = np.arange(X0.shape[1])[None] * sg * np.ones((len(nb), 1))
-wset = 1 - PF.sm(PL.NAT_SET_MM[0] * SF.MM, PL.NAT_SET_MM[1] * SF.MM, arc)
+wset = np.concatenate([1 - PF.sm(p[3][0] * SF.MM, p[3][1] * SF.MM, arc[:len(p[0])]) for p in parts])
 d0 = RS.HR._sample(hsdf, X0.reshape(-1, 3))[0].reshape(X0.shape[:2])
 live = np.arange(X.shape[1])[None] < n[ok][:, None]
 under = (X[ok][live], np.repeat(hairs[ok], live.sum(1)) * RS.HR.HAIR_AREA_MM2 * PL.NAT_SEG_MM)
 t0 = time.time()
-Xb, rep = SC.cached(L + '/stages', 'fronthang', (SC.arr_key(X0, nb, hairs[order], X[ok]), sorted(Lp.items()), V['SET_W'], SC.src_key(open(RS.HR.__file__).read())),
+Xb, rep = SC.cached(L + '/stages', 'fronthang', (SC.arr_key(X0, nb, hairs[order], X[ok], wset), sorted(Lp.items()), V['SET_W'], SC.src_key(open(RS.HR.__file__).read())),
                     lambda: RS.HR.solve(X0, nb, hsdf, sg, hairs=hairs[order], passes=Lp['passes'], gravity=Lp['gravity'], bend=Lp['bend'],
                       bend_tip=Lp['bend_tip'], clear=Lp['clear_mm'] * SF.MM, friction=Lp['friction'], fill_rest=HV.PACKING,
                       fill_voxel=Lp['fill_voxel_mm'] * SF.MM, mm=SF.MM, styled=(X0, wset * PL.NAT_SET_W), floor=(np.maximum(d0, 0) * wset, 1.0),
