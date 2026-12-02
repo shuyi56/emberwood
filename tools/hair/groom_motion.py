@@ -63,6 +63,11 @@ def main():
     ap.add_argument('--poses', default='rest,walk,run,turn,startstop,spin'); ap.add_argument('--anim', default='walk,run,turn')
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--every', type=int, default=3)
     ap.add_argument('--copies', type=int, default=4); ap.add_argument('--body', default='mannequin')
+    # --shape: how hard a strand keeps its drawn shape per step (rq_hair.SHAPE). 0.99, not rq_hair's 0.712: on the cheap
+    # 221-lock walk the 99th-percentile shiver by SHAPE was 0.1 0.6 mm, 0.2 1.0, 0.3 2.1, 0.4 5.3, 0.712 18.4, 0.95 6.7,
+    # 0.98 3.0 and 0.99 2.5 (near 0.7 the tips jump 50 to 90 mm a frame). The creator's own wavyFull shivered the same at
+    # 0.712, so it is the setting, not the groom. More damping and more solver passes did not help; body contact is a third.
+    ap.add_argument('--shape', type=float, default=0.99)
     a = ap.parse_args()
     d_in = os.path.join(a.out, 'in'); os.makedirs(d_in, exist_ok=True)
     cache = os.path.join(a.out, 'stages'); os.makedirs(cache, exist_ok=True)
@@ -70,6 +75,8 @@ def main():
     nw, nb = build_input(a, d_in)
     print('input: %d wave locks, %d bang locks' % (nw, nb), flush=True)
     import rq_hair as RH
+    if a.shape is not None:
+        RH.SHAPE = a.shape
     world = RH.load_world(os.path.join(d_in, 'head.json.gz'))
     st = RH.load_style(os.path.join(d_in, 'wavyFull.json.gz'))
     poses = tuple(a.poses.split(','))
