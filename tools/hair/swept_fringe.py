@@ -74,6 +74,10 @@ for s in (+1, -1):
     m = np.where(np.sign(R[:, 0] + 1e-9) == s)[0]
     f = np.c_[SF.theta(R[m]) * 3, R[m, 2] * 3]
     _, lab = kmeans2(f, V['PIECES'], seed=V['SEED'] + s, minit='++')
+    # stagger (stylists: a chunky fringe cut in alternating directions): pieces ranked part to temple, every other one
+    # ends STAGGER (HH) shorter, so each point is seen against skin and not against its neighbour
+    cth = np.array([np.abs(SF.theta(R[m[lab == p_]])).mean() if (lab == p_).any() else 9 for p_ in range(V['PIECES'])])
+    rank = np.argsort(np.argsort(cth))
     for p in range(V['PIECES']):
         mm = m[lab == p]
         if len(mm) == 0: continue
@@ -81,6 +85,7 @@ for s in (+1, -1):
         u = np.clip(abs(c0[0]) / V['SECT_TH'] + (SC.unit_hash(SC.point_keys(R[mm].mean(0)[None]), 81)[0] - 0.5) * 0.12, 0, 1)     # part (0) to temple (1)
         dp = np.clip(dR[mm].mean() / V['SECT_MM'], 0, 1)                       # hairline (0) to the back of the section (1)
         tip = np.array([s * (V['TIP_TH'][0] + (V['TIP_TH'][1] - V['TIP_TH'][0]) * u), V['TIP_Z'][0] + (V['TIP_Z'][1] - V['TIP_Z'][0]) * u])
+        tip[1] += V.get('STAGGER', 0.0) * (rank[p] % 2)
         tip[1] += (SC.unit_hash(SC.point_keys(R[mm].mean(0)[None]), 82)[0] - 0.5) * 0.03 - 0.03 * dp
         mid = np.array([s * (V['MID_TH'][0] + (V['MID_TH'][1] - V['MID_TH'][0]) * u), (V['MID_Z'] - 0.03 * u) if np.isscalar(V['MID_Z']) else V['MID_Z'][0] + (V['MID_Z'][1] - V['MID_Z'][0]) * u])
         C = [np.r_[c0, 0.0], np.r_[c0[0] + s * V['P1'][0], c0[1] - V['P1'][1], V['LIFT_MM']], np.r_[mid, V['MID_OFF'] * V['LIFT_MM']], np.r_[tip, V['TIP_OFF']]]
