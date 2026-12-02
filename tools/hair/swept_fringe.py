@@ -156,7 +156,19 @@ for s in (+1, -1):
             for q_ in range(len(R)):
                 o_ = X[gi[q_], :n[gi[q_]]]; kz = np.where(o_[:, 2] < 0.83)[0]
                 CTH[q_] = abs(SF.theta(o_[kz[0] if len(kz) else -1][None])[0])
+            if V.get('CROSS_REACH'):
+                # (a hair rooted at the part that fell all the way to the temple put the part's roots in the outermost
+                # piece: on the right that piece was 36 mm wide against 10 on the left, and its hairs arced from the part
+                # out over the temple into a ball, John 2026-12-02 "the left looks weird like a bulb". A hair is
+                # placed no further out than CROSS_REACH rad past its own root)
+                n_ = (CTH > np.abs(SF.theta(R)) + V['CROSS_REACH']).sum()
+                CTH = np.minimum(CTH, np.abs(SF.theta(R)) + V['CROSS_REACH']); print('hairs held nearer their roots: %d' % n_)
             print('theta at the hairline crossing p10/50/90/max', np.round(np.percentile(CTH, [10, 50, 90, 100]), 2))
+        if V.get('CROSS_DROP'):
+            # (and such hairs leave the bangs: held near their roots they widened the inner pieces to 90 mm, f147. Their
+            # roots lie at the part, among hundreds of others)
+            far_ = CTH > np.abs(SF.theta(R)) + V['CROSS_DROP']; m = m[~far_[m]]
+            if s == 1: print('hairs falling past the temple from the part, left out: %d' % far_.sum())
         at = CTH[m]; gr_ = V.get('PIECE_GROW', 1.0)
         if V.get('PIECE_EQUAL'):
             ed = np.quantile(at, np.linspace(0, 1, V['PIECES'] + 1))        # (the same number of hairs in each piece)
@@ -462,7 +474,10 @@ if V.get('SHEET'):
             if bad.any(): mid[bad, c] = np.interp(np.where(bad)[0], np.where(~bad)[0], mid[~bad, c])
         for _ in range(8): mid[1:-1] = 0.5 * mid[1:-1] + 0.25 * (mid[:-2] + mid[2:])
         if V.get('MID_TURN'):
-            _m0 = mid.copy(); mid = turn_line(mid, s_, u_piece)
+            # (the outermost piece is face framing and falls as solved: on the right its middle line never passed the
+            # hairline test and it hung as solved, on the left it was swept over the temple into a ball 30 mm wide
+            # and 26 mm thick, John 2026-12-02: "the left looks weird like a bulb")
+            _m0 = mid.copy(); mid = turn_line(mid, s_, u_piece) if u_piece < V.get('SWEEP_MAX_U', 9) else mid
             _hd = lambda m_: ' '.join('%4.0f' % np.degrees(np.arctan2((m_[min(k_ + 5, Nm - 1), 0] - m_[k_ - 5, 0]) * s_, -(m_[min(k_ + 5, Nm - 1), 2] - m_[k_ - 5, 2]))) for k_ in range(NBk, min(NBk + 91, Nm - 5), 10))
             print('middle %3d u %.2f heading off down, front view, per 10 mm past the hairline: own %s | swept %s' % (p_, u_piece, _hd(_m0), _hd(mid)))
         if False: pass        # (the piece swept as one sheet: its middle line turned, not each hair)

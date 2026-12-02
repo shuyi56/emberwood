@@ -17,7 +17,7 @@ body = json.load(gzip.open(head))['bodies']['mannequin']
 V = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
 for k_, v_ in V.items():
     if k_ in ('VOL', 'COIL', 'MIN_CURL', 'BASE', 'FRINGE'): continue
-    mod = WF if k_ in ('HANDOVER_Z', 'WAVE_FULL_Z', 'END_STRAIGHT_MM', 'SECTION_BLEND', 'REST_GAIN') else WS
+    mod = WF if k_ in ('HANDOVER_Z', 'WAVE_FULL_Z', 'END_STRAIGHT_MM', 'SECTION_BLEND', 'REST_GAIN', 'SUB_SPREAD', 'HAIR_SPREAD', 'SPREAD_FROM', 'CLUMP0', 'CLUMP_TIP', 'FLATNESS', 'BLEND_R_MM') else WS
     setattr(mod, k_, tuple(v_) if isinstance(v_, list) else v_)
 name = sys.argv[2] if len(sys.argv) > 2 else 'wl'
 d3 = dict(np.load(L + '/' + V.get('BASE', 'grav3') + '.npz')); X, n, hairs, roots = d3['X'], d3['n'], d3['hairs'], d3['roots']
@@ -39,7 +39,7 @@ paths = [X[k, :n2[k]].copy() for k in range(len(n2))]
 coll, depth = WF.colliders(B['surf'], body)
 t = time.time()
 key = (SC.arr_key(np.concatenate(paths), n2, sec, hand, hairs), WF.HANDOVER_Z, WF.WAVE_FULL_Z, WF.END_STRAIGHT_MM, WF.REST_GAIN,
-       WF.SECTION_BLEND, V.get('VOL'), V.get('COIL'), V.get('MIN_CURL'), SC.src_key(open(WF.__file__).read()), SC.src_key(open(WF.TR.__file__).read()))
+       WF.SECTION_BLEND, V.get('VOL'), V.get('COIL'), V.get('MIN_CURL'), WF.SUB_SPREAD, WF.HAIR_SPREAD, WF.SPREAD_FROM, WF.CLUMP0, WF.CLUMP_TIP, WF.FLATNESS, WF.BLEND_R_MM, SC.src_key(open(WF.__file__).read()), SC.src_key(open(WF.TR.__file__).read()))
 new, lock, lock_out, rr, rods = SC.cached(O + '/stages', 'wavelocks', key, lambda: WF.hang_locks(
     paths, sec, hairs, coll, WF.REST_GAIN, print, hand=hand, volume=V.get('VOL'), blend=WF.SECTION_BLEND, coil=V.get('COIL'), min_curl_mm=V.get('MIN_CURL', 0.0)))
 print('locks %.0f s' % (time.time() - t), {k: rr[k] for k in rr if k in ('residual_mm', 'min_gap_ratio', 'hairs_on_locks', 'length_mm_median', 'rest_gain')})
