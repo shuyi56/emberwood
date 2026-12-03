@@ -84,6 +84,9 @@ LOOP_PULL_MM = 20.0             # MEASURED: how far out the loops come, from the
 #                                 the same camera (w6: rear 0.689 against 0.785 heads, 21 mm; top 0.300 against 0.370, 15 mm)
 LOOP_LEN_MM = 70.0              # DRAFT: a loop's length along the lock (a pinch between finger and thumb, pulled)
 SIDE_TUCK_MM = 20.0
+PRESS_PACKING = 0.5             # hair held flat under the pinned bun packs as in a tie (pull_solve.TIE_PACKING)
+PRESS_R_MM = 60.0               # the bun's footprint: coil outer radius 56 mm (w8) and a little
+PRESS_FADE_MM = 20.0            # DRAFT: eased out past the footprint over this
 GRID_MM = 1.0
 GRID_HALF_MM = 95.0
 COL = {'middle': (0xe0, 0xa3, 0x2c), 'side_r_rear': (0x2c, 0xa0, 0x6e), 'side_r_front': (0x8f, 0xd1, 0x3a),
@@ -247,7 +250,7 @@ def drop(P, D, r, kd, sdf, HR, far_mm=70.0, near_mm=-15.0):
     return P + D * (best * MM)[:, None], best
 
 
-def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_h, kd_bun, wall):
+def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_h, kd_bun, wall, ring_R=None):
     """One side piece as a twisted rope: from its gather to the coil's rim, over the top face or round under the rim to
     the other side, then on round the rim; its end tucked. Returns its hairs' paths and its centre line."""
     from scipy.ndimage import gaussian_filter1d
@@ -257,8 +260,9 @@ def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_
     cl, R, th = coil_['cl'], coil_['R'], coil_['th']
     sd = -1.0 if '_r_' in name else 1.0
     top_h = float((cl[:, 2] + 0.5 * coil_['w']).max())
-    # where it meets the coil: on its own side, above the base (over) or below it (under), at 50 deg off level
-    phE = np.radians(180 - 50 if sd < 0 else 50) if route == 'over' else np.radians(-180 + 50 if sd < 0 else -50)
+    # where it meets the coil: at its own gather, on the bun's front edge (bun_gather.SIDE_GATHER_MM)
+    cG = to_coil(M, G[None])[0]
+    phE = float(np.arctan2(cG[1], cG[0]))
     # the other side: for over, straight across the bun's face, through its middle (ghd: "looping over the bun. Secure with
     # a grip at the other side"; a chord across the top only left the coil's middle bare: w6, rejected by self)
     phE2 = phE + np.pi if route == 'over' else np.pi - phE
@@ -266,12 +270,17 @@ def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_
     zb = lambda ph: under_h(60 * np.cos(ph), 60 * np.sin(ph))
     # its height on the coil's outer wall: just under the wall's top (over) or at its foot (under)
     zw = lambda ph: wall(ph)[1] - 0.5 * w_s if route == 'over' else wall(ph)[0] + 0.5 * w_s
-    hE = zw(phE)
+    hE = zw(phE) if wall is not None else None
     far = 110.0
+    beneath = route == 'under' and ring_R is not None                  # laid on the head, before the coil sits on it
     # the guesses: each with its own direction out, then dropped
     pts, dirs = [], []
     # (a) over the head from the gather to the rim's start
-    E3 = to3d(M, np.array([far * 0.6 * np.cos(phE)]), np.array([far * 0.6 * np.sin(phE)]), np.array([hE]))[0]
+    if beneath:
+        xE, yE = ring_R * np.cos(phE), ring_R * np.sin(phE)
+        E3 = to3d(M, np.array([xE]), np.array([yE]), np.array([under_h(xE, yE) + GAP_MM + 0.5 * t_s]))[0]
+    else:
+        E3 = to3d(M, np.array([far * 0.6 * np.cos(phE)]), np.array([far * 0.6 * np.sin(phE)]), np.array([hE]))[0]
     seg = np.linalg.norm(E3 - G) / MM
     u = np.linspace(0, 1, max(int(seg / 2), 8))[:, None]
     m0 = tG * seg * MM; m1 = unit(E3 - G) * seg * MM
@@ -289,17 +298,29 @@ def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_
         ph1 = phE2; dirn = 1.0 if np.cos(phE2) > 0 else -1.0                # on up the far side's rim
         h_rim = zw
     else:
-        ph1 = phE; dirn = 1.0 if sd < 0 else -1.0                         # round the bottom toward the other side
+        ph1 = phE; dirn = (1.0 if sd < 0 else -1.0) * (1.0 if np.sin(phE) < 0 else -1.0)   # down and round the bottom
         h_rim = zw
-    # (c) on round the rim, far enough for the longest hair
-    phs = ph1 + dirn * np.linspace(0, 2.2 * np.pi, 300)
-    xs, ys = far * np.cos(phs), far * np.sin(phs); hh = np.array([h_rim(p) for p in phs])
-    C3 = to3d(M, xs, ys, hh)
-    nc = unit(np.outer(np.cos(phs), M['ex']) + np.outer(np.sin(phs), M['up']))
+    # (c) on round the rim, far enough for the longest hair; or, beneath, round on the head under where the coil's first
+    # wrap will sit (ring_R: the lock's centre), dropped along the coil's axis onto the head's pressed hair
+    if beneath:
+        span = max(2.2 * np.pi, (S + 60.0) / ring_R)                    # (as many turns as its length needs)
+        phs = ph1 + dirn * np.linspace(0, span, int(300 * span / (2.2 * np.pi)))
+        xs, ys = ring_R * np.cos(phs), ring_R * np.sin(phs)
+        hh = np.array([under_h(x, y) for x, y in zip(xs, ys)]) + 40.0
+        C3 = to3d(M, xs, ys, hh); nc = np.repeat(M['n'][None], len(phs), 0)
+    else:
+        phs = ph1 + dirn * np.linspace(0, 2.2 * np.pi, 300)
+        xs, ys = far * np.cos(phs), far * np.sin(phs); hh = np.array([h_rim(p) for p in phs])
+        C3 = to3d(M, xs, ys, hh)
+        nc = unit(np.outer(np.cos(phs), M['ex']) + np.outer(np.sin(phs), M['up']))
     pts.append(C3); dirs.append(nc)
     P = np.concatenate(pts); D = np.concatenate(dirs)
     # direction for the rim and chord parts: the guesses sit far out; move them in to the start of the search
-    P2, _ = drop(P, D, r_clear, kd_bun, sdf, HR, far_mm=10.0, near_mm=-float(far))
+    if beneath:
+        kd_bun = kd
+        P2, _ = drop(P, D, r_clear, kd, sdf, HR, far_mm=0.0, near_mm=-60.0)
+    else:
+        P2, _ = drop(P, D, r_clear, kd_bun, sdf, HR, far_mm=10.0, near_mm=-float(far))
     # the head part searches outward from the skin instead
     nA_ = len(pts[0])
     P2[:nA_], _ = drop(A, nA, r_clear, kd, sdf, HR, far_mm=45.0, near_mm=-5.0)
@@ -508,8 +529,33 @@ def main():
     hp = G['head_paths'].astype(float); lab = G['lab']; tied = G['tied']; pieces = list(G['pieces'])
     wh = G['hairs'][tied].astype(float)
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
+    # the bun presses the head's hair under it flat (step 7's pins hold it there): each hair's height over the skin within
+    # the bun's footprint is squeezed toward the layer its section makes at the tie's packing (pull_solve.TIE_PACKING 0.5,
+    # "a tie packs to about 0.5"): all the middle's hair through a ring of radius R round the base, n x a / (0.5 x 2 pi R).
+    # (Unpressed, the middle's pulled hair bridged 25 mm over the skin beside the base and the coil sat on it, 10 to 15
+    # mm off the head: w8, John chose "Seat it", 2026-12-03.) Order is kept: a hair higher before is higher after.
+    n_mid = float(wh[lab == 0].sum())
+    def press():
+        X = hp.copy()
+        c = to_coil(M, X.reshape(-1, 3)).reshape(X.shape)
+        Rr = np.hypot(c[..., 0], c[..., 1])
+        g1 = M['g1']; nn = len(g1)
+        i = np.clip(np.round((c[..., 0] - g1[0]) / GRID_MM), 0, nn - 1).astype(int); j = np.clip(np.round((c[..., 1] - g1[0]) / GRID_MM), 0, nn - 1).astype(int)
+        zs = M['zskin'][i, j]
+        h = np.maximum(c[..., 2] - zs, 0.0)
+        Lt = np.clip(n_mid * HAIR_AREA_MM2 / (PRESS_PACKING * 2 * np.pi * np.maximum(Rr, 1.0)), 1.0, 6.0)
+        f = 1 - sm(PRESS_R_MM, PRESS_R_MM + PRESS_FADE_MM, Rr)
+        arc = np.c_[np.zeros(len(X)), np.cumsum(np.linalg.norm(np.diff(X, axis=1), axis=2), axis=1)] / MM
+        f = f * sm(5.0, 15.0, arc[:, -1:] - arc)                        # (the last 15 mm rise into the elastic as before)
+        h2 = h * (1 - f) + (Lt * h / (h + Lt)) * f
+        dz = (h2 - h)
+        return (X + dz[..., None] * MM * M['n']).astype(float)
+    hp = SC.cached(cache, 'press', (SC.arr_key(G['head_paths'], lab), SC.arr_key(M['zskin']), SC.src_key(inspect.getsource(press)), PRESS_PACKING, PRESS_R_MM, PRESS_FADE_MM), press, keep=2)
+    way0 = way
+    way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
     rem = np.maximum(HAIR_MM - way, 5.0)
     ring = hp[:, -1]
+    G = dict(G); G['head_paths'] = hp
     # the head's hair under the coil: its height over each grid cell (middle section's own last 15 mm excluded: that is
     # the pony rising into the elastic, the post the coil winds round)
     t2 = time.time()
@@ -533,14 +579,43 @@ def main():
     def under_h(x, y):
         return float(under_v(x, y))
     mid = lab == 0
+    # step 6a: the under pieces, laid beneath where the bun will sit (on the pressed head hair, round under the first
+    # wrap's centre), so the coil sits on them (w8 laid them round the coil's foot and they hung 23 mm below the bun)
+    t0 = float(lock_size(wh[mid].sum())[0]); ring_R = np.sqrt(wh[mid].sum() * HAIR_AREA_MM2 / PACKING / np.pi) + 0.5 * t0
+    def unders():
+        res = {}
+        for name in SIDE_ORDER:
+            if BG.ROUTE[name] != 'under':
+                continue
+            k = pieces.index(name); sel = lab == k
+            occ = np.concatenate([hp[lab != k].reshape(-1, 3)] + [r['X'][:, ::2].reshape(-1, 3) for r in res.values()])
+            kd = cKDTree(occ[~np.isnan(occ[:, 0])])
+            res[name] = side_piece(name, 'under', G['tie_c'][k].astype(float), PF.unit(G['tie_t'][k].astype(float)), ring[sel], rem[sel], wh[sel],
+                                   dict(cl=np.zeros((2, 3)), R=np.zeros(2), th=np.zeros(2), w=np.zeros(2)), M, kd, sdf, HR, under_h, kd, None, ring_R=ring_R)
+            print('under', name, res[name]['rep'], file=sys.stderr)
+        return res
+    ukey = (SC.arr_key(hp, lab, G['tie_c'], G['tie_t']), SC.arr_key(Hm), SC.src_key(inspect.getsource(side_piece)), SC.src_key(inspect.getsource(drop)),
+            SC.fn_key(side_piece), SIDE_ORDER, SIDE_LEAD_MM, SIDE_TUCK_MM, SIDE_W_OVER_T, round(ring_R, 3))
+    UN = SC.cached(cache, 'unders', ukey, unders, keep=2)
+    # what the coil sits on: the head's pressed hair and the under pieces
+    Hm0 = Hm
+    if UN:
+        Hm = Hm.copy()
+        U = np.concatenate([r['X'].reshape(-1, 3) for r in UN.values()]); U = U[~np.isnan(U[:, 0])]
+        cu = to_coil(M, U); g1 = M['g1']; nn = len(g1)
+        ok = (np.abs(cu[:, 0]) < GRID_HALF_MM) & (np.abs(cu[:, 1]) < GRID_HALF_MM)
+        i = np.round((cu[ok, 0] - g1[0]) / GRID_MM).astype(int); j = np.round((cu[ok, 1] - g1[0]) / GRID_MM).astype(int)
+        Hu = np.full((nn, nn), -1e9); np.maximum.at(Hu, (i, j), cu[ok, 2])
+        from scipy.ndimage import maximum_filter
+        Hm = np.maximum(Hm, maximum_filter(Hu, size=3))
     ckey = (SC.arr_key(hp[mid], wh[mid]), SC.arr_key(Hm), SC.src_key(inspect.getsource(coil)), SC.fn_key(coil), HAIR_MM, PACKING, CLIMB_DEG,
             WIDTH_OVER_THICK, TWIST_PITCH_MM, STEP_MM, LEAD_MM, GAP_MM, SPIN, START_DEG, TUCK_MM)
     CO = SC.cached(cache, 'coil', ckey, lambda: coil(M, C, ring[mid], rem[mid], wh[mid], under_h, sdf, HR, under_v), keep=2)
     tm['coil_s'] = round(time.time() - t2, 1)
     print('coil', CO['rep'], file=sys.stderr)
-    # step 7, the coil's part: its loops pulled out before the side pieces are laid, so each piece lies on the loops under it
-    # (pulled after, the loops went through the pieces: w7, rope centre to coil 0.01 of its half thickness, rejected by
-    # self). A stylist pulling a loop from under a laid piece lifts the piece with it: the same place.
+    # step 7, the coil's part: its loops pulled out before the over pieces are laid, so each piece lies on the loops under
+    # it (pulled after, the loops went through the pieces: w7, rope centre to coil 0.01 of its half thickness, rejected
+    # by self). A stylist pulling a loop from under a laid piece lifts the piece with it: the same place.
     t5 = time.time()
     if '--no-loosen' not in a:
         cl3 = to3d(M, CO['cl'][:, 0], CO['cl'][:, 1], CO['cl'][:, 2])
@@ -548,11 +623,9 @@ def main():
                              lambda: loosen(CO['X'], rem[mid], cl3, CO['s'], CO['lead'], float(rem[mid].max())), keep=2)
         CO = dict(CO, X=LX); CO['rep'] = dict(CO['rep'], loosen=lrep)
     tm['loosen_s'] = round(time.time() - t5, 1)
-    # step 6: side pieces in the stylist's order, each laid on what is there before it
+    # step 6b: the over pieces, across the bun's face, each laid on what is there before it
     t3 = time.time()
-    K = CO['X'].shape[1]
-    def sides():
-        res = {}
+    def overs():
         cc = to_coil(M, CO['X'].reshape(-1, 3)[~np.isnan(CO['X'].reshape(-1, 3)[:, 0])])
         phc = np.arctan2(cc[:, 1], cc[:, 0]); rc_ = np.hypot(cc[:, 0], cc[:, 1])
         bins = np.linspace(-np.pi, np.pi, 73); wl = []
@@ -561,19 +634,23 @@ def main():
             wl.append(np.percentile(cc[o, 2], [3, 97]))
         wl = np.array(wl); bc = 0.5 * (bins[:-1] + bins[1:])
         wall = lambda ph: (float(np.interp(np.angle(np.exp(1j * ph)), bc, wl[:, 0], period=2 * np.pi)), float(np.interp(np.angle(np.exp(1j * ph)), bc, wl[:, 1], period=2 * np.pi)))
+        res = {}
         for name in SIDE_ORDER:
+            if BG.ROUTE[name] != 'over':
+                continue
             k = pieces.index(name); sel = lab == k
-            others = np.concatenate([hp[(lab != k)].reshape(-1, 3), CO['X'][:, ::2].reshape(-1, 3)] + [r['X'][:, ::2].reshape(-1, 3) for r in res.values()])
+            laid = [r['X'][:, ::2].reshape(-1, 3) for r in list(UN.values()) + list(res.values())]
+            others = np.concatenate([hp[(lab != k)].reshape(-1, 3), CO['X'][:, ::2].reshape(-1, 3)] + laid)
             others = others[~np.isnan(others[:, 0])]
             kd = cKDTree(others)
-            bun = np.concatenate([CO['X'][:, ::2].reshape(-1, 3)] + [r['X'][:, ::2].reshape(-1, 3) for r in res.values()])
+            bun = np.concatenate([CO['X'][:, ::2].reshape(-1, 3)] + laid)
             kd_bun = cKDTree(bun[~np.isnan(bun[:, 0])])
-            res[name] = side_piece(name, BG.ROUTE[name], G['tie_c'][k].astype(float), PF.unit(G['tie_t'][k].astype(float)), ring[sel], rem[sel], wh[sel], CO, M, kd, sdf, HR, under_h, kd_bun, wall)
-            print('side', name, res[name]['rep'], file=sys.stderr)
+            res[name] = side_piece(name, 'over', G['tie_c'][k].astype(float), PF.unit(G['tie_t'][k].astype(float)), ring[sel], rem[sel], wh[sel], CO, M, kd, sdf, HR, under_h, kd_bun, wall)
+            print('over', name, res[name]['rep'], file=sys.stderr)
         return res
-    skey = (ckey, SC.arr_key(CO['X']), SC.arr_key(hp, lab, G['tie_c'], G['tie_t']), SC.src_key(inspect.getsource(side_piece)), SC.src_key(inspect.getsource(drop)),
-            SC.fn_key(side_piece), SIDE_ORDER, SIDE_LEAD_MM, SIDE_TUCK_MM, SIDE_W_OVER_T)
-    SD = SC.cached(cache, 'sides', skey, sides, keep=2)
+    okey = (ckey, SC.arr_key(CO['X']), ukey, SC.src_key(inspect.getsource(side_piece)), SC.src_key(inspect.getsource(drop)))
+    OV = SC.cached(cache, 'overs', okey, overs, keep=2)
+    SD = {k: (UN.get(k) or OV.get(k)) for k in SIDE_ORDER}
     tm['sides_s'] = round(time.time() - t3, 1)
     # every tied hair, root to end
     n = len(hp); Kmax = max(CO['X'].shape[1], max(r['X'].shape[1] for r in SD.values()))

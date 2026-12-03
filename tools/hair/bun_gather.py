@@ -79,15 +79,57 @@ SIDE_Y = SF.EAR_CANAL[1] + 0.06  # the ear-to-ear parting: over the top behind t
 GATHER_BACK_MM = 15.0           # DRAFT: a hand's hold behind the section (a finger's width or so)
 EDGE_MM = dict(over=(35.0, 40.0), under=(35.0, -40.0))     # (to the piece's own side, up) from the base: where it meets the bun
 PIECE = ('middle', 'side_r_rear', 'side_r_front', 'side_l_rear', 'side_l_front')
+# THE SECTIONS, LEFT, MIDDLE AND RIGHT (John, 2026-12-03: "Why is the hair not pulled as one volume"; research.md 7.5).
+# ghd's three sections are a middle and two sides ("Split one of the side sections into two"); Matrix's low twisted
+# knots brush everything "toward back section and create three ponytails at the nape", right, centre and left. The side
+# section is the cosmetology side section: the hair below the parietal ridge ("parting lines on each side of the head
+# just along the parietal ridge", the widest part of the head; hairfinder's 7-section parting) and in front of the
+# ear-to-ear parting "just behind the ears" (SIDE_Y). The middle is the top between the ridges and the whole back.
+# Each side is brushed back over the ear to the bun's front edge, where it is split into its two pieces and the twist
+# starts (the photo shows no rope on the head: the side sheet covers the ear to 0.03 heads above the lobe and enters
+# the bun along about 96 mm, 0.05 to 0.42 heads above the lobe). r1 to r10 split front and back at the ear-to-ear
+# parting and gathered each front piece on the top of the head, 67 to 100 mm above the base: five pulls, humps on the
+# crown and bare ears (w8, rejected by John). --ear-parting keeps that split.
+EAR_PARTING = False
+SIDES_TO_NAPE = True            # the side sections run back to the nape below the parietal ridge (Matrix: "three
+#                                 ponytails at the nape", right, centre, left): 18% of the tied hair a side, 9% a twist
+#                                 piece, which lies 22.5 x 9 mm at packing 0.165 pulled flat 2.5 to 1: the photo's twist
+#                                 bands are 22 to 30 mm wide. (Stopped at the ear-to-ear parting, hairfinder's side
+#                                 section: 3.4% a side, 6 mm twists, and a 137 mm middle coil: w9, rejected by self)
+RIDGE_BIN_MM = 6.0
+SIDE_GATHER_MM = dict(over=(43.0, 25.0), under=(49.0, -9.0))   # DRAFT: (to its side, up) mm from the base in the bun's
+#                                 plane: on the coil's rim (outer radius 56 mm, bun_wind w8), 30 deg above level (over)
+#                                 and 10 below (under), inside the photo's entry run of -13 to +68 mm about the base's height
 ROUTE = {'side_r_rear': 'over', 'side_r_front': 'under', 'side_l_rear': 'under', 'side_l_front': 'over'}
+
+
+def ridge_z(B, y):
+    """The parietal ridge's height at front-back place y: where the head is widest (largest |x| on the scalp)."""
+    H = SF.load_head(PF.HEAD)
+    b = RIDGE_BIN_MM * MM
+    out = np.zeros(len(y))
+    edges = np.arange(H[:, 1].min(), H[:, 1].max() + b, b)
+    zr = []
+    for lo in edges:
+        m = (H[:, 1] >= lo) & (H[:, 1] < lo + b) & (H[:, 2] > SF.EAR_BOTTOM)
+        zr.append(H[m][np.argmax(np.abs(H[m, 0] - SF.AXIS[0])), 2] if m.sum() > 20 else np.nan)
+    zr = np.array(zr); ok = ~np.isnan(zr)
+    from scipy.ndimage import gaussian_filter1d
+    zs = gaussian_filter1d(np.interp(edges, edges[ok], zr[ok]), 2.0)
+    return np.interp(y, edges + 0.5 * b, zs)
 
 
 def piece_labels(B, tied):
     """Each tied root's piece (index into PIECE)."""
     P = B['P'][tied]; h = B['hairs'][tied]
     lab = np.zeros(len(tied), int)
+    side = P[:, 1] < SIDE_Y
+    if not EAR_PARTING:
+        side = P[:, 2] < ridge_z(B, P[:, 1])
+        if not SIDES_TO_NAPE:
+            side &= P[:, 1] < SIDE_Y
     for sd, (rear, front) in ((-1, (1, 2)), (1, (3, 4))):               # (x < 0: her right)
-        m = np.where((P[:, 1] < SIDE_Y) & (np.sign(P[:, 0] - SF.AXIS[0] + 1e-12) == sd))[0]
+        m = np.where(side & (np.sign(P[:, 0] - SF.AXIS[0] + 1e-12) == sd))[0]
         o = m[np.argsort(P[m, 1])]
         half = np.searchsorted(np.cumsum(h[o]), h[o].sum() / 2)
         lab[o[:half]] = front; lab[o[half:]] = rear
@@ -103,13 +145,14 @@ def piece_ties(B, tied, C, nT, T, HR):
     for k in range(1, 5):
         name = PIECE[k]; sd = -1 if '_r_' in name else 1
         P = B['P'][tied[lab == k]]; w = B['hairs'][tied[lab == k]]
-        e = EDGE_MM[ROUTE[name]]
+        e = EDGE_MM[ROUTE[name]] if EAR_PARTING else SIDE_GATHER_MM[ROUTE[name]]
         edge = C + (ex * sd * e[0] + up * e[1]) * MM
         U0 = PF.unit((P * w[:, None]).sum(0) / w.sum() - SF.CENTRE); U1 = PF.unit(edge - SF.CENTRE)
         om = np.arccos(np.clip(U0 @ U1, -1, 1)); t = np.linspace(0, 1, 400)[:, None]
         Ua = PF.unit(np.sin((1 - t) * om) / np.sin(om) * U0 + np.sin(t * om) / np.sin(om) * U1)
         line = surf.point(Ua)
-        i = int(np.argmax(line[:, 1] > np.percentile(P[:, 1], 95) + GATHER_BACK_MM * MM))
+        # (ear parting: a hand's hold behind the section; three sections: at the bun's edge itself)
+        i = int(np.argmax(line[:, 1] > np.percentile(P[:, 1], 95) + GATHER_BACK_MM * MM)) if EAR_PARTING else len(line) - 6
         G = line[i]; n = surf.normals(Ua[i][None])[0]
         ax = PF.unit(line[i + 5] - line[i]); ax = PF.unit(ax - (ax @ n) * n)
         r = np.sqrt(w.sum() * HR.HAIR_AREA_MM2 / PS.TIE_PACKING / np.pi) * MM
@@ -310,6 +353,8 @@ def main():
     # hair, arriving from all round, turned 91 deg at the base, 135 at p90: rejected by self.)
     C = T + nT * BASE_OFF_MM * MM
     PS.TIE = dict(c=C, t=nT)
+    global EAR_PARTING
+    EAR_PARTING = '--ear-parting' in a
     if '--one-tie' not in a:                                        # (r1 to r9: every tied hair to the base)
         PS.TIES = piece_ties(B, tied, C, nT, T, RS.HR)
         PS.TIE_LABEL = piece_labels
