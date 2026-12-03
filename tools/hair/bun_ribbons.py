@@ -54,10 +54,18 @@ WIDTH_OVER_THICK = 2.5         # a band 2 to 3 times wider than it is thick (kno
 BASE_PACKING = 0.3              # DRAFT: the dense layer packs tighter than the loose ribbons over it (a combed sheet)
 BASE_PIECE_MM = 60.0            # a base strand's drawn length (DRAFT: the layer is many hairs' middles, not whole hairs)
 TUCK_MM = 20.0
+PINCH = dict(tuck=0.35, start=0.5)   # DRAFT: a band's width (and thickness) where it tucks under, and where it comes in from
+#                                      the rim, over its full width (knotted-bun-research: "flat ribbons, pinched at the tie
+#                                      and at tucks"); eased over TUCK_MM. (Unpinched, every band ended square: q2, rejected.)
+CORE_SHARE = 0.5                # DRAFT: of the inner tier, the share wound into the core (ghd: the middle pony "wound into a
+#                                 loose bun"); the rest is the combed base sheet over it. The core fills the body under the
+#                                 layers, so no hollow is left (q2's midline cut: a shell, rejected)
+CORE_STRANDS = 4000
+CORE_PACKING = 0.3              # DRAFT: as the base sheet
 STEP_MM = 2.0
 STRANDS_PER_RIBBON = 900
 BASE_STRANDS = 9000
-COL = {'core': (0x55, 0x45, 0x38), 'base': (0x3b, 0x6f, 0xd1), 'top sweep': (0xd8, 0x3a, 0x6a), 'centre loop': (0xe0, 0xa3, 0x2c),
+COL = {'core': (0x8a, 0x6a, 0x4a), 'base': (0x3b, 0x6f, 0xd1), 'top sweep': (0xd8, 0x3a, 0x6a), 'centre loop': (0xe0, 0xa3, 0x2c),
        'rear lobe': (0x2c, 0xa0, 0x6e), 'bottom arc': (0x9b, 0x4f, 0xd0), 'rim band': (0x2f, 0xc4, 0xd6)}
 
 
@@ -87,6 +95,9 @@ def band_lines(D):
         out.append(dict(name=str(name), x=full, w=float(D['widths'][k]), tuck_end=len(D['carried'][k]) > 0,
                         tuck_start=len(D['carried_before'][k]) > 0))
     return out
+
+
+K_DEPTH = [75.0]                # the body's height off the skin at its top, mm (set from bun-block.npz in main)
 
 
 def strands(P, N, bands, log):
@@ -124,6 +135,13 @@ def strands(P, N, bands, log):
         if b['tuck_start']:
             tuck = np.maximum(tuck, 1 - sm(0, TUCK_MM, s))
         b['tuck'] = tuck * 2 * b['t']
+        wf = np.ones(len(s))
+        if b['tuck_end']:
+            wf = np.minimum(wf, 1 - (1 - PINCH['tuck']) * sm(s[-1] - TUCK_MM, s[-1], s))
+        else:
+            wf = np.minimum(wf, 1 - (1 - PINCH['tuck']) * sm(s[-1] - TUCK_MM, s[-1], s))
+        wf = np.minimum(wf, 1 - (1 - (PINCH['tuck'] if b['tuck_start'] else PINCH['start'])) * (1 - sm(0, TUCK_MM, s)))
+        b['wf'] = wf
         rep[b['name']] = dict(width_mm=round(b['w'], 1), thickness_mm=round(b['t'], 1), width_over_thickness=round(b['w'] / b['t'], 2),
                               hairs=round(b['mm2'] / HAIR_AREA_MM2), packing=round(b['packing'], 3), length_mm=round(float(lens[k])), pushed_under_mm_max=round(float(push.max()), 1))
     paths, group, hairs = [], [], []
@@ -133,9 +151,9 @@ def strands(P, N, bands, log):
         v = rng.uniform(0, 1, STRANDS_PER_RIBBON) * np.sqrt(np.maximum(1 - (2 * u) ** 2, 0))
         cut = rng.uniform(0.85, 1.0, STRANDS_PER_RIBBON)
         for q in range(STRANDS_PER_RIBBON):
-            p = b['x'] + b['bin'] * (u[q] * b['w'] * MM)
+            p = b['x'] + b['bin'] * (u[q] * b['w'] * MM * b['wf'])[:, None]
             j = kq.query(p)[1]
-            p = Q[j] - Nq[j] * ((v[q] * b['t'] + b['push'] + b['tuck']) * MM)[:, None]
+            p = Q[j] - Nq[j] * ((v[q] * b['t'] * b['wf'] + b['push'] + b['tuck']) * MM)[:, None]
             m = max(int(len(p) * cut[q]), 4)
             paths.append(p[:m]); group.append(b['name']); hairs.append(b['mm2'] / HAIR_AREA_MM2 / STRANDS_PER_RIBBON)
     # the ribbons' cover of the body: 1 under a ribbon's middle, 0 off its edge; the base layer's depth follows it
@@ -146,7 +164,7 @@ def strands(P, N, bands, log):
         depth_under = np.maximum(depth_under, c * (b['t'] + b['push'][j]))
         cover = np.maximum(cover, c)
     # the base layer: short pieces combed along the nearest band, lying on the core
-    base_mm2 = SECTION_MM2 * BASE_SHARE
+    base_mm2 = SECTION_MM2 * BASE_SHARE * (1 - CORE_SHARE)
     hair_len = 430.0 - BK.WAY_MM
     area = float(np.linalg.norm(np.cross(np.gradient(P, axis=0), np.gradient(P, axis=1)), axis=2).sum()) / MM ** 2
     base_t = base_mm2 * hair_len / BASE_PACKING / area
@@ -169,18 +187,46 @@ def strands(P, N, bands, log):
             t = t2 / max(np.linalg.norm(t2), 1e-12)
             p = Q[j] + sgn * t * STEP_MM * MM
         paths.append(np.array(pts)); group.append('base'); hairs.append(per)
+    # the core: the middle section wound round its elastic, rings in the body's plane under the layers, from the base
+    # sheet down to the skin, each a little over half a turn (a wound coil, seen in a cut as a mass of crossings)
+    n_r, n_t = P.shape[:2]
+    rho_g = np.linspace(0, 1, n_r) ** 0.7
+    core_mm2 = SECTION_MM2 * BASE_SHARE * CORE_SHARE
+    top_in = (depth_under + base_t).reshape(n_r, n_t)
+    hmax = float(K_DEPTH[0])
+    vol_core = 0.0
+    for q in range(CORE_STRANDS):
+        ir = int(np.clip(rng.uniform(0.08, 0.92) ** 0.5 * (n_r - 1), 1, n_r - 2))
+        h_here = hmax * np.sqrt(max(1 - rho_g[ir] ** 2, 0))              # (the body's height off the skin at this ring)
+        t0 = rng.integers(n_t); span = int(n_t * rng.uniform(0.45, 0.75))
+        cols = (t0 + np.arange(span) * (1 if q % 2 else -1)) % n_t       # (rings wound both ways: the knot's two ropes)
+        f = rng.uniform(0.0, 1.0)
+        d = top_in[ir, cols] + f * np.maximum(h_here - 2.0 - top_in[ir, cols], 0)
+        pts = P[ir, cols] - N[ir, cols] * (d * MM)[:, None]
+        paths.append(pts[::3]); group.append('core')
+    hairs += [core_mm2 / HAIR_AREA_MM2 * hair_len / (0.6 * np.pi * 50.0) / CORE_STRANDS] * CORE_STRANDS
+    rep['core'] = dict(hairs=round(core_mm2 / HAIR_AREA_MM2), strands=CORE_STRANDS)
     # (a strand snapped onto the same grid node twice has a zero-length step, and one that never moved has no length:
     #  its tangent is 0 / 0 and the NaN blackened every pixel it touched in the render. Dropped steps, dropped strands.)
     keep_p, keep_g, keep_h, dropped = [], [], [], 0
+    # (and a step snapped across the body to a far node, 14 to 23 mm where the walk meets the body's edge, drew a straight
+    #  spike out through the outline: q3's clay draft, 424 base strands. A strand is cut at any step over JUMP_MM.)
+    JUMP_MM = 6.0
+    split = 0
     for p_, g_, h_ in zip(paths, group, hairs):
         p_ = np.asarray(p_)
         if len(p_) > 1:
             p_ = p_[np.r_[True, np.linalg.norm(np.diff(p_, axis=0), axis=1) > 1e-4 * MM]]
-        if len(p_) < 3 or np.linalg.norm(np.diff(p_, axis=0), axis=1).sum() < 10 * MM:
-            dropped += 1; continue
-        keep_p.append(p_); keep_g.append(g_); keep_h.append(h_)
+        seg = np.linalg.norm(np.diff(p_, axis=0), axis=1) if len(p_) > 1 else np.zeros(0)
+        cuts = np.where(seg > JUMP_MM * MM)[0]
+        split += len(cuts)
+        for piece in np.split(p_, cuts + 1):
+            if len(piece) < 3 or np.linalg.norm(np.diff(piece, axis=0), axis=1).sum() < 10 * MM:
+                dropped += 1; continue
+            keep_p.append(piece); keep_g.append(g_); keep_h.append(h_)
     paths, group, hairs = keep_p, keep_g, keep_h
     rep['strands_dropped_too_short'] = dropped
+    rep['strands_cut_at_jumps'] = split
     rep['base'] = dict(thickness_mm=round(base_t, 1), hairs=round(base_mm2 / HAIR_AREA_MM2), strands=BASE_STRANDS)
     rep['body_area_cm2'] = round(area / 100)
     rep['body_under_a_ribbon'] = round(float((cover > 0.5).mean()), 2)
@@ -304,15 +350,28 @@ def main():
     K = np.load(block); D = np.load(bands_f, allow_pickle=True)
     P, N = K['P'].astype(float), K['N'].astype(float)
     bands = band_lines(D)
+    K_DEPTH[0] = float(K['depth_mm'])
     t1 = time.time()
     import inspect
     key = (SC.arr_key(P, N), SC.arr_key(*[b['x'] for b in bands]), [(b['name'], b['w'], b['tuck_end'], b['tuck_start']) for b in bands],
-           SC.src_key(inspect.getsource(strands)), BASE_SHARE, WIDTH_OVER_THICK, BASE_PACKING, BASE_PIECE_MM, TUCK_MM, STRANDS_PER_RIBBON, BASE_STRANDS)
+           SC.src_key(inspect.getsource(strands)), BASE_SHARE, WIDTH_OVER_THICK, BASE_PACKING, sorted(PINCH.items()), CORE_SHARE, CORE_STRANDS, K_DEPTH[0], BASE_PIECE_MM, TUCK_MM, STRANDS_PER_RIBBON, BASE_STRANDS)
     paths, group, hairs, rep, core_in = SC.cached(cache, 'bunstrands', key, lambda: strands(P, N, bands, lambda m: print(m, file=sys.stderr)), keep=2)
     tm['strands_s'] = round(time.time() - t1, 1)
     o = outline(P, paths, group, B)
     rep['outline_from_photo_camera'] = {k: {e: round(float(v), 3) for e, v in d.items()} for k, d in o.items()}
     rep['outline_gaps_hair_minus_photo'] = {e: round(float(o['hair'][e] - o['photo'][e]), 3) for e in ('rear', 'top', 'bottom')}
+    # how deep the first hair lies under the body's surface (the photo's outline), over the body: a hollow or a hole
+    # shows here
+    from scipy.spatial import cKDTree
+    allp = np.concatenate([np.concatenate([p[:-1] * (1 - f) + p[1:] * f for f in (0, 0.5)]) for p in paths])
+    kd = cKDTree(allp)
+    Qs, Ns = P[2:-8:4, ::4].reshape(-1, 3), N[2:-8:4, ::4].reshape(-1, 3)
+    first = np.full(len(Qs), 99.0)
+    for dmm in np.arange(0, 30.5, 1.0):
+        dd = kd.query(Qs - Ns * dmm * MM, distance_upper_bound=1.5 * MM)[0]
+        first = np.where((first == 99.0) & np.isfinite(dd), dmm, first)
+    rep['first_hair_under_outline_mm_p50_p90_p99'] = [float(v) for v in np.percentile(first, [50, 90, 99])]
+    rep['outline_points_with_no_hair_in_30mm'] = round(float((first == 99.0).mean()), 3)
     np.savez_compressed(os.path.join(out, 'bun-ribbons-paths.npz'), paths=np.array(paths, dtype=object), group=group, hairs=hairs)
     t2 = time.time()
     section(head, P, N, core_in, paths, group, out)
