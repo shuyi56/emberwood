@@ -136,6 +136,12 @@ def dome(O, ex, up, sdf, HR, n=420, smooth=3.0):
     N = np.cross(dv, du); N = N / np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-12)
     c = P.mean((0, 1)); flip = ((P - c) * N).sum(2) < 0
     N[flip] *= -1
+    # (at the dome's top every angle's row meets in one point, the grid's two directions are parallel there and their
+    #  cross product is noise: the first rows take the mean normal of the first sound row. Left as it was, the core
+    #  drawn under the hair (bun_ribbons) was thrown out in all directions there as black specks)
+    k0 = 6
+    top = N[k0].mean(0); top = top / np.linalg.norm(top)
+    N[:k0] = top
     vol = 2 / 3 * np.pi * HALF_W * HALF_H * DEPTH / 1000
     return P, N, vol
 
