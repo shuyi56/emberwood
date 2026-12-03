@@ -1,0 +1,12 @@
+{
+ "image": "reference-bun2.jpg",
+ "note": "The bun's bands, hand-traced by Claude on the photo (pixels of the 400 x 500 image), 2026-12-03. DRAFT: John has not corrected them. Each is a band's middle line in the direction the hair runs; width_px is the band's width across.",
+ "unit_px": 247, "ear_bottom": [262, 243],
+ "bands": [
+  {"name": "top sweep", "width_px": 30, "line": [[215,135],[185,140],[150,150],[120,165],[100,185]]},
+  {"name": "centre loop", "width_px": 28, "line": [[200,160],[170,160],[150,180],[150,205],[165,222],[190,222],[200,205]]},
+  {"name": "rear lobe", "width_px": 32, "line": [[110,180],[85,200],[72,222],[85,240],[110,245],[130,235]]},
+  {"name": "bottom arc", "width_px": 28, "line": [[120,250],[150,268],[185,270],[210,255],[220,235]]},
+  {"name": "rim band", "width_px": 25, "line": [[212,165],[205,195],[210,225]]}
+ ]
+}

@@ -60,8 +60,12 @@ SCALE = (HAIR_CM3 / PHOTO['packing'] / (2 / 3 * np.pi * (PHOTO['width_hh'] * HH 
 HALF_W = PHOTO['width_hh'] * HH / 2 * SCALE        # mm
 HALF_H = PHOTO['height_hh'] * HH / 2 * SCALE
 DEPTH = PHOTO['depth_mm'] * SCALE
-PHOTO_AZ = 265.0                # the photo's camera: at her left side, a little behind (her earlobe to the bun's centre is 0.43 heads
-#                                 in the photo; from 225, behind her shoulder, it would be 0.09). view_basis: 270 her left side
+PHOTO_AZ = 254.0                # the photo's camera: at her right side, 16 deg behind it (render.view_basis: 180 her back,
+#                                 270 her right side, her face to the image's right). CALIBRATED: the angle at which the
+#                                 model's head, hair included, is as deep behind her right earlobe as the photo's (0.575
+#                                 heads); the bun's rear edge then measures the same from the earlobe and from the head's
+#                                 back. (A first calibration used her left ear, hidden from this camera: 265, and a body
+#                                 98 mm deep. Rejected by self.) --az overrides; 250 to 258 moves the depth 72 to 79 mm.
 COL = (0xe0, 0xa3, 0x2c)        # the body's design colour in the blockout
 
 
@@ -177,16 +181,20 @@ def main():
     # ratios, as refmeasure takes them on the photo: from the photo's camera, unit head (crown to chin; the photo's unit
     # includes the hair over the crown, bun_gather.HAIR_OVER_CROWN), plumb through the earlobe
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
+    global PHOTO_AZ
+    if '--az' in a:
+        PHOTO_AZ = float(a[a.index('--az') + 1])
     cvp = RD.Canvas(700, PHOTO_AZ, (-0.95, 0.95, -0.1, 1.15))
     unit = 1.0 + BG.HAIR_OVER_CROWN
     lobe = B['surf'].side_x(SF.EAR_BOTTOM)
-    lobe3 = np.array([abs(lobe[0]), lobe[1], SF.EAR_BOTTOM])            # (her left ear: the one the photo shows)
+    lobe3 = np.array([-abs(lobe[0]), lobe[1], SF.EAR_BOTTOM])           # (her right ear: the one the photo shows)
     back = RD.HEAD_CLOUD[RD.HEAD_CLOUD[:, 2] > 0.3]
     if '--gather' in a:
         hp = np.load(a[a.index('--gather') + 1], allow_pickle=True)['head_paths'].reshape(-1, 3).astype(float)
         back = np.r_[back, hp[hp[:, 2] > 0.6]]
     head_back = float(np.abs(back @ cvp.right - lobe3 @ cvp.right).max()) / unit
-    PROFILE['rear'] = head_back + REAR_BEHIND_HEAD
+    if '--rear-from-head' in a:
+        PROFILE['rear'] = head_back + REAR_BEHIND_HEAD
     print('the head\'s back outline is %.3f heads behind the earlobe (photo 0.575); rear edge target %.3f' % (head_back, PROFILE['rear']), file=sys.stderr)
     z = fit(B, sdf, HR, cvp, lobe3, unit, lambda m: print(m, file=sys.stderr)) if '--fit' in a else None
     O, ex, up, n = frame(B, sdf, HR, z)
@@ -217,7 +225,7 @@ def main():
         ph = Image.open(a[a.index('--photo') + 1]).convert('RGB')
         ph = ph.resize((int(ph.width * 460 / ph.height), 460), Image.LANCZOS)
         tiles.append((np.asarray(ph), 'reference'))
-    for az, name in ((PHOTO_AZ, "the photo's angle"), (180, 'back'), (270, 'her left side')):
+    for az, name in ((PHOTO_AZ, "the photo's angle"), (180, 'back'), (270, 'her right side')):
         cv = RD.Canvas(700, az, (-0.95, 0.95, -0.1, 1.15))
         tiles.append((draw(cv, RD, B['surf'], body, P, N), name))
     hmax = max(t.shape[0] for t, _ in tiles)
