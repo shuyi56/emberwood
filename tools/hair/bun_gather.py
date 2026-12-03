@@ -65,8 +65,56 @@ BUN_Z = float(np.mean([(1 + HAIR_OVER_CROWN) - f * (1 + HAIR_OVER_CROWN - SF.EAR
 INNER_SHARE = 0.4               # hair_layers.INNER_SHARE (the ponytail's and the wavy groom's inner tier)
 INNER_LIFT = 0.45               # hair_layers.INNER_LIFT
 INNER_TIE_MM = (15.0, 40.0)     # the inner hair is at its own height within the first of these of the base, lowered past the second
-SIDE_X_MM = 40.0                # DRAFT: the side sections start this far off the midline ...
-SIDE_Y = SF.EAR_CANAL[1] + 0.06  # ... and ahead of this (about the ear's back edge, HH)
+SIDE_Y = SF.EAR_CANAL[1] + 0.06  # the ear-to-ear parting: over the top behind the ear's back edge (HH)
+# The three sections (ghd, twisted low knot: "Split the whole head into three sections, and tie the middle section into
+# a pony"; "Split one of the side sections into two. Take the section nearest the bun and twist backwards, looping over
+# the bun ... the remaining piece ... looping under the bun"; the other side under first, then over). The split is the
+# ear-to-ear parting ghd's own first step takes ("a large section from ear to ear"): the back is the middle section,
+# the hair ahead of it is the two sides, parted down the centre. On this scalp the middle holds about 65% of the hair
+# and each side about 17%: not thirds by hair, thirds by section. (r1 to r9 also kept the sides 40 mm off the midline,
+# SIDE_X_MM, which left them 7% each and sent the front top hair to the base.) Each side is split front and rear into
+# equal hair. Each piece is drawn back to its own gather, GATHER_BACK_MM behind its rearmost roots on the way to the
+# bun's edge it loops round (OVER/UNDER, in the bun's plane from the base: DRAFT, from the photo's bun, 0.64 x 0.52
+# heads), where the hand holds it and the twist starts.
+GATHER_BACK_MM = 15.0           # DRAFT: a hand's hold behind the section (a finger's width or so)
+EDGE_MM = dict(over=(35.0, 40.0), under=(35.0, -40.0))     # (to the piece's own side, up) from the base: where it meets the bun
+PIECE = ('middle', 'side_r_rear', 'side_r_front', 'side_l_rear', 'side_l_front')
+ROUTE = {'side_r_rear': 'over', 'side_r_front': 'under', 'side_l_rear': 'under', 'side_l_front': 'over'}
+
+
+def piece_labels(B, tied):
+    """Each tied root's piece (index into PIECE)."""
+    P = B['P'][tied]; h = B['hairs'][tied]
+    lab = np.zeros(len(tied), int)
+    for sd, (rear, front) in ((-1, (1, 2)), (1, (3, 4))):               # (x < 0: her right)
+        m = np.where((P[:, 1] < SIDE_Y) & (np.sign(P[:, 0] - SF.AXIS[0] + 1e-12) == sd))[0]
+        o = m[np.argsort(P[m, 1])]
+        half = np.searchsorted(np.cumsum(h[o]), h[o].sum() / 2)
+        lab[o[:half]] = front; lab[o[half:]] = rear
+    return lab
+
+
+def piece_ties(B, tied, C, nT, T, HR):
+    """pull_solve.TIES: the base, then each side piece's gather (see the sections' note)."""
+    surf = B['surf']
+    lab = piece_labels(B, tied)
+    ex = np.array([1.0, 0.0, 0.0]); up = PF.unit(np.array([0, 0, 1.0]) - nT[2] * nT)
+    ties = [dict(c=C, t=nT, T=T)]
+    for k in range(1, 5):
+        name = PIECE[k]; sd = -1 if '_r_' in name else 1
+        P = B['P'][tied[lab == k]]; w = B['hairs'][tied[lab == k]]
+        e = EDGE_MM[ROUTE[name]]
+        edge = C + (ex * sd * e[0] + up * e[1]) * MM
+        U0 = PF.unit((P * w[:, None]).sum(0) / w.sum() - SF.CENTRE); U1 = PF.unit(edge - SF.CENTRE)
+        om = np.arccos(np.clip(U0 @ U1, -1, 1)); t = np.linspace(0, 1, 400)[:, None]
+        Ua = PF.unit(np.sin((1 - t) * om) / np.sin(om) * U0 + np.sin(t * om) / np.sin(om) * U1)
+        line = surf.point(Ua)
+        i = int(np.argmax(line[:, 1] > np.percentile(P[:, 1], 95) + GATHER_BACK_MM * MM))
+        G = line[i]; n = surf.normals(Ua[i][None])[0]
+        ax = PF.unit(line[i + 5] - line[i]); ax = PF.unit(ax - (ax @ n) * n)
+        r = np.sqrt(w.sum() * HR.HAIR_AREA_MM2 / PS.TIE_PACKING / np.pi) * MM
+        ties.append(dict(c=G + n * (r + BASE_OFF_MM * MM), t=ax, T=G, name=name, edge=edge, route=ROUTE[name]))
+    return ties
 
 NEAR = RR.NEAR
 
@@ -155,7 +203,8 @@ def temple_sections(B):
     return np.where(m, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
 
 
-COL = {'inner': (0x3b, 0x6f, 0xd1), 'middle': (0xe0, 0xa3, 0x2c), 'side_r': (0x2c, 0xa0, 0x6e), 'side_l': (0x9b, 0x4f, 0xd0),
+COL = {'inner': (0x3b, 0x6f, 0xd1), 'middle': (0xe0, 0xa3, 0x2c), 'side_r_rear': (0x2c, 0xa0, 0x6e), 'side_r_front': (0x8f, 0xd1, 0x3a),
+       'side_l_rear': (0x9b, 0x4f, 0xd0), 'side_l_front': (0x2f, 0xc4, 0xd6),
        'kept': (0xd8, 0x3a, 0x6a), 'base': (0x22, 0x22, 0x22)}
 
 
@@ -184,9 +233,10 @@ def groups(B, R):
     tied, kept = R['tied'], R['kept']
     g[kept] = 'kept'
     inner = inner_roots(B, tied)
-    side = tied[(np.abs(P[tied, 0] - SF.AXIS[0]) > SIDE_X_MM * MM) & (P[tied, 1] < SIDE_Y)]
-    g[side] = np.where(P[side, 0] < SF.AXIS[0], 'side_r', 'side_l')      # (x < 0: her right)
     g[inner] = 'inner'
+    lab = piece_labels(B, tied)
+    for k in range(1, 5):                                                # (a side piece is one design part, inner and top)
+        g[tied[lab == k]] = PIECE[k]
     return g
 
 
@@ -207,7 +257,9 @@ def coded(B, paths, g, out, head, C, size=600, hairs=None, name='bun-gather-code
     def tinted(P_, T_, along, fwd, mode, sh, sky=None, child=None):
         c = base_shade(P_, T_, along, fwd, 'clay', sh, sky=sky, child=child)
         lum = c.mean(1, keepdims=True)
-        return lum / max(float(np.percentile(lum, 95)), 1e-6) * 0.9 * lin[child]
+        # (capped: hair standing clear of the head, a rope of the bun, is lit far over the 95th percentile and washed
+        #  its colour out to a pale pink)
+        return np.minimum(lum / max(float(np.percentile(lum, 95)), 1e-6), 1.1) * 0.9 * lin[child]
     RD.shade = tinted
     rows = []
     for box, azs in (((-0.75, 0.75, -0.25, 1.15), (0, 60, 90, 150, 180)), ((-0.45, 0.45, 0.2, 0.95), (120, 150, 180, 210))):
@@ -250,7 +302,6 @@ def main():
     sec = PL.sections(B)
     tied = np.where(sec == 0)[0]
     radius = np.sqrt(B['hairs'][tied].sum() * RS.HR.HAIR_AREA_MM2 / PS.TIE_PACKING / np.pi) * MM
-    C = T + nT * (radius + PS.TIE_GAP_MM * MM)
     # the base: an elastic's ring lying flat on the head. The hair comes to it over the skin from all round and passes
     # out through it along the skin's normal (ghd: the middle section tied in a ponytail, then wound into the bun), so
     # the ring's disc is parallel to the skin and sits BASE_OFF_MM off it. (r2 to r5 put the disc's centre a radius
@@ -259,6 +310,11 @@ def main():
     # hair, arriving from all round, turned 91 deg at the base, 135 at p90: rejected by self.)
     C = T + nT * BASE_OFF_MM * MM
     PS.TIE = dict(c=C, t=nT)
+    if '--one-tie' not in a:                                        # (r1 to r9: every tied hair to the base)
+        PS.TIES = piece_ties(B, tied, C, nT, T, RS.HR)
+        PS.TIE_LABEL = piece_labels
+        for t_ in PS.TIES[1:]:
+            print('gather %-13s %-5s at' % (t_['name'], t_['route']), np.round(t_['T'], 3), 'axis', np.round(t_['t'], 2), file=sys.stderr)
     PS.TIED_LIFT = lifted_start
     # THE STACK (John, 2026-12-03, "Go ahead"): the fullness between the crown and the bun is the hair's own thickness,
     # flux through the cut x one hair's section / packing (docs/hair/ponytail-recipe.md step 6). The packing is loose hair
@@ -305,8 +361,13 @@ def main():
                groups={k: int((g == k).sum()) for k in COL if k != 'base'}, temple_depth_mm=TEMPLE_DEPTH_MM)
     rep['groups_hair_share'] = {k: round(float(B['hairs'][g == k].sum() / B['hairs'].sum()), 3) for k in rep['groups']}
     json.dump(rep, open(os.path.join(out, 'bun-gather.json'), 'w'), indent=1, default=float)
+    extra = {}
+    if PS.TIES is not None:                                          # (what bun_build.py winds the bun from)
+        extra = dict(tied=tied, lab=R['lab'], ring=R['pts'], head_paths=R['head_paths'].astype(np.float32), hairs=B['hairs'],
+                     tie_c=np.array([t_['c'] for t_ in PS.TIES]), tie_t=np.array([t_['t'] for t_ in PS.TIES]),
+                     tie_edge=np.array([t_.get('edge', C) for t_ in PS.TIES]), pieces=np.array(PIECE))
     np.savez_compressed(os.path.join(out, 'bun-gather-paths.npz'), paths=paths.astype(np.float32), groups=g.astype(str),
-                        base=C, normal=nT, radius=radius)
+                        base=C, normal=nT, radius=radius, **extra)
     print(json.dumps(rep, default=float))
     t3 = time.time()
     coded(B, paths, g, out, head, C)

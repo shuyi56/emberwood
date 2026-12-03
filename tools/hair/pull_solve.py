@@ -110,6 +110,12 @@ TIE_STUB = 4
 # length is the lifted path's, and past the set the solve lays them (tension to the tie, gravity, the other hair).
 # None: the tied hair lies at the clearance (the ponytail's solves, unchanged).
 TIED_LIFT = None
+# Several ties at once (bun_gather, 2026-12-03: the middle section to the bun's base, each side piece to its own twist).
+# TIES: a list of dict(c=disc centre, t=axis, T=the skin point the hair is drawn toward); TIE_LABEL(B, tied) -> each
+# tied root's index into it. Each tie's disc is sized from its own hair at TIE_PACKING, and a hair is blended only from
+# guides of its own tie. All the rods are still solved together (one fill, one contact). None: the one tie above.
+TIES = None
+TIE_LABEL = None
 TIED_SET_MM = (35.0, 80.0)      # raised_roots.HELD_MM, GONE_MM: the wavy groom's root set
 
 
@@ -135,7 +141,29 @@ def ring(B, sel, radius):
     return C[None] + r[:, None] * (np.cos(phi)[:, None] * e1[None] + np.sin(phi)[:, None] * e2[None]), C
 
 
-def taut(B, sel, pts, sdf, HR):
+def ring_multi(B, sel, HR):
+    """ring() for TIES: (each tied hair's place in its own tie's disc, its tie's index, each tie's radius)."""
+    import stage_cache as SC
+    lab = np.asarray(TIE_LABEL(B, sel), int)
+    P = B['P'][sel]
+    out = np.zeros((len(sel), 3)); radii = []
+    for k, tie in enumerate(TIES):
+        m = np.where(lab == k)[0]
+        radius = np.sqrt(B['hairs'][sel[m]].sum() * HR.HAIR_AREA_MM2 / TIE_PACKING / np.pi) * MM
+        radii.append(radius)
+        C = np.asarray(tie['c'], float); t_ = PF.unit(np.asarray(tie['t'], float))
+        e2 = PF.unit(np.array([0, 0, 1.0]) - t_[2] * t_); e1 = np.cross(t_, e2)
+        v = P[m] - C
+        phi = np.arctan2(v @ e2, v @ e1)
+        far = np.linalg.norm(v, axis=1)
+        rank = np.argsort(np.argsort(far)) / max(len(m) - 1, 1)
+        u = SC.unit_hash(SC.point_keys(P[m]), 71)
+        r = radius * np.sqrt(0.75 * rank + 0.25 * u)
+        out[m] = C[None] + r[:, None] * (np.cos(phi)[:, None] * e1[None] + np.sin(phi)[:, None] * e2[None])
+    return out, lab, radii
+
+
+def taut(B, sel, pts, sdf, HR, skin=None):
     """The hand's pull: each hair a string from its root to its place in the tie, shortened (every node toward the
     middle of its neighbours) and kept outside the skin, until it is the shortest way round. Returns (X [S, M, 3],
     length [S])."""
@@ -144,9 +172,10 @@ def taut(B, sel, pts, sdf, HR):
     P = B['P'][sel]
     T, nT = PL.tie_point(B)
     U0 = PF.unit(P - SF.CENTRE); UT = PF.unit(T - SF.CENTRE)
-    om = np.arccos(np.clip(U0 @ UT, -1, 1))[:, None, None]; so = np.maximum(np.sin(om), 1e-9)
+    UT = np.repeat(UT[None], len(P), 0) if skin is None else PF.unit(skin - SF.CENTRE)      # (TIES: each hair's own tie)
+    om = np.arccos(np.clip((U0 * UT).sum(1), -1, 1))[:, None, None]; so = np.maximum(np.sin(om), 1e-9)
     t = np.linspace(0, 1, M)[None, :, None]
-    Ua = PF.unit(np.sin((1 - t) * om) / so * U0[:, None] + np.sin(t * om) / so * UT[None, None])
+    Ua = PF.unit(np.sin((1 - t) * om) / so * U0[:, None] + np.sin(t * om) / so * UT[:, None])
     X = (surf.point(Ua.reshape(-1, 3)) + surf.normals(Ua.reshape(-1, 3)) * 2 * MM).reshape(len(sel), M, 3)
     bl = PF.sm(0.7, 1.0, t)
     X = X * (1 - bl) + pts[:, None] * bl
@@ -212,10 +241,16 @@ def rods(B, head, cache, n_guides=None, passes=None):
     area = B['hairs'][tied].sum() * HR.HAIR_AREA_MM2 / TIE_PACKING
     radius = np.sqrt(area / np.pi) * MM
     pts_all, C = ring(B, tied, radius)
+    lab_all = np.zeros(len(tied), int); skin = None
+    if TIES is not None:
+        pts_all, lab_all, radii = ring_multi(B, tied, HR)
+        C, radius = np.asarray(TIES[0]['c'], float), radii[0]
+        skin = np.array([t_['T'] for t_ in TIES])[lab_all[np.searchsorted(tied, gid)]]
     pts = pts_all[np.searchsorted(tied, gid)]
+    lab_g = lab_all[np.searchsorted(tied, gid)]
     # 1. the pull
     Xs, taut_len = SC.cached(cache, 'pulltaut', (SC.arr_key(B['P'][gid], pts), sorted(TAUT.items()), SC.src_key(open(__file__).read().split('def _resample_len')[0])),
-                             lambda: taut(B, gid, pts, sdf, HR), keep=2)
+                             lambda: taut(B, gid, pts, sdf, HR, skin), keep=2)
     if TIED_LIFT is not None:
         Xs = TIED_LIFT(Xs, B['P'][gid], sdf, HR)
         taut_len = np.linalg.norm(np.diff(Xs, axis=1), axis=2).sum(1)
@@ -248,7 +283,7 @@ def rods(B, head, cache, n_guides=None, passes=None):
         j = np.arange(1, N - k)
         X0[q, k + 1:] = pts[q] + np.c_[np.zeros(len(j)), 0.15 * j * sg, -j * sg] / np.hypot(1, 0.15)
         if TIE is not None:                                         # (the tail comes from the other ponytail: a stub)
-            X0[q, k + 1:] = pts[q] + np.outer(j, PF.unit(np.asarray(TIE['t'], float))) * sg
+            X0[q, k + 1:] = pts[q] + np.outer(j, PF.unit(np.asarray((TIE if TIES is None else TIES[lab_g[q]])['t'], float))) * sg
             n[q] = min(n[q], k + 1 + TIE_STUB)
         knode[q] = k; hpt[q] = pts[q]
     # the kept locks are cut where the front locks of the wavy hair are (front_locks.py: ends below the chin, END_Z, each
@@ -312,6 +347,10 @@ def rods(B, head, cache, n_guides=None, passes=None):
     hpt[len(gid):] = X0[len(gid):, 1]
     # each guide carries the hair of the tied roots nearest it
     _, near = cKDTree(B['P'][gid]).query(B['P'][tied])
+    if TIES is not None:                                                # (of its own tie)
+        for k in range(len(TIES)):
+            mg, mt = np.where(lab_g == k)[0], np.where(lab_all == k)[0]
+            near[mt] = mg[cKDTree(B['P'][gid[mg]]).query(B['P'][tied[mt]])[1]]
     hairs = np.r_[np.bincount(near, B['hairs'][tied], len(gid)), B['hairs'][kept]]
     # the kept locks' root set
     arc = np.arange(N)[None] * sg * np.ones((S, 1))
@@ -366,7 +405,7 @@ def rods(B, head, cache, n_guides=None, passes=None):
                kept_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[len(gid):, int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)],
                tied_off_skin_mm_at_5_10_20_40=[round(float(np.median(dr[:len(gid), int(round(v / SEG_MM))] / MM)), 1) for v in (5, 10, 20, 40)])
     return dict(tied=tied, gid=gid, kept=kept, Xg=Xg, n=n, knode=knode, hairs=hairs, report=rep, sdf=sdf, HR=HR,
-                tie=dict(c=C, r=radius))
+                tie=dict(c=C, r=radius), lab=lab_all, lab_g=lab_g, pts=pts_all)
 
 
 LOCK_IN = 1.0           # the share of a lock's gap off the cheek kept: 1, not drawn in (0.45 lay on the face, "too close"; John then:
@@ -508,6 +547,11 @@ def children(B, R, nodes_head=44, nodes_tail=36):
     Hh = np.array([_even(Xg[q, :knode[q] + 1], nodes_head) for q in range(G)])
     Tt = np.array([_even(Xg[q, knode[q]:n[q]], nodes_tail) for q in range(G)])
     d, j = cKDTree(B['P'][gid]).query(B['P'][tied], k=3)
+    if TIES is not None:                                               # (a hair is blended from guides of its own tie)
+        for k in range(len(TIES)):
+            mg, mt = np.where(R['lab_g'] == k)[0], np.where(R['lab'] == k)[0]
+            d_, j_ = cKDTree(B['P'][gid[mg]]).query(B['P'][tied[mt]], k=3)
+            d[mt] = d_; j[mt] = mg[j_]
     w = 1.0 / np.maximum(d, 0.2 * MM) ** 2
     w[d[:, 0] < 1e-9, 1:] = 0                                          # (a guide is itself)
     w /= w.sum(1, keepdims=True)
@@ -526,6 +570,7 @@ def children(B, R, nodes_head=44, nodes_tail=36):
         push = (g * np.maximum(0.5 * MM - dd, 0)[:, None]).reshape(P.shape)
         push[:, 0] = 0
         P = P + push
+    R['head_paths'] = P[:, :nodes_head].copy()                         # (each tied root's hair as far as its tie)
     out = np.zeros((m, PR.NODES, 3))
     for q, i in enumerate(tied):
         out[i] = PR.resample(P[q])
