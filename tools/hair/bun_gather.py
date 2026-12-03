@@ -138,6 +138,10 @@ TEMPLE_TH = (0.75, 1.35)        # rad round the head from the front: the forehea
 # the strip holds half of that because the scalp field thins toward the hairline; flagged, not tuned.
 TEMPLE_TH = (0.5, 1.55)         # rad round the head from the front: the forehead's corner to the sideburn in front of the ear
 STRIP_MM = 12.7                 # half an inch (Mercer Street Salon's working section)
+# LOOSEN (EXPERIMENTAL, --slack): stylists loosen a messy bun after pinning ("pinch and pull the hair around the bun
+# to add volume", hair.com; "tug the hair at the crown", makeup.com): hair drawn back out of the base, so a hair is
+# longer than its taut way. No source gives an amount, and the photos' 3/4 views do not show the skull to measure the
+# volume against. A hair of length L with dL of slack bows about sqrt(3/8 L dL): 137 mm with 3% bows about 12 mm.
 BASE_OFF_MM = 4.0               # DRAFT: the ring's plane off the skin (pull_solve.TIE_GAP_MM plus the nape hair passing under it)
 PIECES = 3                      # a side (reference-bun2: two long, one shorter; Mercer: half-inch sections across the front)
 TEMPLE_DEPTH_MM = STRIP_MM
@@ -256,6 +260,8 @@ def main():
     C = T + nT * BASE_OFF_MM * MM
     PS.TIE = dict(c=C, t=nT)
     PS.TIED_LIFT = lifted_start
+    if '--slack' in a:                                              # EXPERIMENTAL: the loosened pull (see LOOSEN)
+        PS.SLACK = float(a[a.index('--slack') + 1])
     print('bun base z %.3f, radius %.1f mm, %.1f mm off the skin' % (C[2], radius / MM, BASE_OFF_MM), file=sys.stderr)
     t1 = time.time()
     R = PS.rods(B, head, cache, n_guides=int(a[a.index('--guides') + 1]) if '--guides' in a else None,
