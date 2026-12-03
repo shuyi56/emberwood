@@ -27,6 +27,7 @@ def main():
     ap.add_argument('--views', default='front,side,back'); ap.add_argument('--size', type=int, default=600)
     ap.add_argument('--copies', type=int, default=3); ap.add_argument('--natural', action='store_true')
     ap.add_argument('--close', action='store_true')
+    ap.add_argument('--grey-shadow', action='store_true')    # render.COLOUR_SHADOW off (for a before/after of it)
     ap.add_argument('--mode', default='full', choices=['full', 'clay', 'layers'])   # layers: clay, colour-coded by layer
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
@@ -66,7 +67,7 @@ def main():
     import render as RD
     from PIL import Image
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
-    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28; RD.COLOUR_SHADOW = True          # (groom_full_render.py's defaults)
+    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28; RD.COLOUR_SHADOW = not a.grey_shadow          # (groom_full_render.py's defaults)
     RD.TOP_LAYER = bang[sid]
     tier = np.zeros(len(lines), int)                 # (inner_layer.py's tier: 1 the inner layer)
     if 'tier' in asset['strands']:

@@ -96,19 +96,22 @@ UP_NAME = {3: 'natural dark brown', 4: 'red', 5: 'red-orange', 6: 'orange', 7: '
 
 # --- the recipe (step numbers as in the docstring)
 DROP_MM = 3.0            # STYLE: the foils start this far off the scalp
-LV_MID, LV_END = 8.0, 9.0      # John 2026-12-02 "too light, it's looking like platinum": 9/10 is the chart's
-                                # pale yellow to "lightest pale yellow / platinum" (open-exam-prep NY 11.2); a golden
-                                # light blonde is level 8 at mid-length with level 9 ends
-LV_PIECE, LV_FRAME, LV_UNDER = 8.5, 8.8, 7.5     # balayage pieces, face frame, under layer (fewer, finer foils)
+LIFT_SHIFT = 1.0        # John 2026-12-03 chose "match the photo's lightness": every lift target this many levels up from
+                        # round 3's (8 / 9 / 8.5 / 8.8 / 7.5, set after "too light" while the model still washed the
+                        # colour out), measured against the photo's lightness on the mannequin-head render. It also takes
+                        # the under layer out of level 7's orange, which the capped gloss left salmon-pink (round 3)
+LV_MID, LV_END = 8.0 + LIFT_SHIFT, min(10.0, 9.0 + LIFT_SHIFT)
+LV_PIECE, LV_FRAME, LV_UNDER = (min(10.0, v + LIFT_SHIFT) for v in (8.5, 8.8, 7.5))   # pieces, face frame, under layer
 FOIL_SPREAD = 0.35       # STYLE: each foil packet lifts its own way (saturation, timing), +- levels
 END_FROM = 0.55          # STYLE: the ends' extra lift grows from this share of the length
 ROOT_FULL_MM, MELT_FRONT_MM, MELT_BACK_MM = 25.0, 51.0, 76.0     # OpenTextBC; Park (2 in front/sides, 3 in back)
 MELT_JIT = 0.3          # STYLE: each strand's smudge length +-30%: a flat 76 mm edge drew a band across the back (draft r2)
 FRAME_ROOT_MM = 8.0      # STYLE: the face frame left out of the smudge: only a touch at the very root
-ROOT_LV, LOW_LV = 6.0, 6.0                        # 6N shadow root (within 2-3 levels of the gloss, Faye);
-                                                  # golden lowlights two levels under the mid-lengths
+ROOT_LV, LOW_LV = 6.0, 7.0                        # 6N shadow root (within 2-3 levels of the gloss, Faye); lowlights
+                                                  # at 7 (7NV + 7NA, behindthechair.com "Neutral balayage" tip 5)
 LOW_SHARE, LOW_SHARE_UNDER = 0.15, 0.35           # STYLE
-LOW_GOLD = 0.35          # STYLE: the lowlight's gold share against neutral
+LOW_DYE = 0.5 * _n(EU) + 0.25 * _n(VIOLET) + 0.25 * _n(BLUE)   # 7NV + 7NA in equal parts (round 3: the golden lowlight
+                                                                 # left level 6-7 hair orange, read salmon-pink lit)
 END_TONER_GOLD = 0.25    # 5 ml 9G in 20 ml (OpenTextBC)
 TONER_MAX_DROP = 1.0    # a level 9 gloss on level 9-10 hair: at most a level down (STYLE bound)
 POR_UPTAKE = 0.5         # STYLE: toner taken up by fully porous hair against average
@@ -212,7 +215,7 @@ class Tables:
         nat = lab(P.show(e * EU + P.p0 * PH)); o = np.argsort(nat[:, 0])
         self.natL, self.natC = nat[o, 0], np.hypot(nat[o, 1], nat[o, 2])
         self.dep_root = self._deposit(NEUTRAL, ROOT_LV)
-        self.dep_low = self._deposit((1 - LOW_GOLD) * NEUTRAL + LOW_GOLD * GOLD * 0.5, LOW_LV)
+        self.dep_low = self._deposit(LOW_DYE, LOW_LV)
         self.ton_mid, self.f_mid = self._toner(0.0)
         self.ton_end, self.f_end = self._toner(END_TONER_GOLD)
 
@@ -323,7 +326,7 @@ def recipe(info, T, seed=7):
     P = T.P
     sig = P.sigma(x)
     sig = sig + (wr * T.at(T.dep_root, x))[:, None] * NEUTRAL
-    sig = sig + (wl * (1 - wr) * T.at(T.dep_low, x))[:, None] * ((1 - LOW_GOLD) * NEUTRAL + LOW_GOLD * GOLD * 0.5)
+    sig = sig + (wl * (1 - wr) * T.at(T.dep_low, x))[:, None] * LOW_DYE
     tm, te = T.at(T.ton_mid, x), T.at(T.ton_end, x)
     ton = (up * (1 - wr) * (1 - we) * tm)[:, None] * T.dye(x, False) + (up * (1 - wr) * we * te)[:, None] * T.dye(x, True)
     sig = sig + ton
@@ -393,7 +396,7 @@ def swatches(P, T, strips, check, path):
             if not half:
                 d.text((12 + i * 175, y + 62), 'L%d %s' % (v, UP_NAME[v]), fill=(230, 230, 230))
         y += 80
-    d.text((10, y), 'After the gloss (neutral-violet or golden, solved to the photo's hue and chroma, at most a level down)', fill=(230, 230, 230)); y += 18
+    d.text((10, y), 'After the gloss (neutral-violet or golden, solved to the reference photo hue and chroma, at most a level down)', fill=(230, 230, 230)); y += 18
     for i, c in enumerate(ton):
         d.rectangle([10 + i * 175, y, 175 + i * 175, y + 60], fill=tuple(int(u) for u in l2s(c)))
     y += 80

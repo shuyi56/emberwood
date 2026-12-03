@@ -139,3 +139,10 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
   light and partly levels 8 and 9, set after "too light".
 - Colour-map flags still open: the mid-lengths and ends against the gold robe trim (gray gap 2 to 4), and the root
   against the cape lining (gray gap 3).
+- Round 3b (John 2026-12-03 picked "match the photo's lightness", then said "the new colour looks like rose pink under
+  this lighting"; rejection 329). Every lift target went up one level (LIFT_SHIFT). The lowlights went to 7NV + 7NA
+  (LOW_DYE). Median L* on the back view rose from 42 to 48 (photo 64). The pink is the renderer's, not the dye's. On the
+  front locks, the coloured shadow renders chroma 24 at L* 30-45, against 14-18 in the photo and 18 in the dye itself.
+  With the grey shadow, the same hair renders chroma 9-10 at hue 71, the washed look of round 2.
+  `blonde_render.py --grey-shadow` draws the comparison. Next: calibrate render.py so that a single-colour hair swatch
+  under the mannequin light comes back at its own colour, before any more dye changes.
