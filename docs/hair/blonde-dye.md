@@ -166,3 +166,4 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
   defaults to fill (DIFF_FLOOR) 0.6 and exposure 1.7, set to the photo's soft light: hair lightness p10/50/90 49/61/75
   on the back (photo 41/64/75), 2.9% clipping on the front. The photo itself measures hue 61, a beige-honey blonde. A
   yellower target would mean changing TONER_H.
+- Round 3f (John 2026-12-03, "make it slightly more yellow"): TONER_H 62 to 68. Back view: hue 61 to 67, chroma 18 to 19.5, median L* 61.

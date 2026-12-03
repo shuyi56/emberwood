@@ -87,7 +87,10 @@ BLEACH_LAB = (58.6, 9.02, 27.71)          # bleached Caucasian hair, CIELAB (Cos
 TONER_C = 17.0                           # the toned blonde's chroma: John's reference photo, lit hair, 14-18 (round 3,
                                          # photo-vs-render.png), inside the light-hair cluster of Mengel-From et al. 2009
                                          # (b* 9.7-19.9)
-TONER_H = 62.0                           # the toned blonde's hue: John's reference photo, lit hair, 60-63 (round 3)
+TONER_H = 68.0                           # the toned blonde's hue. John's reference photo, lit hair, 60-63 (round 3); then
+                                         # John 2026-12-03 "make it slightly more yellow": 68, the photo's brightest hair
+                                         # (p95-p99 hue 65-67) and inside the light-hair cluster of Mengel-From et al. 2009
+                                         # (hue about 60-77 from a* 2.3-11, b* 9.7-19.9)
 INNER_SLICE = 0.2                        # STYLE: the share of the inner layer in the nape's "paper-thin slices"
                                          # (behindthechair.com "Rooty sandy blonde balayage", step 2); the rest of the
                                          # under-sections stay the natural base ("don't over foil the hair, otherwise you
