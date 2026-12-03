@@ -57,6 +57,11 @@ PACKING = 0.165                 # loose hair (ponytail_flow.PHI_LOOSE, CALIBRATE
 WIDTH_OVER_THICK = 1.0          # a twisted lock is round (a rope); the 2.5 of knotted-bun-research.md is the loosened
 #                                 ribbon, the loosen step's (with 2.5 here the coil stood 59 mm tall round a 37 mm post and
 #                                 left a crater in its middle: w3, rejected by self)
+STEM_PACKING = 0.5              # the post the first wrap goes round is the pony just past its elastic, still packed as in
+#                                 the tie (pull_solve.TIE_PACKING: "a tie packs to about 0.5"). Taken at the loose 0.165
+#                                 the post was 19 mm in radius, the first wrap 38 mm out used 288 mm of hair, more than
+#                                 the middle's median 261 mm left, so few hairs reached the crown: the coil rose 5 mm and
+#                                 the bun came out 28 mm shallow at the rear (w10, rejected by John: "Yes fix")
 CLIMB_DEG = 120.0               # each turn's step, out from the axis (0) toward up off the head (90): a round rope laid on
 #                                 the turn before it and the post's top settles in their groove, close packed: 60 deg past
 #                                 square. The coil comes out a dome two ropes deep and three wide, as the photo measures
@@ -150,7 +155,7 @@ def coil(M, C, ring, rem, w_h, under_h, sdf, HR, under_v=None):
     order = np.sort(rem); cw = np.cumsum(w_h[np.argsort(rem)][::-1])[::-1]
     alive = np.interp(s, order, cw, right=0.0)                         # hairs still in the lock at s
     t, w = lock_size(np.maximum(alive, w_h.sum() * 0.02))
-    stem = np.sqrt(w_h.sum() * HAIR_AREA_MM2 / PACKING / np.pi)         # the post: the pony's own first length, round
+    stem = np.sqrt(w_h.sum() * HAIR_AREA_MM2 / STEM_PACKING / np.pi)    # the post: the pony's own first length, round
     th0 = np.radians(START_DEG)
     eR0 = np.array([np.cos(th0), np.sin(th0)]); eT0 = SPIN * np.array([-np.sin(th0), np.cos(th0)])
     R0 = stem + 0.5 * t[int(LEAD_MM)]
@@ -378,23 +383,28 @@ def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_
 
 
 # ---------------------------------------------------------------- step 7: loosen
-def loosen(X, rem, cl3, s_cl, lead, S):
+def loosen(X, rem, cl3, s_cl, lead, S, axis_o=None, axis_n=None):
     """Loops pulled out of the coil: at LOOPS places along the lock, the hairs on its outer side drawn out from the bun's
     middle by up to LOOP_PULL_MM over LOOP_LEN_MM. A pulled hair is longer for the loop, so it ends sooner: every hair
     is cut again at its own length (the hair slides through the pins, it does not stretch)."""
     n, K, _ = X.shape
     sk = np.arange(K) * STEP_MM
-    mid = np.nanmean(X.reshape(-1, 3), 0)
+    # out of the bun: from a point on the coil's axis a third of the way up its depth, through each hair (pulled out of
+    # the centre line's direction instead, every loop went sideways and the bun gained no depth: w11, rear 0.651 before
+    # loosening and 0.648 after, rejected by self)
+    Xf = X.reshape(-1, 3); Xf = Xf[~np.isnan(Xf[:, 0])]
+    zc = np.percentile((Xf - axis_o) @ axis_n, 99)
+    cb = axis_o + axis_n * (zc / 3.0)
+    out = unit(X - cb)
     ci = np.stack([np.interp(np.minimum(sk, s_cl[-1]), s_cl, cl3[:, c]) for c in range(3)], 1)       # centre line at each s
-    out = unit(ci - mid)                                                               # out of the bun, at each s
     o = X - ci[None]
-    outer = sm(0.1, 0.8, (unit(o) * out[None]).sum(-1))                               # the lock's outer side
+    outer = sm(0.1, 0.8, (unit(o) * out).sum(-1))                                     # the lock's side facing out
     centres = np.linspace(lead + 0.5 * LOOP_LEN_MM, S - TUCK_MM - 0.5 * LOOP_LEN_MM, LOOPS)
     bump = np.zeros(K)
     for c in centres:
         x = np.clip((sk - (c - 0.5 * LOOP_LEN_MM)) / LOOP_LEN_MM, 0, 1)
         bump = np.maximum(bump, np.sin(np.pi * x) ** 2)
-    Y = X + (out[None] * (LOOP_PULL_MM * MM) * (bump[None] * outer)[..., None])
+    Y = X + (out * (LOOP_PULL_MM * MM) * (bump[None] * outer)[..., None])
     # cut again at each hair's own length
     for i in range(n):
         p = Y[i]; ok = ~np.isnan(p[:, 0]); q = p[ok]
@@ -581,7 +591,7 @@ def main():
     mid = lab == 0
     # step 6a: the under pieces, laid beneath where the bun will sit (on the pressed head hair, round under the first
     # wrap's centre), so the coil sits on them (w8 laid them round the coil's foot and they hung 23 mm below the bun)
-    t0 = float(lock_size(wh[mid].sum())[0]); ring_R = np.sqrt(wh[mid].sum() * HAIR_AREA_MM2 / PACKING / np.pi) + 0.5 * t0
+    t0 = float(lock_size(wh[mid].sum())[0]); ring_R = np.sqrt(wh[mid].sum() * HAIR_AREA_MM2 / STEM_PACKING / np.pi) + 0.5 * t0
     def unders():
         res = {}
         for name in SIDE_ORDER:
@@ -608,7 +618,7 @@ def main():
         Hu = np.full((nn, nn), -1e9); np.maximum.at(Hu, (i, j), cu[ok, 2])
         from scipy.ndimage import maximum_filter
         Hm = np.maximum(Hm, maximum_filter(Hu, size=3))
-    ckey = (SC.arr_key(hp[mid], wh[mid]), SC.arr_key(Hm), SC.src_key(inspect.getsource(coil)), SC.fn_key(coil), HAIR_MM, PACKING, CLIMB_DEG,
+    ckey = (SC.arr_key(hp[mid], wh[mid]), SC.arr_key(Hm), SC.src_key(inspect.getsource(coil)), SC.fn_key(coil), HAIR_MM, PACKING, CLIMB_DEG, STEM_PACKING,
             WIDTH_OVER_THICK, TWIST_PITCH_MM, STEP_MM, LEAD_MM, GAP_MM, SPIN, START_DEG, TUCK_MM)
     CO = SC.cached(cache, 'coil', ckey, lambda: coil(M, C, ring[mid], rem[mid], wh[mid], under_h, sdf, HR, under_v), keep=2)
     tm['coil_s'] = round(time.time() - t2, 1)
@@ -620,7 +630,7 @@ def main():
     if '--no-loosen' not in a:
         cl3 = to3d(M, CO['cl'][:, 0], CO['cl'][:, 1], CO['cl'][:, 2])
         LX, lrep = SC.cached(cache, 'loosen', (ckey, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM),
-                             lambda: loosen(CO['X'], rem[mid], cl3, CO['s'], CO['lead'], float(rem[mid].max())), keep=2)
+                             lambda: loosen(CO['X'], rem[mid], cl3, CO['s'], CO['lead'], float(rem[mid].max()), M['T'], M['n']), keep=2)
         CO = dict(CO, X=LX); CO['rep'] = dict(CO['rep'], loosen=lrep)
     tm['loosen_s'] = round(time.time() - t5, 1)
     # step 6b: the over pieces, across the bun's face, each laid on what is there before it
