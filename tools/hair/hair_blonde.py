@@ -67,9 +67,12 @@ GOLD = np.array([0.05, 0.3, 1.0])        # ch. 1 colour wheel); the spectra are 
 BLUE = np.array([1.0, 0.55, 0.1])       # blue absorbs orange-red, its complement
 _n = lambda v: v / v.mean()
 TONER_N, TONER_V = _n(EU), _n(VIOLET)
-TONER_W = _n(np.array([0.05, 0.35, 1.0]))    # a golden gloss (G: absorbs blue, a little green), for the pale
+TONER_G = _n(np.array([0.05, 0.35, 1.0]))    # a golden gloss
+TONER_W = _n(np.array([0.05, 0.6, 1.0]))     # a golden-copper gloss (absorbs blue and some green), for the pale
                                              # levels that sit too yellow and too pale for the photo's honey blonde: a
-                                             # golden gloss in foils (Hancock's formula C, behindthechair.com)
+                                             # golden gloss in foils (Hancock's formula C, behindthechair.com). A gold
+                                             # alone (0.05, 0.35, 1) left levels 9.5-10 at hue 74 against the photo's 62
+                                             # (round 3b, once the renderer was calibrated with render_swatch.py)
 TONER = 0.5 * TONER_N + 0.5 * TONER_V          # (for reports: the gloss's mix is solved per dose, Tables._toner)
 # (round 3) the gloss as the salon's neutral-violet: 7NV with 9NA (behindthechair.com "Neutral balayage: 6 tips to add
 # depth to blondes", formula B): N a neutral (brown, like eumelanin), V violet. The share of violet in it is solved per
@@ -216,8 +219,8 @@ class Tables:
         self.natL, self.natC = nat[o, 0], np.hypot(nat[o, 1], nat[o, 2])
         self.dep_root = self._deposit(NEUTRAL, ROOT_LV)
         self.dep_low = self._deposit(LOW_DYE, LOW_LV)
-        self.ton_mid, self.f_mid = self._toner(0.0)
-        self.ton_end, self.f_end = self._toner(END_TONER_GOLD)
+        self.ton_mid, self.f_mid, self.w_mid = self._toner(0.0)
+        self.ton_end, self.f_end, self.w_end = self._toner(END_TONER_GOLD)
 
     def _deposit(self, dye, lv):
         """The amount of a deposit-only dye that takes hair at each dose down to level lv (0 where it is darker)."""
@@ -232,13 +235,15 @@ class Tables:
         """The gloss per dose: the amount and the share f of (1 - |f|) N + |f| V (f > 0) or W (f < 0), plus the ends' gold, that take
         bleached hair nearest TONER_H and TONER_C (a little amount is preferred). A toner is a level 9 demi: it may take the hair down by at
         most TONER_MAX_DROP levels, so the amount stops there."""
-        P = self.P; amt = np.zeros_like(self.x); fr = np.zeros_like(self.x); step = (L10_STAR - P.L3) / 7
-        fs = np.linspace(-1, 1, 41)                     # (f < 0: the golden-copper side, f > 0: the violet)
+        P = self.P; amt = np.zeros_like(self.x); fr = np.zeros_like(self.x); cw = np.zeros_like(self.x); step = (L10_STAR - P.L3) / 7
+        fs = np.linspace(-1, 1, 41)                     # (f < 0: the warm side, f > 0: the violet)
+        ws = np.linspace(0, 1, 5)                       # the warm side's copper share against gold (TONER_G to TONER_W)
         for i, x in enumerate(self.x):
             s = P.sigma(x); L0 = lab(P.show(s))[0]
             best = None
-            for f in fs:
-                dye = (1 - gold) * ((1 - abs(f)) * TONER_N + abs(f) * (TONER_V if f > 0 else TONER_W)) + gold * GOLD
+            for f, w in [(f, w) for f in fs for w in (ws if f < 0 else ws[:1])]:
+                warm = (1 - w) * TONER_G + w * TONER_W
+                dye = (1 - gold) * ((1 - abs(f)) * TONER_N + abs(f) * (TONER_V if f > 0 else warm)) + gold * GOLD
                 LC = lambda a: lab(P.show(s + a * dye))
                 Ld = lambda a: L0 - LC(a)[0] - TONER_MAX_DROP * step
                 amax = brentq(Ld, 0, 50) if Ld(50) > 0 else 50.0
@@ -246,15 +251,16 @@ class Tables:
                     Lt = LC(a); C = np.hypot(Lt[1], Lt[2])
                     err = abs((np.degrees(np.arctan2(Lt[2], Lt[1])) - TONER_H + 180) % 360 - 180) + 2 * abs(C - TONER_C) + 0.5 * a
                     if best is None or err < best[2]:
-                        best = (a, f, err)
-            amt[i], fr[i] = best[0], best[1]
-        return amt, fr
+                        best = (a, f, err, w)
+            amt[i], fr[i], cw[i] = best[0], best[1], best[3]
+        return amt, fr, cw
 
     def dye(self, x, end):
         """The gloss's absorption per unit amount at dose x (mid-lengths, or the ends with their gold)."""
         f = self.at(self.f_end if end else self.f_mid, x)[..., None]
         g = END_TONER_GOLD if end else 0.0
-        side = np.where(f > 0, 1.0, 0.0) * TONER_V + np.where(f > 0, 0.0, 1.0) * TONER_W
+        w = self.at(self.w_end if end else self.w_mid, x)[..., None]
+        side = np.where(f > 0, 1.0, 0.0) * TONER_V + np.where(f > 0, 0.0, 1.0) * ((1 - w) * TONER_G + w * TONER_W)
         return (1 - g) * ((1 - np.abs(f)) * TONER_N + np.abs(f) * side) + g * GOLD
 
     def at(self, tab, x):

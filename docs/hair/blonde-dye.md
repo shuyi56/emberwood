@@ -146,3 +146,13 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
   With the grey shadow, the same hair renders chroma 9-10 at hue 71, the washed look of round 2.
   `blonde_render.py --grey-shadow` draws the comparison. Next: calibrate render.py so that a single-colour hair swatch
   under the mannequin light comes back at its own colour, before any more dye changes.
+- Round 3c, calibrating the renderer (John chose "calibrate the renderer first"). `tools/hair/render_swatch.py`
+  renders a thick swatch of one known colour under the mannequin-head light. With grey shading it came back at 0.50
+  to 0.60 of its chroma; with round 3's tint, too colourful in the shade. The tint now uses the fibre's forward
+  scattering per crossing (Zinke et al. 2008's a_f: the TT lobe, (1 - F0)^2 exp(-2 sigma), plus the forward half of R)
+  in place of its apparent colour, and the swatch comes back at 0.88 to 1.0 of its chroma for the blondes (0.63 for
+  the dark brown). On the head: hue 58 to 62 (photo 50 to 63) and chroma 13 to 16 (photo 14 to 18), with no pink.
+  The palest levels now blend the warm side of the gloss from gold to golden-copper (TONER_G to TONER_W), solved per
+  dose. A gold alone left levels 9.5 and 10 at hue 74.
+- Still open: lightness, median L* 47 against the photo's 64. That gap is the light (the mannequin-head key and fill
+  against the photo's soft daylight), not the dye.

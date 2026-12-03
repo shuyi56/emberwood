@@ -333,7 +333,12 @@ def shade(P, T, along, view, mode, shadow, sky=None, child=None):
                                                                # tone, lifted so the lit side reaches it (DRAFT)
     ms = shadow ** MS_SOFT
     if COLOUR_SHADOW:
-        alb = np.clip(np.exp(-np.sqrt(np.maximum(np.broadcast_to(sig, (len(diff), 3)), 0)) * 5.889), 1e-4, 0.999)     # (D(0.3), Chiang et al. 2016)
+        # the colour per crossing is the fibre's forward scattering (Zinke's a_f), not its apparent colour: forward,
+        # light leaves by the TT lobe, (1 - F0)^2 exp(-2 sigma), and the forward half of R, F0 / 2 (MJC03). Round 3 used
+        # the apparent colour (Chiang's c) and over-tinted the hair in shadow (chroma 24 against 14-18 in the photo,
+        # John 2026-12-03 "rose pink"; render_swatch.py)
+        sg = np.maximum(np.broadcast_to(sig, (len(diff), 3)), 0)
+        alb = np.clip(F0 / 2 + (1 - F0) ** 2 * np.exp(-2 * sg), 1e-4, 0.999)
         Ya = np.clip(alb @ np.array([0.2126, 0.7152, 0.0722]), 1e-4, 0.999)
         gam = np.log(alb) / np.log(Ya)[:, None]
         ms = np.maximum(ms, 1e-6)[:, None] ** gam
