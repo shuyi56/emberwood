@@ -387,7 +387,7 @@ def with_depth(RD, surf):
     RD.LIGHT0 = np.array(DEPTH['light'])
     orig = RD.shade
 
-    def shade(P, T, along, view, mode, shadow):
+    def shade(P, T, along, view, mode, shadow, **kw):      # (kw: render.shade's sky and child, passed through)
         h = np.maximum(-surf.depth(P), 0) / MM
         ao = DEPTH['ao_floor'] + (1 - DEPTH['ao_floor']) * PF.sm(0.0, DEPTH['ao_mm'], h)
         # root to tip: the root sits in the stack and is dark, the hair brightens as it comes out of it (the page's own
@@ -395,7 +395,7 @@ def with_depth(RD, surf):
         rt = DEPTH['root_floor'] + (1 - DEPTH['root_floor']) * PF.sm(0.0, DEPTH['root_mm'] * MM, along * DEPTH['px'])   # (along: pixels from the root)
         k = np.floor(P * 4000).astype(np.int64)
         tn = 1 + DEPTH['tone'] * (2 * ((k[:, 0] * 73856093 ^ k[:, 1] * 19349663 ^ k[:, 2] * 83492791) % 997) / 997.0 - 1)
-        return orig(P, T, along, view, mode, shadow ** DEPTH['shadow']) * (ao * rt * tn)[:, None]
+        return orig(P, T, along, view, mode, shadow ** DEPTH['shadow'], **kw) * (ao * rt * tn)[:, None]
     RD.shade = shade
     return orig
 
