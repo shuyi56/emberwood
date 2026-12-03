@@ -27,6 +27,11 @@ def main():
     ap.add_argument('--views', default='front,side,back'); ap.add_argument('--size', type=int, default=600)
     ap.add_argument('--copies', type=int, default=3); ap.add_argument('--natural', action='store_true')
     ap.add_argument('--close', action='store_true')
+    ap.add_argument('--exposure', type=float, default=1.5)   # linear scale on the image before sRGB (the light's strength):
+    # 1.5 brings the median to L* 53-55 against the photo's 64 with no clipping; 2.0 clipped 6% of the front's hair to white
+    ap.add_argument('--spec', type=float, default=1.0)    # render.SPEC_GAIN for a dyed groom. render's 1.7 was set for the brunette's
+    # crest contrast (2026-11-30); on blonde its white R lobe bleached the lit yellows (John 2026-12-03, "lit too much like white"):
+    # highlight chroma 11-12 against the photo's 15-16. At 1.0 the highlights keep 0.8-0.9 of the body's chroma, as the photo's do
     ap.add_argument('--grey-shadow', action='store_true')    # render.COLOUR_SHADOW off (for a before/after of it)
     ap.add_argument('--mode', default='full', choices=['full', 'clay', 'layers'])   # layers: clay, colour-coded by layer
     a = ap.parse_args()
@@ -67,7 +72,9 @@ def main():
     import render as RD
     from PIL import Image
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
-    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28; RD.COLOUR_SHADOW = not a.grey_shadow          # (groom_full_render.py's defaults)
+    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28; RD.COLOUR_SHADOW = not a.grey_shadow
+    if a.spec is not None:
+        RD.SPEC_GAIN = a.spec
     RD.TOP_LAYER = bang[sid]
     tier = np.zeros(len(lines), int)                 # (inner_layer.py's tier: 1 the inner layer)
     if 'tier' in asset['strands']:
@@ -80,15 +87,15 @@ def main():
         k = sid[child]; n = np.clip(np.round(along).astype(int), 0, GF.NODES - 1)
         return SIG[k, n].astype(float), FILL[k, n].astype(float)
     RD.DYE = dye_at
-    dk = SC.arr_key(FILL[:, ::8], SIG[:, ::8]); rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR, RD.COLOUR_SHADOW)
+    dk = SC.arr_key(FILL[:, ::8], SIG[:, ::8]); rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR, RD.COLOUR_SHADOW, RD.SPEC_GAIN)
     box = (-0.55, 0.55, 0.2, 1.12) if a.close else (-1.0, 1.0, -0.9, 1.2)
     out = []
     for v in a.views.split(','):
         az = VIEWS[v]
         def make():
             cv = RD.Canvas(a.size, az, box); bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
-            return (RD.to_srgb(RD.render_hair(cv, allp, 'clay' if a.mode != 'full' else 'full', bg, zb, H)) * 255).astype(np.uint8)
-        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies, a.mode), make, keep=16)
+            return (RD.to_srgb(a.exposure * RD.render_hair(cv, allp, 'clay' if a.mode != 'full' else 'full', bg, zb, H)) * 255).astype(np.uint8)
+        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies, a.mode, a.exposure), make, keep=16)
         print('view %s %.0f s' % (v, time.time() - t), flush=True)
         Image.fromarray(im).save(os.path.join(a.out, '%s.png' % v)); out.append(im)
     Image.fromarray(np.concatenate(out, 1)).save(os.path.join(a.out, 'row.png'))

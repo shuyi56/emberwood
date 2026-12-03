@@ -156,3 +156,8 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
   dose. A gold alone left levels 9.5 and 10 at hue 74.
 - Still open: lightness, median L* 47 against the photo's 64. That gap is the light (the mannequin-head key and fill
   against the photo's soft daylight), not the dye.
+- Round 3d (John 2026-12-03, "the yellows are being lit too much like white"; rejection 331). render.SPEC_GAIN 1.7 was
+  set for the brunette's crest contrast, and on blonde its white R lobe took the lit hair to chroma 11-12, against
+  15-16 in the photo's brightest hair. blonde_render.py now uses SPEC_GAIN 1.0 and exposure 1.5 (the light's
+  strength). Back view: median L* 53, chroma 17.5, hue 61 (photo 64 / 17 / 61). Chroma by band: 14 to 18 (photo 14 to
+  18). The brightest 1% stays at chroma about 16. At exposure 2.0, 6% of the front's hair clipped to white.
