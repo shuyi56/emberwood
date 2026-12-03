@@ -33,12 +33,12 @@ def main():
     code = SC.file_key(HB.__file__)
     import inspect
     pkey = [SC.src_key(inspect.getsource(f)) for f in (HB.fit_pigment, HB.Pigment, HB.albedo, HB.D, HB.lab, HB.hexlin)]
-    par, _ = SC.cached(cache, 'pigment', (pkey, HB.TONE, HB.L10_STAR, HB.BETA_N, list(HB.EU), list(HB.PH), sorted(HB.UP_HUE.items())), HB.fit_pigment, keep=4)
+    par, _ = SC.cached(cache, 'pigment', (pkey, HB.BLEACH_LAB, HB.TONE, HB.L10_STAR, HB.BETA_N, list(HB.EU), list(HB.PH), sorted(HB.UP_HUE.items())), HB.fit_pigment, keep=4)
     P = HB.Pigment(par)
     T = SC.cached(cache, 'tables', (code, list(np.round(par, 6))), lambda: HB.Tables(P), keep=4); T.P = P
     asset = json.load(open(a.asset)); akey = SC.arr_key(np.frombuffer(open(a.asset, 'rb').read(), np.uint8))
     cnt, pos, dye, ao = HB.decode(asset)
-    info = SC.cached(cache, 'groom', (akey, code), lambda: HB.strand_info(cnt, pos, dye, ao), keep=4)
+    info = SC.cached(cache, 'groom', (akey, code), lambda: HB.strand_info(cnt, pos, dye, ao, HB.tier_of(asset)), keep=4)
     if a.natural:
         sig = P.sigma(np.zeros(len(pos))); col = P.show(sig)
     else:
@@ -66,7 +66,7 @@ def main():
     import render as RD
     from PIL import Image
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
-    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28          # (groom_full_render.py's defaults)
+    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28; RD.COLOUR_SHADOW = True          # (groom_full_render.py's defaults)
     RD.TOP_LAYER = bang[sid]
     tier = np.zeros(len(lines), int)                 # (inner_layer.py's tier: 1 the inner layer)
     if 'tier' in asset['strands']:
@@ -79,7 +79,7 @@ def main():
         k = sid[child]; n = np.clip(np.round(along).astype(int), 0, GF.NODES - 1)
         return SIG[k, n].astype(float), FILL[k, n].astype(float)
     RD.DYE = dye_at
-    dk = SC.arr_key(FILL[:, ::8], SIG[:, ::8]); rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR)
+    dk = SC.arr_key(FILL[:, ::8], SIG[:, ::8]); rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR, RD.COLOUR_SHADOW)
     box = (-0.55, 0.55, 0.2, 1.12) if a.close else (-1.0, 1.0, -0.9, 1.2)
     out = []
     for v in a.views.split(','):

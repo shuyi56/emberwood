@@ -65,16 +65,30 @@ PH = np.array([0.343, 0.733, 1.924])
 VIOLET = np.array([0.35, 1.0, 0.25])     # SOURCED as a rule (violet absorbs yellow-green, its complement: OpenTextBC
 GOLD = np.array([0.05, 0.3, 1.0])        # ch. 1 colour wheel); the spectra are complementary-colour assumptions
 BLUE = np.array([1.0, 0.55, 0.1])       # blue absorbs orange-red, its complement
-ASH = 0.15                                # the blue share of the gloss: a blue-violet (ash) gloss, as "the recommended
-                                         # corrective tone for the yellow-orange underlying pigment is a blue-violet"
-                                         # (OpenTextBC ch. 4), and her skin is "fair and cool" (main.js, Warden): a cool
-                                         # fair skin takes a beige/ash blonde, and at ASH 0 the hair sat 16 deg of hue
-                                         # from the skin (colour-map flag, round 1). 0.4 read olive and washed on the
-                                         # mannequin head (render hue 83, chroma 19; John 2026-12-02 "too washed"): 0.15
-TONER = (1 - ASH) * VIOLET + ASH * BLUE
+_n = lambda v: v / v.mean()
+TONER_N, TONER_V = _n(EU), _n(VIOLET)
+TONER_W = _n(np.array([0.05, 0.35, 1.0]))    # a golden gloss (G: absorbs blue, a little green), for the pale
+                                             # levels that sit too yellow and too pale for the photo's honey blonde: a
+                                             # golden gloss in foils (Hancock's formula C, behindthechair.com)
+TONER = 0.5 * TONER_N + 0.5 * TONER_V          # (for reports: the gloss's mix is solved per dose, Tables._toner)
+# (round 3) the gloss as the salon's neutral-violet: 7NV with 9NA (behindthechair.com "Neutral balayage: 6 tips to add
+# depth to blondes", formula B): N a neutral (brown, like eumelanin), V violet. The share of violet in it is solved per
+# dose with the amount, so the toned hair lands on the photo's chroma (TONER_C) and hue (TONER_H). An ash (blue) share
+# drove the hue to 107+ (green, toner_try round 3); all violet to 26-36 (red)
 NEUTRAL = EU / EU[0] * 0.506            # an N shade: brown like eumelanin
 BETA_N = 0.3                             # Chiang et al. 2016 default azimuthal roughness
 TONE = '#36251c'                         # the Warden's creator tone, natural level 3
+BLEACH_LAB = (58.6, 9.02, 27.71)          # bleached Caucasian hair, CIELAB (Cosmetics 11(5):150, 2024, "Bleached hair as
+                                         # standard template..."): chroma 29 at L* 59. The chart-only fit drew chroma 54
+                                         # there, twice the measured: the yellow-green of rounds 1-2 (round 3)
+TONER_C = 17.0                           # the toned blonde's chroma: John's reference photo, lit hair, 14-18 (round 3,
+                                         # photo-vs-render.png), inside the light-hair cluster of Mengel-From et al. 2009
+                                         # (b* 9.7-19.9)
+TONER_H = 62.0                           # the toned blonde's hue: John's reference photo, lit hair, 60-63 (round 3)
+INNER_SLICE = 0.2                        # STYLE: the share of the inner layer in the nape's "paper-thin slices"
+                                         # (behindthechair.com "Rooty sandy blonde balayage", step 2); the rest of the
+                                         # under-sections stay the natural base ("don't over foil the hair, otherwise you
+                                         # will lose dimension", "Neutral balayage" tip 6)
 L10_STAR = 88.0                          # STYLE: L* of level 10 (extra pale yellow), the top of the ladder
 UP_HUE = {4: 35, 5: 48, 6: 60, 7: 70, 8: 80, 9: 88, 10: 92}   # the chart's names as Lab hue angles: red 35,
 UP_NAME = {3: 'natural dark brown', 4: 'red', 5: 'red-orange', 6: 'orange', 7: 'yellow-orange', 8: 'yellow',
@@ -167,6 +181,11 @@ def fit_pigment(tone=TONE):
             except ValueError:
                 err.append(10.0); continue
             L = lab(P.show(P.sigma(x))); err.append((np.degrees(np.arctan2(L[2], L[1])) - h) / 5)
+        try:                                      # (round 3) the bleached hair's measured chroma at its lightness
+            x = brentq(lambda x: lab(P.show(P.sigma(x)))[0] - BLEACH_LAB[0], 0, 40); L = lab(P.show(P.sigma(x)))
+            err.append((np.hypot(L[1], L[2]) - np.hypot(*BLEACH_LAB[1:])) / 3)
+        except ValueError:
+            err.append(10.0)
         return np.array(err)
     best = None
     for s in range(12):
@@ -194,8 +213,8 @@ class Tables:
         self.natL, self.natC = nat[o, 0], np.hypot(nat[o, 1], nat[o, 2])
         self.dep_root = self._deposit(NEUTRAL, ROOT_LV)
         self.dep_low = self._deposit((1 - LOW_GOLD) * NEUTRAL + LOW_GOLD * GOLD * 0.5, LOW_LV)
-        self.ton_mid = self._toner(TONER)
-        self.ton_end = self._toner((1 - END_TONER_GOLD) * TONER + END_TONER_GOLD * GOLD)
+        self.ton_mid, self.f_mid = self._toner(0.0)
+        self.ton_end, self.f_end = self._toner(END_TONER_GOLD)
 
     def _deposit(self, dye, lv):
         """The amount of a deposit-only dye that takes hair at each dose down to level lv (0 where it is darker)."""
@@ -206,19 +225,34 @@ class Tables:
             out[i] = 0.0 if f(0) <= 0 else brentq(f, 0, 50)
         return out
 
-    def _toner(self, dye):
-        """The gloss that takes bleached hair to natural blonde's chroma at its own lightness (0 where it is there).
-        A toner is a level 9 demi: it may take the hair down by at most TONER_MAX_DROP levels, so the amount stops there."""
-        P = self.P; out = np.zeros_like(self.x); step = (L10_STAR - P.L3) / 7
+    def _toner(self, gold):
+        """The gloss per dose: the amount and the share f of (1 - |f|) N + |f| V (f > 0) or W (f < 0), plus the ends' gold, that take
+        bleached hair nearest TONER_H and TONER_C (a little amount is preferred). A toner is a level 9 demi: it may take the hair down by at
+        most TONER_MAX_DROP levels, so the amount stops there."""
+        P = self.P; amt = np.zeros_like(self.x); fr = np.zeros_like(self.x); step = (L10_STAR - P.L3) / 7
+        fs = np.linspace(-1, 1, 41)                     # (f < 0: the golden-copper side, f > 0: the violet)
         for i, x in enumerate(self.x):
-            s = P.sigma(x); L0 = lab(P.show(s))[0]; cn = np.interp(L0, self.natL, self.natC)
-            C = lambda a: (lambda L: np.hypot(L[1], L[2]))(lab(P.show(s + a * dye)))
-            Ld = lambda a: L0 - lab(P.show(s + a * dye))[0] - TONER_MAX_DROP * step
-            if C(0) <= cn:
-                continue
-            amax = brentq(Ld, 0, 50) if Ld(50) > 0 else 50.0
-            out[i] = brentq(lambda a: C(a) - cn, 0, amax) if C(amax) < cn else amax
-        return out
+            s = P.sigma(x); L0 = lab(P.show(s))[0]
+            best = None
+            for f in fs:
+                dye = (1 - gold) * ((1 - abs(f)) * TONER_N + abs(f) * (TONER_V if f > 0 else TONER_W)) + gold * GOLD
+                LC = lambda a: lab(P.show(s + a * dye))
+                Ld = lambda a: L0 - LC(a)[0] - TONER_MAX_DROP * step
+                amax = brentq(Ld, 0, 50) if Ld(50) > 0 else 50.0
+                for a in np.linspace(0, amax, 41):        # (the hue nearest TONER_H, the chroma no more than TONER_C)
+                    Lt = LC(a); C = np.hypot(Lt[1], Lt[2])
+                    err = abs((np.degrees(np.arctan2(Lt[2], Lt[1])) - TONER_H + 180) % 360 - 180) + 2 * abs(C - TONER_C) + 0.5 * a
+                    if best is None or err < best[2]:
+                        best = (a, f, err)
+            amt[i], fr[i] = best[0], best[1]
+        return amt, fr
+
+    def dye(self, x, end):
+        """The gloss's absorption per unit amount at dose x (mid-lengths, or the ends with their gold)."""
+        f = self.at(self.f_end if end else self.f_mid, x)[..., None]
+        g = END_TONER_GOLD if end else 0.0
+        side = np.where(f > 0, 1.0, 0.0) * TONER_V + np.where(f > 0, 0.0, 1.0) * TONER_W
+        return (1 - g) * ((1 - np.abs(f)) * TONER_N + np.abs(f) * side) + g * GOLD
 
     def at(self, tab, x):
         return np.interp(x, self.x, tab)
@@ -237,7 +271,12 @@ def decode(asset):
     return cnt, pos, dye, ao
 
 
-def strand_info(cnt, pos, dye, ao):
+def tier_of(asset):
+    S = asset['strands']
+    return np.frombuffer(base64.b64decode(S['tier']), np.uint8).astype(bool) if 'tier' in S else None
+
+
+def strand_info(cnt, pos, dye, ao, inner=None):
     """Per point: mm from the root, share of the length; per strand: its kind, all from the groom itself."""
     st = np.r_[0, np.cumsum(cnt)[:-1]]
     sid = np.repeat(np.arange(len(cnt)), cnt)
@@ -251,7 +290,10 @@ def strand_info(cnt, pos, dye, ao):
     under = ao[mid] < np.percentile(ao[mid], 35)
     dmax = np.maximum.reduceat(dye, st); dmin = np.minimum.reduceat(dye, st)
     piece = dmax > 0.3; lowpiece = dmin < -0.3
-    return dict(sid=sid, arc=arc_mm, t=t, th=th, frame=frame, under=under, piece=piece, lowpiece=lowpiece, n=len(cnt))
+    inner = np.zeros(len(cnt), bool) if inner is None else np.asarray(inner, bool)   # (inner_layer.py's tier)
+    frame &= ~inner; piece &= ~inner; lowpiece &= ~inner
+    return dict(sid=sid, arc=arc_mm, t=t, th=th, frame=frame, under=under | inner, piece=piece, lowpiece=lowpiece,
+                inner=inner, n=len(cnt))
 
 
 def recipe(info, T, seed=7):
@@ -259,17 +301,20 @@ def recipe(info, T, seed=7):
     g = np.random.default_rng(seed); n = info['n']; sid, s, t = info['sid'], info['arc'], info['t']
     fr, un, pc = info['frame'], info['under'], info['piece']
     lv_mid = np.where(fr, LV_FRAME, np.where(pc, LV_PIECE, np.where(un, LV_UNDER, LV_MID))) + FOIL_SPREAD * (2 * g.random(n) - 1)
-    lv = lv_mid[sid] + (LV_END - LV_MID) * SF.sm(END_FROM, 1.0, t)
+    # the inner layer: the natural base, but for the nape's paper-thin slices (INNER_SLICE), lifted as the under layer
+    inn = info.get('inner', np.zeros(n, bool)); base = inn & (g.random(n) >= INNER_SLICE)
+    lv_mid = np.where(base, 3.0, lv_mid)
+    lv = lv_mid[sid] + (LV_END - LV_MID) * SF.sm(END_FROM, 1.0, t) * ~base[sid]
     lv = 3 + (np.minimum(lv, 10.0) - 3) * SF.sm(DROP_MM, 2 * DROP_MM, s)          # (the foil's drop off the scalp)
     x = np.interp(lv, T.lv, T.x_of_lv)
     # 3. shadow root: full to 25 mm, melted to 51 mm (front, sides) to 76 mm (back); the face frame left out
     melt = MELT_FRONT_MM + (MELT_BACK_MM - MELT_FRONT_MM) * SF.sm(90, 150, np.abs(info['th']))
     full = np.where(fr, 0.4 * FRAME_ROOT_MM, ROOT_FULL_MM); melt = np.where(fr, FRAME_ROOT_MM, melt)
     mj = 1 + MELT_JIT * (2 * g.random(n) - 1)        # (melted by hand, strand by strand: no line of demarcation)
-    wr = 1 - SF.sm((full * mj)[sid], (melt * mj)[sid], s)
+    wr = (1 - SF.sm((full * mj)[sid], (melt * mj)[sid], s)) * ~base[sid]
     # 4. lowlights, woven (and the groom's own lowlight pieces)
     low = (g.random(n) < np.where(un, LOW_SHARE_UNDER, LOW_SHARE)) | info['lowpiece']
-    low &= ~fr
+    low &= ~fr & ~base
     wl = low[sid] * SF.sm(ROOT_FULL_MM * 0.6, ROOT_FULL_MM * 1.4, s)
     # 5. porosity, toner
     por = np.clip(0.5 * (lv - 3) / 7 + 0.5 * SF.sm(0.3, 1.0, t), 0, 1)
@@ -280,11 +325,11 @@ def recipe(info, T, seed=7):
     sig = sig + (wr * T.at(T.dep_root, x))[:, None] * NEUTRAL
     sig = sig + (wl * (1 - wr) * T.at(T.dep_low, x))[:, None] * ((1 - LOW_GOLD) * NEUTRAL + LOW_GOLD * GOLD * 0.5)
     tm, te = T.at(T.ton_mid, x), T.at(T.ton_end, x)
-    ton = (up * (1 - wr))[:, None] * ((1 - we) * tm)[:, None] * TONER + (up * (1 - wr) * we * te)[:, None] * ((1 - END_TONER_GOLD) * TONER + END_TONER_GOLD * GOLD)
+    ton = (up * (1 - wr) * (1 - we) * tm)[:, None] * T.dye(x, False) + (up * (1 - wr) * we * te)[:, None] * T.dye(x, True)
     sig = sig + ton
     col = P.show(sig)
     L = lab(col)
-    rep = dict(strands=n, frame=int(fr.sum()), under=int(un.sum()), pieces=int(pc.sum()), lowlights=int(low.sum()),
+    rep = dict(strands=n, inner=int(inn.sum()), inner_base=int(base.sum()), frame=int(fr.sum()), under=int(un.sum()), pieces=int(pc.sum()), lowlights=int(low.sum()),
                level_mid_mean=round(float(lv_mid.mean()), 2),
                L_root_mean=round(float(L[s < 15, 0].mean()), 1), L_mid_mean=round(float(L[(t > 0.4) & (t < 0.6), 0].mean()), 1),
                L_end_mean=round(float(L[t > 0.9, 0].mean()), 1), por_mean=round(float(por.mean()), 3))
@@ -337,7 +382,7 @@ def swatches(P, T, strips, check, path):
     rows = []
     lvs = list(range(3, 11))
     lad = [P.show(P.sigma(np.interp(v, T.lv, T.x_of_lv))) for v in lvs]
-    ton = [P.show(P.sigma(x) + T.at(T.ton_mid, x) * TONER) for x in [np.interp(v, T.lv, T.x_of_lv) for v in lvs]]
+    ton = [P.show(P.sigma(x) + T.at(T.ton_mid, x) * T.dye(x, False)) for x in [np.interp(v, T.lv, T.x_of_lv) for v in lvs]]
     im = Image.new('RGB', (W, 1250), (37, 42, 40)); d = ImageDraw.Draw(im)
     y = 10
     d.text((10, y), 'Lightening a natural level 3 through its underlying pigment (fitted to the chart), untoned', fill=(230, 230, 230)); y += 18
@@ -348,7 +393,7 @@ def swatches(P, T, strips, check, path):
             if not half:
                 d.text((12 + i * 175, y + 62), 'L%d %s' % (v, UP_NAME[v]), fill=(230, 230, 230))
         y += 80
-    d.text((10, y), 'After the blue-violet gloss (to natural blonde chroma at the same lightness, at most a level down)', fill=(230, 230, 230)); y += 18
+    d.text((10, y), 'After the gloss (neutral-violet or golden, solved to the photo's hue and chroma, at most a level down)', fill=(230, 230, 230)); y += 18
     for i, c in enumerate(ton):
         d.rectangle([10 + i * 175, y, 175 + i * 175, y + 60], fill=tuple(int(u) for u in l2s(c)))
     y += 80
@@ -376,13 +421,13 @@ def main():
     code = SC.file_key(os.path.abspath(__file__))
     import inspect
     pkey = [SC.src_key(inspect.getsource(f)) for f in (fit_pigment, Pigment, albedo, D, lab, hexlin)]
-    par, fcost = SC.cached(cache, 'pigment', (pkey, TONE, L10_STAR, BETA_N, list(EU), list(PH), sorted(UP_HUE.items())), fit_pigment, keep=4)
+    par, fcost = SC.cached(cache, 'pigment', (pkey, BLEACH_LAB, TONE, L10_STAR, BETA_N, list(EU), list(PH), sorted(UP_HUE.items())), fit_pigment, keep=4)
     P = Pigment(par)
     T = SC.cached(cache, 'tables', (code, list(np.round(par, 6))), lambda: Tables(P), keep=4); T.P = P
     akey = SC.arr_key(np.frombuffer(open(a.asset, 'rb').read(), np.uint8))
     asset = json.load(open(a.asset))
     cnt, pos, dye, ao = decode(asset)
-    info = SC.cached(cache, 'groom', (akey, code), lambda: strand_info(cnt, pos, dye, ao), keep=4)
+    info = SC.cached(cache, 'groom', (akey, code), lambda: strand_info(cnt, pos, dye, ao, tier_of(asset)), keep=4)
     col, por, rep, _sig = SC.cached(cache, 'recipe', (akey, code, list(np.round(par, 6))), lambda: recipe(info, T), keep=4)
     st = np.r_[0, np.cumsum(cnt)[:-1]]
     def pick(mask):
@@ -407,7 +452,7 @@ def main():
     ladder = []
     for v in range(3, 11):
         x = float(np.interp(v, T.lv, T.x_of_lv)); c = P.show(P.sigma(x)); L = lab(c)
-        ct = P.show(P.sigma(x) + T.at(T.ton_mid, x) * TONER); Lt = lab(ct)
+        ct = P.show(P.sigma(x) + T.at(T.ton_mid, x) * T.dye(x, False)); Lt = lab(ct)
         ladder.append(dict(level=v, pigment=UP_NAME[v], dose=round(x, 2), srgb='#%02x%02x%02x' % tuple(int(u) for u in l2s(c)),
                            L=round(float(L[0]), 1), C=round(float(np.hypot(L[1], L[2])), 1), hue=round(float(np.degrees(np.arctan2(L[2], L[1]))), 0),
                            toned='#%02x%02x%02x' % tuple(int(u) for u in l2s(ct)), toned_C=round(float(np.hypot(Lt[1], Lt[2])), 1)))

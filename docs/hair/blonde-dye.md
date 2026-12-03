@@ -118,3 +118,24 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
 - `blonde_render.py --mode layers` draws the colour-coded layer pass (render.LAYER_TINT).
 - Open: the top layer's own reversed order is the wave set's. Fixing it means re-rooting the wave lines, not moving
   points.
+
+### Round 3 colour (John 2026-12-03, "continue": colour the inner layer, then the blonde)
+
+- Cause of the green and the wash. The pigment fit was fitted to the chart's hues only, so its chroma was free. It
+  drew bleached hair at chroma 54 at L* 57, against the measured 29 at L* 59 (bleached Caucasian hair, L* 58.6, a* 9.0,
+  b* 27.7: Cosmetics 11(5):150, 2024). No gloss could bring that down without taking the hair down several levels: the
+  violet gloss went red, the blue one green. That is a modelling error, not a tuning one. The fit now also matches the
+  measured chroma (BLEACH_LAB). Hue residuals stay under 2 degrees, and the ladder's chroma is 30 at level 7, 20 at
+  level 8 and 11 at level 9.
+- The gloss is the salon's neutral-violet (7NV with 9NA, behindthechair.com "Neutral balayage", formula B), with a
+  golden side for the palest levels (Hancock's formula C). The mix and the amount are solved per dose to the reference
+  photo's lit hair: hue 62 (TONER_H) and chroma 17 (TONER_C), at most one level down.
+- The inner layer keeps the natural base, apart from 20% in paper-thin slices (behindthechair.com "Rooty sandy
+  blonde balayage"; "don't over foil ... you will lose dimension").
+- render.COLOUR_SHADOW: the light reaching a point through other hairs takes the hair's colour (Zinke et al. 2008, dual
+  scattering), so the inside of the mass goes warm brown, not grey. It is on in blonde_render.py only.
+- Back view against the photo, by L* band: hue 57 / 59 / 62 / 65 / 65 (photo 50 / 53 / 59 / 60 / 63), chroma 13 to
+  17 (photo 14 to 18). The render is darker than the photo (median L* 42 against 64). That is partly the photo's bright
+  light and partly levels 8 and 9, set after "too light".
+- Colour-map flags still open: the mid-lengths and ends against the gold robe trim (gray gap 2 to 4), and the root
+  against the cape lining (gray gap 3).
