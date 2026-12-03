@@ -104,6 +104,13 @@ def log(m):
 # tail is that ponytail's own solved tail, grafted on at the tie.
 TIE = None
 TIE_STUB = 4
+# The tied hair's root lift SOLVED (bun_gather, 2026-12-03). A function (Xs [G, M, 3] taut paths, roots, sdf, HR) ->
+# the same paths with the blow-dried root stood up. With it the tied rods get what the kept locks have: the lifted
+# start is their rest shape and a set over TIED_SET_MM (hang_rods `styled`), with its height as a floor there, their
+# length is the lifted path's, and past the set the solve lays them (tension to the tie, gravity, the other hair).
+# None: the tied hair lies at the clearance (the ponytail's solves, unchanged).
+TIED_LIFT = None
+TIED_SET_MM = (35.0, 80.0)      # raised_roots.HELD_MM, GONE_MM: the wavy groom's root set
 
 
 def ring(B, sel, radius):
@@ -209,6 +216,9 @@ def rods(B, head, cache, n_guides=None, passes=None):
     # 1. the pull
     Xs, taut_len = SC.cached(cache, 'pulltaut', (SC.arr_key(B['P'][gid], pts), sorted(TAUT.items()), SC.src_key(open(__file__).read().split('def _resample_len')[0])),
                              lambda: taut(B, gid, pts, sdf, HR), keep=2)
+    if TIED_LIFT is not None:
+        Xs = TIED_LIFT(Xs, B['P'][gid], sdf, HR)
+        taut_len = np.linalg.norm(np.diff(Xs, axis=1), axis=2).sum(1)
     # 3. the rods
     Lh = (HAIR_MM[0] + (HAIR_MM[1] - HAIR_MM[0]) * SC.unit_hash(keys, 53)) * MM
     ids = np.r_[gid, kept]; S = len(ids)
@@ -306,11 +316,17 @@ def rods(B, head, cache, n_guides=None, passes=None):
     # the kept locks' root set
     arc = np.arange(N)[None] * sg * np.ones((S, 1))
     wset = (1 - PF.sm(SET_MM[0] * MM, SET_MM[1] * MM, arc)) * (np.arange(S) >= len(gid))[:, None]
+    if TIED_LIFT is not None:                                           # (the tied hair's root set, let go before the tie)
+        to_tie = np.maximum(knode[:, None] - np.arange(N)[None], 0) * sg
+        wt_ = (1 - PF.sm(TIED_SET_MM[0] * MM, TIED_SET_MM[1] * MM, arc)) * PF.sm(10 * MM, 40 * MM, to_tie)
+        wset = np.where((np.arange(S) < len(gid))[:, None], wt_, wset)
     d0 = HR._sample(sdf, X0.reshape(-1, 3))[0].reshape(S, N)
     R = dict(ROD, passes=passes or ROD['passes'])
     # the rest shape: straight for tied hair; the kept locks' own sweep (the heat set: Takahashi and Batty's rest shape)
     rest = np.zeros_like(X0); rest[..., 2] = -np.arange(N)[None] * sg
     rest[len(gid):] = X0[len(gid):]
+    if TIED_LIFT is not None:
+        rest[:len(gid)] = X0[:len(gid)]
     rest[len(gid):] = X0[len(gid):, :1] + (X0[len(gid):] - X0[len(gid):, :1]) * 1.0
     wr = wset[..., None]
     line = X0[:, :1] + (X0[:, 1:2] - X0[:, :1]) * np.arange(N)[None, :, None]

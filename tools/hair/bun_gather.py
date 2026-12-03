@@ -71,40 +71,43 @@ SIDE_Y = SF.EAR_CANAL[1] + 0.06  # ... and ahead of this (about the ear's back e
 NEAR = RR.NEAR
 
 
-def wavy_lift(paths, roots, hsdf, HR):
-    """paths [m, nodes, 3] from their roots (tied hair). Each node within GONE_MM of the root raised along the skin's
-    normal to the height of the wavy raised strands at the same arc length (blended as raised_roots.graft). Returns the
-    raised paths and the heights before and after at 5, 10, 20, 45 mm (median, mm)."""
+def lifted_start(Xs, roots, hsdf, HR):
+    """pull_solve.TIED_LIFT: the taut paths [G, M, 3] with the root stood up to the wavy raised strands' height (the
+    NEAR nearest on the same side of the part, by arc length), full to HELD_MM and gone by GONE_MM, and none within
+    40 mm of the base. This is the solve's START and the set's shape, not the result: pull_solve holds it only over
+    the set and lays the lengths itself. (Pushed onto the solved hair afterwards, as gather r2 to r5 did, every hair
+    made a 20 mm hump and dived back to the skin by 100 mm: pull-debug/diagnosis.md.)"""
     from scipy.spatial import cKDTree
     D = np.load(RR.DATA)
     Q, qn, qs = D['X'].astype(float), D['n'], float(D['seg_mm']) * MM
     S_, K = Q.shape[:2]
-    dq, _ = HR._sample(hsdf, Q.reshape(-1, 3))
-    hq = dq.reshape(S_, K)                                                     # the wavy strands' height off the skin
-    hq[np.arange(K)[None] >= qn[:, None]] = np.nan
+    hq = HR._sample(hsdf, Q.reshape(-1, 3))[0].reshape(S_, K)
     side = [np.where(Q[:, 0, 0] >= RR.AXIS_X)[0], np.where(Q[:, 0, 0] < RR.AXIS_X)[0]]
     kd = [cKDTree(Q[s_, 0]) for s_ in side]
     tq = np.arange(K) * qs
-    out = paths.copy()
-    seg = np.linalg.norm(np.diff(paths, axis=1), axis=2)
-    arc = np.c_[np.zeros(len(paths)), np.cumsum(seg, 1)]
-    w = 1 - RR._sm(RR.HELD_MM * MM, RR.GONE_MM * MM, arc)
-    d0, g0 = HR._sample(hsdf, paths.reshape(-1, 3))
-    d0 = d0.reshape(arc.shape); g0 = g0.reshape(paths.shape)
+    out = Xs.copy()
+    seg = np.linalg.norm(np.diff(Xs, axis=1), axis=2)
+    arc = np.c_[np.zeros(len(Xs)), np.cumsum(seg, 1)]
+    to_base = arc[:, -1:] - arc
+    w = (1 - RR._sm(RR.HELD_MM * MM, RR.GONE_MM * MM, arc)) * PF.sm(10 * MM, 40 * MM, to_base)
+    d0, g0 = HR._sample(hsdf, Xs.reshape(-1, 3))
+    d0 = d0.reshape(arc.shape); g0 = g0.reshape(Xs.shape)
     g0 = g0 / np.maximum(np.linalg.norm(g0, axis=2, keepdims=True), 1e-9)
-    for k in range(len(paths)):
+    for k in range(len(Xs)):
         sd = int(roots[k, 0] < RR.AXIS_X)
         dd, jj = kd[sd].query(roots[k], k=NEAR); jj = side[sd][jj]
         ww = 1.0 / np.maximum(dd, 1.5 * MM); ww = ww / ww.sum()
-        on = (arc[k] <= RR.GONE_MM * MM) & (arc[k] > 0)
-        ht = sum(w_ * np.interp(arc[k, on], tq[:qn[j]], np.nan_to_num(hq[j, :qn[j]])) for w_, j in zip(ww, jj))
-        raise_ = np.maximum(ht - d0[k, on], 0) * w[k, on]                     # (never lower: the stack may stand higher)
-        out[k, on] += g0[k, on] * raise_[:, None]
-    def heights(X):
-        d_, _ = HR._sample(hsdf, X.reshape(-1, 3)); d_ = d_.reshape(arc.shape)
-        return [round(float(np.median([np.interp(mm * MM, arc[k], d_[k]) for k in range(len(X))]) / MM), 1) for mm in (5, 10, 20, 45)]
-    ref = [round(float(np.nanmedian([np.interp(mm * MM, tq[:qn[j]], hq[j, :qn[j]]) for j in range(S_)]) / MM), 1) for mm in (5, 10, 20, 45)]
-    return out, dict(wavy_strands_mm_5_10_20_45=ref, before_mm=heights(paths), after_mm=heights(out))
+        ht = sum(w_ * np.interp(arc[k], tq[:qn[j]], hq[j, :qn[j]]) for w_, j in zip(ww, jj))
+        out[k] += g0[k] * (np.maximum(ht - d0[k], 0) * w[k])[:, None]
+    out[:, 0] = Xs[:, 0]; out[:, -1] = Xs[:, -1]
+    return out
+
+
+def height_along(paths, hsdf, HR, at=(10, 20, 40, 60, 80, 100, 120)):
+    """Median height off the skin (mm) at these mm along each hair from its root."""
+    seg = np.linalg.norm(np.diff(paths, axis=1), axis=2); arc = np.c_[np.zeros(len(paths)), np.cumsum(seg, 1)]
+    d = HR._sample(hsdf, paths.reshape(-1, 3))[0].reshape(arc.shape)
+    return {int(mm): round(float(np.median([np.interp(mm * MM, arc[k], d[k]) for k in range(len(paths)) if arc[k, -1] > mm * MM]) / MM), 1) for mm in at}
 
 
 # The face pieces at the temples, not at the part (John, 2026-12-03, on the gather's front view: "Fix this bad pill",
@@ -135,6 +138,7 @@ TEMPLE_TH = (0.75, 1.35)        # rad round the head from the front: the forehea
 # the strip holds half of that because the scalp field thins toward the hairline; flagged, not tuned.
 TEMPLE_TH = (0.5, 1.55)         # rad round the head from the front: the forehead's corner to the sideburn in front of the ear
 STRIP_MM = 12.7                 # half an inch (Mercer Street Salon's working section)
+BASE_OFF_MM = 4.0               # DRAFT: the ring's plane off the skin (pull_solve.TIE_GAP_MM plus the nape hair passing under it)
 PIECES = 3                      # a side (reference-bun2: two long, one shorter; Mercer: half-inch sections across the front)
 TEMPLE_DEPTH_MM = STRIP_MM
 
@@ -243,8 +247,16 @@ def main():
     tied = np.where(sec == 0)[0]
     radius = np.sqrt(B['hairs'][tied].sum() * RS.HR.HAIR_AREA_MM2 / PS.TIE_PACKING / np.pi) * MM
     C = T + nT * (radius + PS.TIE_GAP_MM * MM)
+    # the base: an elastic's ring lying flat on the head. The hair comes to it over the skin from all round and passes
+    # out through it along the skin's normal (ghd: the middle section tied in a ponytail, then wound into the bun), so
+    # the ring's disc is parallel to the skin and sits BASE_OFF_MM off it. (r2 to r5 put the disc's centre a radius
+    # off the skin, 14.9 mm: pull_solve's place for a hanging tail's upright disc. With this axis that left the whole
+    # disc in the air and the hair climbing to it as a cone: the peg. r6 turned the axis down the nape instead and the
+    # hair, arriving from all round, turned 91 deg at the base, 135 at p90: rejected by self.)
+    C = T + nT * BASE_OFF_MM * MM
     PS.TIE = dict(c=C, t=nT)
-    print('bun base z %.3f, radius %.1f mm, normal %s' % (C[2], radius / MM, np.round(nT, 3)), file=sys.stderr)
+    PS.TIED_LIFT = lifted_start
+    print('bun base z %.3f, radius %.1f mm, %.1f mm off the skin' % (C[2], radius / MM, BASE_OFF_MM), file=sys.stderr)
     t1 = time.time()
     R = PS.rods(B, head, cache, n_guides=int(a[a.index('--guides') + 1]) if '--guides' in a else None,
                 passes=int(a[a.index('--passes') + 1]) if '--passes' in a else None)
@@ -254,22 +266,25 @@ def main():
     tm['children_s'] = round(time.time() - t2, 1)
     tied, kept = R['tied'], R['kept']
     hsdf = R['sdf']; HR = R['HR']
-    paths[tied], lift_rep = wavy_lift(paths[tied], B['P'][tied], hsdf, HR)
     inn = inner_roots(B, tied)
-    paths[inn] = lower_inner(paths[inn], hsdf, HR)
-    def h_at(ii):                                                            # median height off the skin at 5, 10, 20, 45 mm
-        X = paths[ii]; seg = np.linalg.norm(np.diff(X, axis=1), axis=2); arc = np.c_[np.zeros(len(X)), np.cumsum(seg, 1)]
-        d_ = HR._sample(hsdf, X.reshape(-1, 3))[0].reshape(arc.shape)
-        return [round(float(np.median([np.interp(mm * MM, arc[k], d_[k]) for k in range(len(X))]) / MM), 1) for mm in (5, 10, 20, 45)]
     top_ = np.setdiff1d(tied, inn)
-    lift_rep['top_mm_5_10_20_45'] = h_at(top_); lift_rep['inner_mm_5_10_20_45'] = h_at(inn)
-    for i in kept:                                                           # the face pieces: the wavy strands as they are
-        sg_i = float(np.linalg.norm(paths[i, 1] - paths[i, 0]))             # (ponytail_render.resample: even steps)
-        paths[i] = RR.graft(paths[i][None].copy(), np.array([paths.shape[1]]), B['P'][i][None], sg_i, hsdf, sample=HR._sample)[0][0]
-    print('wavy lift', lift_rep, file=sys.stderr)
+    before_inner = height_along(paths[inn], hsdf, HR)
+    paths[inn] = lower_inner(paths[inn], hsdf, HR)
+    lift_rep = dict(top_mm_along=height_along(paths[top_], hsdf, HR), inner_mm_along=height_along(paths[inn], hsdf, HR),
+                    inner_before_lowering=before_inner)
+    # the approach to the base: the tied guides' height off the skin over their last 25 mm, and the sharpest turn there
+    G_ = len(R['gid']); kn = R['knode'][:G_]; Xg = R['Xg']
+    ap = np.array([HR._sample(hsdf, Xg[q, max(kn[q] - 8, 1):kn[q] + 1])[0].max() for q in range(G_)]) / MM
+    def turn(q):
+        v = PF.unit(np.diff(Xg[q, max(kn[q] - 8, 0):kn[q] + 1], axis=0))
+        return np.degrees(np.arccos(np.clip((v[1:] * v[:-1]).sum(1), -1, 1))).max() if len(v) > 1 else 0.0
+    tn = np.array([turn(q) for q in range(G_)])
+    lift_rep['approach_off_skin_mm_p50_p90'] = [round(float(v), 1) for v in np.percentile(ap, [50, 90])]
+    lift_rep['sharpest_turn_per_3mm_before_base_deg_p50_p90'] = [round(float(v)) for v in np.percentile(tn, [50, 90])]
+    print('lift', lift_rep, file=sys.stderr)
     g = groups(B, R)
     # gauges: the pull's own, the stack, the groups, and the lift at the hairline (the even lift must survive the move)
-    rep = dict(R['report'], stack=R.get('stack'), wavy_lift=lift_rep, timing=tm,
+    rep = dict(R['report'], stack=R.get('stack'), lift=lift_rep, timing=tm,
                base=dict(z=round(float(C[2]), 3), y=round(float(C[1]), 3), radius_mm=round(float(radius / MM), 1),
                          bun_z_measured=round(BUN_Z, 3)),
                groups={k: int((g == k).sum()) for k in COL if k != 'base'}, temple_depth_mm=TEMPLE_DEPTH_MM)
