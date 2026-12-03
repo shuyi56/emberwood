@@ -107,6 +107,26 @@ def wavy_lift(paths, roots, hsdf, HR):
     return out, dict(wavy_strands_mm_5_10_20_45=ref, before_mm=heights(paths), after_mm=heights(out))
 
 
+# The face pieces at the temples, not at the part (John, 2026-12-03, on the gather's front view: "Fix this bad pill",
+# circled at the part). The ponytail's kept section runs out from the part (part_lift.sections: |theta| 0.05 to 0.7,
+# 25 mm deep at the part), which leaves a 10 mm strip of tied hair at the part between two arching face pieces: it
+# stood up as a pill with a dark cleft each side. The bun's references leave the pieces out at the temple, in front
+# of the ear (reference-bun2: two long tendrils from the temple; hair.com messy low buns: "pull out a couple of
+# face-framing tendrils"; front_locks.py round 5: one section a side from the forehead's corner over the temple, 8 mm
+# deep), and sweep the whole front, part and all, back to the bun.
+TEMPLE_TH = (0.75, 1.35)        # rad round the head from the front: the forehead's corner to the front of the ear (DRAFT,
+                                # by the creator's head: the ear's front edge is at about 1.4)
+TEMPLE_DEPTH_MM = 8.0           # front_locks.py round 5's temple section depth
+
+
+def temple_sections(B):
+    """0: tied; 1, 2: the temple pieces on her left and right (part_lift.sections' numbering by side)."""
+    P = B['P']
+    th = SF.theta(P)
+    m = (B['inside_mm'] < TEMPLE_DEPTH_MM) & (np.abs(th) > TEMPLE_TH[0]) & (np.abs(th) < TEMPLE_TH[1])
+    return np.where(m, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
+
+
 COL = {'inner': (0x3b, 0x6f, 0xd1), 'middle': (0xe0, 0xa3, 0x2c), 'side_r': (0x2c, 0xa0, 0x6e), 'side_l': (0x9b, 0x4f, 0xd0),
        'kept': (0xd8, 0x3a, 0x6a), 'base': (0x22, 0x22, 0x22)}
 
@@ -142,7 +162,7 @@ def groups(B, R):
     return g
 
 
-def coded(B, paths, g, out, head, C, size=600):
+def coded(B, paths, g, out, head, C, size=600, hairs=None, name='bun-gather-coded'):
     """The design-colour pass: each group's flat colour, modulated by the clay shading so the form still reads."""
     import gzip
     from PIL import Image
@@ -150,7 +170,7 @@ def coded(B, paths, g, out, head, C, size=600):
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
     body = json.load(gzip.open(head))['bodies']['mannequin']
-    H = np.maximum(B['hairs'], 1e-3)
+    H = np.maximum(B['hairs'] if hairs is None else hairs, 1e-3)
     orig_depth = PL.with_depth(RD, B['surf'])
     base_shade = RD.shade
     cols = np.array([COL[k] for k in g], float) / 255.0
@@ -177,7 +197,7 @@ def coded(B, paths, g, out, head, C, size=600):
     RD.shade = orig_depth
     w = max(r.shape[1] for r in rows)
     rows = [np.pad(r, ((0, 0), (0, w - r.shape[1]), (0, 0)), constant_values=235) for r in rows]
-    Image.fromarray(np.concatenate(rows, 0)).save(os.path.join(out, 'bun-gather-coded.png'))
+    Image.fromarray(np.concatenate(rows, 0)).save(os.path.join(out, name + '.png'))
 
 
 def main():
@@ -191,6 +211,7 @@ def main():
     FL.install()
     PL.install()
     PL.TIE_Z = BUN_Z
+    PL.sections = temple_sections
     t0 = time.time()
     B = PF.build(head)
     tm = dict(field_s=round(time.time() - t0, 1))
