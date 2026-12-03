@@ -90,6 +90,7 @@ TIE_FUNNEL_MM = (25.0, 50.0)    # no fill push on a tied rod within this of its 
 #   never came to rest: 3.6 mm a pass after 500, round 1)
 WAVE_HOLD = 0.12                # the waved locks' set along their whole length (root_solve.FREE_CURL's hold)
 WAVE_PASSES = 1500
+PIECES = 0                      # >1: each side's kept hair split into this many pieces of equal hair along the hairline (bun_gather); 0: PIECE_SHARE
 PIECE_SHARE = 1.0               # the front piece's share of a side's kept hair (John, 2026-12-01: "Back to single locks": 1.0 is one piece a side; 0.6 split it in two)
 
 
@@ -377,6 +378,12 @@ def wave_locks(B, X, n, hairs, kept, sdf, sg, wset, d0, cache):
     gr = np.zeros(len(P), int)
     for sd in (0, 1):
         m_ = side == sd
+        if PIECES > 1 and m_.any():                                     # (equal hair per piece, ordered along the hairline)
+            o = np.argsort(th_[m_]); c = np.cumsum(hairs[m_][o]); c = c / c[-1]
+            k_ = np.minimum((c * PIECES).astype(int), PIECES - 1)
+            gg = np.empty(m_.sum(), int); gg[o] = k_
+            gr[m_] = sd * PIECES + gg
+            continue
         cut = np.percentile(th_[m_], 100 * PIECE_SHARE) if m_.any() else 0
         gr[m_] = sd * 2 + (th_[m_] > cut)
     u, ur = SC.unit_hash(keys, 91), SC.unit_hash(keys, 97)

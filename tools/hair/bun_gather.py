@@ -116,34 +116,35 @@ def wavy_lift(paths, roots, hsdf, HR):
 # deep), and sweep the whole front, part and all, back to the bun.
 TEMPLE_TH = (0.75, 1.35)        # rad round the head from the front: the forehead's corner to the front of the ear (DRAFT,
                                 # by the creator's head: the ear's front edge is at about 1.4)
-# How much hair the pieces hold (John, 2026-12-03: "Locks are too thin now fix the sectioning"). An 8 mm strip at the
-# temple held 0.2% of the hair (about 100 hairs a side): wisps. MEASURED on reference-bun2 (grid 250-360 x 120-400):
-# two tendrils and a shorter third a side, each about 10 px (0.04 head, 9 mm) wide at mid length, the group about
-# 25 px (0.1 head, 22 mm) where it leaves the mass at the temple. A 9 mm lock about 3 mm deep at loose packing 0.165
-# (ponytail_flow.PHI_LOOSE) of 80 um hairs holds about 1,000 hairs; 2.5 a side on about 100,000 hairs is 2.5% of the
-# hair, inside the ponytail recipe's 1 to 5% for loose locks. So the section is not a fixed depth: it is taken from the
-# hairline back, within the temple's band, until it holds LOOSE_SHARE of the hair on its side (stylists section by the
-# amount of hair a piece needs: Sam Villa's 1 to 1.5 in sections; here the amount is the photo's).
-LOOSE_SHARE = 0.025             # DERIVED above: the share of all the hair left out, both sides together
-TEMPLE_DEPTH_MM = None          # (set by temple_sections: the depth that holds LOOSE_SHARE)
+# How the pieces are sectioned (John, 2026-12-03: "Locks are too thin now fix the sectioning", then "Read more on proper
+# sectioning of frontal locks on a bun or updo"). What the stylists do:
+#   - the face frame is sectioned off first, before the rest is pulled back (hairfinder, updo with tendrils: "sectioning
+#     off the future face-framing pieces before we pull everything else back");
+#   - it is a strip along the hairline, not a block: "leave out about a quarter inch section around the front and sides"
+#     (Nathan Rosenkranz, behindthechair, two updo how-tos); for tendrils that frame the face, the hair in front of the
+#     ears, the region running from the temple past the ear (Mercer Street Salon: the front piece "two to three inches
+#     wide", worked in "about half an inch wide" sections, each pulled forward at a slight diagonal toward the chin);
+#   - the frame sits between the cheekbone and the jaw (Mandy, Sam Villa, layering and face framing);
+#   - two front pieces a side, as much or as little as wanted, each twisted out away from the face (Hair Gang, face
+#     frame wave); reference-bun2 shows two long and one shorter tendril a side.
+# So: a strip STRIP_MM deep (half an inch, Mercer's working section; Rosenkranz's quarter inch is the wispy edge of a
+# sleek twist and holds 0.2% of the hair on this scalp, whose edge is fine and sparse) along the hairline from the
+# forehead's corner down in front of the ear to the sideburn (TEMPLE_TH), split along the hairline into PIECES pieces
+# of equal hair, each curled on its own (pull_solve.wave_locks). On this head that is 152 mm of hairline a side and
+# 1.2% of the hair. MEASURED on reference-bun2, the tendrils come to about 2.5% (2 to 3 a side, about 9 mm wide each):
+# the strip holds half of that because the scalp field thins toward the hairline; flagged, not tuned.
+TEMPLE_TH = (0.5, 1.55)         # rad round the head from the front: the forehead's corner to the sideburn in front of the ear
+STRIP_MM = 12.7                 # half an inch (Mercer Street Salon's working section)
+PIECES = 3                      # a side (reference-bun2: two long, one shorter; Mercer: half-inch sections across the front)
+TEMPLE_DEPTH_MM = STRIP_MM
 
 
 def temple_sections(B):
-    """0: tied; 1, 2: the temple pieces on her left and right (part_lift.sections' numbering by side). Each side's
-    piece is the temple band's roots nearest the hairline that together hold LOOSE_SHARE / 2 of all the hair."""
-    global TEMPLE_DEPTH_MM
-    P = B['P']; h = B['hairs']
+    """0: tied; 1, 2: the face-frame strip on her left and right (part_lift.sections' numbering by side)."""
+    P = B['P']
     th = SF.theta(P)
-    band = (np.abs(th) > TEMPLE_TH[0]) & (np.abs(th) < TEMPLE_TH[1])
-    out = np.zeros(len(P), int); depth = []
-    for sd, lab in ((1, 1), (-1, 2)):
-        ii = np.where(band & (np.sign(P[:, 0] - SF.AXIS[0] + 1e-12) == sd))[0]
-        ii = ii[np.argsort(B['inside_mm'][ii])]
-        c = np.cumsum(h[ii])
-        k = int(np.searchsorted(c, 0.5 * LOOSE_SHARE * h.sum())) + 1
-        out[ii[:k]] = lab; depth.append(float(B['inside_mm'][ii[min(k, len(ii)) - 1]]))
-    TEMPLE_DEPTH_MM = [round(d, 1) for d in depth]
-    return out
+    m = (B['inside_mm'] < STRIP_MM) & (np.abs(th) > TEMPLE_TH[0]) & (np.abs(th) < TEMPLE_TH[1])
+    return np.where(m, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
 
 
 COL = {'inner': (0x3b, 0x6f, 0xd1), 'middle': (0xe0, 0xa3, 0x2c), 'side_r': (0x2c, 0xa0, 0x6e), 'side_l': (0x9b, 0x4f, 0xd0),
@@ -231,6 +232,7 @@ def main():
     PL.install()
     PL.TIE_Z = BUN_Z
     PL.sections = temple_sections
+    PS.PIECES = PIECES
     t0 = time.time()
     B = PF.build(head)
     tm = dict(field_s=round(time.time() - t0, 1))
