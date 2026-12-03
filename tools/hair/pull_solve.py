@@ -442,6 +442,7 @@ BACKCOMB_ROOT_MM = 20.0
 BACKCOMB_NZ = (0.25, 0.7)    # where the skin faces up (normal's z) ...
 BACKCOMB_NY = (-0.35, 0.25)  # ... and back (normal's y, back positive): the crown behind the head's top
 STACK_ALONG = 7         # nodes: the lift eased along each hair
+STACK_PACKING = None    # the stack's packing; None: hair_volume.PACKING (a caller with a loose style sets its own)
 
 
 def stack_lift(H, hairs, HR, sdf):
@@ -464,7 +465,7 @@ def stack_lift(H, hairs, HR, sdf):
     A = np.zeros(int(np.prod(shp))); np.maximum.at(A, flat, arc.ravel()); A = A.reshape(shp)
     side = 3                                                                   # (a cube of three voxels: STACK_R_MM * 1.5 a side)
     Vs = ndimage.gaussian_filter(V, STACK_SOFT, mode='constant') * (side ** 3)   # (soft: a box's edges showed as a crease)
-    thick = Vs.ravel()[flat] / (side * vx / MM) ** 2 / HV.PACKING              # mm
+    thick = Vs.ravel()[flat] / (side * vx / MM) ** 2 / (STACK_PACKING or HV.PACKING)   # mm
     thick = np.minimum(thick, STACK_MAX_MM)
     a_ = arc.ravel()
     amax = ndimage.gaussian_filter(ndimage.maximum_filter(A, side + 2, mode='constant'), STACK_SOFT, mode='constant').ravel()[flat]

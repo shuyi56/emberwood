@@ -260,6 +260,15 @@ def main():
     C = T + nT * BASE_OFF_MM * MM
     PS.TIE = dict(c=C, t=nT)
     PS.TIED_LIFT = lifted_start
+    # THE STACK (John, 2026-12-03, "Go ahead"): the fullness between the crown and the bun is the hair's own thickness,
+    # flux through the cut x one hair's section / packing (docs/hair/ponytail-recipe.md step 6). The packing is loose hair
+    # over the head, 0.165 (groom.py PACKING, CALIBRATED; the photo's bun itself measures 0.17), and the sides keep their
+    # whole stack: the ponytail's STACK_SIDES 0.15 is its hand pulling the sides sleek, which a loosened low bun does not
+    # have (ghd: "loosen"; Modern Salon: "pinch and pull the hair around the bun"). No cap but the flux's own.
+    if '--sleek-stack' not in a:
+        PS.STACK_PACKING = PF.PHI_LOOSE
+        PS.STACK_SIDES = 1.0
+        PS.STACK_MAX_MM = 40.0
     if '--slack' in a:                                              # EXPERIMENTAL: the loosened pull (see LOOSEN)
         PS.SLACK = float(a[a.index('--slack') + 1])
     print('bun base z %.3f, radius %.1f mm, %.1f mm off the skin' % (C[2], radius / MM, BASE_OFF_MM), file=sys.stderr)
