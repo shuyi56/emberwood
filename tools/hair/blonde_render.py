@@ -21,6 +21,16 @@ import hair_blonde as HB, groom_full_render as GF
 VIEWS = dict(front=0, three=45, side=90, back3q=135, back=180)
 
 
+def shoulder(img, L_knee, L_top):
+    """Roll the luminance off above L_knee toward L_top (L*), scaling RGB alike so hue and chroma ratios hold."""
+    Yl = lambda L: ((L + 16) / 116) ** 3
+    k, top = Yl(L_knee), Yl(L_top)
+    Y = img @ np.array([0.2126, 0.7152, 0.0722])
+    over = np.maximum(Y - k, 0)
+    Yn = np.where(Y > k, k + over / (1 + over / (top - k)), Y)
+    return img * (Yn / np.maximum(Y, 1e-9))[..., None]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('asset'); ap.add_argument('out'); ap.add_argument('--lift-dir', required=True)
@@ -33,6 +43,10 @@ def main():
     # With --exposure 1.7, set to the reference photo's soft light: hair lightness p10/50/90 49/61/75 on the back
     # (photo 41/64/75), 52-61% of the hair above L* 60 (photo 61%). Yellow reads as yellow only when light: at 0.28 / 1.5
     # only 29% was above L* 60 and the same hue and chroma read khaki (John 2026-12-03 "why does it still not look yellow")
+    ap.add_argument('--shoulder', default='70,82')   # L* knee and ceiling of a highlight roll-off (luminance only, hue and
+    # chroma kept): at exposure 1.7 9-20% of the hair rendered above L* 78 against 1.7% in the photo, cream-white streaks
+    # (John 2026-12-03 "the render is not picking up yellows"). The mannequin renders' AgX also rolls highlights off;
+    # 'none' turns it off
     ap.add_argument('--spec', type=float, default=1.0)    # render.SPEC_GAIN for a dyed groom. render's 1.7 was set for the brunette's
     # crest contrast (2026-11-30); on blonde its white R lobe bleached the lit yellows (John 2026-12-03, "lit too much like white"):
     # highlight chroma 11-12 against the photo's 15-16. At 1.0 the highlights keep 0.8-0.9 of the body's chroma, as the photo's do
@@ -98,8 +112,11 @@ def main():
         az = VIEWS[v]
         def make():
             cv = RD.Canvas(a.size, az, box); bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
-            return (RD.to_srgb(a.exposure * RD.render_hair(cv, allp, 'clay' if a.mode != 'full' else 'full', bg, zb, H)) * 255).astype(np.uint8)
-        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies, a.mode, a.exposure), make, keep=16)
+            img = a.exposure * RD.render_hair(cv, allp, 'clay' if a.mode != 'full' else 'full', bg, zb, H)
+            if a.shoulder != 'none':
+                img = shoulder(img, *[float(v) for v in a.shoulder.split(',')])
+            return (RD.to_srgb(img) * 255).astype(np.uint8)
+        t = time.time(); im = SC.cached(cache, 'view', (akey, dk, rk, az, box, a.size, a.copies, a.mode, a.exposure, a.shoulder), make, keep=16)
         print('view %s %.0f s' % (v, time.time() - t), flush=True)
         Image.fromarray(im).save(os.path.join(a.out, '%s.png' % v)); out.append(im)
     Image.fromarray(np.concatenate(out, 1)).save(os.path.join(a.out, 'row.png'))

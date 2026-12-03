@@ -87,6 +87,10 @@ BLEACH_LAB = (58.6, 9.02, 27.71)          # bleached Caucasian hair, CIELAB (Cos
 TONER_C = 17.0                           # the toned blonde's chroma: John's reference photo, lit hair, 14-18 (round 3,
                                          # photo-vs-render.png), inside the light-hair cluster of Mengel-From et al. 2009
                                          # (b* 9.7-19.9)
+TONER_H_CURVE = ((40.0, 52.0), (55.0, 62.0), (72.0, 75.0))   # the toned hue by the hair's lightness (L*, hue): John's
+                                         # photo climbs from 50 in the shade to 60 in the mid tones and 72 in its brightest
+                                         # strands (yellow-diagnosis.png); John 2026-12-03 chose "yellow lights, warm shade"
+                                         # with "slightly more yellow", so the top is 75. Interpolated, held past the ends
 TONER_H = 68.0                           # the toned blonde's hue. John's reference photo, lit hair, 60-63 (round 3); then
                                          # John 2026-12-03 "make it slightly more yellow": 68, the photo's brightest hair
                                          # (p95-p99 hue 65-67) and inside the light-hair cluster of Mengel-From et al. 2009
@@ -113,11 +117,21 @@ END_FROM = 0.55          # STYLE: the ends' extra lift grows from this share of 
 ROOT_FULL_MM, MELT_FRONT_MM, MELT_BACK_MM = 25.0, 51.0, 76.0     # OpenTextBC; Park (2 in front/sides, 3 in back)
 MELT_JIT = 0.3          # STYLE: each strand's smudge length +-30%: a flat 76 mm edge drew a band across the back (draft r2)
 FRAME_ROOT_MM = 8.0      # STYLE: the face frame left out of the smudge: only a touch at the very root
-ROOT_LV, LOW_LV = 6.0, 7.0                        # 6N shadow root (within 2-3 levels of the gloss, Faye); lowlights
-                                                  # at 7 (7NV + 7NA, behindthechair.com "Neutral balayage" tip 5)
+ROOT_LV, LOW_LV = 6.0, 7.0                        # 6NV shadow root over a filler (within 2-3 levels of the gloss, Faye); lowlights
+                                                  # at 7 (7NW: ROOT_DYE, LOW_DYE; round 3 was 7NV + 7NA, behindthechair.com "Neutral balayage" tip 5)
 LOW_SHARE, LOW_SHARE_UNDER = 0.15, 0.35           # STYLE
-LOW_DYE = 0.5 * _n(EU) + 0.25 * _n(VIOLET) + 0.25 * _n(BLUE)   # 7NV + 7NA in equal parts (round 3: the golden lowlight
-                                                                 # left level 6-7 hair orange, read salmon-pink lit)
+# the shadow root and the lowlights: N with gold-copper (W) and a touch of violet (V) over the filler, not N alone or ash.
+# N alone on lifted hair came out hue 78-82 (khaki), 7NV + 7NA hue 62 at chroma 10 (mushroom): neutral or cool brown over
+# a pale yellow canvas goes green or muddy (OpenTextBC Hair Colour level 2, ch. 7 "Corrective colour": blue + yellow =
+# green; behindthechair.com "Why filling blonde hair is a must before going darker": fades "green, mushroom brown").
+# Round 3g tried N + half W: hue right (59-61) but chroma 26 (photo 17), the root read salmon. The shares below are
+# solved (fill_test3) for the photo's hue and chroma at the root's and the lowlights' lightness: hue 59 C 17 at L* 47
+# (level 6), hue 61 C 17.5 at L* 57 (level 7). The root's warmth comes from the filler, so it wants no copper and a
+# violet touch to hold the chroma down (an NV / NB root); the lowlights want the copper.
+ROOT_DYE = 0.725 * _n(EU) + 0.05 * TONER_W + 0.225 * _n(VIOLET)
+LOW_DYE = 0.575 * _n(EU) + 0.35 * TONER_W + 0.075 * _n(VIOLET)
+FILL_LEVELS = 2          # before going darker the lifted hair is filled back to its underlying pigment "two levels lighter than our
+                         # target" (OpenTextBC ch. 7, tint-back): the root (6) is filled to 8, the lowlights (7) to 9
 END_TONER_GOLD = 0.25    # 5 ml 9G in 20 ml (OpenTextBC)
 TONER_MAX_DROP = 1.0    # a level 9 gloss on level 9-10 hair: at most a level down (STYLE bound)
 POR_UPTAKE = 0.5         # STYLE: toner taken up by fully porous hair against average
@@ -220,7 +234,7 @@ class Tables:
         e = np.linspace(P.e0, 0, 400)[:, None]
         nat = lab(P.show(e * EU + P.p0 * PH)); o = np.argsort(nat[:, 0])
         self.natL, self.natC = nat[o, 0], np.hypot(nat[o, 1], nat[o, 2])
-        self.dep_root = self._deposit(NEUTRAL, ROOT_LV)
+        self.dep_root = self._deposit(ROOT_DYE, ROOT_LV)
         self.dep_low = self._deposit(LOW_DYE, LOW_LV)
         self.ton_mid, self.f_mid, self.w_mid = self._toner(0.0)
         self.ton_end, self.f_end, self.w_end = self._toner(END_TONER_GOLD)
@@ -243,6 +257,7 @@ class Tables:
         ws = np.linspace(0, 1, 5)                       # the warm side's copper share against gold (TONER_G to TONER_W)
         for i, x in enumerate(self.x):
             s = P.sigma(x); L0 = lab(P.show(s))[0]
+            Ht = float(np.interp(L0 - 0.5 * TONER_MAX_DROP * step, *zip(*TONER_H_CURVE)))   # (at about the toned lightness)
             best = None
             for f, w in [(f, w) for f in fs for w in (ws if f < 0 else ws[:1])]:
                 warm = (1 - w) * TONER_G + w * TONER_W
@@ -252,7 +267,7 @@ class Tables:
                 amax = brentq(Ld, 0, 50) if Ld(50) > 0 else 50.0
                 for a in np.linspace(0, amax, 41):        # (the hue nearest TONER_H, the chroma no more than TONER_C)
                     Lt = LC(a); C = np.hypot(Lt[1], Lt[2])
-                    err = abs((np.degrees(np.arctan2(Lt[2], Lt[1])) - TONER_H + 180) % 360 - 180) + 2 * abs(C - TONER_C) + 0.5 * a
+                    err = abs((np.degrees(np.arctan2(Lt[2], Lt[1])) - Ht + 180) % 360 - 180) + 2 * abs(C - TONER_C) + 0.5 * a
                     if best is None or err < best[2]:
                         best = (a, f, err, w)
             amt[i], fr[i], cw[i] = best[0], best[1], best[3]
@@ -333,9 +348,13 @@ def recipe(info, T, seed=7):
     up = (1 + POR_UPTAKE * por) * (1 + TONER_JIT * (2 * g.random(n) - 1))[sid]
     we = SF.sm(END_FROM, 1.0, t)
     P = T.P
+    # the filler: where the root or a lowlight goes on, the hair carries the underlying pigment of FILL_LEVELS over the target
+    xr = np.minimum(x, np.interp(ROOT_LV + FILL_LEVELS, T.lv, T.x_of_lv)); xl = np.minimum(x, np.interp(LOW_LV + FILL_LEVELS, T.lv, T.x_of_lv))
+    wlo = wl * (1 - wr)
+    x = x - wr * (x - xr) - wlo * (x - xl)
     sig = P.sigma(x)
-    sig = sig + (wr * T.at(T.dep_root, x))[:, None] * NEUTRAL
-    sig = sig + (wl * (1 - wr) * T.at(T.dep_low, x))[:, None] * LOW_DYE
+    sig = sig + (wr * T.at(T.dep_root, x))[:, None] * ROOT_DYE
+    sig = sig + (wlo * T.at(T.dep_low, x))[:, None] * LOW_DYE
     tm, te = T.at(T.ton_mid, x), T.at(T.ton_end, x)
     ton = (up * (1 - wr) * (1 - we) * tm)[:, None] * T.dye(x, False) + (up * (1 - wr) * we * te)[:, None] * T.dye(x, True)
     sig = sig + ton

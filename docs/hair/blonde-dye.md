@@ -167,3 +167,22 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
   on the back (photo 41/64/75), 2.9% clipping on the front. The photo itself measures hue 61, a beige-honey blonde. A
   yellower target would mean changing TONER_H.
 - Round 3f (John 2026-12-03, "make it slightly more yellow"): TONER_H 62 to 68. Back view: hue 61 to 67, chroma 18 to 19.5, median L* 61.
+
+## Round 3g-3h: warm shade (John 2026-12-03, "Yellow lights, warm shade")
+
+**Diagnosis.** The gloss hue curve (3f) made the lights yellow, but the shade stayed at hue 68-72 against the photo's 50-60.
+A flat render (fill only, no shading) showed the cause is the dye, not the light: the recipe's darker hair was cool.
+The shadow root (6N, pure eumelanin) came out hue 79 C 19 (khaki), the lowlights (7NV + 7NA) hue 62 C 10 (mushroom).
+Neutral or cool brown on a pale yellow canvas goes green or muddy. Stylists fill first (OpenTextBC Hair Colour level 2,
+ch. 7: a tint-back is needed at three or more levels darker, "fill to two levels lighter than our target"; "Blue +
+Yellow = Green"; behindthechair.com "Why filling blonde hair is a must before going darker": "green, mushroom brown").
+
+**Change.** `FILL_LEVELS = 2`: root and lowlight zones carry the underlying pigment of level 8 and 9 before the deposit.
+ROOT_DYE 0.725 N + 0.05 W + 0.225 V, LOW_DYE 0.575 N + 0.35 W + 0.075 V, solved by `tools/hair/dye_fill_solve.py` for the
+photo's hue and chroma at levels 6 and 7 (hue 59 C 17, hue 61 C 17.5). 3g (N + half W) hit the hue at chroma 26 and the
+root read salmon (rejection 333).
+
+**Numbers (back view, render vs photo by L\* band).** Hue L35/45/55/65/75: 3f 67/70/72/73/74, 3h 62/64/67/68/71, photo
+53/59/60/63/63. Chroma at L45: 3f 19.5, 3h 25.8, photo 17.2. Dye colours: root hue 59 C 17.4, lowlights 61 C 20.7.
+**Open.** The render adds 6-8 chroma over the dye in the dark band (root dye C 17, render C 25 there); the swatch gauge
+(flat sheet) showed no such gain, so it comes from the tinted shadow on deep, shaded hair.
