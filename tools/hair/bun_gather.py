@@ -116,15 +116,34 @@ def wavy_lift(paths, roots, hsdf, HR):
 # deep), and sweep the whole front, part and all, back to the bun.
 TEMPLE_TH = (0.75, 1.35)        # rad round the head from the front: the forehead's corner to the front of the ear (DRAFT,
                                 # by the creator's head: the ear's front edge is at about 1.4)
-TEMPLE_DEPTH_MM = 8.0           # front_locks.py round 5's temple section depth
+# How much hair the pieces hold (John, 2026-12-03: "Locks are too thin now fix the sectioning"). An 8 mm strip at the
+# temple held 0.2% of the hair (about 100 hairs a side): wisps. MEASURED on reference-bun2 (grid 250-360 x 120-400):
+# two tendrils and a shorter third a side, each about 10 px (0.04 head, 9 mm) wide at mid length, the group about
+# 25 px (0.1 head, 22 mm) where it leaves the mass at the temple. A 9 mm lock about 3 mm deep at loose packing 0.165
+# (ponytail_flow.PHI_LOOSE) of 80 um hairs holds about 1,000 hairs; 2.5 a side on about 100,000 hairs is 2.5% of the
+# hair, inside the ponytail recipe's 1 to 5% for loose locks. So the section is not a fixed depth: it is taken from the
+# hairline back, within the temple's band, until it holds LOOSE_SHARE of the hair on its side (stylists section by the
+# amount of hair a piece needs: Sam Villa's 1 to 1.5 in sections; here the amount is the photo's).
+LOOSE_SHARE = 0.025             # DERIVED above: the share of all the hair left out, both sides together
+TEMPLE_DEPTH_MM = None          # (set by temple_sections: the depth that holds LOOSE_SHARE)
 
 
 def temple_sections(B):
-    """0: tied; 1, 2: the temple pieces on her left and right (part_lift.sections' numbering by side)."""
-    P = B['P']
+    """0: tied; 1, 2: the temple pieces on her left and right (part_lift.sections' numbering by side). Each side's
+    piece is the temple band's roots nearest the hairline that together hold LOOSE_SHARE / 2 of all the hair."""
+    global TEMPLE_DEPTH_MM
+    P = B['P']; h = B['hairs']
     th = SF.theta(P)
-    m = (B['inside_mm'] < TEMPLE_DEPTH_MM) & (np.abs(th) > TEMPLE_TH[0]) & (np.abs(th) < TEMPLE_TH[1])
-    return np.where(m, np.where(P[:, 0] >= SF.AXIS[0], 1, 2), 0)
+    band = (np.abs(th) > TEMPLE_TH[0]) & (np.abs(th) < TEMPLE_TH[1])
+    out = np.zeros(len(P), int); depth = []
+    for sd, lab in ((1, 1), (-1, 2)):
+        ii = np.where(band & (np.sign(P[:, 0] - SF.AXIS[0] + 1e-12) == sd))[0]
+        ii = ii[np.argsort(B['inside_mm'][ii])]
+        c = np.cumsum(h[ii])
+        k = int(np.searchsorted(c, 0.5 * LOOSE_SHARE * h.sum())) + 1
+        out[ii[:k]] = lab; depth.append(float(B['inside_mm'][ii[min(k, len(ii)) - 1]]))
+    TEMPLE_DEPTH_MM = [round(d, 1) for d in depth]
+    return out
 
 
 COL = {'inner': (0x3b, 0x6f, 0xd1), 'middle': (0xe0, 0xa3, 0x2c), 'side_r': (0x2c, 0xa0, 0x6e), 'side_l': (0x9b, 0x4f, 0xd0),
@@ -251,7 +270,7 @@ def main():
     rep = dict(R['report'], stack=R.get('stack'), wavy_lift=lift_rep, timing=tm,
                base=dict(z=round(float(C[2]), 3), y=round(float(C[1]), 3), radius_mm=round(float(radius / MM), 1),
                          bun_z_measured=round(BUN_Z, 3)),
-               groups={k: int((g == k).sum()) for k in COL if k != 'base'})
+               groups={k: int((g == k).sum()) for k in COL if k != 'base'}, temple_depth_mm=TEMPLE_DEPTH_MM)
     rep['groups_hair_share'] = {k: round(float(B['hairs'][g == k].sum() / B['hairs'].sum()), 3) for k in rep['groups']}
     json.dump(rep, open(os.path.join(out, 'bun-gather.json'), 'w'), indent=1, default=float)
     np.savez_compressed(os.path.join(out, 'bun-gather-paths.npz'), paths=paths.astype(np.float32), groups=g.astype(str),
