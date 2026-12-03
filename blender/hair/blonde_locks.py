@@ -2,7 +2,7 @@
 hair in blender, cheap locks, only want to see color").
 
     python3 rq_run.py --quality check -- blender/hair/blonde_locks.py --npz FILE [--views front,side,back] [--size 600]
-            [--samples 32] [--lock-mm 1.6] [--copies 3] [--spread-mm 2.5] [--sky 1.0] --out DIR
+            [--samples 32] [--lock-mm 1.6] [--copies 3] [--spread-mm 2.5] [--sky 1.2] [--sun 1.5] --out DIR
 
 FILE from tools/hair/blonde_blender_prep.py: the strands at 16 points each with the dye's linear colour per point, the
 mannequin head and body. The hair is the Principled Hair BSDF in its colour parametrisation (Chiang et al. 2016: the
@@ -23,7 +23,8 @@ NPZ, OUT = opt('--npz'), opt('--out', 'out')
 VIEWS = opt('--views', 'front,side,back').split(',')
 SIZE, SAMPLES, LOCK_MM = int(opt('--size', 600)), int(opt('--samples', 32)), float(opt('--lock-mm', 1.6))
 COPIES, SPREAD_MM = int(opt('--copies', 3)), float(opt('--spread-mm', 2.5))
-SKY = float(opt('--sky', 1.0))
+SKY = float(opt('--sky', 1.2))   # the fill; with SUN, set so the share of hair above L* 78 is the photo's (1.7%; 3h: 2.3/3.6/0.8%)
+SUN = float(opt('--sun', 1.5))   # John 2026-12-03 "fix these white moments": at 3.0, 15% of the front's curls went above L* 78 (dye tops at 76)
 AZ = dict(front=0, three=45, side=90, back3q=135, back=180)
 MM = 1 / 219.0                 # the groom's unit is the head height, 219 mm
 
@@ -86,7 +87,7 @@ def main():
     hair(d)
     # the mannequin light: a sun from render.LIGHT0's direction, a grey sky for the fill
     L = d['light'] / np.linalg.norm(d['light'])
-    sun = bpy.data.lights.new('Key', 'SUN'); sun.energy = 3.0; sun.angle = math.radians(8)
+    sun = bpy.data.lights.new('Key', 'SUN'); sun.energy = SUN; sun.angle = math.radians(8)
     so = bpy.data.objects.new('Key', sun); sc.collection.objects.link(so)
     so.rotation_euler = _aim(-L)
     w = bpy.data.worlds.new('World'); sc.world = w; w.use_nodes = True
