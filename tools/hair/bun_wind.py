@@ -51,7 +51,11 @@ import bun_block as BK  # noqa: E402
 
 MM = SF.MM
 HAIR_AREA_MM2 = 0.00385         # one hair's section, 70 um (root_solve.HR.HAIR_AREA_MM2)
-HAIR_MM = 428.0                 # bun_block --fit (k3): the length the photo's bun needs from this scalp (John chose "Match
+BUN_HAIR_CM3 = 100.0            # bun_block --fit (k3): the hair the photo's bun holds past the ties, at its packing 0.17
+HAIR_MM = None                  # derived: BUN_HAIR_CM3 / the tied section + this gather's mean way over the head (the rule
+#                                 that gave 428 mm with the old gather's 85 mm way; the one-sheet pull's way is 131 mm, so
+#                                 475 mm: John chose "Lengthen to 47.5 cm", 2026-12-03). The old value, with its note:
+HAIR_MM_K3 = 428.0                 # bun_block --fit (k3): the length the photo's bun needs from this scalp (John chose "Match
 #                                 the photo, longer hair", 2026-12-03)
 PACKING = 0.165                 # loose hair (ponytail_flow.PHI_LOOSE, CALIBRATED); the photo's whole bun measures 0.17
 WIDTH_OVER_THICK = 1.0          # a twisted lock is round (a rope); the 2.5 of knotted-bun-research.md is the loosened
@@ -563,6 +567,10 @@ def main():
     hp = SC.cached(cache, 'press', (SC.arr_key(G['head_paths'], lab), SC.arr_key(M['zskin']), SC.src_key(inspect.getsource(press)), PRESS_PACKING, PRESS_R_MM, PRESS_FADE_MM), press, keep=2)
     way0 = way
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
+    global HAIR_MM
+    if HAIR_MM is None:
+        HAIR_MM = float(round(BUN_HAIR_CM3 * 1000 / (wh.sum() * HAIR_AREA_MM2) + (way * wh).sum() / wh.sum()))
+    print('hair length %.0f mm (mean way %.0f mm)' % (HAIR_MM, (way * wh).sum() / wh.sum()), file=sys.stderr)
     rem = np.maximum(HAIR_MM - way, 5.0)
     ring = hp[:, -1]
     G = dict(G); G['head_paths'] = hp
