@@ -1,0 +1,29 @@
+"""EXPERIMENTAL (John 2026-12-03: "Creases are completely messed up now"). The traced lids left a dark trough
+round each eye. Three causes, three changes (sections: 8 angles through the eye against live, prof.py):
+
+1. Past the bony rim the loft took the bare head, which sits 2 to 5 mm behind the live skin field. The rim and
+   everything outside it now take the skin field (within 0.5 mm of live in all eight directions).
+2. The upper lid had no fold: the plate followed the 12 mm ball to its edge and the septum's sheet started there, so
+   the deepest point fell on the fold line, 4 to 5 mm behind live. The fold is now its own roll: the visible plate is
+   the tarsal show, 3.9 mm (Evans et al. 2021, PRS Global Open 9:e3666, women), measured to the roll's midline; the
+   skin turns forward off the plate by fold_over = 2.5 mm, half the pretarsal skin tucked under the fold (crease 8 to
+   10 mm in women, Kashkouli et al. 2017, J Curr Ophthalmol 29:154, less the 3.9 mm show), over a quarter ellipse; from
+   the crest a cubic runs to the rim at the skin field's depth and slope. Upper trough now within 1 mm of live.
+3. The iris lift (P.lift) raised the head's eye profile and the skin field's box with the ball, pulling the cheek
+   1 to 2 mm back and leaving a fleck on the brow. Only the ball moves now; the box's lower edge is pinned.
+
+A depth clamp (septum at most 1 mm behind the field) was tried first and rejected: it put a step at the fold line
+and raised the curvature peak from 2.7 to 13.
+
+    python3 tools/face-creator/apply-lid-fold.py FILES...      (after apply-traced-lids.py)"""
+import sys
+FILES = sys.argv[1:]
+REPL = [('head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, canthus_med_fwd: 2.5, lid_show: 4.5, fold_r: 1.2, fold_k: 0.6, fold_w: 6.0, fold_r_lo: 1.5, fold_k_lo: 0.8, rim_w: 40.0, rim_h: 35.0, tarsus_up: 8.0, tarsus_lo: 4.0, crease_w: 3.5, crease_cap: 3.0, canthus_r_med: 0.5, canthus_r_lat: 0.4,', 'head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, canthus_med_fwd: 2.5, lid_show: 3.9, fold_over: 2.5, fold_r: 1.2, fold_k: 0.6, fold_w: 6.0, fold_r_lo: 1.5, fold_k_lo: 0.8, rim_w: 40.0, rim_h: 35.0, tarsus_up: 8.0, tarsus_lo: 4.0, crease_w: 3.5, crease_cap: 3.0, canthus_r_med: 0.5, canthus_r_lat: 0.4,'), ('tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, tarsus_up: L.tarsus_up * e, canthus_med_fwd: L.canthus_med_fwd * e, lid_show: L.lid_show * e, fold_r: L.fold_r * e, fold_k: L.fold_k, fold_w: L.fold_w * e, fold_r_lo: L.fold_r_lo * e, fold_k_lo: L.fold_k_lo, rim_w: L.rim_w * e, rim_h: L.rim_h * e, tarsus_lo: L.tarsus_lo * e, crease_w: L.crease_w * e, crease_cap: L.crease_cap * e, lower_fold: L.lower_fold * e,', 'tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, tarsus_up: L.tarsus_up * e, canthus_med_fwd: L.canthus_med_fwd * e, lid_show: L.lid_show * e, fold_over: L.fold_over * e, fold_r: L.fold_r * e, fold_k: L.fold_k, fold_w: L.fold_w * e, fold_r_lo: L.fold_r_lo * e, fold_k_lo: L.fold_k_lo, rim_w: L.rim_w * e, rim_h: L.rim_h * e, tarsus_lo: L.tarsus_lo * e, crease_w: L.crease_w * e, crease_cap: L.crease_cap * e, lower_fold: L.lower_fold * e,'), ('var field = orbitSkinField(S, hy, [bx0, bx1, bz0, bz1], M, nh);', "var dzL = S.a > 0 ? S.lift / S.a : 0, field = orbitSkinField(S, hy, [bx0, bx1, bz0 - dzL, bz1], M, nh);      // (the span's box pinned to the head: the iris lift raises the ball, not the face around it)"), ('var cT = up0 ? S.lid_show * (0.55 + 0.45 * osm(0, 0.3, fr0[t])) : S.tarsus_lo * Math.sqrt(Math.max(0, 1 - uT0 * uT0));', 'var cT = up0 ? (S.lid_show - S.fold_r) * (0.55 + 0.45 * osm(0, 0.3, fr0[t])) : S.tarsus_lo * Math.sqrt(Math.max(0, 1 - uT0 * uT0));'), ('var hB = 1.0 * S.e, xr = LA[t][0] + ux0 * dR0, zr = LA[t][2] + uz0 * dR0, yb0 = headY(side * xr, zr); yBd.push(yb0); mB.push((headY(side * (xr + ux0 * hB), zr + uz0 * hB) - headY(side * (xr - ux0 * hB), zr - uz0 * hB)) / (2 * hB)); dRim.push(dR0);', 'var hB = 1.0 * S.e, xr = LA[t][0] + ux0 * dR0, zr = LA[t][2] + uz0 * dR0, yb0 = field(xr, zr); yBd.push(yb0); mB.push((field(xr + ux0 * hB, zr + uz0 * hB) - field(xr - ux0 * hB, zr - uz0 * hB)) / (2 * hB)); dRim.push(dR0);'), ('nw = D >= dRim[t] ? headY(side * x, z) : (2 * u3 - 3 * u2 + 1) * yC[t] + (u3 - 2 * u2 + uF) * Lr * (-fK * wC[t]) + (-2 * u3 + 3 * u2) * yBd[t] + (u3 - u2) * Lr * mB[t];', "nw = D >= dRim[t] ? field(x, z) : (2 * u3 - 3 * u2 + 1) * yC[t] + (u3 - 2 * u2 + uF) * Lr * (-fK * wC[t]) + (-2 * u3 + 3 * u2) * yBd[t] + (u3 - u2) * Lr * mB[t];\n        if (upT && D < dRim[t]) {\n          // (the upper fold as its own roll, apply-lid-fold.py, EXPERIMENTAL: the skin turns forward off the plate's edge by\n          // fold_over, half the pretarsal skin hidden under the fold (crease 8 to 10 mm, Kashkouli 2017, less the 3.9 mm\n          // tarsal show, Evans 2021), over a quarter ellipse dF across; from the crest the preseptal skin runs to the rim)\n          var hF = S.fold_over * wC[t], yCr = yC[t] - hF;\n          if (k <= KP + KF) { var sR = (k - KP) / KF; D = dC[t] + dF * (1 - Math.cos(0.5 * Math.PI * sR)); x = LA[t][0] + Ux[t] * D; z = LA[t][2] + Uz[t] * D; nw = yC[t] - hF * Math.sin(0.5 * Math.PI * sR); }\n          else { var L2 = Math.max(1e-6, dRim[t] - dC[t] - dF), v = (D - dC[t] - dF) / L2, v2 = v * v, v3 = v2 * v; nw = (2 * v3 - 3 * v2 + 1) * yCr + (-2 * v3 + 3 * v2) * yBd[t] + (v3 - v2) * L2 * mB[t]; }\n        }"), ('var zSn = warpInv(0.345) * HH, zEye = 0.525 * HH + EYE_LIFT + (P.socket ? P.lift : 0), prof = [];', 'var zSn = warpInv(0.345) * HH, zEye = 0.525 * HH + EYE_LIFT, prof = [];')]
+for f in FILES:
+    s = open(f).read()
+    for a, b in REPL:
+        if b in s and a not in s: continue
+        assert s.count(a) == 1, (f, a[:80])
+        s = s.replace(a, b)
+    open(f, 'w').write(s)
+    print(f, 'ok')
