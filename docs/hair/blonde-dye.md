@@ -161,3 +161,8 @@ where the upper sections fall over the lower ones (open-exam-prep, cosmetology 7
   15-16 in the photo's brightest hair. blonde_render.py now uses SPEC_GAIN 1.0 and exposure 1.5 (the light's
   strength). Back view: median L* 53, chroma 17.5, hue 61 (photo 64 / 17 / 61). Chroma by band: 14 to 18 (photo 14 to
   18). The brightest 1% stays at chroma about 16. At exposure 2.0, 6% of the front's hair clipped to white.
+- Round 3e (John 2026-12-03, "why does it still not look yellow"). Hue and chroma already matched the photo, but only
+  29% of the hair rendered above L* 60, against the photo's 61%, and a yellow that dark reads khaki. blonde_render now
+  defaults to fill (DIFF_FLOOR) 0.6 and exposure 1.7, set to the photo's soft light: hair lightness p10/50/90 49/61/75
+  on the back (photo 41/64/75), 2.9% clipping on the front. The photo itself measures hue 61, a beige-honey blonde. A
+  yellower target would mean changing TONER_H.

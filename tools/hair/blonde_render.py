@@ -27,8 +27,12 @@ def main():
     ap.add_argument('--views', default='front,side,back'); ap.add_argument('--size', type=int, default=600)
     ap.add_argument('--copies', type=int, default=3); ap.add_argument('--natural', action='store_true')
     ap.add_argument('--close', action='store_true')
-    ap.add_argument('--exposure', type=float, default=1.5)   # linear scale on the image before sRGB (the light's strength):
+    ap.add_argument('--exposure', type=float, default=1.7)   # linear scale on the image before sRGB (the light's strength):
     # 1.5 brings the median to L* 53-55 against the photo's 64 with no clipping; 2.0 clipped 6% of the front's hair to white
+    ap.add_argument('--floor', type=float, default=0.6)   # render.DIFF_FLOOR: the light that does not turn with the hair (fill).
+    # With --exposure 1.7, set to the reference photo's soft light: hair lightness p10/50/90 49/61/75 on the back
+    # (photo 41/64/75), 52-61% of the hair above L* 60 (photo 61%). Yellow reads as yellow only when light: at 0.28 / 1.5
+    # only 29% was above L* 60 and the same hue and chroma read khaki (John 2026-12-03 "why does it still not look yellow")
     ap.add_argument('--spec', type=float, default=1.0)    # render.SPEC_GAIN for a dyed groom. render's 1.7 was set for the brunette's
     # crest contrast (2026-11-30); on blonde its white R lobe bleached the lit yellows (John 2026-12-03, "lit too much like white"):
     # highlight chroma 11-12 against the photo's 15-16. At 1.0 the highlights keep 0.8-0.9 of the body's chroma, as the photo's do
@@ -72,7 +76,7 @@ def main():
     import render as RD
     from PIL import Image
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
-    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28; RD.COLOUR_SHADOW = not a.grey_shadow
+    RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = a.floor; RD.COLOUR_SHADOW = not a.grey_shadow
     if a.spec is not None:
         RD.SPEC_GAIN = a.spec
     RD.TOP_LAYER = bang[sid]
