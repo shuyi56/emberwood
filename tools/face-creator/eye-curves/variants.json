@@ -18,52 +18,52 @@
   "P": {
    "mrd1": 5.0,
    "mrd2": 6.0,
-   "peakPos": -0.18,
+   "peakPos": 0.11,
    "lowPos": 0.16,
    "softUp": 4,
    "softLo": 5,
    "tilt": 0.06
   },
   "g2": "v3",
-  "note": "round, open, bend spread"
+  "note": "round, open, bend spread; upper peak moved to 0.25 mm lateral of mid-pupil (Vaca et al. 2021): peaking 4 to 5 mm nasal raised the inner lid to 65-76 deg off the inner corner, a worried look with the point at the outer corner"
  },
  "Lifted": {
   "P": {
    "mrd1": 3.4,
    "mrd2": 4.8,
-   "peakPos": -0.27,
+   "peakPos": 0.11,
    "lowPos": 0.28,
    "softUp": 8,
    "softLo": 7,
    "tilt": 0.15
   },
   "g2": "v3",
-  "note": "outer corner 4 mm up, long outer slope"
+  "note": "outer corner 4 mm up, long outer slope; upper peak moved to 0.25 mm lateral of mid-pupil (Vaca et al. 2021): peaking 4 to 5 mm nasal raised the inner lid to 65-76 deg off the inner corner, a worried look with the point at the outer corner"
  },
  "Soft": {
   "P": {
    "mrd1": 4.0,
    "mrd2": 5.2,
-   "peakPos": -0.24,
+   "peakPos": 0.11,
    "lowPos": 0.22,
    "softUp": 6,
    "softLo": 6,
    "tilt": 0.04
   },
   "g2": "v3",
-  "note": "level corners, gentle"
+  "note": "level corners, gentle; upper peak moved to 0.25 mm lateral of mid-pupil (Vaca et al. 2021): peaking 4 to 5 mm nasal raised the inner lid to 65-76 deg off the inner corner, a worried look with the point at the outer corner"
  },
  "Hooded": {
   "P": {
    "mrd1": 3.0,
    "mrd2": 5.0,
-   "peakPos": -0.27,
+   "peakPos": 0.11,
    "lowPos": 0.26,
    "softUp": 9,
    "softLo": 6,
    "tilt": 0.1
   },
   "g2": "v3",
-  "note": "lower lid line, bend gathered"
+  "note": "lower lid line, bend gathered; upper peak moved to 0.25 mm lateral of mid-pupil (Vaca et al. 2021): peaking 4 to 5 mm nasal raised the inner lid to 65-76 deg off the inner corner, a worried look with the point at the outer corner"
  }
 }
