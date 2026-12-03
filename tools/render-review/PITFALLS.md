@@ -379,3 +379,54 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Build the join as one surface (a shared edge loop or a blend that follows the sphere's own turn) rather than a
   projection beyond the sphere's steep zone, check the groove value on both sides of the edge, and look at the inner corner from
   the front, the three-quarter and the side before the next round.
+
+## R022 Eyelid skin patched inside a block whose border does not agree with the head
+
+- **Seen:** 12 eye rejections on the Warden's rebuilt lids (2026-12-02 10:57Z to 2026-12-03 08:01Z, 3 by John), 9 of them one fault
+  moving round the lid. A height-field patch left a stair-stepped ridge at the nasal corner (11:14Z). A fold filled out to the carve
+  block's border and the skin was forced back onto the head, so a hard ellipse ringed the eye, and a wider blend changed nothing
+  because the ring was the border (11:47Z). Lifting the bed nasally opened a serrated gap at the inner corner (16:48Z) and two
+  ripples beside it (17:01Z). Rounding the corner pinched it (17:43Z), then moved the lids 0.4 to 1.0 mm off the photo (00:39Z).
+  Outside the orbital rim the loft used the raw head, 2-5 mm behind the live surface, and a dark trough ringed each eye
+  (01:19Z, John). Spoke rings left a pale line to the nose (02:06Z) and offset rings put a hook under the corner (03:14Z). The
+  rebuild then added a line from the outer corner (03:42Z) and handing the skin past the fold crest left a hollow band above the
+  fold (08:01Z).
+- **Spot:** The diff changes the lid, the corner or the socket inside a patch (carve block, height field, loft rings, a lifted
+  bed) and the patch's border, or its edge at the canthus, is not stated against the live head surface.
+- **Fix:** Fix the surface the patch ends on first: its border and everything outside the orbital rim must lie on the live skin
+  field (within 1 mm), and the patch must ease into it over the rim width. Then look at the corner and the border in the front,
+  the three-quarter, the side and from above in clay before judging the lid itself. After the second round on the same corner,
+  stop adjusting the corner and measure what the border does. Do not pick a new method (spokes, offsets, distance field, membrane)
+  until the previous one's border error is measured.
+
+## R023 Bun or gathered hair sized and lifted by one scalar after the solve
+
+- **Seen:** 9 rejections on the low bun (2026-12-03 02:14Z to 08:43Z, 2 by John). The inner layer was the hair rooted nearest the
+  base, which lay on top at its roots (r1, 02:14Z). A pill-shaped tuft stood at the front of the part (r2, 02:14Z) and temple face
+  pieces 8 mm deep held 0.2% of the hair (r3, 03:11Z). The tail axis turned the hair 91 degrees at the base (r6, 04:39Z), and root
+  lift pushed on after the solve humped every hair 20 mm and dived to the skin by 100 mm (r2-r5, 04:39Z). 3% slack gained 0.5 mm
+  of volume (r8, 04:48Z), a stack sized from flux raised the surface 0.8 mm (r9, 07:09Z), and three rope builds read as thin cords,
+  8 mm ropes for a 26 mm section, and two rings and four cords, with 68 cm3 of hair in a 590 cm3 outline (08:18Z to 08:43Z).
+- **Spot:** The diff shapes a bun, a tail or a gather with a lift, a slack, a packing or a stack value applied after the solve,
+  and the check is the outline of one view.
+- **Fix:** Put the lift and the base in the solve (the lifted start is the rest shape, the base lies on the skin with its axis along
+  the skin's normal), and size the form from the hair itself: its volume against the photo's outline volume, the surface height at
+  100 mm from the root and the sharpest turn at the base, in numbers before the render. If two rounds of one scalar gain under
+  1 mm, stop turning it; the missing volume comes from somewhere upstream (curl texture, side pieces as ribbons, length) and goes to
+  John as a diagnosis.
+
+## R024 Hair colour moved by one number on one region while the renderer shifts it elsewhere
+
+- **Seen:** 9 rejections on the blonde dye (2026-12-02 16:55Z to 2026-12-03 02:57Z, 4 by John). The scalp cap stayed dark brown and
+  showed between blonde strands (16:55Z), the toner met its chroma target by darkening the root to near black (16:55Z), and the
+  mid-length hair sat 16 degrees of hue from the skin (16:55Z). John then saw platinum and washed (17:22Z, back median L* 48), green
+  (17:26Z, hue 74-80 against the photo's 60-63 lit and 50-53 in shade), rose pink (00:47Z, front locks at chroma 24 against 14-18
+  because render.COLOUR_SHADOW tints per channel), and yellows lit like white (01:09Z, SPEC_GAIN 1.7 bleached the highlights to
+  chroma 11-12). Round 3g read salmon at the roots (02:02Z, chroma 26-29), and the Blender render had white patches on 15% of the
+  front curls (02:57Z).
+- **Spot:** The diff changes a dye, toner, gloss or lift value, or a renderer term (shadow tint, specular gain, exposure, sun), and
+  states the result as one lightness, chroma or hue at one place.
+- **Fix:** Check the colour against the photo in three bands (lit, mid, shadow) and at three places (roots, mid-length, front
+  locks), as lightness, chroma and hue together. First render a single-colour swatch under the mannequin light and require it to come
+  back as its own colour; only then move the dye. Change the dye or the renderer in a round, not both. Keep the toner from solving a
+  chroma target by darkening, and give the scalp cap the colour of the dyed root zone.
