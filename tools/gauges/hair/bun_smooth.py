@@ -35,6 +35,7 @@ FLOW_CELL_MM = 4.0
 SMOOTH_MM = 12.0
 OUTER_MM = 3.0
 LOBE_MM = 4.0
+RIM_MM = 10.0                   # the relief is read this far inside the footprint: the bun's own fall to the head at its rim is form, not a crease
 
 
 def unit(v):
@@ -91,7 +92,7 @@ def measure(bun, wb):
     foot = np.isfinite(h)
     from scipy.ndimage import binary_erosion, binary_fill_holes, maximum_filter
     foot = binary_fill_holes(foot)
-    inner = binary_erosion(foot, iterations=int(round(6 / CELL_MM)))
+    inner = binary_erosion(foot, iterations=int(round(RIM_MM / CELL_MM)))
     hh = np.where(np.isfinite(h), h, np.nan)
     hs = blur(hh, SMOOTH_MM / CELL_MM)
     rel = (hh - hs)[inner & np.isfinite(hh)]
