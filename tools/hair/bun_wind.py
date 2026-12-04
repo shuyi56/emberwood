@@ -23,7 +23,11 @@ Every hair in the result is one path from its root to its end, so the bun's hair
 bun_continuity's question answered by construction; here the hair counted through cuts of each lock against the hairs
 tied into it, and each hair's drawn length against its own).
 
+  8. pin it and let it settle into one mass (bun_settle.py, with --dome BLOCK/bun-block.npz, the photo's bun measured
+     by bun_block.py --fit).
+
     python3 tools/hair/bun_wind.py HEAD GATHER/bun-gather-paths.npz OUT --field-cache DIR --cache DIR [--quick]
+        [--dome BLOCK/bun-block.npz]
       OUT/bun-wind-coded.png     design colours: the middle pony and coil, each side piece, the face pieces
       OUT/bun-wind-clay.png      clay (not with --quick)
       OUT/bun-wind-section.png   section cuts: midline, 30 mm to her left, level through the base; and the coil's axis
@@ -676,6 +680,30 @@ def main():
     wound[mid, :CO['X'].shape[1]] = CO['X']
     for name, r in SD.items():
         k = pieces.index(name); wound[lab == k, :r['X'].shape[1]] = r['X']
+    # step 8: pinned and settled into one mass (bun_settle; research.md section 7.8): the hair spreads to the photo's
+    # packing inside the photo's measured bun (bun_block's dome, --dome), held by the pins, each hair its own length
+    if '--dome' in a:
+        import bun_settle as BS
+        t6 = time.time()
+        dz = np.load(a[a.index('--dome') + 1])
+        HHm = 1.0 / MM
+        dome = dict(P=dz['P'] * HHm, N=dz['N'], O=dz['O'] * HHm, n=dz['n'])
+        sv = np.zeros(hp.shape[:2]); sv[:, 1:] = np.linalg.norm(np.diff(hp, axis=1), axis=2) * HHm * wh[:, None] * HAIR_AREA_MM2
+        def skin(Y):
+            d_, g_ = HR._sample(sdf, Y * MM)
+            return d_ * HHm, BS._unit(g_)
+        def settle():
+            W2, srep = BS.settle(wound.astype(float) * HHm, wh, hp.reshape(-1, 3) * HHm, sv.ravel(), dome, skin,
+                                 log=lambda r: print('settle', r, file=sys.stderr))
+            return (W2 * MM).astype(np.float32), srep
+        skey = (SC.arr_key(wound), SC.arr_key(hp, wh), SC.arr_key(dz['P']), SC.src_key(open(BS.__file__).read()))
+        gauge_before = BS.gauges(wound.astype(float) * HHm, wh, np.array([pieces[l] for l in lab]), None, None, dome)
+        wound, srep = SC.cached(cache, 'settle', skey, settle, keep=2)
+        srep = dict(srep, before=gauge_before, after=BS.gauges(wound.astype(float) * HHm, wh, np.array([pieces[l] for l in lab]), None, None, dome))
+        tm['settle_s'] = round(time.time() - t6, 1)
+        print('settle', srep['before'], '->', srep['after'], file=sys.stderr)
+    else:
+        srep = None
     paths = strands(G, wound)
     group = np.array([pieces[l] for l in lab])
     kept = np.where(G['groups'] == 'kept')[0]
@@ -684,6 +712,8 @@ def main():
     hairs = np.r_[wh, G['hairs'][kept]]
     # gauges
     rep = dict(coil=CO['rep'], sides={k: v['rep'] for k, v in SD.items()})
+    if srep is not None:
+        rep['settle'] = srep
     full = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:n]])
     jump = np.array([np.linalg.norm(wound[k, 0] - hp[k, -1]) / MM for k in range(n)])
     rep['joined_to_root_share'] = round(float(wh[jump < 0.5].sum() / wh.sum()), 4)
