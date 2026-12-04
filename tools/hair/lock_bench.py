@@ -63,7 +63,7 @@ def tail_from_gather(path):
 PAL = [(0xe0, 0xa3, 0x2c), (0x2c, 0xa0, 0x6e), (0x9b, 0x4f, 0xd0), (0x2f, 0xc4, 0xd6), (0xd8, 0x3a, 0x6a), (0x8f, 0xd1, 0x3a), (0x4a, 0x6f, 0xd8)]
 
 
-def draw(X, r, rod, views, path, title='', coded=True, size=420, extra=None, head=None):
+def draw(X, r, rod, views, path, title='', coded=True, size=420, extra=None, head=None, col_id=None):
     """Orthographic views of the wisps as sphere chains, painter sorted. views: (label, right axis, up axis, toward-eye axis)."""
     from PIL import Image, ImageDraw
     tiles = []
@@ -82,7 +82,7 @@ def draw(X, r, rod, views, path, title='', coded=True, size=420, extra=None, hea
         for k in np.unique(rod):
             m = np.where(rod == k)[0]
             for f in (0.0, 0.5):
-                Xd.append(X[m[:-1]] * (1 - f) + X[m[1:]] * f); rd.append(r[m[:-1]] * (1 - f) + r[m[1:]] * f); kd.append(np.full(len(m) - 1, k))
+                Xd.append(X[m[:-1]] * (1 - f) + X[m[1:]] * f); rd.append(r[m[:-1]] * (1 - f) + r[m[1:]] * f); kd.append(np.full(len(m) - 1, k if col_id is None else col_id[m[0]]))
         Xd = np.concatenate(Xd); rd = np.concatenate(rd); kd = np.concatenate(kd)
         depth = Xd @ ax_e
         dn = (depth - depth.min()) / max(np.ptp(depth), 1e-9)

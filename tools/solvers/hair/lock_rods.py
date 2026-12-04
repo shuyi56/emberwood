@@ -151,8 +151,18 @@ class Sim:
         P[self.fixed] = X0[self.fixed]
         # contacts found once a substep
         rmax = float(self.r.max())
-        tree = cKDTree(P)
-        pr = tree.query_pairs(2.0 * rmax, output_type='ndarray')
+        # pairs among the moving nodes, and moving against fixed; never fixed against fixed (a laid, pinned bun is thousands
+        # of fixed nodes in contact: searching their pairs every substep cost five times the rest of the step)
+        mv = np.where(~self.fixed)[0]; fx = np.where(self.fixed)[0]
+        pr = np.zeros((0, 2), int)
+        if len(mv):
+            tm_ = cKDTree(P[mv])
+            q = tm_.query_pairs(2.0 * rmax, output_type='ndarray')
+            pr = np.c_[mv[q[:, 0]], mv[q[:, 1]]] if len(q) else pr
+            if len(fx):
+                sp = tm_.sparse_distance_matrix(cKDTree(P[fx]), 2.0 * rmax, output_type='ndarray')
+                if len(sp):
+                    pr = np.vstack([pr, np.c_[mv[sp['i']], fx[sp['j']]]])
         if len(pr):
             a, b = pr[:, 0], pr[:, 1]
             skip = self.contact_skip if self.contact_skip is not None else np.maximum(np.ceil((self.r[a] + self.r[b]) / np.maximum(self.L0.mean(), 1e-9)) + 1, 3)
@@ -220,8 +230,10 @@ class Sim:
         self._sn = int(cnt.max())
         first = np.r_[0, np.cumsum(cnt)[:-1]]
         pos = np.arange(len(self.si)) - first[self.rod[self.si]]                   # place of each pair along its rod
-        self._srow = self.rod[self.si]; self._scol = pos
-        self._smap = np.full((nrod, self._sn), -1); self._smap[self._srow, self._scol] = np.arange(len(self.si))
+        row = np.cumsum(cnt > 0) - 1                                               # only rods that have pairs get a row (a laid bun
+        self._srow = row[self.rod[self.si]]; self._scol = pos                      # rides as thousands of one-node rods: empty rows
+        self._smap = np.full((int((cnt > 0).sum()), self._sn), -1)                 # cost 70% of the step)
+        self._smap[self._srow, self._scol] = np.arange(len(self.si))
 
     def _stretch_direct(self, P, w):
         if not hasattr(self, '_smap'):
