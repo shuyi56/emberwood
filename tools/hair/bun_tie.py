@@ -319,6 +319,150 @@ def wind_section(q, W0, frozen, coll, grav, log):
                 feed=feed, stretch=S.stretch(), gi=gi)
 
 
+# The lay on a measured spiral (John's choice after five rounds of scripted hands failed, rejections 395 to 399).
+# Photo (ref4, unit = head top to earlobe = 156 mm): bun 0.891 x 0.704 units, eye 0.083 units below the bun's centre.
+LAY = dict(bun_w=0.891 * 0.156, bun_h=0.704 * 0.156, centre_y=0.083 * 0.156,
+           grow0=0.8, grow_turn=0.4,   # DRAFT: the loop's size along the spiral, as a share of the photo's centreline ellipse
+           ramp=0.6 * np.pi,           # DRAFT: the rope leaves the tie and reaches the loop over the first 108 degrees
+           lay_s=8.0, press_node_n=0.004)
+
+
+def twist_rope(W0, grav, log):
+    """The whole tail twisted TWIST_TURNS by a hand near its end, standing straight out of the tie (the bench's twist, on
+    her own tail). No weight while it is held up: the 3 N pull is 60 times the tail's weight."""
+    X = W0['X'].copy(); rod = W0['rod']; nh = W0['n']
+    S = LR.Sim(X, rod, W0['r'].copy(), nh, collide=None, gravity=(0, 0, 0), damp=8.0)
+    S.fixed[S.idx < 2] = True
+    gi = grip_index(rod)
+    grip = np.where((S.idx == gi) | (S.idx == gi + 1))[0]
+    c0 = X[S.idx < 2].mean(0)
+    H = LB.Hand(S, grip, (0, 0, 1.0))
+    s_of = S.idx * SEG
+    turns = 0.0; phi = LR.PHI_LOOSE
+    for it in range(int((TWIST_TURNS / TWIST_RATE + 3.0) / S.dt)):
+        turns = min(TWIST_TURNS, turns + TWIST_RATE * S.dt)
+        H.psi = 2 * np.pi * turns * SPIN
+        T = H.pull()
+        H.c = H.c + H.d * np.clip(0.02 * (PULL_N - T), -0.05, 0.05) * S.dt
+        H.slide(PULL_N, S.dt)
+        tau = 2 * np.pi * turns / max(float(np.linalg.norm(H.c - c0)), 1e-6)
+        phi = LR.packing_under(LR.twist_pressure(max(T, 0.0), tau))
+        if it % 20 == 0:
+            S.r[:] = LR.wisp_radius(nh, TIE_PACKING + (phi - TIE_PACKING) * sm(0, OPEN_M, s_of))
+        H.place(scale=float(np.sqrt(LR.PHI_LOOSE / phi))); S.step(1)
+        if it % 2000 == 0:
+            log('twist t %.1f turns %.2f pull %.2f phi %.3f stretch %.4f KE %.1e' % (S.t, turns, T, phi, S.stretch(), S.kinetic()))
+    core = (S.idx > 8) & (S.idx < gi - 4)
+    cl = np.array([S.X[S.idx == i].mean(0) for i in range(9, gi - 4)])
+    # the rope's radius: at each place along its axis, the farthest lock's outer edge from the section's centre (median along it).
+    # Measured against a centreline taken by node index it read 37.6 mm for a 27 mm rope (locks on a helix are out of step).
+    zi = np.round(S.X[:, 2] / SEG).astype(int); rr_ = []
+    for i in range(int(0.05 / SEG), int(0.2 / SEG)):
+        m = zi - zi[S.idx < 2].min() == i
+        if m.sum() >= 3:
+            cn = S.X[m].mean(0); rr_.append(float((np.hypot(*(S.X[m, :2] - cn[:2]).T) + S.r[m]).max()))
+    rope_r = float(np.median(rr_))
+    log('twisted: %.2f turns, rope radius %.1f mm, packing %.3f, stretch %.4f' % (turns, rope_r * 1000, phi, S.stretch()))
+    return dict(X=S.X.copy(), r=S.r.copy(), rope_r=rope_r, phi=phi, gi=gi, feed=H.feed.copy(), grip=grip, stretch=S.stretch())
+
+
+def spiral_path(c0, rope_r, n_seg, coll, lay):
+    """The rope's centreline laid: out of the tie, round one loop sized from the photo's bun less the rope's own width, and
+    on round outside it, lying on the head hair. Returns n_seg + 1 points SEG apart (true length kept)."""
+    a0 = max(lay['bun_w'] / 2 - rope_r, 0.6 * rope_r); b0 = max(lay['bun_h'] / 2 - rope_r, 0.6 * rope_r)
+    th = np.linspace(0, 6 * np.pi, 6000)
+    u = sm(0, lay['ramp'], th)
+    g = u * (lay['grow0'] + lay['grow_turn'] * th / (2 * np.pi))
+    ang = -np.pi / 2 + SPIN * th                                                   # it sets off down the head, as a tail hangs
+    x = c0[0] + g * a0 * np.cos(ang)
+    y = c0[1] + lay['centre_y'] * u + g * b0 * np.sin(ang)                         # the tie sits in the eye, 13 mm below the bun's centre
+    h = np.array([coll.height(xx, yy) for xx, yy in zip(x, y)])
+    z = c0[2] + (h + 0.9 * rope_r - c0[2]) * sm(0, 0.5 * lay['ramp'], th)
+    P = np.c_[x, y, z]
+    out = [P[0]]; j = 1
+    for k in range(n_seg):                                                         # walk it in chords of exactly SEG
+        prev = out[-1]
+        while j < len(P) - 1 and np.linalg.norm(P[j] - prev) < SEG:
+            j += 1
+        a_ = P[j - 1]; ab = P[j] - a_; f = a_ - prev
+        A = ab @ ab; B = 2 * (f @ ab); C = f @ f - SEG * SEG
+        t = (-B + np.sqrt(max(B * B - 4 * A * C, 0.0))) / (2 * A) if A > 0 else 1.0
+        out.append(a_ + float(np.clip(t, 0, 1)) * ab)
+    return np.array(out), (a0, b0)
+
+
+def lay_on_spiral(W0, TW, coll, grav, lay, log):
+    """Bend the twisted rope from straight onto the spiral without stretching it: each segment's direction turns from the
+    tie's axis to the spiral's (the same share of its angle every step), the rope's sections are carried rigidly with their
+    segment, and the lock solver runs all the while (contact with the head hair and between laps, inextensible locks, so
+    the locks slide to their own lengths). Then it is pinned. No hands."""
+    X = TW['X'].copy(); rod = W0['rod']; nh = W0['n']
+    S = LR.Sim(X, rod, TW['r'].copy(), nh, collide=coll, gravity=grav, damp=8.0)
+    S.fixed[S.idx < 2] = True
+    c0 = X[S.idx < 2].mean(0); rope_r = TW['rope_r']
+    # a node's section is its place along the rope's axis, not along its own lock: a lock on a helix is longer than the rope
+    # (by index, the guide stretched the rope along the curve 6 times over: lay 2, rejected by self)
+    st = np.maximum(np.round((X[:, 2] - c0[2]) / SEG).astype(int), 0)
+    nst = int(st.max()) + 1
+    C1, (a0, b0) = spiral_path(c0, rope_r, nst, coll, lay)
+    t1 = np.diff(C1, axis=0) / SEG; t1 /= np.linalg.norm(t1, axis=1)[:, None]      # nst segment directions
+    ez = np.array([0, 0, 1.0])
+    ang = np.arccos(np.clip(t1 @ ez, -1, 1)); axs = np.cross(ez, t1); an = np.linalg.norm(axs, axis=1)
+    axs = np.where(an[:, None] > 1e-9, axs / np.maximum(an, 1e-9)[:, None], np.array([1.0, 0, 0]))
+    def curve(lam):
+        a = ang * lam
+        t = ez[None] * np.cos(a)[:, None] + np.cross(axs, ez[None]) * np.sin(a)[:, None]
+        return np.vstack([c0, c0 + np.cumsum(t * SEG, axis=0)])
+    # the hand keeps its hold on the end all the way down: its nodes ride the guide rigidly, so the rope keeps the pull and the
+    # twist that bind it (let go, the locks drifted apart into a 147 mm deep tangle: lay 5, rejected by self)
+    hand = np.isin(np.arange(len(S.X)), TW['grip']); root = S.fixed.copy()
+    S.fixed[hand] = True
+    n = int(lay['lay_s'] / S.dt); Cp = curve(0.0); mv = ~S.fixed; car = ~root
+    # the rope as twisted stands on its own centreline, not exactly on the axis: carry the offset
+    kx = axs[st]
+    cnt_st = np.maximum(np.bincount(st, minlength=nst), 1)[:, None]
+    def centres():
+        c = np.zeros((nst, 3)); np.add.at(c, st, S.X); return c / cnt_st
+    def hold(Gd):
+        # each section's centre is drawn to its guide point; the pull is smoothed along the rope so neighbouring sections
+        # are never moved apart (snapping each to the bare curve stretched the locks 2.9x in one step: lay 3, rejected by self)
+        d = Gd - centres()
+        k = np.ones(7) / 7.0
+        d = np.stack([np.convolve(np.pad(d[:, j], 3, mode='edge'), k, mode='valid') for j in range(3)], -1)
+        S.X[mv] += 0.5 * d[st][mv]
+    Gd = centres()                                                                  # the guide starts on the rope as twisted
+    for it in range(n):
+        f = (it + 1) / n; lam = f * f * (3 - 2 * f); f0 = it / n; lam0 = f0 * f0 * (3 - 2 * f0)
+        Cn = curve(lam)
+        da = (ang * (lam - lam0))[st]
+        rel = S.X - Cp[st]
+        cs = np.cos(da)[:, None]; sn = np.sin(da)[:, None]
+        rel = rel * cs + np.cross(kx, rel) * sn + kx * (kx * rel).sum(1)[:, None] * (1 - cs)
+        mv = ~S.fixed
+        S.X[car] = (Cn[st] + rel)[car]
+        dg = ang * (lam - lam0); gr = Gd - Cp[:nst]; cg = np.cos(dg)[:, None]; sg = np.sin(dg)[:, None]
+        Gd = Cn[:nst] + gr * cg + np.cross(axs, gr) * sg + axs * (axs * gr).sum(1)[:, None] * (1 - cg)
+        Cp = Cn
+        # a light press on the head as it comes down (it lies there under the pins afterwards)
+        S.ext[:] = 0.0; S.ext[mv, 2] = -lay['press_node_n'] * lam
+        S.step(1)
+        # the guide holds each section's centre on the curve (the locks stay free to turn, slide and pack round it): carried
+        # by increments alone, the rope sprang back as fast as it was bent (lay 1: 206 mm off the spiral, rejected by self)
+        hold(Gd)
+        if it % 1000 == 0:
+            log('lay t %.1f bend %.2f stretch %.4f KE %.1e pen %.1f mm' % (S.t, lam, S.stretch(), S.kinetic(), S.stats['pen_max'] * 1000))
+    for it in range(int(1.0 / S.dt)):                                               # held pressed a second, then pinned
+        S.step(1)
+        hold(Gd)
+    S.ext[:] = 0.0
+    held = (S.idx == TW['gi']) | (S.idx == TW['gi'] + 1)
+    cen = centres()
+    off = np.linalg.norm(cen - C1[:nst], axis=1)
+    log('laid: stretch %.4f, off the spiral p50 %.1f max %.1f mm, loop centreline %.0f x %.0f mm' % (S.stretch(), np.median(off) * 1000, off.max() * 1000, 2 * a0 * 1000, 2 * b0 * 1000))
+    return dict(X=S.X.copy(), r=S.r.copy(), pressed=np.zeros(len(S.X), bool), held=held, wound=0.0, why='laid on the spiral', rope_r=rope_r, phi=TW['phi'],
+                feed=TW['feed'], stretch=S.stretch(), gi=TW['gi'], path=C1, pin_nodes=np.where((st % int(round(PIN_EVERY_M / SEG)) == 0) & (st >= 4))[0], off_mm=[float(np.median(off)) * 1000, float(off.max()) * 1000])
+
+
 def wisp_sections(X, r, col_id, coll, path, title):
     """Contour sheet of the wound wisps: three cuts, each wisp the plane crosses drawn as its disc in its section's colour,
     the head hair's surface as a line, 20 mm bar. Coil frame: x across, y up the head, z out of the head."""
@@ -360,6 +504,11 @@ def settle_all(W0, secs, coll, grav, log):
         for i in range(step, int(S.idx[S.rod // WISPS == q].max()) - 2, step):
             m = np.where((S.rod // WISPS == q) & (S.idx == i))[0]
             pins.append(int(m[np.argmin(S.X[m, 2])]))
+    if 'pin_nodes' in secs[0]:
+        # a hairpin goes through the rope: every lock is held at each pin's place, an inch apart (herhairdo). One lock pinned
+        # per place let the other six spring 108 mm off the head (lay 4, rejected by self): a lock bends under its own weight
+        # over 5 cm (Goldstein 2012), so a 4 cm loop does not hold itself.
+        pins = list(secs[0]['pin_nodes'])
     pins = np.array(pins); S.fixed[pins] = True
     X0 = S.X.copy()
     for it in range(int(SETTLE_S / S.dt)):
@@ -464,11 +613,17 @@ def main():
         return dict(X=X, rod=rod, r=r, n=n, base=base, sec=sec, wisp=wisp, P=P)
     t1 = time.time()
     W0 = SC.cached(cache, 'tie-wisps', (SC.arr_key(hp, wh, rem), code, SC.src_key(inspect.getsource(assign)), SC.src_key(inspect.getsource(start_wisps))), wisps0, keep=3)
-    secs = []; key = (SC.arr_key(W0['X'], W0['r']), SC.arr_key(Hs), code, SC.src_key(inspect.getsource(wind_section)), SC.src_key(inspect.getsource(heightfield)))
-    for q in range(SECTIONS):
-        frozen = dict(X=np.vstack([s['X'] for s in secs]) if secs else np.zeros((0, 3)), r=np.concatenate([s['r'] for s in secs]) if secs else np.zeros(0))
-        key = (key, q)
-        secs.append(SC.cached(cache, 'tie-sec', key, lambda: wind_section(q, W0, frozen, coll, grav, log), keep=8))
+    if '--hands' in a:                                                             # the scripted hands (t1 to t5, rejected)
+        secs = []; key = (SC.arr_key(W0['X'], W0['r']), SC.arr_key(Hs), code, SC.src_key(inspect.getsource(wind_section)), SC.src_key(inspect.getsource(heightfield)))
+        for q in range(SECTIONS):
+            frozen = dict(X=np.vstack([s['X'] for s in secs]) if secs else np.zeros((0, 3)), r=np.concatenate([s['r'] for s in secs]) if secs else np.zeros(0))
+            key = (key, q)
+            secs.append(SC.cached(cache, 'tie-sec', key, lambda: wind_section(q, W0, frozen, coll, grav, log), keep=8))
+    else:
+        TW = SC.cached(cache, 'tie-twist', (SC.arr_key(W0['X'], W0['r']), code, SC.src_key(inspect.getsource(twist_rope))), lambda: twist_rope(W0, grav, log), keep=3)
+        key = (SC.arr_key(TW['X'], TW['r']), SC.arr_key(Hs), SC.file_key(LR.__file__), repr(sorted(LAY.items())), SC.src_key(inspect.getsource(lay_on_spiral)),
+               SC.src_key(inspect.getsource(spiral_path)), SC.src_key(inspect.getsource(heightfield)))
+        secs = [SC.cached(cache, 'tie-lay', key, lambda: lay_on_spiral(W0, TW, coll, grav, LAY, log), keep=6)]
     tm['wind_s'] = round(time.time() - t1, 1); t2 = time.time()
     ST = SC.cached(cache, 'tie-settle', (key, SC.src_key(inspect.getsource(settle_all))), lambda: settle_all(W0, secs, coll, grav, log), keep=4)
     tm['settle_s'] = round(time.time() - t2, 1)
