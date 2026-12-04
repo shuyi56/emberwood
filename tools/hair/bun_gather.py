@@ -360,7 +360,13 @@ def main():
         PS.TIE_LABEL = piece_labels
         for t_ in PS.TIES[1:]:
             print('gather %-13s %-5s at' % (t_['name'], t_['route']), np.round(t_['T'], 3), 'axis', np.round(t_['t'], 2), file=sys.stderr)
-    PS.TIED_LIFT = lifted_start
+    # --taut (John, 2026-12-04: "Something is wrong with how you gather the hair rethink foundation", "Why are these lines
+    # not converging"; research.md 7.11): tied hair is under tension and lies on the head; the loose groom's blow-dry
+    # lift is NOT carried into it. With the lift the head hair's surface stood 18 to 21 mm off the skin from 85 mm out
+    # and stepped down 17 mm before the bun. The fullness left is the stack (the hair's own count over its packing),
+    # which thickens toward the tie. Overrides John's earlier "Start working from our current lifted roots" for the
+    # tied hair; the face pieces left out keep their lift.
+    PS.TIED_LIFT = None if '--taut' in a else lifted_start
     # THE STACK (John, 2026-12-03, "Go ahead"): the fullness between the crown and the bun is the hair's own thickness,
     # flux through the cut x one hair's section / packing (docs/hair/ponytail-recipe.md step 6). The packing is loose hair
     # over the head, 0.165 (groom.py PACKING, CALIBRATED; the photo's bun itself measures 0.17), and the sides keep their
