@@ -138,6 +138,9 @@ LOOP_WHOLE = True               # a pulled loop lifts the whole band off what is
 #                                 pulled only the band's outer half: no hole, the bun read tight)
 BALL_LOOP_LEN_MM = 64.0         # MEASURED: half the circumference of the photo's 41 mm loop, the band length a C-loop takes
 BALL_LOOP_PULL_MM = 22.0        # MEASURED: the loop stands its 15 mm hole plus 7 mm (a band settles into its hole) off the bun
+PETALS = False                  # --petals: each section looped as pinned C-loops (petal_way) instead of the whorl's arms
+PETAL_TOP_DEG, PETAL_RIM_DEG, PETAL_FOOT_DEG, PETAL2_TOP_DEG = 8.0, 80.0, 86.0, 18.0   # DRAFT: the loops' ends, from the bun's axis
+PETAL_FOOT_R = 0.4              # DRAFT: the foot pinned this close to the base (share of the bun's radius): "close to the base"
 BALL_TUCK_DEG = 25.0            # DRAFT: how far up from the rim an arm on the nape side starts (it turns up under the bun)
 BALL_APEX_PAST_DEG = 15.0       # DRAFT: how far past the axis the centre loop runs before it turns in
 PULL_AT = ((0.45,), (0.45,), (0.45,), (0.45,))   # where on each outer arm a loop is pulled (share of the arm from the rim):
@@ -340,6 +343,39 @@ class Ball:
         return (self.D @ d) > np.cos(max(ang, np.radians(2.5)))
 
 
+def petal_way(psi, spin, layer, A, Rm, t0):
+    """A section as a stylist loops it (w32; John chose "Rebuild as pinned C-loops", 2026-12-04): up off the tie by the
+    bun's middle, over the bun's face in a C to the head in its own sector, back in under itself to the base, where its
+    foot is pinned; then what is left goes up again as a second, smaller C between this sector and the next (over or under
+    the neighbour by place: "above or below the previous wrap", Glam) and its end is tucked into the middle and pinned.
+    herhairdo: "loop each one into a C-shape and pin it close to the base"; Glam: "secure with bobby pins below the bun";
+    Gaboury: "tucking the twist under itself". The four sections leave the tie together, so the middle is the tail's own
+    stem: the knot is held at its centre and at every foot (John: "Knots need to be held together more")."""
+    r_out = 1.0 - 0.5 * t0 / Rm
+    # the second C lies over the gap between this section and the next, on top (w32a laid half of them under: the bun read
+    # as four lobes with a gap on every diagonal, 13 mm deep where the photo's dome is 78 mm)
+    r2 = r_out + 0.4 * t0 / Rm
+    # a loop on the nape side turns in higher, under the bun (w32a's lower loops ran to the dome's rim where the skull falls
+    # away and drooped 30 mm below it; the tuck that fixed w31a's bottom)
+    rim = PETAL_RIM_DEG - BALL_TUCK_DEG * max(0.0, -np.sin(psi))
+    rim2 = PETAL_RIM_DEG - BALL_TUCK_DEG * max(0.0, -np.sin(psi + spin * np.pi / LOOPS_N))
+    R = np.radians
+    def seg(th0, th1, r0, r1, p0, p1, n):
+        v = np.linspace(0, 1, n)
+        return th0 + (th1 - th0) * v, r0 + (r1 - r0) * sm(0, 1, v), p0 + (p1 - p0) * v
+    half = np.pi / LOOPS_N                                              # half a sector
+    S = [seg(R(PETAL_TOP_DEG), R(PETAL_TOP_DEG), 0.25, r_out, 0.0, 0.0, 60),                 # up the middle (the stem)
+         seg(R(PETAL_TOP_DEG), R(rim), r_out, r_out, 0.0, 0.25 * half, 200),        # over the face to the head
+         seg(R(rim), R(rim + 6.0), r_out, PETAL_FOOT_R, 0.25 * half, 0.5 * half, 60),   # in under itself: the foot pin
+         seg(R(rim + 6.0), R(rim2), PETAL_FOOT_R, r2, 0.5 * half, 1.0 * half, 60),     # the second C rises
+         seg(R(rim2), R(PETAL2_TOP_DEG), r2, r2, 1.0 * half, 1.25 * half, 200),     # over, toward the middle
+         seg(R(PETAL2_TOP_DEG), R(5.0), r2, 0.3, 1.25 * half, 1.4 * half, 60),                # the end tucked into the middle
+         seg(R(30.0), R(30.0), 0.3, 0.3, 1.4 * half, 1.4 * half + 6.0, 300)]                  # any more: round the stem
+    th_ = np.concatenate([q[0] for q in S]); r_ = np.concatenate([q[1] for q in S]); ph_ = psi + spin * np.concatenate([q[2] for q in S])
+    d = np.stack([np.sin(th_) * np.cos(ph_), np.sin(th_) * np.sin(ph_), np.cos(th_)], -1)
+    return r_[:, None] * A * d, (60, 259)
+
+
 def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0, apex=False, layer=0):
     """One section wound on the ball: its centre line (coil frame, mm) and every hair's path past the tie."""
     A = np.array(BALL_AXES_MM); Rm = float(A.mean())
@@ -402,12 +438,15 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0, ape
         lo, hi = (mid_, hi) if arm_len(mid_) < want else (lo, mid_)
     c_in = 0.5 * (lo + hi)
     P, e_ = way(c_in)
+    arm_idx = (1, n0_ + 298)
+    if PETALS:
+        P, arm_idx = petal_way(psi0, spin, layer, A, Rm, t[lead_n])
     al_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
     cl = np.zeros((len(s), 3)); rho = np.zeros(len(s))
     sq = np.clip(s[lead_n:] - LEAD_MM, 0, al_[-1])
     for k in range(3):
         cl[lead_n:, k] = np.interp(sq, al_, P[:, k])
-    s_arm = (LEAD_MM + al_[1], LEAD_MM + al_[n0_ + 298])                # the outer arm, over the bun's face, by s
+    s_arm = (LEAD_MM + al_[arm_idx[0]], LEAD_MM + al_[arm_idx[1]])        # the outer arm, over the bun's face, by s
     cl_in = None
     if ENDS_OUT:
         cl_in = cl.copy()                                              # the path of the ends that stay in, pinned under the bun
@@ -838,7 +877,8 @@ def main():
     hp = SC.cached(cache, 'press' if '--no-press' not in a else 'nopress', (SC.arr_key(G['head_paths'], lab), SC.arr_key(M['zskin']), SC.src_key(inspect.getsource(press)), PRESS_PACKING, PRESS_R_MM, PRESS_FADE_MM), press, keep=2)
     way0 = way
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
-    global HAIR_MM, PACKING, ENDS_OUT, START_DEG, SPIN
+    global HAIR_MM, PACKING, ENDS_OUT, START_DEG, SPIN, PETALS
+    PETALS = '--petals' in a
     if '--rope-packing' in a:
         PACKING = float(a[a.index('--rope-packing') + 1])
     if HAIR_MM is None:
@@ -945,6 +985,8 @@ def main():
                 # way, bunched on one side and left the other 15 mm short: w31a, rejected by self)
                 par = (int(rk[q]) % 2) if BL is not None else (n_laid % 2)
                 SPIN = 1.0 if par == 0 else -1.0                            # back and forth
+                if PETALS:                                                  # every second C goes to the gap on the same side, so each
+                    SPIN = 1.0                                              # gap gets one (by place, two went to one gap and left one empty: w32b)
                 ring_i = n_laid * LOOP_RINGS // LOOPS_N                     # inner ring first
                 R0_SET = stem_all + (0.5 + ring_i) * t_sec
                 n_laid += 1
@@ -978,7 +1020,7 @@ def main():
             c0 = cls[0]
             return dict(X=X, s=c0['s'], cl=c0['cl'], t=c0['t'], w=c0['w'], th=c0['th'], R=c0['R'], lead=c0['lead'], c0=c0['c0'],
                         rep=dict(loops=reps), sec=sec)
-        lkey = (ckey, 'spin-by-place-2', '--ball' in a, '--waves' in a, SC.src_key(inspect.getsource(ball)), BALL_AXES_MM, BALL_IN_TOP_DEG, BALL_RIM_DEG, BALL_OUT_TOP_DEG, BALL_TILT_DEG, BALL_RING_DEG, BALL_WALK, WAVE_PITCH_MM, WAVE_AMP_MM, WAVE_SUBLOCKS, WISP_MM, WISP_CLEAR_MM, WISP_TUFT, WISP_WAVE_AMP_MM, PULL_PER_SECTION, '--no-pull' in a, BAND_W_MM, LOOP_WHOLE, BALL_LOOP_LEN_MM, BALL_LOOP_PULL_MM, BALL_APEX_PAST_DEG, PULL_AT, BALL_TUCK_DEG, WISP_SHARE, 'loops', LOOPS_N, LOOP_OFF_MM, LOOP_RINGS, LOOP_CLIMB_DEG, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM, '--no-loosen' in a)
+        lkey = (ckey, 'spin-by-place-3', '--ball' in a, '--waves' in a, SC.src_key(inspect.getsource(ball)), BALL_AXES_MM, BALL_IN_TOP_DEG, BALL_RIM_DEG, BALL_OUT_TOP_DEG, BALL_TILT_DEG, BALL_RING_DEG, BALL_WALK, WAVE_PITCH_MM, WAVE_AMP_MM, WAVE_SUBLOCKS, WISP_MM, WISP_CLEAR_MM, WISP_TUFT, WISP_WAVE_AMP_MM, PULL_PER_SECTION, '--no-pull' in a, BAND_W_MM, LOOP_WHOLE, BALL_LOOP_LEN_MM, BALL_LOOP_PULL_MM, BALL_APEX_PAST_DEG, PULL_AT, BALL_TUCK_DEG, WISP_SHARE, PETALS, PETAL_TOP_DEG, PETAL_RIM_DEG, PETAL_FOOT_DEG, PETAL2_TOP_DEG, PETAL_FOOT_R, SC.src_key(inspect.getsource(petal_way)), 'loops', LOOPS_N, LOOP_OFF_MM, LOOP_RINGS, LOOP_CLIMB_DEG, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM, '--no-loosen' in a)
         CO = SC.cached(cache, 'loops', lkey, loops, keep=2)
         loop_of = CO['sec']
         a = a + ['--no-loosen']                                         # (each loop is loosened as it is laid)
