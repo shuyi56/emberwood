@@ -322,9 +322,9 @@ def wind_section(q, W0, frozen, coll, grav, log):
 # The lay on a measured spiral (John's choice after five rounds of scripted hands failed, rejections 395 to 399).
 # Photo (ref4, unit = head top to earlobe = 156 mm): bun 0.891 x 0.704 units, eye 0.083 units below the bun's centre.
 LAY = dict(bun_w=0.891 * 0.156, bun_h=0.704 * 0.156, centre_y=0.083 * 0.156,
-           grow0=0.8, grow_turn=0.4,   # DRAFT: the loop's size along the spiral, as a share of the photo's centreline ellipse
+           seat=0.65,                  # DRAFT: the rope's centre this many of its radii above the head hair (0.9 left it standing off: lay 6)
            ramp=0.6 * np.pi,           # DRAFT: the rope leaves the tie and reaches the loop over the first 108 degrees
-           lay_s=8.0, press_node_n=0.004)
+           smooth_s=4.0, stroke_n=0.004, squeeze_n=0.05, lay_s=8.0, press_node_n=0.02)   # DRAFT press: 0.004 N a node did not flatten the rope (lay 6: 78 mm deep)
 
 
 def twist_rope(W0, grav, log):
@@ -356,28 +356,44 @@ def twist_rope(W0, grav, log):
     cl = np.array([S.X[S.idx == i].mean(0) for i in range(9, gi - 4)])
     # the rope's radius: at each place along its axis, the farthest lock's outer edge from the section's centre (median along it).
     # Measured against a centreline taken by node index it read 37.6 mm for a 27 mm rope (locks on a helix are out of step).
-    zi = np.round(S.X[:, 2] / SEG).astype(int); rr_ = []
-    for i in range(int(0.05 / SEG), int(0.2 / SEG)):
-        m = zi - zi[S.idx < 2].min() == i
-        if m.sum() >= 3:
-            cn = S.X[m].mean(0); rr_.append(float((np.hypot(*(S.X[m, :2] - cn[:2]).T) + S.r[m]).max()))
-    rope_r = float(np.median(rr_))
+    # (the farthest lock at each place read 27 mm, set by one stray lock; the locks stand as a touching ring of seven whose
+    # outer edge is at 21 mm, so the 75th percentile of centre distance + lock radius is used: lay 7)
+    zi = np.round(S.X[:, 2] / SEG).astype(int); zi -= zi[S.idx < 2].min(); prof = np.zeros(int(zi.max()) + 1)
+    for i in range(len(prof)):
+        m = zi == i
+        if m.sum() >= 2:
+            cn = S.X[m].mean(0); prof[i] = float(np.percentile(np.hypot(*(S.X[m, :2] - cn[:2]).T) + S.r[m], 75))
+        elif m.sum() == 1:
+            prof[i] = float(S.r[m][0])
+    for i in range(1, len(prof)):
+        prof[i] = prof[i] if prof[i] > 0 else prof[i - 1]
+    prof = np.convolve(np.pad(prof, 4, mode='edge'), np.ones(9) / 9, mode='valid')
+    rope_r = float(np.median(prof[int(0.05 / SEG):int(0.2 / SEG)]))
     log('twisted: %.2f turns, rope radius %.1f mm, packing %.3f, stretch %.4f' % (turns, rope_r * 1000, phi, S.stretch()))
-    return dict(X=S.X.copy(), r=S.r.copy(), rope_r=rope_r, phi=phi, gi=gi, feed=H.feed.copy(), grip=grip, stretch=S.stretch())
+    return dict(X=S.X.copy(), r=S.r.copy(), rope_r=rope_r, prof=prof, phi=phi, gi=gi, feed=H.feed.copy(), grip=grip, stretch=S.stretch())
 
 
-def spiral_path(c0, rope_r, n_seg, coll, lay):
-    """The rope's centreline laid: out of the tie, round one loop sized from the photo's bun less the rope's own width, and
-    on round outside it, lying on the head hair. Returns n_seg + 1 points SEG apart (true length kept)."""
+def spiral_path(c0, rope_r, prof, n_seg, coll, lay):
+    """The rope's centreline laid: out of the tie, once round a loop sized from the photo's bun less the rope's own width, and
+    the thinning end on round the same loop UNDER the first lap (L'Oreal step 6: the ends go round the base and are tucked
+    under the bun), so the first lap is lifted there by the end's thickness. It lies in the head hair's surface, not on it:
+    the centre is `seat` rope radii above it, the press and contact flatten the rest. Returns n_seg + 1 points SEG apart."""
     a0 = max(lay['bun_w'] / 2 - rope_r, 0.6 * rope_r); b0 = max(lay['bun_h'] / 2 - rope_r, 0.6 * rope_r)
     th = np.linspace(0, 6 * np.pi, 6000)
     u = sm(0, lay['ramp'], th)
-    g = u * (lay['grow0'] + lay['grow_turn'] * th / (2 * np.pi))
     ang = -np.pi / 2 + SPIN * th                                                   # it sets off down the head, as a tail hangs
-    x = c0[0] + g * a0 * np.cos(ang)
-    y = c0[1] + lay['centre_y'] * u + g * b0 * np.sin(ang)                         # the tie sits in the eye, 13 mm below the bun's centre
+    x = c0[0] + u * a0 * np.cos(ang)
+    y = c0[1] + lay['centre_y'] * u + u * b0 * np.sin(ang)                         # the tie sits in the eye, 13 mm below the bun's centre
+    arc = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
+    rl = np.interp(arc / SEG, np.arange(len(prof)), prof, right=prof[-1])          # the rope's radius where it passes each angle
+    two = int(np.searchsorted(th, 2 * np.pi))
+    r_under = np.zeros_like(th)                                                    # the end's radius lying under each place of the first lap
+    r_under[:len(th) - two] = np.where(arc[two:] <= n_seg * SEG, rl[two:], 0.0)
+    r_under[two:] = 0.0
     h = np.array([coll.height(xx, yy) for xx, yy in zip(x, y)])
-    z = c0[2] + (h + 0.9 * rope_r - c0[2]) * sm(0, 0.5 * lay['ramp'], th)
+    under = th >= 2 * np.pi
+    zc = h + lay['seat'] * rl + np.where(under, 0.0, 1.6 * r_under * sm(0.3 * lay['ramp'], lay['ramp'], th))
+    z = c0[2] + (zc - c0[2]) * sm(0, 0.5 * lay['ramp'], th)
     P = np.c_[x, y, z]
     out = [P[0]]; j = 1
     for k in range(n_seg):                                                         # walk it in chords of exactly SEG
@@ -404,7 +420,7 @@ def lay_on_spiral(W0, TW, coll, grav, lay, log):
     # (by index, the guide stretched the rope along the curve 6 times over: lay 2, rejected by self)
     st = np.maximum(np.round((X[:, 2] - c0[2]) / SEG).astype(int), 0)
     nst = int(st.max()) + 1
-    C1, (a0, b0) = spiral_path(c0, rope_r, nst, coll, lay)
+    C1, (a0, b0) = spiral_path(c0, rope_r, TW['prof'], nst, coll, lay)
     t1 = np.diff(C1, axis=0) / SEG; t1 /= np.linalg.norm(t1, axis=1)[:, None]      # nst segment directions
     ez = np.array([0, 0, 1.0])
     ang = np.arccos(np.clip(t1 @ ez, -1, 1)); axs = np.cross(ez, t1); an = np.linalg.norm(axs, axis=1)
@@ -451,16 +467,30 @@ def lay_on_spiral(W0, TW, coll, grav, lay, log):
         hold(Gd)
         if it % 1000 == 0:
             log('lay t %.1f bend %.2f stretch %.4f KE %.1e pen %.1f mm' % (S.t, lam, S.stretch(), S.kinetic(), S.stats['pen_max'] * 1000))
-    for it in range(int(1.0 / S.dt)):                                               # held pressed a second, then pinned
+    # the smoothing stroke before the pins (DRAFT, experimental: forces chosen to act, not measured). The hand lets go; each
+    # lock is drawn along the rope toward its end and squeezed toward the rope's axis, pressed on the head, so a lock that
+    # is too long for its path gives its slack to its tip and one that is too short draws its tip back. Carried rigidly
+    # round the bend and pinned as they were, two locks stood 119 mm high and stretch was 15% (lay 7, rejected by self).
+    S.fixed[hand] = False; mv = ~S.fixed
+    tg = np.gradient(C1[:nst], axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1), 1e-9)[:, None]
+    for it in range(int(lay['smooth_s'] / S.dt)):
+        cen = centres()
+        to = cen[st] - S.X; dn = np.linalg.norm(to, axis=1)
+        sq = to / np.maximum(dn, 1e-9)[:, None] * np.minimum(lay['squeeze_n'], lay['squeeze_n'] * dn / 0.01)[:, None]
+        S.ext[:] = 0.0
+        S.ext[mv] = (lay['stroke_n'] * tg[st] + sq)[mv]
+        S.ext[mv, 2] -= lay['press_node_n']
         S.step(1)
         hold(Gd)
+        if it % 1000 == 0:
+            log('smooth t %.1f stretch %.4f KE %.1e' % (S.t, S.stretch(), S.kinetic()))
     S.ext[:] = 0.0
     held = (S.idx == TW['gi']) | (S.idx == TW['gi'] + 1)
     cen = centres()
     off = np.linalg.norm(cen - C1[:nst], axis=1)
     log('laid: stretch %.4f, off the spiral p50 %.1f max %.1f mm, loop centreline %.0f x %.0f mm' % (S.stretch(), np.median(off) * 1000, off.max() * 1000, 2 * a0 * 1000, 2 * b0 * 1000))
     return dict(X=S.X.copy(), r=S.r.copy(), pressed=np.zeros(len(S.X), bool), held=held, wound=0.0, why='laid on the spiral', rope_r=rope_r, phi=TW['phi'],
-                feed=TW['feed'], stretch=S.stretch(), gi=TW['gi'], path=C1, pin_nodes=np.where((st % int(round(PIN_EVERY_M / SEG)) == 0) & (st >= 4))[0], off_mm=[float(np.median(off)) * 1000, float(off.max()) * 1000])
+                feed=TW['feed'], stretch=S.stretch(), gi=TW['gi'], path=C1, pin_nodes=np.where(((st % int(round(PIN_EVERY_M / SEG)) == 0) & (st >= 4)) | (st >= nst - 2))[0], off_mm=[float(np.median(off)) * 1000, float(off.max()) * 1000])
 
 
 def wisp_sections(X, r, col_id, coll, path, title):
@@ -525,8 +555,18 @@ def hairs_on_wisps(Xw, rw, rod, idx, wisp, P, base, tie_r, rem, ring_c, c0_coil)
     carried along by parallel transport and scaled with the wisp's radius, to its own length. NaN past its end."""
     n = len(wisp); K = int(np.ceil(rem.max() / SEG)) + 2
     out = np.full((n, K, 3), np.nan)
+    # Each lock's hairs fill its share of the rope, out to the neighbouring locks: seven round solver locks leave air between
+    # them that hair does not (drawn inside the solver radius the bun read as seven cords: lay 6, John). The share is 0.58 of
+    # the mean distance to the three nearest nodes of other locks (the corner of a hexagonal cell), between 1 and 2 lock radii.
+    from scipy.spatial import cKDTree
+    fill = rw.copy()
+    for k in np.unique(rod):
+        mk = rod == k
+        d, _ = cKDTree(Xw[~mk]).query(Xw[mk], k=3)
+        f = np.clip(0.58 * d.mean(1), rw[mk], 2.0 * rw[mk])
+        fill[mk] = np.convolve(np.pad(f, 3, mode='edge'), np.ones(7) / 7, mode='valid')
     for k in np.unique(wisp):
-        c = Xw[rod == k]; r = rw[rod == k]
+        c = Xw[rod == k]; r = fill[rod == k]
         t = np.gradient(c, axis=0); t /= np.linalg.norm(t, axis=1, keepdims=True)
         e1 = np.zeros_like(c); e1[0] = np.array([1.0, 0, 0]) - t[0] * t[0, 0]; e1[0] /= np.linalg.norm(e1[0])
         for i in range(1, len(c)):                                                 # parallel transport
@@ -543,7 +583,7 @@ def hairs_on_wisps(Xw, rw, rod, idx, wisp, P, base, tie_r, rem, ring_c, c0_coil)
                 s = np.r_[s, rem[h]]
             cc = np.stack([np.interp(s, arc, c[:, j]) for j in range(3)], -1)
             a1 = np.stack([np.interp(s, arc, e1[:, j]) for j in range(3)], -1); a2 = np.stack([np.interp(s, arc, e2[:, j]) for j in range(3)], -1)
-            rr = np.interp(s, arc, r) * 0.9
+            rr = np.interp(s, arc, r)
             p = cc + (off[q, 0] * a1 + off[q, 1] * a2) * rr[:, None]
             # the first 15 mm blends from the hair's own place in the tie
             p0 = np.array([ring_c[h, 0], ring_c[h, 1], ring_c[h, 2]])
