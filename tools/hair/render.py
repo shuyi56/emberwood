@@ -281,6 +281,17 @@ TOP_SHADE = (0.65, 1.10, 2)        # John 2026-11-30: "change the shading so the
                                    # The top layer now casts its own shadow on the hair under it at full strength (the general
                                    # shadow is softened by SHADOW_SOFT and blurred over 4 px, which washed out this one), on a
                                    # fine texel (px), and is itself lifted by the second share: (shadow strength, lift, texel)
+DYE = None                         # optional: DYE(child, along) -> (sigma_a per sample (N, 3), fill per sample (N, 3), linear):
+                                   # a dyed groom's colour per point (hair_blonde.py, blonde_render.py), in place of CE, CP and
+                                   # FILL_SRGB
+LAYER_TINT = None                  # optional: per path, an RGB multiplier in 'clay' mode (the colour-coded layer pass:
+                                   # top, inner, bangs each one flat colour, blonde_render.py --mode layers)
+COLOUR_SHADOW = False              # light that reaches a point through other hairs has been filtered by them: each crossing
+                                   # passes the fibre's own colour, so the shadowed light is tinted by the hair, not grey
+                                   # (dual scattering's forward transmittance, Zinke et al. 2008, sect. 4; the colour per
+                                   # crossing is the fibre's albedo, Chiang et al. 2016). As a power per channel of the
+                                   # grey shadow: s_c = s ** (ln a_c / ln Y(a)), the same luminance, the hair's hue. Off by
+                                   # default (the approved brunette renders); blonde_render.py turns it on
 PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
@@ -311,21 +322,40 @@ def shade(P, T, along, view, mode, shadow, sky=None, child=None):
     N_TT = np.exp(-0.5 * ((np.pi - phi) / 0.35) ** 2) * 0.6
     N_TRT = 0.15 + 0.1 * np.cos(phi)
     sig = CE * EU_SIG + CP * PHEO_SIG
+    dye = DYE(child, along) if (DYE is not None and child is not None) else None     # (per sample: absorption, fill)
+    if dye is not None:
+        sig = dye[0]
     A_R = F0
     A_TT = (1 - F0) ** 2 * np.exp(-2 * sig)
     A_TRT = (1 - F0) ** 2 * F0 * np.exp(-4 * sig) * 6       # (the TRT glints' energy: caustic boost, DRAFT)
     spec = (M_R * N_R * A_R)[:, None] * np.ones(3) + (M_TT * N_TT)[:, None] * A_TT + (M_TRT * N_TRT)[:, None] * A_TRT
-    fill = (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
+    fill = dye[1] if dye is not None else (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
                                                                # tone, lifted so the lit side reaches it (DRAFT)
     ms = shadow ** MS_SOFT
+    if COLOUR_SHADOW:
+        # the colour per crossing is the fibre's forward scattering (Zinke's a_f), not its apparent colour: forward,
+        # light leaves by the TT lobe, (1 - F0)^2 exp(-2 sigma), and the forward half of R, F0 / 2 (MJC03). Round 3 used
+        # the apparent colour (Chiang's c) and over-tinted the hair in shadow (chroma 24 against 14-18 in the photo,
+        # John 2026-12-03 "rose pink"; render_swatch.py)
+        sg = np.maximum(np.broadcast_to(sig, (len(diff), 3)), 0)
+        alb = np.clip(F0 / 2 + (1 - F0) ** 2 * np.exp(-2 * sg), 1e-4, 0.999)
+        Ya = np.clip(alb @ np.array([0.2126, 0.7152, 0.0722]), 1e-4, 0.999)
+        gam = np.log(alb) / np.log(Ya)[:, None]
+        ms = np.maximum(ms, 1e-6)[:, None] ** gam
+    else:
+        ms = ms[:, None]
     t_ = np.clip(along / ROOT_SHADE[1], 0, 1)
     root_dark = ROOT_SHADE[0] + (1 - ROOT_SHADE[0]) * t_ * t_ * (3 - 2 * t_)   # roots darkest (hair-part-roots-research.md), eased
+    skyc = None
     if sky is not None:
-        root_dark = root_dark * (1 - SKY_OCC[0] + SKY_OCC[0] * sky ** SKY_OCC[1])
+        so = 1 - SKY_OCC[0] + SKY_OCC[0] * sky ** SKY_OCC[1]
+        if COLOUR_SHADOW:
+            skyc = np.maximum(so, 1e-6)[:, None] ** gam / so[:, None]     # (the same tint on the ambient's occlusion)
+        root_dark = root_dark * so
     if child is not None:
         root_dark = root_dark * (1 + STRAND_VAR * (((child * 0.6180339887) % 1.0) * 2 - 1))
     c = (SPEC_GAIN * spec * (5.0 / np.maximum(np.cos(th_i), 0.2) * np.cos(th_i))[:, None] * shadow[:, None]
-         + fill * (DIFF_FLOOR + (1 - DIFF_FLOOR) * diff * ms)[:, None]) * root_dark[:, None]
+         + fill * (DIFF_FLOOR + (1 - DIFF_FLOOR) * diff[:, None] * ms) * (1 if skyc is None else skyc)) * root_dark[:, None]
     return np.clip(c, 0, 4)
 
 
@@ -362,6 +392,8 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc) ** SHADOW_SOFT
     sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d)) for d in AO_DIRS], axis=0)
     c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
+    if mode == 'clay' and LAYER_TINT is not None:
+        c = c * np.asarray(LAYER_TINT, float)[child]
     if TOP_LAYER is not None and mode == 'full' and TOP_SHADE[0] > 0:
         top = np.asarray(TOP_LAYER, bool)[child]
         if top.any():

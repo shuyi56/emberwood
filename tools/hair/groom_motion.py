@@ -31,19 +31,49 @@ import scalp_field as SF, stage_cache as SC
 MM = SF.MM
 
 
+def centre(p, win_mm):
+    """A line's centre line: each point the mean of the line over win_mm of its length (one wave, so a helix averages
+    to its axis), the window shrinking toward both ends so the root, its leaving direction and the tip stay as drawn."""
+    p = np.asarray(p, float)
+    if win_mm <= 0 or len(p) < 4:
+        return p
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    ds = s[-1] / (len(p) - 1)
+    k = np.floor(np.minimum.reduce([np.full(len(p), 0.5 * win_mm * MM), s, s[-1] - s]) / max(ds, 1e-12)).astype(int)
+    idx = np.arange(len(p)); k = np.minimum.reduce([k, idx, len(p) - 1 - idx])
+    c = np.vstack([np.zeros(3), np.cumsum(p, axis=0)])
+    lo, hi = np.arange(len(p)) - k, np.arange(len(p)) + k + 1
+    return (c[hi] - c[lo]) / (hi - lo)[:, None]
+
+
 def build_input(a, d_in):
+    """The solver's strands, and (as full.npy, the same order) the lines as drawn: with --smooth-mm the solver moves each
+    wave line's centre line (the large-scale lock: it swings under gravity and the head's motion) and the curl, the
+    line's offset from that centre line, rides on it as the creator's drape carries waves (rq_hair.drape_strands). The
+    heat-set curl is then held exactly, with no stiffness in the solver to fight the swing."""
     import cards as CD, creator_asset as CA, wavy_flow as WF
     Wz = np.load(a.waves, allow_pickle=True); W, sec = Wz['lines'], Wz['sec']
     Bg = np.load(a.bangs); pid = np.load(a.bangs.replace('-paths.npy', '-pid.npy'))
     head = os.path.join(a.lift_dir, 'warden-head.json.gz')
     wi = np.arange(0, len(W), a.wave_every); bi = np.arange(0, len(Bg), a.bang_every)
-    strands = []
+    strands, full = [], []
     for i in wi:
         p = WF.resample(np.asarray(W[i], float), 2.5 * MM)
-        strands.append(dict(p=np.round(p, 4).ravel().tolist(), w=[0.012] * len(p), t=[0.006] * len(p), lock=int(sec[i]), layer=0))
+        if len(p) < 3:
+            continue        # (rq_hair.load_style drops these: keep the two lists in step)
+        full.append(p)
+        q = centre(p, a.smooth_mm)
+        strands.append(dict(p=np.round(q, 4).ravel().tolist(), w=[0.012] * len(p), t=[0.006] * len(p), lock=int(sec[i]), layer=0))
     for i in bi:
         p = WF.resample(np.asarray(Bg[i], float), 2.5 * MM)
+        if len(p) < 3:
+            continue
+        full.append(p)
         strands.append(dict(p=np.round(p, 4).ravel().tolist(), w=[0.008] * len(p), t=[0.004] * len(p), lock=1000 + int(pid[i]), layer=1))
+    fo = np.empty(len(full), dtype=object)
+    for k, p in enumerate(full):
+        fo[k] = p
+    np.save(os.path.join(d_in, 'full.npy'), fo, allow_pickle=True)
     cap_dir = os.path.join(d_in, 'cap'); os.makedirs(cap_dir, exist_ok=True)
     CD.scalp_cap(head, cap_dir, lift_mm=WF.CAP_LIFT_MM)
     V, _, _ = CA.read_obj(os.path.join(cap_dir, 'scalp-cap.obj'))
@@ -63,6 +93,15 @@ def main():
     ap.add_argument('--poses', default='rest,walk,run,turn,startstop,spin'); ap.add_argument('--anim', default='walk,run,turn')
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--every', type=int, default=3)
     ap.add_argument('--copies', type=int, default=4); ap.add_argument('--body', default='mannequin')
+    # --shape: how hard a strand keeps its drawn shape per step (rq_hair.SHAPE). 0.99, not rq_hair's 0.712: on the cheap
+    # 221-lock walk the 99th-percentile shiver by SHAPE was 0.1 0.6 mm, 0.2 1.0, 0.3 2.1, 0.4 5.3, 0.712 18.4, 0.95 6.7,
+    # 0.98 3.0 and 0.99 2.5 (near 0.7 the tips jump 50 to 90 mm a frame). The creator's own wavyFull shivered the same at
+    # 0.712, so it is the setting, not the groom. More damping and more solver passes did not help; body contact is a third.
+    ap.add_argument('--shape', type=float, default=0.3)
+    # --smooth-mm: solve each wave line's centre line (window = one wave, 94 mm) and carry the curl on it, so the curl is
+    # held by construction and --shape only sets how freely the lock itself swings (0 keeps the lines as drawn)
+    ap.add_argument('--smooth-mm', type=float, default=94.0)
+    ap.add_argument('--gauge', action='store_true')   # settle and solve only, then report shiver, tip swing and curl kept
     a = ap.parse_args()
     d_in = os.path.join(a.out, 'in'); os.makedirs(d_in, exist_ok=True)
     cache = os.path.join(a.out, 'stages'); os.makedirs(cache, exist_ok=True)
@@ -70,15 +109,51 @@ def main():
     nw, nb = build_input(a, d_in)
     print('input: %d wave locks, %d bang locks' % (nw, nb), flush=True)
     import rq_hair as RH
+    if a.shape is not None:
+        RH.SHAPE = a.shape
     world = RH.load_world(os.path.join(d_in, 'head.json.gz'))
     st = RH.load_style(os.path.join(d_in, 'wavyFull.json.gz'))
     poses = tuple(a.poses.split(','))
+    if a.gauge:
+        gauge(a, st, world, cache, [p for p in poses if p != 'rest'], d_in)
+        return
     rep = RH.analyse(st, world, poses=poses, out=os.path.join(a.out, 'report', 'wavyFull'), cache=cache)
     print(RH.line(rep), flush=True)
     print(json.dumps({k: rep[k] for k in ('settle', 'poses') if k in rep}), flush=True)
     if not a.anim:
         return
     anim(a, st, world, cache, rep)
+
+
+def wave_height(p, win_mm):
+    """How far a line stands off its own centre line, mm (mean over the line's length)."""
+    return float(np.linalg.norm(p - centre(p, win_mm), axis=1).mean() / MM)
+
+
+def gauge(a, st, world, cache, poses, d_in):
+    """The three numbers for a setting: the shiver of the solved lock (rq_hair's jitter, p99, mm a frame), the tip swing
+    (how far a lock's tip is from where it rests, head frame, mm: median and 99th percentile over the frames), and the
+    curl kept (wave height of the drawn lines in each frame over their wave height at rest: median over lines and
+    frames, and the 5th percentile)."""
+    import rq_hair as RH
+    W = RH.World(world, st, cache)
+    settled = RH.settle(st['strands'], W, cache)
+    X0, X, runs, roots, thick, steps, _ = settled
+    P0 = list(np.load(os.path.join(d_in, 'full.npy'), allow_pickle=True))
+    layer = np.array([s['layer'] for s in st['strands']])
+    wv = [i for i in range(len(P0)) if layer[i] == 0]
+    h0 = np.array([wave_height(P0[i], 94.0) for i in wv])
+    walk = RH.walk_keys()
+    for pose in poses:
+        S, Fp, _ = RH.check_pose(pose, st['strands'], W, settled[:5], walk, cache)
+        sw, ret = [], []
+        for Y in Fp['frames'][::3]:
+            lines = RH.drape_strands(P0, X0, Y, runs)
+            sw += [np.linalg.norm(lines[i][-1] - P0[i][-1]) / MM for i in wv]
+            ret += list(np.array([wave_height(lines[i], 94.0) for i in wv]) / np.maximum(h0, 1e-6))
+        print('GAUGE %s shape %.2f smooth %.0f | shiver p99 %.1f mm | tip swing median %.0f p99 %.0f mm | curl kept median %.0f%% p5 %.0f%% | stretch %.3f depth_body %.3f' % (
+            pose, RH.SHAPE, a.smooth_mm, S['jitter_p99'] * 219, np.median(sw), np.percentile(sw, 99), 100 * np.median(ret),
+            100 * np.percentile(ret, 5), S['stretch_p99'], S['depth_body_max']), flush=True)
 
 
 def anim(a, st, world, cache, rep):
@@ -92,7 +167,7 @@ def anim(a, st, world, cache, rep):
     W = RH.World(world, st, cache)
     settled = RH.settle(st['strands'], W, cache)
     X0, X, runs, roots, thick, steps, _ = settled
-    P0 = [s['p'] for s in st['strands']]
+    P0 = list(np.load(os.path.join(a.out, 'in', 'full.npy'), allow_pickle=True))
     layer = np.array([s['layer'] for s in st['strands']])
     walk = RH.walk_keys()
     box = (-0.75, 0.75, -0.75, 1.2)
