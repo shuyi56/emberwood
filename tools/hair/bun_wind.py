@@ -568,10 +568,14 @@ def main():
         h2 = h * (1 - f) + (Lt * h / (h + Lt)) * f
         dz = (h2 - h)
         return (X + dz[..., None] * MM * M['n']).astype(float)
-    hp = SC.cached(cache, 'press', (SC.arr_key(G['head_paths'], lab), SC.arr_key(M['zskin']), SC.src_key(inspect.getsource(press)), PRESS_PACKING, PRESS_R_MM, PRESS_FADE_MM), press, keep=2)
+    if '--no-press' in a:                                           # a taut gather already lies on the head (research.md 7.11)
+        press = lambda: G['head_paths'].astype(float)
+    hp = SC.cached(cache, 'press' if '--no-press' not in a else 'nopress', (SC.arr_key(G['head_paths'], lab), SC.arr_key(M['zskin']), SC.src_key(inspect.getsource(press)), PRESS_PACKING, PRESS_R_MM, PRESS_FADE_MM), press, keep=2)
     way0 = way
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
-    global HAIR_MM
+    global HAIR_MM, PACKING
+    if '--rope-packing' in a:
+        PACKING = float(a[a.index('--rope-packing') + 1])
     if HAIR_MM is None:
         HAIR_MM = float(round(BUN_HAIR_CM3 * 1000 / (wh.sum() * HAIR_AREA_MM2) + (way * wh).sum() / wh.sum()))
     print('hair length %.0f mm (mean way %.0f mm)' % (HAIR_MM, (way * wh).sum() / wh.sum()), file=sys.stderr)
@@ -601,12 +605,14 @@ def main():
     def under_h(x, y):
         return float(under_v(x, y))
     mid = lab == 0
+    # a one-tie gather (bun_pony --save-gather; John, 2026-12-04: one ponytail) has no side pieces: the whole tail is the coil
+    sides = [nm for nm in SIDE_ORDER if nm in pieces and (lab == pieces.index(nm)).any()]
     # step 6a: the under pieces, laid beneath where the bun will sit (on the pressed head hair, round under the first
     # wrap's centre), so the coil sits on them (w8 laid them round the coil's foot and they hung 23 mm below the bun)
     t0 = float(lock_size(wh[mid].sum())[0]); ring_R = np.sqrt(wh[mid].sum() * HAIR_AREA_MM2 / STEM_PACKING / np.pi) + 0.5 * t0
     def unders():
         res = {}
-        for name in SIDE_ORDER:
+        for name in sides:
             if BG.ROUTE[name] != 'under':
                 continue
             k = pieces.index(name); sel = lab == k
@@ -657,7 +663,7 @@ def main():
         wl = np.array(wl); bc = 0.5 * (bins[:-1] + bins[1:])
         wall = lambda ph: (float(np.interp(np.angle(np.exp(1j * ph)), bc, wl[:, 0], period=2 * np.pi)), float(np.interp(np.angle(np.exp(1j * ph)), bc, wl[:, 1], period=2 * np.pi)))
         res = {}
-        for name in SIDE_ORDER:
+        for name in sides:
             if BG.ROUTE[name] != 'over':
                 continue
             k = pieces.index(name); sel = lab == k
@@ -672,10 +678,10 @@ def main():
         return res
     okey = (ckey, SC.arr_key(CO['X']), ukey, SC.src_key(inspect.getsource(side_piece)), SC.src_key(inspect.getsource(drop)))
     OV = SC.cached(cache, 'overs', okey, overs, keep=2)
-    SD = {k: (UN.get(k) or OV.get(k)) for k in SIDE_ORDER}
+    SD = {k: (UN.get(k) or OV.get(k)) for k in sides}
     tm['sides_s'] = round(time.time() - t3, 1)
     # every tied hair, root to end
-    n = len(hp); Kmax = max(CO['X'].shape[1], max(r['X'].shape[1] for r in SD.values()))
+    n = len(hp); Kmax = max([CO['X'].shape[1]] + [r['X'].shape[1] for r in SD.values()])
     wound = np.full((n, Kmax, 3), np.nan, np.float32)
     wound[mid, :CO['X'].shape[1]] = CO['X']
     for name, r in SD.items():

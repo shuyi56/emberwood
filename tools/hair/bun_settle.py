@@ -50,7 +50,7 @@ PIN_GRIP_MM = 4.0
 PIN_PULL = 0.3
 ON_HEAD_MM = 4.0
 RIM_FROM = 0.45                 # the bun's outer band, as the dome's own radius (0 axis, 1 its foot on the skin)
-RIM_PRESS_MM = 1.0              # per iteration, toward the skin, full at the foot: the edge pins (Bloch: catch the bun's
+RIM_PRESS_MM = 0.0   # (1.0 and 0.5 crushed the bun: s4, s5, rejection 373; off on the taut gather)              # per iteration, toward the skin, full at the foot: the edge pins (Bloch: catch the bun's
 #                                 edge and hair outside it, push into the centre) hold the rim on the head's hair. Without
 #                                 it the rim stood 10 to 35 mm off the skull, which falls 15 to 22 mm below the bun's base
 #                                 plane 55 to 65 mm out: the groove (John, 2026-12-04, chose "Pin the rim onto the head")

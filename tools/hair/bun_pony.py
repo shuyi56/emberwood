@@ -240,6 +240,10 @@ def main():
     rep['head_hair_off_skin_mm_p50_p90_max'] = [round(float(v), 1) for v in (np.median(d), np.percentile(d, 90), d.max())]
     full = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:len(hp)]])
     rep['hair_length_drawn_over_cut_p5_p50_p95'] = [round(float(v), 3) for v in np.percentile(full / hair_mm, [5, 50, 95])]
+    if '--save-gather' in a:                                        # the gather as bun_wind reads it: one tie, the crown's volume in
+        np.savez_compressed(a[a.index('--save-gather') + 1], paths=G['paths'], groups=G['groups'], base=C, normal=nrm, radius=0.0,
+                            tied=tied, lab=lab, ring=hp[:, -1], head_paths=hp.astype(np.float32), hairs=all_hairs, tie_c=tie_c, tie_t=tie_t,
+                            tie_edge=tie_c, pieces=np.array(['middle']))
     np.savez_compressed(os.path.join(out, 'bun-pony-paths.npz'), paths=np.array(paths, dtype=object), group=group, hairs=hairs)
     t2 = time.time()
     BW.section_sheet(head, paths, group, C, nrm, out)
