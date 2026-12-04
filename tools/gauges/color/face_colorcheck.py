@@ -65,7 +65,8 @@ sat = eye.max(2) - eye.min(2)
 top = np.arange(eye.shape[0])[:, None] < eye.shape[0] * 0.6      # (the ball; the lid's flesh is painted below it)
 reg['eye white'] = np.median(eye[top & (el > np.percentile(el[top[:, 0]], 75)) & (sat < np.percentile(sat[top[:, 0]], 40))], 0)
 cx = eye.shape[1] * 0.53
-ir = (np.abs(np.arange(eye.shape[1]) - cx) < 20)[None, :] & (np.abs(np.arange(eye.shape[0]) - eye.shape[0] * 0.35) < 20)[:, None]
+hw = 20 * eye.shape[1] / 512      # (the window scales with the painting: 512 wide until 2026-12-01, 2048 since)
+ir = (np.abs(np.arange(eye.shape[1]) - cx) < hw)[None, :] & (np.abs(np.arange(eye.shape[0]) - eye.shape[0] * 0.35) < hw)[:, None]
 reg['iris'] = np.median(eye[ir & (el > 30)], 0)
 reg['hair'] = np.array([int(a.hair[i:i + 2], 16) for i in (0, 2, 4)], float)
 # (the pairs that touch on the face; the brows are meant to match the hair, and the brow bone's bare skin keeps the
