@@ -49,6 +49,11 @@ PIN_RHO = 0.9                   # where a pin goes in: on the dome near its rim
 PIN_GRIP_MM = 4.0
 PIN_PULL = 0.3
 ON_HEAD_MM = 4.0
+RIM_FROM = 0.45                 # the bun's outer band, as the dome's own radius (0 axis, 1 its foot on the skin)
+RIM_PRESS_MM = 1.0              # per iteration, toward the skin, full at the foot: the edge pins (Bloch: catch the bun's
+#                                 edge and hair outside it, push into the centre) hold the rim on the head's hair. Without
+#                                 it the rim stood 10 to 35 mm off the skull, which falls 15 to 22 mm below the bun's base
+#                                 plane 55 to 65 mm out: the groove (John, 2026-12-04, chose "Pin the rim onto the head")
 SKIN_MM = 0.5
 SMOOTH_SAMPLES = 2.0
 
@@ -136,6 +141,9 @@ def settle(W, w_h, static, static_v, dome, skin, iters=ITERS, log=None):
         PQ.reshape(-1, 3)[m] = Q[m]; PM.reshape(-1)[m] = 1.0
     O, nO = dome['O'], dome['n']
     hist = []
+    def rho_of(X):
+        D_ = X - O
+        return np.sqrt(((D_ @ dome['ex']) / dome['half_w']) ** 2 + ((D_ @ dome['up']) / dome['half_h']) ** 2)
     for it in range(iters):
         X = W[live]; V = vol[live]
         F = F_static + splat(X, V, lo, shape, CELL_MM)
@@ -155,6 +163,11 @@ def settle(W, w_h, static, static_v, dome, skin, iters=ITERS, log=None):
         pm = sample(PM, X, lo, CELL_MM) > 0.5                           # the pins: hair in a blade's grip drawn onto it
         if pm.any():
             d[pm] += PIN_PULL * (sample(PQ, X[pm], lo, CELL_MM) - X[pm])
+        if RIM_PRESS_MM:
+            rb = np.clip((rho_of(X) - RIM_FROM) / (1 - RIM_FROM), 0, 1)
+            rb = rb * rb * (3 - 2 * rb)
+            q = rb > 0
+            d[q] -= (RIM_PRESS_MM * rb[q])[:, None] * _unit(sample(SKG, X[q], lo, CELL_MM))
         nd = np.linalg.norm(d, axis=1, keepdims=True)
         d = d * np.minimum(1.0, MAX_STEP_MM / np.maximum(nd, 1e-9))
         D[live] = d
@@ -224,3 +237,28 @@ def gauges(W, w_h, group, static, static_v, dome, cell=4.0):
             gaps.append((gname, float(np.percentile(dt[inner], 90))))
     res['part_gap_mm_p90'] = {k: round(v, 1) for k, v in gaps}
     return res
+
+
+def groove(static, bun, dome, phis=range(0, 360, 30)):
+    """Where the bun meets the head: in cuts through the bun's axis, the outer profile (highest hair over each distance from
+    the axis, head hair and bun together) against its convex hull from above; the deepest dip between 25 and 110 mm
+    out is the groove. The photo shows none: the bun's rim lies on the head's hair."""
+    from scipy.spatial import ConvexHull
+    O, n = dome['O'], dome['n']
+    X = np.concatenate([static, bun]); D = X - O
+    out = {}
+    for phd in phis:
+        ph = np.radians(phd); e = np.cos(ph) * dome['ex'] + np.sin(ph) * dome['up']; side = np.cross(n, e)
+        m = (np.abs(D @ side) < 2.5) & (D @ e > -10)
+        r, z = D[m] @ e, D[m] @ n
+        bins = np.arange(-10, 110, 2.0); prof = np.array([z[(r >= a) & (r < a + 2)].max() if ((r >= a) & (r < a + 2)).any() else np.nan for a in bins])
+        rc = bins + 1; ok = ~np.isnan(prof)
+        if ok.sum() < 5:
+            continue
+        pts = np.c_[rc[ok], prof[ok]]
+        h = ConvexHull(np.r_[pts, [[pts[0, 0], -200], [pts[-1, 0], -200]]])
+        hv = sorted({tuple(pts[v]) for v in h.vertices if v < len(pts)})
+        top = np.interp(rc[ok], [p[0] for p in hv], [p[1] for p in hv])
+        dfc = top - prof[ok]; k = rc[ok] > 25
+        out[phd] = round(float(dfc[k].max()), 1) if k.any() else 0.0
+    return out

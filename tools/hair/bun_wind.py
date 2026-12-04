@@ -687,7 +687,7 @@ def main():
         t6 = time.time()
         dz = np.load(a[a.index('--dome') + 1])
         HHm = 1.0 / MM
-        dome = dict(P=dz['P'] * HHm, N=dz['N'], O=dz['O'] * HHm, n=dz['n'])
+        dome = dict(P=dz['P'] * HHm, N=dz['N'], O=dz['O'] * HHm, n=dz['n'], ex=dz['ex'], up=dz['up'], half_w=float(dz['half_w_mm']), half_h=float(dz['half_h_mm']))
         sv = np.zeros(hp.shape[:2]); sv[:, 1:] = np.linalg.norm(np.diff(hp, axis=1), axis=2) * HHm * wh[:, None] * HAIR_AREA_MM2
         def skin(Y):
             d_, g_ = HR._sample(sdf, Y * MM)
@@ -698,8 +698,12 @@ def main():
             return (W2 * MM).astype(np.float32), srep
         skey = (SC.arr_key(wound), SC.arr_key(hp, wh), SC.arr_key(dz['P']), SC.src_key(open(BS.__file__).read()))
         gauge_before = BS.gauges(wound.astype(float) * HHm, wh, np.array([pieces[l] for l in lab]), None, None, dome)
+        wb = wound.astype(float) * HHm
+        gauge_before['groove_mm_by_cut_deg'] = BS.groove(hp.reshape(-1, 3) * HHm, wb[~np.isnan(wb[..., 0])], dome)
         wound, srep = SC.cached(cache, 'settle', skey, settle, keep=2)
         srep = dict(srep, before=gauge_before, after=BS.gauges(wound.astype(float) * HHm, wh, np.array([pieces[l] for l in lab]), None, None, dome))
+        wb = wound.astype(float) * HHm
+        srep['after']['groove_mm_by_cut_deg'] = BS.groove(hp.reshape(-1, 3) * HHm, wb[~np.isnan(wb[..., 0])], dome)
         tm['settle_s'] = round(time.time() - t6, 1)
         print('settle', srep['before'], '->', srep['after'], file=sys.stderr)
     else:
