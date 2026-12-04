@@ -137,8 +137,13 @@ LOOP_WHOLE = True               # a pulled loop lifts the whole band off what is
 #                                 pulled only the band's outer half: no hole, the bun read tight)
 BALL_LOOP_LEN_MM = 64.0         # MEASURED: half the circumference of the photo's 41 mm loop, the band length a C-loop takes
 BALL_LOOP_PULL_MM = 22.0        # MEASURED: the loop stands its 15 mm hole plus 7 mm (a band settles into its hole) off the bun
+BALL_APEX_PAST_DEG = 15.0       # DRAFT: how far past the axis the centre loop runs before it turns in
+PULL_AT = ((0.45,), (0.45,), (0.45,), (0.45,))   # where on each outer arm a loop is pulled (share of the arm from the rim):
+#                                 one each at mid-height, with the centre loop five, as the photo's 4 to 5 bands (two more low on the
+#                                 arms pulled the bun's bottom 13 mm low and into the skin: w30a). (w29 placed them at random: two landed at the top back and bulged it 10 mm, rq 383)
 PULL_PER_SECTION = (1, 2)       # research.md 7.17 step 8, "pull a few loops wider": one or two pulls a section, on its outer arm
-WAVE_SUBLOCKS = 7               # DRAFT: a section's hair waves as this many pieces, each with its own phase (curled in pieces)
+WAVE_SUBLOCKS = 1               # a band waves as one: a stylist curls about an inch of hair at a time (herhairdo, 1 in iron), the
+#                                 band's width (w29 waved each band as 7 strips out of step: crumpled, John 2026-12-04; rq 382)
 ENDS_OUT = False                # the loops' ends are left out ("leaving the ends out"), not tucked: set by --loops
 LOOP_GROUP = ('side_r_front', 'side_l_rear', 'side_l_front', 'side_r_rear')     # design colours for the four loops (coded pass)
 GRID_MM = 1.0
@@ -333,7 +338,7 @@ class Ball:
         return (self.D @ d) > np.cos(max(ang, np.radians(2.5)))
 
 
-def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
+def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0, apex=False):
     """One section wound on the ball: its centre line (coil frame, mm) and every hair's path past the tie."""
     A = np.array(BALL_AXES_MM); Rm = float(A.mean())
     c0 = to_coil(M, C[None])[0]
@@ -353,6 +358,11 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
     lead_n = int(LEAD_MM)
     r_out = 1.0 - 0.5 * t[lead_n] / Rm; r_in = max(r_out - t[lead_n] / Rm, 0.3)
     th_a, th_r, th_e = np.radians(BALL_IN_TOP_DEG), np.radians(BALL_RIM_DEG), np.radians(BALL_OUT_TOP_DEG)
+    if apex:
+        # the last section laid crosses over the middle before it goes in: the photo's centre knot. Inside 18 deg of the axis
+        # four 30 mm bands have no room side by side, so every arm turned in there and left the middle 5 to 10 mm short
+        # (w29: 71 mm against the photo's 76 at the axis; the outline read as a box, John 2026-12-04)
+        th_e = -np.radians(BALL_APEX_PAST_DEG)
     k_out = LOOPS_N * w[lead_n] / (2 * np.pi * r_out * Rm)             # d polar / d azimuth on the outer shell: the arms tile
     S_ref = float(np.percentile(rem, 75))
     N0 = 80; n0_ = N0
@@ -364,7 +374,8 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
         u = np.linspace(0, 1, 300)
         n0 = N0; v0 = np.linspace(0, 1, n0)
         th0_ = np.full(n0, th_r); r0_ = 0.35 + (r_out - 0.35) * sm(0, 1, v0); ph0_ = v0 * 0.7
-        thO = th_r + (th_e - th_r) * u[1:]; phO = ph0_[-1] + (th_r - thO) / k_out; rO = np.full(299, r_out)
+        thO = th_r + (th_e - th_r) * u[1:]; phO = ph0_[-1] + (th_r - np.abs(thO)) / k_out; rO = np.full(299, r_out)
+        # (lifted a band's thickness over the middle it stood 92 mm out against the photo's 76: w30a, rejected by self)
         vT = np.linspace(0, 1, 60)[1:]
         thT = th_e + (th_a - th_e) * vT; phT = phO[-1] + vT * 1.6; rT = r_out + (r_in - r_out) * sm(0, 1, vT)
         thI = th_a + (th_r - th_a) * u[1:]; phI = phT[-1] + c_in * (thI - th_a); rI = np.full(299, r_in)
@@ -911,14 +922,14 @@ def main():
                 R0_SET = stem_all + (0.5 + ring_i) * t_sec
                 n_laid += 1
                 if BL is not None:
-                    cq = ball(Mq, C, ring[im][m], rem[im][m], wh[im][m], lambda x, y: float(uv(x, y)), BL, phi, SPIN, waves='--waves' in a, seed=int(q))
+                    cq = ball(Mq, C, ring[im][m], rem[im][m], wh[im][m], lambda x, y: float(uv(x, y)), BL, phi, SPIN, waves='--waves' in a, seed=int(q),
+                              apex=(n_laid == LOOPS_N))
                 else:
                     cq = coil(Mq, C, ring[im][m], rem[im][m], wh[im][m], lambda x, y: float(uv(x, y)), sdf, HR, uv)
                 Xq = cq['X']
                 if BL is not None and '--no-pull' not in a:              # a few loops pulled wider, at uneven places on the outer arm
-                    rng = np.random.default_rng(77 + int(q))
-                    a0_, a1_ = cq['s_arm'][0] + 0.5 * BALL_LOOP_LEN_MM, cq['s_arm'][1] - 0.5 * BALL_LOOP_LEN_MM
-                    cen = np.sort(rng.uniform(a0_, max(a1_, a0_ + 1), rng.integers(PULL_PER_SECTION[0], PULL_PER_SECTION[1] + 1)))
+                    a0_, a1_ = cq['s_arm']
+                    cen = np.array([a0_ + f_ * (a1_ - a0_) for f_ in PULL_AT[(n_laid - 1) % LOOPS_N]])
                     cl3 = to3d(Mq, cq['cl'][:, 0], cq['cl'][:, 1], cq['cl'][:, 2])
                     Xq, lr_ = loosen(Xq, rem[im][m], cl3, cq['s'], cq['lead'], float(rem[im][m].max()), Mq['T'], Mq['n'], centres=cen, whole=LOOP_WHOLE, length=BALL_LOOP_LEN_MM, pull=BALL_LOOP_PULL_MM)
                     cq['rep']['pulled_at_mm'] = lr_['loop_centres_mm']
@@ -939,7 +950,7 @@ def main():
             c0 = cls[0]
             return dict(X=X, s=c0['s'], cl=c0['cl'], t=c0['t'], w=c0['w'], th=c0['th'], R=c0['R'], lead=c0['lead'], c0=c0['c0'],
                         rep=dict(loops=reps), sec=sec)
-        lkey = (ckey, '--ball' in a, '--waves' in a, SC.src_key(inspect.getsource(ball)), BALL_AXES_MM, BALL_IN_TOP_DEG, BALL_RIM_DEG, BALL_OUT_TOP_DEG, BALL_TILT_DEG, BALL_RING_DEG, BALL_WALK, WAVE_PITCH_MM, WAVE_AMP_MM, WAVE_SUBLOCKS, WISP_MM, WISP_CLEAR_MM, WISP_TUFT, WISP_WAVE_AMP_MM, PULL_PER_SECTION, '--no-pull' in a, BAND_W_MM, LOOP_WHOLE, BALL_LOOP_LEN_MM, BALL_LOOP_PULL_MM, 'loops', LOOPS_N, LOOP_OFF_MM, LOOP_RINGS, LOOP_CLIMB_DEG, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM, '--no-loosen' in a)
+        lkey = (ckey, '--ball' in a, '--waves' in a, SC.src_key(inspect.getsource(ball)), BALL_AXES_MM, BALL_IN_TOP_DEG, BALL_RIM_DEG, BALL_OUT_TOP_DEG, BALL_TILT_DEG, BALL_RING_DEG, BALL_WALK, WAVE_PITCH_MM, WAVE_AMP_MM, WAVE_SUBLOCKS, WISP_MM, WISP_CLEAR_MM, WISP_TUFT, WISP_WAVE_AMP_MM, PULL_PER_SECTION, '--no-pull' in a, BAND_W_MM, LOOP_WHOLE, BALL_LOOP_LEN_MM, BALL_LOOP_PULL_MM, BALL_APEX_PAST_DEG, PULL_AT, 'loops', LOOPS_N, LOOP_OFF_MM, LOOP_RINGS, LOOP_CLIMB_DEG, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM, '--no-loosen' in a)
         CO = SC.cached(cache, 'loops', lkey, loops, keep=2)
         loop_of = CO['sec']
         a = a + ['--no-loosen']                                         # (each loop is loosened as it is laid)
@@ -1075,6 +1086,7 @@ def main():
         # (hair_blonde.TONE), melanin 2.4 / 0.4 (render.py's dark brown, [PBR4]); skin #efcfb9 (hair_blonde.SKIN)
         import render as RD
         RD.FILL_SRGB = (0x36, 0x25, 0x1c); RD.CE, RD.CP = 2.4, 0.4; RD.SKIN_SRGB = (0xef, 0xcf, 0xb9)
+        RD.OIT_EXACT = True                                              # a bun is thick: front-to-back blending (render.OIT_EXACT)
         render(B, head, paths, group, hairs, out, 'bun-wind-color', coded=False, quick='--quick' in a, full=True)
         tm['render_s'] = round(time.time() - t4, 1)
         json.dump(rep, open(os.path.join(out, 'bun-wind.json'), 'w'), indent=1, default=float)
