@@ -38,6 +38,8 @@ Rendering pieces on their own (any of the views above):
            FIGURE_MATS, and every mesh parented under the 'Head' empty: the face's paints and the hair), leaving the
            clothes and gear standing as if on a dress form. So head-worn gear (a hood, circlet, earring, mask) must be
            parented elsewhere, or it is hidden too.
+--bare     the opposite of --no-body: the base figure alone, its head and hair included, every outfit piece hidden
+           (John 2026-12-01: the Warden's new hair on the bare upper body, "don't need clothes")
 --fit      frame --turn and --head on what is left showing instead of the whole figure (the default with --only);
            --no-fit keeps the usual framing
 --pieces   PREFIXES: after the other views, from the same build, the same five-angle turn of just these meshes
@@ -216,6 +218,29 @@ def clay(on, saved):
         saved.clear()
 
 
+BARE_SKIN = ('Gambeson', 'Shirt', 'Bodice', 'Chemise')   # (--bare: torso_mesh layers drawn in skin)
+def bare_skin():
+    """A plain skin for --bare's torso: the skin ramp's middle tone with a little scatter (the figure's own skin
+    shader reads paint layers the clothes' meshes do not carry, and came out mottled)."""
+    m = bpy.data.materials.get('bare skin')
+    if m:
+        return m
+    import numpy as np
+    rmp = np.asarray(female.MATERIALS[female.M_SKIN]['ramp'], float) / 255.0
+    c = rmp[len(rmp) // 2] if rmp.ndim == 2 else rmp
+    lin = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+    m = bpy.data.materials.new('bare skin')
+    m.use_nodes = True
+    b = m.node_tree.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (*lin[:3].tolist(), 1.0)
+    b.inputs['Roughness'].default_value = 0.5
+    for k in ('Subsurface Weight', 'Subsurface'):
+        if k in b.inputs:
+            b.inputs[k].default_value = 0.15
+            break
+    return m
+
+
 FIGURE_MATS = 30   # (the base figure's own materials have ids below this; every outfit's start at it)
 
 
@@ -250,8 +275,9 @@ def isolate(only=None):
         while q.parent is not None and q.parent.name != 'Head':
             q = q.parent
         base = base or q.parent is not None
+        base = base or ('--bare' in argv and o.name.split('.')[0] in BARE_SKIN)
         off = (only and not o.name.startswith(only)) or (hide and o.name.startswith(hide)) or \
-            ('--no-body' in argv and base)
+            ('--no-body' in argv and base) or ('--bare' in argv and not base)
         if off and not o.hide_render:
             _ISOLATED.add(o.name)
         o.hide_render = bool(off) or o.hide_render
@@ -356,7 +382,15 @@ def main():
     if '--list' in argv:
         list_meshes()
         return
-    isolating = bool(opt('--only') or opt('--hide') or '--no-body' in argv)
+    if '--bare' in argv:
+        # (the layer worn closest is the body's own surface, torso_mesh: in skin it is the bare torso)
+        for o in bpy.data.objects:
+            if o.type == 'MESH' and o.name.split('.')[0] in BARE_SKIN:
+                for sl in o.material_slots:
+                    sl.material = bare_skin()
+                for md in [md for md in o.modifiers if md.type != 'ARMATURE']:
+                    o.modifiers.remove(md)
+    isolating = bool(opt('--only') or opt('--hide') or '--no-body' in argv or '--bare' in argv)
     shown = isolate() if isolating else None
     framed = shown is not None and '--no-fit' not in argv and ('--fit' in argv or opt('--only'))
     if opt('--cells'):

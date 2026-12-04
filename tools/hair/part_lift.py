@@ -198,6 +198,13 @@ NAT_FACE_TH = 0.95              # rad round the head from the front: hair rooted
                                 # over it (round 1 of this test: the front hair hung straight down over the face)
 
 
+# NAT_AROUND: the walk's push to the side taken round the head's axis (the tangent at the node's own angle), not
+# along x. Along x, on the temple and cheek the push lies across the skin's normal and is projected out, and front roots
+# walked down over the cheek to the jaw (200 mm of walk) and hung in front of the face: 353 of 3,106 strands of the
+# wavy's gravity solve, 2026-12-01. False: as before (the ponytail's solves)
+NAT_AROUND = False
+
+
 def natural_starts(B, roots, head, sg):
     import gzip
     import bang_comb as BC
@@ -224,7 +231,14 @@ def natural_starts(B, roots, head, sg):
             th_q = abs(SF.theta(q[None])[0])
             if nq[2] < 0.25 and len(walk) > 3 and (q[1] > SF.AXIS[1] or th_q > NAT_FACE_TH):
                 break
-            v = np.array([side * NAT_LAT * wl, back, -1.0])
+            if NAT_AROUND:                              # (the push to the side taken round the head, not along x)
+                thq = SF.theta(q[None])[0]
+                ra = PF.sm(0.12, 0.28, np.hypot(q[0] - SF.AXIS[0], q[1] - SF.AXIS[1]))   # (near the axis, on the top, the
+                tx, ty = (1 - ra) + ra * np.cos(thq), ra * np.sin(thq)                    #  angle is undefined: along x there)
+                pw = side * NAT_LAT * wl * (1 - PF.sm(NAT_FACE_TH, NAT_FACE_TH + 0.3, abs(thq)) * ra)   # (once past the face's
+                v = np.array([pw * tx, pw * ty + back, -1.0])                                    #  edge, no more push round)
+            else:
+                v = np.array([side * NAT_LAT * wl, back, -1.0])
             v = v - (v @ nq) * nq
             q2 = q + PF.unit(v) * MM
             U = PF.unit(q2 - SF.CENTRE)
@@ -243,7 +257,10 @@ def natural_starts(B, roots, head, sg):
         nrm[len(walk):] = np.c_[d[1:, 0], d[1:, 1], np.zeros(len(d) - 1)]
         nrm[:len(walk)] = surf.normals(PF.unit(walk - SF.CENTRE))
         slm = sl / MM                                   # (mm: round 3 divided heads by mm, so the lift was 0.1 mm and the start lay on the skin)
-        lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-slm / max(s0, 1e-6))) * (1 - 0.7 * PF.sm(20.0, 70.0, slm)) + 1.5) * MM
+        # (NAT_LIFT 'drop', 'drop_mm': the share of the lift given up, and over what length; defaults as before.
+        # Set 0 for hair blow-dried to hold its height round a big curve, the wavy's photo 2026-12-01)
+        dr_, dm_ = NAT_LIFT.get('drop', 0.7), NAT_LIFT.get('drop_mm', (20.0, 70.0))
+        lift = (NAT_LIFT['lift_mm'] * (1 - np.exp(-slm / max(s0, 1e-6))) * (1 - dr_ * PF.sm(dm_[0], dm_[1], slm)) + 1.5) * MM
         q = q + nrm * lift[:, None]
         q[0] = r
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]

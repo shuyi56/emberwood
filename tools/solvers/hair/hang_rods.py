@@ -48,6 +48,11 @@ The model (the shared pattern of the hair statics literature):
                      each strand is drawn along its direction for the first passes, the strand coming taut over
                      whatever lies between, then let go. A fifth entry (normal [3], offset) stops the draw for a
                      strand once its tip is past that plane: brought as far as there and no farther, it keeps its slack
+      cohere         (group per strand [S] int, weight [S, N] in 0..1): the SPRAY. A set section's hairs move as one:
+                     each node is drawn by its weight to its rest place (rest, else X0) moved by its group's mean
+                     displacement from rest at that node, so the group keeps its set shape across and its hairs do not
+                     part, while the group as a whole hangs (wave_set.py: the stylist's two shots of firm hold on each
+                     curl before it cools)
     Report: passes, moved_mm (last pass, the largest node step: over 0.5 is not at rest), inside (nodes under the
     skin), on_body, fill_max against fill_rest, stretch (segment length off the step, worst), bend radius (min, p1).
 
@@ -128,7 +133,7 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True, w=None):
 
 def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1,
           clear=0.012, friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4,
-          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, fill_w=None, log=None):
+          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, fill_w=None, log=None, final_lengths=0, cohere=None):
     """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is)."""
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
@@ -153,6 +158,7 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
     if under is not None:
         base = fill_of(np.asarray(under[0], float), np.asarray(under[1], float))
     ff = dict(lo=lo, voxel=fill_voxel); push = np.zeros_like(X); moved = 0.0
+    restc = None if cohere is None else (np.array(rest if rest is not None else X0, float))
     for it in range(int(passes)):
         Xo = X.copy()
         X = X + damp * V
@@ -180,6 +186,14 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         X += push * (live if fill_w is None else live * fill_w)[..., None]
         if styled is not None:                                           # (the set: each node drawn to its styled place by its weight)
             X += (styled[0] - X) * (styled[1] * live)[..., None]
+        if cohere is not None:                                           # (the spray: a section's hairs held together as set)
+            gid_, wc_ = cohere
+            ng_ = int(gid_.max()) + 1
+            cnt = np.zeros((ng_, N)); np.add.at(cnt, gid_, live.astype(float))
+            off = X - restc
+            mo = np.zeros((ng_, N, 3)); np.add.at(mo, gid_, off * live[..., None])
+            mo /= np.maximum(cnt, 1)[..., None]
+            X += (restc + mo[gid_] - X) * (wc_ * live)[..., None]
         if floor is not None:                                            # (the groom's volume: no nearer the skin than its height)
             d_, g_ = _sample(sdf, X.reshape(-1, 3))
             d_ = d_.reshape(S, N); g_ = g_.reshape(S, N, 3); g_ = g_ / np.maximum(np.linalg.norm(g_, axis=2, keepdims=True), 1e-9)
@@ -214,6 +228,16 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         moved = float(np.linalg.norm(V, axis=2).max()) / mm
         if it > 50 + (0 if hold is None or len(hold) > 3 else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
             break
+    # (final_lengths: the lengths made exact from the root down, then the body pushed out, so many times. The loop's
+    # length solve is weighted by friction (`stick`), and where a set held the root against the weight of long hair
+    # below it, a held node gave and the segments under it stretched to 2x: 400 of 3,100 strands of the wavy's gravity
+    # solve from its steep roots, 2026-12-01. 0: as before)
+    for _ in range(int(final_lengths)):
+        X = _lengths(X, n, seg, final=True)
+        d, g = _sample(sdf, X.reshape(-1, 3))
+        d = d.reshape(S, N); g = g.reshape(S, N, 3); g = g / np.maximum(np.linalg.norm(g, axis=2, keepdims=True), 1e-9)
+        pen = np.maximum(clear - d, 0) * live; pen[:, :2] = 0
+        X += g * pen[..., None]
     d, _ = _sample(sdf, X.reshape(-1, 3)); d = d.reshape(S, N)
     sl = np.linalg.norm(np.diff(X, axis=1), axis=2)
     d1 = np.diff(X, axis=1); d2 = np.diff(X, 2, axis=1)
