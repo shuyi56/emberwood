@@ -391,6 +391,10 @@ repeated on more than one garment. The reviewer applies them once John merges th
   (01:19Z, John). Spoke rings left a pale line to the nose (02:06Z) and offset rings put a hook under the corner (03:14Z). The
   rebuild then added a line from the outer corner (03:42Z) and handing the skin past the fold crest left a hollow band above the
   fold (08:01Z).
+- **Also seen (2026-12-03 10:28Z to 17:59Z, 4 by John):** a knob under the inner corner where the lower plate's height was cut twice
+  (10:28Z), extra lines hooking down by the nose because the membrane met the fold crest at an angle all round the eye (11:56Z), a
+  beak with a dark slot under the caruncle from a 0.5 mm fillet on a 24 degree slit (17:22Z), and a ridge at the outer corner and a
+  hollow at the inner one where plate and sheet met side by side with no smoothness across the spokes (17:59Z).
 - **Spot:** The diff changes the lid, the corner or the socket inside a patch (carve block, height field, loft rings, a lifted
   bed) and the patch's border, or its edge at the canthus, is not stated against the live head surface.
 - **Fix:** Fix the surface the patch ends on first: its border and everything outside the orbital rim must lie on the live skin
@@ -430,3 +434,34 @@ repeated on more than one garment. The reviewer applies them once John merges th
   locks), as lightness, chroma and hue together. First render a single-colour swatch under the mannequin light and require it to come
   back as its own colour; only then move the dye. Change the dye or the renderer in a round, not both. Keep the toner from solving a
   chroma target by darkening, and give the scalp cap the colour of the dyed root zone.
+
+## R025 A bun built from separate pieces laid on the head instead of one tail wound from the head hair
+
+- **Seen:** 33 bun rejections (2026-12-03 09:56Z to 2026-12-04 08:31Z, 12 by John). Ribbons left holes in the base, ended square and
+  read as faceted slabs (10:25Z, 10:33Z). John: the process is wrong, it should start with roots, pulling back and sectioning like a
+  stylist, while the bun was built outside in and 0.01% of its hair continued a head hair (11:03Z). The hair was pulled in five
+  pieces to five points and the side pieces stopped at the ear-to-ear parting (12:52Z, 13:08Z). A dark groove stood where the bun
+  meets the head hair (23:57Z, 00:25Z: the head hair surface was 18-20 mm off the skin from 85 mm out). The wound form then went
+  through coils, spirals, flat rings, whorls and alternating hands (w20 to w31, 02:31Z to 06:32Z), each fixing one number and breaking
+  another, and ended as four C-loops each in its own quarter: four humps with creases 8 mm deep, a scalloped outline and 20% voids,
+  where the photo is one twisted tail wrapped round the tie in laps that span the whole bun (08:31Z).
+- **Spot:** The diff builds a bun, chignon or knot from pieces (ribbons, coils, spirals, loops, one per section) placed against the
+  photo's outline or bands, and the head hair does not run on into it.
+- **Fix:** Build in the stylist's order: roots, sections (left, middle, right), pull the whole head back as one sheet, tie, wind one
+  tail round the tie in laps that each span the whole bun, pin. The photo's outline and bands are checks at the end, not the way to
+  build. Check the share of bun hair that continues a head hair, the section spans against the bun's width, and the head hair's
+  height off the skin near the tie before the render. When the form changes (coil to spiral to loop), the number that failed has to be
+  named first, so a swap of construction does not hide the same fault.
+
+## R026 Eye proportions and tints set by feel and corrected from a published norm after John saw them
+
+- **Seen:** 3 rejections by John on the Warden's eye and the shape presets (2026-12-03 23:06Z to 23:32Z): the caruncle tint
+  (0.81, 0.37, 0.24) read as an orange bead at the inner corner (23:06Z), the lower lid sat 6.2-7.8 mm below the pupil so white
+  showed under an 11.7 mm iris (23:26Z, the norm for women is 5.0 mm), and the presets looked worried because the upper lid peaked
+  4-5 mm nasal of the pupil and left the inner corner at 65-76 degrees (23:32Z, the norm puts the peak 0.25 mm lateral of mid-pupil
+  and the angle at 31-44 degrees).
+- **Spot:** The diff sets a lid height, a peak, an angle, an iris show or a tint by eye, with no value from the photo or a published
+  measurement beside it.
+- **Fix:** Put the measured value next to every eye proportion before the render: the lower lid's distance below the pupil, the upper
+  lid's peak position against mid-pupil, the inner and outer corner angles, the iris diameter, and the caruncle's hue and lightness
+  against the photo. Check each in the front view and the three-quarter, with the full face, not the close-up of one corner.
