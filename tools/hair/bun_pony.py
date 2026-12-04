@@ -128,18 +128,28 @@ def main():
     sdf = LH.body_sdf(B['surf'], body, cache, SC.arr_key(B['surf'].u, B['surf'].r))
     tm['field_s'] = round(time.time() - t0, 1)
     G = np.load(gather, allow_pickle=True)
-    hp = G['head_paths'].astype(float); lab = G['lab']; tied = G['tied']; pieces = list(G['pieces'])
-    wh = G['hairs'][tied].astype(float)
+    if 'lab' in G.files:
+        hp = G['head_paths'].astype(float); lab = G['lab']; tied = G['tied']; pieces = list(G['pieces'])
+        tie_c, tie_t = G['tie_c'], G['tie_t']
+    else:
+        # a --one-tie gather (John, 2026-12-04, "Why are there multiple tails": a ponytail is ONE tie; Matrix: "Pull all of your
+        # hair back in a low ponytail and secure with an elastic"): every tied hair runs to the one base, its last 12 mm the stub
+        tied = np.where(G['groups'] != 'kept')[0]
+        hp = G['paths'][tied].astype(float); lab = np.zeros(len(tied), int); pieces = ['pony']
+        tie_c = G['base'].astype(float)[None]; tie_t = G['normal'].astype(float)[None]
+    all_hairs = G['hairs'] if 'hairs' in G.files else B['hairs']                 # (a one-tie gather keeps the build's hairs per root)
+    wh = all_hairs[tied].astype(float)
+    G = dict(pieces=pieces, tie_c=tie_c, tie_t=tie_t, groups=G['groups'], paths=G['paths'], hairs=all_hairs, base=G['base'], normal=G['normal'], head_paths=hp)
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
     hair_mm = float(round(BW.BUN_HAIR_CM3 * 1000 / (wh.sum() * BW.HAIR_AREA_MM2) + (way * wh).sum() / wh.sum()))
     rem = np.maximum(hair_mm - way, 5.0)
     t1 = time.time()
     import inspect
-    W = SC.cached(cache, 'ponytails', (SC.arr_key(hp, wh, lab, G['tie_c'], G['tie_t']), hair_mm, BEND_MM, OPEN_MM, STEP_MM, SC.src_key(inspect.getsource(tails))),
+    W = SC.cached(cache, 'ponytails', (SC.arr_key(hp, wh, lab, tie_c, tie_t), hair_mm, BEND_MM, OPEN_MM, STEP_MM, SC.src_key(inspect.getsource(tails))),
                   lambda: tails(G, hp, rem, wh, lab, sdf, HR), keep=2)
     tm['tails_s'] = round(time.time() - t1, 1)
     paths = BW.strands(dict(G), W)
-    group = np.array([pieces[l] for l in lab])
+    group = np.array([('middle' if pieces == ['pony'] else pieces[l]) for l in lab])      # (the colour table's name for one pony)
     kept = np.where(G['groups'] == 'kept')[0]
     paths += [p.astype(float) for p in G['paths'][kept]]
     group = np.r_[group, np.array(['kept'] * len(kept))]
