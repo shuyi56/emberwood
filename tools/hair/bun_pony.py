@@ -35,6 +35,16 @@ BEND_MM = 25.0                  # DRAFT: the length over which a tail turns from
 OPEN_MM = 40.0                  # DRAFT: the bundle opens from the tie's packing to loose over this
 TIE_PACKING = 0.5               # pull_solve.TIE_PACKING
 STEP_MM = 3.0
+SECTORS = 24                    # wedges the bundle's section is evened over
+HEAD_BACK_PHOTO = 0.575         # MEASURED (reference-bun2.measure.json): the hair-covered head's back outline behind the earlobe,
+#                                 (262 - 120) / 247 heads, from the photo's camera (bun_block.PHOTO_AZ)
+CROWN_ROOT_MM = 25.0            # DRAFT: the pulled-out hair rises from its root over this (a root bends, it does not hinge)
+CROWN_TIE_MM = (15.0, 90.0)     # the volume is none within the first of these of the tie and whole past the second: the
+#                                 elastic holds the hair, and slack pulled out lies away from it (StyleCraze: "pull on
+#                                 sections for volume"; Modern Salon: "pinch and pull"). Over 75 mm an 18 mm lift falls 2.4 mm
+#                                 per 10 mm: a slope into the tie, not the 17 mm step of gather r12
+CROWN_ROOT_UP_MM = (0.0, 40.0)  # DRAFT: hair rooted below the tie's level (the nape) is pulled up tight and gets none;
+#                                 whole for roots this far above it
 SHEET_PACKING = 0.25            # a brushed sheet under tension, between loose 0.165 and the tie's 0.5 (the gauge's reference)
 
 
@@ -70,6 +80,23 @@ def tails(G, hp, rem, wh, lab, sdf, HR):
         off = hp[sel, -1] - c; off = off - (off @ t)[:, None] * t
         rho = max(np.linalg.norm(off, axis=1).max(), 1e-9)
         a0 = (off @ U[0]) / rho; b0 = (off @ V[0]) / rho
+        # a pulled bundle is packed evenly: the hairs' places at the tie are dense at some radii and thin at others (9 to 40% thin at
+        # the centre across the tie in r14), which cut as a gap. Radius is re-mapped by its rank, weighted by hairs, so the disc is
+        # filled evenly (area-uniform) and every hair keeps its angle and its order from the centre out
+        # (by radius alone 18% of the section's 2 mm cells stayed empty: the hair arrives mostly from above, so the angles
+        #  are clumped too. Now: angle by rank into SECTORS wedges of equal hair, radius by rank inside each wedge)
+        rr = np.hypot(a0, b0); ang = np.arctan2(b0, a0); w_ = wh[sel]
+        oa = np.argsort(ang, kind='stable'); ca = (np.cumsum(w_[oa]) - 0.5 * w_[oa]) / w_.sum()
+        th_new = np.empty_like(ang); th_new[oa] = -np.pi + 2 * np.pi * ca
+        sec = np.minimum((ca * SECTORS).astype(int), SECTORS - 1); sec_of = np.empty(len(ang), int); sec_of[oa] = sec
+        r_new = np.empty_like(rr)
+        for q in range(SECTORS):
+            m_ = np.where(sec_of == q)[0]
+            if not len(m_):
+                continue
+            o_ = m_[np.argsort(rr[m_], kind='stable')]
+            r_new[o_] = np.sqrt((np.cumsum(w_[o_]) - 0.5 * w_[o_]) / w_[o_].sum())
+        a0 = r_new * np.cos(th_new); b0 = r_new * np.sin(th_new)
         # the bundle thins as hairs end: its radius from the hairs still in it
         order = np.argsort(rem[sel]); cw = np.cumsum(wh[sel][order][::-1])[::-1]
         alive = np.interp(s, rem[sel][order], cw, right=0.0)
@@ -85,6 +112,43 @@ def tails(G, hp, rem, wh, lab, sdf, HR):
         X[s[None] > rem[sel][:, None] + STEP_MM] = np.nan
         W[sel] = X
     return W.astype(np.float32)
+
+
+def loosen_crown(hp, C, H, sdf, HR):
+    """Step after the tie: volume pulled out of the tied hair, H mm at the most, along the skin's normal. The slack comes
+    out of the tail (the hair slides through the elastic), so each hair's tail is shorter by what its way gains."""
+    seg = np.linalg.norm(np.diff(hp, axis=1), axis=2) / MM
+    arc = np.c_[np.zeros(len(hp)), np.cumsum(seg, 1)]; to_tie = arc[:, -1:] - arc
+    up = BW.sm(CROWN_ROOT_UP_MM[0], CROWN_ROOT_UP_MM[1], (hp[:, 0, 2] - C[2]) / MM)[:, None]
+    h = H * BW.sm(0, CROWN_ROOT_MM, arc) * BW.sm(CROWN_TIE_MM[0], CROWN_TIE_MM[1], to_tie) * up
+    g = PF.unit(HR._sample(sdf, hp.reshape(-1, 3))[1]).reshape(hp.shape)
+    return hp + g * (h * MM)[..., None]
+
+
+def head_back(hp, cvp, lobe3, unit):
+    import render as RD
+    back = np.r_[RD.HEAD_CLOUD[RD.HEAD_CLOUD[:, 2] > 0.3], hp.reshape(-1, 3)[hp.reshape(-1, 3)[:, 2] > 0.6]]
+    return float(np.abs(back @ cvp.right - lobe3 @ cvp.right).max()) / unit
+
+
+def fit_crown(hp, C, sdf, HR, B):
+    """The crown's pulled-out height so the hair-covered head is as deep behind the earlobe as the photo's, from its camera."""
+    import render as RD
+    import bun_block as BK
+    if RD.HEAD_CLOUD is None:
+        RD.HEAD_CLOUD = SF.load_head(PF.HEAD)
+    cvp = RD.Canvas(700, BK.PHOTO_AZ, (-0.95, 0.95, -0.1, 1.15)); unit = 1.0 + BG.HAIR_OVER_CROWN
+    lobe = B['surf'].side_x(SF.EAR_BOTTOM); lobe3 = np.array([-abs(lobe[0]), lobe[1], SF.EAR_BOTTOM])
+    d0 = head_back(hp, cvp, lobe3, unit)
+    lo, hi = 0.0, 40.0
+    for _ in range(8):
+        mid = 0.5 * (lo + hi)
+        if head_back(loosen_crown(hp, C, mid, sdf, HR), cvp, lobe3, unit) < HEAD_BACK_PHOTO:
+            lo = mid
+        else:
+            hi = mid
+    H = 0.5 * (lo + hi)
+    return H, d0, head_back(loosen_crown(hp, C, H, sdf, HR), cvp, lobe3, unit)
 
 
 def surface_curve(hp, wh, C, sdf, HR, out):
@@ -122,6 +186,7 @@ def main():
     import root_solve as RS
     import stage_cache as SC
     FL.install(); PL.install(); PL.TIE_Z = BG.BUN_Z; PL.sections = BG.temple_sections
+    import inspect
     tm = {}; t0 = time.time()
     B = PF.build(head); HR = RS.HR
     body = json.load(gzip.open(head))['bodies']['mannequin']
@@ -140,11 +205,23 @@ def main():
     all_hairs = G['hairs'] if 'hairs' in G.files else B['hairs']                 # (a one-tie gather keeps the build's hairs per root)
     wh = all_hairs[tied].astype(float)
     G = dict(pieces=pieces, tie_c=tie_c, tie_t=tie_t, groups=G['groups'], paths=G['paths'], hairs=all_hairs, base=G['base'], normal=G['normal'], head_paths=hp)
+    C0 = G['base'].astype(float)
+    crown = None
+    if '--no-crown' not in a:
+        way_taut = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
+        H, d0, d1 = SC.cached(cache, 'crownfit', (SC.arr_key(hp), HEAD_BACK_PHOTO, CROWN_ROOT_MM, CROWN_TIE_MM, CROWN_ROOT_UP_MM, SC.src_key(inspect.getsource(loosen_crown))),
+                              lambda: fit_crown(hp, C0, sdf, HR, B), keep=2)
+        if '--crown-mm' in a:                                           # a set height in place of the fitted one
+            H = float(a[a.index('--crown-mm') + 1]); d1 = float('nan')
+        hp = loosen_crown(hp, C0, H, sdf, HR)
+        G['head_paths'] = hp
+        crown = dict(height_mm=round(float(H), 1), head_back_taut=round(d0, 3), head_back_now=round(d1, 3), head_back_photo=HEAD_BACK_PHOTO)
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
+    if crown:
+        crown['slack_taken_mm_p50_p95'] = [round(float(v), 1) for v in np.percentile(way - way_taut, [50, 95])]
     hair_mm = float(round(BW.BUN_HAIR_CM3 * 1000 / (wh.sum() * BW.HAIR_AREA_MM2) + (way * wh).sum() / wh.sum()))
     rem = np.maximum(hair_mm - way, 5.0)
     t1 = time.time()
-    import inspect
     W = SC.cached(cache, 'ponytails', (SC.arr_key(hp, wh, lab, tie_c, tie_t), hair_mm, BEND_MM, OPEN_MM, STEP_MM, SC.src_key(inspect.getsource(tails))),
                   lambda: tails(G, hp, rem, wh, lab, sdf, HR), keep=2)
     tm['tails_s'] = round(time.time() - t1, 1)
@@ -158,7 +235,7 @@ def main():
     rep = dict(hair_mm=hair_mm, way_mm_mean=round(float((way * wh).sum() / wh.sum()), 1),
                tail_mm_p5_p50_p95=[round(float(v)) for v in np.percentile(rem, [5, 50, 95])],
                hair_share={p: round(float(wh[lab == k].sum() / wh.sum()), 3) for k, p in enumerate(pieces)},
-               surface=surface_curve(hp, wh, C, sdf, HR, out))
+               surface=surface_curve(hp, wh, C, sdf, HR, out), crown=crown)
     d = HR._sample(sdf, hp.reshape(-1, 3))[0] / MM
     rep['head_hair_off_skin_mm_p50_p90_max'] = [round(float(v), 1) for v in (np.median(d), np.percentile(d, 90), d.max())]
     full = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:len(hp)]])
