@@ -471,6 +471,34 @@ and forms of the head; Anatomy for Sculptors, Forming the head. The 35 degree ed
 choice (EXPERIMENTAL), between face_lines' 30 (tip-defining points) and 45 (dorsal lines). The numbers and the first
 use: `docs/faces/face-flow.md`.
 
+### Eye shape: `face/eye_measure.cjs`, `face/eye_views.cjs`
+
+**Purpose.** Measures a creator head's eye openings in millimetres (from the head's own scale, 219 mm chin to crown)
+and compares each with published adult female norms: the opening's outline (fissure width and height, MRD1 and MRD2,
+intercanthal and outer canthal distances, canthal rise and tilt, the upper lid's peak and the lower lid's low point
+across the pupil, the corner angles) and the lids' fit on the ball in 3D (the margin's thickness from the lash line to
+the wet line, its width as the front view shows it, the lash line's depth and the canthi's depth behind the corneal
+apex). `eye_views.cjs` draws one eye close in clay and a raking key from five fixed cameras (front, 3/4, profile,
+from below, from above), centred on the eyeball, so before and after line up pixel for pixel.
+
+**Run.**
+
+```bash
+node tools/gauges/face/eye_measure.cjs face-creator.html out.json Ranger,Warden,Sorceress
+node tools/gauges/face/eye_views.cjs face-creator.html outdir Ranger - 0.2     # "-": no settings; 0.2: half-size in IPDs
+```
+
+**Trouble looks like.** A row flagged more than 1 sd off its norm. A margin width far from 2 mm (a wall or a knife
+edge), a front-view margin width of 0 (the margin running straight back along the view axis: a beak in profile), a
+canthus in front of the lash line's depth.
+
+**Use it when.** Any change to the lids, the canthi, the crease, the socket or the eyeball, and any new face preset.
+
+**Grounded in.** Rana et al. 2023 (PMC10371930); van den Bosch et al. 1999 (Br J Ophthalmol 83:347); Vaca et al. 2021
+(PMC8830303); Jayaratne et al. 2013 (PMC3730197); PMC3482776; PMC5586704 (crease 7.98 mm in women); Entokey, Anatomy of
+the Eyelids (margin about 2 mm; fissure 30-31 by 8-10 mm); StatPearls, Blepharoplasty (MRD1 4 mm). The norms and the
+first use: `docs/faces/eye-shape.md`.
+
 ### On open PRs
 
 All on open PRs; they land here under `gauges/face/` and `gauges/measuring/`.
