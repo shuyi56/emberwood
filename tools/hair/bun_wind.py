@@ -695,7 +695,7 @@ def section_sheet(head, paths, group, C, nrm, out):
     sheet.save(os.path.join(out, 'bun-wind-section.png'))
 
 
-def render(B, head, paths, group, hairs, out, name, coded=True, size=640, quick=False):
+def render(B, head, paths, group, hairs, out, name, coded=True, size=640, quick=False, full=False):
     import ponytail_render as PR
     import render as RD
     from PIL import Image, ImageDraw
@@ -719,8 +719,9 @@ def render(B, head, paths, group, hairs, out, name, coded=True, size=640, quick=
                            (BK.PHOTO_AZ, "close-up, the photo's angle", (-0.55, 0.05, 0.15, 0.8)))[:(3 if quick else 5)]:
         cv = RD.Canvas(size, az, box)
         PL.DEPTH['px'] = cv.px
-        bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
-        img = RD.render_hair(cv, Pd, 'clay', bg, zb, hairs)
+        mode = 'full' if full else 'clay'
+        bg, zb = RD.clay_backdrop(cv, B['surf'], body, mode)
+        img = RD.render_hair(cv, Pd, mode, bg, zb, hairs)
         tiles.append(((RD.to_srgb(img) * 255).astype(np.uint8), label))
     RD.shade = orig
     hmax = max(t.shape[0] for t, _ in tiles)
@@ -1058,6 +1059,16 @@ def main():
     json.dump(rep, open(os.path.join(out, 'bun-wind.json'), 'w'), indent=1, default=float)
     print(json.dumps(rep, default=float))
     t4 = time.time()
+    if '--color' in a:
+        # the Warden's own colours (the creator is the ground truth for hair): hair tone #36251c, natural level 3 dark brown
+        # (hair_blonde.TONE), melanin 2.4 / 0.4 (render.py's dark brown, [PBR4]); skin #efcfb9 (hair_blonde.SKIN)
+        import render as RD
+        RD.FILL_SRGB = (0x36, 0x25, 0x1c); RD.CE, RD.CP = 2.4, 0.4; RD.SKIN_SRGB = (0xef, 0xcf, 0xb9)
+        render(B, head, paths, group, hairs, out, 'bun-wind-color', coded=False, quick='--quick' in a, full=True)
+        tm['render_s'] = round(time.time() - t4, 1)
+        json.dump(rep, open(os.path.join(out, 'bun-wind.json'), 'w'), indent=1, default=float)
+        print('timing', tm, file=sys.stderr)
+        return
     section_sheet(head, paths, group, C, nrm, out)
     render(B, head, paths, group, hairs, out, 'bun-wind-coded', coded=True, quick='--quick' in a)
     if '--quick' not in a or '--clay' in a:
