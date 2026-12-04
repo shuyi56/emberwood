@@ -332,6 +332,30 @@ part. It reads single lines, not whether neighbours stay parallel (that is the r
 
 **Grounded in.** The creator's own outline as ground truth (the project's hair rule). Thresholds DRAFT.
 
+### Bun smoothness: `hair/bun_smooth.py`
+
+**What it is for.** Telling whether a bun reads lumpy because of its form (separate lobes, creases, voids) or because of
+the hair on it (crossing headings). Written after John asked why the low bun was not smooth like a chignon photo
+(4 Dec 2026). It measures in 3D, in the bun's own frame. It never renders.
+
+**In and out.** `bun_wind.py`'s `bun-wind-paths.npz` and the gather it read (base and normal). Every path is resampled
+at 1 mm first: the solver's 3 to 6 mm nodes lie at the same arc length on every hair and print as stripes in a 2 mm map.
+Out: JSON and an optional sheet (relief, top-hair coherence, outline by angle).
+```
+python3 -I tools/gauges/hair/bun_smooth.py PATHS.npz GATHER.npz OUT.json [--png OUT.png]
+```
+
+**Trouble looks like.** `relief_dent_p95_mm` over about 4 (creases between lobes; w32: 8.1), `outline_scallop_p95_share`
+over about 0.1 (scallops; w32: 0.23), `voids_share` over about 0.05 (gaps inside; w32: 0.21), `lobes` above 1 or 2, and
+`flow_turn_deg_per_10mm_p90` far above the loops' own curvature (hair breaking direction at lobe borders; w32: 99).
+The thresholds are DRAFT until a bun John accepts sets them.
+
+**Use it when.** Every bun build, beside the outline from the photo's camera.
+
+**Grounded in.** The relief is the surface minus itself smoothed 12 mm (a cupped palm's span); the outline residual
+past three harmonics is the usual Fourier shape descriptor (Zahn and Roskies 1972); the coherence is the mean resultant
+length of doubled angles (Mardia and Jupp, Directional Statistics), since a hair's heading has no sign.
+
 ### Hair surface check: `hair/hair_check.py`
 
 **What it is for.** Catching creases, seams and ledges in the fused hair, and clothes coming through it, before a
