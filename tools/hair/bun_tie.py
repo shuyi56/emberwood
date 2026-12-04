@@ -41,14 +41,17 @@ import lock_rods as LR  # noqa: E402
 import lock_bench as LB  # noqa: E402
 
 MM = SF.MM
-SECTIONS = 3                    # see the docstring
+SECTIONS = 1                    # one tail (L'Oreal, Wella: the tail is kept whole). Three ropes wound in turn stacked outward: t1, t2
 WISPS = 7                       # a section as a centre wisp and six round it
 SEG = 0.005
 CLOSE_M = 0.08                  # the pressing hand closes on the winding hand over the last 8 cm of free length (DRAFT)
 SWEEP_S = 2.5; SWEEP_G = 40.0   # the ends are smoothed round for 2.5 s with forty times their weight (six left them standing out: t2) (DRAFT: a hand's stroke, not measured)
 GRIP_M = 0.28                   # the hand's hold: three quarters of the hair is still in the tail there
-PULL_N = 1.0                    # per section: lock_bench.PULL_N (3 N, DRAFT) shared over three
-TWIST_TURNS = 2.0               # lock_bench.TWIST_TURNS (DRAFT)
+PULL_N = 3.0                    # lock_bench.PULL_N (DRAFT)
+PRESS_NODE_N = 0.02             # no node takes more than this of the press (a lone node under 2 N flew off: t3)
+PRESS_N = 2.0                   # the pressing hand's push on what is laid (DRAFT: a light press, not measured)
+TWIST_TURNS = 2.0               # lock_bench.TWIST_TURNS. Twist binds the locks so none goes slack round the bend (Hearle 1969, fibre
+                                # migration); half a turn left the band's inner locks slack and the wind stopped at 0.88 turn (t3, t4)
 TWIST_RATE = 0.25
 WRAP_RATE = 0.08
 PRESS_LAG = 2.1                 # lock_bench.PRESS_LAG
@@ -134,21 +137,25 @@ def grip_index(rod):
 
 
 def wind_section(q, W0, frozen, coll, grav, log):
-    """Twist, lay and wind section q with the sections before it (frozen: X, r) in place. Returns its nodes and marks."""
+    """Twist, lay and wind section q with the sections before it (frozen: X, r) in place, in passes: the hand holds just short
+    of the shortest lock's end and winds until that is laid and pinned, then takes the longer locks' ends further down and
+    wraps them on round the base, until every lock is laid (L'Oreal Paris, classic chignon, step 6: "wrap the loose ends
+    around the base of the bun ... tuck the ends under and secure"). Returns its nodes and marks."""
     own = (W0['rod'] // WISPS) == q
     X = W0['X'][own].copy(); rod_l = W0['rod'][own] - q * WISPS; rad = W0['r'][own].copy(); nh = W0['n'][own]
     nF = len(frozen['X'])
     Xa = np.vstack([X, frozen['X']]) if nF else X
     ra = np.r_[rad, frozen['r']] if nF else rad
-    # frozen nodes ride as one-node rods (no stretch or bend pairs), fixed
-    roda = np.r_[rod_l, WISPS + np.arange(nF)]
+    roda = np.r_[rod_l, WISPS + np.arange(nF)]                                    # frozen nodes ride as one-node rods, fixed
     na = np.r_[nh, np.full(nF, 1000.0)]
     S = LR.Sim(Xa, roda, ra, na, collide=coll, gravity=grav, damp=8.0)
     n_own = len(X); ownm = np.arange(len(Xa)) < n_own
     S.fixed[~ownm] = True
     S.fixed[ownm & (S.idx < 2)] = True
+    cnt = np.bincount(rod_l, minlength=WISPS)
     gi = grip_index(rod_l)
     grip = np.where(ownm & ((S.idx == gi) | (S.idx == gi + 1)))[0]
+    held = np.zeros(len(S.X), bool)
     c0 = X[(S.idx[:n_own] < 2)].mean(0)
     H = LB.Hand(S, grip, (0, 0, 1.0))
     s_of = S.idx[:n_own] * SEG
@@ -162,7 +169,7 @@ def wind_section(q, W0, frozen, coll, grav, log):
         H.psi = 2 * np.pi * turns * SPIN
         T = H.pull()
         H.c = H.c + H.d * np.clip(0.02 * (PULL_N - T), -0.05, 0.05) * S.dt
-        H.slide(PULL_N, S.dt)
+        H.slide(PULL_N, S.dt); H.regrip(SEG)
         tau = 2 * np.pi * turns / max(float(np.linalg.norm(H.c - c0)), 1e-6)
         phi = LR.packing_under(LR.twist_pressure(max(T, 0.0), tau))
         if it % 20 == 0:
@@ -171,94 +178,145 @@ def wind_section(q, W0, frozen, coll, grav, log):
         if it % 2000 == 0:
             log('sec %d twist t %.1f turns %.2f pull %.2f phi %.3f stretch %.4f KE %.1e' % (q, S.t, turns, T, phi, S.stretch(), S.kinetic()))
     sc = float(np.sqrt(LR.PHI_LOOSE / phi))
-    core = ownm & (S.idx > 8) & (S.idx < gi - 4)
-    cl = np.array([S.X[ownm & (S.idx == i)].mean(0) for i in range(9, gi - 4)])
-    rope_r = float(np.percentile(np.linalg.norm(S.X[core].reshape(WISPS, -1, 3) - cl[None], axis=2) + S.r[core].reshape(WISPS, -1), 90))
-    # ---- lay it down toward its own side
+    gmin = int(H.at()[:WISPS].min())
+    core = ownm & (S.idx > 8) & (S.idx < gmin - 4)
+    cl = np.array([S.X[ownm & (S.idx == i)].mean(0) for i in range(9, gmin - 4)])
+    rope_r0 = float(np.percentile(np.linalg.norm(S.X[core].reshape(WISPS, -1, 3) - cl[None], axis=2) + S.r[core].reshape(WISPS, -1), 90))
+    cur = dict(H=H, rope_r=rope_r0)
     th0 = float(np.arctan2(c0[1], c0[0])) if np.hypot(c0[0], c0[1]) > 1e-4 else -np.pi / 2
+
     def top_under(x, y):
         """What the hand rides on at (x, y): the head hair, or what is already wound there."""
         rr = np.hypot(x, y); k = min(1.0, HAND_CLAMP_M / max(rr, 1e-9))
         h = coll.height(x * k, y * k)
-        fx = S.fixed & ~np.isin(np.arange(len(S.X)), grip) & ((~ownm) | (S.idx >= 2))
+        fx = S.fixed & ~np.isin(np.arange(len(S.X)), cur['H'].grip) & ((~ownm) | (S.idx >= 2))
         if fx.any():
-            d = np.hypot(S.X[fx, 0] - x, S.X[fx, 1] - y) < rope_r
+            d = np.hypot(S.X[fx, 0] - x, S.X[fx, 1] - y) < cur['rope_r']
             if d.any():
                 h = max(h, float((S.X[fx, 2] + S.r[fx])[d].max()))
         return h
+
+    # ---- lay it down toward its own side
     L = float(np.linalg.norm(H.c - c0))
     nA = int(3.0 / S.dt)
     for it in range(nA):
         f = (it + 1) / nA; f = f * f * (3 - 2 * f)
-        zt = top_under(c0[0] + L * np.cos(th0), c0[1] + L * np.sin(th0)) + rope_r * 1.05 - c0[2]
+        zt = top_under(c0[0] + L * np.cos(th0), c0[1] + L * np.sin(th0)) + rope_r0 * 1.05 - c0[2]
         el = (np.pi / 2) * (1 - f) + float(np.arctan2(zt, L)) * f
         T = H.pull()
         L += np.clip(0.02 * (PULL_N - T), -0.05, 0.05) * S.dt
-        H.slide(PULL_N, S.dt)
+        H.slide(PULL_N, S.dt); H.regrip(SEG)
         H.c = c0 + np.array([L * np.cos(el) * np.cos(th0), L * np.cos(el) * np.sin(th0), L * np.sin(el)])
-        H.aim(H.c - S.X[ownm & (S.idx == gi - 8)].mean(0))
+        H.aim(H.c - S.X[ownm & (S.idx == gmin - 8)].mean(0))
         H.place(scale=sc); S.step(1)
-    # ---- wind it round the tie
-    rho = float(np.hypot(H.c[0], H.c[1])); th = float(np.arctan2(H.c[1], H.c[0])); wound = 0.0; zh = float(H.c[2])
     pressed = np.zeros(len(S.X), bool); S.damp = 3.0
-    it = 0; why = 'time'
-    while it < int(80 / S.dt):
-        T = H.pull()
-        rho += np.clip(0.10 * (PULL_N - T), -0.10, 0.03) * S.dt                    # the hand gives way as fast as the second lap takes hair
-        H.slide(PULL_N, S.dt)                                                       # (31 cm a turn at 50 mm radius: 25 mm/s at this rate)
-        dth = SPIN * 2 * np.pi * WRAP_RATE * S.dt
-        th += dth; wound += abs(dth) / (2 * np.pi)
-        if it % 10 == 0:
-            ri = np.hypot(S.X[:, 0], S.X[:, 1]); lag = np.mod(SPIN * (th - np.arctan2(S.X[:, 1], S.X[:, 0])), 2 * np.pi)
-            # the hand has reached the bun: what is laid at its own angle is a rope's width away
-            laid = S.fixed & ~np.isin(np.arange(len(S.X)), grip) & ((~ownm) | (S.idx >= 2))
-            near = laid & (np.abs(np.angle(np.exp(1j * (np.arctan2(S.X[:, 1], S.X[:, 0]) - th)))) < 0.4)
-            r_laid = float((ri[near] + S.r[near]).max()) if near.any() else 0.0
-            r_stop = max(r_laid + 1.0 * rope_r, 1.3 * rope_r)
-            # the pressing hand closes up on the winding hand as the free length runs out, so the last of the twist is laid
-            lagf = float(np.clip((rho - r_stop) / CLOSE_M, 0.12, 1.0))
-            press = (lag > PRESS_LAG * lagf) & (lag < PRESS_LAG + 2.0) & ~S.fixed & ownm & (S.idx < gi - 5) & (ri < (0.8 + 0.18 * (1 - lagf)) * rho)
-            S.fixed[press] = True; pressed |= press
-            # nothing left to wind: the pressing hand is at the winding hand (pressed to within 3 cm of the grip, or the pull has
-            # risen past what the free length can give). t2 pressed up to the grip and the rigid hand tore the last segment.
-            if (pressed[:n_own] & (S.idx[:n_own] >= gi - 7)).any() or T > 6.0 * PULL_N:
-                why = 'wound to its end'; break
-            if rho < r_stop:
-                why = 'reached the bun'; break
-            if wound > 4.0:
-                why = 'four turns'; break
-        zl = top_under(rho * np.cos(th), rho * np.sin(th)) + rope_r * 1.05
-        zh += np.clip(zl - zh, -0.05 * S.dt, 0.05 * S.dt)
-        H.c = np.array([rho * np.cos(th), rho * np.sin(th), zh])
-        H.aim(H.c - S.X[ownm & (S.idx == gi - 6)].mean(0))
-        H.place(scale=sc); S.step(1)
-        if it % 2000 == 0:
-            log('sec %d wind t %.1f wound %.2f rho %.0f mm pull %.2f stretch %.4f KE %.1e pen %.1f mm' % (q, S.t, wound, rho * 1000, T, S.stretch(), S.kinetic(), S.stats['pen_max'] * 1000))
-        it += 1
-    # ---- the end: the hand lowers it onto the bun and it is pinned there; the free ends past the hand come to rest
-    for it in range(int(1.5 / S.dt)):                                             # (the pull is kept while it lowers: lowered blind, the taut
-        T = H.pull()                                                               # end stretched 53%: rejected by self)
-        rho += np.clip(0.03 * (PULL_N - T), -0.03, 0.03) * S.dt
-        H.slide(PULL_N, S.dt)
-        zl = top_under(rho * np.cos(th), rho * np.sin(th)) + rope_r * 0.6
-        zh += np.clip(zl - zh, -0.03 * S.dt, 0.03 * S.dt)
-        H.c = np.array([rho * np.cos(th), rho * np.sin(th), zh])
-        H.place(scale=sc); S.step(1)
-    # ---- the ends past the hand are smoothed round the bun in the winding direction and down onto it, then pinned
-    ends = np.where(ownm & (S.idx > gi + 1))[0]
-    S.fixed[ownm & (S.idx >= 2) & (S.idx < gi)] = True
+    tot = dict(wound=0.0)
+
+    def wind(H, lo, wn, pull_n, scale, tag):
+        """One pass: the hand (H, holding nodes gi, gi+1 of the wisps in mask wn) winds round the tie; the other hand presses
+        what is laid flat on the head and holds it. Free nodes are lo < idx < gi of those wisps."""
+        rope_r = cur['rope_r']
+        rho = float(np.hypot(H.c[0], H.c[1])); th = float(np.arctan2(H.c[1], H.c[0])); zh = float(H.c[2]); wound = 0.0
+        rod_c = np.minimum(S.rod, WISPS - 1)
+        act = ownm & wn & (S.idx > lo[rod_c])
+        it = 0; why = 'time'
+        while it < int(60 / S.dt):
+            T = H.pull()
+            rho += np.clip(0.10 * (pull_n - T), -0.10, 0.03) * S.dt               # the hand gives way as fast as the second lap takes hair
+            H.slide(pull_n, S.dt); H.regrip(SEG)                                                 # (31 cm a turn at 50 mm radius: 25 mm/s at this rate)
+            dth = SPIN * 2 * np.pi * WRAP_RATE * S.dt
+            th += dth; wound += abs(dth) / (2 * np.pi)
+            if it % 10 == 0:
+                ri = np.hypot(S.X[:, 0], S.X[:, 1]); lag = np.mod(SPIN * (th - np.arctan2(S.X[:, 1], S.X[:, 0])), 2 * np.pi)
+                # the hand has reached the bun: what is laid at its own angle is a rope's width away
+                gix = np.r_[H.at()[:WISPS]][rod_c]                               # where the hand holds each node's lock now
+                laid = S.fixed & ~np.isin(np.arange(len(S.X)), H.grip) & ((~ownm) | (S.idx >= 2))
+                near = laid & (np.abs(np.angle(np.exp(1j * (np.arctan2(S.X[:, 1], S.X[:, 0]) - th)))) < 0.4)
+                r_laid = float((ri[near] + S.r[near]).max()) if near.any() else 0.0
+                r_stop = max(r_laid + 1.0 * rope_r, 1.3 * rope_r)
+                # the pressing hand closes up on the winding hand as the free length runs out, so the last of the twist is laid
+                lagf = float(np.clip((rho - r_stop) / CLOSE_M, 0.12, 1.0))
+                inside = ri < (0.8 + 0.18 * (1 - lagf)) * rho
+                free = act & ~S.fixed & (S.idx < gix - 5) & inside
+                # the flat of the pressing hand: what is laid but not yet held is pushed down on the head
+                zone = free & (lag > 0.3 * PRESS_LAG * lagf) & (lag <= PRESS_LAG * lagf)
+                S.ext[:] = 0.0
+                if zone.any():
+                    S.ext[zone, 2] = -min(PRESS_N / int(zone.sum()), PRESS_NODE_N)
+                press = free & (lag > PRESS_LAG * lagf) & (lag < PRESS_LAG + 2.0)
+                S.fixed[press] = True; pressed[press] = True
+                # nothing left to wind: the pressing hand is at the winding hand, or the pull has risen past what the free
+                # length can give (t2 pressed up to the grip and the rigid hand tore the last segment)
+                if (pressed & act & (S.idx >= gix - 7)).any() or T > 6.0 * max(pull_n, 0.5):
+                    why = 'wound to its end'; break
+                if rho < r_stop:
+                    why = 'reached the bun'; break
+                if wound > 4.0:
+                    why = 'four turns'; break
+            zl = top_under(rho * np.cos(th), rho * np.sin(th)) + rope_r * 1.05
+            zh += np.clip(zl - zh, -0.05 * S.dt, 0.05 * S.dt)
+            H.c = np.array([rho * np.cos(th), rho * np.sin(th), zh])
+            gx_ = H.at()[:WISPS][rod_c]
+            H.aim(H.c - S.X[act & (S.idx == np.maximum(gx_ - 6, lo[rod_c] + 1))].mean(0))
+            H.place(scale=scale); S.step(1)
+            if it % 2000 == 0:
+                log('sec %d %s t %.1f wound %.2f rho %.0f mm pull %.2f stretch %.4f KE %.1e pen %.1f mm' % (q, tag, S.t, wound, rho * 1000, T, S.stretch(), S.kinetic(), S.stats['pen_max'] * 1000))
+            it += 1
+        S.ext[:] = 0.0
+        # the hand lowers the end onto the bun, keeping the pull (lowered blind, the taut end stretched 53%: rejected by self)
+        for it in range(int(1.5 / S.dt)):
+            T = H.pull()
+            rho += np.clip(0.03 * (pull_n - T), -0.03, 0.03) * S.dt
+            H.slide(pull_n, S.dt); H.regrip(SEG)
+            zl = top_under(rho * np.cos(th), rho * np.sin(th)) + rope_r * 0.6
+            zh += np.clip(zl - zh, -0.03 * S.dt, 0.03 * S.dt)
+            H.c = np.array([rho * np.cos(th), rho * np.sin(th), zh])
+            H.place(scale=scale); S.step(1)
+        gix = H.at()[:WISPS][rod_c]
+        S.fixed[act & (S.idx < gix)] = True                                       # pinned
+        held[H.grip] = True
+        tot['wound'] += wound
+        return why
+
+    why = wind(H, np.ones(WISPS, int), np.ones(len(S.X), bool), PULL_N, sc, 'wind')
+    whys = [why]; feed = H.feed.copy(); n0 = float(nh[S.idx[:n_own] == 2].sum())
+    # ---- the locks' ends past the hand (the inner locks of the band have the most): taken further down and wrapped on round
+    # the base, pass after pass
+    prev = H.at()[:WISPS] + 1
+    for p in range(1, 7):
+        rem_ = cnt - 1 - prev
+        A = np.where(rem_ > 8)[0]
+        if not len(A):
+            break
+        wn = np.isin(S.rod, A) & ownm
+        rod_c = np.minimum(S.rod, WISPS - 1)
+        S.fixed[ownm & ~wn & (S.idx > prev[rod_c])] = True                        # the locks that end here lie where the hand left them
+        gk = prev + int(rem_[A].min()) - 3
+        grip2 = np.where(wn & ((S.idx == gk[rod_c]) | (S.idx == gk[rod_c] + 1)))[0]
+        lo_n = wn & (S.idx == gk[rod_c]); hi_n = wn & (S.idx == gk[rod_c] + 1)
+        axis = S.X[hi_n].mean(0) - S.X[lo_n].mean(0)
+        if np.linalg.norm(axis) < 1e-6:
+            axis = np.array([0, 0, 1.0])
+        H2 = LB.Hand(S, grip2, axis); cur['H'] = H2
+        n_here = float(nh[lo_n[:n_own]].sum())
+        cur['rope_r'] = max(float(LR.wisp_radius(np.array([n_here]), phi)[0]) * 1.3, 0.004)
+        whys.append(wind(H2, prev, wn, max(PULL_N * n_here / n0, 0.1), 1.0, 'ends %d' % p))
+        g2 = H2.at()[:WISPS]
+        prev = np.where(g2 >= 0, g2 + 1, prev)
+    # ---- the tips past the last hold are smoothed round in the winding direction and down, then tucked
+    ends = np.where(ownm & ~S.fixed)[0]
     if len(ends):
         for it in range(int(SWEEP_S / S.dt)):
-            p = S.X[ends]; rr = np.maximum(np.hypot(p[:, 0], p[:, 1]), 1e-6)
-            tang = SPIN * np.c_[-p[:, 1] / rr, p[:, 0] / rr, np.zeros(len(p))]
-            inw = -np.c_[p[:, 0] / rr, p[:, 1] / rr, np.zeros(len(p))]
+            p_ = S.X[ends]; rr = np.maximum(np.hypot(p_[:, 0], p_[:, 1]), 1e-6)
+            tang = SPIN * np.c_[-p_[:, 1] / rr, p_[:, 0] / rr, np.zeros(len(p_))]
+            inw = -np.c_[p_[:, 0] / rr, p_[:, 1] / rr, np.zeros(len(p_))]
             S.ext[:] = 0.0
             S.ext[ends] = SWEEP_G * LR.G * S.m[ends, None] * (tang + 0.5 * inw + np.array([0, 0, -0.6]))
             S.step(1)
         S.ext[:] = 0.0
-    log('sec %d done: wound %.2f turns (%s), rope radius %.1f mm, packing %.3f, stretch %.4f' % (q, wound, why, rope_r * 1000, phi, S.stretch()))
-    return dict(X=S.X[:n_own].copy(), r=S.r[:n_own].copy(), pressed=pressed[:n_own], grip=grip, wound=wound, why=why, rope_r=rope_r, phi=phi,
-                feed=H.feed.copy(), stretch=S.stretch(), gi=gi)
+    log('sec %d done: wound %.2f turns (%s), rope radius %.1f mm, packing %.3f, stretch %.4f' % (q, tot['wound'], ', '.join(whys), rope_r0 * 1000, phi, S.stretch()))
+    return dict(X=S.X[:n_own].copy(), r=S.r[:n_own].copy(), pressed=pressed[:n_own], held=held[:n_own], wound=tot['wound'], why=', '.join(whys), rope_r=rope_r0, phi=phi,
+                feed=feed, stretch=S.stretch(), gi=gi)
 
 
 def wisp_sections(X, r, col_id, coll, path, title):
@@ -293,14 +351,13 @@ def settle_all(W0, secs, coll, grav, log):
     S = LR.Sim(X, W0['rod'], r, W0['n'], collide=coll, gravity=grav, damp=4.0)
     # rest lengths are the wisps' own (a slid grip shifted nodes; lengths between nodes are as simulated)
     S.fixed[S.idx < 2] = True
-    gis = np.array([s['gi'] for s in secs])[S.rod // WISPS]
-    S.fixed[(S.idx == gis) | (S.idx == gis + 1)] = True                           # each rope's end pinned where the hand left it
+    S.fixed[np.concatenate([s['held'] for s in secs])] = True                     # each hold pinned where the hand left it
     cnt = np.bincount(S.rod)
     S.fixed[S.idx == cnt[S.rod] - 1] = True                                       # and each wisp's tip tucked
     pins = []
     step = int(round(PIN_EVERY_M / SEG))
     for q in range(SECTIONS):                                                      # along each rope, every inch: its lowest wisp is pinned to the base
-        for i in range(step, secs[q]['gi'] - 2, step):
+        for i in range(step, int(S.idx[S.rod // WISPS == q].max()) - 2, step):
             m = np.where((S.rod // WISPS == q) & (S.idx == i))[0]
             pins.append(int(m[np.argmin(S.X[m, 2])]))
     pins = np.array(pins); S.fixed[pins] = True
@@ -420,9 +477,9 @@ def main():
     views = (('from behind (down the tie axis)', LB.EX, LB.EY, LB.EZ), ('from her right side', LB.EZ, LB.EY, -LB.EX), ('from above', LB.EX, LB.EZ, -LB.EY))
     secrod = rodw // WISPS
     ex_ = [(ST['X'][p], (255, 255, 255)) for p in ST['pins']]
-    LB.draw(ST['X'], ST['r'], rodw, views, os.path.join(out, 'tie-wisps-coded.png'), 'tied chignon, wisps: one colour per section; pins white', extra=ex_, col_id=secrod)
+    LB.draw(ST['X'], ST['r'], rodw, views, os.path.join(out, 'tie-wisps-coded.png'), 'tied chignon, locks colour-coded; pins white', extra=ex_, col_id=secrod if SECTIONS > 1 else rodw)
     LB.draw(ST['X'], ST['r'], rodw, views, os.path.join(out, 'tie-wisps-clay.png'), 'tied chignon, wisps, clay', coded=False)
-    wisp_sections(ST['X'], ST['r'], secrod, coll, os.path.join(out, 'tie-wisps-sections.png'), 'tied chignon, section cuts: one colour per section, grey line = the head hair')
+    wisp_sections(ST['X'], ST['r'], secrod if SECTIONS > 1 else rodw, coll, os.path.join(out, 'tie-wisps-sections.png'), 'tied chignon, section cuts: locks colour-coded, grey line = the head hair')
     rep = dict(hair_mm=hair_mm, sections=[dict(turns_wound=round(s['wound'], 2), stopped=s['why'], rope_radius_mm=round(s['rope_r'] * 1000, 1), packing=round(s['phi'], 3),
                                                slid_mm_min_max=[round(float(s['feed'].min()) * 1000, 1), round(float(s['feed'].max()) * 1000, 1)]) for s in secs],
                settle=dict(moved_mm_p50_p95_max=[round(v, 1) for v in ST['moved_mm']], stretch=round(ST['stretch'], 5), kinetic=ST['ke'],

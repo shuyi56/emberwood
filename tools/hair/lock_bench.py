@@ -210,7 +210,7 @@ class Hand:
     d (the twist it has put in). The grip nodes sit at c + rot(psi)(offsets)."""
 
     def __init__(self, S, grip, axis):
-        self.S = S; self.grip = grip
+        self.S = S; self.grip = np.array(grip).copy()
         self.c = S.X[grip].mean(0)
         d = np.asarray(axis, float); self.d = d / np.linalg.norm(d)
         e1 = np.cross(self.d, [0.0, 1.0, 0.0]);
@@ -271,6 +271,34 @@ class Hand:
         share = pull_n / len(self.seg)
         f = self.feed[self.seg_rod] + np.clip(SLIDE_GAIN * (share - self.Tk), -SLIDE_MAX, SLIDE_MAX) * dt
         self.feed[self.seg_rod] = np.maximum(f, -SLIDE_BACK)
+
+
+    def regrip(self, seg_len):
+        """Hair that has slid a whole segment through the hand is let go: the grip moves one node nearer the root on that
+        lock and the node that passed the hand hangs free beyond it. Without this the slid nodes were carried out past the
+        hand in a straight line (150 mm in the one-tail tie: rejected by self). A lock that is already held down right behind
+        the hand cannot give any more."""
+        S = self.S; changed = False
+        for n_, k in enumerate(self.seg_rod):
+            while self.feed[k] >= seg_len:
+                sl = np.where(S.rod[self.grip] == k)[0]
+                lo = int(self.grip[sl].min())
+                if S.idx[lo] <= 4 or S.fixed[lo - 1]:
+                    self.feed[k] = 0.999 * seg_len; break
+                S.fixed[int(self.grip[sl].max())] = False
+                self.grip[sl] = self.grip[sl] - 1
+                S.fixed[self.grip[sl]] = True
+                self.feed[k] -= seg_len
+                self.seg[n_] = np.where(S.sj == lo - 1)[0][0]
+                changed = True
+        return changed
+
+    def at(self):
+        """Each rod's lower grip node's index along its rod (-1 for rods the hand does not hold)."""
+        S = self.S; g = np.full(int(S.rod.max()) + 1, -1)
+        for k in self.seg_rod:
+            g[k] = int(S.idx[self.grip[S.rod[self.grip] == k]].min())
+        return g
 
 
 def build_tail(n_alive, N, axis=(0, 0, 1.0)):
