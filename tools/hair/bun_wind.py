@@ -128,6 +128,15 @@ WISP_MM = 57.0                  # MEASURED: reference-bun2's nape wisps hang 0.2
 WISP_CLEAR_MM = 15.0            # DRAFT: the ends first go straight out of the bun this far, then turn to hang (Oprah: "leaving the ends out")
 WISP_TUFT = 0.6                 # DRAFT, experimental: a wisp's hairs drawn together toward its centre line (ends gathered in the pin)
 WISP_WAVE_AMP_MM = 6.0          # DRAFT, experimental: a free end re-curled on a 1 in iron (herhairdo), half its 12.7 mm radius
+# --- loosened (w29; John, 2026-12-04: "still too tight"). Measured on reference-bun2 (3x crop of the bun, 247 px head):
+# the bands are flat ribbons up to 30 px wide (BAND_W_MM), and the loops are C-shapes about 47 px across with a hole about
+# 17 px wide under them (41 mm and 15 mm). Pancaking: "gently tug at each section ... to flatten", "the looser your braid,
+# the thicker it appears" (thefashionspot, Pancaking); babesinhairland: "gently pull apart the sections ... right on top".
+BAND_W_MM = 30.0                # MEASURED: a pancaked band's width (photo 22 to 30 mm); the section's area sets its thickness
+LOOP_WHOLE = True               # a pulled loop lifts the whole band off what is under it, so a hole opens under it (w27
+#                                 pulled only the band's outer half: no hole, the bun read tight)
+BALL_LOOP_LEN_MM = 64.0         # MEASURED: half the circumference of the photo's 41 mm loop, the band length a C-loop takes
+BALL_LOOP_PULL_MM = 22.0        # MEASURED: the loop stands its 15 mm hole plus 7 mm (a band settles into its hole) off the bun
 PULL_PER_SECTION = (1, 2)       # research.md 7.17 step 8, "pull a few loops wider": one or two pulls a section, on its outer arm
 WAVE_SUBLOCKS = 7               # DRAFT: a section's hair waves as this many pieces, each with its own phase (curled in pieces)
 ENDS_OUT = False                # the loops' ends are left out ("leaving the ends out"), not tucked: set by --loops
@@ -333,7 +342,8 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
     s = np.arange(0, S * 1.02 + TUCK_MM, 1.0)
     order = np.sort(rem); cw = np.cumsum(w_h[np.argsort(rem)][::-1])[::-1]
     alive = np.interp(s, order, cw, right=0.0)
-    t, w = lock_size(np.maximum(alive, w_h.sum() * 0.02))
+    ratio_ = BAND_W_MM ** 2 * np.pi / (4 * w_h.sum() * HAIR_AREA_MM2 / PACKING)   # flat: BAND_W_MM wide at the whole section
+    t, w = lock_size(np.maximum(alive, w_h.sum() * 0.02), max(ratio_, 1.0))
     # The section's way (w25): up off the tie, down the INNER shell from near the bun's axis to the head (hidden, filling the
     # middle), a turn outward at the head, then back up the OUTER shell to near the axis: one arm of a four-armed whorl, so
     # the four arms lie side by side over the bun's face without crossing (4 x 24 mm ropes: 96 mm of the dome's meridian a
@@ -343,7 +353,7 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
     lead_n = int(LEAD_MM)
     r_out = 1.0 - 0.5 * t[lead_n] / Rm; r_in = max(r_out - t[lead_n] / Rm, 0.3)
     th_a, th_r, th_e = np.radians(BALL_IN_TOP_DEG), np.radians(BALL_RIM_DEG), np.radians(BALL_OUT_TOP_DEG)
-    k_out = LOOPS_N * t[lead_n] / (2 * np.pi * r_out * Rm)             # d polar / d azimuth on the outer shell: the arms tile
+    k_out = LOOPS_N * w[lead_n] / (2 * np.pi * r_out * Rm)             # d polar / d azimuth on the outer shell: the arms tile
     S_ref = float(np.percentile(rem, 75))
     N0 = 80; n0_ = N0
     def way(c_in):
@@ -399,7 +409,7 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
             p_ = p_ + unit((1 - f) * out_ + f * g3) * (s[q] - s[q - 1]); cl[q] = p_
         s_wisp = float(s[q0])
     for q in range(lead_n, len(s)):                                    # nothing in the head's hair
-        zmin = under_h(cl[q, 0], cl[q, 1]) + GAP_MM + 0.5 * w[q]
+        zmin = under_h(cl[q, 0], cl[q, 1]) + GAP_MM + 0.5 * t[q]
         cl[q, 2] = max(cl[q, 2], zmin)
     rho[lead_n:] = np.linalg.norm(cl[lead_n:] / A, axis=1)
     th = np.pi + c_in * (th_r - th_a) + (th_r - th_e) / k_out
@@ -423,14 +433,14 @@ def ball(M, C, ring, rem, w_h, under_h, BL, psi0, spin, waves=False, seed=0):
     slack = 1.0 + (np.pi * WAVE_AMP_MM / WAVE_PITCH_MM) ** 2 if waves else 1.0
     sk = np.minimum(np.arange(K)[None] * STEP_MM, rem[:, None])
     live = np.arange(K)[None] * STEP_MM < rem[:, None] + STEP_MM
-    tw = 2 * np.pi * sk / TWIST_PITCH_MM
+    tw = np.zeros_like(sk)                                             # a flat band lies flat (its strands within the photo's 12 deg)
     ra = a0[:, None] * np.cos(tw) - b0[:, None] * np.sin(tw)
     rb = a0[:, None] * np.sin(tw) + b0[:, None] * np.cos(tw)
     ci = lambda arr: np.interp(sk, s, arr)
     c3 = np.stack([ci(cl[:, k]) for k in range(3)], -1)
     e3 = np.stack([ci(es[:, k]) for k in range(3)], -1); r3 = np.stack([ci(er[:, k]) for k in range(3)], -1)
     T_, W_ = ci(t), ci(w)
-    off = (ra * 0.5 * T_)[..., None] * e3 + (rb * 0.5 * W_)[..., None] * r3
+    off = (ra * 0.5 * W_)[..., None] * e3 + (rb * 0.5 * T_)[..., None] * r3   # wide across the bun's face, thin out of it
     if ENDS_OUT:                                                       # the wisp's hairs drawn together (gathered at the pin)
         off = off * (1 - WISP_TUFT * sm(s_wisp, s_wisp + 30.0, sk))[..., None]
     if waves:
@@ -608,7 +618,7 @@ def side_piece(name, route, G, tG, ring, rem, w_h, coil_, M, kd, sdf, HR, under_
 
 
 # ---------------------------------------------------------------- step 7: loosen
-def loosen(X, rem, cl3, s_cl, lead, S, axis_o=None, axis_n=None, centres=None):
+def loosen(X, rem, cl3, s_cl, lead, S, axis_o=None, axis_n=None, centres=None, whole=False, length=None, pull=None):
     """Loops pulled out of the coil: at LOOPS places along the lock, the hairs on its outer side drawn out from the bun's
     middle by up to LOOP_PULL_MM over LOOP_LEN_MM. A pulled hair is longer for the loop, so it ends sooner: every hair
     is cut again at its own length (the hair slides through the pins, it does not stretch)."""
@@ -623,14 +633,15 @@ def loosen(X, rem, cl3, s_cl, lead, S, axis_o=None, axis_n=None, centres=None):
     out = unit(X - cb)
     ci = np.stack([np.interp(np.minimum(sk, s_cl[-1]), s_cl, cl3[:, c]) for c in range(3)], 1)       # centre line at each s
     o = X - ci[None]
-    outer = sm(0.1, 0.8, (unit(o) * out).sum(-1))                                     # the lock's side facing out
+    outer = sm(0.1, 0.8, (unit(o) * out).sum(-1)) if not whole else np.ones(o.shape[:2])   # the lock's side facing out (whole: the band)
+    LL = LOOP_LEN_MM if length is None else length; PP = LOOP_PULL_MM if pull is None else pull
     if centres is None:
         centres = np.linspace(lead + 0.5 * LOOP_LEN_MM, S - TUCK_MM - 0.5 * LOOP_LEN_MM, LOOPS)
     bump = np.zeros(K)
     for c in centres:
-        x = np.clip((sk - (c - 0.5 * LOOP_LEN_MM)) / LOOP_LEN_MM, 0, 1)
+        x = np.clip((sk - (c - 0.5 * LL)) / LL, 0, 1)
         bump = np.maximum(bump, np.sin(np.pi * x) ** 2)
-    Y = X + (out * (LOOP_PULL_MM * MM) * (bump[None] * outer)[..., None])
+    Y = X + (out * (PP * MM) * (bump[None] * outer)[..., None])
     # cut again at each hair's own length
     for i in range(n):
         p = Y[i]; ok = ~np.isnan(p[:, 0]); q = p[ok]
@@ -906,10 +917,10 @@ def main():
                 Xq = cq['X']
                 if BL is not None and '--no-pull' not in a:              # a few loops pulled wider, at uneven places on the outer arm
                     rng = np.random.default_rng(77 + int(q))
-                    a0_, a1_ = cq['s_arm'][0] + 0.5 * LOOP_LEN_MM, cq['s_arm'][1] - 0.5 * LOOP_LEN_MM
+                    a0_, a1_ = cq['s_arm'][0] + 0.5 * BALL_LOOP_LEN_MM, cq['s_arm'][1] - 0.5 * BALL_LOOP_LEN_MM
                     cen = np.sort(rng.uniform(a0_, max(a1_, a0_ + 1), rng.integers(PULL_PER_SECTION[0], PULL_PER_SECTION[1] + 1)))
                     cl3 = to3d(Mq, cq['cl'][:, 0], cq['cl'][:, 1], cq['cl'][:, 2])
-                    Xq, lr_ = loosen(Xq, rem[im][m], cl3, cq['s'], cq['lead'], float(rem[im][m].max()), Mq['T'], Mq['n'], centres=cen)
+                    Xq, lr_ = loosen(Xq, rem[im][m], cl3, cq['s'], cq['lead'], float(rem[im][m].max()), Mq['T'], Mq['n'], centres=cen, whole=LOOP_WHOLE, length=BALL_LOOP_LEN_MM, pull=BALL_LOOP_PULL_MM)
                     cq['rep']['pulled_at_mm'] = lr_['loop_centres_mm']
                 if '--no-loosen' not in a and BL is None:
                     cl3 = to3d(Mq, cq['cl'][:, 0], cq['cl'][:, 1], cq['cl'][:, 2])
@@ -928,7 +939,7 @@ def main():
             c0 = cls[0]
             return dict(X=X, s=c0['s'], cl=c0['cl'], t=c0['t'], w=c0['w'], th=c0['th'], R=c0['R'], lead=c0['lead'], c0=c0['c0'],
                         rep=dict(loops=reps), sec=sec)
-        lkey = (ckey, '--ball' in a, '--waves' in a, SC.src_key(inspect.getsource(ball)), BALL_AXES_MM, BALL_IN_TOP_DEG, BALL_RIM_DEG, BALL_OUT_TOP_DEG, BALL_TILT_DEG, BALL_RING_DEG, BALL_WALK, WAVE_PITCH_MM, WAVE_AMP_MM, WAVE_SUBLOCKS, WISP_MM, WISP_CLEAR_MM, WISP_TUFT, WISP_WAVE_AMP_MM, PULL_PER_SECTION, '--no-pull' in a, 'loops', LOOPS_N, LOOP_OFF_MM, LOOP_RINGS, LOOP_CLIMB_DEG, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM, '--no-loosen' in a)
+        lkey = (ckey, '--ball' in a, '--waves' in a, SC.src_key(inspect.getsource(ball)), BALL_AXES_MM, BALL_IN_TOP_DEG, BALL_RIM_DEG, BALL_OUT_TOP_DEG, BALL_TILT_DEG, BALL_RING_DEG, BALL_WALK, WAVE_PITCH_MM, WAVE_AMP_MM, WAVE_SUBLOCKS, WISP_MM, WISP_CLEAR_MM, WISP_TUFT, WISP_WAVE_AMP_MM, PULL_PER_SECTION, '--no-pull' in a, BAND_W_MM, LOOP_WHOLE, BALL_LOOP_LEN_MM, BALL_LOOP_PULL_MM, 'loops', LOOPS_N, LOOP_OFF_MM, LOOP_RINGS, LOOP_CLIMB_DEG, SC.src_key(inspect.getsource(loosen)), LOOPS, LOOP_PULL_MM, LOOP_LEN_MM, '--no-loosen' in a)
         CO = SC.cached(cache, 'loops', lkey, loops, keep=2)
         loop_of = CO['sec']
         a = a + ['--no-loosen']                                         # (each loop is loosened as it is laid)
