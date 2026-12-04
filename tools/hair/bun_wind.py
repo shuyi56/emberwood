@@ -151,6 +151,23 @@ def to_coil(M, X, sdf=None, HR=None, kd=None):
     return np.stack([D @ M['ex'], D @ M['up'], D @ M['n']], -1)
 
 
+def even_section(a0, b0, w, sectors=24):
+    """A bundle's section filled evenly: the hairs' places at the tie are clumped (the hair arrives mostly from above), which
+    winds as a hollow rope. Angle by hair-weighted rank into wedges of equal hair, radius by rank inside each wedge; every hair
+    keeps its order round and out from the centre (bun_pony: empty 2 mm cells in the section 32% -> 0.3%)."""
+    rr = np.hypot(a0, b0); ang = np.arctan2(b0, a0)
+    oa = np.argsort(ang, kind='stable'); ca = (np.cumsum(w[oa]) - 0.5 * w[oa]) / w.sum()
+    th = np.empty_like(ang); th[oa] = -np.pi + 2 * np.pi * ca
+    sec = np.empty(len(ang), int); sec[oa] = np.minimum((ca * sectors).astype(int), sectors - 1)
+    r = np.empty_like(rr)
+    for q in range(sectors):
+        m = np.where(sec == q)[0]
+        if len(m):
+            o = m[np.argsort(rr[m], kind='stable')]
+            r[o] = np.sqrt((np.cumsum(w[o]) - 0.5 * w[o]) / w[o].sum())
+    return r * np.cos(th), r * np.sin(th)
+
+
 # ---------------------------------------------------------------- step 5: the middle pony wound round its base
 def coil(M, C, ring, rem, w_h, under_h, sdf, HR, under_v=None):
     """The coil's centre line in (x, y, h) mm by length s along the lock, and every middle hair's path past its tie.
@@ -212,6 +229,7 @@ def coil(M, C, ring, rem, w_h, under_h, sdf, HR, under_v=None):
     ut = rc[:, 0] * eT0[0] + rc[:, 1] * eT0[1]
     rho = np.maximum(np.hypot(ur, ut).max(), 1e-6)
     a0, b0 = ur / rho, -ut / rho                                       # radial, along the normal (the lead turns the section 90 deg)
+    a0, b0 = even_section(a0, b0, w_h)
     n = len(rem); K = int(np.ceil(S / STEP_MM)) + 2
     sk = np.minimum(np.arange(K)[None] * STEP_MM, rem[:, None])           # [n, K] each hair's own s, its end the last
     live = np.arange(K)[None] * STEP_MM < rem[:, None] + STEP_MM
@@ -698,11 +716,12 @@ def main():
         def skin(Y):
             d_, g_ = HR._sample(sdf, Y * MM)
             return d_ * HHm, BS._unit(g_)
+        s_iters = int(a[a.index('--settle-iters') + 1]) if '--settle-iters' in a else BS.ITERS
         def settle():
-            W2, srep = BS.settle(wound.astype(float) * HHm, wh, hp.reshape(-1, 3) * HHm, sv.ravel(), dome, skin,
+            W2, srep = BS.settle(wound.astype(float) * HHm, wh, hp.reshape(-1, 3) * HHm, sv.ravel(), dome, skin, iters=s_iters,
                                  log=lambda r: print('settle', r, file=sys.stderr))
             return (W2 * MM).astype(np.float32), srep
-        skey = (SC.arr_key(wound), SC.arr_key(hp, wh), SC.arr_key(dz['P']), SC.src_key(open(BS.__file__).read()))
+        skey = (SC.arr_key(wound), SC.arr_key(hp, wh), SC.arr_key(dz['P']), SC.src_key(open(BS.__file__).read()), s_iters)
         gauge_before = BS.gauges(wound.astype(float) * HHm, wh, np.array([pieces[l] for l in lab]), None, None, dome)
         wb = wound.astype(float) * HHm
         gauge_before['groove_mm_by_cut_deg'] = BS.groove(hp.reshape(-1, 3) * HHm, wb[~np.isnan(wb[..., 0])], dome)
