@@ -352,6 +352,11 @@ function buildStyle(asset, tone, creatorMat) {
   // hanging beside the face "in" points at the face: the layer lay on the cheek past the top hair, a dark line down
   // each side that changed the face's shape (traced in false colour, John 2026-11-28).
   const sNC = S.nocover ? new Uint8Array(bytes(S.nocover)) : null, ncA = new Float32Array(np * 2);
+  // strands.noshadow (per strand, optional): this strand casts no shadow. A loose lock hanging a finger's width off the
+  // cheek threw its shadow on the cheek as a second, darker lock inside it (John, 2026-12-02: "Get rid of the inside
+  // lock at the front", traced: gone with the shadow off). The creator's own front locks cast none for the same reason
+  // (noShadow, "their shadow on the forehead read as a pale ghost lock").
+  const sNS = S.noshadow ? new Uint8Array(bytes(S.noshadow)) : null, nsA = new Float32Array(np * 2);
   const sIso = S.iso ? new Uint8Array(bytes(S.iso)) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
   // strands.dye (per point, optional; tools/hair/hair_dye.py): hand-painted colour, 128 the hair's own tone, 255 fully
   // lifted (look.dye.lift, a gain on the tone per linear channel: balayage), 0 a full lowlight (look.dye.low)
@@ -359,7 +364,7 @@ function buildStyle(asset, tone, creatorMat) {
   // groom whose locks carry its look wants its variation at the lock, not the strand: per strand, it reads as fine
   // streaks over the locks, John 2026-12-01 "it looks a lot worse" against the render)
   const sTone = lk.strand_tone === undefined ? STRAND_TONE : lk.strand_tone, lTone = lk.lock_tone === undefined ? LOCK_TONE : lk.lock_tone;
-  const cTone = lk.clump_tone === undefined ? CLUMP_TONE : lk.clump_tone, sTwist = lk.twist === undefined ? STRAND_TWIST : lk.twist;
+  const cTone = lk.clump_tone === undefined ? CLUMP_TONE : lk.clump_tone, sTwist = lk.twist !== undefined ? lk.twist : lk.strand_twist !== undefined ? lk.strand_twist : STRAND_TWIST;   // (oh1t75's assets name it strand_twist)
   // (look.depth_dark: strands.ao is the depth shade of tools/hair/hair_depth.py, the light lost to the hair over each
   // point, and is multiplied in with the baked light: the bake's 4 mm smoothing gave the hair just under the top layer
   // the top's light, and the crown read as flat lit stripes, John 2026-12-01 "shade the inner layers now")
@@ -374,7 +379,7 @@ function buildStyle(asset, tone, creatorMat) {
   const occ = new Float32Array(np * 4);            // per vertex: the baked AO, and the strand's own random value
   let k = 0, si = 0, seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (const c of cnt) {
-    const mid = sTier ? sTier[si] : 0, nc = sNC ? sNC[si] : 0;
+    const mid = sTier ? sTier[si] : 0, nc = sNC ? sNC[si] : 0, ns = sNS ? sNS[si] : 0;
     const lay = (mid ? midDark : 1) * (sLay ? LAYER_DARK + (1 - LAYER_DARK) * sLay[si] / 255 : 1);
     const jit = rnd(), tl0 = sID ? sID[2 * si] / 250 - 0.5 : 0, tc0 = sID ? sID[2 * si + 1] / 250 - 0.5 : 0; si++;
     // (look.sleek_tone, sleek_twist, sleek_lane with strands.sleek, per point: combed flat on the head, neighbouring
@@ -408,7 +413,7 @@ function buildStyle(asset, tone, creatorMat) {
         else if (sDye) { const d = (sDye[q] - 128) / 127, g = d > 0 ? dyeL : dyeD, a = Math.abs(d);
           for (let c3 = 0; c3 < 3; c3++) vc[3 * v + c3] = shade * (1 + a * (g[c3] - 1)); }
         else vc[3 * v] = vc[3 * v + 1] = vc[3 * v + 2] = shade; occ[2 * v] = ao; occ[2 * v + 1] = jit; tierA[v] = mid + 0.45 * t;      // (the tier, and under it the share of the length: 0..0.45)
-        ncA[v] = nc; sleekA[v] = sk; wid[v] *= 1 + ((lk.sleek_w || 1) - 1) * sk; sArc[v] = sj * HEAD_MM / HH; isoA[v] = sIso ? sIso[q] / 255 : 0;
+        ncA[v] = nc; nsA[v] = ns; sleekA[v] = sk; wid[v] *= 1 + ((lk.sleek_w || 1) - 1) * sk; sArc[v] = sj * HEAD_MM / HH; isoA[v] = sIso ? sIso[q] / 255 : 0;
         if (sL) for (let c4 = 0; c4 < 4; c4++) lit[4 * v + c4] = lFloor + (1 - lFloor) * sL[4 * q + c4] / 255;
       }
       if (j < c - 1) idx.push(2 * q, 2 * q + 1, 2 * q + 3, 2 * q, 2 * q + 3, 2 * q + 2);
@@ -421,7 +426,7 @@ function buildStyle(asset, tone, creatorMat) {
   sg.setAttribute('strandW', new THREE.BufferAttribute(wid, 1)); sg.setAttribute('color', new THREE.BufferAttribute(vc, 3));
   sg.setAttribute('strandOcc', new THREE.BufferAttribute(occ, 2)); sg.setAttribute('strandArc', new THREE.BufferAttribute(sArc, 1)); sg.setAttribute('strandTier', new THREE.BufferAttribute(tierA, 1));
   sg.setAttribute('strandPor', new THREE.BufferAttribute(porA, 1));
-  sg.setAttribute('strandLight', new THREE.BufferAttribute(lit, 4)); sg.setAttribute('strandIso', new THREE.BufferAttribute(isoA, 1)); sg.setAttribute('strandNC', new THREE.BufferAttribute(ncA, 1)); sg.setAttribute('strandSleek', new THREE.BufferAttribute(sleekA, 1));
+  sg.setAttribute('strandLight', new THREE.BufferAttribute(lit, 4)); sg.setAttribute('strandIso', new THREE.BufferAttribute(isoA, 1)); sg.setAttribute('strandNC', new THREE.BufferAttribute(ncA, 1)); sg.setAttribute('strandNS', new THREE.BufferAttribute(nsA, 1)); sg.setAttribute('strandSleek', new THREE.BufferAttribute(sleekA, 1));
   sg.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
   sg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, CENTRE[1], 0), 2 * HH);
   const strandMat = new THREE.MeshStandardMaterial({ color: sCol ? new THREE.Color(1, 1, 1) : col, vertexColors: true, side: THREE.DoubleSide, roughness: STRAND_ROUGH,
@@ -437,7 +442,7 @@ function buildStyle(asset, tone, creatorMat) {
   // multiple scattering with the albedo, Zinke et al. 2008). The hue-normalised highlights above keep their full
   // strength whatever the hair's tone, so a dark style states its own amounts. Measured against the creator's own
   // hair from the same cameras. Defaults are the constants.)
-  const LK = Object.assign({ spec1: SPEC1, spec2: SPEC2, glint: GLINT, scatter: SCATTER, kk_gain: KK_GAIN, strand_light: STRAND_LIGHT }, look);
+  const LK = Object.assign({ spec1: SPEC1, spec2: SPEC2, glint: GLINT, scatter: SCATTER, kk_gain: KK_GAIN, strand_light: STRAND_LIGHT, kk_wrap: KK_WRAP }, look);
   const hueGLSL = 'diffuseColor.rgb / max( max( diffuseColor.r, diffuseColor.g ), 0.001 )';
   const glintCol = look.glint_hue === undefined ? 'vec3( 1.0, 0.97, 0.92 )' : 'mix( vec3( 1.0 ), ' + hueGLSL + ', ' + look.glint_hue.toFixed(3) + ' )';
   const compile = cover => sh => {
@@ -464,11 +469,16 @@ function buildStyle(asset, tone, creatorMat) {
         'mvPosition.xyz += sd * ( 0.5 * max( wTrue, wPx ) * strandSide );',
         'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
     const f = x => x.toFixed(3);
-    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\n' + sh.fragmentShader
+    // look.light_gain [key, rim, fill]: each light's strength on the hair alone (1: the scene's). The fill lights the side
+    // away from the key; at the scene's 0.9 against the key's 2.6 her left's hair read 28% darker than her right's and
+    // flat (John, 2026-12-02: "fix the shading now"), where the skin, lit by the same lights, did not
+    const lg = look.light_gain || [1, 1, 1];
+    const hlgGLSL = 'float hlg( int i ) { return i == 0 ? ' + f(lg[0]) + ' : i == 1 ? ' + f(lg[1]) + ' : i == 2 ? ' + f(lg[2]) + ' : 1.0; }\n';
+    sh.fragmentShader = hlgGLSL + 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\n' + sh.fragmentShader
       // each light by the hair's own transmittance toward it (the lights in the scene's order: key, rim, fill; the key
       // casts the only shadow, so it stays first), the ambient by the hair's averaged transmittance
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
-        'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= max( vLight[ i ], ' + LIGHT_FLOOR.toFixed(3) + ' );'))
+        'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= max( vLight[ i ], ' + LIGHT_FLOOR.toFixed(3) + ' ) * hlg( UNROLLED_LOOP_INDEX );'))
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t{ float sAmb = max( vLight.w, ' + SC_DF.toFixed(3) + ' * pow( max( vLight.w, 0.004 ), ' + SC_EXP.toFixed(3) + ' ) ); reflectedLight.indirectDiffuse *= sAmb; reflectedLight.indirectSpecular *= sAmb; }' +
         (cover ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
       .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= ' + LK.strand_light.toFixed(3) + ';\n' +
@@ -491,7 +501,7 @@ function buildStyle(asset, tone, creatorMat) {
         '#if NUM_DIR_LIGHTS > 0',
         '{ vec3 sT = normalize( vStrandT ), sV = normalize( vViewPosition ), sAcc = vec3( 0.0 ), sSc = vec3( 0.0 ), sKK = vec3( 0.0 ), sScS = vec3( 0.0 ), sGl = vec3( 0.0 );',
         '  vec3 t1 = normalize( sT + ' + f(SPEC1_SHIFT) + ' * normal );',
-        '  vec3 t2 = normalize( sT + ( ' + f(SPEC2_SHIFT) + ' + ' + f(SPEC_JITTER) + ' * ( vStrandOcc.y - 0.5 ) ) * normal );',
+        '  vec3 t2 = normalize( sT + ( ' + f(SPEC2_SHIFT) + ' + ' + f(look.spec_jitter === undefined ? SPEC_JITTER : look.spec_jitter) + ' * ( vStrandOcc.y - 0.5 ) ) * normal );',
         // (the primary half-way to the hair's hue: pure light colour on single strands read as grey hairs. STYLE: Scheuermann's is untinted)
         '  vec3 sWarm = mix( vec3( 1.0 ), ' + hueGLSL + ', ' + spec1Hue.toFixed(3) + ' );',
         '  float gPh = 6.2832 * ( vArc / ( ' + f(GLINT_MM) + ' * ( 0.6 + 0.8 * vStrandOcc.y ) ) + 17.0 * vStrandOcc.y );',
@@ -503,18 +513,18 @@ function buildStyle(asset, tone, creatorMat) {
         '    float s2 = smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), ' + f(SPEC2_EXP) + ' );',
         '    float dg = dot( sT, sH ), sg = pow( max( 0.0, 1.0 - dg * dg ), ' + f(GLINT_EXP / 2) + ' );',
         '    float wrap = max( 0.0, 0.75 * dot( normal, sL ) + 0.25 );',
-        '    sAcc += directionalLights[ i ].color * max( vLight[ i ], ' + f(0.5 * LIGHT_FLOOR) + ' ) * wrap * ( ' + f(LK.spec1) + ' * ( 1.0 - ' + f(look.por_spec || 0) + ' * vPor ) * s1 * sWarm + ' + f(LK.spec2) + ' * s2 * ( 0.4 + 1.2 * vStrandOcc.y ) * diffuseColor.rgb + ' + f(LK.glint) + ' * gOn * sg * vLight[ i ] * ' + glintCol + ' );',
+        '    sAcc += ( directionalLights[ i ].color * hlg( i ) ) * max( vLight[ i ], ' + f(0.5 * LIGHT_FLOOR) + ' ) * wrap * ( ' + f(LK.spec1) + ' * ( 1.0 - ' + f(look.por_spec || 0) + ' * vPor ) * s1 * sWarm + ' + f(LK.spec2) + ' * s2 * ( 0.4 + 1.2 * vStrandOcc.y ) * diffuseColor.rgb + ' + f(LK.glint) + ' * gOn * sg * vLight[ i ] * ' + glintCol + ' );',
         // forward-scattered light on the part the direct light does not reach: lit along the strand (Kajiya-Kay
         // sin(T, L)), wrapped wide round the head instead of cut off at the surface normal (Karis's wrapped Lambert)
         '    float sTf = ' + f(SC_DF) + ' * pow( max( vLight[ i ], 0.004 ), ' + f(SC_EXP) + ' ) * ( 1.0 - vLight[ i ] );',
-        '    sGl += directionalLights[ i ].color * vLight[ i ] * ( ' + f(GLOW_BACK) + ' * wrap * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), ' + f(GLOW_BACK_EXP) + ' ) + ' + f(GLOW_TT) + ' * pow( max( 0.0, -dot( sV, sL ) ), ' + f(GLOW_TT_EXP) + ' ) * sqrt( max( 0.0, 1.0 - dot( sT, sL ) * dot( sT, sL ) ) ) );',
+        '    sGl += ( directionalLights[ i ].color * hlg( i ) ) * vLight[ i ] * ( ' + f(GLOW_BACK) + ' * wrap * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), ' + f(GLOW_BACK_EXP) + ' ) + ' + f(GLOW_TT) + ' * pow( max( 0.0, -dot( sV, sL ) ), ' + f(GLOW_TT_EXP) + ' ) * sqrt( max( 0.0, 1.0 - dot( sT, sL ) * dot( sT, sL ) ) ) );',
         '    float sLT = dot( sT, sL ), sSin = sqrt( max( 0.0, 1.0 - sLT * sLT ) ), sNL = dot( normal, sL );',
-        '    sSc += directionalLights[ i ].color * sTf * ( 0.5 + 0.5 * sNL ) * sSin;',
+        '    sSc += ( directionalLights[ i ].color * hlg( i ) ) * sTf * ( 0.5 + 0.5 * sNL ) * sSin;',
         // and its highlight: the secondary lobe, spread wider by every hair the light has passed
         '    float sES = 1.0 / ( ' + f(1 / SPEC2_EXP) + ' + ' + f(SC_BF2) + ' * ( -log( max( vLight[ i ], 0.004 ) ) / 0.6 ) );',
-        '    sScS += directionalLights[ i ].color * sTf * ( 0.5 + 0.5 * sNL ) * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), sES );',
+        '    sScS += ( directionalLights[ i ].color * hlg( i ) ) * sTf * ( 0.5 + 0.5 * sNL ) * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), sES );',
         // the fibre's own diffuse where it exceeds the surface's Lambert term, under the same transmittance
-        '    sKK += directionalLights[ i ].color * max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' ) * max( 0.0, sSin * clamp( ( sNL + ' + f(KK_WRAP) + ' ) / ' + f(1 + KK_WRAP) + ', 0.0, 1.0 ) - clamp( sNL, 0.0, 1.0 ) );',
+        '    sKK += ( directionalLights[ i ].color * hlg( i ) ) * max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' ) * max( 0.0, sSin * clamp( ( sNL + ' + f(LK.kk_wrap) + ' ) / ' + f(1 + LK.kk_wrap) + ', 0.0, 1.0 ) - clamp( sNL, 0.0, 1.0 ) );',
         '  }',
         '' + (cover ? '' : '  outgoingLight += ( 1.0 - vTier ) * sGl * mix( diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.001 ), vec3( 1.0, 0.97, 0.92 ), ' + f(GLOW_WHITE) + ' ) * vStrandOcc.x;'),
         '  outgoingLight += ( ' + f(LK.kk_gain) + ' * RECIPROCAL_PI * sKK + ' + f(SC_SPEC) + ' * ( 0.4 + 1.2 * vStrandOcc.y ) * sScS ) * diffuseColor.rgb * vStrandOcc.x;',
@@ -632,13 +642,14 @@ function buildStyle(asset, tone, creatorMat) {
   if (look.cast_shadow) {
     const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
     dm.onBeforeCompile = sh => {
-      sh.vertexShader = 'attribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\n' +
+      sh.vertexShader = 'attribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nattribute float strandNS;\n' +
         sh.vertexShader.replace('#include <project_vertex>', [
           'vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );',
           'vec3 tv = normalize( ( modelViewMatrix * vec4( strandT, 0.0 ) ).xyz );',
           'vec3 sdc = cross( tv, vec3( 0.0, 0.0, 1.0 ) ); vec3 sd = sdc / max( length( sdc ), 1e-4 );',
           'mvPosition.xyz += sd * ( 0.5 * strandW * ' + (look.shadow_width || 1).toFixed(2) + ' * strandSide );',
-          'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
+          'gl_Position = projectionMatrix * mvPosition;',
+          'if ( strandNS > 0.5 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );'].join('\n'));      // (outside the shadow map: no shadow)
     };
     dm.customProgramCacheKey = () => 'strand-depth' + JSON.stringify(look);
     parts.strands.customDepthMaterial = dm; parts.strands.castShadow = true;
