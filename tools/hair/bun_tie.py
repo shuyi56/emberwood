@@ -324,7 +324,8 @@ def wind_section(q, W0, frozen, coll, grav, log):
 LAY = dict(bun_w=0.891 * 0.156, bun_h=0.704 * 0.156, centre_y=0.083 * 0.156,
            seat=0.65,                  # DRAFT: the rope's centre this many of its radii above the head hair (0.9 left it standing off: lay 6)
            ramp=0.6 * np.pi,           # DRAFT: the rope leaves the tie and reaches the loop over the first 108 degrees
-           smooth_s=4.0, stroke_n=0.004, squeeze_n=0.05, lay_s=8.0, press_node_n=0.02)   # DRAFT press: 0.004 N a node did not flatten the rope (lay 6: 78 mm deep)
+           smooth_s=0.0, stroke_n=0.004, squeeze_n=0.05, lay_s=14.0, press_node_n=0.02,
+           front_m=0.06, clamp_s=0.4, clamp_n=0.15)   # DRAFT: the bend front's length, and a pin's clamp (0.15 N a lock, 0.4 s)   # DRAFT press: 0.004 N a node did not flatten the rope (lay 6: 78 mm deep)
 
 
 def twist_rope(W0, grav, log):
@@ -392,7 +393,8 @@ def spiral_path(c0, rope_r, prof, n_seg, coll, lay):
     r_under[two:] = 0.0
     h = np.array([coll.height(xx, yy) for xx, yy in zip(x, y)])
     under = th >= 2 * np.pi
-    zc = h + lay['seat'] * rl + np.where(under, 0.0, 1.6 * r_under * sm(0.3 * lay['ramp'], lay['ramp'], th))
+    r_first = np.zeros_like(th); r_first[two:] = rl[:len(th) - two]                # the first lap's radius under each place of the end
+    zc = h + lay['seat'] * rl + np.where(under, 2 * lay['seat'] * r_first, 0.0)    # laid in order, the end rides over the first lap
     z = c0[2] + (zc - c0[2]) * sm(0, 0.5 * lay['ramp'], th)
     P = np.c_[x, y, z]
     out = [P[0]]; j = 1
@@ -426,7 +428,7 @@ def lay_on_spiral(W0, TW, coll, grav, lay, log):
     ang = np.arccos(np.clip(t1 @ ez, -1, 1)); axs = np.cross(ez, t1); an = np.linalg.norm(axs, axis=1)
     axs = np.where(an[:, None] > 1e-9, axs / np.maximum(an, 1e-9)[:, None], np.array([1.0, 0, 0]))
     def curve(lam):
-        a = ang * lam
+        a = ang * lam                                                               # lam: one value, or one per segment
         t = ez[None] * np.cos(a)[:, None] + np.cross(axs, ez[None]) * np.sin(a)[:, None]
         return np.vstack([c0, c0 + np.cumsum(t * SEG, axis=0)])
     # the hand keeps its hold on the end all the way down: its nodes ride the guide rigidly, so the rope keeps the pull and the
@@ -447,26 +449,54 @@ def lay_on_spiral(W0, TW, coll, grav, lay, log):
         d = np.stack([np.convolve(np.pad(d[:, j], 3, mode='edge'), k, mode='valid') for j in range(3)], -1)
         S.X[mv] += 0.5 * d[st][mv]
     Gd = centres()                                                                  # the guide starts on the rope as twisted
+    # The rope goes down from the tie outward: a bend front runs along it, the part behind the front lies on the spiral, the
+    # part ahead is still held out straight by the hand. Behind the front each pin (an inch apart) clamps the rope: its locks
+    # are squeezed together and pushed onto the head (or onto what is already pinned there: contact decides), held so for
+    # clamp_s, then fixed. Laid whole, let go and pinned afterwards, the locks were no longer a rope: air between them and the
+    # upper half 40 to 80 mm off the head (lay 9, John: "why do they look detached").
+    wn = lay['front_m'] / SEG; pin_st = int(round(PIN_EVERY_M / SEG))
+    is_pin = (st % pin_st == 0) & (st >= 4)
+    clamp_n = int(lay['clamp_s'] / S.dt); t_clamp = np.full(nst, -1)
+    lam_p = np.zeros(nst); pinned = np.zeros(len(S.X), bool)
+    def lam_at(f):
+        F = f * (nst + wn + 2 * pin_st + 8)
+        return sm(0.0, wn, F - np.arange(nst))
     for it in range(n):
-        f = (it + 1) / n; lam = f * f * (3 - 2 * f); f0 = it / n; lam0 = f0 * f0 * (3 - 2 * f0)
-        Cn = curve(lam)
-        da = (ang * (lam - lam0))[st]
+        lam_n = lam_at((it + 1) / n)
+        Cn = curve(lam_n)
+        dl = lam_n - lam_p
+        da = (ang * dl)[st]
         rel = S.X - Cp[st]
         cs = np.cos(da)[:, None]; sn = np.sin(da)[:, None]
         rel = rel * cs + np.cross(kx, rel) * sn + kx * (kx * rel).sum(1)[:, None] * (1 - cs)
+        car = ~root & ~pinned
         mv = ~S.fixed
         S.X[car] = (Cn[st] + rel)[car]
-        dg = ang * (lam - lam0); gr = Gd - Cp[:nst]; cg = np.cos(dg)[:, None]; sg = np.sin(dg)[:, None]
+        dg = ang * dl; gr = Gd - Cp[:nst]; cg = np.cos(dg)[:, None]; sg = np.sin(dg)[:, None]
         Gd = Cn[:nst] + gr * cg + np.cross(axs, gr) * sg + axs * (axs * gr).sum(1)[:, None] * (1 - cg)
-        Cp = Cn
-        # a light press on the head as it comes down (it lies there under the pins afterwards)
-        S.ext[:] = 0.0; S.ext[mv, 2] = -lay['press_node_n'] * lam
+        Cp = Cn; lam_p = lam_n
+        # the clamps: stations wholly down start their clamp; after clamp_s they are fixed
+        down = lam_n >= 1.0
+        start = down & (t_clamp < 0) & (np.arange(nst) % pin_st == 0) & (np.arange(nst) >= 4)
+        t_clamp[start] = it
+        clamping = (t_clamp >= 0) & (it - t_clamp < clamp_n)
+        done = (t_clamp >= 0) & (it - t_clamp >= clamp_n)
+        newly = done[st] & is_pin & ~pinned & ~S.fixed
+        S.fixed[newly] = True; pinned |= newly
+        mv = ~S.fixed
+        S.ext[:] = 0.0
+        S.ext[mv, 2] = -lay['press_node_n'] * lam_n[st][mv]                        # a light press on what is down
+        cl = clamping[st] & mv
+        if cl.any():
+            cen = centres()
+            to = cen[st] - S.X; to[:, 2] = 0.0; dn = np.linalg.norm(to, axis=1)   # squeezed together across the head, pushed onto it
+            sq = to / np.maximum(dn, 1e-9)[:, None] * np.minimum(lay['clamp_n'], lay['clamp_n'] * dn / 0.005)[:, None]
+            S.ext[cl] = sq[cl]; S.ext[cl, 2] = -lay['clamp_n']
         S.step(1)
-        # the guide holds each section's centre on the curve (the locks stay free to turn, slide and pack round it): carried
-        # by increments alone, the rope sprang back as fast as it was bent (lay 1: 206 mm off the spiral, rejected by self)
+        # the guide holds each unpinned section's centre on the curve (the locks stay free to turn, slide and pack round it)
         hold(Gd)
         if it % 1000 == 0:
-            log('lay t %.1f bend %.2f stretch %.4f KE %.1e pen %.1f mm' % (S.t, lam, S.stretch(), S.kinetic(), S.stats['pen_max'] * 1000))
+            log('lay t %.1f down %d of %d pinned %d stretch %.4f KE %.1e pen %.1f mm' % (S.t, int(down.sum()), nst, int(pinned.sum()), S.stretch(), S.kinetic(), S.stats['pen_max'] * 1000))
     # the smoothing stroke before the pins (DRAFT, experimental: forces chosen to act, not measured). The hand lets go; each
     # lock is drawn along the rope toward its end and squeezed toward the rope's axis, pressed on the head, so a lock that
     # is too long for its path gives its slack to its tip and one that is too short draws its tip back. Carried rigidly
