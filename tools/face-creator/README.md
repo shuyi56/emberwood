@@ -50,3 +50,9 @@ Two more fixes after combining (`apply-shade-fix.py`, `apply-eye-makeup.py`, eac
   narrow 5e hand-over band gave back to the face at once, so below the canthus the lid stepped down beside the nose.
   The extra depth is now taken at the margin and added to the surface with a fade over 8e, so the skin slopes into the
   canthus with the lid.
+- **The lid margin** (`apply-lid-margin.py`, mirrored in `blender/shared/orbit.py`; eye shape thread,
+  `docs/faces/eye-shape.md`). The lash line sat at the same point of the front view as the wet line, only further
+  forward, so the margin was a wall running straight back along the camera axis: no width from the front, a thin beak
+  in profile and from below. The lash line is now the wet line pushed out along the ball's normal by the margin's
+  thickness, 2.0 mm (Entokey: about 2 mm), so the margin is a strip square to the ball with a rounded front lip and a
+  sharp back edge on the ball (Gray's Anatomy), and the front view shows it as a band of about 1 mm.

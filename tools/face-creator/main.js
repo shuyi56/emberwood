@@ -365,7 +365,7 @@ function eyeReliefAt(xm, zm, eyes) {
    5. orbitCaruncle the caruncle in the inner corner
    ====================================================================================================== */
 var ORBIT_LIFE = {
-  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 1.8, lid_t: 1.4,
+  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, tarsus_up: 8.0, tarsus_lo: 4.0, crease_w: 3.5, crease_cap: 3.0, canthus_r_med: 1.0, canthus_r_lat: 0.4,
   cover_up: 1.5, cover_lo: 0.3, lift: 1.3, lateral: 1.1, medial: 0.25, crease: 8.0, crease_d: 0.5, lower_fold: 9.0,
   brow_ahead: 10.0, cheek_behind: 2.0, caruncle_w: 5.0
 };
@@ -407,8 +407,8 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
     mm: mm, e: e, H: H, ipd: ipd, scale: scale, cx: px, cy: apexY + apex, cz: pupilZ,
     r: r, cornea_R: Rc, cornea_c: cc, apex: apex, limbus: lim, limbus_z: zl, iris_r: lim, iris_back: L.iris_back * e,
     film: L.film * e, margin_t: L.margin_t * e, lid_t: L.lid_t * e, med: med, lat: lat, a: a, xc: xc, lift: lift,
-    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, lower_fold: L.lower_fold * e,
-    caruncle_w: L.caruncle_w * e, tabTop: tabTop, tabBot: tabBot,
+    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, tarsus_up: L.tarsus_up * e, tarsus_lo: L.tarsus_lo * e, crease_w: L.crease_w * e, crease_cap: L.crease_cap * e, lower_fold: L.lower_fold * e,
+    caruncle_w: L.caruncle_w * e, canthus_r_med: L.canthus_r_med * e, canthus_r_lat: L.canthus_r_lat * e, tabTop: tabTop, tabBot: tabBot,
     measured: { brow_y: brow, cheek_y: cheek, apex_y: apexY, pupil_z: pupilZ, fissure_mm: 2 * a / mm }
   };
   S.measured.aperture_mm = (orbitMarginZ(S, 0, true) - orbitMarginZ(S, 0, false)) / mm;
@@ -418,6 +418,77 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
 function orbitMarginZ(S, xl, top) {
   var u = Math.min(1, Math.max(-1, (xl - S.xc) / S.a)), zline = S.cz - S.lift + S.tilt * xl;
   return top ? zline + S.kt * S.a * otab(S.tabTop, u) : zline - S.kb * S.a * otab(S.tabBot, u);
+}
+
+/* the wet line with its corners (the canthi): the medial a soft U round the caruncle and the lacus lacrimalis
+   ("slightly rounded", tip radius S.canthus_r_med), the lateral a sharp peak ("more acute", S.canthus_r_lat, the floor
+   the margin allows). Each corner is a quintic blend that leaves each lid in its own direction with no curvature (G2),
+   its setback solved so its tightest radius is the asked one; the lids are stretched across (heights kept) until the
+   rounded tips sit on the measured corners. Returns { up: lateral -> medial, lo: medial -> lateral } as [x, z] with
+   x absolute (cx + xl). docs/faces/eye-shape.md section 7, tools/face-creator/eye-curves/cusp.py. */
+function oArc(C) { var s = [0]; for (var i = 1; i < C.length; i++) s.push(s[i - 1] + Math.hypot(C[i][0] - C[i - 1][0], C[i][1] - C[i - 1][1])); return s; }
+function oAtArc(C, S_, s) {
+  var i = Math.min(C.length - 2, Math.max(0, oSearch(S_, s, false) - 1)), f = (s - S_[i]) / Math.max(1e-12, S_[i + 1] - S_[i]);
+  var p = [C[i][0] + (C[i + 1][0] - C[i][0]) * f, C[i][1] + (C[i + 1][1] - C[i][1]) * f];
+  var a = C[Math.max(0, i - 1)], b = C[Math.min(C.length - 1, i + 2)], tl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return { p: p, t: [(b[0] - a[0]) / tl, (b[1] - a[1]) / tl], i: i + 1 };
+}
+function oCuspBlend(A, SA, B, SB, t) {
+  var qa = oAtArc(A, SA, t), qb = oAtArc(B, SB, t), m = 1.2 * Math.hypot(qb.p[0] - qa.p[0], qb.p[1] - qa.p[1]), Q = [];
+  for (var k = 0; k <= 120; k++) {
+    var s = k / 120, s3 = s * s * s, s4 = s3 * s, s5 = s4 * s;
+    var H0 = 1 - 10 * s3 + 15 * s4 - 6 * s5, H1 = s - 6 * s3 + 8 * s4 - 3 * s5, H4 = -4 * s3 + 7 * s4 - 3 * s5, H5 = 10 * s3 - 15 * s4 + 6 * s5;
+    Q.push([H0 * qa.p[0] - H1 * qa.t[0] * m + H4 * qb.t[0] * m + H5 * qb.p[0], H0 * qa.p[1] - H1 * qa.t[1] * m + H4 * qb.t[1] * m + H5 * qb.p[1]]);
+  }
+  return { Q: Q, ia: qa.i, ib: qb.i };
+}
+function oCurvAbs(Q) {
+  var k = [];
+  for (var i = 0; i < Q.length; i++) {
+    var a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)], h = (i === 0 || i === Q.length - 1) ? 1 : 2;
+    k.push([(b[0] - a[0]) / h, (b[1] - a[1]) / h]);
+  }
+  var out = [];
+  for (i = 0; i < Q.length; i++) {
+    var d1 = k[i], c = k[Math.max(0, i - 1)], e = k[Math.min(Q.length - 1, i + 1)], h2 = (i === 0 || i === Q.length - 1) ? 1 : 2;
+    var d2 = [(e[0] - c[0]) / h2, (e[1] - c[1]) / h2];
+    out.push(Math.abs(d1[0] * d2[1] - d1[1] * d2[0]) / Math.max(1e-30, Math.pow(Math.hypot(d1[0], d1[1]), 3)));
+  }
+  return out;
+}
+function oRoundCorner(A, B, r) {      // A, B: the two lids from their shared corner outward
+  var SA = oArc(A), SB = oArc(B), lo = 1e-6, hi = 0.45 * Math.min(SA[SA.length - 1], SB[SB.length - 1]), it, bl, km, k;
+  for (it = 0; it < 40; it++) {
+    var t = 0.5 * (lo + hi); bl = oCuspBlend(A, SA, B, SB, t); km = oCurvAbs(bl.Q);
+    var mx = 0; for (k = 3; k < km.length - 3; k++) mx = Math.max(mx, km[k]);
+    if (1 / Math.max(1e-30, mx) < r) lo = t; else hi = t;
+  }
+  bl = oCuspBlend(A, SA, B, SB, hi); km = oCurvAbs(bl.Q);
+  var j = 3; for (k = 3; k < km.length - 3; k++) if (km[k] > km[j]) j = k;
+  return { A: bl.Q.slice(0, j + 1).reverse().concat(A.slice(bl.ia)), B: bl.Q.slice(j).concat(B.slice(bl.ib)), tip: bl.Q[j] };
+}
+function orbitWetLine(S, n) {
+  n = n || 800;
+  var a2 = S.a, xc2 = S.xc, out, it, k;
+  for (it = 0; it < 6; it++) {
+    var up = [], lo = [];
+    for (k = 0; k < n; k++) {
+      var xl = xc2 + a2 - 2 * a2 * k / (n - 1), u = (xl - xc2) / a2, zl = S.cz - S.lift + S.tilt * xl;
+      up.push([S.cx + xl, zl + S.kt * S.a * otab(S.tabTop, u)]);
+    }
+    for (k = 0; k < n; k++) {
+      var xl2 = xc2 - a2 + 2 * a2 * k / (n - 1), u2 = (xl2 - xc2) / a2, zl2 = S.cz - S.lift + S.tilt * xl2;
+      lo.push([S.cx + xl2, zl2 - S.kb * S.a * otab(S.tabBot, u2)]);
+    }
+    if (!(S.canthus_r_lat > 0 && S.canthus_r_med > 0)) return { up: up, lo: lo };
+    var L1 = oRoundCorner(up, lo.slice().reverse(), S.canthus_r_lat);
+    var L2 = oRoundCorner(L1.A.slice().reverse(), L1.B.slice().reverse(), S.canthus_r_med);
+    out = { up: L2.A.slice().reverse(), lo: L2.B, tipLat: L1.tip, tipMed: L2.tip };
+    var dl = S.cx + S.lat - L1.tip[0], dm = L2.tip[0] - (S.cx - S.med);
+    if (Math.max(Math.abs(dl), Math.abs(dm)) < 0.005 * S.mm) break;
+    a2 += 0.5 * (dl + dm); xc2 += 0.5 * (dl - dm);
+  }
+  return out;
 }
 
 /* 2. the bed */
@@ -613,9 +684,8 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   var nb = cyc.length, nh = nb >> 1, cx = S.cx, cy = S.cy, cz = S.cz;
   var B = cyc.map(function (c) { var p = gridAt(c[1], c[0]); return [side * p[0], p[2]]; });
   // the wet line in the front view, each half resampled to the border's half so each spoke runs border -> lid
-  var up = [], lo = [];
-  for (k = 0; k < 800; k++) { var xl = S.lat + (-S.med - S.lat) * k / 799; up.push([cx + xl, orbitMarginZ(S, xl, true)]); }
-  for (k = 0; k < 800; k++) { var xl2 = -S.med + (S.lat + S.med) * k / 799; lo.push([cx + xl2, orbitMarginZ(S, xl2, false)]); }
+  // (the corners rounded as the canthi are, in the curve itself: orbitWetLine, apply-canthus-cusps.py)
+  var WL = orbitWetLine(S, 800), up = WL.up, lo = WL.lo;
   function byBorder(Lc, Bh) {
     var sb = [0], sl = [0], m;
     for (m = 1; m < Bh.length; m++) sb.push(sb[m - 1] + Math.hypot(Bh[m][0] - Bh[m - 1][0], Bh[m][1] - Bh[m - 1][1]));
@@ -632,25 +702,48 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   }
   var Mu = byBorder(up, B.slice(0, nh + 1)), Ml = byBorder(lo, B.slice(nh).concat([B[0]]));
   var M = Mu.slice(0, -1).concat(Ml.slice(0, -1));
-  var wr = [];
-  for (t = 0; t < nb; t++) { var fr = Math.min(t % nh, nh - t % nh); wr.push(Math.exp(-Math.pow(fr / 4, 2))); }
-  for (var it = 0; it < 40; it++) {
-    M = M.map(function (p, t2) {
-      var a = M[(t2 - 1 + nb) % nb], b = M[(t2 + 1) % nb];
-      return [p[0] + 0.5 * wr[t2] * (0.5 * (a[0] + b[0]) - p[0]), p[1] + 0.5 * wr[t2] * (0.5 * (a[1] + b[1]) - p[1])];
-    });
-  }
+  // (no smoothing of the corners here any more: it rounded both alike to about 0.6 mm and cut each end of the opening
+  // short; the corners now come rounded, each as its canthus is, from orbitWetLine)
   // the skin, from the lash line out to the border: rings eased from the lid's shape to the block's
   var bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
   B.forEach(function (p) { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); bz0 = Math.min(bz0, p[1]); bz1 = Math.max(bz1, p[1]); });
   var hy = function (x, z) { return headY(side * x, z); };
   if (headY.base) hy.base = function (x, z) { return headY.base(side * x, z); };
   var field = orbitSkinField(S, hy, [bx0, bx1, bz0, bz1], M, nh);
+  // (the lash line: the wet line pushed out along the ball's normal by the margin's thickness, so the margin is a strip
+  // square to the ball and not a step along the view axis: apply-lid-margin.py. Tapered to a fifth at the corners, where the two margins meet in the commissure against the ball)
+  // (the normal from the soft bed over 1 mm, then averaged along the margin over about 2 mm each way: where the ball
+  // meets the socket's tissue the bed's slope turns sharply, and a raw normal there threw the lash line out in a notch)
+  var fr0 = [], Wy0 = [], NB0 = [], NB = [], LA = [], hq = 1.0 * S.e, q;
+  for (t = 0; t < nb; t++) fr0.push(Math.min(t % nh, nh - t % nh) / nh);
+  for (t = 0; t < nb; t++) {
+    var mx = M[t][0], mz = M[t][1];
+    var gx = (orbitBed(S, mx + hq, mz, true) - orbitBed(S, mx - hq, mz, true)) / (2 * hq), gz = (orbitBed(S, mx, mz + hq, true) - orbitBed(S, mx, mz - hq, true)) / (2 * hq);
+    var gl = Math.sqrt(1 + gx * gx + gz * gz);
+    Wy0.push(orbitBed(S, mx, mz) - S.film); NB0.push([gx / gl, -1 / gl, gz / gl]);
+  }
+  var nsm = Math.max(2, Math.round(nb / 40));
+  for (t = 0; t < nb; t++) {
+    var sx = 0, sy = 0, sz = 0;
+    for (q = -2 * nsm; q <= 2 * nsm; q++) { var wq = Math.exp(-Math.pow(q / nsm, 2)), nq = NB0[(t + q + nb) % nb]; sx += wq * nq[0]; sy += wq * nq[1]; sz += wq * nq[2]; }
+    var sl = Math.hypot(sx, sy, sz), T0 = S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t]));
+    NB.push([sx / sl, sy / sl, sz / sl]); LA.push([M[t][0] + T0 * sx / sl, Wy0[t] + T0 * sy / sl, M[t][1] + T0 * sz / sl]);
+  }
+  var LAd = LA.map(function (q) { return q[1] - field(q[0], q[2]); });
   var skin = [];
   for (k = 0; k < outRings; k++) {
     var rk = k / outRings, fk = Math.pow(rk, 1.35), wb = osm(0.94, 1.0, rk), ring = [];
     for (t = 0; t < nb; t++) {
-      var x = M[t][0] + (B[t][0] - M[t][0]) * fk, z = M[t][1] + (B[t][1] - M[t][1]) * fk, y = field(x, z);
+      var x = LA[t][0] + (B[t][0] - LA[t][0]) * fk, z = LA[t][2] + (B[t][1] - LA[t][2]) * fk, y = field(x, z);
+      y += LAd[t] * (1 - osm(0, 2.5 * S.e, Math.hypot(x - LA[t][0], z - LA[t][2])));      // (the skin meets the lash line exactly, eased into the field over 2.5 mm)
+      // (the lid on the ball over its tarsal plate, a lid's thickness out, leaving it at the crease: apply-tarsal-apposition.py)
+      if (S.tarsus_up > 0) {
+        var sT = Math.hypot(x - LA[t][0], z - LA[t][2]), fT = (t % nh) / nh, uT = 2 * fT - 1, upT = t > 0 && t < nh;
+        var HT = (upT ? S.tarsus_up : S.tarsus_lo) * Math.sqrt(Math.max(0, 1 - uT * uT));
+        var thT = S.lid_t + (S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t])) - S.lid_t) * (1 - osm(0, 2 * S.e, sT));
+        var yA = Math.min(orbitBed(S, x, z) - S.film - thT, y + S.crease_cap), wT = (1 - osm(HT, HT + S.crease_w, sT)) * osm(0.02, 0.2, fr0[t]);      // (at most crease_cap behind the face's own surface, and none at the canthi, which the tendons tie to the bone)
+        y = y + (yA - y) * wT * osm(0, 1.0 * S.e, sT);      // (the lash line itself kept: the margin strip is built from it)
+      }
       if (wb > 0) y = y + (headY(side * x, z) - y) * wb;
       ring.push([side * x, y, z]);
     }
@@ -668,13 +761,17 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
     ix = ix * (1 - wc) + ccx / cl * wc; iz = iz * (1 - wc) + ccz / cl * wc; il = Math.max(1e-9, Math.hypot(ix, iz));
     inward.push([ix / il, iz / il]); frac.push(f2);
   }
-  var PROF = [[0.88, 0.10], [0.65, 0.16], [0.45, 0.17], [0.25, 0.14], [0.08, 0.07]], mt = S.margin_t, rim = [], wet = [];
-  var Ay = M.map(function (p) { return field(p[0], p[1]); }), Wy = M.map(function (p) { return orbitBed(S, p[0], p[1]) - S.film; });
-  PROF.forEach(function (pr) {
-    var ring = [];
+  // the margin: a strip from the lash line in along the ball's normal to the wet line, its anterior lip rounded (a bulge
+  // of 0.3 of its thickness, heaviest a third of the way in), its posterior edge sharp on the ball (apply-lid-margin.py)
+  var PROF = [0.12, 0.3, 0.5, 0.7, 0.88], mt = S.margin_t, rim = [], wet = [], Wy = Wy0;
+  PROF.forEach(function (s) {
+    var ring = [], bump = 6.75 * s * (1 - s) * (1 - s) * 0.3;
     for (t = 0; t < nb; t++) {
-      var tp = 0.5 + 0.5 * osm(0, 0.18, frac[t]), xx = M[t][0] + pr[1] * mt * tp * inward[t][0], zz = M[t][1] + pr[1] * mt * tp * inward[t][1];
-      var yy = Math.min(Wy[t] + (Ay[t] - Wy[t]) * pr[0], orbitBed(S, xx, zz) - 2 * S.film);
+      var tp = 0.2 + 0.8 * osm(0, 0.22, frac[t]), T1 = mt * tp, n3 = NB[t], iw = inward[t], dn = iw[0] * n3[0] + iw[1] * n3[2];
+      var ex = iw[0] - dn * n3[0], ey = -dn * n3[1], ez = iw[1] - dn * n3[2], el = Math.max(1e-9, Math.hypot(ex, ey, ez));      // (the bulge's direction: into the opening, square to the strip)
+      ex /= el; ey /= el; ez /= el;
+      var xx = LA[t][0] + (M[t][0] - LA[t][0]) * s + ex * bump * T1, zz = LA[t][2] + (M[t][1] - LA[t][2]) * s + ez * bump * T1;
+      var yy = Math.min(LA[t][1] + (Wy[t] - LA[t][1]) * s + ey * bump * T1, orbitBed(S, xx, zz) - 2 * S.film);
       ring.push([side * xx, yy, zz]);
     }
     rim.push(ring);
