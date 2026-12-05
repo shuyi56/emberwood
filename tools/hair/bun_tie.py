@@ -42,7 +42,7 @@ import lock_bench as LB  # noqa: E402
 
 MM = SF.MM
 SECTIONS = 1                    # one tail (L'Oreal, Wella: the tail is kept whole). Three ropes wound in turn stacked outward: t1, t2
-WISPS = 19                      # 7 round locks left air no press could close (lay 6 to 10); 19 is the next hexagonal count (1 + 6 + 12)
+WISPS = 7                       # a centre lock and six round it. John, 2026-12-05: back to the fewer locks (19 closed the gaps, lay 11, but read too tight)
 SEG = 0.005
 CLOSE_M = 0.08                  # the pressing hand closes on the winding hand over the last 8 cm of free length (DRAFT)
 SWEEP_S = 2.5; SWEEP_G = 40.0   # the ends are smoothed round for 2.5 s with forty times their weight (six left them standing out: t2) (DRAFT: a hand's stroke, not measured)
@@ -50,7 +50,7 @@ GRIP_M = 0.28                   # the hand's hold: three quarters of the hair is
 PULL_N = 3.0                    # lock_bench.PULL_N (DRAFT)
 PRESS_NODE_N = 0.02             # no node takes more than this of the press (a lone node under 2 N flew off: t3)
 PRESS_N = 2.0                   # the pressing hand's push on what is laid (DRAFT: a light press, not measured)
-TWIST_TURNS = 1.25              # DRAFT. 2 turns (lock_bench) read too tight (John, lay 11); half a turn did not bind the locks (t3, t4)
+TWIST_TURNS = 1.6               # DRAFT. 2 turns read too tight (John, lay 11), 1.25 too loose and rough (lay 13); half a turn did not bind (t3, t4)
                                 # migration); half a turn left the band's inner locks slack and the wind stopped at 0.88 turn (t3, t4)
 TWIST_RATE = 0.25
 WRAP_RATE = 0.08
@@ -325,7 +325,7 @@ LAY = dict(bun_w=0.891 * 0.156, bun_h=0.704 * 0.156, centre_y=0.083 * 0.156,
            seat=0.65,                  # DRAFT: the rope's centre this many of its radii above the head hair (0.9 left it standing off: lay 6)
            ramp=0.6 * np.pi,           # DRAFT: the rope leaves the tie and reaches the loop over the first 108 degrees
            smooth_s=0.0, stroke_n=0.004, squeeze_n=0.05, lay_s=14.0, press_node_n=0.02,
-           front_m=0.06, clamp_s=0.4, clamp_n=0.04, tuck=0.35)   # DRAFT: the bend front's length, a pin's clamp (0.08 N a lock, 0.4 s; 0.15 N
+           front_m=0.06, clamp_s=0.4, clamp_n=0.08, tuck=0.35)   # DRAFT: the bend front's length, a pin's clamp (0.08 N a lock, 0.4 s; 0.15 N
            # pushed the solver's locks 0.67 of a width into each other: lay 11), and how far the tip turns in   # DRAFT press: 0.004 N a node did not flatten the rope (lay 6: 78 mm deep)
 
 
