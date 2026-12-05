@@ -1,0 +1,603 @@
+"""Half-up ponytail (John's nine-panel tutorial, panel 1) from the Warden's old wavy groom (round 156,
+asset-wavyFull-groom157.json): the top section gathered at the back of the head, the rest left loose as it was.
+
+    python3 tools/hair/half_up.py HEAD ASSET OUT [--cache DIR] [--field-cache DIR] [--quick] [--real] [--no-render]
+
+No elastic is modelled (John 2026-12-05: "You don't need the elastic hair go back to the old hair"). The gather is
+a hand's grip: each top hair is held where it passes the gather point and leaves it again as from a root.
+
+Sources:
+  * Section: from the temples, level with the tops of the ears, back to the crown, gathered at the back of the head
+    (hair.com "half ponytail" steps; Paul Mitchell, Ryan Richman "Bouncy Half-Up Pony").
+  * Ear top level with the brow, at 2/3 of chin to head top (Farkas, anthropometry of the head and face: the ear
+    spans brow to nose base). Here z 0.64 on head-v14 (chin z 0, head top z 1).
+  * Panel 1, measured (ref9/steps-john-9.png, grid at 4x, 1 px = 0.54 mm DRAFT scale from the hair's 190 mm width):
+    the gather sits 45 mm below the widest of the head; the tail is 32 mm wide at the gather, 80 mm at 72 mm below,
+    100 mm at 115 mm below: a fan of about 16 deg half-angle at its edges (atan(34 / 115)).
+  * Fan, from rejection 422's diagnosis: (1) the fill (Bando et al. 2003 SPH density term) runs every pass, so the
+    tail holds its rest packing instead of 0.287 against 0.12; (2) the grip is a clamped end (Bertails et al. 2006):
+    hang_rods `clamp`; (3) the hairs start leaving the grip in the measured cone, with their own wave as the rest
+    shape (hang_rods `rest`: the styled shape held against gravity, arXiv 2412.16461).
+"""
+import gzip
+import inspect
+import json
+import os
+import sys
+import time
+import base64
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair'))
+import stage_cache as SC  # noqa: E402
+
+MM = 1.0 / 219.0
+SECTION_Z = 0.64          # SOURCED: the tops of the ears (brow level, Farkas), the section line from temple to temple
+SIDE_Z = 0.64             # SOURCED: the sides are gathered from the tops of the ears (John 2026-12-05 "the hair needs
+                          # to be gathered on the sides"; hair.com: temples / ear tops back). Panel 1's grid put the V's
+                          # top at z 0.77 (30 px
+SIDE_X = 0.33             # (16 mm) above its widest down to the gather, 115 px (62 mm) above it; on head-v14 the widest
+                          # is z 0.70 at half-width 0.34, so the V starts at z 0.77 at x +-0.33 and closes at the gather.
+                          # In front of the ears the line runs level at SIDE_Z along the temples (the sides hang loose)
+PHI_GRIP = 0.5            # SOURCED: pull_solve.TIE_PACKING (chignon_ponytail PHI_TIE). Round 11 tried 0.31 (our hand-held
+                          # rope, PHI_ROPE) after "gathered too tightly"; John 2026-12-05 then asked for a "Tighter gather"
+HAIRS_PER_TOP = 1.0       # (set by main: the hairs each gathered strand carries)
+A_HAIR_MM2 = 0.00385      # one hair's section, 70 um (Robbins ch. 9; hang_rods HAIR_AREA_MM2)
+TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
+TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
+FAN_DEG = 16.5            # MEASURED panel 1: the tail's edge half-angle below the gather
+FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the back (10 deg stood it out behind her in
+                          # the side view, round 3; panel 1 is a back view and gives no tilt)
+PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
+BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
+BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
+PULL = 0.75               # DRAFT (round 11 0.5, round 10 1.0; John: "Tighter gather"): share of the laid line the brushed-back hair holds to on its way to the grip
+GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
+SEG_MM = 5.0
+REAL_HAIRS = 110000.0     # SOURCED: a brown-haired head's count (Robbins, Chemical and Physical Behavior of Human Hair,
+                          # ch. 1: about 110,000 brown, 140,000 blond, 90,000 red). The creator asset's 6 per strand is a
+                          # render coverage (37,380 in all): the fill carried a third of the real hair and could not fan
+WAVE_REST_GAIN = 1.4      # wave_set.REST_AMP_MM / photo_waves' settled 10 mm (CALIBRATED there): the rest wave is
+                          # larger than the hung one because gravity draws it out; the old groom's wave is the hung one
+STRAIGHT = True          # John 2026-12-05: "get rid of the curls". Every strand but the fringe straightened and hung
+STRAIGHT_SIGMA_MM = 40.0  # the wave taken out with a smoothing along the strand: a 94 mm wave (photo_waves.WAVE) is
+                          # gone under a 40 mm gaussian (its gain there exp(-2 (pi sigma / lam)^2) = 0.03)
+ROOT_SET_MM = 22.0        # wavy_flow's raised root (22 mm held); in a half-up the hair left down is brushed smooth
+                          # first (hair.com half-ponytail steps), so its roots are laid flat (LAY_FLAT_MM) and not held
+LAY_FLAT_MM = (1.5, 40.0) # DRAFT: lift off the skin (the combed floor, chignon FLAT_MM) over this length from the root
+COHERE = 0.25             # wave_set.COHERE: the spray's hold, each lock's hairs move as one
+FRINGE_LIFT_MM = 9.0      # DRAFT: the fringe lies no further off the skin than the combed top under it (PILE_MM top) + 3 mm
+REAL_TONE = '36251c'
+REAL_SKIN = 'efcfb9'
+
+
+def load_asset(path):
+    d = json.load(open(path))['strands']
+    c = np.frombuffer(base64.b64decode(d['counts']), '<u2').astype(int)
+    P = np.frombuffer(base64.b64decode(d['pos']), '<i2').reshape(-1, 3) * d['q']
+    o = np.r_[0, np.cumsum(c)]
+    ids = np.frombuffer(base64.b64decode(d['ids']), 'u1').reshape(-1, 2)[:, 0].astype(int)   # (lock hash, piece hash)
+    return [P[o[i]:o[i + 1]].astype(float) for i in range(len(c))], float(d['hairs_per_strand']), ids
+
+
+def arclen(p):
+    return np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+
+
+def resample(p, step):
+    s = arclen(p); q = np.arange(0, s[-1] + 1e-9, step)
+    return np.c_[[np.interp(q, s, p[:, k]) for k in range(3)]].T
+
+
+def section_z(R):
+    """The parting's height under each root: a V seen from the back, from SIDE_Z at the sides down to the gather at
+    the middle of the back (panel 1), level at SIDE_Z in front of the head's middle."""
+    v = TIE_Z + (SIDE_Z - TIE_Z) * np.minimum(np.abs(R[:, 0]) / SIDE_X, 1.0)
+    return np.where(R[:, 1] > 0.0, v, SIDE_Z)
+
+
+def tie_point(H, loose, off_mm=TIE_OFF_MM):
+    """The gather: at the back of the head at TIE_Z, on top of the loose hair below the section (the section is
+    lifted and gathered over the hair left down, so the tail lies over it as in panel 1)."""
+    m = (np.abs(H[:, 0]) < 0.03) & (np.abs(H[:, 2] - TIE_Z) < 0.015)
+    p = H[m][np.argmax(H[m, 1])].copy()
+    if loose is not None and len(loose):
+        q = loose[(np.abs(loose[:, 0]) < 15 * MM) & (np.abs(loose[:, 2] - TIE_Z) < 5 * MM)]
+        if len(q):
+            p[1] = max(p[1], float(np.percentile(q[:, 1], 50)))   # (the hair under the bundle, not the outer 5%: it sat 6 mm out, round 7)
+    return p + np.array([0, 1, 0]) * off_mm * MM
+
+
+def onto_head(Q, lift, sdf, HR):
+    """Points laid on the skin at their lift: pushed along the distance field's gradient to that distance."""
+    for _ in range(6):
+        d, g = HR._sample(sdf, Q)
+        g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+        Q = Q - g * (d - lift)[:, None]
+    return Q
+
+
+def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_deg=FAN_BACK_DEG):
+    """Each top hair: from its root combed over the skin to the gather (a great circle about the head's middle, laid
+    at its pile height), then out of the grip in the measured cone, carrying its own wave (its old shape's sway off
+    its own chord) for the rest of its length. One curve per hair, root to tip."""
+    HCc = np.array([0.0, 0.0, 0.55])
+    roots = np.array([s[0] for s in strands])
+    xr = roots[top, 0]; rk = np.argsort(np.argsort(xr)) / max(top.sum() - 1, 1)          # rank across, 0 left .. 1 right
+    dist = np.linalg.norm(roots[top] - tie, axis=1); dk = (dist - dist.min()) / max(np.ptp(dist), 1e-9)
+    ut = tie - HCc; rt = np.linalg.norm(ut); ut /= rt
+    out, clamp, rest = [], [], []
+    lay = None
+    if loose is not None:
+        from scipy.spatial import cKDTree
+        dl, _ = HR._sample(sdf, loose); lay = (cKDTree(loose), np.maximum(dl, 0))
+    down = np.array([0, 0, -1.0]); back = np.array([0, 1.0, 0])
+    appr = []
+    for j, i in enumerate(np.where(top)[0]):
+        p = strands[i]; L = arclen(p)[-1]
+        u0 = p[0] - HCc; u0 /= np.linalg.norm(u0)
+        om = np.arccos(np.clip(u0 @ ut, -1, 1))
+        k = max(int(om * rt / MM / 3.0), 3)
+        f = np.linspace(0, 1, k)
+        U = (np.sin((1 - f) * om)[:, None] * u0 + np.sin(f * om)[:, None] * ut) / max(np.sin(om), 1e-9)
+        Q = HCc + U * rt
+        lift = PILE_MM[0] * MM * np.minimum(1, f * 8)
+        if lay is not None:                                                # (over the hair left down: on its outer face)
+            nb = lay[0].query_ball_point(Q, 10 * MM)
+            over = np.array([np.percentile(lay[1][b], 90) if len(b) > 3 else 0.0 for b in nb])
+            lift = np.maximum(lift, (over + PILE_MM[0] * MM) * np.minimum(1, f * 8))
+        Q = onto_head(Q, lift, sdf, HR); Q[0] = p[0]
+        appr.append((j, i, Q, lift))
+    # the stack into the grip, from the hair crossing each distance (ponytail_flow's rule: the stack's thickness is
+    # the flux through the circle round the tie): H(s) = N(s) a / (phi(s) W(s)), s the distance left to the grip
+    # along the hair, N(s) the hairs still on their way at s, W(s) the arc they arrive over (their spread of bearing
+    # times s, never narrower than the bundle), phi rising from loose 0.165 to the grip's PHI_GRIP over the last
+    # 60 mm (ponytail_flow PHI_LOOSE, PHI_NEAR_MM). Each hair lies at its place in the stack: hair from further roots
+    # on top. A flat 6 mm sheet that met a 26 mm bundle in the last 5 mm made the boxy top and the step (round 6)
+    Lh_ = np.array([arclen(q)[-1] for _, _, q, _ in appr])
+    dv0 = np.array([q[max(len(q) - 4, 0)] - tie for _, _, q, _ in appr])
+    al0 = np.arctan2(dv0[:, 0], dv0[:, 2]); span = max(np.ptp(np.percentile(al0, [5, 95])), 0.3)
+    Ntot = len(appr); hl = HAIRS_PER_TOP
+    Ls_ = np.sort(Lh_)
+    rL = np.argsort(np.argsort(Lh_)) / max(Ntot - 1, 1)
+    def H_of(sd):
+        Ncross = (Ntot - np.searchsorted(Ls_, sd)) * hl
+        phi = 0.165 + (PHI_GRIP - 0.165) * np.clip(1 - sd / (60 * MM), 0, 1)
+        W = np.maximum(span * sd, 2 * r_grip)
+        return Ncross * A_HAIR_MM2 * MM * MM / (phi * W)
+    for n_, (j, i, Q, lift) in enumerate(appr):
+        sd = Lh_[n_] - arclen(Q)
+        rs = (np.searchsorted(Ls_, sd)) / max(Ntot, 1)
+        u = np.clip((rL[n_] - rs) / np.maximum(1 - rs, 1e-6), 0, 1)
+        Q2 = onto_head(Q.copy(), lift + H_of(sd) * u, sdf, HR); Q2[0] = Q[0]
+        appr[n_] = (j, i, Q2)
+    # the grip's cross-section: a disc of the gathered hair at its packing (r_grip), square to the tail; each hair
+    # takes the slot its approach points to (its bearing round the grip kept, so no hair crosses another), the nearer
+    # in, the further out (radius by rank, evenly over the disc). A single point squeezed every hair through one
+    # place and the tie read as a thin point from the side (John 2026-12-05)
+    # across: the side it comes from (its bearing seen from behind, ranked); through: its place in the stack (the hair
+    # from further roots lies on top, so it sits on the outer side of the bundle, the nearest against the head). The
+    # square of ranks is mapped onto the disc (x sqrt(1 - y^2/2), y sqrt(1 - x^2/2)). Round 6's first try took the
+    # bearing in plan, so every hair came in from the head's side and the bundle was a half-disc against the skin
+    dv = np.array([q[max(len(q) - 4, 0)] - tie for _, _, q in appr])
+    alpha = np.arctan2(dv[:, 0], dv[:, 2])                                  # 0 from straight above, +- from the sides
+    ux = 2 * np.argsort(np.argsort(alpha)) / max(len(appr) - 1, 1) - 1
+    dd = Lh_
+    uy = 2 * np.argsort(np.argsort(dd)) / max(len(appr) - 1, 1) - 1
+    sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
+    slots = tie + r_grip * (np.outer(sx, [1.0, 0, 0]) + np.outer(sy, [0, 1.0, 0]))
+    slot_l = []
+    for (j, i, Q), slot in zip(appr, slots):
+        slot_l.append(slot)
+        p = strands[i]; L = arclen(p)[-1]
+        Q = Q.copy(); Q[-1] = slot
+        Lh = arclen(Q)[-1]
+        rem = L - Lh
+        if rem < 20 * MM:                                                  # (too short to reach past the grip: stays combed)
+            out.append(resample(Q, SEG_MM * MM)); clamp.append(len(out[-1]) - 1); continue
+        a = np.radians(FAN_DEG) * (2 * rk[j] - 1)
+        dirn = np.cos(a) * down + np.sin(a) * np.array([1.0, 0, 0])
+        dirn = np.cos(np.radians(back_deg)) * dirn + np.sin(np.radians(back_deg)) * back
+        dirn /= np.linalg.norm(dirn)
+        # its own wave: the old hair's last `rem` of length, its sway off its own chord
+        s = arclen(p); seg = p[s >= s[-1] - rem]
+        if len(seg) < 3:
+            seg = p[-3:]
+        ch = seg[-1] - seg[0]; chl = np.linalg.norm(ch); chu = ch / max(chl, 1e-9)
+        sway = (seg - seg[0] - np.outer((seg - seg[0]) @ chu, chu)) * WAVE_REST_GAIN
+        tq = (seg - seg[0]) @ chu
+        # sway re-expressed square to the new direction (its across part kept across, its depth part kept depth)
+        ax = np.cross(dirn, back); ax /= np.linalg.norm(ax); dp = np.cross(ax, dirn)
+        sx = sway @ np.array([1.0, 0, 0]); sd = sway @ back
+        T = slot + np.outer(tq / max(tq[-1], 1e-9) * rem, dirn) + np.outer(sx, ax) + np.outer(sd, dp)
+        full = np.vstack([Q, T[1:]])
+        r = resample(full, SEG_MM * MM)
+        out.append(r); clamp.append(int(np.argmin(np.linalg.norm(r - slot, axis=1))))
+    return out, np.array(clamp), np.array(slot_l)
+
+
+def straighten(p):
+    """The strand with its wave taken out: its centreline (a gaussian along its length, the root's first ROOT_SET_MM
+    kept as set), drawn out to its own length again along its last direction (the wave's length becomes drop)."""
+    from scipy.ndimage import gaussian_filter1d
+    sig = STRAIGHT_SIGMA_MM / SEG_MM
+    c = np.stack([gaussian_filter1d(p[:, k], sig, mode='nearest') for k in range(3)], 1)
+    t = arclen(p) / MM; w = np.clip((t - ROOT_SET_MM) / 20.0, 0, 1)[:, None]
+    q = p * (1 - w) + c * w
+    L = arclen(p)[-1]; Lq = arclen(q)[-1]
+    if L > Lq:
+        d = q[-1] - q[-2]; d /= max(np.linalg.norm(d), 1e-12)
+        q = np.vstack([q, q[-1] + d * (L - Lq)])
+    return resample(q, SEG_MM * MM)
+
+
+def lay_flat(p, sdf, HR):
+    """The hair left down, brushed smooth before the top is gathered: its raised root (the blow-dry's lift) laid on the
+    skin at the combed floor over LAY_FLAT_MM[1], the rest of the strand carried with the last laid point. The raised
+    roots under the section stood out as a ledge round the back of the head below the gathered top (round 3)."""
+    t = arclen(p) / MM; k = np.where(t <= LAY_FLAT_MM[1])[0]
+    if len(k) < 2:
+        return p
+    q = p.copy()
+    q[k] = onto_head(p[k].copy(), np.full(len(k), LAY_FLAT_MM[0] * MM), sdf, HR)
+    q[0] = p[0]
+    q[k[-1] + 1:] = p[k[-1] + 1:] + (q[k[-1]] - p[k[-1]])
+    return resample(q, SEG_MM * MM)
+
+
+SIDE_GATHER = False       # (round 9's second tie under the first: panel 4's step, not panel 1's; left off)
+BACK_UP = True            # John 2026-12-05 ("Look at panel 1 again", "Do you see how those sides are gathered"): in
+                          # panel 1 the hair behind the ears below the tie is swept up diagonally into the SAME tie from
+                          # the lower left and right (the bright streaks run up to it, the scalp shows in a bow-tie of
+                          # dark gaps either side of it); only the hair in front of the ears hangs loose
+BACK_X = 0.20             # MEASURED panel 1 (5x grid): the swept-up back section is the bare scalp either side of the tie,
+                          # 120 px each way of the tie in a 450 px hair width (0.27 of it); the hair is 0.74 head units
+                          # across (head 0.68 + hair), so |x| < 0.20. Outside it the hair hangs loose (John 2026-12-05:
+                          # "gathered ... too far to the sides"; round 10 took every root behind the ears)
+EAR_Y = 0.0               # MEASURED head-v14: the ear (the head's widest at z 0.3 to 0.6) sits at y 0.00 to 0.01;
+                          # hair rooted behind it is the back sides, in front of it stays loose by the face
+T2_Z = 0.37               # MEASURED panel 4 (grid at 4x, 0.53 mm/px DRAFT scale): the second tie 70 px (37 mm) under the
+                          # first; on head-v14 that is z 0.36, kept 1 mm over the nape's lowest roots (z 0.363)
+BRUSH_MM = 25.0           # DRAFT: a brush stroke's width; strands rooted this close are combed to hang alike
+
+
+TOPSY_UP_MM = 75.0        # MEASURED panel 2 (5x grid): each roll runs from the side, (170, 300) and (470, 290), into the
+                          # tie at (330, 380): about 180 px in a 450 px hair width (0.40 of it, 75 mm at 190 mm). Try 1
+                          # turned only the last 25 mm (DRAFT) and the rolls did not read
+TOPSY_NARROW = 0.64       # MEASURED panel 2 (5x grid): the flipped tail hangs 100 px wide in a 450 px hair width (22%,
+                          # about 35 mm) against round 12's 55 mm at the same depth: 35 / 55
+
+
+def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
+    """Panel 2, the topsy tail (Lulus "Topsy Ponytail": a hole behind the tie, the tail flipped up and down through it;
+    Missy Sue "Half-up topsy tail": a gap directly above the band, the ends pushed through, then the sides pulled apart
+    to tighten). Passing the tail through the gap turns the hair between the head and the elastic over: each half of
+    the section above the elastic (left and right of the gap) takes a half twist and lies as a roll over the elastic,
+    and the tail comes out under the rolls, against the head. Built as each half a rope: the hair's place across the
+    rope turned through 180 degrees over the last TOPSY_UP_MM before the tie (the rope's radius from its own hair at
+    the grip's packing), then the tail as it hung, from its place mirrored through the bundle (the outer hair now
+    inner), drawn in to panel 2's width. One curve per hair."""
+    out, cl = [], []
+    up = TOPSY_UP_MM * MM
+    A, side, above = [], [], []
+    for r, c in zip(starts, clamp):
+        s_ = arclen(r); ka = int(np.searchsorted(s_, s_[c] - up)); ka = min(max(ka, 1), c)
+        A.append((ka, r[ka])); above.append(r[ka, 2] > tie[2] + 0.3 * up); side.append(r[ka, 0] < tie[0])
+    above = np.array(above); side = np.array(side)
+    ax = {}
+    for sd in (True, False):
+        m = above & (side == sd)
+        if m.sum() < 2:
+            continue
+        U = np.mean([A[i][1] for i in np.where(m)[0]], 0)
+        d, g = HR._sample(sdf, U[None]); g = g[0] / max(np.linalg.norm(g[0]), 1e-9)
+        nh = m.sum() * HAIRS_PER_TOP
+        rr = float(np.sqrt(nh * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM
+        U = U + g * (rr - float(d[0]))                                   # (the rope's middle a radius off the skin)
+        ax[sd] = (U, rr)
+        log('topsy roll %s: %d strands, radius %.1f mm' % ('left' if sd else 'right', m.sum(), rr / MM))
+    # each half gathered into its own rope first (try 3): the hair joins the rope where its combed path comes nearest
+    # the rope's axis, and takes a place in the rope's cross-section (across by where its root lies across the rope,
+    # through by its place in the stack, the further root on top, the square of ranks mapped onto the disc, as the
+    # tie's slots); the rope then turns through half a twist from its start to the tie as one bundle, so a hair that
+    # joins partway takes the rope's twist where it joins. Try 2 spun each hair about the axis while still spread
+    # over the head, and the hairs that joined late swung round a far centre into loops and strays
+    rope_of = {}
+    for sd, (U, rr) in ax.items():
+        idx = np.where(above & (side == sd))[0]
+        t_ = tie - U; tl = np.linalg.norm(t_); tu = t_ / max(tl, 1e-12)
+        d0, g0 = HR._sample(sdf, U[None]); nrm = g0[0] / max(np.linalg.norm(g0[0]), 1e-9)
+        b2 = nrm - (nrm @ tu) * tu; b2 /= max(np.linalg.norm(b2), 1e-12); b1 = np.cross(tu, b2)
+        acr = np.array([(starts[i][0] - U) @ b1 for i in idx]); dep = np.array([arclen(starts[i])[clamp[i]] for i in idx])
+        ux = 2 * np.argsort(np.argsort(acr)) / max(len(idx) - 1, 1) - 1
+        uy = 2 * np.argsort(np.argsort(dep)) / max(len(idx) - 1, 1) - 1
+        sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
+        for n_, i in enumerate(idx):
+            r = starts[i]; c = clamp[i]
+            tq = np.clip(((r[:c + 1] - U) @ tu) / tl, -1, 1)
+            dq = np.linalg.norm((r[:c + 1] - U) - np.outer(tq * tl, tu), axis=1)
+            kj = int(np.argmin(dq + 1e9 * (tq < -0.05)))                 # (nearest the axis, not behind its start)
+            rope_of[i] = (U, tu, tl, b1, b2, rr * sx[n_], rr * sy[n_], kj, max(float(tq[kj]), 0.0))
+    for i, (r, c) in enumerate(zip(starts, clamp)):
+        L = arclen(r)[-1]
+        tail = r[c:] - r[c]
+        tail = tail * np.array([TOPSY_NARROW, 1.0, 1.0])
+        e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]])        # (mirrored in depth)
+        if i in rope_of:
+            U, tu, tl, b1, b2, ox, oy, kj, fj = rope_of[i]
+            k = max(int((1 - fj) * tl / (SEG_MM * MM)) * 2, 6)
+            f = np.linspace(fj, 1, k)
+            th = np.pi * (f * f * (3 - 2 * f))
+            off = np.outer(np.cos(th) * ox - np.sin(th) * oy, b1) + np.outer(np.sin(th) * ox + np.cos(th) * oy, b2)
+            rope = U + np.outer(f * tl, tu) + off
+            rope[-1] = e
+            # (the join: from the comb to its place in the rope over 15 mm)
+            jn = np.linspace(0, 1, max(int(15 / SEG_MM), 2) + 1)[1:-1, None]
+            q = np.vstack([r[:kj + 1], r[kj] + (rope[0] - r[kj]) * jn, rope, e + tail[1:]])
+        else:
+            q = np.vstack([r[:c], e[None], e + tail[1:]])
+        q = fit_length(q, L)
+        out.append(q); cl.append(int(np.argmin(np.linalg.norm(q - e, axis=1))))
+    return out, np.array(cl)
+
+
+def fit_length(q, L):
+    """The strand cut, or drawn on along its last direction, to length L (a hair keeps its own length)."""
+    sq = arclen(q)
+    if sq[-1] >= L:
+        return resample(q[sq <= L + 1e-9] if (sq <= L + 1e-9).sum() >= 3 else q, SEG_MM * MM)
+    d = q[-1] - q[-2]; d /= max(np.linalg.norm(d), 1e-12)
+    return resample(np.vstack([q, q[-1] + d * (L - sq[-1])]), SEG_MM * MM)
+
+
+def through_second(starts, clamp, slots, tie, r1, t2out):
+    """The first tail taken into the second tie (panel 4): each hair runs from its place in the first grip straight
+    to the same place in the first tail's disc at the second tie (outer side, over the side sections), and on below
+    as it hung. Returns the strands and the node of each at the second grip (-1: does not reach it)."""
+    out, g2 = [], []
+    for r, c, sl in zip(starts, clamp, slots):
+        L = arclen(r)[-1]
+        below = np.where((np.arange(len(r)) > c) & (r[:, 2] <= t2out[2]))[0]
+        if not len(below):
+            out.append(r); g2.append(-1); continue
+        k = below[0]
+        rel = (sl - tie) / max(r1, 1e-9); rel[2] = 0
+        tg = t2out + rel * r1
+        ln = np.linspace(0, 1, max(int(np.linalg.norm(tg - r[c]) / (SEG_MM * MM)), 2))[1:, None]
+        q = np.vstack([r[:c + 1], r[c] + (tg - r[c]) * ln, r[k + 1:] - r[k] + tg])
+        q = fit_length(q, L)
+        out.append(q); g2.append(int(np.argmin(np.linalg.norm(q - tg, axis=1))))
+    return out, np.array(g2)
+
+
+def brush_together(strands):
+    """The hair left down, brushed smooth (hair.com: brush the hair smooth before sectioning): past its flat root each
+    strand hangs as its neighbours do (the mean hang of the strands rooted within BRUSH_MM, each taken from its own
+    laid point and set on this one's), so the side starts as one combed sheet and not as separate ribbons."""
+    if not strands:
+        return strands
+    from scipy.spatial import cKDTree
+    R = np.array([q[0] for q in strands]); tr = cKDTree(R)
+    k0 = [int(np.searchsorted(arclen(q), LAY_FLAT_MM[1] * MM)) for q in strands]
+    rel = [q[min(k, len(q) - 1):] - q[min(k, len(q) - 1)] for q, k in zip(strands, k0)]
+    out = []
+    for i, q in enumerate(strands):
+        k = min(k0[i], len(q) - 1); m = len(rel[i])
+        nb = [j for j in tr.query_ball_point(R[i], BRUSH_MM * MM) if len(rel[j]) >= m] or [i]
+        mean = np.mean([rel[j][:m] for j in nb], 0)
+        out.append(resample(np.vstack([q[:k], q[k] + mean]), SEG_MM * MM))
+    return out
+
+
+def lock_groups(ids, roots):
+    """Each lock's strands: the asset's lock hash (one byte, so it repeats across the head) split by where the root
+    sits (30 mm cells), so a group is one lock and not every lock that shares its hash."""
+    cell = np.floor(roots / (30 * MM)).astype(int)
+    key = np.c_[ids, cell]
+    return np.unique(key, axis=0, return_inverse=True)[1].ravel()
+
+
+def lay_fringe(p, sdf, HR):
+    """A fringe strand laid onto the combed top: built over the raised top, it stood off the head once the top was
+    combed flat. Its points over the head (above the brow) are brought down to FRINGE_LIFT_MM off the skin, the rest
+    carried down with the last one moved, and the strand cut back to its own length."""
+    d, g = HR._sample(sdf, p); g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    ex = np.maximum(d - FRINGE_LIFT_MM * MM, 0) * (p[:, 2] > 0.72)
+    k = np.where(p[:, 2] > 0.72)[0]
+    q = p - g * ex[:, None]
+    if len(k) and k[-1] + 1 < len(p):
+        q[k[-1] + 1:] = p[k[-1] + 1:] + (q[k[-1]] - p[k[-1]])
+    L = arclen(p)[-1]; s = arclen(q); keep = s <= L
+    return q[keep] if keep.sum() >= 3 else p
+
+
+def body_sdf(head, cache):
+    import scalp_field as SF
+    import loose_hang as LH
+    surf = SF.Surface(SF.load_head(head)); body = json.load(gzip.open(head))['bodies']['mannequin']
+    return LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
+
+
+def settle(starts, clamp, w, under, sdf, log, groups=None, n_free=0, grip2=None):
+    import loose_hang as LH
+    import root_solve as RS
+    import hair_volume as HV
+    HR = RS.HR; L = LH.LOOSE; sg = SEG_MM * MM
+    N = max(len(p) for p in starts)
+    X0 = np.zeros((len(starts), N, 3)); n = np.array([len(p) for p in starts])
+    for i, p in enumerate(starts):
+        X0[i, :len(p)] = p; X0[i, len(p):] = p[-1]
+    hold = (clamp, X0[np.arange(len(n)), clamp], L['passes'] + 1, True)
+    fw = np.clip((np.arange(N)[None] - clamp[:, None] - 1) / 3.0, 0, 1)
+    # the grip: a fist holds the gathered section over GRIP_MM, so the hairs leave it at the angle they were laid
+    # (a clamp fixes the direction as well as the place; a single held node let every hair swing to vertical)
+    # the pull: the top section is drawn tight from its roots to the grip, so each hair lies as a taut line over the
+    # head; a string pulled taut over a surface lies along its geodesic (the shortest way over it), which is the start
+    # path's great circle laid on the skin. Held there (the tension carries its weight), it no longer sags or puffs
+    # (John 2026-12-05: "Pony tail should be a tight triangular pull"; the triangle is the V section)
+    gw = (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM)).astype(float)
+    # (the pull eased: the hair from root to grip is drawn back but not pulled taut, held at PULL of its laid line and
+    # free to settle out the rest; John 2026-12-05 "gathered too tightly". The grip itself stays held)
+    near = (np.arange(N)[None] >= clamp[:, None] - 1)
+    gw = np.where(near, gw, gw * PULL)
+    wcoh = COHERE * np.clip((np.arange(N)[None] - clamp[:, None] - int(GRIP_MM / SEG_MM)) / 3.0, 0, 1)
+    if n_free:
+        # the hair left down, sprayed: each side (left and right of the parting down the back) held as one body, past
+        # its brushed-flat root (John 2026-12-05: "Get the back sides to hold as one shape now like the picture")
+        wcoh[-n_free:] = COHERE * np.clip((np.arange(N)[None] * SEG_MM - LAY_FLAT_MM[1]) / 15.0, 0, 1)
+    if n_free:                                                          # (the hair left down: brushed flat, nothing held)
+        gw[-n_free:] = 0.0
+    if grip2 is not None:                                               # (the second tie's grip on the first tail)
+        for r_, g_ in enumerate(grip2):
+            if g_ >= 0:
+                gw[r_, max(g_ - 1, 0):g_ + int(GRIP_MM / SEG_MM) + 1] = 1.0
+    Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), cohere=None if groups is None else (groups, wcoh), passes=L['passes'],
+                       gravity=L['gravity'], bend=L['bend'], bend_tip=L['bend_tip'], clear=L['clear_mm'] * MM,
+                       friction=L['friction'], fill_rest=HV.PACKING, fill_every=1,
+                       fill_voxel=L['fill_voxel_mm'] * MM, mm=MM, log=log, clamp=clamp)
+    return [Xr[i, :n[i]] for i in range(len(n))], {k: v for k, v in rep.items() if not isinstance(v, np.ndarray)}
+
+
+def tail_widths(paths, tie, below_mm=(0, 30, 60, 72, 115, 160)):
+    """The tail's width across (x, p5 to p95 of its points) at heights below the gather, its points behind the head."""
+    P = np.concatenate([p for p in paths]); out = {}
+    for b in below_mm:
+        m = (np.abs(P[:, 2] - (tie[2] - b * MM)) < 4 * MM) & (P[:, 1] > tie[1] - 30 * MM)
+        if m.sum() > 20:
+            lo, hi = np.percentile(P[m, 0], [5, 95]); dlo, dhi = np.percentile(P[m, 1], [5, 95])
+            out[str(b)] = dict(width_mm=round(float(hi - lo) / MM, 1), depth_mm=round(float(dhi - dlo) / MM, 1))
+    return out
+
+
+def real_render(head, paths, hairs, out, name, size=750, views=((180, 'back'), (135, 'back 3/4'), (90, 'side'))):
+    import crossover_chignon as XC
+    XC.REAL_TONE, XC.REAL_SKIN = REAL_TONE, REAL_SKIN
+    XC.real_render(head, paths, hairs, out, name, size=size, views=views)
+
+
+def main():
+    a = sys.argv[1:]
+    head, asset, out = a[:3]
+    os.makedirs(out, exist_ok=True)
+    cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
+    log = lambda m: print(m, file=sys.stderr, flush=True)
+    tm = {}; t0 = time.time()
+    import scalp_field as SF
+    import root_solve as RS
+    HR = RS.HR
+    strands, per_c, ids = load_asset(asset)
+    per = per_c * REAL_HAIRS / (per_c * len(strands))
+    strands = [resample(s, SEG_MM * MM) for s in strands]
+    ok = np.array([len(s) >= 3 for s in strands]); ids = ids[ok]
+    strands = [s for s, k in zip(strands, ok) if k]
+    H = SF.load_head(head)
+    roots = np.array([s[0] for s in strands]); L = np.array([arclen(s)[-1] / MM for s in strands])
+    bang = (L < BANG_LEN_MM)
+    top = (roots[:, 2] > section_z(roots)) & ~bang
+    if BACK_UP:
+        top = top | (~bang & (roots[:, 1] > EAR_Y) & (np.abs(roots[:, 0]) < BACK_X))
+    if STRAIGHT:
+        strands = [s_ if b_ else straighten(s_) for s_, b_ in zip(strands, bang)]
+    r_grip = float(np.sqrt(top.sum() * per * A_HAIR_MM2 / PHI_GRIP / np.pi))          # mm: the grip's bundle
+    log('grip: %d hairs, radius %.1f mm' % (top.sum() * per, r_grip))
+    K = int(a[a.index('--guides') + 1]) if '--guides' in a else 1
+    wt = np.full(len(strands), per)
+    if K > 1:                                                           # (the cheap pass: a guide for 1/K of the strands,
+        g_ = SC.unit_hash(SC.point_keys(roots), 37) < 1.0 / K           #  each carrying its neighbours' hair)
+        keep = g_ | bang
+        wt = np.where(bang, per, per * K)[keep]
+        strands = [s_ for s_, k_ in zip(strands, keep) if k_]; roots = roots[keep]; L = L[keep]; bang = bang[keep]; top = top[keep]; ids = ids[keep]
+        log('guides 1/%d: %d strands' % (K, len(strands)))
+    tie = tie_point(H, np.concatenate([s_ for s_, t_, b_ in zip(strands, top, bang) if not t_ and not b_]), off_mm=r_grip + PILE_MM[0])
+    log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
+    t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
+    akey = SC.arr_key(np.concatenate(strands))
+    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+               SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
+    t1 = time.time()
+    global HAIRS_PER_TOP
+    HAIRS_PER_TOP = float(np.median(wt[top]))
+    # the tail lies on the hair under it: it leaves the grip along the back of the head below the tie (the skin's
+    # slope over the 30 mm under it, on the midline), not straight down; straight down left a 6 to 9 mm air wedge
+    # between the tail and the hair below (round 6's cut)
+    sk = lambda z: H[(np.abs(H[:, 0]) < 0.02) & (np.abs(H[:, 2] - z) < 0.01), 1].max()
+    back_deg = -float(np.degrees(np.arctan2(sk(tie[2]) - sk(tie[2] - 30 * MM), 30 * MM)))
+    log('tail leaves along the back: %.1f deg' % back_deg)
+    k_start = k_start + (HAIRS_PER_TOP, back_deg, PHI_GRIP)
+    starts, clamp, slots = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, r_grip=r_grip * MM, back_deg=back_deg, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
+    tm['start_s'] = round(time.time() - t1, 1)
+    loose = [s for s, t in zip(strands, top) if not t]
+    fixed = [s_ for s_, b_ in zip(loose, bang[~top]) if b_] if STRAIGHT else loose
+    side = ~top & ~bang & (roots[:, 1] > EAR_Y) & SIDE_GATHER
+    starts2, clamp2, slots2, grip2 = [], np.zeros(0, int), np.zeros((0, 3)), -np.ones(len(starts), int)
+    if side.any():
+        # the second tie: on the skin at T2_Z on the midline, the side sections' bundle against the head (inner), the
+        # first tail's over it (outer); each bundle at the grip's packing (r from its own count)
+        r_side = float(np.sqrt(wt[side].sum() * A_HAIR_MM2 / PHI_GRIP / np.pi))
+        p2 = H[(np.abs(H[:, 0]) < 0.03) & (np.abs(H[:, 2] - T2_Z) < 0.015)]; p2 = p2[np.argmax(p2[:, 1])].copy()
+        t2in = p2 + np.array([0, 1.0, 0]) * (PILE_MM[0] + r_side) * MM
+        t2out = t2in + np.array([0, 1.0, 0]) * (r_side + r_grip) * MM
+        back2 = -float(np.degrees(np.arctan2(sk(T2_Z) - sk(T2_Z - 30 * MM), 30 * MM)))
+        log('second tie: side sections %d strands, %d hairs, radius %.1f mm; leaves at %.1f deg' % (side.sum(), wt[side].sum(), r_side, back2))
+        k2 = k_start + ('side', EAR_Y, T2_Z, r_side, back2, SC.src_key(inspect.getsource(through_second)), SC.src_key(inspect.getsource(fit_length)))
+        starts2, clamp2, slots2 = SC.cached(cache, 'hu-start2', k2, lambda: start_shapes(strands, side, t2in, sdf, HR, log, r_grip=r_side * MM, back_deg=back2))
+        starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
+        k_start = k2
+    if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, SC.src_key(inspect.getsource(topsy)))
+        starts, clamp = SC.cached(cache, 'hu-topsy', k_start, lambda: topsy(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
+    free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
+    free = brush_together(free)
+    under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
+    import hair_volume as HV
+    hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
+    k_set = (k_start, 'spray-slots-sides-t2', PULL, BRUSH_MM, SC.src_key(inspect.getsource(brush_together)), SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
+    # the spray: the gathered section held as one body, each hair moving with its neighbours in the bundle (8 mm cells
+    # of its place in the grip), so the tail keeps the shape it was combed to and does not part into ribbons
+    gt_ = np.unique(np.floor((slots - tie) / (8 * MM)).astype(int), axis=0, return_inverse=True)[1].ravel()
+    if len(starts2):
+        g2_ = np.unique(np.floor((slots2 - slots2.mean(0)) / (8 * MM)).astype(int), axis=0, return_inverse=True)[1].ravel()
+        gt_ = np.r_[gt_, gt_.max() + 1 + g2_]
+    t1 = time.time()
+    settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(list(starts) + list(starts2) + free, np.r_[clamp, clamp2, np.zeros(len(free), int)].astype(int),
+                                                                         np.r_[wt[top], wt[side], wt[~top & ~bang & ~side]], under, sdf, log,
+                                                                         groups=np.r_[gt_, gt_.max() + 1 + (np.array([f_[0, 0] for f_ in free]) > 0).astype(int)], n_free=len(free),
+                                                                         grip2=np.r_[grip2, -np.ones(len(starts2) + len(free), int)]))
+    n1, n2 = len(starts), len(starts2)
+    s2_ = iter(settled[n1:n1 + n2]); hung = iter(settled[n1 + n2:]); settled = settled[:n1]
+    loose = [s_ if b_ else (next(s2_) if d_ else next(hung)) for s_, b_, d_ in zip(loose, bang[~top], side[~top])]
+    tm['settle_s'] = round(time.time() - t1, 1)
+    log('settle ' + json.dumps(rep_s, default=float))
+    loose = [lay_fringe(s_, sdf, HR) if b_ else s_ for s_, b_ in zip(loose, bang[~top])]
+    paths = list(settled) + loose
+    group = np.array(['middle'] * len(settled) + ['side_l_front' if b else ('side_l_rear' if d else 'side_r_rear') for b, t, d in zip(bang, top, side) if not t])
+    hairs = np.r_[wt[top], wt[~top]]
+    Ls = np.array([arclen(p)[-1] / MM for p in settled]); L0 = L[top]
+    rep = dict(strands=len(paths), top=int(top.sum()), loose=int((~top & ~bang).sum()), bangs=int(bang.sum()),
+               tie=tie.tolist(), settle=rep_s, tail_width_below_gather=tail_widths(settled, tie),
+               panel1_width_mm={'0': 32, '72': 80, '115': 100},
+               gauges=dict(pieces_per_hair=1, joins=0, length_change_mm_p99=round(float(np.percentile(np.abs(Ls - L0), 99)), 1)))
+    np.savez_compressed(os.path.join(out, 'half-up.npz'), paths=np.array(paths, dtype=object), group=group, hairs=hairs)
+    if '--no-render' not in a:
+        import bun_wind as BW
+        import ponytail_flow as PF
+        import part_lift as PL
+        import front_locks as FL
+        PF.HEAD = head
+        PF.CACHE = a[a.index('--field-cache') + 1] if '--field-cache' in a else os.path.join(out, 'field')
+        FL.install(); PL.install()
+        t1 = time.time(); Bb = PF.build(head)
+        BW.render(Bb, head, paths, group, hairs, out, 'half-up-coded', coded=True, quick=True)
+        BW.render(Bb, head, paths, group, hairs, out, 'half-up-clay', coded=False, quick='--quick' in a)
+        tm['render_s'] = round(time.time() - t1, 1)
+    if '--real' in a:
+        t1 = time.time(); real_render(head, paths, hairs, out, 'half-up-real'); tm['real_render_s'] = round(time.time() - t1, 1)
+    tm['total_s'] = round(time.time() - t0, 1); rep['timing'] = tm
+    json.dump(rep, open(os.path.join(out, 'half-up.json'), 'w'), indent=1, default=float)
+    print(json.dumps(rep, indent=1, default=float))
+
+
+if __name__ == '__main__':
+    main()
