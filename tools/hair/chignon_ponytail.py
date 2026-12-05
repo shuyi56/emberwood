@@ -44,6 +44,7 @@ PHI_ROPE = 0.30                     # MEASURED on our own solved rope: lay 10 (J
 PHI_SIDE = LR.PHI_LOOSE             # a side twist along the head, loose (ghd: "gently pull on the edges for a softer, fuller twist")
 TUCK_LEFT = 0.2                     # DRAFT: the tuck starts where a fifth of the tail's hair is left
 TUCK_MM = 30.0                      # DRAFT: the tucked end turns under over this length (Red Seal: ends tucked under and pinned)
+PONY = False                        # --ponytail: stop after the gather (the tail hangs, no twist, no coil)
 ROPE_TURNS = 2.0                    # lay 10: two turns over the tail (Hearle 1969: twist binds the fibres round a bend)
 SIDE_TURNS_PER_M = 11.4             # MEASURED on reference-chignon5: about 1.5 turns over the twist's 132 mm
 TWIST_RUN_MM = 132.0                # MEASURED on reference-chignon5: the side twist's visible run to the bun
@@ -274,12 +275,18 @@ def middle(roots, w, Fr, log):
     rr = (r0 + pitch * th / (2 * np.pi)) * (1 - np.exp(-(th / 0.9) ** 2))
     zz = BASE_MM + (pile(rr) + b_c - BASE_MM) * (1 - np.exp(-th / 0.45)) + cap * np.exp(-th / 0.45) * (1 - np.exp(-th / 0.1))
     C = resample(polar(Fr, rr, -np.pi / 2 + SPIN * th, zz))                       # it leaves downward: the tail falls before it winds
+    if PONY:
+        # the ponytail alone, before any twist or coil (John: "show me the ponytail, don't do any folds"): out of the
+        # elastic along the head's normal, bending under its own weight to hang straight down
+        ss = np.arange(0, 600.0, 1.0)
+        dn = np.array([0, 0, -1.0]); tdir = unit(Fr['n'][None] * (1 - sm(0, 60, ss))[:, None] + dn[None] * sm(0, 60, ss)[:, None])
+        C = tie + np.cumsum(tdir, axis=0) * MM + (cap * MM) * Fr['n'] * sm(0, 10, ss)[:, None] * 0
     C = C[:int(rem.max() + cap + 20)]
     s = np.arange(len(C), dtype=float)
     # tuck: the coil's last stretch (where under a fifth of the hair is left) turns in under the turn before it
     end_s = s0_ = q * cap
     alive0 = np.array([w[(s0_ + rem) > x].sum() for x in s]) / w.sum()
-    k_t = int(np.searchsorted(-alive0, -TUCK_LEFT)); tuck = sm(k_t, k_t + TUCK_MM, s)
+    k_t = int(np.searchsorted(-alive0, -TUCK_LEFT)); tuck = sm(k_t, k_t + TUCK_MM, s) * (0.0 if PONY else 1.0)
     zc_ = height_mm(C)
     C = on_head(C, zc_ - tuck * (zc_ - BASE_MM - 0.3 * b_c))
     rin = (C - tie) - ((C - tie) @ Fr['n'])[:, None] * Fr['n']
@@ -287,9 +294,9 @@ def middle(roots, w, Fr, log):
     r_s = r_tie + (r_rope - r_tie) * sm(cap, cap + 25, s)
     fl = sm(cap + 5, cap + 45, s)
     flat = np.c_[1 + (np.sqrt(FLAT) - 1) * fl, 1 + (1 / np.sqrt(FLAT) - 1) * fl]
-    psi = 2 * np.pi * ROPE_TURNS * SPIN * s / max(float(np.median(rem)), 1.0)
+    psi = 2 * np.pi * ROPE_TURNS * SPIN * s / max(float(np.median(rem)), 1.0) * (0.0 if PONY else 1.0)
     s0 = q * cap
-    rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, LOCKS_ROPE)
+    rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, 1 if PONY else LOCKS_ROPE)
     paths, kink = finish(P, rp)
     # where the coil ends for the pieces laid round it: the turn still holding half its hair
     k_half = int(np.searchsorted(-alive, -0.5)); rc = np.linalg.norm((C - tie) - ((C - tie) @ Fr['n'])[:, None] * Fr['n'], axis=1) / MM
@@ -396,6 +403,8 @@ def cuts(paths, group, Fr, R, out):
 def main():
     a = sys.argv[1:]
     head, gather, out = a[:3]
+    global PONY
+    PONY = '--ponytail' in a
     os.makedirs(out, exist_ok=True)
     cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
     import stage_cache as SC
