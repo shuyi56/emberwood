@@ -761,6 +761,12 @@ def side_twists(hp_side, wh_side, piece, hair_mm, M, Xb, rb, coll, cloud, log):
 
 def main():
     a = sys.argv[1:]
+    if '--lay10' in a:
+        # John, 2026-12-05: lay 10 (commit 94691cf) is the better baseline. Its lay settings, kept with the photo-5 outline:
+        # two turns of twist, a 0.15 N clamp a lock, and no tuck of the end under the first lap (lay 12 and 13 added it).
+        global TWIST_TURNS
+        TWIST_TURNS = 2.0
+        LAY.update(clamp_n=0.15, tuck=0.0)
     head, gather, out = a[0], a[1], a[2]
     os.makedirs(out, exist_ok=True)
     PF.HEAD = head
