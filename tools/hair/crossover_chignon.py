@@ -158,10 +158,67 @@ def cross_pair(roots, w, side, z_cross, h_base, log):
     return out
 
 
+BACK_W_MM = 120.0                   # DRAFT: the top section combed back to cover this width of the back of the head (the head's breadth there, about 130 mm)
+COMB_DROP_MM = 30.0                 # DRAFT: it is combed to just above the elastic before it is let go
+TAIL_W_MM = 70.0                    # DRAFT: the tail laid flat on her back this wide (John asked for it wider; proposed 60 to 80 mm)
+TAIL_SPREAD_MM = 40.0               # DRAFT: it opens from round to flat over this much below the elastic
 TAIL_GUIDE = 1 / 3                  # loose_hang.GUIDE_SHARE: a settled guide for this share of the tail's hair
 REAL_TONE = '36251c'                # the Warden's hairTone in the Face Creator (render.py --tone example)
 REAL_SKIN = 'efcfb9'                # the Warden's skinTone
 REAL_COPIES = 2                     # each guide drawn as this many fibres 1.5 mm apart, sharing its hairs (photo_render's COPY_MM)
+
+
+def comb_back(roots, w, tie, under, log):
+    """The top section combed back before it is let go (John: the middle read thin): each hair over the head from
+    its root to its own place across the back of the head just above the elastic, its place across set by its root's
+    place across the section (her right to her left, by hair count), so the section covers the back evenly instead
+    of falling in two curtains down its own lines. Lying on the gathered hair; from there it hangs as brush_down."""
+    rx = wrank(roots[:, 0], w) - 0.5
+    out = []; nseg = 50
+    for i in range(len(roots)):
+        u0 = unit(roots[i] - HC)
+        tgt = np.array([rx[i] * BACK_W_MM * MM, tie[1] + 0.3, tie[2] + COMB_DROP_MM * MM])
+        u1 = unit(tgt - HC)
+        U = CP.slerp(u0[None], u1[None], np.linspace(0, 1, nseg))[0]
+        P = HC + U * CP.head_r(U)[:, None]
+        h = np.maximum(1.0 + 4.0 * np.linspace(0, 1, nseg), under(P) + 1.5)
+        a = HC + U * (CP.head_r(U) + h * MM)[:, None]
+        L = np.linalg.norm(np.diff(a, axis=0), axis=1).sum() / MM
+        out.append(np.vstack([a, hang(a[-1], float(h[-1]), max(HAIR_MM - L, 2.0))]))
+    log('comb_back: %d hairs over %.0f mm of the back' % (len(roots), BACK_W_MM))
+    return out
+
+
+def flat_tail(paths, tie, head, cache):
+    """The tail laid against her back before it settles: past the elastic each hair moves from its place in the round
+    tail to its place in a flat band TAIL_W_MM wide resting on the back, across by its place across the tail (her
+    right to left), outward by its place in depth, so the band keeps the tail's own order. Friction then holds it there."""
+    import gzip
+    import scalp_field as SF
+    import loose_hang as LH
+    import root_solve as RS
+    import stage_cache as SC
+    surf = SF.Surface(SF.load_head(head)); body = json.load(gzip.open(head))['bodies']['mannequin']
+    hsdf = LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
+    ke = [int(np.argmin(np.linalg.norm(p - tie[None], axis=1))) for p in paths]
+    xe = np.array([p[k, 0] for p, k in zip(paths, ke)]); ye = np.array([p[k, 1] for p, k in zip(paths, ke)])
+    ones = np.ones(len(paths))
+    ax_ = (wrank(xe, ones) - 0.5) * TAIL_W_MM * MM
+    area = len(paths) * 0 + 1.0
+    dep = wrank(ye, ones)                                                         # 0 nearest the back
+    out = []
+    for p, k, x_, d_ in zip(paths, ke, ax_, dep):
+        q = p.copy(); s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))] / MM; s_ = s_ - s_[k]
+        f = sm(0, TAIL_SPREAD_MM, s_)[:, None]
+        tgt = q.copy(); tgt[:, 0] = tie[0] + x_
+        # the back's surface behind each point: march in from behind until the body is reached
+        yb = np.full(len(q), tie[1] + 0.4)
+        for _ in range(40):
+            v, _g = RS.HR._sample(hsdf, np.c_[tgt[:, 0], yb, tgt[:, 2]])
+            yb = yb - np.maximum(v - (1.5 + 18.0 * d_) * MM, 0) * 0.9
+        tgt[:, 1] = yb
+        out.append(q * (1 - f) + tgt * f)
+    return out
 
 
 def settle(starts, w, fixed, fixed_w, head, cache, log, tie=None):
@@ -300,7 +357,8 @@ def main():
                 cen[j_] = cen[j_ - 1]; rad[j_] = rad[j_ - 1]
         it = np.where(top)[0]
         k2b = (k2, SC.src_key(inspect.getsource(brush_down)), 'fall')
-        P2s = SC.cached(cache, 'xc-step2-topdown', k2b, lambda: brush_down(roots[it], log, under=under, tail=(zl, cen, rad)), keep=2)
+        k2b = (k2b, BACK_W_MM, COMB_DROP_MM, SC.src_key(inspect.getsource(comb_back)), SC.src_key(inspect.getsource(hang)))
+        P2s = SC.cached(cache, 'xc-step2-comb', k2b, lambda: comb_back(roots[it], wh[it], Fr['tie'], under, log), keep=2)
         # then let go: it comes to rest on the gathered hair, the tail and the shoulders (John: "picture perfect with
         # real hair": a drawn fall stood off as a box over the tail)
         # the tail let hang from the elastic (John: "middle tail needs to be wider and the shape of the tail is not
@@ -310,9 +368,9 @@ def main():
         import loose_hang as LH
         gsel = SC.unit_hash(SC.point_keys(roots[il]), 37) < TAIL_GUIDE
         ig = il[gsel]; wg = wh[ig] * wh[il].sum() / wh[ig].sum()
-        k2t = (k2, sorted(LH.LOOSE.items()), TAIL_GUIDE, SC.src_key(inspect.getsource(settle)), 'tail-v1')
+        k2t = (k2, sorted(LH.LOOSE.items()), TAIL_GUIDE, TAIL_W_MM, TAIL_SPREAD_MM, SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(flat_tail)), 'tail-v2')
         t6 = time.time()
-        P2t, trep = SC.cached(cache, 'xc-step2-tail', k2t, lambda: settle([P2[j] for j in np.where(gsel)[0]], wg, None, None, head, cache, log, tie=Fr['tie']), keep=2)
+        P2t, trep = SC.cached(cache, 'xc-step2-tail', k2t, lambda: settle(flat_tail([P2[j] for j in np.where(gsel)[0]], Fr['tie'], head, cache), wg, None, None, head, cache, log, tie=Fr['tie']), keep=2)
         tm['tail_settle_s'] = round(time.time() - t6, 1)
         for i in il:
             paths[i] = np.zeros((0, 3))
