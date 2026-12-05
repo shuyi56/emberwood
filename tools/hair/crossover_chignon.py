@@ -37,6 +37,12 @@ TOP_SHARE = 0.30                    # DRAFT: the top section's share of the hair
 BRUSH_BACK = 0.6                    # DRAFT: loose hair is brushed back as it falls (back over the top, not forward over the face)
 PILE_PER_MM = 0.03                  # DRAFT: loose hair lies this much higher over the skin per mm it has travelled (longer travel = rooted higher = on top)
 HAND_UP_MM = 110.0                  # DRAFT: the hand holding the top section, this far above the top of the head (panel 1)
+PAIR_SHARE = 0.14                   # DRAFT: each crossed pair's share of the hair (the loose 70% in four pairs and the nape, panels 2 to 4)
+CROSS_W_MM = 25.0                   # DRAFT: a crossed piece's width where it crosses (panel 2: about a quarter of the head's back)
+PIN_X_MM = 45.0                     # DRAFT: past the cross a piece runs on to the far side, pinned this far off the centre line
+PIN_DROP_MM = 35.0                  # DRAFT: and this far below the cross (panel 3: the pieces run on diagonally down)
+PIECE_H_MM = 7.0                    # DRAFT: a crossed piece lies this high over the skin (on the loose hair's pile, about 5 mm at the back of the head)
+OVER_MM = 3.0                       # left over right: the left piece lies this much higher where they cross
 HANK_R_MM = 100.0                   # DRAFT: past the hand the held ends arch over to her left and fall clear of the head (panel 1: they fall to one side)
 
 
@@ -91,6 +97,50 @@ def held_up(roots, log):
     return out
 
 
+def back_point(x_mm, z):
+    """The direction from HC to the back of the head at her left x_mm (+ = her left) and height z (head units)."""
+    return unit(np.array([x_mm * MM, 0.45, z - HC[2]]))
+
+
+def hang(P, h0, rem, log=None):
+    """From P (on the head at h0 mm), on down the head and then hanging free, as brush_down, for rem mm."""
+    n_ = max(int(rem / STEP_MM), 1); out = np.zeros((n_, 3)); free = False; h = h0
+    down = np.array([0, 0, -1.0])
+    for k in range(n_):
+        n = unit(P - HC)
+        free = free or n[2] < -0.05
+        if free:
+            P = P + down * STEP_MM * MM
+        else:
+            t = down - (down @ n) * n
+            P = on_head((P + unit(t) * STEP_MM * MM)[None], np.array([h]))[0]
+        out[k] = P
+    return out
+
+
+def cross_pair(roots, w, side, z_cross, h_base, log):
+    """A pair of side pieces crossed at the centre back (panel 2): each hair over the head from its root to its place
+    in its piece where the pieces cross, on to the far side where it is pinned, then hanging. The piece keeps its order
+    across (upper roots above). Left over right: her left piece (side +1) lies higher at the cross."""
+    out = [None] * len(roots); nseg = 40
+    for sd in (1, -1):
+        ii = np.where(side == sd)[0]
+        q = wrank(roots[ii, 2], w[ii]) - 0.5                                     # across the piece, upper roots above
+        h_p = h_base + (OVER_MM if sd > 0 else 0.0)
+        for n_, i in enumerate(ii):
+            u0 = unit(roots[i] - HC)
+            uA = back_point(0.0, z_cross + q[n_] * CROSS_W_MM * MM)
+            uB = back_point(-sd * PIN_X_MM, z_cross - PIN_DROP_MM * MM + q[n_] * CROSS_W_MM * MM)
+            U = np.vstack([CP.slerp(u0[None], uA[None], np.linspace(0, 1, nseg))[0], CP.slerp(uA[None], uB[None], np.linspace(0, 1, nseg))[0][1:]])
+            f = np.linspace(0, 1, len(U))
+            h = 1.0 + (h_p - 1.0) * sm(0, 0.25, f)
+            a = HC + U * (CP.head_r(U) + h * MM)[:, None]
+            L = np.linalg.norm(np.diff(a, axis=0), axis=1).sum() / MM
+            out[i] = np.vstack([a, hang(a[-1], h_p, HAIR_MM - L)])
+    log('cross_pair: %d hairs, cross at z %.3f' % (len(roots), z_cross))
+    return out
+
+
 def main():
     a = sys.argv[1:]
     head, gather, out = a[:3]
@@ -121,14 +171,31 @@ def main():
         return p
     P1 = SC.cached(cache, 'xc-step1', k1, step1, keep=2)
     tm['step1_s'] = round(time.time() - t1, 1)
-    paths = P1; group = np.where(top, 'middle', 'side_r_rear').tolist(); hairs = list(wh)
+    paths = list(P1); group = np.where(top, 'middle', 'side_r_rear').astype('U12'); hairs = list(wh)
+    rep_s = {}
+    # step 2: everything below the top section gathered into one ponytail at the back of the head (panel 2; John:
+    # "show me the ponytail"), the top section still held up. Each hair from its root to its own place in the elastic,
+    # keeping its side of the head (chignon_ponytail.middle, the gather and hanging tail with no twist).
+    if step >= 2:
+        lo_ = ~top; il = np.where(lo_)[0]
+        Fr = CP.frame(G['tie_c'][0].astype(float), G['normal'].astype(float))
+        CP.PONY = True; CP.TAIL_SPLIT = False
+        cpc = repr(sorted((k, repr(v)) for k, v in vars(CP).items() if k.isupper() and isinstance(v, (int, float, tuple, bool))))
+        k2 = (k1, cpc, SC.arr_key(Fr['tie']), SC.src_key(inspect.getsource(CP.middle)), SC.src_key(inspect.getsource(CP.rope)), SC.src_key(inspect.getsource(CP.fan)))
+        P2, M2 = SC.cached(cache, 'xc-step2-pony', k2, lambda: CP.middle(roots[il], wh[il], Fr, log), keep=2)
+        for i, q in zip(il, P2):
+            paths[i] = q
+        group[il] = 'side_l_front'
+        rep_s['step2'] = dict(ponytail=dict(elastic_r_mm=M2['rep']['elastic_r_mm'], tail_r_mm=M2['rep']['rope_r_mm'], tail_mm_p5_p50_p95=M2['rep']['tail_mm_p5_p50_p95'],
+                                            share=round(float(wh[lo_].sum() / wh.sum()), 3)))
+    group = group.tolist()
     kept = np.where(G['groups'] == 'kept')[0]
     n_tied = len(paths)
     paths = list(paths) + [p.astype(float) for p in G['paths'][kept]]; group += ['kept'] * len(kept); hairs += list(G['hairs'][kept])
     group = np.array(group); hairs = np.array(hairs, float)
     L = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:n_tied]])
     low = np.array([float(height_mm(p[1:40]).min()) for p in paths[:n_tied]])
-    rep = dict(step=step, top_share=round(float(wh[top].sum() / wh.sum()), 3),
+    rep = dict(step=step, top_share=round(float(wh[top].sum() / wh.sum()), 3), **rep_s,
                gauges=dict(hairs=n_tied, pieces_per_hair=1, joins=0, length_mm_p1_p50_p99=[round(float(np.percentile(L, x)), 1) for x in (1, 50, 99)],
                            under_skin_share=round(float((low < -0.5).mean()), 4)))
     np.savez_compressed(os.path.join(out, 'xc-step%d.npz' % step), paths=np.array(paths, dtype=object), group=group, hairs=hairs)

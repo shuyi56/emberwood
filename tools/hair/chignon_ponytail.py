@@ -47,6 +47,7 @@ TUCK_MM = 30.0                      # DRAFT: the tucked end turns under over thi
 TAIL_SECTIONS = 4                   # Oprah.com, "The Undone Chignon": "Divide the ponytail into four sections", each twisted and wound up toward the base and pinned
 SPLIT_AT_MM = (15.0, 60.0)          # DRAFT: the hand parts the sections from just past the elastic, apart by 60 mm down the tail
 SPLIT_GAP = 1.35                    # DRAFT: a held section's centre this far out in tail radii (the sub-tails touch, not overlap)
+TAIL_SPLIT = True                   # with --ponytail: show the tail parted into its sections
 PONY = False                        # --ponytail: stop after the gather (the tail hangs, no twist, no coil)
 ROPE_TURNS = 2.0                    # lay 10: two turns over the tail (Hearle 1969: twist binds the fibres round a bend)
 SIDE_TURNS_PER_M = 11.4             # MEASURED on reference-chignon5: about 1.5 turns over the twist's 132 mm
@@ -54,6 +55,7 @@ TWIST_RUN_MM = 132.0                # MEASURED on reference-chignon5: the side t
 TWIST_DROP_DEG = 13.5               # MEASURED on reference-chignon5: the twist runs this far below level toward the bun
 FLAT = 1.0                          # a twisted rope stays round (lay 10's solved rope did). 1.3 (wider than deep) was a guess and spread the knot to 163 mm (cr 1)
 SPIN = 1.0                          # the coil runs counter-clockwise seen from behind (photo; bun_wind.SPIN)
+FLAT_MM = 1.5                       # band_gather.FLAT_MM: hair brushed flat lies a few hairs' layers (1.5 mm) over the skin
 BASE_MM = 1.0                       # DRAFT: the lowest hair's height over the skin
 RUN_BASE_MM = 4.0                   # the brushed hair's thickness under a side twist's run (band gather measured 1.5 to 15 mm, 4 there)
 LOCKS_ROPE, LOCKS_SIDE = 7, 3       # lay 10's rope is seven locks (a centre and six); DRAFT: a side piece reads as three
@@ -155,7 +157,7 @@ def fan(roots, w, apex, slot, cap_mm):
     f = np.linspace(0, 1, KF)
     U = slerp(u0, u1, f)
     d = np.arccos(np.clip(U @ ua, -1, 1)) * Ra
-    h_fan = BASE_MM * sm(0, 0.08, f)[None] + K * np.clip(di[:, None] ** 2 - d ** 2, 0, None) / (d + rho0)
+    h_fan = FLAT_MM * sm(0, 0.02, f)[None] + K * np.clip(di[:, None] ** 2 - d ** 2, 0, None) / (d + rho0)   # brushed flat hair stays FLAT_MM clear of the skin: at 0 to 1 mm the nape's hair sank into the head and the nape read bare (ponytail 1, xc step 2)
     h_slot = height_mm(slot)[:, None]
     g = sm(0.55, 1.0, f)[None]
     h = h_fan * (1 - g) + h_slot * g
@@ -319,7 +321,7 @@ def middle(roots, w, Fr, log):
     flat = np.c_[1 + (np.sqrt(FLAT) - 1) * fl, 1 + (1 / np.sqrt(FLAT) - 1) * fl]
     psi = 2 * np.pi * ROPE_TURNS * SPIN * s / max(float(np.median(rem)), 1.0) * (0.0 if PONY else 1.0)
     s0 = q * cap
-    if PONY:
+    if PONY and TAIL_SPLIT:
         # each section held apart in its own hand: its wedge of the tail mapped onto a sub-tail of a quarter of the area
         # (concentric map: across the wedge -> u, radius squared -> v, so hair keeps its neighbours), the sub-tail's centre
         # out along the wedge's middle
@@ -328,7 +330,7 @@ def middle(roots, w, Fr, log):
         sub = np.c_[SPLIT_GAP * ca + 0.5 * (v_ * ca - u_ * sa), SPLIT_GAP * sa + 0.5 * (v_ * sa + u_ * ca)]
         rp, alive = rope_split(C, Fr['ac'], Fr['up'], xy, sub, s0, rem, w, r_s, flat, psi)
     else:
-        rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, LOCKS_ROPE)
+        rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, 1 if PONY else LOCKS_ROPE)
     paths, kink = finish(P, rp)
     # where the coil ends for the pieces laid round it: the turn still holding half its hair
     k_half = int(np.searchsorted(-alive, -0.5)); rc = np.linalg.norm((C - tie) - ((C - tie) @ Fr['n'])[:, None] * Fr['n'], axis=1) / MM
