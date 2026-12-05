@@ -41,7 +41,8 @@ SIDE_Z = 0.64             # SOURCED: the sides are gathered from the tops of the
 SIDE_X = 0.33             # (16 mm) above its widest down to the gather, 115 px (62 mm) above it; on head-v14 the widest
                           # is z 0.70 at half-width 0.34, so the V starts at z 0.77 at x +-0.33 and closes at the gather.
                           # In front of the ears the line runs level at SIDE_Z along the temples (the sides hang loose)
-PHI_GRIP = 0.5            # SOURCED: pull_solve.TIE_PACKING, a gathered section held tight (chignon_ponytail PHI_TIE)
+PHI_GRIP = 0.31           # MEASURED: our own solved rope's packing, held by hand not tied (chignon_ponytail PHI_ROPE
+                          # 0.309). 0.5 is pull_solve's TIE_PACKING for an elastic; John 2026-12-05: "gathered too tightly"
 HAIRS_PER_TOP = 1.0       # (set by main: the hairs each gathered strand carries)
 A_HAIR_MM2 = 0.00385      # one hair's section, 70 um (Robbins ch. 9; hang_rods HAIR_AREA_MM2)
 TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
@@ -52,6 +53,7 @@ FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the ba
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
+PULL = 0.5                # DRAFT: share of the laid line the brushed-back hair holds to on its way to the grip
 GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
 SEG_MM = 5.0
 REAL_HAIRS = 110000.0     # SOURCED: a brown-haired head's count (Robbins, Chemical and Physical Behavior of Human Hair,
@@ -250,6 +252,10 @@ BACK_UP = True            # John 2026-12-05 ("Look at panel 1 again", "Do you se
                           # panel 1 the hair behind the ears below the tie is swept up diagonally into the SAME tie from
                           # the lower left and right (the bright streaks run up to it, the scalp shows in a bow-tie of
                           # dark gaps either side of it); only the hair in front of the ears hangs loose
+BACK_X = 0.20             # MEASURED panel 1 (5x grid): the swept-up back section is the bare scalp either side of the tie,
+                          # 120 px each way of the tie in a 450 px hair width (0.27 of it); the hair is 0.74 head units
+                          # across (head 0.68 + hair), so |x| < 0.20. Outside it the hair hangs loose (John 2026-12-05:
+                          # "gathered ... too far to the sides"; round 10 took every root behind the ears)
 EAR_Y = 0.0               # MEASURED head-v14: the ear (the head's widest at z 0.3 to 0.6) sits at y 0.00 to 0.01;
                           # hair rooted behind it is the back sides, in front of it stays loose by the face
 T2_Z = 0.37               # MEASURED panel 4 (grid at 4x, 0.53 mm/px DRAFT scale): the second tie 70 px (37 mm) under the
@@ -352,6 +358,10 @@ def settle(starts, clamp, w, under, sdf, log, groups=None, n_free=0, grip2=None)
     # path's great circle laid on the skin. Held there (the tension carries its weight), it no longer sags or puffs
     # (John 2026-12-05: "Pony tail should be a tight triangular pull"; the triangle is the V section)
     gw = (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM)).astype(float)
+    # (the pull eased: the hair from root to grip is drawn back but not pulled taut, held at PULL of its laid line and
+    # free to settle out the rest; John 2026-12-05 "gathered too tightly". The grip itself stays held)
+    near = (np.arange(N)[None] >= clamp[:, None] - 1)
+    gw = np.where(near, gw, gw * PULL)
     wcoh = COHERE * np.clip((np.arange(N)[None] - clamp[:, None] - int(GRIP_MM / SEG_MM)) / 3.0, 0, 1)
     if n_free:
         # the hair left down, sprayed: each side (left and right of the parting down the back) held as one body, past
@@ -407,7 +417,7 @@ def main():
     bang = (L < BANG_LEN_MM)
     top = (roots[:, 2] > section_z(roots)) & ~bang
     if BACK_UP:
-        top = top | (~bang & (roots[:, 1] > EAR_Y))
+        top = top | (~bang & (roots[:, 1] > EAR_Y) & (np.abs(roots[:, 0]) < BACK_X))
     if STRAIGHT:
         strands = [s_ if b_ else straighten(s_) for s_, b_ in zip(strands, bang)]
     r_grip = float(np.sqrt(top.sum() * per * A_HAIR_MM2 / PHI_GRIP / np.pi))          # mm: the grip's bundle
@@ -424,7 +434,7 @@ def main():
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
     t1 = time.time()
     global HAIRS_PER_TOP
@@ -460,7 +470,7 @@ def main():
     under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
     import hair_volume as HV
     hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
-    k_set = (k_start, 'spray-slots-sides-t2', BRUSH_MM, SC.src_key(inspect.getsource(brush_together)), SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
+    k_set = (k_start, 'spray-slots-sides-t2', PULL, BRUSH_MM, SC.src_key(inspect.getsource(brush_together)), SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
     # the spray: the gathered section held as one body, each hair moving with its neighbours in the bundle (8 mm cells
     # of its place in the grip), so the tail keeps the shape it was combed to and does not part into ribbons
     gt_ = np.unique(np.floor((slots - tie) / (8 * MM)).astype(int), axis=0, return_inverse=True)[1].ravel()
