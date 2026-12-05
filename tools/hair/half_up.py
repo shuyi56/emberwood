@@ -41,8 +41,8 @@ SIDE_Z = 0.64             # SOURCED: the sides are gathered from the tops of the
 SIDE_X = 0.33             # (16 mm) above its widest down to the gather, 115 px (62 mm) above it; on head-v14 the widest
                           # is z 0.70 at half-width 0.34, so the V starts at z 0.77 at x +-0.33 and closes at the gather.
                           # In front of the ears the line runs level at SIDE_Z along the temples (the sides hang loose)
-PHI_GRIP = 0.31           # MEASURED: our own solved rope's packing, held by hand not tied (chignon_ponytail PHI_ROPE
-                          # 0.309). 0.5 is pull_solve's TIE_PACKING for an elastic; John 2026-12-05: "gathered too tightly"
+PHI_GRIP = 0.5            # SOURCED: pull_solve.TIE_PACKING (chignon_ponytail PHI_TIE). Round 11 tried 0.31 (our hand-held
+                          # rope, PHI_ROPE) after "gathered too tightly"; John 2026-12-05 then asked for a "Tighter gather"
 HAIRS_PER_TOP = 1.0       # (set by main: the hairs each gathered strand carries)
 A_HAIR_MM2 = 0.00385      # one hair's section, 70 um (Robbins ch. 9; hang_rods HAIR_AREA_MM2)
 TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
@@ -53,7 +53,7 @@ FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the ba
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
-PULL = 0.5                # DRAFT: share of the laid line the brushed-back hair holds to on its way to the grip
+PULL = 0.75               # DRAFT (round 11 0.5, round 10 1.0; John: "Tighter gather"): share of the laid line the brushed-back hair holds to on its way to the grip
 GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
 SEG_MM = 5.0
 REAL_HAIRS = 110000.0     # SOURCED: a brown-haired head's count (Robbins, Chemical and Physical Behavior of Human Hair,
