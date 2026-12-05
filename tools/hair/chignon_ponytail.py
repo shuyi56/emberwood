@@ -44,6 +44,9 @@ PHI_ROPE = 0.30                     # MEASURED on our own solved rope: lay 10 (J
 PHI_SIDE = LR.PHI_LOOSE             # a side twist along the head, loose (ghd: "gently pull on the edges for a softer, fuller twist")
 TUCK_LEFT = 0.2                     # DRAFT: the tuck starts where a fifth of the tail's hair is left
 TUCK_MM = 30.0                      # DRAFT: the tucked end turns under over this length (Red Seal: ends tucked under and pinned)
+TAIL_SECTIONS = 4                   # Oprah.com, "The Undone Chignon": "Divide the ponytail into four sections", each twisted and wound up toward the base and pinned
+SPLIT_AT_MM = (15.0, 60.0)          # DRAFT: the hand parts the sections from just past the elastic, apart by 60 mm down the tail
+SPLIT_GAP = 1.35                    # DRAFT: a held section's centre this far out in tail radii (the sub-tails touch, not overlap)
 PONY = False                        # --ponytail: stop after the gather (the tail hangs, no twist, no coil)
 ROPE_TURNS = 2.0                    # lay 10: two turns over the tail (Hearle 1969: twist binds the fibres round a bend)
 SIDE_TURNS_PER_M = 11.4             # MEASURED on reference-chignon5: about 1.5 turns over the twist's 132 mm
@@ -206,6 +209,20 @@ def rope(C, e1, e2, xy, s0, rem, w, r_mm, flat, psi, n_locks):
     return out, alive
 
 
+def rope_split(C, e1, e2, xy, sub, s0, rem, w, r_mm, flat, psi):
+    """As rope, but each hair moves from its place in the tail (xy) to its place in its held section (sub) over
+    SPLIT_AT_MM past the elastic. No twist, no flattening: the ponytail as held, sections parted."""
+    n = len(C); T, E1, E2 = transport(C, e1, e2); out = []
+    for i in range(len(xy)):
+        k = np.arange(int(np.ceil(s0[i])), min(n, int(s0[i] + rem[i]) + 12), int(STEP_MM))
+        if len(k) < 2:
+            out.append(np.zeros((0, 3))); continue
+        g = sm(SPLIT_AT_MM[0], SPLIT_AT_MM[1], k - s0[i])[:, None]
+        p2 = xy[i][None] * (1 - g) + sub[i][None] * g
+        out.append(C[k] + (p2[:, :1] * E1[k] + p2[:, 1:] * E2[k]) * (r_mm[k] * MM)[:, None])
+    return out, np.ones(n)
+
+
 def finish(fanp, ropep):
     """One hair: its fan and its rope as a single polyline, evenly stepped, smoothed as one curve and cut to length."""
     out = []; kink = []
@@ -263,6 +280,12 @@ def middle(roots, w, Fr, log):
     q = wrank(di, w)
     rho = np.sqrt(q)
     xy = np.c_[rho * np.cos(phi), rho * np.sin(phi)]
+    # the tail's sections: wedges of the tail round its axis, equal in hair count, the boundaries vertical and level so
+    # each section is one quarter of the head (upper left and right, lower left and right) and no hair crosses another.
+    # phi is already spread evenly by hair count, so a wedge of the tail is a quarter of the hair.
+    a_sec = np.radians(45.0 + 90.0 * np.arange(TAIL_SECTIONS))                  # wedge centres: her upper left, upper right, lower right, lower left
+    dphi = (phi[:, None] - a_sec[None] + np.pi) % (2 * np.pi) - np.pi
+    tsec = np.argmin(np.abs(dphi), axis=1); loc = dphi[np.arange(len(phi)), tsec] / (np.pi / TAIL_SECTIONS)
     slot = polar(Fr, rho * r_tie, phi, BASE_MM + q * cap)
     P, frep = fan(roots, w, tie, slot, cap)
     rem = HAIR_MM - arclen_mm(P)
@@ -296,7 +319,16 @@ def middle(roots, w, Fr, log):
     flat = np.c_[1 + (np.sqrt(FLAT) - 1) * fl, 1 + (1 / np.sqrt(FLAT) - 1) * fl]
     psi = 2 * np.pi * ROPE_TURNS * SPIN * s / max(float(np.median(rem)), 1.0) * (0.0 if PONY else 1.0)
     s0 = q * cap
-    rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, 1 if PONY else LOCKS_ROPE)
+    if PONY:
+        # each section held apart in its own hand: its wedge of the tail mapped onto a sub-tail of a quarter of the area
+        # (concentric map: across the wedge -> u, radius squared -> v, so hair keeps its neighbours), the sub-tail's centre
+        # out along the wedge's middle
+        u_, v_ = disc(np.clip(loc, -1, 1), 2 * rho ** 2 - 1)
+        ac_ = a_sec[tsec]; ca, sa = np.cos(ac_), np.sin(ac_)
+        sub = np.c_[SPLIT_GAP * ca + 0.5 * (v_ * ca - u_ * sa), SPLIT_GAP * sa + 0.5 * (v_ * sa + u_ * ca)]
+        rp, alive = rope_split(C, Fr['ac'], Fr['up'], xy, sub, s0, rem, w, r_s, flat, psi)
+    else:
+        rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, LOCKS_ROPE)
     paths, kink = finish(P, rp)
     # where the coil ends for the pieces laid round it: the turn still holding half its hair
     k_half = int(np.searchsorted(-alive, -0.5)); rc = np.linalg.norm((C - tie) - ((C - tie) @ Fr['n'])[:, None] * Fr['n'], axis=1) / MM
@@ -306,7 +338,7 @@ def middle(roots, w, Fr, log):
                coil_r_mm=round(R_coil, 1), turns=round(float(np.interp(wpct(rem, w, 0.5), np.arange(len(C)), np.interp(np.linspace(0, 1, len(C)), np.linspace(0, 1, len(th)), th))) / (2 * np.pi), 2),
                kink_deg_p99_max=[round(float(np.percentile(kink, 99)), 1), round(float(kink.max()), 1)])
     log('middle ' + json.dumps(rep))
-    return paths, dict(rep=rep, R_coil=R_coil, a_c=a_c, b_c=b_c, pile_k=(K, D, rho0), kink=kink)
+    return paths, dict(rep=rep, R_coil=R_coil, a_c=a_c, b_c=b_c, pile_k=(K, D, rho0), kink=kink, tsec=tsec)
 
 
 # ---------------------------------------------------------------- a side piece: sheet fan, twist along the head, wrap
@@ -422,7 +454,12 @@ def main():
     t1 = time.time()
     mp, M = SC.cached(cache, 'cp-chignon', (common, SC.src_key(inspect.getsource(middle))), lambda: middle(roots, wh, Fr, log), keep=2)
     tm['chignon_s'] = round(time.time() - t1, 1)
-    paths = list(mp); group = [str(g_) for g_ in sec]; hairs = list(wh)                      # coloured by where each hair grew
+    paths = list(mp); hairs = list(wh)
+    if PONY:                                                                                    # coloured by the tail's section
+        names = np.array(['side_l_rear', 'side_r_rear', 'side_r_front', 'side_l_front'])
+        group = [str(x) for x in names[M['tsec']]]
+    else:
+        group = [str(g_) for g_ in sec]                                                         # coloured by where each hair grew
     n_tied = len(paths)
     kept = np.where(G['groups'] == 'kept')[0]
     paths += [p.astype(float) for p in G['paths'][kept]]; group += ['kept'] * len(kept); hairs += list(G['hairs'][kept])
