@@ -38,7 +38,8 @@ SECTION_Z = 0.64          # SOURCED: the tops of the ears (brow level, Farkas), 
 TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
 TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
 FAN_DEG = 16.5            # MEASURED panel 1: the tail's edge half-angle below the gather
-FAN_BACK_DEG = 10.0       # DRAFT: the tail leaves the head's back a little outward as well as down
+FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the back (10 deg stood it out behind her in
+                          # the side view, round 3; panel 1 is a back view and gives no tilt)
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
@@ -49,6 +50,12 @@ REAL_HAIRS = 110000.0     # SOURCED: a brown-haired head's count (Robbins, Chemi
                           # render coverage (37,380 in all): the fill carried a third of the real hair and could not fan
 WAVE_REST_GAIN = 1.4      # wave_set.REST_AMP_MM / photo_waves' settled 10 mm (CALIBRATED there): the rest wave is
                           # larger than the hung one because gravity draws it out; the old groom's wave is the hung one
+STRAIGHT = True          # John 2026-12-05: "get rid of the curls". Every strand but the fringe straightened and hung
+STRAIGHT_SIGMA_MM = 40.0  # the wave taken out with a smoothing along the strand: a 94 mm wave (photo_waves.WAVE) is
+                          # gone under a 40 mm gaussian (its gain there exp(-2 (pi sigma / lam)^2) = 0.03)
+ROOT_SET_MM = 22.0        # wavy_flow's raised root (22 mm held); in a half-up the hair left down is brushed smooth
+                          # first (hair.com half-ponytail steps), so its roots are laid flat (LAY_FLAT_MM) and not held
+LAY_FLAT_MM = (1.5, 40.0) # DRAFT: lift off the skin (the combed floor, chignon FLAT_MM) over this length from the root
 COHERE = 0.25             # wave_set.COHERE: the spray's hold, each lock's hairs move as one
 FRINGE_LIFT_MM = 9.0      # DRAFT: the fringe lies no further off the skin than the combed top under it (PILE_MM top) + 3 mm
 REAL_TONE = '36251c'
@@ -149,6 +156,35 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None):
     return out, np.array(clamp)
 
 
+def straighten(p):
+    """The strand with its wave taken out: its centreline (a gaussian along its length, the root's first ROOT_SET_MM
+    kept as set), drawn out to its own length again along its last direction (the wave's length becomes drop)."""
+    from scipy.ndimage import gaussian_filter1d
+    sig = STRAIGHT_SIGMA_MM / SEG_MM
+    c = np.stack([gaussian_filter1d(p[:, k], sig, mode='nearest') for k in range(3)], 1)
+    t = arclen(p) / MM; w = np.clip((t - ROOT_SET_MM) / 20.0, 0, 1)[:, None]
+    q = p * (1 - w) + c * w
+    L = arclen(p)[-1]; Lq = arclen(q)[-1]
+    if L > Lq:
+        d = q[-1] - q[-2]; d /= max(np.linalg.norm(d), 1e-12)
+        q = np.vstack([q, q[-1] + d * (L - Lq)])
+    return resample(q, SEG_MM * MM)
+
+
+def lay_flat(p, sdf, HR):
+    """The hair left down, brushed smooth before the top is gathered: its raised root (the blow-dry's lift) laid on the
+    skin at the combed floor over LAY_FLAT_MM[1], the rest of the strand carried with the last laid point. The raised
+    roots under the section stood out as a ledge round the back of the head below the gathered top (round 3)."""
+    t = arclen(p) / MM; k = np.where(t <= LAY_FLAT_MM[1])[0]
+    if len(k) < 2:
+        return p
+    q = p.copy()
+    q[k] = onto_head(p[k].copy(), np.full(len(k), LAY_FLAT_MM[0] * MM), sdf, HR)
+    q[0] = p[0]
+    q[k[-1] + 1:] = p[k[-1] + 1:] + (q[k[-1]] - p[k[-1]])
+    return resample(q, SEG_MM * MM)
+
+
 def lock_groups(ids, roots):
     """Each lock's strands: the asset's lock hash (one byte, so it repeats across the head) split by where the root
     sits (30 mm cells), so a group is one lock and not every lock that shares its hash."""
@@ -178,7 +214,7 @@ def body_sdf(head, cache):
     return LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
 
 
-def settle(starts, clamp, w, under, sdf, log, groups=None):
+def settle(starts, clamp, w, under, sdf, log, groups=None, n_free=0):
     import loose_hang as LH
     import root_solve as RS
     import hair_volume as HV
@@ -192,6 +228,8 @@ def settle(starts, clamp, w, under, sdf, log, groups=None):
     # the grip: a fist holds the gathered section over GRIP_MM, so the hairs leave it at the angle they were laid
     # (a clamp fixes the direction as well as the place; a single held node let every hair swing to vertical)
     gw = ((np.arange(N)[None] >= clamp[:, None] - 1) & (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM))).astype(float)
+    if n_free:                                                          # (the hair left down: brushed flat, nothing held)
+        gw[-n_free:] = 0.0
     Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), cohere=None if groups is None else (groups, COHERE * np.clip((np.arange(N)[None] - clamp[:, None] - int(GRIP_MM / SEG_MM)) / 3.0, 0, 1)), passes=L['passes'],
                        gravity=L['gravity'], bend=L['bend'], bend_tip=L['bend_tip'], clear=L['clear_mm'] * MM,
                        friction=L['friction'], fill_rest=HV.PACKING, fill_every=1,
@@ -235,22 +273,30 @@ def main():
     roots = np.array([s[0] for s in strands]); L = np.array([arclen(s)[-1] / MM for s in strands])
     bang = (L < BANG_LEN_MM)
     top = (roots[:, 2] > SECTION_Z) & ~bang
+    if STRAIGHT:
+        strands = [s_ if b_ else straighten(s_) for s_, b_ in zip(strands, bang)]
     tie = tie_point(H, np.concatenate([s_ for s_, t_, b_ in zip(strands, top, bang) if not t_ and not b_]))
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), WAVE_REST_GAIN, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
     t1 = time.time()
     starts, clamp = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
     tm['start_s'] = round(time.time() - t1, 1)
     loose = [s for s, t in zip(strands, top) if not t]
-    under = (np.concatenate(loose), np.full(sum(len(s) for s in loose), per * HR.HAIR_AREA_MM2 * SEG_MM))
+    fixed = [s_ for s_, b_ in zip(loose, bang[~top]) if b_] if STRAIGHT else loose
+    free = [lay_flat(s_, sdf, HR) for s_, b_ in zip(loose, bang[~top]) if not b_] if STRAIGHT else []
+    under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
     import hair_volume as HV
     hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
-    k_set = (k_start, SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), HV.PACKING, per, COHERE)
+    k_set = (k_start, SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
     t1 = time.time()
-    settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(starts, clamp, np.full(len(starts), per), under, sdf, log, groups=lock_groups(ids[top], roots[top])))
+    settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(list(starts) + free, np.r_[clamp, np.zeros(len(free), int)], np.full(len(starts) + len(free), per), under, sdf, log,
+                                                                         groups=None if STRAIGHT else lock_groups(ids[top], roots[top]), n_free=len(free)))
+    if free:                                                            # (the hung loose hair back in its place)
+        hung = settled[len(starts):]; settled = settled[:len(starts)]; it_ = iter(hung)
+        loose = [s_ if b_ else next(it_) for s_, b_ in zip(loose, bang[~top])]
     tm['settle_s'] = round(time.time() - t1, 1)
     log('settle ' + json.dumps(rep_s, default=float))
     loose = [lay_fringe(s_, sdf, HR) if b_ else s_ for s_, b_ in zip(loose, bang[~top])]
