@@ -379,3 +379,124 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Build the join as one surface (a shared edge loop or a blend that follows the sphere's own turn) rather than a
   projection beyond the sphere's steep zone, check the groove value on both sides of the edge, and look at the inner corner from
   the front, the three-quarter and the side before the next round.
+
+## R022 Eyelid skin patched inside a block whose border does not agree with the head
+
+- **Seen:** 12 eye rejections on the Warden's rebuilt lids (2026-12-02 10:57Z to 2026-12-03 08:01Z, 3 by John), 9 of them one fault
+  moving round the lid. A height-field patch left a stair-stepped ridge at the nasal corner (11:14Z). A fold filled out to the carve
+  block's border and the skin was forced back onto the head, so a hard ellipse ringed the eye, and a wider blend changed nothing
+  because the ring was the border (11:47Z). Lifting the bed nasally opened a serrated gap at the inner corner (16:48Z) and two
+  ripples beside it (17:01Z). Rounding the corner pinched it (17:43Z), then moved the lids 0.4 to 1.0 mm off the photo (00:39Z).
+  Outside the orbital rim the loft used the raw head, 2-5 mm behind the live surface, and a dark trough ringed each eye
+  (01:19Z, John). Spoke rings left a pale line to the nose (02:06Z) and offset rings put a hook under the corner (03:14Z). The
+  rebuild then added a line from the outer corner (03:42Z) and handing the skin past the fold crest left a hollow band above the
+  fold (08:01Z).
+- **Also seen (2026-12-03 10:28Z to 17:59Z, 4 by John):** a knob under the inner corner where the lower plate's height was cut twice
+  (10:28Z), extra lines hooking down by the nose because the membrane met the fold crest at an angle all round the eye (11:56Z), a
+  beak with a dark slot under the caruncle from a 0.5 mm fillet on a 24 degree slit (17:22Z), and a ridge at the outer corner and a
+  hollow at the inner one where plate and sheet met side by side with no smoothness across the spokes (17:59Z).
+- **Spot:** The diff changes the lid, the corner or the socket inside a patch (carve block, height field, loft rings, a lifted
+  bed) and the patch's border, or its edge at the canthus, is not stated against the live head surface.
+- **Fix:** Fix the surface the patch ends on first: its border and everything outside the orbital rim must lie on the live skin
+  field (within 1 mm), and the patch must ease into it over the rim width. Then look at the corner and the border in the front,
+  the three-quarter, the side and from above in clay before judging the lid itself. After the second round on the same corner,
+  stop adjusting the corner and measure what the border does. Do not pick a new method (spokes, offsets, distance field, membrane)
+  until the previous one's border error is measured.
+
+## R023 Bun or gathered hair sized and lifted by one scalar after the solve
+
+- **Seen:** 9 rejections on the low bun (2026-12-03 02:14Z to 08:43Z, 2 by John). The inner layer was the hair rooted nearest the
+  base, which lay on top at its roots (r1, 02:14Z). A pill-shaped tuft stood at the front of the part (r2, 02:14Z) and temple face
+  pieces 8 mm deep held 0.2% of the hair (r3, 03:11Z). The tail axis turned the hair 91 degrees at the base (r6, 04:39Z), and root
+  lift pushed on after the solve humped every hair 20 mm and dived to the skin by 100 mm (r2-r5, 04:39Z). 3% slack gained 0.5 mm
+  of volume (r8, 04:48Z), a stack sized from flux raised the surface 0.8 mm (r9, 07:09Z), and three rope builds read as thin cords,
+  8 mm ropes for a 26 mm section, and two rings and four cords, with 68 cm3 of hair in a 590 cm3 outline (08:18Z to 08:43Z).
+- **Spot:** The diff shapes a bun, a tail or a gather with a lift, a slack, a packing or a stack value applied after the solve,
+  and the check is the outline of one view.
+- **Fix:** Put the lift and the base in the solve (the lifted start is the rest shape, the base lies on the skin with its axis along
+  the skin's normal), and size the form from the hair itself: its volume against the photo's outline volume, the surface height at
+  100 mm from the root and the sharpest turn at the base, in numbers before the render. If two rounds of one scalar gain under
+  1 mm, stop turning it; the missing volume comes from somewhere upstream (curl texture, side pieces as ribbons, length) and goes to
+  John as a diagnosis.
+
+## R024 Hair colour moved by one number on one region while the renderer shifts it elsewhere
+
+- **Seen:** 9 rejections on the blonde dye (2026-12-02 16:55Z to 2026-12-03 02:57Z, 4 by John). The scalp cap stayed dark brown and
+  showed between blonde strands (16:55Z), the toner met its chroma target by darkening the root to near black (16:55Z), and the
+  mid-length hair sat 16 degrees of hue from the skin (16:55Z). John then saw platinum and washed (17:22Z, back median L* 48), green
+  (17:26Z, hue 74-80 against the photo's 60-63 lit and 50-53 in shade), rose pink (00:47Z, front locks at chroma 24 against 14-18
+  because render.COLOUR_SHADOW tints per channel), and yellows lit like white (01:09Z, SPEC_GAIN 1.7 bleached the highlights to
+  chroma 11-12). Round 3g read salmon at the roots (02:02Z, chroma 26-29), and the Blender render had white patches on 15% of the
+  front curls (02:57Z).
+- **Spot:** The diff changes a dye, toner, gloss or lift value, or a renderer term (shadow tint, specular gain, exposure, sun), and
+  states the result as one lightness, chroma or hue at one place.
+- **Fix:** Check the colour against the photo in three bands (lit, mid, shadow) and at three places (roots, mid-length, front
+  locks), as lightness, chroma and hue together. First render a single-colour swatch under the mannequin light and require it to come
+  back as its own colour; only then move the dye. Change the dye or the renderer in a round, not both. Keep the toner from solving a
+  chroma target by darkening, and give the scalp cap the colour of the dyed root zone.
+
+## R025 A bun built from separate pieces laid on the head instead of one tail wound from the head hair
+
+- **Seen:** 33 bun rejections (2026-12-03 09:56Z to 2026-12-04 08:31Z, 12 by John). Ribbons left holes in the base, ended square and
+  read as faceted slabs (10:25Z, 10:33Z). John: the process is wrong, it should start with roots, pulling back and sectioning like a
+  stylist, while the bun was built outside in and 0.01% of its hair continued a head hair (11:03Z). The hair was pulled in five
+  pieces to five points and the side pieces stopped at the ear-to-ear parting (12:52Z, 13:08Z). A dark groove stood where the bun
+  meets the head hair (23:57Z, 00:25Z: the head hair surface was 18-20 mm off the skin from 85 mm out). The wound form then went
+  through coils, spirals, flat rings, whorls and alternating hands (w20 to w31, 02:31Z to 06:32Z), each fixing one number and breaking
+  another, and ended as four C-loops each in its own quarter: four humps with creases 8 mm deep, a scalloped outline and 20% voids,
+  where the photo is one twisted tail wrapped round the tie in laps that span the whole bun (08:31Z).
+- **Also seen (2026-12-04 09:41Z to 2026-12-05 04:06Z, 5 by John):** a coil that began 100 mm round an empty well (c1, 09:41Z) and a
+  first turn sunk into a pit 70 mm deep (c4), a flat-faced drum "like a pastry roll" (c5, John, 10:13Z), a coil that reads as seven
+  separate cords with a loose outer loop (lay 6, 15:16Z), locks as separate discs with 10 to 20 mm of air between them and the top
+  half floating 40 to 80 mm off the head hair (lay 9, 23:50Z), a collar standing off the head like a flange (03:28Z), the bun a
+  tall flat slab 121 x 51 mm (03:44Z, John), and loops standing off the core with air between layers (04:06Z).
+- **Spot:** The diff builds a bun, chignon or knot from pieces (ribbons, coils, spirals, loops, one per section) placed against the
+  photo's outline or bands, and the head hair does not run on into it.
+- **Fix:** Build in the stylist's order: roots, sections (left, middle, right), pull the whole head back as one sheet, tie, wind one
+  tail round the tie in laps that each span the whole bun, pin. The photo's outline and bands are checks at the end, not the way to
+  build. Check the share of bun hair that continues a head hair, the section spans against the bun's width, and the head hair's
+  height off the skin near the tie before the render. When the form changes (coil to spiral to loop), the number that failed has to be
+  named first, so a swap of construction does not hide the same fault.
+
+## R026 Eye proportions and tints set by feel and corrected from a published norm after John saw them
+
+- **Seen:** 3 rejections by John on the Warden's eye and the shape presets (2026-12-03 23:06Z to 23:32Z): the caruncle tint
+  (0.81, 0.37, 0.24) read as an orange bead at the inner corner (23:06Z), the lower lid sat 6.2-7.8 mm below the pupil so white
+  showed under an 11.7 mm iris (23:26Z, the norm for women is 5.0 mm), and the presets looked worried because the upper lid peaked
+  4-5 mm nasal of the pupil and left the inner corner at 65-76 degrees (23:32Z, the norm puts the peak 0.25 mm lateral of mid-pupil
+  and the angle at 31-44 degrees).
+- **Spot:** The diff sets a lid height, a peak, an angle, an iris show or a tint by eye, with no value from the photo or a published
+  measurement beside it.
+- **Fix:** Put the measured value next to every eye proportion before the render: the lower lid's distance below the pupil, the upper
+  lid's peak position against mid-pupil, the inner and outer corner angles, the iris diameter, and the caruncle's hue and lightness
+  against the photo. Check each in the front view and the three-quarter, with the full face, not the close-up of one corner.
+
+## R027 A gathered section built as locks, ropes or round tubes instead of one wide volume
+
+- **Seen:** 7 rejections on the chignon (2026-12-05 00:52Z to 03:32Z, 4 by John). Side twists were 9 mm wide against the photo's 19
+  (3.9 percent of the hair each) and flew off the head as bars (00:52Z). Only two thin locks were taken for the twists: "gather a lot
+  more hair first" (John, 01:08Z). Four 19 mm twists were the right amount but each was a perfectly round tube (01:32Z), and John
+  said a gathered section is a wide volume, his second correction on gathering (01:35Z). The band gather left bald spots at the lower
+  back because the low hair stood up at a 22 mm root lift and ran to the hand (01:57Z). The twists drew as uniform 28 x 10 mm ellipse
+  tubes (02:11Z). Side hair reached the bun as one tiny lock, a repeat of "gather as wide volumes" (John, 03:32Z).
+- **Spot:** The diff gathers a section of hair (a twist, a band, side hair, a ponytail's top) as a lock, a rope or a tube of
+  fixed cross-section, or takes a count of locks, not the hair of the whole section, and the section's width is not measured.
+- **Fix:** Take the section as everything rooted in its region (a share of the whole head's hair, measured on the photo), let it keep
+  its width as a flat ribbon where it is pulled and gathered only where the hand closes, and check before the render the section's
+  width against the photo, the share of the hair it holds, bare skin behind it, and a cut through it that is not a circle.
+
+## R028 A wound rope or tail driven by a sliding hand or index-matched guides without a stretch limit
+
+- **Seen:** 9 rejections on the chignon's tie and lay (2026-12-04 13:17Z to 23:50Z, all by the thread). The hand held each twist at
+  280 mm and left 100 to 180 mm of every section hanging (t1, 13:17Z). Sections 2 and 3 started under the first and stacked outward
+  (t2, 13:57Z). The inner locks went slack and the hand's slide carried their grip nodes 150 mm into the air with stretch 3.7 (t3,
+  14:05Z), the hold slid back and the end passes took up nothing (t4, 14:10Z), the hand stopped after 0.15 turn with stretch 4.5
+  (t5, 14:14Z). Carrying the rope by increments sprang it 206 mm off the spiral (lay 1, 14:58Z), guides taken by node index
+  stretched it 6x (lay 2, 15:01Z), and snapping each centre to the bare curve stretched the locks 2.9x (lay 3, 15:04Z). One pin per
+  inch left six locks to spring out (lay 4, 15:07Z) and carrying the rope rigidly round the bend left some locks too long and some too
+  short, stretch 15 percent (lay 7, 23:37Z).
+- **Spot:** The diff winds a tail or rope round a form with a hand that slides, grip nodes matched by index, or a rigid carry, and
+  the check after each pass is the outline, not the stretch of the locks.
+- **Fix:** Bound the stretch in the solve itself (a lock may not be longer than its measured length plus a few percent, so no 3x or 6x
+  stretch ever reaches a render), match locks to the path by arc length rather than node index, and print stretch, the turns won, and
+  the length left hanging after every pass. After two passes that fail on the same number, stop and name what holds the rope's end.
