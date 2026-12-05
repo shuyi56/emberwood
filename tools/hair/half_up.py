@@ -245,6 +245,28 @@ def lay_flat(p, sdf, HR):
     return resample(q, SEG_MM * MM)
 
 
+BRUSH_MM = 25.0           # DRAFT: a brush stroke's width; strands rooted this close are combed to hang alike
+
+
+def brush_together(strands):
+    """The hair left down, brushed smooth (hair.com: brush the hair smooth before sectioning): past its flat root each
+    strand hangs as its neighbours do (the mean hang of the strands rooted within BRUSH_MM, each taken from its own
+    laid point and set on this one's), so the side starts as one combed sheet and not as separate ribbons."""
+    if not strands:
+        return strands
+    from scipy.spatial import cKDTree
+    R = np.array([q[0] for q in strands]); tr = cKDTree(R)
+    k0 = [int(np.searchsorted(arclen(q), LAY_FLAT_MM[1] * MM)) for q in strands]
+    rel = [q[min(k, len(q) - 1):] - q[min(k, len(q) - 1)] for q, k in zip(strands, k0)]
+    out = []
+    for i, q in enumerate(strands):
+        k = min(k0[i], len(q) - 1); m = len(rel[i])
+        nb = [j for j in tr.query_ball_point(R[i], BRUSH_MM * MM) if len(rel[j]) >= m] or [i]
+        mean = np.mean([rel[j][:m] for j in nb], 0)
+        out.append(resample(np.vstack([q[:k], q[k] + mean]), SEG_MM * MM))
+    return out
+
+
 def lock_groups(ids, roots):
     """Each lock's strands: the asset's lock hash (one byte, so it repeats across the head) split by where the root
     sits (30 mm cells), so a group is one lock and not every lock that shares its hash."""
@@ -294,7 +316,9 @@ def settle(starts, clamp, w, under, sdf, log, groups=None, n_free=0):
     gw = (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM)).astype(float)
     wcoh = COHERE * np.clip((np.arange(N)[None] - clamp[:, None] - int(GRIP_MM / SEG_MM)) / 3.0, 0, 1)
     if n_free:
-        wcoh[-n_free:] = 0.0
+        # the hair left down, sprayed: each side (left and right of the parting down the back) held as one body, past
+        # its brushed-flat root (John 2026-12-05: "Get the back sides to hold as one shape now like the picture")
+        wcoh[-n_free:] = COHERE * np.clip((np.arange(N)[None] * SEG_MM - LAY_FLAT_MM[1]) / 15.0, 0, 1)
     if n_free:                                                          # (the hair left down: brushed flat, nothing held)
         gw[-n_free:] = 0.0
     Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), cohere=None if groups is None else (groups, wcoh), passes=L['passes'],
@@ -373,16 +397,17 @@ def main():
     loose = [s for s, t in zip(strands, top) if not t]
     fixed = [s_ for s_, b_ in zip(loose, bang[~top]) if b_] if STRAIGHT else loose
     free = [lay_flat(s_, sdf, HR) for s_, b_ in zip(loose, bang[~top]) if not b_] if STRAIGHT else []
+    free = brush_together(free)
     under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
     import hair_volume as HV
     hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
-    k_set = (k_start, 'spray-slots', SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
+    k_set = (k_start, 'spray-slots-sides', BRUSH_MM, SC.src_key(inspect.getsource(brush_together)), SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
     # the spray: the gathered section held as one body, each hair moving with its neighbours in the bundle (8 mm cells
     # of its place in the grip), so the tail keeps the shape it was combed to and does not part into ribbons
     gt_ = np.unique(np.floor((slots - tie) / (8 * MM)).astype(int), axis=0, return_inverse=True)[1].ravel()
     t1 = time.time()
     settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(list(starts) + free, np.r_[clamp, np.zeros(len(free), int)], np.r_[wt[top], wt[~top & ~bang]], under, sdf, log,
-                                                                         groups=np.r_[gt_, gt_.max() + 1 + np.arange(len(free))], n_free=len(free)))
+                                                                         groups=np.r_[gt_, gt_.max() + 1 + (np.array([f_[0, 0] for f_ in free]) > 0).astype(int)], n_free=len(free)))
     if free:                                                            # (the hung loose hair back in its place)
         hung = settled[len(starts):]; settled = settled[:len(starts)]; it_ = iter(hung)
         loose = [s_ if b_ else next(it_) for s_, b_ in zip(loose, bang[~top])]
