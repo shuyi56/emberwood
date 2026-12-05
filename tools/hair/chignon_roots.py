@@ -48,22 +48,19 @@ A_HAIR_MM2 = LR.HAIR_AREA * 1e6     # a hair's cross-section, mm2 (lock_rods: 70
 HAIR_MM = 484.0                     # the cut length (John's 47.5 cm plus the root's rise; band_twist.HAIR_MM)
 PHI_HEAD = 0.30                     # DRAFT: hair brushed sleek on the head, between loose (0.165) and the elastic (0.5)
 PHI_TIE = 0.5                       # pull_solve.TIE_PACKING: the elastic
-PHI_ROPE = 0.30                     # MEASURED on our own solved rope: lay 10 (John's baseline) settled at 0.309 after two turns
-PHI_SIDE = LR.PHI_LOOSE             # a side twist along the head, loose (ghd: "gently pull on the edges for a softer, fuller twist")
-ROPE_TURNS = 2.0                    # lay 10: two turns over the tail (Hearle 1969: twist binds the fibres round a bend)
-SIDE_TURNS_PER_M = 11.4             # MEASURED on reference-chignon5: about 1.5 turns over the twist's 132 mm
-TWIST_RUN_MM = 132.0                # MEASURED on reference-chignon5: the side twist's visible run to the bun
-TWIST_DROP_DEG = 13.5               # MEASURED on reference-chignon5: the twist runs this far below level toward the bun
-FLAT = 1.0                          # a twisted rope stays round (lay 10's solved rope did). 1.3 (wider than deep) was a guess and spread the knot to 163 mm (cr 1)
-SPIN = 1.0                          # the coil runs counter-clockwise seen from behind (photo; bun_wind.SPIN)
+PHI_KNOT = 0.30                     # MEASURED on our own solved rope: lay 10 (John's baseline) settled at 0.309 once twisted and pinned
+KNOT_DEEP = 0.8                     # DRAFT: the knot's depth over its radius (the hair's volume fixes the size, this only its shape)
+PSI_MAX_DEG = 70.0                  # DRAFT: the bands stop this far up the knot (higher, a hair would wind a circle under 8 mm)
+RHO_MIN_MM = 8.0                    # DRAFT: no hair winds a tighter circle than this
+S0 = 0.2                            # DRAFT: the core's inner fifth left to the elastic and the tail's root
+Z0_MM = 3.0                         # the brushed hair's thickness under the knot (band gather measured 1.5 to 15 mm)
+SIDE_OVER_MM = 2.0                  # DRAFT: a side sheet lies this far over the hair it is brushed across
+SPIN = 1.0                          # hair from her left goes over the knot, from her right under it (reference-chignon5; ghd steps 9 to 11)
 BASE_MM = 1.0                       # DRAFT: the lowest hair's height over the skin
-RUN_BASE_MM = 4.0                   # the brushed hair's thickness under a side twist's run (band gather measured 1.5 to 15 mm, 4 there)
-LOCKS_ROPE, LOCKS_SIDE = 7, 3       # lay 10's rope is seven locks (a centre and six); DRAFT: a side piece reads as three
-CLUMP = 0.22                        # DRAFT: how far a hair is drawn to its lock's centre (0 = an even rope, no locks showing)
 STEP_MM = 2.0
-KF = 40                             # points of a hair's fan
-# ghd steps 9 to 11: her left rear piece over the knot, left front under, right rear under, right front over
-STRANDS = (('side_l_rear', 'over'), ('side_l_front', 'under'), ('side_r_rear', 'under'), ('side_r_front', 'over'))
+KF = 40                             # points of a hair's way over the head
+# ghd steps 9 to 11: the order the four side pieces are laid onto the knot
+STRANDS = ('side_l_rear', 'side_l_front', 'side_r_rear', 'side_r_front')
 
 
 def sm(a, b, x):
@@ -139,91 +136,33 @@ def disc(u, v):
     return r * np.cos(t), r * np.sin(t)
 
 
-# ---------------------------------------------------------------- stretch 1: the fan over the head
-def fan(roots, w, apex, slot, cap_mm):
-    """Each hair from its root to its slot along the great circle, at the height of the hair rooted under it.
-    Returns the points (N, KF, 3) and the section's numbers."""
-    u0, u1, ua = unit(roots - HC), unit(slot - HC), unit(apex - HC)
-    Ra = float(head_r(ua[None])[0]) / MM                                         # the head's radius at the apex, mm
-    di = np.arccos(np.clip(u0 @ ua, -1, 1)) * Ra                                  # root to apex over the head, mm
+# ---------------------------------------------------------------- the knot: one solid, every hair wound on its own circle
+def pile_fn(roots, w, apex):
+    """The brushed hair's pile over the head for a section fanned toward apex: hair rooted between ring d and its own
+    root d_i, over an arc that narrows as d, is K (d_i^2 - d^2) / d thick. Returns d_i (mm) and K."""
+    u0, ua = unit(roots - HC), unit(apex - HC)
+    Ra = float(head_r(ua[None])[0]) / MM
+    di = np.arccos(np.clip(u0 @ ua, -1, 1)) * Ra
     D = wpct(di, w, 0.95)
-    # the arc the section fills about its apex (occupied 10 degree bins of bearing)
     e1 = unit(np.cross([0, 0, 1.0], ua)); e2 = np.cross(ua, e1)
-    far = di > 0.15 * D
     az = np.degrees(np.arctan2((u0 - ua) @ e2, (u0 - ua) @ e1))
-    span = np.radians(10.0 * len(np.unique(np.floor(az[far] / 10.0))))
-    K = w.sum() * A_HAIR_MM2 / PHI_HEAD / (span * D * D / 2.0) / 2.0             # thickness = K (d_i^2 - d^2) / d
-    rho0 = K * D * D / cap_mm                                                     # the pile stops growing at the bundle's own height
-    f = np.linspace(0, 1, KF)
-    U = slerp(u0, u1, f)
-    d = np.arccos(np.clip(U @ ua, -1, 1)) * Ra
-    h_fan = BASE_MM * sm(0, 0.08, f)[None] + K * np.clip(di[:, None] ** 2 - d ** 2, 0, None) / (d + rho0)
-    h_slot = height_mm(slot)[:, None]
-    g = sm(0.55, 1.0, f)[None]
-    h = h_fan * (1 - g) + h_slot * g
-    P = HC + U * (head_r(U) + h * MM)[..., None]
-    return P, dict(reach_mm_p50_p95=[round(wpct(di, w, 0.5), 1), round(D, 1)], arc_deg=round(float(np.degrees(span))),
-                   thickness_k=round(K, 4), pile_mm_at_30_60_90=[round(K * (D * D - x * x) / (x + rho0), 1) for x in (30, 60, 90)])
+    span = np.radians(10.0 * len(np.unique(np.floor(az[di > 0.15 * D] / 10.0))))
+    K = w.sum() * A_HAIR_MM2 / PHI_HEAD / (span * D * D / 2.0) / 2.0
+    return di, K, D, Ra
 
 
-# ---------------------------------------------------------------- stretch 3: the rope along a centre line
-def transport(C, e1, e2):
-    """Tangents and a frame carried along the line without twist (parallel transport)."""
-    T = unit(np.gradient(C, axis=0)); E1 = np.zeros_like(C); e = unit(e1 - (e1 @ T[0]) * T[0])
-    for k in range(len(C)):
-        e = unit(e - (e @ T[k]) * T[k]); E1[k] = e
-    E2 = np.cross(T, E1)
-    return T, E1, E2 * np.sign(E2[0] @ e2)                                        # the slots' own handedness kept (a mirrored frame crossed every hair at the elastic: cr 1)
-
-
-def lock_centres(n):
-    if n <= 1:
-        return np.zeros((1, 2))
-    a = np.arange(n - (n > 3)) * 2 * np.pi / (n - (n > 3))
-    ring = np.c_[np.cos(a), np.sin(a)] * (0.62 if n > 3 else 0.5)
-    return np.vstack([np.zeros((1, 2)), ring]) if n > 3 else ring
-
-
-def rope(C, e1, e2, xy, s0, rem, w, r_mm, flat, psi, n_locks):
-    """Hairs traced along the centre line C (1 mm apart). xy: each hair's place in the unit disc; s0: where it enters;
-    rem: its length left there. r_mm(s): the rope's radius; flat(s): (wide, deep) factors of the pinned cross-section;
-    psi(s): the twist's angle. The rope thins as its hairs end. Returns one polyline per hair."""
-    n = len(C); s = np.arange(n, dtype=float)
-    T, E1, E2 = transport(C, e1, e2)
-    nh = unit(C - HC); nd = nh - (nh * T).sum(1)[:, None] * T; wq = np.linalg.norm(nd, axis=1); nd = unit(nd); rd = np.cross(T, nd)
-    end = s0 + rem
-    alive = np.array([w[end > x].sum() for x in s]) / w.sum()
-    thin = np.sqrt(np.clip(alive, 0.03, 1.0))
-    cen = lock_centres(n_locks); lk = np.argmin(((xy[:, None] - cen[None]) ** 2).sum(2), axis=1)
-    out = []
-    for i in range(len(xy)):
-        k = np.arange(int(np.ceil(s0[i])), min(n, int(end[i]) + 12), int(STEP_MM))
-        if len(k) < 2:
-            out.append(np.zeros((0, 3))); continue
-        g = CLUMP * sm(0, 25, k - s0[i])                                          # locks form past the gathering point
-        x = xy[i, 0] + (cen[lk[i], 0] - xy[i, 0]) * g; y = xy[i, 1] + (cen[lk[i], 1] - xy[i, 1]) * g
-        c, sn = np.cos(psi[k]), np.sin(psi[k])
-        off = ((x * c - y * sn)[:, None] * E1[k] + (x * sn + y * c)[:, None] * E2[k]) * (r_mm[k] * thin[k] * MM)[:, None]
-        ka = 1 + (flat[k, 0] - 1) * wq[k]; kb = 1 + (flat[k, 1] - 1) * wq[k]
-        a_, b_ = (off * rd[k]).sum(1), (off * nd[k]).sum(1)
-        off = off + ((ka - 1) * a_)[:, None] * rd[k] + ((kb - 1) * b_)[:, None] * nd[k]
-        out.append(C[k] + off)
-    return out, alive
-
-
-def finish(fanp, ropep):
-    """One hair: its fan and its rope as a single polyline, evenly stepped, smoothed as one curve and cut to length."""
+def finish(pts):
+    """One hair as a single polyline: evenly stepped, smoothed as one curve from root to tip, cut to length."""
     out = []; kink = []
-    for a, b in zip(fanp, ropep):
-        p = np.vstack([a, b]) if len(b) else a
-        seg = np.linalg.norm(np.diff(p, axis=0), axis=1); keep = np.r_[True, seg > 1e-9]; p = p[keep]
+    for p in pts:
+        seg = np.linalg.norm(np.diff(p, axis=0), axis=1); p = p[np.r_[True, seg > 1e-9]]
         t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / MM
         q = np.arange(0, t[-1], STEP_MM)
         p = np.stack([np.interp(q, t, p[:, j]) for j in range(3)], 1)
-        for _ in range(12):                                                       # one curve: the same smoothing from root to tip
+        for _ in range(12):
             p[1:-1] = 0.25 * p[:-2] + 0.5 * p[1:-1] + 0.25 * p[2:]
         t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / MM
-        m = int(np.searchsorted(t, HAIR_MM)); p = p[:max(m, 2)]
+        p = p[:max(int(np.searchsorted(t, HAIR_MM)), 2)]
         d = unit(np.diff(p, axis=0))
         kink.append(float(np.degrees(np.arccos(np.clip((d[1:] * d[:-1]).sum(1), -1, 1))).max()) if len(d) > 1 else 0.0)
         out.append(p)
@@ -234,136 +173,122 @@ def arclen_mm(P):
     return np.linalg.norm(np.diff(P, axis=1), axis=2).sum(1) / MM
 
 
-# ---------------------------------------------------------------- the bun's plane
 def frame(tie, nrm):
     n = unit(nrm); up = np.array([0, 0, 1.0]); up = unit(up - n * (up @ n)); ac = np.cross(n, up)        # ac: toward her left (+x)
     return dict(n=n, up=up, ac=ac, tie=tie)
 
 
 def polar(Fr, r_mm, th, z_mm):
-    """A point of the bun: r from the tie at angle th in the bun's plane (0 = across, 90 degrees = up), z over the skin."""
+    """A point of the knot: r from the tie at angle th in the knot's plane (0 = her left, 90 degrees = up), z over the skin."""
     q = Fr['tie'] + (np.asarray(r_mm) * MM)[..., None] * (np.cos(th)[..., None] * Fr['ac'] + np.sin(th)[..., None] * Fr['up'])
     return on_head(q, z_mm)
 
 
-def resample(C, step_mm=1.0):
-    t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))] / MM
-    q = np.arange(0, t[-1], step_mm)
-    return np.stack([np.interp(q, t, C[:, j]) for j in range(3)], 1)
+def knot(roots, w, sec, Fr, log):
+    """Every tied hair, root to tip.
 
+    The knot is one solid: half an ellipsoid on the head round the tie, its volume the hair's own (each hair's length
+    left at the knot x its area / PHI_KNOT). A hair's place in it is a circle round the knot's axis (radius, height),
+    places spread evenly through the volume, and the hair winds that circle until its length ends.
 
-# ---------------------------------------------------------------- the middle third: ponytail fan, twisted rope, coil
-def middle(roots, w, Fr, log):
-    tie = Fr['tie']; W = w.sum()
-    r_tie = float(np.sqrt(W * A_HAIR_MM2 / PHI_TIE / np.pi)); r_rope = float(np.sqrt(W * A_HAIR_MM2 / PHI_ROPE / np.pi))
-    cap = 2 * r_tie
-    a_c, b_c = r_rope * np.sqrt(FLAT), r_rope / np.sqrt(FLAT)                     # a pinned turn: half-width in the bun's plane, half-depth
-    # slots: bearing kept (evened so the tail is full all round), the far-rooted hair outside
-    ua = unit(tie - HC); u0 = unit(roots - HC)
-    di = np.arccos(np.clip(u0 @ ua, -1, 1))
-    bx, by = (u0 - ua) @ Fr['ac'], (u0 - ua) @ Fr['up']
-    az = np.arctan2(by, bx); ref = np.arctan2((w * by).sum(), (w * bx).sum())
-    rel = (az - ref + np.pi) % (2 * np.pi) - np.pi
-    phi = ref + 2 * np.pi * (wrank(rel, w) - 0.5)
-    q = wrank(di, w)
-    rho = np.sqrt(q)
-    xy = np.c_[rho * np.cos(phi), rho * np.sin(phi)]
-    slot = polar(Fr, rho * r_tie, phi, BASE_MM + q * cap)
-    P, frep = fan(roots, w, tie, slot, cap)
-    rem = HAIR_MM - arclen_mm(P)
-    # the coil's centre line: out of the elastic along the normal, over into the first turn round its own base, then out
-    # one turn's width a turn. It lies on the brushed hair, whose pile near the tie is the fan's.
-    K, D = frep['thickness_k'], frep['reach_mm_p50_p95'][1]; rho0 = K * D * D / cap
-    pile = lambda r: BASE_MM + 0.9 * K * D * D / (r + rho0) * np.clip(1 - (r / D) ** 2, 0, 1)
-    pitch = 2 * a_c * (1 - 0.38 * CLUMP) + 0.3; r0 = a_c + 0.35 * r_tie          # the locks draw the rope in by 0.38 x CLUMP: turns touching (cr 1 left 6 mm gaps)
-    th = np.linspace(0, 9 * np.pi, 6000)
-    rr = (r0 + pitch * th / (2 * np.pi)) * (1 - np.exp(-(th / 0.9) ** 2))
-    zz = BASE_MM + (pile(rr) + b_c - BASE_MM) * (1 - np.exp(-th / 0.45)) + cap * np.exp(-th / 0.45) * (1 - np.exp(-th / 0.1))
-    C = resample(polar(Fr, rr, -np.pi / 2 + SPIN * th, zz))                       # it leaves downward: the tail falls before it winds
-    C = C[:int(rem.max() + cap + 20)]
-    s = np.arange(len(C), dtype=float)
-    r_s = r_tie + (r_rope - r_tie) * sm(cap, cap + 25, s)
-    fl = sm(cap + 5, cap + 45, s)
-    flat = np.c_[1 + (np.sqrt(FLAT) - 1) * fl, 1 + (1 / np.sqrt(FLAT) - 1) * fl]
-    psi = 2 * np.pi * ROPE_TURNS * SPIN * s / max(float(np.median(rem)), 1.0)
-    s0 = q * cap
-    rp, alive = rope(C, Fr['ac'], Fr['up'], xy, s0, rem, w, r_s, flat, psi, LOCKS_ROPE)
-    paths, kink = finish(P, rp)
-    # where the coil ends for the pieces laid round it: the turn still holding half its hair
-    k_half = int(np.searchsorted(-alive, -0.5)); rc = np.linalg.norm((C - tie) - ((C - tie) @ Fr['n'])[:, None] * Fr['n'], axis=1) / MM
-    R_coil = float(rc[:k_half].max() + a_c)
-    rep = dict(fan=frep, elastic_r_mm=round(r_tie, 1), rope_r_mm=round(r_rope, 1), turn_wide_x_deep_mm=[round(2 * a_c, 1), round(2 * b_c, 1)],
-               pitch_mm=round(pitch, 1), tail_mm_p5_p50_p95=[round(wpct(rem, w, x), 0) for x in (0.05, 0.5, 0.95)],
-               coil_r_mm=round(R_coil, 1), turns=round(float(np.interp(wpct(rem, w, 0.5), np.arange(len(C)), np.interp(np.linspace(0, 1, len(C)), np.linspace(0, 1, len(th)), th))) / (2 * np.pi), 2),
-               kink_deg_p99_max=[round(float(np.percentile(kink, 99)), 1), round(float(kink.max()), 1)])
-    log('middle ' + json.dumps(rep))
-    return paths, dict(rep=rep, R_coil=R_coil, a_c=a_c, b_c=b_c, pile_k=(K, D, rho0), kink=kink)
-
-
-# ---------------------------------------------------------------- a side piece: sheet fan, twist along the head, wrap
-def side(name, route, roots, w, Fr, M, tier, later, log):
-    tie = Fr['tie']; W = w.sum(); lr = 1.0 if '_l_' in name else -1.0; front = name.endswith('front')
-    r_run = float(np.sqrt(W * A_HAIR_MM2 / PHI_SIDE / np.pi)); r_bun = float(np.sqrt(W * A_HAIR_MM2 / PHI_ROPE / np.pi))
-    a_w, b_w = r_bun * np.sqrt(FLAT), r_bun / np.sqrt(FLAT)
-    K, D, rho0 = M['pile_k']
-    # The twists are wrapped onto the knot's face, not round its rim: round the rim they made a collar that took the knot
-    # to 157 mm across and stood off the head like a flange (cr 1, self). ghd step 9: the piece is taken "over the knot".
-    # Each lies in a lane on the coil's face, its outer edge at the coil's edge; half-way round it meets its pair coming
-    # the other way and moves one lane in, the later-laid of the two riding over the other. The second pair lies on the
-    # first, in the valley between its lanes.
-    rc = M['a_c']; lane = 2 * a_w + 1.0
-    top = lambda r: BASE_MM + 0.9 * K * D * D / (r + rho0) * np.clip(1 - (r / D) ** 2, 0, 1) + 2 * rc     # the coil's face over the skin
-    R_ring = M['R_coil'] - a_w - 1.0 - tier * a_w; R_out = M['R_coil']
-    seat = 0.75 * a_w + tier * 1.6 * a_w
-    z_ring = float(top(R_ring)) + seat
-    # the gathering point: on the photo's line (the twist runs TWIST_DROP_DEG below level to the bun), as far from the
-    # bun as the piece's nearest roots allow, at most the photo's run. The front piece is brushed back above the rear one.
-    ua = unit(tie - HC); u0 = unit(roots - HC); Ra = float(head_r(ua[None])[0]) / MM
-    g = np.arccos(np.clip(u0 @ ua, -1, 1)) * Ra
-    bear = np.radians(TWIST_DROP_DEG + (22.0 if front else 0.0))                  # DRAFT: the front piece's line 22 degrees above the rear's
-    bear = bear if lr > 0 else np.pi - bear                                       # her left is +across (angle 0), her right angle 180
-    g_ap = float(np.clip(wpct(g, w, 0.05) - 5.0, R_ring + 30.0, R_ring + TWIST_RUN_MM))
-    apex = polar(Fr, np.array(g_ap), np.array(bear), np.array(RUN_BASE_MM + r_run))
-    # the wrap: tangent onto the ring toward the top (over) or the bottom (under), then round it
-    goal = np.pi / 2 if route == 'over' else -np.pi / 2
-    sg = np.sign((goal - bear + np.pi) % (2 * np.pi) - np.pi)
-    th_in = bear + sg * np.arccos(np.clip(R_ring / g_ap, 0, 1))
-    n_run = 40
-    run = slerp(unit(apex - HC)[None], unit(polar(Fr, np.array(R_ring), np.array(th_in), np.array(0.0)) - HC)[None], np.linspace(0, 1, n_run))[0]
-    t = np.linspace(0, 1, n_run)
-    z_run = (RUN_BASE_MM + r_run) * (1 - sm(0.5, 1, t)) + z_ring * sm(0.5, 1, t)
-    th = th_in + sg * np.linspace(0, 2.2 * np.pi, 900)[1:]
-    al = np.abs(th - th_in)
-    r_th = R_ring - lane * sm(np.radians(150), np.radians(210), al) - lane * sm(np.radians(510), np.radians(570), al)
-    ring = polar(Fr, r_th, th, top(r_th) + seat + (1.8 * a_w * (np.exp(-((al - np.pi) / 0.45) ** 2) + np.exp(-((al - 2 * np.pi) / 0.45) ** 2)) if later else 0.0))
-    C = resample(np.vstack([HC + run * (head_r(run) + z_run * MM)[:, None], ring]))
-    for _ in range(20):                                                           # the bend onto the ring eased
-        C[1:-1] = 0.25 * C[:-2] + 0.5 * C[1:-1] + 0.25 * C[2:]
-    C = resample(C)
-    T0 = unit(C[3] - C[0]); nh = unit(C[0] - HC); bl = unit(np.cross(T0, nh))
-    # slots: the sheet's order kept across (roots to one side stay that side) and through (far roots on top)
-    uu = 2 * wrank((roots - apex) @ bl, w) - 1; vv = 2 * wrank(np.arccos(np.clip(u0 @ unit(apex - HC), -1, 1)), w) - 1
-    x, y = disc(uu, vv); xy = np.c_[x, y]
-    slot = C[0] + (x[:, None] * bl + y[:, None] * nh) * r_run * MM
-    P, frep = fan(roots, w, apex, slot, 2 * r_run)
-    rem = HAIR_MM - arclen_mm(P)
-    C = C[:int(rem.max() + 20)]
-    s = np.arange(len(C), dtype=float)
-    run_mm = float(np.linalg.norm(np.diff(HC + run * (head_r(run) + z_run * MM)[:, None], axis=0), axis=1).sum() / MM)
-    on = sm(run_mm - 25, run_mm + 15, s)
-    r_s = r_run + (r_bun - r_run) * on
-    flat = np.c_[1 + (np.sqrt(FLAT) - 1) * on, 1 + (1 / np.sqrt(FLAT) - 1) * on]
-    psi = -lr * 2 * np.pi * SIDE_TURNS_PER_M * s / 1000.0
-    rp, alive = rope(C, bl, nh, xy, np.zeros(len(w)), rem, w, r_s, flat, psi, LOCKS_SIDE)
-    paths, kink = finish(P, rp)
-    arc = np.degrees(np.clip(np.array([wpct(rem, w, x) for x in (0.05, 0.5, 0.95)]) - run_mm, 0, None) / R_ring)
-    rep = dict(route=route, fan=frep, apex_from_tie_mm=round(g_ap, 1), run_mm=round(run_mm, 1), photo_run_mm=TWIST_RUN_MM,
-               twist_wide_run_mm=round(2 * r_run, 1), photo_wide_mm=19.0, wide_x_deep_on_bun_mm=[round(2 * a_w, 1), round(2 * b_w, 1)],
-               ring_r_mm=round(R_ring, 1), tier=tier, left_at_apex_mm_p5_p50_p95=[round(wpct(rem, w, x), 0) for x in (0.05, 0.5, 0.95)],
-               wrapped_deg_p5_p50_p95=[round(float(v)) for v in arc],
-               kink_deg_p99_max=[round(float(np.percentile(kink, 99)), 1), round(float(kink.max()), 1)])
-    log(name + ' ' + json.dumps(rep))
-    return paths, dict(rep=rep, R_out=R_out, z_top=z_ring + b_w, kink=kink)
+    The middle third (tied first: ghd step 6) fills the core: it fans to the elastic as a ponytail, turns out of the
+    head through it and swirls out to its circle. The four side pieces fill the outside as four bands, rim to top in
+    the order they are laid (ghd steps 9 to 11). A side piece is NOT gathered before the knot (John, 2026-12-05: "the
+    full section of hair from the sides, not just one tiny lock connecting"): each hair runs from its root straight to
+    the point where its line touches its own circle, so the section reaches the knot as a sheet at its full width and
+    lays onto it like a belt onto a spool. Wound counter to the clock seen from her left-up, hair from her left goes over
+    the knot and hair from her right under it, as in the photo."""
+    tie = Fr['tie']; ua = unit(tie - HC); u0 = unit(roots - HC); N = len(w)
+    Ra = float(head_r(ua[None])[0]) / MM
+    g = np.arccos(np.clip(u0 @ ua, -1, 1)) * Ra                                   # root to tie over the head, mm
+    b = np.arctan2((u0 - ua) @ Fr['up'], (u0 - ua) @ Fr['ac'])                    # its bearing in the knot's plane
+    mid = sec == 'middle'
+    # ---- the knot's size from the hair's own volume (length left = cut length less the way over the head, about g)
+    rem0 = np.clip(HAIR_MM - g, 50, None)
+    V = float((w * rem0).sum() * A_HAIR_MM2 / PHI_KNOT)                           # mm3
+    R = float((V / (KNOT_DEEP * 2 * np.pi / 3)) ** (1 / 3)); Hk = KNOT_DEEP * R
+    t_mid = float((w * rem0)[mid].sum() / (w * rem0).sum())
+    s_of = lambda t: (S0 ** 3 + t * (1 - S0 ** 3)) ** (1 / 3)                     # shells of equal volume
+    s_mid = float(s_of(t_mid)); sin_max = float(np.sin(np.radians(PSI_MAX_DEG)))
+    S = np.zeros(N); sinp = np.zeros(N)
+    # middle: the far-rooted hair (outside of the tail) on the core's outer shells; round the axis by its bearing
+    q_m = wrank(g[mid], w[mid])
+    ref = np.arctan2((w[mid] * np.sin(b[mid])).sum(), (w[mid] * np.cos(b[mid])).sum())
+    rel = (b[mid] - ref + np.pi) % (2 * np.pi) - np.pi
+    c_m = wrank(rel, w[mid])
+    S[mid] = s_of(q_m * t_mid); sinp[mid] = sin_max * c_m
+    # sides: a band each, rim to top; across the sheet the hair that passes farther from the tie takes the wider circle
+    band = {}
+    for j, k in enumerate(STRANDS):
+        m = sec == k
+        bm = np.arctan2((w[m] * np.sin(b[m])).sum(), (w[m] * np.cos(b[m])).sum())
+        off = SPIN * np.sin(b[m] - bm) * g[m]                                     # the hair's line passes this far to the winding side of the tie
+        c = wrank(off, w[m]); q = wrank(g[m], w[m])
+        lo, hi = sin_max * j / 4.0, sin_max * (j + 1) / 4.0
+        sinp[m] = hi - c * (hi - lo); S[m] = s_of(t_mid + q * (1 - t_mid))
+        band[k] = [round(float(np.degrees(np.arcsin(lo))), 0), round(float(np.degrees(np.arcsin(hi))), 0)]
+    cosp = np.sqrt(1 - sinp ** 2)
+    rho = np.maximum(S * R * cosp, RHO_MIN_MM); zc = Z0_MM + S * Hk * sinp       # each hair's circle
+    shell = lambda i, d: Z0_MM + S[i] * Hk * np.sqrt(np.clip(1 - (d / (S[i] * R)) ** 2, 0, 1))   # its own shell's height at d from the axis
+    f = np.linspace(0, 1, KF)
+    pts = [None] * N; land = np.zeros(N); rem = np.zeros(N)
+    # ---- the middle third: ponytail fan to the elastic, out of the head, swirled out to its circle
+    im = np.where(mid)[0]; Wm = w[mid].sum()
+    r_tie = float(np.sqrt(Wm * A_HAIR_MM2 / PHI_TIE / np.pi)); cap = 2 * r_tie
+    di, K, D, _ = pile_fn(roots[mid], w[mid], tie); rho0 = K * D * D / cap
+    phi = ref + 2 * np.pi * (c_m - 0.5); rs = r_tie * np.sqrt(q_m)
+    slot = polar(Fr, rs, phi, BASE_MM + q_m * cap)
+    U = slerp(u0[mid], unit(slot - HC), f); d = np.arccos(np.clip(U @ ua, -1, 1)) * Ra
+    h = BASE_MM * sm(0, 0.08, f)[None] + K * np.clip(di[:, None] ** 2 - d ** 2, 0, None) / (d + rho0)
+    gbl = sm(0.55, 1.0, f)[None]; h = h * (1 - gbl) + (BASE_MM + q_m * cap)[:, None] * gbl
+    Pm = HC + U * (head_r(U) + h * MM)[..., None]
+    lm = arclen_mm(Pm)
+    for n_, i in enumerate(im):
+        rem[i] = HAIR_MM - lm[n_]
+        al = np.linspace(0, 1, 60) ** 0.7 * 1.5 * np.pi                           # the swirl out of the elastic
+        r1 = rs[n_] * (1 - sm(0, np.pi / 2, al)); r2 = rho[i] * sm(0, 1.5 * np.pi, al)
+        z = BASE_MM + q_m[n_] * cap + (zc[i] + cap - (BASE_MM + q_m[n_] * cap)) * sm(0, 0.5 * np.pi, al) - cap * sm(0.6 * np.pi, 1.5 * np.pi, al)
+        th = phi[n_] + SPIN * al
+        xy = r1[:, None] * np.array([np.cos(phi[n_]), np.sin(phi[n_])]) + r2[:, None] * np.c_[np.cos(th), np.sin(th)]
+        sw = on_head(tie + (xy[:, :1] * Fr['ac'] + xy[:, 1:] * Fr['up']) * MM, z)
+        na = max(int(rem[i] / STEP_MM), 2); a2 = 1.5 * np.pi + np.arange(1, na) * STEP_MM / rho[i]
+        wind = polar(Fr, np.full(len(a2), rho[i]), phi[n_] + SPIN * a2, np.full(len(a2), zc[i]))
+        pts[i] = np.vstack([Pm[n_], sw[1:], wind])
+    # ---- the side pieces: full-width sheets laid tangent onto their circles
+    srep = {}
+    for k in STRANDS:
+        ii = np.where(sec == k)[0]
+        th_t = b[ii] + SPIN * np.arccos(np.clip(rho[ii] / np.maximum(g[ii], 1e-6), 0, 1))
+        tgt = polar(Fr, rho[ii], th_t, zc[ii])
+        di, K, D, _ = pile_fn(roots[ii], w[ii], tie); rho0 = K * D * D / (2 * r_tie)
+        U = slerp(u0[ii], unit(tgt - HC), f); d = np.arccos(np.clip(U @ ua, -1, 1)) * Ra
+        h = BASE_MM * sm(0, 0.08, f)[None] + SIDE_OVER_MM * sm(0.05, 0.4, f)[None] + K * np.clip(di[:, None] ** 2 - d ** 2, 0, None) / (d + rho0)
+        sh = Z0_MM + S[ii, None] * Hk * np.sqrt(np.clip(1 - (d / (S[ii, None] * R)) ** 2, 0, 1))
+        h = np.where(d < S[ii, None] * R, np.maximum(h, sh), h)                  # inside the knot's rim it lies on its own shell
+        Ps = HC + U * (head_r(U) + h * MM)[..., None]
+        ls = arclen_mm(Ps)
+        # where each hair crosses the knot's rim (the sheet's width there)
+        cross = np.array([np.interp(R, d[n_][::-1], np.arange(KF)[::-1]) if d[n_].max() > R else 0 for n_ in range(len(ii))])
+        bU = np.array([np.arctan2((U[n_, int(c)] - ua) @ Fr['up'], (U[n_, int(c)] - ua) @ Fr['ac']) for n_, c in enumerate(cross)])
+        bs = np.sort((bU - np.median(bU) + np.pi) % (2 * np.pi) - np.pi)
+        cw_ = np.cumsum(w[ii][np.argsort((bU - np.median(bU) + np.pi) % (2 * np.pi) - np.pi)]) / w[ii].sum()
+        arc = float(bs[np.searchsorted(cw_, 0.95)] - bs[np.searchsorted(cw_, 0.05)]) * R
+        for n_, i in enumerate(ii):
+            rem[i] = HAIR_MM - ls[n_]; land[i] = th_t[n_]
+            na = max(int(rem[i] / STEP_MM), 2); a2 = np.arange(1, na) * STEP_MM / rho[i]
+            wind = polar(Fr, np.full(len(a2), rho[i]), th_t[n_] + SPIN * a2, np.full(len(a2), zc[i]))
+            pts[i] = np.vstack([Ps[n_], wind])
+        srep[k] = dict(band_deg_from_rim=band[k], width_on_face_mm=round(float(R * (np.arcsin(sin_max * (STRANDS.index(k) + 1) / 4) - np.arcsin(sin_max * STRANDS.index(k) / 4))), 1),
+                       sheet_width_at_rim_mm=round(arc, 0), reach_mm_p50=round(wpct(g[ii], w[ii], 0.5), 0),
+                       length_at_knot_mm_p5_p50_p95=[round(wpct(rem[ii], w[ii], x), 0) for x in (0.05, 0.5, 0.95)],
+                       turns_wound_p50=round(wpct(rem[ii] / rho[ii], w[ii], 0.5) / (2 * np.pi), 2))
+        log(k + ' ' + json.dumps(srep[k]))
+    paths, kink = finish(pts)
+    rep = dict(knot_mm=dict(across=round(2 * R, 1), deep=round(Hk + Z0_MM, 1), photo_across=[101, 103], photo_proud=20, packing=PHI_KNOT, volume_cm3=round(V / 1000, 0)),
+               middle=dict(elastic_r_mm=round(r_tie, 1), core_to_share_of_radius=round(s_mid, 2), length_at_knot_mm_p5_p50_p95=[round(wpct(rem[mid], w[mid], x), 0) for x in (0.05, 0.5, 0.95)]),
+               sides=srep, sheet_at_rim_total_mm=round(sum(v['sheet_width_at_rim_mm'] for v in srep.values()), 0), photo_sheet_at_rim_mm=160)
+    log('knot ' + json.dumps(rep['knot_mm']))
+    return paths, dict(rep=rep, R=R, kink=kink)
 
 
 def cuts(paths, group, Fr, R, out):
@@ -407,38 +332,27 @@ def main():
     sec, srep = BGa.sections(G['head_paths'][:, :1].astype(float), wh)
     Fr = frame(tie, G['normal'].astype(float))
     consts = repr(sorted((k, repr(v)) for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, tuple))))
-    common = (SC.arr_key(roots, wh, tie), consts) + tuple(SC.src_key(inspect.getsource(f)) for f in (fan, rope, finish, transport, polar, on_head, head_r, slerp, disc, lock_centres))
-    t1 = time.time(); mm_ = sec == 'middle'
-    mp, M = SC.cached(cache, 'cr-middle', (common, SC.src_key(inspect.getsource(middle))), lambda: middle(roots[mm_], wh[mm_], Fr, log), keep=2)
-    tm['middle_s'] = round(time.time() - t1, 1); t2 = time.time()
-
-    def sides():
-        o = {}
-        for j, (k, route) in enumerate(STRANDS):
-            m = sec == k
-            o[k] = side(k, route, roots[m], wh[m], Fr, M, j // 2, j % 2 == 1, log)
-        return o
-    Sd = SC.cached(cache, 'cr-sides', (common, SC.src_key(inspect.getsource(middle)), SC.src_key(inspect.getsource(side)), repr(STRANDS)), sides, keep=2)
-    tm['sides_s'] = round(time.time() - t2, 1)
-    paths = list(mp); group = ['middle'] * len(mp); hairs = list(wh[mm_])
-    for k, _ in STRANDS:
-        paths += Sd[k][0]; group += [k] * len(Sd[k][0]); hairs += list(wh[sec == k])
+    key = (SC.arr_key(roots, wh, tie), consts) + tuple(SC.src_key(inspect.getsource(f_)) for f_ in (knot, pile_fn, finish, polar, on_head, head_r, slerp))
+    t1 = time.time()
+    tp, Kn = SC.cached(cache, 'cr-knot', key, lambda: knot(roots, wh, sec, Fr, log), keep=2)
+    tm['knot_s'] = round(time.time() - t1, 1)
+    order = np.concatenate([np.where(sec == k)[0] for k in ('middle',) + STRANDS])
+    paths = [tp[i] for i in order]; group = [str(sec[i]) for i in order]; hairs = [wh[i] for i in order]
     n_tied = len(paths)
     kept = np.where(G['groups'] == 'kept')[0]
     paths += [p.astype(float) for p in G['paths'][kept]]; group += ['kept'] * len(kept); hairs += list(G['hairs'][kept])
     group = np.array(group); hairs = np.array(hairs, float)
     np.savez_compressed(os.path.join(out, 'cr-paths.npz'), paths=np.array(paths, dtype=object), group=group, hairs=hairs)
-    R_out = max(Sd[k][1]['R_out'] for k, _ in STRANDS)
+    R_out = Kn['R']
     cuts(paths, group, Fr, R_out, out)
     # gauges on the finished hair
     L = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:n_tied]])
     low = np.array([float(height_mm(p[3:]).min()) if len(p) > 3 else 0.0 for p in paths[:n_tied]])
-    kn = np.concatenate([M['kink']] + [Sd[k][1]['kink'] for k, _ in STRANDS])
+    kn = Kn['kink']
     allp = np.concatenate([p for p in paths[:n_tied]]); q = allp - tie
     rad = np.linalg.norm(q - (q @ Fr['n'])[:, None] * Fr['n'], axis=1) / MM
-    knot = allp[rad < R_out + 2]; qk = knot - tie
-    rep = dict(sections=srep, middle=M['rep'], sides={k: Sd[k][1]['rep'] for k, _ in STRANDS},
-               knot_mm=dict(across=round(2 * R_out, 1), deep_p98=round(float(np.percentile(height_mm(knot), 98)), 1), photo=[101, 103, 24]),
+    knot_pts = allp[rad < R_out + 2]
+    rep = dict(sections=srep, **Kn['rep'], knot_measured_mm=dict(deep_p98=round(float(np.percentile(height_mm(knot_pts), 98)), 1)),
                gauges=dict(hairs=n_tied, pieces_per_hair=1, joins=0,
                            length_mm_p1_p50_p99=[round(float(np.percentile(L, x)), 1) for x in (1, 50, 99)], cut_mm=HAIR_MM,
                            sharpest_bend_deg_per_2mm_p50_p99_max=[round(float(np.percentile(kn, x)), 1) for x in (50, 99, 100)],
