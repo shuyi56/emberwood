@@ -158,12 +158,13 @@ def cross_pair(roots, w, side, z_cross, h_base, log):
     return out
 
 
+TAIL_GUIDE = 1 / 3                  # loose_hang.GUIDE_SHARE: a settled guide for this share of the tail's hair
 REAL_TONE = '36251c'                # the Warden's hairTone in the Face Creator (render.py --tone example)
 REAL_SKIN = 'efcfb9'                # the Warden's skinTone
 REAL_COPIES = 2                     # each guide drawn as this many fibres 1.5 mm apart, sharing its hairs (photo_render's COPY_MM)
 
 
-def settle(starts, w, fixed, fixed_w, head, cache, log):
+def settle(starts, w, fixed, fixed_w, head, cache, log, tie=None):
     """Hair let go and left to come to rest (hang_rods: inextensible rods pinned at the root, gravity against bending,
     the head and body as a signed distance field, and the hair already laid as a fixed fill it lies on). This is a hang,
     not a pull: nothing is drawn anywhere, the hair only falls (loose_hang.py's settings, LOOSE)."""
@@ -183,8 +184,16 @@ def settle(starts, w, fixed, fixed_w, head, cache, log):
     surf = SF.Surface(SF.load_head(head)); body = json.load(gzip.open(head))['bodies']['mannequin']
     hsdf = LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
     import hair_volume as HV
-    vol = fixed_w * HR.HAIR_AREA_MM2 * 2.0
-    Xr, rep = HR.solve(X0, n, hsdf, sg, hairs=w, under=(fixed, vol), passes=L['passes'], gravity=L['gravity'], bend=L['bend'],
+    under = None if fixed is None else (fixed, fixed_w * HR.HAIR_AREA_MM2 * 2.0)
+    hold = None; fw = None
+    if tie is not None:
+        # the elastic: each hair's node nearest the tie's centre is held there for the whole settle and takes the
+        # tension, as the root does (hang_rods' TIE); in the tie the fill does not push (the elastic packs it past rest)
+        dd = np.linalg.norm(np.nan_to_num(X0) - tie[None, None], axis=2); dd[np.isnan(X0[..., 0])] = 9
+        ke = np.argmin(np.where(np.arange(nmax)[None] < n[:, None], dd, 9), axis=1)
+        hold = (ke, X0[np.arange(len(n)), ke], L['passes'] + 1, True)
+        fw = np.clip((np.arange(nmax)[None] - ke[:, None] - 1) / 3.0, 0, 1)
+    Xr, rep = HR.solve(X0, n, hsdf, sg, hairs=w, under=under, hold=hold, fill_w=fw, passes=L['passes'], gravity=L['gravity'], bend=L['bend'],
                        bend_tip=L['bend_tip'], clear=L['clear_mm'] * MM, friction=L['friction'], fill_rest=HV.PACKING,
                        fill_voxel=L['fill_voxel_mm'] * MM, mm=MM, log=log)
     log('settle ' + json.dumps({k: v for k, v in rep.items() if not isinstance(v, np.ndarray)}, default=float))
@@ -203,16 +212,18 @@ def real_render(head, paths, hairs, out, name, size=750, views=((180, 'back'), (
     RD.HEAD_CLOUD = SF.load_head(head); surf = SF.Surface(RD.HEAD_CLOUD); RD.SCALP_F = SF.build(surf)
     body = json.load(gzip.open(head))['bodies']['mannequin']
     rng = np.random.default_rng(7); fib = []; hh = []
+    wmed = float(np.median(hairs))
     for p, w in zip(paths, hairs):
         if len(p) < 3:
             continue
         s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
-        for c in range(REAL_COPIES):
+        nc = max(REAL_COPIES, int(round(REAL_COPIES * w / wmed)))                  # a guide carrying more hair is drawn as more fibres
+        for c in range(nc):
             t = np.linspace(0, s_[-1] * (1 - 0.1 * rng.random()), 150)
             q = np.c_[[np.interp(t, s_, p[:, k]) for k in range(3)]].T
             if c:
                 d = rng.normal(size=3); q = q + (d / np.linalg.norm(d) * 1.5 * MM)[None] * np.minimum(1, t / (10 * MM))[:, None]
-            fib.append(q); hh.append(w / REAL_COPIES)
+            fib.append(q); hh.append(w / nc)
     fib = np.array(fib); hh = np.array(hh)
     row = []
     for az, lab in views:
@@ -292,9 +303,26 @@ def main():
         P2s = SC.cached(cache, 'xc-step2-topdown', k2b, lambda: brush_down(roots[it], log, under=under, tail=(zl, cen, rad)), keep=2)
         # then let go: it comes to rest on the gathered hair, the tail and the shoulders (John: "picture perfect with
         # real hair": a drawn fall stood off as a box over the tail)
-        Fx = np.concatenate([q[::1] for q in P2]); Fw = np.concatenate([np.full(len(q), wh[i]) for i, q in zip(il, P2)])
+        # the tail let hang from the elastic (John: "middle tail needs to be wider and the shape of the tail is not
+        # correct": drawn, it hung as a round rod to a point). The gathered hair settles under gravity on the neck and
+        # back, held at the elastic, and the fill spreads it to the width its hair takes at rest. One guide in
+        # TAIL_GUIDE carries its neighbours' hair (loose_hang.GUIDE_SHARE), drawn as copies.
         import loose_hang as LH
-        k2c = (k2b, sorted(LH.LOOSE.items()), SC.src_key(inspect.getsource(settle)), 'v1')
+        gsel = SC.unit_hash(SC.point_keys(roots[il]), 37) < TAIL_GUIDE
+        ig = il[gsel]; wg = wh[ig] * wh[il].sum() / wh[ig].sum()
+        k2t = (k2, sorted(LH.LOOSE.items()), TAIL_GUIDE, SC.src_key(inspect.getsource(settle)), 'tail-v1')
+        t6 = time.time()
+        P2t, trep = SC.cached(cache, 'xc-step2-tail', k2t, lambda: settle([P2[j] for j in np.where(gsel)[0]], wg, None, None, head, cache, log, tie=Fr['tie']), keep=2)
+        tm['tail_settle_s'] = round(time.time() - t6, 1)
+        for i in il:
+            paths[i] = np.zeros((0, 3))
+        for i, q in zip(ig, P2t):
+            paths[i] = q
+        hairs_arr = np.asarray(hairs, float); hairs_arr[il] = 0.0; hairs_arr[ig] = wg; hairs = list(hairs_arr)
+        rep_s['tail_settle'] = {k: (round(float(v), 3) if np.ndim(v) == 0 else None) for k, v in trep.items() if not isinstance(v, (np.ndarray, list, dict))}
+        P2 = P2t; il_f = ig
+        Fx = np.concatenate([q for q in P2]); Fw = np.concatenate([np.full(len(q), wg[j]) for j, q in enumerate(P2)])
+        k2c = (k2b, k2t, sorted(LH.LOOSE.items()), SC.src_key(inspect.getsource(settle)), 'v2')
         t5 = time.time()
         P2b, srep = SC.cached(cache, 'xc-step2-settle', k2c, lambda: settle(P2s, wh[it], Fx, Fw, head, cache, log), keep=2)
         tm['settle_s'] = round(time.time() - t5, 1)
@@ -308,6 +336,8 @@ def main():
     n_tied = len(paths)
     paths = list(paths) + [p.astype(float) for p in G['paths'][kept]]; group += ['kept'] * len(kept); hairs += list(G['hairs'][kept])
     group = np.array(group); hairs = np.array(hairs, float)
+    keep_ = np.array([len(p) >= 2 for p in paths])                                # (tail hair carried by its guide)
+    n_tied = int(keep_[:n_tied].sum()); paths = [p for p, k in zip(paths, keep_) if k]; group = group[keep_]; hairs = hairs[keep_]
     L = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:n_tied]])
     low = np.array([float(height_mm(p[1:40]).min()) for p in paths[:n_tied]])
     rep = dict(step=step, top_share=round(float(wh[top].sum() / wh.sum()), 3), **rep_s,
