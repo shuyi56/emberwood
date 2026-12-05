@@ -298,25 +298,44 @@ def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         U = U + g * (rr - float(d[0]))                                   # (the rope's middle a radius off the skin)
         ax[sd] = (U, rr)
         log('topsy roll %s: %d strands, radius %.1f mm' % ('left' if sd else 'right', m.sum(), rr / MM))
+    # each half gathered into its own rope first (try 3): the hair joins the rope where its combed path comes nearest
+    # the rope's axis, and takes a place in the rope's cross-section (across by where its root lies across the rope,
+    # through by its place in the stack, the further root on top, the square of ranks mapped onto the disc, as the
+    # tie's slots); the rope then turns through half a twist from its start to the tie as one bundle, so a hair that
+    # joins partway takes the rope's twist where it joins. Try 2 spun each hair about the axis while still spread
+    # over the head, and the hairs that joined late swung round a far centre into loops and strays
+    rope_of = {}
+    for sd, (U, rr) in ax.items():
+        idx = np.where(above & (side == sd))[0]
+        t_ = tie - U; tl = np.linalg.norm(t_); tu = t_ / max(tl, 1e-12)
+        d0, g0 = HR._sample(sdf, U[None]); nrm = g0[0] / max(np.linalg.norm(g0[0]), 1e-9)
+        b2 = nrm - (nrm @ tu) * tu; b2 /= max(np.linalg.norm(b2), 1e-12); b1 = np.cross(tu, b2)
+        acr = np.array([(starts[i][0] - U) @ b1 for i in idx]); dep = np.array([arclen(starts[i])[clamp[i]] for i in idx])
+        ux = 2 * np.argsort(np.argsort(acr)) / max(len(idx) - 1, 1) - 1
+        uy = 2 * np.argsort(np.argsort(dep)) / max(len(idx) - 1, 1) - 1
+        sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
+        for n_, i in enumerate(idx):
+            r = starts[i]; c = clamp[i]
+            tq = np.clip(((r[:c + 1] - U) @ tu) / tl, -1, 1)
+            dq = np.linalg.norm((r[:c + 1] - U) - np.outer(tq * tl, tu), axis=1)
+            kj = int(np.argmin(dq + 1e9 * (tq < -0.05)))                 # (nearest the axis, not behind its start)
+            rope_of[i] = (U, tu, tl, b1, b2, rr * sx[n_], rr * sy[n_], kj, max(float(tq[kj]), 0.0))
     for i, (r, c) in enumerate(zip(starts, clamp)):
-        L = arclen(r)[-1]; ka, pa = A[i]
+        L = arclen(r)[-1]
         tail = r[c:] - r[c]
         tail = tail * np.array([TOPSY_NARROW, 1.0, 1.0])
         e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]])        # (mirrored in depth)
-        if above[i] and side[i] in ax:
-            U, rr = ax[side[i]]
-            a0 = U; a1 = tie; t_ = a1 - a0; tl = np.linalg.norm(t_); tu = t_ / max(tl, 1e-12)
-            off = pa - a0; off = off - (off @ tu) * tu
-            if np.linalg.norm(off) > rr:
-                off = off / np.linalg.norm(off) * rr
-            k = max(int(tl / (SEG_MM * MM)) * 2, 6)
-            f = np.linspace(0, 1, k); th = np.pi * (f * f * (3 - 2 * f))
-            # the turn: off rotated about the rope's axis by th (Rodrigues), the axis run from U to the tie
-            cth, sth = np.cos(th)[:, None], np.sin(th)[:, None]
-            rot = off[None] * cth + np.cross(tu, off)[None] * sth + tu[None] * (tu @ off) * (1 - cth)
-            rope = a0 + np.outer(f, t_) + rot
+        if i in rope_of:
+            U, tu, tl, b1, b2, ox, oy, kj, fj = rope_of[i]
+            k = max(int((1 - fj) * tl / (SEG_MM * MM)) * 2, 6)
+            f = np.linspace(fj, 1, k)
+            th = np.pi * (f * f * (3 - 2 * f))
+            off = np.outer(np.cos(th) * ox - np.sin(th) * oy, b1) + np.outer(np.sin(th) * ox + np.cos(th) * oy, b2)
+            rope = U + np.outer(f * tl, tu) + off
             rope[-1] = e
-            q = np.vstack([r[:ka], pa[None] * 0 + rope[0][None] if False else r[ka:ka + 1], rope[1:], e + tail[1:]])
+            # (the join: from the comb to its place in the rope over 15 mm)
+            jn = np.linspace(0, 1, max(int(15 / SEG_MM), 2) + 1)[1:-1, None]
+            q = np.vstack([r[:kj + 1], r[kj] + (rope[0] - r[kj]) * jn, rope, e + tail[1:]])
         else:
             q = np.vstack([r[:c], e[None], e + tail[1:]])
         q = fit_length(q, L)
