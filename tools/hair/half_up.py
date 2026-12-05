@@ -263,8 +263,9 @@ T2_Z = 0.37               # MEASURED panel 4 (grid at 4x, 0.53 mm/px DRAFT scale
 BRUSH_MM = 25.0           # DRAFT: a brush stroke's width; strands rooted this close are combed to hang alike
 
 
-TOPSY_UP_MM = 25.0        # DRAFT: the length of each half-section above the elastic that turns into a roll (a finger's
-                          # width over the gap the tail goes through)
+TOPSY_UP_MM = 75.0        # MEASURED panel 2 (5x grid): each roll runs from the side, (170, 300) and (470, 290), into the
+                          # tie at (330, 380): about 180 px in a 450 px hair width (0.40 of it, 75 mm at 190 mm). Try 1
+                          # turned only the last 25 mm (DRAFT) and the rolls did not read
 TOPSY_NARROW = 0.64       # MEASURED panel 2 (5x grid): the flipped tail hangs 100 px wide in a 450 px hair width (22%,
                           # about 35 mm) against round 12's 55 mm at the same depth: 35 / 55
 
