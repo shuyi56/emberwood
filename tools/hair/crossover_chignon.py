@@ -46,9 +46,10 @@ OVER_MM = 3.0                       # left over right: the left piece lies this 
 HANK_R_MM = 100.0                   # DRAFT: past the hand the held ends arch over to her left and fall clear of the head (panel 1: they fall to one side)
 
 
-def brush_down(roots, log):
+def brush_down(roots, log, under=None, tail=None):
     """Loose hair: each hair from its root over the head, brushed back and down, then hanging straight down once the
-    head turns away under it. Returns one polyline per hair."""
+    head turns away under it. under(P): the height of hair already laid there (mm), which loose hair lies on; tail:
+    (z levels, centres, radii) of a hanging tail it falls round, not through. Returns one polyline per hair."""
     N = len(roots); nstep = int(HAIR_MM / STEP_MM)
     P = on_head(roots, np.full(N, 1.0)); out = np.zeros((N, nstep + 1, 3)); out[:, 0] = P
     trav = np.zeros(N); free = np.zeros(N, bool)
@@ -61,11 +62,27 @@ def brush_down(roots, log):
         d = np.where(free[:, None], down[None], unit(t))
         Q = P + d * STEP_MM * MM; trav += STEP_MM
         on = ~free
-        Q[on] = on_head(Q[on], 1.0 + PILE_PER_MM * trav[on])
+        hq = 1.0 + PILE_PER_MM * trav[on]
+        if under is not None:
+            hq = np.maximum(hq, under(Q[on]) + 1.5)                               # on the hair laid before it
+        Q[on] = on_head(Q[on], hq)
+        if tail is not None and free.any():
+            # hanging free, it falls round the tail: pushed out of the tail's round section at its height
+            zl, cen, rad = tail; f_ = np.where(free)[0]
+            j = np.clip(np.searchsorted(zl, Q[f_, 2]), 0, len(zl) - 1)
+            v = Q[f_, :2] - cen[j]; dv = np.linalg.norm(v, axis=1); lim = (rad[j] + 1.5) * MM
+            bad = dv < lim
+            if bad.any():
+                vv = np.where(dv[bad, None] > 1e-9, v[bad] / np.maximum(dv[bad, None], 1e-12), np.array([0, 1.0])[None])
+                Q[f_[bad], :2] = cen[j[bad]] + vv * lim[bad, None]
         # hanging free, it never comes nearer the head's axis than where it left the head (the neck is narrower)
         P = Q; out[:, k + 1] = P
     log('brush_down: %d hairs, free at the end %.3f' % (N, free.mean()))
-    return list(out)
+    res = []
+    for p in out:                                                                 # cut to length (falling round the tail adds a little)
+        t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / MM
+        res.append(p[:max(int(np.searchsorted(t, HAIR_MM)), 2)])
+    return res
 
 
 def held_up(roots, log):
@@ -141,6 +158,71 @@ def cross_pair(roots, w, side, z_cross, h_base, log):
     return out
 
 
+REAL_TONE = '36251c'                # the Warden's hairTone in the Face Creator (render.py --tone example)
+REAL_SKIN = 'efcfb9'                # the Warden's skinTone
+REAL_COPIES = 2                     # each guide drawn as this many fibres 1.5 mm apart, sharing its hairs (photo_render's COPY_MM)
+
+
+def settle(starts, w, fixed, fixed_w, head, cache, log):
+    """Hair let go and left to come to rest (hang_rods: inextensible rods pinned at the root, gravity against bending,
+    the head and body as a signed distance field, and the hair already laid as a fixed fill it lies on). This is a hang,
+    not a pull: nothing is drawn anywhere, the hair only falls (loose_hang.py's settings, LOOSE)."""
+    import gzip
+    import scalp_field as SF
+    import loose_hang as LH
+    import root_solve as RS
+    import stage_cache as SC
+    HR = RS.HR; L = LH.LOOSE; sg = L['seg_mm'] * MM
+    nmax = int(HAIR_MM / L['seg_mm']) + 2
+    X0 = np.full((len(starts), nmax, 3), np.nan); n = np.zeros(len(starts), int)
+    for i, p in enumerate(starts):
+        t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        q = np.arange(0, t[-1], sg); k = min(len(q), nmax)
+        X0[i, :k] = np.c_[[np.interp(q[:k], t, p[:, c]) for c in range(3)]].T; n[i] = k
+        X0[i, k:] = X0[i, k - 1]
+    surf = SF.Surface(SF.load_head(head)); body = json.load(gzip.open(head))['bodies']['mannequin']
+    hsdf = LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
+    import hair_volume as HV
+    vol = fixed_w * HR.HAIR_AREA_MM2 * 2.0
+    Xr, rep = HR.solve(X0, n, hsdf, sg, hairs=w, under=(fixed, vol), passes=L['passes'], gravity=L['gravity'], bend=L['bend'],
+                       bend_tip=L['bend_tip'], clear=L['clear_mm'] * MM, friction=L['friction'], fill_rest=HV.PACKING,
+                       fill_voxel=L['fill_voxel_mm'] * MM, mm=MM, log=log)
+    log('settle ' + json.dumps({k: v for k, v in rep.items() if not isinstance(v, np.ndarray)}, default=float))
+    return [Xr[i, :n[i]] for i in range(len(n))], rep
+
+
+def real_render(head, paths, hairs, out, name, size=750, views=((180, 'back'), (135, 'back 3/4'), (90, 'side'))):
+    """The hair as real fibres: render.py's Marschner-type shading with colour from melanin, over the clay head
+    and body (the same renderer as the grooms' final renders), in the creator's tones."""
+    import gzip
+    import render as RD
+    import scalp_field as SF
+    from PIL import Image, ImageDraw
+    h = REAL_TONE; RD.FILL_SRGB = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    h = REAL_SKIN; RD.SKIN_SRGB = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    RD.HEAD_CLOUD = SF.load_head(head); surf = SF.Surface(RD.HEAD_CLOUD); RD.SCALP_F = SF.build(surf)
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    rng = np.random.default_rng(7); fib = []; hh = []
+    for p, w in zip(paths, hairs):
+        if len(p) < 3:
+            continue
+        s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        for c in range(REAL_COPIES):
+            t = np.linspace(0, s_[-1] * (1 - 0.1 * rng.random()), 150)
+            q = np.c_[[np.interp(t, s_, p[:, k]) for k in range(3)]].T
+            if c:
+                d = rng.normal(size=3); q = q + (d / np.linalg.norm(d) * 1.5 * MM)[None] * np.minimum(1, t / (10 * MM))[:, None]
+            fib.append(q); hh.append(w / REAL_COPIES)
+    fib = np.array(fib); hh = np.array(hh)
+    row = []
+    for az, lab in views:
+        cv = RD.Canvas(size, az)
+        bg, zb = RD.clay_backdrop(cv, surf, body, 'full')
+        im = Image.fromarray((RD.to_srgb(RD.render_hair(cv, fib, 'full', bg, zb, hh)) * 255).astype(np.uint8))
+        ImageDraw.Draw(im).text((8, 8), lab, fill=(0, 0, 0)); row.append(np.asarray(im))
+    Image.fromarray(np.concatenate(row, 1)).save(os.path.join(out, name + '.png'))
+
+
 def main():
     a = sys.argv[1:]
     head, gather, out = a[:3]
@@ -186,6 +268,39 @@ def main():
         for i, q in zip(il, P2):
             paths[i] = q
         group[il] = 'side_l_front'
+        # the top section let down (John: "don't hold the orange hair up, let it fall down"): brushed back and down over
+        # the gathered hair, lying on it, and hanging round the tail
+        Pl = np.concatenate([q[::3] for q in P2]); hl = height_mm(Pl); ul = unit(Pl - HC)
+        from scipy.ndimage import maximum_filter, gaussian_filter
+        CELL = 2.0
+        def cellix(u_):
+            th_ = np.degrees(np.arccos(np.clip(u_[:, 2], -1, 1))); ph_ = np.degrees(np.arctan2(u_[:, 1], u_[:, 0])) + 180
+            return np.clip((th_ / CELL).astype(int), 0, int(180 / CELL) - 1), np.clip((ph_ / CELL).astype(int), 0, int(360 / CELL) - 1)
+        Hf = np.zeros((int(180 / CELL), int(360 / CELL))); ok = hl < 60
+        np.maximum.at(Hf, cellix(ul[ok]), hl[ok]); Hf = gaussian_filter(maximum_filter(Hf, 3), 1.0)
+        under = lambda Q: Hf[cellix(unit(Q - HC))]
+        tz = Pl[(Pl[:, 2] < Fr['tie'][2] - 15 * MM)]
+        zl = np.linspace(tz[:, 2].min(), Fr['tie'][2], 60); cen = np.zeros((60, 2)); rad = np.zeros(60)
+        for j_ in range(60):
+            m_ = np.abs(tz[:, 2] - zl[j_]) < 4 * MM
+            if m_.sum() > 10:
+                cen[j_] = tz[m_, :2].mean(0); rad[j_] = np.percentile(np.linalg.norm(tz[m_, :2] - cen[j_], axis=1), 98) / MM
+            else:
+                cen[j_] = cen[j_ - 1]; rad[j_] = rad[j_ - 1]
+        it = np.where(top)[0]
+        k2b = (k2, SC.src_key(inspect.getsource(brush_down)), 'fall')
+        P2s = SC.cached(cache, 'xc-step2-topdown', k2b, lambda: brush_down(roots[it], log, under=under, tail=(zl, cen, rad)), keep=2)
+        # then let go: it comes to rest on the gathered hair, the tail and the shoulders (John: "picture perfect with
+        # real hair": a drawn fall stood off as a box over the tail)
+        Fx = np.concatenate([q[::1] for q in P2]); Fw = np.concatenate([np.full(len(q), wh[i]) for i, q in zip(il, P2)])
+        import loose_hang as LH
+        k2c = (k2b, sorted(LH.LOOSE.items()), SC.src_key(inspect.getsource(settle)), 'v1')
+        t5 = time.time()
+        P2b, srep = SC.cached(cache, 'xc-step2-settle', k2c, lambda: settle(P2s, wh[it], Fx, Fw, head, cache, log), keep=2)
+        tm['settle_s'] = round(time.time() - t5, 1)
+        rep_s['settle'] = {k: (round(float(v), 3) if np.ndim(v) == 0 else None) for k, v in srep.items() if not isinstance(v, (np.ndarray, list, dict))}
+        for i, q in zip(it, P2b):
+            paths[i] = q
         rep_s['step2'] = dict(ponytail=dict(elastic_r_mm=M2['rep']['elastic_r_mm'], tail_r_mm=M2['rep']['rope_r_mm'], tail_mm_p5_p50_p95=M2['rep']['tail_mm_p5_p50_p95'],
                                             share=round(float(wh[lo_].sum() / wh.sum()), 3)))
     group = group.tolist()
@@ -212,6 +327,10 @@ def main():
         BW.render(Bb, head, paths, group, hairs, out, 'xc-step%d-coded' % step, coded=True, quick=True)
         BW.render(Bb, head, paths, group, hairs, out, 'xc-step%d-clay' % step, coded=False, quick='--quick' in a)
         tm['render_s'] = round(time.time() - t3, 1)
+    if '--real' in a:
+        t4 = time.time()
+        real_render(head, paths, hairs, out, 'xc-step%d-real' % step)
+        tm['real_render_s'] = round(time.time() - t4, 1)
     tm['total_s'] = round(time.time() - t0, 1); tm['stages'] = SC.report(); rep['timing'] = tm
     json.dump(rep, open(os.path.join(out, 'xc-step%d.json' % step), 'w'), indent=1, default=float)
     print(json.dumps(rep, default=float))
