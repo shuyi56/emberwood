@@ -445,6 +445,11 @@ repeated on more than one garment. The reviewer applies them once John merges th
   through coils, spirals, flat rings, whorls and alternating hands (w20 to w31, 02:31Z to 06:32Z), each fixing one number and breaking
   another, and ended as four C-loops each in its own quarter: four humps with creases 8 mm deep, a scalloped outline and 20% voids,
   where the photo is one twisted tail wrapped round the tie in laps that span the whole bun (08:31Z).
+- **Also seen (2026-12-04 09:41Z to 2026-12-05 04:06Z, 5 by John):** a coil that began 100 mm round an empty well (c1, 09:41Z) and a
+  first turn sunk into a pit 70 mm deep (c4), a flat-faced drum "like a pastry roll" (c5, John, 10:13Z), a coil that reads as seven
+  separate cords with a loose outer loop (lay 6, 15:16Z), locks as separate discs with 10 to 20 mm of air between them and the top
+  half floating 40 to 80 mm off the head hair (lay 9, 23:50Z), a collar standing off the head like a flange (03:28Z), the bun a
+  tall flat slab 121 x 51 mm (03:44Z, John), and loops standing off the core with air between layers (04:06Z).
 - **Spot:** The diff builds a bun, chignon or knot from pieces (ribbons, coils, spirals, loops, one per section) placed against the
   photo's outline or bands, and the head hair does not run on into it.
 - **Fix:** Build in the stylist's order: roots, sections (left, middle, right), pull the whole head back as one sheet, tie, wind one
@@ -465,3 +470,33 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Put the measured value next to every eye proportion before the render: the lower lid's distance below the pupil, the upper
   lid's peak position against mid-pupil, the inner and outer corner angles, the iris diameter, and the caruncle's hue and lightness
   against the photo. Check each in the front view and the three-quarter, with the full face, not the close-up of one corner.
+
+## R027 A gathered section built as locks, ropes or round tubes instead of one wide volume
+
+- **Seen:** 7 rejections on the chignon (2026-12-05 00:52Z to 03:32Z, 4 by John). Side twists were 9 mm wide against the photo's 19
+  (3.9 percent of the hair each) and flew off the head as bars (00:52Z). Only two thin locks were taken for the twists: "gather a lot
+  more hair first" (John, 01:08Z). Four 19 mm twists were the right amount but each was a perfectly round tube (01:32Z), and John
+  said a gathered section is a wide volume, his second correction on gathering (01:35Z). The band gather left bald spots at the lower
+  back because the low hair stood up at a 22 mm root lift and ran to the hand (01:57Z). The twists drew as uniform 28 x 10 mm ellipse
+  tubes (02:11Z). Side hair reached the bun as one tiny lock, a repeat of "gather as wide volumes" (John, 03:32Z).
+- **Spot:** The diff gathers a section of hair (a twist, a band, side hair, a ponytail's top) as a lock, a rope or a tube of
+  fixed cross-section, or takes a count of locks, not the hair of the whole section, and the section's width is not measured.
+- **Fix:** Take the section as everything rooted in its region (a share of the whole head's hair, measured on the photo), let it keep
+  its width as a flat ribbon where it is pulled and gathered only where the hand closes, and check before the render the section's
+  width against the photo, the share of the hair it holds, bare skin behind it, and a cut through it that is not a circle.
+
+## R028 A wound rope or tail driven by a sliding hand or index-matched guides without a stretch limit
+
+- **Seen:** 9 rejections on the chignon's tie and lay (2026-12-04 13:17Z to 23:50Z, all by the thread). The hand held each twist at
+  280 mm and left 100 to 180 mm of every section hanging (t1, 13:17Z). Sections 2 and 3 started under the first and stacked outward
+  (t2, 13:57Z). The inner locks went slack and the hand's slide carried their grip nodes 150 mm into the air with stretch 3.7 (t3,
+  14:05Z), the hold slid back and the end passes took up nothing (t4, 14:10Z), the hand stopped after 0.15 turn with stretch 4.5
+  (t5, 14:14Z). Carrying the rope by increments sprang it 206 mm off the spiral (lay 1, 14:58Z), guides taken by node index
+  stretched it 6x (lay 2, 15:01Z), and snapping each centre to the bare curve stretched the locks 2.9x (lay 3, 15:04Z). One pin per
+  inch left six locks to spring out (lay 4, 15:07Z) and carrying the rope rigidly round the bend left some locks too long and some too
+  short, stretch 15 percent (lay 7, 23:37Z).
+- **Spot:** The diff winds a tail or rope round a form with a hand that slides, grip nodes matched by index, or a rigid carry, and
+  the check after each pass is the outline, not the stretch of the locks.
+- **Fix:** Bound the stretch in the solve itself (a lock may not be longer than its measured length plus a few percent, so no 3x or 6x
+  stretch ever reaches a render), match locks to the path by arc length rather than node index, and print stretch, the turns won, and
+  the length left hanging after every pass. After two passes that fail on the same number, stop and name what holds the rope's end.
