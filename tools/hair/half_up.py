@@ -35,6 +35,10 @@ import stage_cache as SC  # noqa: E402
 
 MM = 1.0 / 219.0
 SECTION_Z = 0.64          # SOURCED: the tops of the ears (brow level, Farkas), the section line from temple to temple
+SIDE_Z = 0.77             # MEASURED panel 1 (grid at 4x): the side partings run as a V from the head's outline 30 px
+SIDE_X = 0.33             # (16 mm) above its widest down to the gather, 115 px (62 mm) above it; on head-v14 the widest
+                          # is z 0.70 at half-width 0.34, so the V starts at z 0.77 at x +-0.33 and closes at the gather.
+                          # In front of the ears the line runs level at SIDE_Z along the temples (the sides hang loose)
 TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
 TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
 FAN_DEG = 16.5            # MEASURED panel 1: the tail's edge half-angle below the gather
@@ -78,6 +82,13 @@ def arclen(p):
 def resample(p, step):
     s = arclen(p); q = np.arange(0, s[-1] + 1e-9, step)
     return np.c_[[np.interp(q, s, p[:, k]) for k in range(3)]].T
+
+
+def section_z(R):
+    """The parting's height under each root: a V seen from the back, from SIDE_Z at the sides down to the gather at
+    the middle of the back (panel 1), level at SIDE_Z in front of the head's middle."""
+    v = TIE_Z + (SIDE_Z - TIE_Z) * np.minimum(np.abs(R[:, 0]) / SIDE_X, 1.0)
+    return np.where(R[:, 1] > 0.0, v, SIDE_Z)
 
 
 def tie_point(H, loose):
@@ -227,7 +238,11 @@ def settle(starts, clamp, w, under, sdf, log, groups=None, n_free=0):
     fw = np.clip((np.arange(N)[None] - clamp[:, None] - 1) / 3.0, 0, 1)
     # the grip: a fist holds the gathered section over GRIP_MM, so the hairs leave it at the angle they were laid
     # (a clamp fixes the direction as well as the place; a single held node let every hair swing to vertical)
-    gw = ((np.arange(N)[None] >= clamp[:, None] - 1) & (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM))).astype(float)
+    # the pull: the top section is drawn tight from its roots to the grip, so each hair lies as a taut line over the
+    # head; a string pulled taut over a surface lies along its geodesic (the shortest way over it), which is the start
+    # path's great circle laid on the skin. Held there (the tension carries its weight), it no longer sags or puffs
+    # (John 2026-12-05: "Pony tail should be a tight triangular pull"; the triangle is the V section)
+    gw = (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM)).astype(float)
     if n_free:                                                          # (the hair left down: brushed flat, nothing held)
         gw[-n_free:] = 0.0
     Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), cohere=None if groups is None else (groups, COHERE * np.clip((np.arange(N)[None] - clamp[:, None] - int(GRIP_MM / SEG_MM)) / 3.0, 0, 1)), passes=L['passes'],
@@ -272,14 +287,14 @@ def main():
     H = SF.load_head(head)
     roots = np.array([s[0] for s in strands]); L = np.array([arclen(s)[-1] / MM for s in strands])
     bang = (L < BANG_LEN_MM)
-    top = (roots[:, 2] > SECTION_Z) & ~bang
+    top = (roots[:, 2] > section_z(roots)) & ~bang
     if STRAIGHT:
         strands = [s_ if b_ else straighten(s_) for s_, b_ in zip(strands, bang)]
     tie = tie_point(H, np.concatenate([s_ for s_, t_, b_ in zip(strands, top, bang) if not t_ and not b_]))
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
     t1 = time.time()
     starts, clamp = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
