@@ -132,7 +132,8 @@ class Sim:
         self.ext = np.zeros_like(self.X)                                           # external force per node, N
         self.t = 0.0
         self.contact_skip = None
-        self.stats = {}
+        self.links = None                                                          # (i, j, rest, k): soft ties between rods (a ribbon's
+        self.stats = {}                                                            # rods tied side by side), k the share corrected per pass
 
     # ------------------------------------------------------------------ one substep
     def substep(self):
@@ -208,6 +209,16 @@ class Sim:
                     lt = np.linalg.norm(relt, axis=1)
                     f = np.minimum(1.0, self.mu_body * push / np.maximum(lt, 1e-12))
                     P[hit] -= relt * f[:, None]
+            # ties between rods (soft, Jacobi): rods of one ribbon held at their places across it
+            if self.links is not None:
+                li, lj, l0, lk = self.links
+                d = P[lj] - P[li]; L = np.linalg.norm(d, axis=1); u = d / np.maximum(L, 1e-12)[:, None]
+                wi, wj = w[li], w[lj]; ws = wi + wj; ok = ws > 0
+                c = np.where(ok, lk * (L - l0) / np.where(ok, ws, 1.0), 0.0)
+                D = np.zeros_like(P); cnt = np.zeros(M)
+                np.add.at(D, li, u * (c * wi)[:, None]); np.add.at(D, lj, -u * (c * wj)[:, None])
+                np.add.at(cnt, li, 1); np.add.at(cnt, lj, 1)
+                P += D / np.maximum(cnt, 1)[:, None]
             # stretch last (hard): one Newton step of every rod's distance constraints at once, a tridiagonal solve per rod
             # (Deul et al. 2018, "Direct position-based solver for stiff rods"). Gauss-Seidel passes left a 60 node chain
             # under 3 N stretched 9 to 14%: rejected by self.

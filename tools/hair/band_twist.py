@@ -100,7 +100,7 @@ def frames(cl):
     return t, a, n
 
 
-def twist_piece(k, P, w, F, step=2.0 * MM):
+def twist_piece(k, P, w, F, step=2.0 * MM, geom=False):
     """One side piece: its twist line, the hairs joining along it, the route round the bun. Returns paths and a report."""
     sgn = 1 if '_l_' in k else -1
     head = [p[:-10] for p in P]                                                    # each hair on the head, root to hand (no stub)
@@ -187,6 +187,8 @@ def twist_piece(k, P, w, F, step=2.0 * MM):
     # the twist lies on the head hair: its centre a half-thickness out from the line (the line is on the sheet)
     lift = np.where(np.arange(len(cl)) <= n_on, bb, bb) * MM
     C = cl + n * lift[:, None]
+    if geom:                                                                      # for ribbon_twist: the line, joins and section
+        return dict(cl=cl, n_on=n_on, js=js, ks=ks, head=head, aa=aa, bb=bb, cum=cum, route=ROUTE[k], sgn=sgn, C=C)
     rng = np.random.default_rng(31 + ORDER.index(k))
     rank = (np.argsort(np.argsort(js)) + 0.5) / len(P)                              # joined later: further out
     out = []
