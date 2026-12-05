@@ -263,6 +263,66 @@ T2_Z = 0.37               # MEASURED panel 4 (grid at 4x, 0.53 mm/px DRAFT scale
 BRUSH_MM = 25.0           # DRAFT: a brush stroke's width; strands rooted this close are combed to hang alike
 
 
+TOPSY_UP_MM = 25.0        # DRAFT: the length of each half-section above the elastic that turns into a roll (a finger's
+                          # width over the gap the tail goes through)
+TOPSY_NARROW = 0.64       # MEASURED panel 2 (5x grid): the flipped tail hangs 100 px wide in a 450 px hair width (22%,
+                          # about 35 mm) against round 12's 55 mm at the same depth: 35 / 55
+
+
+def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
+    """Panel 2, the topsy tail (Lulus "Topsy Ponytail": a hole behind the tie, the tail flipped up and down through it;
+    Missy Sue "Half-up topsy tail": a gap directly above the band, the ends pushed through, then the sides pulled apart
+    to tighten). Passing the tail through the gap turns the hair between the head and the elastic over: each half of
+    the section above the elastic (left and right of the gap) takes a half twist and lies as a roll over the elastic,
+    and the tail comes out under the rolls, against the head. Built as each half a rope: the hair's place across the
+    rope turned through 180 degrees over the last TOPSY_UP_MM before the tie (the rope's radius from its own hair at
+    the grip's packing), then the tail as it hung, from its place mirrored through the bundle (the outer hair now
+    inner), drawn in to panel 2's width. One curve per hair."""
+    out, cl = [], []
+    up = TOPSY_UP_MM * MM
+    A, side, above = [], [], []
+    for r, c in zip(starts, clamp):
+        s_ = arclen(r); ka = int(np.searchsorted(s_, s_[c] - up)); ka = min(max(ka, 1), c)
+        A.append((ka, r[ka])); above.append(r[ka, 2] > tie[2] + 0.3 * up); side.append(r[ka, 0] < tie[0])
+    above = np.array(above); side = np.array(side)
+    ax = {}
+    for sd in (True, False):
+        m = above & (side == sd)
+        if m.sum() < 2:
+            continue
+        U = np.mean([A[i][1] for i in np.where(m)[0]], 0)
+        d, g = HR._sample(sdf, U[None]); g = g[0] / max(np.linalg.norm(g[0]), 1e-9)
+        nh = m.sum() * HAIRS_PER_TOP
+        rr = float(np.sqrt(nh * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM
+        U = U + g * (rr - float(d[0]))                                   # (the rope's middle a radius off the skin)
+        ax[sd] = (U, rr)
+        log('topsy roll %s: %d strands, radius %.1f mm' % ('left' if sd else 'right', m.sum(), rr / MM))
+    for i, (r, c) in enumerate(zip(starts, clamp)):
+        L = arclen(r)[-1]; ka, pa = A[i]
+        tail = r[c:] - r[c]
+        tail = tail * np.array([TOPSY_NARROW, 1.0, 1.0])
+        e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]])        # (mirrored in depth)
+        if above[i] and side[i] in ax:
+            U, rr = ax[side[i]]
+            a0 = U; a1 = tie; t_ = a1 - a0; tl = np.linalg.norm(t_); tu = t_ / max(tl, 1e-12)
+            off = pa - a0; off = off - (off @ tu) * tu
+            if np.linalg.norm(off) > rr:
+                off = off / np.linalg.norm(off) * rr
+            k = max(int(tl / (SEG_MM * MM)) * 2, 6)
+            f = np.linspace(0, 1, k); th = np.pi * (f * f * (3 - 2 * f))
+            # the turn: off rotated about the rope's axis by th (Rodrigues), the axis run from U to the tie
+            cth, sth = np.cos(th)[:, None], np.sin(th)[:, None]
+            rot = off[None] * cth + np.cross(tu, off)[None] * sth + tu[None] * (tu @ off) * (1 - cth)
+            rope = a0 + np.outer(f, t_) + rot
+            rope[-1] = e
+            q = np.vstack([r[:ka], pa[None] * 0 + rope[0][None] if False else r[ka:ka + 1], rope[1:], e + tail[1:]])
+        else:
+            q = np.vstack([r[:c], e[None], e + tail[1:]])
+        q = fit_length(q, L)
+        out.append(q); cl.append(int(np.argmin(np.linalg.norm(q - e, axis=1))))
+    return out, np.array(cl)
+
+
 def fit_length(q, L):
     """The strand cut, or drawn on along its last direction, to length L (a hair keeps its own length)."""
     sq = arclen(q)
@@ -465,6 +525,9 @@ def main():
         starts2, clamp2, slots2 = SC.cached(cache, 'hu-start2', k2, lambda: start_shapes(strands, side, t2in, sdf, HR, log, r_grip=r_side * MM, back_deg=back2))
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
+    if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, SC.src_key(inspect.getsource(topsy)))
+        starts, clamp = SC.cached(cache, 'hu-topsy', k_start, lambda: topsy(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
     under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
