@@ -48,6 +48,7 @@ HAND_W_MM = 78.0                # ANSUR II (2012), women: median hand breadth 78
 HAND_R_MM = 65.0                # DRAFT: the hand meets the bun's rim, half the photo's 101 mm bun plus 15 mm
 STUB_MM = 50.0                  # the length shown past the hand (held, not yet twisted)
 HEAD_C = np.array([0.0, 0.05, 0.5])   # the head's centre for "outward" (bun_tie.side_twists uses the same)
+FLAT_MM = 1.5                   # DRAFT: the height over the skin of hair brushed up flat (a few hairs' layers)
 LIFT = 0.25                     # DRAFT: the share of its way over which a hair rises from the head into the hand's flat band
 PIECES = ('side_l_rear', 'side_l_front', 'side_r_rear', 'side_r_front')
 
@@ -115,6 +116,7 @@ def gather_bands(hp, wh, sec, tie):
             hgt = np.linalg.norm(p - HEAD_C, axis=1) - head_r(p)
             if len(hgt) > 7:
                 hgt = np.convolve(np.pad(hgt, 3, mode='edge'), np.ones(7) / 7, mode='valid')
+            hgt = flatten(hgt, p[0, 2] - S[2])
             g = p + (sm(0.0, 1.0, f) * (U[q] - u[q]))[:, None] * a[None]
             g = HEAD_C + (g - HEAD_C) / np.linalg.norm(g - HEAD_C, axis=1, keepdims=True) * (head_r(g) + hgt)[:, None]
             bl = sm(1.0 - LIFT, 1.0, f)[:, None]
@@ -126,7 +128,16 @@ def gather_bands(hp, wh, sec, tie):
                       ratio=round(W / T, 1), hand_from_tie_mm=round(float(np.linalg.norm(S - tie) / MM), 1))
     m = np.where(sec == 'middle')[0]
     for h in m:
-        p = hp[h]; tg = p[-1] - p[-2]; tg /= np.linalg.norm(tg)
+        p = hp[h].copy()
+        k = flatten(np.ones(1), p[0, 2] - tie[2])[0]
+        if k < 0.999:                                                             # brushed up to the elastic: flat on the skin until near it
+            f = arclen(p); f /= max(f[-1], 1e-9)
+            hgt = np.linalg.norm(p - HEAD_C, axis=1) - head_r(p)
+            new = flatten(hgt, p[0, 2] - tie[2])
+            bl = sm(0.8, 1.0, f)                                                  # the last fifth rises to the elastic as before
+            hn = new * (1 - bl) + hgt * bl
+            p = HEAD_C + (p - HEAD_C) / np.linalg.norm(p - HEAD_C, axis=1, keepdims=True) * (head_r(p) + hn)[:, None]
+        tg = p[-1] - p[-2]; tg /= np.linalg.norm(tg)
         out[h] = np.vstack([p, p[-1] + np.linspace(0, STUB_MM * MM * 0.6, 7)[1:, None] * tg[None]])
     rep['middle'] = dict(hairs=round(float(wh[m].sum())), note='brushed to the elastic, round there as an elastic is')
     return out, stations, rep
@@ -146,6 +157,16 @@ def head_r(P):
     dd, nb = _HR['tree'].query(u, k=32)
     w = 1.0 / (dd + 2e-3)
     return (w * _HR['r'][nb]).sum(1) / w.sum(1)
+
+
+def flatten(hgt, dz):
+    """A hair's height over the skin once brushed. Rooted above its hand it keeps the blow-dry's root lift (it falls to
+    the hand); rooted below it, it is brushed up against its growth and pressed flat onto the head (the photo's nape and
+    the hair behind her ears lie smooth to the head). Standing up at the lift and running up to the hand left the skin
+    under it bare: 119 hairs per 3 mm spot behind the ear against 639 in the old gather (band 1, John: "What are the bald
+    spots"). dz: root height minus the hand's, head units."""
+    k = float(sm(-0.03, 0.03, dz))
+    return np.asarray(hgt) * k + (1 - k) * FLAT_MM * MM
 
 
 def SF_unit(m):
@@ -220,7 +241,7 @@ def main():
     sec, srep = SC.cached(cache, 'band-sections', (hk, SIDE_SHARE, SC.src_key(inspect.getsource(sections))), lambda: sections(hp, wh), keep=2)
     print('sections', json.dumps(srep), file=sys.stderr)
     paths, stations, brep = SC.cached(cache, 'band-gather', (hk, SC.arr_key(tie), SC.arr_key(sec == 'middle', np.char.startswith(sec, 'side_l')),
-                                                              HAND_W_MM, HAND_R_MM, STUB_MM, LIFT, LR.PHI_LOOSE, SC.src_key(inspect.getsource(head_r)), LR.HAIR_AREA,
+                                                              HAND_W_MM, HAND_R_MM, STUB_MM, LIFT, FLAT_MM, SC.src_key(inspect.getsource(flatten)), LR.PHI_LOOSE, SC.src_key(inspect.getsource(head_r)), LR.HAIR_AREA,
                                                               SC.src_key(inspect.getsource(gather_bands))),
                                        lambda: gather_bands(hp, wh, sec, tie), keep=2)
     kept = np.where(G['groups'] == 'kept')[0]
