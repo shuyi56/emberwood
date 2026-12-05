@@ -62,11 +62,17 @@ OPEN_M = LB.OPEN_M
 HAND_CLAMP_M = 0.075            # the winding hand does not drop below the head hair's height this far from the tie
 SETTLE_S = 4.0
 TWIST_LINE_Z = 0.80             # DRAFT: the twist's own line is the mean of the side hair rooted below this (just above the ear)
-SIDE_TOP_Z = 0.92               # DRAFT: the side sections reach this high (the photo's twist starts 0.451 units above the lobe; hair
-                                # rooted above it sweeps back with the back section, as the photo's crown does)
 TWIST_SIDE_TURNS_PER_M = 11.4   # MEASURED on reference-chignon5: about 1.5 turns show over the twist's 132 mm
 TWIST_OVER_DEG = 170.0          # DRAFT: how far round the bun each twist is wrapped before it is pinned under (Cut Out + Keep step 10)
-EAR_Y = 0.08                    # DRAFT: the ear-to-ear parting, head units behind the head's centre line (bun_flow_sheet.EAR_Y)
+SIDE_SHARE = 2.0 / 3.0          # ghd "twisted low knot" step 6: "Split the whole head into three sections, and tie the middle section":
+                                # a third of the hair each (three sections is the source, equal thirds the reading). John, 2026-12-05:
+                                # "you only took two thin locks, you need to gather a lot more hair first" (11% then 25.5% a side before)
+TWIST_UNDER_DEG = 150.0         # DRAFT: how far round under the bun an under piece runs to its grip "at the other side" (ghd step 10)
+# ghd steps 8 to 11: each side split in two; her left: the piece nearest the bun over, the remaining piece under; her right:
+# the first piece under, the final piece over. (side, piece, route), in the order they are laid.
+STRANDS = ((1, 'rear', 'over'), (1, 'front', 'under'), (-1, 'rear', 'under'), (-1, 'front', 'over'))
+TWIST_SIDE_PHI = LR.PHI_LOOSE   # a twisted piece at loose packing ("gently pull on the edges for a softer, fuller twist"): a sixth of the
+                                # hair comes to the photo's 19 mm
 
 
 def sm(a, b, x):
@@ -638,16 +644,17 @@ def hairs_on_wisps(Xw, rw, rod, idx, wisp, P, base, tie_r, rem, ring_c, c0_coil)
     return out
 
 
-def side_twists(hp_side, wh_side, hair_mm, M, Xb, rb, coll, cloud, log):
+def side_twists(hp_side, wh_side, piece, hair_mm, M, Xb, rb, coll, cloud, log):
     """The two side sections as twists (Cut Out + Keep, "twist wrap chignon", steps 9 to 12: each side is twisted, laid across
     the top of the bun, wrapped round the far side and pinned under it; ghd "twisted low knot": twisted backwards and looped
     over the bun). Geometry, not a solve (DRAFT): each twist is a rope of the section's own hairs at loose packing (van Wyk
     start, PHI_LOOSE: "gently pull on the edges for a softer, fuller twist"), its hairs on helices at the turns measured
     on the photo (Hearle: tan(angle) = 2 pi r T). Each hair keeps its own swept-back line from its root until it comes
     nearest the twist, joins it there and runs on with it to its own length. Xb, rb: the laid bun's lock nodes (coil, m).
-    Returns paths (head units), their side (+1 her left, -1 her right) and a report."""
+    piece: 'rear' (nearest the bun) or 'front' per hair; the four strands and their routes are STRANDS.
+    Returns paths (head units), each hair's design group and a report."""
     from scipy.spatial import cKDTree
-    out = [None] * len(hp_side); side = np.where(hp_side[:, 0, 0] > 0, 1, -1); rep = {}
+    out = [None] * len(hp_side); side = np.where(hp_side[:, 0, 0] > 0, 1, -1); rep = {}; grp = np.array([''] * len(hp_side)).astype('U12')
     bx = Xb[:, 0] * 1000; by = Xb[:, 1] * 1000; bz = (Xb[:, 2] + rb) * 1000
     cx, cy = float(np.median(bx)), float((by.max() + by.min()) / 2); W = float(bx.max() - bx.min()); Hh = float(by.max() - by.min())
     tree = cKDTree(np.c_[bx, by])
@@ -658,24 +665,32 @@ def side_twists(hp_side, wh_side, hair_mm, M, Xb, rb, coll, cloud, log):
         h = coll.height(x / 1000, y / 1000) * 1000
         return max(h, float(np.percentile(bz[idx], 75))) if idx else h
     ctree = cKDTree(cloud)
-    lines = {}
-    for sgn in (1, -1):
-        m = side == sgn
+    lines = []
+    for sgn, pc, route in STRANDS:
+        m = (side == sgn) & (piece == pc)
+        grp[m] = 'side_%s_%s' % ('l' if sgn > 0 else 'r', pc)
         if not m.any():
             continue
-        n_h = float(wh_side[m].sum()); r_tw = float(np.sqrt(n_h * LR.HAIR_AREA / LR.PHI_LOOSE / np.pi)) * 1000   # mm
+        n_h = float(wh_side[m].sum()); r_tw = float(np.sqrt(n_h * LR.HAIR_AREA / TWIST_SIDE_PHI / np.pi)) * 1000   # mm
         low = m & (hp_side[:, 0, 2] < TWIST_LINE_Z)                                # the twist rolls up along the section's lower edge, above the ear
         L = np.average(hp_side[low], axis=0, weights=wh_side[low])                # that edge's own mean line, head units
         S = L[4]
         # the bun's top on this twist's own side, then over the top to the far side and under
-        ph0 = np.radians(90.0 - sgn * 25.0); ph = ph0 + sgn * np.radians(np.linspace(0, TWIST_OVER_DEG, 60))
         tfr = np.linspace(0, 1, 60)
-        ox = cx + 0.72 * W / 2 * np.cos(ph); oy = cy + 0.72 * Hh / 2 * np.sin(ph)
-        oz = np.array([bun_top(x, y) for x, y in zip(ox, oy)]) + 0.8 * r_tw
-        hz = np.array([coll.height(x / 1000, y / 1000) * 1000 for x, y in zip(ox, oy)]) + 0.8 * r_tw
-        oz = oz + (hz - oz) * sm(0.8, 1.0, tfr)                                   # the end is tucked under
-        if sgn == -1 and 1 in lines:                                              # the second twist rides over the first where they cross
-            d, _ = cKDTree(lines[1][:, :2]).query(np.c_[ox, oy]); oz = oz + 1.6 * r_tw * (1 - sm(0.5 * r_tw, 2.5 * r_tw, d))
+        if route == 'over':
+            ph0 = np.radians(90.0 - sgn * 25.0); ph = ph0 + sgn * np.radians(np.linspace(0, TWIST_OVER_DEG, 60))
+            ox = cx + 0.72 * W / 2 * np.cos(ph); oy = cy + 0.72 * Hh / 2 * np.sin(ph)
+            oz = np.array([bun_top(x, y) for x, y in zip(ox, oy)]) + 0.8 * r_tw
+            hz = np.array([coll.height(x / 1000, y / 1000) * 1000 for x, y in zip(ox, oy)]) + 0.8 * r_tw
+            oz = oz + (hz - oz) * sm(0.8, 1.0, tfr)                               # the end is tucked under
+        else:
+            # under: from the bun's own side just below its widest, round its lower rim on the head hair to the far side,
+            # lying against the rim (its centre 0.6 of its radius outside the bun's edge)
+            ph0 = np.radians(90.0 - sgn * 105.0); ph = ph0 - sgn * np.radians(np.linspace(0, TWIST_UNDER_DEG, 60))
+            ox = cx + (W / 2 + 0.6 * r_tw) * np.cos(ph); oy = cy + (Hh / 2 + 0.6 * r_tw) * np.sin(ph)
+            oz = np.array([coll.height(x / 1000, y / 1000) * 1000 for x, y in zip(ox, oy)]) + 0.8 * r_tw
+        for prev in lines:                                                        # a later twist rides over an earlier one where they cross
+            d, _ = cKDTree(prev[:, :2]).query(np.c_[ox, oy]); oz = oz + 1.6 * r_tw * (1 - sm(0.5 * r_tw, 2.5 * r_tw, d))
         over = np.c_[ox, oy, oz]
         E1 = BW.to3d(M, over[0, 0], over[0, 1], over[0, 2])
         c = np.array([0.0, 0.05, 0.5]); uS = S - c; uE = E1 - c; rS = np.linalg.norm(uS); rE = np.linalg.norm(uE); uS /= rS; uE /= rE
@@ -698,14 +713,14 @@ def side_twists(hp_side, wh_side, hair_mm, M, Xb, rb, coll, cloud, log):
         arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(cl, axis=0), axis=1))]
         sa = np.arange(0, arc[-1], 2.0); cl = np.stack([np.interp(sa, arc, cl[:, j]) for j in range(3)], -1)
         L_head = float(np.interp(79, np.arange(len(arc)), arc))
-        lines[sgn] = cl
+        lines.append(cl[int(L_head / 2.0):])
         tg = np.gradient(cl, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True)
         e1 = np.zeros_like(cl); v = np.array([0, 0, 1.0]) - tg[0] * tg[0, 2]; e1[0] = v / np.linalg.norm(v)
         for i in range(1, len(cl)):
             v = e1[i - 1] - tg[i] * (e1[i - 1] @ tg[i]); e1[i] = v / np.linalg.norm(v)
         e2 = np.cross(tg, e1)
         ktree = cKDTree(cl[:int(L_head / 2.0)])
-        rng = np.random.default_rng(7 if sgn > 0 else 11)
+        rng = np.random.default_rng(7 + len(lines))
         cl_h = BW.to3d(M, cl[:, 0], cl[:, 1], cl[:, 2])                            # the twist's line, head units
         n_on = int(L_head / 2.0)
         joined = []
@@ -737,11 +752,11 @@ def side_twists(hp_side, wh_side, hair_mm, M, Xb, rb, coll, cloud, log):
             tw_p = cl[ii] * (1 - b) + tw_p * b
             pth = np.vstack([own, tw_p[1:]])
             out[h] = BW.to3d(M, pth[:, 0], pth[:, 1], pth[:, 2]); joined.append(float(d0))
-        rep['L' if sgn > 0 else 'R'] = dict(hairs=round(n_h), twist_width_mm=round(2 * r_tw, 1), on_head_mm=round(L_head, 1), length_mm=round(float(sa[-1]), 1),
+        rep[('L' if sgn > 0 else 'R') + ' ' + pc + ' ' + route] = dict(hairs=round(n_h), twist_width_mm=round(2 * r_tw, 1), on_head_mm=round(L_head, 1), length_mm=round(float(sa[-1]), 1),
                                               helix_deg=round(float(np.degrees(np.arctan(2 * np.pi * r_tw / 1000 * TWIST_SIDE_TURNS_PER_M))), 1),
                                               root_to_twist_mm_p50_p95=[round(float(v), 1) for v in np.percentile(joined, [50, 95])] if joined else None)
     log('side twists: %s' % json.dumps(rep))
-    return out, side, rep
+    return out, grp, rep
 
 
 def main():
@@ -776,7 +791,14 @@ def main():
     # +x her left. They are twisted back over the bun afterwards (side_twists).
     side_all = np.zeros(len(hp), bool)
     if '--sides' in a:
-        side_all = (hp[:, 0, 1] < EAR_Y) & (hp[:, 0, 2] < SIDE_TOP_Z)
+        # partings run from the crown: a section is a sector of root azimuth about the crown, sized by hair count
+        yc = float(np.average(hp[:, 0, 1], weights=wh))
+        ang = np.degrees(np.arctan2(np.abs(hp[:, 0, 0]), -(hp[:, 0, 1] - yc)))    # 0 at the front centre, 180 at the nape
+        o = np.argsort(ang); cw = np.cumsum(wh[o]) / wh.sum()
+        a_side = float(ang[o][np.searchsorted(cw, SIDE_SHARE)]); a_half = float(ang[o][np.searchsorted(cw, SIDE_SHARE / 2)])
+        side_all = ang < a_side
+        piece_side = np.where(ang[side_all] < a_half, 'front', 'rear')
+        print('sections: partings at %.1f and %.1f degrees from the front centre; middle %.1f%%, each side piece %.1f%%' % (a_half, a_side, 100 * wh[~side_all].sum() / wh.sum(), 100 * wh[side_all].sum() / wh.sum() / 4), file=sys.stderr)
     hp_side, wh_side, way_side = hp[side_all], wh[side_all], way[side_all]
     hp, wh, way = hp[~side_all], wh[~side_all], way[~side_all]
     rem = np.maximum(hair_mm - way, 5.0) / 1000.0
@@ -862,11 +884,11 @@ def main():
     group = np.array(['middle'] * len(hp)).astype('U12')                           # the bun: one design part; the twists get their own colours
     n_bun = len(paths)
     if len(hp_side):
-        tw, tside, rep['side_twists'] = SC.cached(cache, 'tie-twists', (SC.arr_key(hp_side, wh_side), SC.arr_key(ST['X'], ST['r']), hair_mm, TWIST_SIDE_TURNS_PER_M, TWIST_OVER_DEG,
+        tw, tside, rep['side_twists'] = SC.cached(cache, 'tie-twists', (SC.arr_key(hp_side, wh_side), SC.arr_key(ST['X'], ST['r']), hair_mm, TWIST_SIDE_TURNS_PER_M, TWIST_OVER_DEG, TWIST_UNDER_DEG, TWIST_SIDE_PHI, TWIST_LINE_Z, STRANDS, SC.arr_key(piece_side == 'rear'),
                                                                       SC.src_key(inspect.getsource(side_twists))),
-                                                  lambda: side_twists(hp_side, wh_side, hair_mm, M, ST['X'], ST['r'], coll, G['head_paths'][::3, :135:3].reshape(-1, 3).astype(float), log), keep=3)
+                                                  lambda: side_twists(hp_side, wh_side, piece_side, hair_mm, M, ST['X'], ST['r'], coll, G['head_paths'][::3, :135:3].reshape(-1, 3).astype(float), log), keep=3)
         paths += [np.asarray(p, float) for p in tw]
-        group = np.r_[group, np.where(tside > 0, 'side_l_front', 'side_r_front')]
+        group = np.r_[group, tside]
     kept = np.where(G['groups'] == 'kept')[0]
     paths += [p.astype(float) for p in G['paths'][kept]]
     group = np.r_[group, np.array(['kept'] * len(kept))]
