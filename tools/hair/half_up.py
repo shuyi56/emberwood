@@ -42,6 +42,7 @@ SIDE_X = 0.33             # (16 mm) above its widest down to the gather, 115 px 
                           # is z 0.70 at half-width 0.34, so the V starts at z 0.77 at x +-0.33 and closes at the gather.
                           # In front of the ears the line runs level at SIDE_Z along the temples (the sides hang loose)
 PHI_GRIP = 0.5            # SOURCED: pull_solve.TIE_PACKING, a gathered section held tight (chignon_ponytail PHI_TIE)
+HAIRS_PER_TOP = 1.0       # (set by main: the hairs each gathered strand carries)
 A_HAIR_MM2 = 0.00385      # one hair's section, 70 um (Robbins ch. 9; hang_rods HAIR_AREA_MM2)
 TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
 TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
@@ -103,7 +104,7 @@ def tie_point(H, loose, off_mm=TIE_OFF_MM):
     if loose is not None and len(loose):
         q = loose[(np.abs(loose[:, 0]) < 15 * MM) & (np.abs(loose[:, 2] - TIE_Z) < 5 * MM)]
         if len(q):
-            p[1] = max(p[1], float(np.percentile(q[:, 1], 95)))
+            p[1] = max(p[1], float(np.percentile(q[:, 1], 50)))   # (the hair under the bundle, not the outer 5%: it sat 6 mm out, round 7)
     return p + np.array([0, 1, 0]) * off_mm * MM
 
 
@@ -116,7 +117,7 @@ def onto_head(Q, lift, sdf, HR):
     return Q
 
 
-def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0):
+def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_deg=FAN_BACK_DEG):
     """Each top hair: from its root combed over the skin to the gather (a great circle about the head's middle, laid
     at its pile height), then out of the grip in the measured cone, carrying its own wave (its old shape's sway off
     its own chord) for the rest of its length. One curve per hair, root to tip."""
@@ -140,13 +141,36 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0):
         f = np.linspace(0, 1, k)
         U = (np.sin((1 - f) * om)[:, None] * u0 + np.sin(f * om)[:, None] * ut) / max(np.sin(om), 1e-9)
         Q = HCc + U * rt
-        lift = (PILE_MM[0] + (PILE_MM[1] - PILE_MM[0]) * dk[j]) * MM * np.minimum(1, f * 8) + 0.0
+        lift = PILE_MM[0] * MM * np.minimum(1, f * 8)
         if lay is not None:                                                # (over the hair left down: on its outer face)
             nb = lay[0].query_ball_point(Q, 10 * MM)
             over = np.array([np.percentile(lay[1][b], 90) if len(b) > 3 else 0.0 for b in nb])
             lift = np.maximum(lift, (over + PILE_MM[0] * MM) * np.minimum(1, f * 8))
         Q = onto_head(Q, lift, sdf, HR); Q[0] = p[0]
-        appr.append((j, i, Q))
+        appr.append((j, i, Q, lift))
+    # the stack into the grip, from the hair crossing each distance (ponytail_flow's rule: the stack's thickness is
+    # the flux through the circle round the tie): H(s) = N(s) a / (phi(s) W(s)), s the distance left to the grip
+    # along the hair, N(s) the hairs still on their way at s, W(s) the arc they arrive over (their spread of bearing
+    # times s, never narrower than the bundle), phi rising from loose 0.165 to the grip's PHI_GRIP over the last
+    # 60 mm (ponytail_flow PHI_LOOSE, PHI_NEAR_MM). Each hair lies at its place in the stack: hair from further roots
+    # on top. A flat 6 mm sheet that met a 26 mm bundle in the last 5 mm made the boxy top and the step (round 6)
+    Lh_ = np.array([arclen(q)[-1] for _, _, q, _ in appr])
+    dv0 = np.array([q[max(len(q) - 4, 0)] - tie for _, _, q, _ in appr])
+    al0 = np.arctan2(dv0[:, 0], dv0[:, 2]); span = max(np.ptp(np.percentile(al0, [5, 95])), 0.3)
+    Ntot = len(appr); hl = HAIRS_PER_TOP
+    Ls_ = np.sort(Lh_)
+    rL = np.argsort(np.argsort(Lh_)) / max(Ntot - 1, 1)
+    def H_of(sd):
+        Ncross = (Ntot - np.searchsorted(Ls_, sd)) * hl
+        phi = 0.165 + (PHI_GRIP - 0.165) * np.clip(1 - sd / (60 * MM), 0, 1)
+        W = np.maximum(span * sd, 2 * r_grip)
+        return Ncross * A_HAIR_MM2 * MM * MM / (phi * W)
+    for n_, (j, i, Q, lift) in enumerate(appr):
+        sd = Lh_[n_] - arclen(Q)
+        rs = (np.searchsorted(Ls_, sd)) / max(Ntot, 1)
+        u = np.clip((rL[n_] - rs) / np.maximum(1 - rs, 1e-6), 0, 1)
+        Q2 = onto_head(Q.copy(), lift + H_of(sd) * u, sdf, HR); Q2[0] = Q[0]
+        appr[n_] = (j, i, Q2)
     # the grip's cross-section: a disc of the gathered hair at its packing (r_grip), square to the tail; each hair
     # takes the slot its approach points to (its bearing round the grip kept, so no hair crosses another), the nearer
     # in, the further out (radius by rank, evenly over the disc). A single point squeezed every hair through one
@@ -158,11 +182,13 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0):
     dv = np.array([q[max(len(q) - 4, 0)] - tie for _, _, q in appr])
     alpha = np.arctan2(dv[:, 0], dv[:, 2])                                  # 0 from straight above, +- from the sides
     ux = 2 * np.argsort(np.argsort(alpha)) / max(len(appr) - 1, 1) - 1
-    dd = np.array([dk[j] for j, _, _ in appr])
+    dd = Lh_
     uy = 2 * np.argsort(np.argsort(dd)) / max(len(appr) - 1, 1) - 1
     sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
     slots = tie + r_grip * (np.outer(sx, [1.0, 0, 0]) + np.outer(sy, [0, 1.0, 0]))
+    slot_l = []
     for (j, i, Q), slot in zip(appr, slots):
+        slot_l.append(slot)
         p = strands[i]; L = arclen(p)[-1]
         Q = Q.copy(); Q[-1] = slot
         Lh = arclen(Q)[-1]
@@ -171,7 +197,7 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0):
             out.append(resample(Q, SEG_MM * MM)); clamp.append(len(out[-1]) - 1); continue
         a = np.radians(FAN_DEG) * (2 * rk[j] - 1)
         dirn = np.cos(a) * down + np.sin(a) * np.array([1.0, 0, 0])
-        dirn = np.cos(np.radians(FAN_BACK_DEG)) * dirn + np.sin(np.radians(FAN_BACK_DEG)) * back
+        dirn = np.cos(np.radians(back_deg)) * dirn + np.sin(np.radians(back_deg)) * back
         dirn /= np.linalg.norm(dirn)
         # its own wave: the old hair's last `rem` of length, its sway off its own chord
         s = arclen(p); seg = p[s >= s[-1] - rem]
@@ -187,7 +213,7 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0):
         full = np.vstack([Q, T[1:]])
         r = resample(full, SEG_MM * MM)
         out.append(r); clamp.append(int(np.argmin(np.linalg.norm(r - slot, axis=1))))
-    return out, np.array(clamp)
+    return out, np.array(clamp), np.array(slot_l)
 
 
 def straighten(p):
@@ -333,7 +359,16 @@ def main():
     k_start = (akey, SC.arr_key(tie), r_grip, K, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
     t1 = time.time()
-    starts, clamp = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, r_grip=r_grip * MM, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
+    global HAIRS_PER_TOP
+    HAIRS_PER_TOP = float(np.median(wt[top]))
+    # the tail lies on the hair under it: it leaves the grip along the back of the head below the tie (the skin's
+    # slope over the 30 mm under it, on the midline), not straight down; straight down left a 6 to 9 mm air wedge
+    # between the tail and the hair below (round 6's cut)
+    sk = lambda z: H[(np.abs(H[:, 0]) < 0.02) & (np.abs(H[:, 2] - z) < 0.01), 1].max()
+    back_deg = -float(np.degrees(np.arctan2(sk(tie[2]) - sk(tie[2] - 30 * MM), 30 * MM)))
+    log('tail leaves along the back: %.1f deg' % back_deg)
+    k_start = k_start + (HAIRS_PER_TOP, back_deg, PHI_GRIP)
+    starts, clamp, slots = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, r_grip=r_grip * MM, back_deg=back_deg, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
     tm['start_s'] = round(time.time() - t1, 1)
     loose = [s for s, t in zip(strands, top) if not t]
     fixed = [s_ for s_, b_ in zip(loose, bang[~top]) if b_] if STRAIGHT else loose
@@ -341,8 +376,10 @@ def main():
     under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
     import hair_volume as HV
     hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
-    k_set = (k_start, 'spray', SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
-    gt_ = lock_groups(ids[top], roots[top])                              # (the spray on the gathered section)
+    k_set = (k_start, 'spray-slots', SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
+    # the spray: the gathered section held as one body, each hair moving with its neighbours in the bundle (8 mm cells
+    # of its place in the grip), so the tail keeps the shape it was combed to and does not part into ribbons
+    gt_ = np.unique(np.floor((slots - tie) / (8 * MM)).astype(int), axis=0, return_inverse=True)[1].ravel()
     t1 = time.time()
     settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(list(starts) + free, np.r_[clamp, np.zeros(len(free), int)], np.r_[wt[top], wt[~top & ~bang]], under, sdf, log,
                                                                          groups=np.r_[gt_, gt_.max() + 1 + np.arange(len(free))], n_free=len(free)))
