@@ -44,6 +44,13 @@ BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands 
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
 GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
 SEG_MM = 5.0
+REAL_HAIRS = 110000.0     # SOURCED: a brown-haired head's count (Robbins, Chemical and Physical Behavior of Human Hair,
+                          # ch. 1: about 110,000 brown, 140,000 blond, 90,000 red). The creator asset's 6 per strand is a
+                          # render coverage (37,380 in all): the fill carried a third of the real hair and could not fan
+WAVE_REST_GAIN = 1.4      # wave_set.REST_AMP_MM / photo_waves' settled 10 mm (CALIBRATED there): the rest wave is
+                          # larger than the hung one because gravity draws it out; the old groom's wave is the hung one
+COHERE = 0.25             # wave_set.COHERE: the spray's hold, each lock's hairs move as one
+FRINGE_LIFT_MM = 9.0      # DRAFT: the fringe lies no further off the skin than the combed top under it (PILE_MM top) + 3 mm
 REAL_TONE = '36251c'
 REAL_SKIN = 'efcfb9'
 
@@ -53,7 +60,8 @@ def load_asset(path):
     c = np.frombuffer(base64.b64decode(d['counts']), '<u2').astype(int)
     P = np.frombuffer(base64.b64decode(d['pos']), '<i2').reshape(-1, 3) * d['q']
     o = np.r_[0, np.cumsum(c)]
-    return [P[o[i]:o[i + 1]].astype(float) for i in range(len(c))], float(d['hairs_per_strand'])
+    ids = np.frombuffer(base64.b64decode(d['ids']), 'u1').reshape(-1, 2)[:, 0].astype(int)   # (lock hash, piece hash)
+    return [P[o[i]:o[i + 1]].astype(float) for i in range(len(c))], float(d['hairs_per_strand']), ids
 
 
 def arclen(p):
@@ -129,7 +137,7 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None):
         if len(seg) < 3:
             seg = p[-3:]
         ch = seg[-1] - seg[0]; chl = np.linalg.norm(ch); chu = ch / max(chl, 1e-9)
-        sway = seg - seg[0] - np.outer((seg - seg[0]) @ chu, chu)
+        sway = (seg - seg[0] - np.outer((seg - seg[0]) @ chu, chu)) * WAVE_REST_GAIN
         tq = (seg - seg[0]) @ chu
         # sway re-expressed square to the new direction (its across part kept across, its depth part kept depth)
         ax = np.cross(dirn, back); ax /= np.linalg.norm(ax); dp = np.cross(ax, dirn)
@@ -141,6 +149,28 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None):
     return out, np.array(clamp)
 
 
+def lock_groups(ids, roots):
+    """Each lock's strands: the asset's lock hash (one byte, so it repeats across the head) split by where the root
+    sits (30 mm cells), so a group is one lock and not every lock that shares its hash."""
+    cell = np.floor(roots / (30 * MM)).astype(int)
+    key = np.c_[ids, cell]
+    return np.unique(key, axis=0, return_inverse=True)[1].ravel()
+
+
+def lay_fringe(p, sdf, HR):
+    """A fringe strand laid onto the combed top: built over the raised top, it stood off the head once the top was
+    combed flat. Its points over the head (above the brow) are brought down to FRINGE_LIFT_MM off the skin, the rest
+    carried down with the last one moved, and the strand cut back to its own length."""
+    d, g = HR._sample(sdf, p); g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+    ex = np.maximum(d - FRINGE_LIFT_MM * MM, 0) * (p[:, 2] > 0.72)
+    k = np.where(p[:, 2] > 0.72)[0]
+    q = p - g * ex[:, None]
+    if len(k) and k[-1] + 1 < len(p):
+        q[k[-1] + 1:] = p[k[-1] + 1:] + (q[k[-1]] - p[k[-1]])
+    L = arclen(p)[-1]; s = arclen(q); keep = s <= L
+    return q[keep] if keep.sum() >= 3 else p
+
+
 def body_sdf(head, cache):
     import scalp_field as SF
     import loose_hang as LH
@@ -148,7 +178,7 @@ def body_sdf(head, cache):
     return LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
 
 
-def settle(starts, clamp, w, under, sdf, log):
+def settle(starts, clamp, w, under, sdf, log, groups=None):
     import loose_hang as LH
     import root_solve as RS
     import hair_volume as HV
@@ -162,7 +192,7 @@ def settle(starts, clamp, w, under, sdf, log):
     # the grip: a fist holds the gathered section over GRIP_MM, so the hairs leave it at the angle they were laid
     # (a clamp fixes the direction as well as the place; a single held node let every hair swing to vertical)
     gw = ((np.arange(N)[None] >= clamp[:, None] - 1) & (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM))).astype(float)
-    Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), passes=L['passes'],
+    Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), cohere=None if groups is None else (groups, COHERE * np.clip((np.arange(N)[None] - clamp[:, None] - int(GRIP_MM / SEG_MM)) / 3.0, 0, 1)), passes=L['passes'],
                        gravity=L['gravity'], bend=L['bend'], bend_tip=L['bend_tip'], clear=L['clear_mm'] * MM,
                        friction=L['friction'], fill_rest=HV.PACKING, fill_every=1,
                        fill_voxel=L['fill_voxel_mm'] * MM, mm=MM, log=log, clamp=clamp)
@@ -196,9 +226,11 @@ def main():
     import scalp_field as SF
     import root_solve as RS
     HR = RS.HR
-    strands, per = load_asset(asset)
+    strands, per_c, ids = load_asset(asset)
+    per = per_c * REAL_HAIRS / (per_c * len(strands))
     strands = [resample(s, SEG_MM * MM) for s in strands]
-    strands = [s for s in strands if len(s) >= 3]
+    ok = np.array([len(s) >= 3 for s in strands]); ids = ids[ok]
+    strands = [s for s, k in zip(strands, ok) if k]
     H = SF.load_head(head)
     roots = np.array([s[0] for s in strands]); L = np.array([arclen(s)[-1] / MM for s in strands])
     bang = (L < BANG_LEN_MM)
@@ -207,7 +239,7 @@ def main():
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), WAVE_REST_GAIN, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
     t1 = time.time()
     starts, clamp = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
@@ -216,11 +248,12 @@ def main():
     under = (np.concatenate(loose), np.full(sum(len(s) for s in loose), per * HR.HAIR_AREA_MM2 * SEG_MM))
     import hair_volume as HV
     hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
-    k_set = (k_start, SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), HV.PACKING, per)
+    k_set = (k_start, SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), HV.PACKING, per, COHERE)
     t1 = time.time()
-    settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(starts, clamp, np.full(len(starts), per), under, sdf, log))
+    settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(starts, clamp, np.full(len(starts), per), under, sdf, log, groups=lock_groups(ids[top], roots[top])))
     tm['settle_s'] = round(time.time() - t1, 1)
     log('settle ' + json.dumps(rep_s, default=float))
+    loose = [lay_fringe(s_, sdf, HR) if b_ else s_ for s_, b_ in zip(loose, bang[~top])]
     paths = list(settled) + loose
     group = np.array(['middle'] * len(settled) + ['side_l_front' if b else 'side_r_rear' for b, t in zip(bang, top) if not t])
     hairs = np.full(len(paths), per)
