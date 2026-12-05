@@ -42,7 +42,7 @@ import lock_bench as LB  # noqa: E402
 
 MM = SF.MM
 SECTIONS = 1                    # one tail (L'Oreal, Wella: the tail is kept whole). Three ropes wound in turn stacked outward: t1, t2
-WISPS = 7                       # a section as a centre wisp and six round it
+WISPS = 19                      # 7 round locks left air no press could close (lay 6 to 10); 19 is the next hexagonal count (1 + 6 + 12)
 SEG = 0.005
 CLOSE_M = 0.08                  # the pressing hand closes on the winding hand over the last 8 cm of free length (DRAFT)
 SWEEP_S = 2.5; SWEEP_G = 40.0   # the ends are smoothed round for 2.5 s with forty times their weight (six left them standing out: t2) (DRAFT: a hand's stroke, not measured)
