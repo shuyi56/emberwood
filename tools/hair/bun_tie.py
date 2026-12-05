@@ -61,6 +61,12 @@ TIE_PACKING = LB.TIE_PACKING
 OPEN_M = LB.OPEN_M
 HAND_CLAMP_M = 0.075            # the winding hand does not drop below the head hair's height this far from the tie
 SETTLE_S = 4.0
+TWIST_LINE_Z = 0.80             # DRAFT: the twist's own line is the mean of the side hair rooted below this (just above the ear)
+SIDE_TOP_Z = 0.92               # DRAFT: the side sections reach this high (the photo's twist starts 0.451 units above the lobe; hair
+                                # rooted above it sweeps back with the back section, as the photo's crown does)
+TWIST_SIDE_TURNS_PER_M = 11.4   # MEASURED on reference-chignon5: about 1.5 turns show over the twist's 132 mm
+TWIST_OVER_DEG = 170.0          # DRAFT: how far round the bun each twist is wrapped before it is pinned under (Cut Out + Keep step 10)
+EAR_Y = 0.08                    # DRAFT: the ear-to-ear parting, head units behind the head's centre line (bun_flow_sheet.EAR_Y)
 
 
 def sm(a, b, x):
@@ -321,7 +327,10 @@ def wind_section(q, W0, frozen, coll, grav, log):
 
 # The lay on a measured spiral (John's choice after five rounds of scripted hands failed, rejections 395 to 399).
 # Photo (ref4, unit = head top to earlobe = 156 mm): bun 0.891 x 0.704 units, eye 0.083 units below the bun's centre.
-LAY = dict(bun_w=0.891 * 0.156, bun_h=0.704 * 0.156, centre_y=0.083 * 0.156,
+# 2026-12-05, reference-chignon5 (John's photo of the bun grown from the head hair): bun 0.648 x 0.658 units, the tie under
+# its upper third so the head hair rolls in over it (Cut Out + Keep: the tail is rolled up underneath itself). The earlier
+# photo (ref4) was 0.891 x 0.704 with the eye 0.083 below the centre.
+LAY = dict(bun_w=0.648 * 0.156, bun_h=0.658 * 0.156, centre_y=-0.658 * 0.156 / 6,
            seat=0.65,                  # DRAFT: the rope's centre this many of its radii above the head hair (0.9 left it standing off: lay 6)
            ramp=0.6 * np.pi,           # DRAFT: the rope leaves the tie and reaches the loop over the first 108 degrees
            smooth_s=0.0, stroke_n=0.004, squeeze_n=0.05, lay_s=14.0, press_node_n=0.02,
@@ -629,6 +638,112 @@ def hairs_on_wisps(Xw, rw, rod, idx, wisp, P, base, tie_r, rem, ring_c, c0_coil)
     return out
 
 
+def side_twists(hp_side, wh_side, hair_mm, M, Xb, rb, coll, cloud, log):
+    """The two side sections as twists (Cut Out + Keep, "twist wrap chignon", steps 9 to 12: each side is twisted, laid across
+    the top of the bun, wrapped round the far side and pinned under it; ghd "twisted low knot": twisted backwards and looped
+    over the bun). Geometry, not a solve (DRAFT): each twist is a rope of the section's own hairs at loose packing (van Wyk
+    start, PHI_LOOSE: "gently pull on the edges for a softer, fuller twist"), its hairs on helices at the turns measured
+    on the photo (Hearle: tan(angle) = 2 pi r T). Each hair keeps its own swept-back line from its root until it comes
+    nearest the twist, joins it there and runs on with it to its own length. Xb, rb: the laid bun's lock nodes (coil, m).
+    Returns paths (head units), their side (+1 her left, -1 her right) and a report."""
+    from scipy.spatial import cKDTree
+    out = [None] * len(hp_side); side = np.where(hp_side[:, 0, 0] > 0, 1, -1); rep = {}
+    bx = Xb[:, 0] * 1000; by = Xb[:, 1] * 1000; bz = (Xb[:, 2] + rb) * 1000
+    cx, cy = float(np.median(bx)), float((by.max() + by.min()) / 2); W = float(bx.max() - bx.min()); Hh = float(by.max() - by.min())
+    tree = cKDTree(np.c_[bx, by])
+    def bun_top(x, y):
+        # the bun's surface there: the 75th percentile of the lock tops within 14 mm (the highest single lock put the twist
+        # 80 mm off the head on one stray lock: grown 1, rejected by self)
+        idx = tree.query_ball_point([x, y], 14.0)
+        h = coll.height(x / 1000, y / 1000) * 1000
+        return max(h, float(np.percentile(bz[idx], 75))) if idx else h
+    ctree = cKDTree(cloud)
+    lines = {}
+    for sgn in (1, -1):
+        m = side == sgn
+        if not m.any():
+            continue
+        n_h = float(wh_side[m].sum()); r_tw = float(np.sqrt(n_h * LR.HAIR_AREA / LR.PHI_LOOSE / np.pi)) * 1000   # mm
+        low = m & (hp_side[:, 0, 2] < TWIST_LINE_Z)                                # the twist rolls up along the section's lower edge, above the ear
+        L = np.average(hp_side[low], axis=0, weights=wh_side[low])                # that edge's own mean line, head units
+        S = L[4]
+        # the bun's top on this twist's own side, then over the top to the far side and under
+        ph0 = np.radians(90.0 - sgn * 25.0); ph = ph0 + sgn * np.radians(np.linspace(0, TWIST_OVER_DEG, 60))
+        tfr = np.linspace(0, 1, 60)
+        ox = cx + 0.72 * W / 2 * np.cos(ph); oy = cy + 0.72 * Hh / 2 * np.sin(ph)
+        oz = np.array([bun_top(x, y) for x, y in zip(ox, oy)]) + 0.8 * r_tw
+        hz = np.array([coll.height(x / 1000, y / 1000) * 1000 for x, y in zip(ox, oy)]) + 0.8 * r_tw
+        oz = oz + (hz - oz) * sm(0.8, 1.0, tfr)                                   # the end is tucked under
+        if sgn == -1 and 1 in lines:                                              # the second twist rides over the first where they cross
+            d, _ = cKDTree(lines[1][:, :2]).query(np.c_[ox, oy]); oz = oz + 1.6 * r_tw * (1 - sm(0.5 * r_tw, 2.5 * r_tw, d))
+        over = np.c_[ox, oy, oz]
+        E1 = BW.to3d(M, over[0, 0], over[0, 1], over[0, 2])
+        c = np.array([0.0, 0.05, 0.5]); uS = S - c; uE = E1 - c; rS = np.linalg.norm(uS); rE = np.linalg.norm(uE); uS /= rS; uE /= rE
+        om = np.arccos(np.clip(uS @ uE, -1, 1)); t = np.linspace(0, 1, 80)[:, None]
+        arcp = (np.sin((1 - t) * om) * uS + np.sin(t * om) * uE) / np.sin(om) * (rS + (rE - rS) * t) + c   # straight over the head (a great arc)
+        # laid on the head hair: at each place its distance from the head's centre is that of the swept hair there, plus most
+        # of its own radius (a great arc with the ends' radii alone stood off the head behind the ear: grown 1)
+        _, nb = ctree.query(arcp, k=8)
+        rad = np.median(np.linalg.norm(cloud[nb] - c, axis=2), axis=1) + 0.7 * r_tw * MM
+        u_ = arcp - c; ru = np.linalg.norm(u_, axis=1)
+        bl = sm(0.0, 0.25, 1 - t[:, 0])[:, None]                                  # the last quarter runs up onto the bun
+        arcp = c + u_ / ru[:, None] * (ru * (1 - bl[:, 0]) + rad * bl[:, 0])[:, None]
+        onh = BW.to_coil(M, arcp)
+        g = BW.GRID_HALF_MM - 6
+        inb = (np.abs(onh[:, 0]) < g) & (np.abs(onh[:, 1]) < g)
+        hh = np.array([coll.height(x / 1000, y / 1000) * 1000 if k else -1e9 for (x, y), k in zip(onh[:, :2], inb)])
+        onh[:, 2] = np.maximum(onh[:, 2], hh + 0.8 * r_tw)                         # never under the head hair
+        cl = np.vstack([onh[:-1], over])
+        cl[:, 2] = np.convolve(np.pad(cl[:, 2], 4, mode='edge'), np.ones(9) / 9, mode='valid')
+        arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(cl, axis=0), axis=1))]
+        sa = np.arange(0, arc[-1], 2.0); cl = np.stack([np.interp(sa, arc, cl[:, j]) for j in range(3)], -1)
+        L_head = float(np.interp(79, np.arange(len(arc)), arc))
+        lines[sgn] = cl
+        tg = np.gradient(cl, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True)
+        e1 = np.zeros_like(cl); v = np.array([0, 0, 1.0]) - tg[0] * tg[0, 2]; e1[0] = v / np.linalg.norm(v)
+        for i in range(1, len(cl)):
+            v = e1[i - 1] - tg[i] * (e1[i - 1] @ tg[i]); e1[i] = v / np.linalg.norm(v)
+        e2 = np.cross(tg, e1)
+        ktree = cKDTree(cl[:int(L_head / 2.0)])
+        rng = np.random.default_rng(7 if sgn > 0 else 11)
+        cl_h = BW.to3d(M, cl[:, 0], cl[:, 1], cl[:, 2])                            # the twist's line, head units
+        n_on = int(L_head / 2.0)
+        joined = []
+        for h in np.where(m)[0]:
+            # A hair sweeps back from its root to meet the twist: it joins as far along as it started away from it (a 45 degree
+            # approach), over the head in a straight line. Following its old line to the tie first and turning onto the twist
+            # where it came nearest made a V at the temple and a knot where the twist starts (grown 2, rejected by self).
+            R0 = hp_side[h, 0]
+            d0, j0 = ktree.query(BW.to_coil(M, R0[None])[0])
+            a_s = int(min(j0 + d0 / 2.0, n_on - 1))
+            J = cl_h[a_s]
+            u0 = R0 - c; u1 = J - c; r0_ = np.linalg.norm(u0); r1_ = np.linalg.norm(u1); u0 /= r0_; u1 /= r1_
+            om_ = float(np.arccos(np.clip(u0 @ u1, -1, 1)))
+            ns = max(int(om_ * (r0_ + r1_) / 2 / MM / 3.0), 2); tt = np.linspace(0, 1, ns + 1)[:, None]
+            app = ((np.sin((1 - tt) * om_) * u0 + np.sin(tt * om_) * u1) / max(np.sin(om_), 1e-9) * (r0_ + (r1_ - r0_) * tt) + c) if om_ > 1e-4 else np.repeat(R0[None], 2, 0)
+            _, nb_ = ctree.query(app, k=6)
+            lift = np.maximum(np.median(np.linalg.norm(cloud[nb_] - c, axis=2), axis=1), np.linalg.norm(app - c, axis=1) * 0)   # on the swept hair
+            ua = app - c; ra = np.linalg.norm(ua, axis=1); w_ = np.sin(np.pi * tt[:, 0])
+            app = c + ua / ra[:, None] * (ra * (1 - w_) + np.maximum(ra, lift) * w_)[:, None]
+            own = BW.to_coil(M, app)
+            used = float(np.linalg.norm(np.diff(own, axis=0), axis=1).sum())
+            left = hair_mm - used
+            k_end = min(len(cl), a_s + int(max(left, 0) / 2.0 / 1.12) + 1)        # a helix is longer than its rope (cos of the helix angle)
+            ii = np.arange(a_s, k_end)
+            rho = r_tw * np.sqrt(rng.uniform(0.02, 1.0)); th0 = rng.uniform(0, 2 * np.pi)
+            th = th0 - sgn * 2 * np.pi * TWIST_SIDE_TURNS_PER_M * (ii - a_s) * 0.002
+            tw_p = cl[ii] + rho * (np.cos(th)[:, None] * e1[ii] + np.sin(th)[:, None] * e2[ii])
+            b = sm(0.0, 25.0, (ii - a_s) * 2.0)[:, None]                          # it joins over 25 mm
+            tw_p = cl[ii] * (1 - b) + tw_p * b
+            pth = np.vstack([own, tw_p[1:]])
+            out[h] = BW.to3d(M, pth[:, 0], pth[:, 1], pth[:, 2]); joined.append(float(d0))
+        rep['L' if sgn > 0 else 'R'] = dict(hairs=round(n_h), twist_width_mm=round(2 * r_tw, 1), on_head_mm=round(L_head, 1), length_mm=round(float(sa[-1]), 1),
+                                              helix_deg=round(float(np.degrees(np.arctan(2 * np.pi * r_tw / 1000 * TWIST_SIDE_TURNS_PER_M))), 1),
+                                              root_to_twist_mm_p50_p95=[round(float(v), 1) for v in np.percentile(joined, [50, 95])] if joined else None)
+    log('side twists: %s' % json.dumps(rep))
+    return out, side, rep
+
+
 def main():
     a = sys.argv[1:]
     head, gather, out = a[0], a[1], a[2]
@@ -656,6 +771,14 @@ def main():
     wh = G['hairs'][tied].astype(float)
     way = np.linalg.norm(np.diff(hp, axis=1), axis=2).sum(1) / MM
     hair_mm = float(round(BW.BUN_HAIR_CM3 * 1000 / (wh.sum() * BW.HAIR_AREA_MM2) + (way * wh).sum() / wh.sum()))
+    # The side sections stay out of the tie (ghd "twisted low knot": the head in three, only the middle tied; Cut Out + Keep
+    # "twist wrap chignon": the sides parted off "from the part down to the ear"). Frame: z up, +y the back of the head,
+    # +x her left. They are twisted back over the bun afterwards (side_twists).
+    side_all = np.zeros(len(hp), bool)
+    if '--sides' in a:
+        side_all = (hp[:, 0, 1] < EAR_Y) & (hp[:, 0, 2] < SIDE_TOP_Z)
+    hp_side, wh_side, way_side = hp[side_all], wh[side_all], way[side_all]
+    hp, wh, way = hp[~side_all], wh[~side_all], way[~side_all]
     rem = np.maximum(hair_mm - way, 5.0) / 1000.0
     ring = hp[:, -1]
 
@@ -736,12 +859,18 @@ def main():
     for k in range(len(hp)):
         b = Xh[k]; b = b[~np.isnan(b[:, 0])]
         paths.append(np.vstack([hp[k], b[1:]]).astype(float))
-    grp_names = np.array(['side_r_front', 'side_l_rear', 'side_l_front', 'side_r_rear'])
-    group = grp_names[W0['sec'] % 4].astype('U12')
+    group = np.array(['middle'] * len(hp)).astype('U12')                           # the bun: one design part; the twists get their own colours
+    n_bun = len(paths)
+    if len(hp_side):
+        tw, tside, rep['side_twists'] = SC.cached(cache, 'tie-twists', (SC.arr_key(hp_side, wh_side), SC.arr_key(ST['X'], ST['r']), hair_mm, TWIST_SIDE_TURNS_PER_M, TWIST_OVER_DEG,
+                                                                      SC.src_key(inspect.getsource(side_twists))),
+                                                  lambda: side_twists(hp_side, wh_side, hair_mm, M, ST['X'], ST['r'], coll, G['head_paths'][::3, :135:3].reshape(-1, 3).astype(float), log), keep=3)
+        paths += [np.asarray(p, float) for p in tw]
+        group = np.r_[group, np.where(tside > 0, 'side_l_front', 'side_r_front')]
     kept = np.where(G['groups'] == 'kept')[0]
     paths += [p.astype(float) for p in G['paths'][kept]]
     group = np.r_[group, np.array(['kept'] * len(kept))]
-    hairs = np.r_[wh, G['hairs'][kept]]
+    hairs = np.r_[wh, wh_side, G['hairs'][kept]]
     full = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() / MM for p in paths[:len(hp)]])
     rep['hair_length_drawn_over_cut_p5_p50_p95'] = [round(float(v), 3) for v in np.percentile(full / hair_mm, [5, 50, 95])]
     allb = Xh.reshape(-1, 3); allb = allb[~np.isnan(allb[:, 0])].astype(float)
