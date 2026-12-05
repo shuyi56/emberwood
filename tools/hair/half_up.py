@@ -1,0 +1,253 @@
+"""Half-up ponytail (John's nine-panel tutorial, panel 1) from the Warden's old wavy groom (round 156,
+asset-wavyFull-groom157.json): the top section gathered at the back of the head, the rest left loose as it was.
+
+    python3 tools/hair/half_up.py HEAD ASSET OUT [--cache DIR] [--field-cache DIR] [--quick] [--real] [--no-render]
+
+No elastic is modelled (John 2026-12-05: "You don't need the elastic hair go back to the old hair"). The gather is
+a hand's grip: each top hair is held where it passes the gather point and leaves it again as from a root.
+
+Sources:
+  * Section: from the temples, level with the tops of the ears, back to the crown, gathered at the back of the head
+    (hair.com "half ponytail" steps; Paul Mitchell, Ryan Richman "Bouncy Half-Up Pony").
+  * Ear top level with the brow, at 2/3 of chin to head top (Farkas, anthropometry of the head and face: the ear
+    spans brow to nose base). Here z 0.64 on head-v14 (chin z 0, head top z 1).
+  * Panel 1, measured (ref9/steps-john-9.png, grid at 4x, 1 px = 0.54 mm DRAFT scale from the hair's 190 mm width):
+    the gather sits 45 mm below the widest of the head; the tail is 32 mm wide at the gather, 80 mm at 72 mm below,
+    100 mm at 115 mm below: a fan of about 16 deg half-angle at its edges (atan(34 / 115)).
+  * Fan, from rejection 422's diagnosis: (1) the fill (Bando et al. 2003 SPH density term) runs every pass, so the
+    tail holds its rest packing instead of 0.287 against 0.12; (2) the grip is a clamped end (Bertails et al. 2006):
+    hang_rods `clamp`; (3) the hairs start leaving the grip in the measured cone, with their own wave as the rest
+    shape (hang_rods `rest`: the styled shape held against gravity, arXiv 2412.16461).
+"""
+import gzip
+import inspect
+import json
+import os
+import sys
+import time
+import base64
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair'))
+import stage_cache as SC  # noqa: E402
+
+MM = 1.0 / 219.0
+SECTION_Z = 0.64          # SOURCED: the tops of the ears (brow level, Farkas), the section line from temple to temple
+TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
+TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
+FAN_DEG = 16.5            # MEASURED panel 1: the tail's edge half-angle below the gather
+FAN_BACK_DEG = 10.0       # DRAFT: the tail leaves the head's back a little outward as well as down
+PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
+BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
+BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
+GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
+SEG_MM = 5.0
+REAL_TONE = '36251c'
+REAL_SKIN = 'efcfb9'
+
+
+def load_asset(path):
+    d = json.load(open(path))['strands']
+    c = np.frombuffer(base64.b64decode(d['counts']), '<u2').astype(int)
+    P = np.frombuffer(base64.b64decode(d['pos']), '<i2').reshape(-1, 3) * d['q']
+    o = np.r_[0, np.cumsum(c)]
+    return [P[o[i]:o[i + 1]].astype(float) for i in range(len(c))], float(d['hairs_per_strand'])
+
+
+def arclen(p):
+    return np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+
+
+def resample(p, step):
+    s = arclen(p); q = np.arange(0, s[-1] + 1e-9, step)
+    return np.c_[[np.interp(q, s, p[:, k]) for k in range(3)]].T
+
+
+def tie_point(H, loose):
+    """The gather: at the back of the head at TIE_Z, on top of the loose hair below the section (the section is
+    lifted and gathered over the hair left down, so the tail lies over it as in panel 1)."""
+    m = (np.abs(H[:, 0]) < 0.03) & (np.abs(H[:, 2] - TIE_Z) < 0.015)
+    p = H[m][np.argmax(H[m, 1])].copy()
+    if loose is not None and len(loose):
+        q = loose[(np.abs(loose[:, 0]) < 15 * MM) & (np.abs(loose[:, 2] - TIE_Z) < 5 * MM)]
+        if len(q):
+            p[1] = max(p[1], float(np.percentile(q[:, 1], 95)))
+    return p + np.array([0, 1, 0]) * TIE_OFF_MM * MM
+
+
+def onto_head(Q, lift, sdf, HR):
+    """Points laid on the skin at their lift: pushed along the distance field's gradient to that distance."""
+    for _ in range(6):
+        d, g = HR._sample(sdf, Q)
+        g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+        Q = Q - g * (d - lift)[:, None]
+    return Q
+
+
+def start_shapes(strands, top, tie, sdf, HR, log, loose=None):
+    """Each top hair: from its root combed over the skin to the gather (a great circle about the head's middle, laid
+    at its pile height), then out of the grip in the measured cone, carrying its own wave (its old shape's sway off
+    its own chord) for the rest of its length. One curve per hair, root to tip."""
+    HCc = np.array([0.0, 0.0, 0.55])
+    roots = np.array([s[0] for s in strands])
+    xr = roots[top, 0]; rk = np.argsort(np.argsort(xr)) / max(top.sum() - 1, 1)          # rank across, 0 left .. 1 right
+    dist = np.linalg.norm(roots[top] - tie, axis=1); dk = (dist - dist.min()) / max(np.ptp(dist), 1e-9)
+    ut = tie - HCc; rt = np.linalg.norm(ut); ut /= rt
+    out, clamp, rest = [], [], []
+    lay = None
+    if loose is not None:
+        from scipy.spatial import cKDTree
+        dl, _ = HR._sample(sdf, loose); lay = (cKDTree(loose), np.maximum(dl, 0))
+    down = np.array([0, 0, -1.0]); back = np.array([0, 1.0, 0])
+    for j, i in enumerate(np.where(top)[0]):
+        p = strands[i]; L = arclen(p)[-1]
+        u0 = p[0] - HCc; u0 /= np.linalg.norm(u0)
+        om = np.arccos(np.clip(u0 @ ut, -1, 1))
+        k = max(int(om * rt / MM / 3.0), 3)
+        f = np.linspace(0, 1, k)
+        U = (np.sin((1 - f) * om)[:, None] * u0 + np.sin(f * om)[:, None] * ut) / max(np.sin(om), 1e-9)
+        Q = HCc + U * rt
+        lift = (PILE_MM[0] + (PILE_MM[1] - PILE_MM[0]) * dk[j]) * MM * np.minimum(1, f * 8) + 0.0
+        if lay is not None:                                                # (over the hair left down: on its outer face)
+            nb = lay[0].query_ball_point(Q, 10 * MM)
+            over = np.array([np.percentile(lay[1][b], 90) if len(b) > 3 else 0.0 for b in nb])
+            lift = np.maximum(lift, (over + PILE_MM[0] * MM) * np.minimum(1, f * 8))
+        Q = onto_head(Q, lift, sdf, HR); Q[0] = p[0]
+        Q[-1] = tie
+        Lh = arclen(Q)[-1]
+        rem = L - Lh
+        if rem < 20 * MM:                                                  # (too short to reach past the grip: stays combed)
+            out.append(resample(Q, SEG_MM * MM)); clamp.append(len(out[-1]) - 1); continue
+        a = np.radians(FAN_DEG) * (2 * rk[j] - 1)
+        dirn = np.cos(a) * down + np.sin(a) * np.array([1.0, 0, 0])
+        dirn = np.cos(np.radians(FAN_BACK_DEG)) * dirn + np.sin(np.radians(FAN_BACK_DEG)) * back
+        dirn /= np.linalg.norm(dirn)
+        # its own wave: the old hair's last `rem` of length, its sway off its own chord
+        s = arclen(p); seg = p[s >= s[-1] - rem]
+        if len(seg) < 3:
+            seg = p[-3:]
+        ch = seg[-1] - seg[0]; chl = np.linalg.norm(ch); chu = ch / max(chl, 1e-9)
+        sway = seg - seg[0] - np.outer((seg - seg[0]) @ chu, chu)
+        tq = (seg - seg[0]) @ chu
+        # sway re-expressed square to the new direction (its across part kept across, its depth part kept depth)
+        ax = np.cross(dirn, back); ax /= np.linalg.norm(ax); dp = np.cross(ax, dirn)
+        sx = sway @ np.array([1.0, 0, 0]); sd = sway @ back
+        T = tie + np.outer(tq / max(tq[-1], 1e-9) * rem, dirn) + np.outer(sx, ax) + np.outer(sd, dp)
+        full = np.vstack([Q, T[1:]])
+        r = resample(full, SEG_MM * MM)
+        out.append(r); clamp.append(int(np.argmin(np.linalg.norm(r - tie, axis=1))))
+    return out, np.array(clamp)
+
+
+def body_sdf(head, cache):
+    import scalp_field as SF
+    import loose_hang as LH
+    surf = SF.Surface(SF.load_head(head)); body = json.load(gzip.open(head))['bodies']['mannequin']
+    return LH.body_sdf(surf, body, cache, SC.arr_key(surf.u, surf.r))
+
+
+def settle(starts, clamp, w, under, sdf, log):
+    import loose_hang as LH
+    import root_solve as RS
+    import hair_volume as HV
+    HR = RS.HR; L = LH.LOOSE; sg = SEG_MM * MM
+    N = max(len(p) for p in starts)
+    X0 = np.zeros((len(starts), N, 3)); n = np.array([len(p) for p in starts])
+    for i, p in enumerate(starts):
+        X0[i, :len(p)] = p; X0[i, len(p):] = p[-1]
+    hold = (clamp, X0[np.arange(len(n)), clamp], L['passes'] + 1, True)
+    fw = np.clip((np.arange(N)[None] - clamp[:, None] - 1) / 3.0, 0, 1)
+    # the grip: a fist holds the gathered section over GRIP_MM, so the hairs leave it at the angle they were laid
+    # (a clamp fixes the direction as well as the place; a single held node let every hair swing to vertical)
+    gw = ((np.arange(N)[None] >= clamp[:, None] - 1) & (np.arange(N)[None] <= clamp[:, None] + int(GRIP_MM / SEG_MM))).astype(float)
+    Xr, rep = HR.solve(X0, n, sdf, sg, hairs=w, rest=X0.copy(), under=under, hold=hold, fill_w=fw, styled=(X0.copy(), gw), passes=L['passes'],
+                       gravity=L['gravity'], bend=L['bend'], bend_tip=L['bend_tip'], clear=L['clear_mm'] * MM,
+                       friction=L['friction'], fill_rest=HV.PACKING, fill_every=1,
+                       fill_voxel=L['fill_voxel_mm'] * MM, mm=MM, log=log, clamp=clamp)
+    return [Xr[i, :n[i]] for i in range(len(n))], {k: v for k, v in rep.items() if not isinstance(v, np.ndarray)}
+
+
+def tail_widths(paths, tie, below_mm=(0, 30, 60, 72, 115, 160)):
+    """The tail's width across (x, p5 to p95 of its points) at heights below the gather, its points behind the head."""
+    P = np.concatenate([p for p in paths]); out = {}
+    for b in below_mm:
+        m = (np.abs(P[:, 2] - (tie[2] - b * MM)) < 4 * MM) & (P[:, 1] > tie[1] - 30 * MM)
+        if m.sum() > 20:
+            lo, hi = np.percentile(P[m, 0], [5, 95]); dlo, dhi = np.percentile(P[m, 1], [5, 95])
+            out[str(b)] = dict(width_mm=round(float(hi - lo) / MM, 1), depth_mm=round(float(dhi - dlo) / MM, 1))
+    return out
+
+
+def real_render(head, paths, hairs, out, name, size=750, views=((180, 'back'), (135, 'back 3/4'), (90, 'side'))):
+    import crossover_chignon as XC
+    XC.REAL_TONE, XC.REAL_SKIN = REAL_TONE, REAL_SKIN
+    XC.real_render(head, paths, hairs, out, name, size=size, views=views)
+
+
+def main():
+    a = sys.argv[1:]
+    head, asset, out = a[:3]
+    os.makedirs(out, exist_ok=True)
+    cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(out, 'stages')
+    log = lambda m: print(m, file=sys.stderr, flush=True)
+    tm = {}; t0 = time.time()
+    import scalp_field as SF
+    import root_solve as RS
+    HR = RS.HR
+    strands, per = load_asset(asset)
+    strands = [resample(s, SEG_MM * MM) for s in strands]
+    strands = [s for s in strands if len(s) >= 3]
+    H = SF.load_head(head)
+    roots = np.array([s[0] for s in strands]); L = np.array([arclen(s)[-1] / MM for s in strands])
+    bang = (L < BANG_LEN_MM)
+    top = (roots[:, 2] > SECTION_Z) & ~bang
+    tie = tie_point(H, np.concatenate([s_ for s_, t_, b_ in zip(strands, top, bang) if not t_ and not b_]))
+    log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
+    t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
+    akey = SC.arr_key(np.concatenate(strands))
+    k_start = (akey, SC.arr_key(tie), SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+               SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
+    t1 = time.time()
+    starts, clamp = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
+    tm['start_s'] = round(time.time() - t1, 1)
+    loose = [s for s, t in zip(strands, top) if not t]
+    under = (np.concatenate(loose), np.full(sum(len(s) for s in loose), per * HR.HAIR_AREA_MM2 * SEG_MM))
+    import hair_volume as HV
+    hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
+    k_set = (k_start, SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), HV.PACKING, per)
+    t1 = time.time()
+    settled, rep_s = SC.cached(cache, 'hu-settle', k_set, lambda: settle(starts, clamp, np.full(len(starts), per), under, sdf, log))
+    tm['settle_s'] = round(time.time() - t1, 1)
+    log('settle ' + json.dumps(rep_s, default=float))
+    paths = list(settled) + loose
+    group = np.array(['middle'] * len(settled) + ['side_l_front' if b else 'side_r_rear' for b, t in zip(bang, top) if not t])
+    hairs = np.full(len(paths), per)
+    Ls = np.array([arclen(p)[-1] / MM for p in settled]); L0 = L[top]
+    rep = dict(strands=len(paths), top=int(top.sum()), loose=int((~top & ~bang).sum()), bangs=int(bang.sum()),
+               tie=tie.tolist(), settle=rep_s, tail_width_below_gather=tail_widths(settled, tie),
+               panel1_width_mm={'0': 32, '72': 80, '115': 100},
+               gauges=dict(pieces_per_hair=1, joins=0, length_change_mm_p99=round(float(np.percentile(np.abs(Ls - L0), 99)), 1)))
+    np.savez_compressed(os.path.join(out, 'half-up.npz'), paths=np.array(paths, dtype=object), group=group, hairs=hairs)
+    if '--no-render' not in a:
+        import bun_wind as BW
+        import ponytail_flow as PF
+        import part_lift as PL
+        import front_locks as FL
+        PF.HEAD = head
+        PF.CACHE = a[a.index('--field-cache') + 1] if '--field-cache' in a else os.path.join(out, 'field')
+        FL.install(); PL.install()
+        t1 = time.time(); Bb = PF.build(head)
+        BW.render(Bb, head, paths, group, hairs, out, 'half-up-coded', coded=True, quick=True)
+        BW.render(Bb, head, paths, group, hairs, out, 'half-up-clay', coded=False, quick='--quick' in a)
+        tm['render_s'] = round(time.time() - t1, 1)
+    if '--real' in a:
+        t1 = time.time(); real_render(head, paths, hairs, out, 'half-up-real'); tm['real_render_s'] = round(time.time() - t1, 1)
+    tm['total_s'] = round(time.time() - t0, 1); rep['timing'] = tm
+    json.dump(rep, open(os.path.join(out, 'half-up.json'), 'w'), indent=1, default=float)
+    print(json.dumps(rep, indent=1, default=float))
+
+
+if __name__ == '__main__':
+    main()

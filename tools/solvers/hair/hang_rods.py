@@ -48,6 +48,7 @@ The model (the shared pattern of the hair statics literature):
                      each strand is drawn along its direction for the first passes, the strand coming taut over
                      whatever lies between, then let go. A fifth entry (normal [3], offset) stops the draw for a
                      strand once its tip is past that plane: brought as far as there and no farther, it keeps its slack
+      clamp          [S] node index: a grip (hand, tie) the strand leaves again as from a root, stiff where it leaves
       cohere         (group per strand [S] int, weight [S, N] in 0..1): the SPRAY. A set section's hairs move as one:
                      each node is drawn by its weight to its rest place (rest, else X0) moved by its group's mean
                      displacement from rest at that node, so the group keeps its set shape across and its hairs do not
@@ -133,7 +134,7 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True, w=None):
 
 def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1,
           clear=0.012, friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4,
-          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, fill_w=None, log=None, final_lengths=0, cohere=None):
+          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, fill_w=None, log=None, final_lengths=0, cohere=None, clamp=None):
     """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is)."""
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
@@ -142,6 +143,14 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
     # the bending pull along the strand: stiff where it leaves the root (a root holds its direction), soft at the tip
     t = np.arange(N)[None] / np.maximum(n[:, None] - 1, 1)
     kb = (bend_tip + (bend - bend_tip) * np.exp(-t * 6.0))[..., None]
+    if clamp is not None:
+        # a CLAMP (a hand or a tie gripping the strand at node clamp[i]) is a second root: the strand is stiff again
+        # where it leaves the grip and keeps the angle it leaves at (a clamped end, Bertails et al. 2006 super-helices).
+        # Without it, past a tie 30% down the hair the strand was already soft and every hair turned straight down
+        # under the tie: the ponytail hung as a rod (rejection 422)
+        tc = (np.arange(N)[None] - np.asarray(clamp)[:, None]) / np.maximum(n[:, None] - np.asarray(clamp)[:, None] - 1, 1)
+        kc = np.where(tc >= 0, bend_tip + (bend - bend_tip) * np.exp(-np.maximum(tc, 0) * 6.0), 0.0)
+        kb = np.maximum(kb, kc[..., None])
     R2 = None if rest is None else rest[:, 2:] - 2 * rest[:, 1:-1] + rest[:, :-2]     # (the rest shape's bend at each node)
     V = np.zeros_like(X); rep = {}
     # the fill's grid
