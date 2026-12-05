@@ -50,7 +50,7 @@ GRIP_M = 0.28                   # the hand's hold: three quarters of the hair is
 PULL_N = 3.0                    # lock_bench.PULL_N (DRAFT)
 PRESS_NODE_N = 0.02             # no node takes more than this of the press (a lone node under 2 N flew off: t3)
 PRESS_N = 2.0                   # the pressing hand's push on what is laid (DRAFT: a light press, not measured)
-TWIST_TURNS = 2.0               # lock_bench.TWIST_TURNS. Twist binds the locks so none goes slack round the bend (Hearle 1969, fibre
+TWIST_TURNS = 1.25              # DRAFT. 2 turns (lock_bench) read too tight (John, lay 11); half a turn did not bind the locks (t3, t4)
                                 # migration); half a turn left the band's inner locks slack and the wind stopped at 0.88 turn (t3, t4)
 TWIST_RATE = 0.25
 WRAP_RATE = 0.08
@@ -325,7 +325,8 @@ LAY = dict(bun_w=0.891 * 0.156, bun_h=0.704 * 0.156, centre_y=0.083 * 0.156,
            seat=0.65,                  # DRAFT: the rope's centre this many of its radii above the head hair (0.9 left it standing off: lay 6)
            ramp=0.6 * np.pi,           # DRAFT: the rope leaves the tie and reaches the loop over the first 108 degrees
            smooth_s=0.0, stroke_n=0.004, squeeze_n=0.05, lay_s=14.0, press_node_n=0.02,
-           front_m=0.06, clamp_s=0.4, clamp_n=0.15)   # DRAFT: the bend front's length, and a pin's clamp (0.15 N a lock, 0.4 s)   # DRAFT press: 0.004 N a node did not flatten the rope (lay 6: 78 mm deep)
+           front_m=0.06, clamp_s=0.4, clamp_n=0.04, tuck=0.35)   # DRAFT: the bend front's length, a pin's clamp (0.08 N a lock, 0.4 s; 0.15 N
+           # pushed the solver's locks 0.67 of a width into each other: lay 11), and how far the tip turns in   # DRAFT press: 0.004 N a node did not flatten the rope (lay 6: 78 mm deep)
 
 
 def twist_rope(W0, grav, log):
@@ -387,6 +388,11 @@ def spiral_path(c0, rope_r, prof, n_seg, coll, lay):
     y = c0[1] + lay['centre_y'] * u + u * b0 * np.sin(ang)                         # the tie sits in the eye, 13 mm below the bun's centre
     arc = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
     rl = np.interp(arc / SEG, np.arange(len(prof)), prof, right=prof[-1])          # the rope's radius where it passes each angle
+    # the thin tip turns in toward the eye as it runs out, so it ends on the bun and not past its edge (lay 11: one lock's tip
+    # stood 30 mm out of the outline). Tucked from where the rope is under half its radius, by up to tuck of the loop's size.
+    k = 1.0 - lay['tuck'] * (1.0 - sm(0.2, 0.5, rl / rope_r)) * (th > np.pi)
+    x = c0[0] + u * k * a0 * np.cos(ang)
+    y = c0[1] + lay['centre_y'] * u + u * k * b0 * np.sin(ang)
     two = int(np.searchsorted(th, 2 * np.pi))
     r_under = np.zeros_like(th)                                                    # the end's radius lying under each place of the first lap
     r_under[:len(th) - two] = np.where(arc[two:] <= n_seg * SEG, rl[two:], 0.0)
