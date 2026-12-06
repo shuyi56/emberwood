@@ -353,6 +353,63 @@ def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
     return out, np.array(cl)
 
 
+def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
+    """Panel 2 try 6: each half of the section above the elastic turned over as one sheet (the hair keeps its place
+    across its half, as a combed section does), not gathered into a rope. Over the last TOPSY_UP_MM before the tie
+    each hair's offset from its half's middle line is turned about that line's direction through a half turn
+    (smoothstep over the last TOPSY_TWIST_MM), so the half lies as a twisted ribbon: its edges roll over each other
+    and the turn stands off the head at mid twist (TOPSY_PROUD radii of the half's own bundle). The middle line is
+    drawn onto panel 2's measured roll line (TOPSY_ROLL_DEG off the tie) over the same stretch. Try 4 and 5 built a
+    round rope of packed radius and the hair joined it at a corner: thin rods and kinks (rejection 430)."""
+    up = TOPSY_UP_MM * MM; M = 40
+    out, cl = [], []
+    info = []
+    for r, c in zip(starts, clamp):
+        s_ = arclen(r); ka = int(np.searchsorted(s_, s_[c] - up)); ka = min(max(ka, 1), c - 1)
+        info.append((ka, r[ka, 2] > tie[2] + 0.3 * up, r[ka, 0] < tie[0]))
+    seg = {}
+    for i, (r, c) in enumerate(zip(starts, clamp)):
+        ka = info[i][0]; s_ = arclen(r[ka:c + 1]); t = np.linspace(0, s_[-1], M)
+        seg[i] = np.c_[[np.interp(t, s_, r[ka:c + 1, k]) for k in range(3)]].T
+    sheet = {}
+    for sd in (True, False):
+        idx = [i for i in range(len(starts)) if info[i][1] and info[i][2] == sd]
+        if len(idx) < 2:
+            continue
+        S = np.array([seg[i] for i in idx]); C = S.mean(0)
+        rr = float(np.sqrt(len(idx) * HAIRS_PER_TOP * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM
+        th_ = np.radians(TOPSY_ROLL_DEG); sg = -1.0 if sd else 1.0
+        U = onto_head((tie + up * np.array([sg * np.cos(th_), 0.0, np.sin(th_)]))[None], rr, sdf, HR)[0]
+        f = np.linspace(0, 1, M)
+        Lr = onto_head(U[None] + np.outer(f, tie - U), rr, sdf, HR)
+        w = (f * f * (3 - 2 * f))[:, None]
+        C2 = C + w * (Lr - C)
+        tw = 1 - min(TOPSY_TWIST_MM * MM / up, 1.0)
+        g = np.clip((f - tw) / max(1 - tw, 1e-9), 0, 1); th = np.pi * g * g * (3 - 2 * g)
+        T = np.gradient(C2, axis=0); T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
+        _, gn = HR._sample(sdf, C2); gn /= np.maximum(np.linalg.norm(gn, axis=1, keepdims=True), 1e-9)
+        for n_, i in enumerate(idx):
+            o = S[n_] - C
+            ot = (o * T).sum(1, keepdims=True) * T; o = o - ot                     # (across the line only)
+            ct, st = np.cos(th)[:, None], np.sin(th)[:, None]
+            orot = o * ct + np.cross(T, o) * st + T * (T * o).sum(1, keepdims=True) * (1 - ct)
+            q = C2 + orot + gn * (TOPSY_PROUD * rr * np.sin(np.pi * g))[:, None]
+            sheet[i] = q
+        log('topsy sheet %s: %d strands, bundle radius %.1f mm' % ('left' if sd else 'right', len(idx), rr / MM))
+    for i, (r, c) in enumerate(zip(starts, clamp)):
+        L = arclen(r)[-1]
+        tail = (r[c:] - r[c]) * np.array([TOPSY_NARROW, 1.0, 1.0])
+        e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]])
+        if i in sheet:
+            q = sheet[i].copy(); q[-1] = e
+            q = np.vstack([r[:info[i][0]], q, e + tail[1:]])
+        else:
+            q = np.vstack([r[:c], e[None], e + tail[1:]])
+        q = fit_length(resample(q, SEG_MM * MM), L)
+        out.append(q); cl.append(int(np.argmin(np.linalg.norm(q - e, axis=1))))
+    return out, np.array(cl)
+
+
 def fit_length(q, L):
     """The strand cut, or drawn on along its last direction, to length L (a hair keeps its own length)."""
     sq = arclen(q)
@@ -556,8 +613,8 @@ def main():
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
-        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, SC.src_key(inspect.getsource(topsy)))
-        starts, clamp = SC.cached(cache, 'hu-topsy', k_start, lambda: topsy(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, SC.src_key(inspect.getsource(topsy_sheet)))
+        starts, clamp = SC.cached(cache, 'hu-topsy6', k_start, lambda: topsy_sheet(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
     under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
