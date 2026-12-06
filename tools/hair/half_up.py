@@ -387,6 +387,12 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         tw = 1 - min(TOPSY_TWIST_MM * MM / up, 1.0)
         g = np.clip((f - tw) / max(1 - tw, 1e-9), 0, 1); th = np.pi * g * g * (3 - 2 * g)
         T = np.gradient(C2, axis=0); T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
+        # (try 7: the elastic flips about the head's left-right axis when the tail goes through, the tail swinging out
+        # from the head and up, so the two halves turn in mirror senses about their own lines; try 6 turned both the
+        # same way about their own lines and the two rolls swirled round the knot as one spiral, rejection 431)
+        _, gt = HR._sample(sdf, tie[None]); nt = gt[0] / max(np.linalg.norm(gt[0]), 1e-9)
+        ax_ = np.array([1.0, 0.0, 0.0]) if nt[1] > 0 else np.array([-1.0, 0.0, 0.0])   # (turns -z, down, to the outward normal)
+        th = th * np.sign(float(T.mean(0) @ ax_))
         _, gn = HR._sample(sdf, C2); gn /= np.maximum(np.linalg.norm(gn, axis=1, keepdims=True), 1e-9)
         for n_, i in enumerate(idx):
             o = S[n_] - C
