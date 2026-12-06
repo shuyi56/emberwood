@@ -204,7 +204,13 @@ def try32_rolls(S, p, sdf, HR, log):
     return out, cl, info
 
 
-MODELS = dict(rope=rope_rolls, try32=try32_rolls)
+def topsy_hand(S, p, sdf, HR, log):
+    """Panel 2 as a hand move in the rope solver (tools/hair/topsy_move.py)."""
+    import topsy_move as TM
+    return TM.run(S, p, sdf, HR, log, CACHE)
+
+
+MODELS = dict(rope=rope_rolls, try32=try32_rolls, topsy=topsy_hand)
 
 
 def measure(paths, w, S, info, p):
@@ -321,7 +327,11 @@ def main():
     for i, x in enumerate(a):
         if x == '--set':
             k, v = a[i + 1].split('=', 1)
-            p[k] = type(P[k])(v) if not isinstance(P[k], str) else v
+            if k in P:
+                p[k] = type(P[k])(v) if not isinstance(P[k], str) else v
+            else:
+                import topsy_move as TM
+                p[k] = type(TM.P[k])(v)
     t0 = time.time()
     S = dict(np.load(inp, allow_pickle=True))
     for k in ('tie', 'slots', 'clamp'):
@@ -329,14 +339,15 @@ def main():
     for k in ('r_grip', 'grip_aspect', 'hairs_per_top'):
         S[k] = float(S[k])
     head, cache = str(S['head']), str(S['cache'])
-    global SDF, HEAD, CL
+    global SDF, HEAD, CL, CACHE
+    CACHE = str(S['cache'])
     import scalp_field as SF
     HR = HU.RS.HR if hasattr(HU, 'RS') else None
     import root_solve as RS
     HU.RS = RS; HR = RS.HR
     SDF = HU.body_sdf(head, cache); HEAD = SF.load_head(head)
     t1 = time.time()
-    key = (SC.arr_key(np.concatenate(list(S['starts']))), SC.arr_key(S['tie']), model, tuple(sorted(p.items())), SC.src_key(inspect.getsource(sys.modules[__name__])), SC.src_key(inspect.getsource(HU.back_y)))
+    key = (SC.arr_key(np.concatenate(list(S['starts']))), SC.arr_key(S['tie']), model, tuple(sorted(p.items())), SC.src_key(inspect.getsource(sys.modules[__name__])), SC.src_key(inspect.getsource(HU.back_y)), SC.src_key(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'topsy_move.py')).read()))
     paths, CL, info = SC.cached(cache, 'roll-sandbox', key, lambda: MODELS[model](S, p, SDF, HR, lambda m: print(m, file=sys.stderr)), keep=12)
     t2 = time.time()
     w = np.asarray(S['wt'], float)
