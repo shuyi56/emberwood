@@ -24,12 +24,12 @@
   "strand_deg": 17.0,
   "_note": "MEASURED panel 2: 36 deg off level, 63 mm long, 16 to 22 mm thick, strands 17 deg off the roll's line. Radii 11 to 13 mm are JOHN 2026-12-06 (thicker), over the measured 8 to 11. into_tail and tail_off (where each roll ends inside the tail) are DRAFT. bend and sunk (how far the tube sits into the sheet, in radii) are DRAFT",
   "start_az_deg": 97.0,
-  "start_up_mm": 58.0,
+  "start_up_mm": 80.0,
   "radius_temple_mm": 7.0,
   "over_mm": 8.0,
-  "_note_temple": "JOHN 2026-12-06: 'Build the full curve tube from the temples'. start_az 97 deg = the temple, 25 mm ahead of the ear on this head (frontotemporal region lies in front of and above the ear's root, Farkas ft); start_up 58 mm, just under the parting (61 mm), puts the centre line 37 mm up at 60 mm out, panel 2's measured roll line. radius_temple 7 mm and over_mm 8 (the left roll lifts over the right where they cross) are DRAFT.",
-  "shape_p": 3.0,
-  "_note_shape": "shape_p 3.0 MEASURED-FIT: the line is 39 mm up at 60 mm out and 32 deg off level 15 to 45 mm out (panel 2: 37 mm, 36 deg); sin() gave 27 mm and 24 deg, p 2.2 gave 33 mm and 28 deg"
+  "_note_temple": "JOHN 2026-12-06: 'Build the full curve tube from the temples'. start_az 97 deg = the temple, 25 mm ahead of the ear on this head (frontotemporal region lies in front of and above the ear's root, Farkas ft); start_up 80 mm is JOHN 2026-12-06 ('Start higher up'; his drawn lines begin 77 to 108 mm over the join), 19 mm above the parting. radius_temple 7 mm and over_mm 8 (the left roll lifts over the right where they cross) are DRAFT.",
+  "shape_p": 2.0,
+  "_note_shape": "shape_p 2.0 MEASURED-FIT with start_up 80: 34 deg off level 15 to 45 mm out (panel 2: 36). It puts the line 42 mm up at 60 mm out, 5 mm over panel 2's 37: the higher start John asked for costs that."
  },
  "tail": {
   "len_mm": 150.0,
