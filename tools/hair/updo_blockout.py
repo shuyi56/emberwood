@@ -38,6 +38,10 @@ REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.pn
 PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
 VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
 ZBOX = (-160, 130)
+ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7)
+ELEM_RGB = {1: (0.80, 0.80, 0.80), 2: (0.93, 0.80, 0.45), 3: (0.62, 0.42, 0.85), 4: (0.90, 0.25, 0.22), 5: (0.98, 0.58, 0.15),
+            6: (0.22, 0.48, 0.90), 7: (0.20, 0.72, 0.35), 8: (0.55, 0.55, 0.55)}
+ELEM_NAME = {2: 'first section + scalp layer', 3: 'pulled sides', 4: 'left roll', 5: 'right roll', 6: 'old (first) tail', 7: 'new (second) tail, tucked'}
 RZ = (-160, 190)                                                      # the radial field reaches over the crown (ribbons lie there)
 CLAY_HEAD = 0.80; CLAY_HAIR = 0.50
 
@@ -478,6 +482,7 @@ def fan_layer(SH, F, B):
     Nn = np.cross(np.gradient(Pp, axis=1), np.gradient(Pp, axis=0)); Nn /= np.maximum(np.linalg.norm(Nn, axis=2, keepdims=True), 1e-12)
     rad = np.stack([np.sin(PH), np.cos(PH), np.zeros_like(PH)], 2); Nn *= np.sign((Nn * rad).sum(2, keepdims=True) + 1e-9)
     alb = fi['alb']
+    SH['E'] = np.r_[np.broadcast_to(np.asarray(SH.get('E', 2)), (len(SH['P']),)), np.full(int(cov.sum()), 3)]
     SH['P'] = np.r_[SH['P'], Pp[cov]]; SH['N'] = np.r_[SH['N'], Nn[cov]]; SH['A'] = np.r_[SH['A'], alb[cov]]
     fi['over_R'] = Rt; fi['under_R'] = under
     return SH
@@ -657,9 +662,11 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
     P0 = head['P'].astype(float); N0 = head['N'].astype(float); hit = head['hit']
     depth = np.full(h * w, 1e9); alb = np.full(h * w, 1.0); nrm = np.zeros((h * w, 3)); kind = np.zeros(h * w, int)
     depth[hit] = head['t'][hit]; alb[hit] = CLAY_HEAD; nrm[hit] = N0[hit]; kind[hit] = 1
+    elem = np.zeros(h * w, int); elem[hit] = 1                              # (design element per pixel, for the colour-coded pass)
     px_u = (xbox[1] - xbox[0]) * MM / (w - 1)
 
-    def splat(Pp, Nn, a, k_):
+    def splat(Pp, Nn, a, k_, e=8):
+        e = np.broadcast_to(np.asarray(e), (len(Pp),))
         q = Pp - tie; sx = q @ r; sz = q @ up; d = q @ f + 1.2
         ix = np.round((sx - xbox[0] * MM) / px_u).astype(int); iy = np.round((ZBOX[1] * MM - sz) / px_u).astype(int)
         for dx in (0, 1):
@@ -668,9 +675,9 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
                 pid = jy[ok] * w + jx[ok]; dd = d[ok]; o = np.lexsort((dd, pid)); pid, dd = pid[o], dd[o]
                 first = np.r_[True, pid[1:] != pid[:-1]]; pid, dd, src = pid[first], dd[first], np.where(ok)[0][o][first]
                 win = dd < depth[pid]
-                depth[pid[win]] = dd[win]; alb[pid[win]] = a[src[win]]; nrm[pid[win]] = Nn[src[win]]; kind[pid[win]] = k_
+                depth[pid[win]] = dd[win]; alb[pid[win]] = a[src[win]]; nrm[pid[win]] = Nn[src[win]]; kind[pid[win]] = k_; elem[pid[win]] = e[src[win]]
     if not os.environ.get('BO_NO_SHEET'):
-        splat(SH['P'], SH['N'], SH.get('A', np.full(len(SH['P']), CLAY_HAIR)), 2)
+        splat(SH['P'], SH['N'], SH.get('A', np.full(len(SH['P']), CLAY_HAIR)), 2, SH.get('E', 2))
     for nm, fm in F.items():
         if fm.get('flat') is not None:
             fz = fm['flat']; from scipy.interpolate import RegularGridInterpolator
@@ -704,7 +711,7 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
             ang = np.arctan2(np.maximum(hh - r_, -r_), A); st_rod = (0.5 + 0.5 * np.cos(7 * (ang - sl * np.tan(np.radians(abs(fm['twist_deg']))) / np.maximum(r_ / MM, 1)))) ** 3
             alb_f = CLAY_HAIR * (1 - 0.12 * (1 - onrod) * st_sheet - 0.22 * onrod * st_rod)
             ok_ = valid & np.isfinite(G).all(2)
-            splat(G[ok_], Ng[ok_], alb_f[ok_], 3)
+            splat(G[ok_], Ng[ok_], alb_f[ok_], 3, ELEM.get(nm, 8))
         df = fm.get('draw_from', 0)                                             # (a merged roll: its tube is drawn only past the join)
         if df is None:
             continue                                                          # (it ends inside the tail)
@@ -731,7 +738,7 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
             a = CLAY_HAIR * (1 - 0.22 * (0.5 + 0.5 * np.cos(7 * ph)) ** 3)
         else:
             a = CLAY_HAIR * (1 - 0.15 * (0.5 + 0.5 * np.cos(12 * th)) ** 3)
-        splat(Pp, Nn, a, 3)
+        splat(Pp, Nn, a, 3, ELEM.get(nm, 8))
     D = depth.reshape(h, w); bgm = D > 1e8
     from scipy.ndimage import gaussian_filter
     Df = np.where(bgm, np.nan, D); fill = np.nanmax(Df); Dz = np.where(bgm, fill, D)
@@ -741,6 +748,11 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
     lam = np.clip(nrm @ Lv, 0, 1).reshape(h, w)
     img = alb.reshape(h, w) * (0.32 + 0.68 * lam) * (1 - 0.6 * ao)
     img = np.where(bgm, 0.96, img)
+    if B.get('color_pass') or os.environ.get('BO_COLOR'):
+        # project rule: a colour-coded draft pass, one flat colour per design element (not materials or anatomy)
+        col = np.array([ELEM_RGB.get(i, (0.8, 0.8, 0.8)) for i in range(16)])[elem.reshape(h, w)]
+        img = col * ((0.45 + 0.55 * lam) * (1 - 0.5 * ao))[..., None]
+        img = np.where(bgm[..., None], 0.96, img)
     return (np.clip(img, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8), kind.reshape(h, w)
 
 
@@ -795,6 +807,10 @@ def main():
            % (os.path.basename(bfile), ro['start_az_deg'], ro['start_up_mm'], 2 * ro['radius_temple_mm'], 2 * ro['radius_tie_mm'])
            + ('; side rolls from %.0f deg, %.0f mm over a second tie %.0f mm lower, %.0f mm thick; second tail %.0f to %.0f mm wide'
               % (r2['start_az_deg'], r2['start_up_mm'], r2['tie_below_mm'], 2 * r2['radius_tie_mm'], 2 * B['tail2']['half_width_mm'][0], 2 * B['tail2']['half_width_mm'][1]) if r2 else ''), fill=0)
+    if B.get('color_pass') or os.environ.get('BO_COLOR'):
+        x = 600
+        for i_, nm_ in ELEM_NAME.items():
+            c_ = tuple(int(255 * v) for v in ELEM_RGB[i_]); d.rectangle([x, size + 27, x + 12, size + 39], fill=c_); d.text((x + 16, size + 26), nm_, fill=0); x += 30 + 6 * len(nm_)
     sheet.save(out)
     # the blockout measured back from its own back view (the same quantities as the panel's)
     k = kinds['back']; h, w = k.shape; xs = np.linspace(xb[0], xb[1], w); zs = np.linspace(ZBOX[1], ZBOX[0], h)
