@@ -93,12 +93,34 @@ def roll_line_mm(xmm, B):
     return np.maximum(np.abs(xmm) - B['rolls']['end_off_mm'], 0.0) * np.tan(np.radians(B['rolls']['deg']))
 
 
+BACK_R = None                                                         # (|phi| grid, radius mm of the hair at the rolls' height; set in main)
+
+
 def roll_z_mm(phi, ro):
     """Height (mm over the tie) of a roll's centre line at azimuth phi (0 straight back). John 2026-12-06: "Build the
     full curve tube from the temples": the roll starts at the temple (start_az) at start_up, wraps round the head and
     reaches the join straight behind. z = start_up * (1 - (1 - u)^shape_p), u = |phi| / start_az: level where it leaves the
     temple (the section is combed back level there), steepest at the join. shape_p is set so the line matches panel 2:
     36 deg off level near the join and 37 mm up at 60 mm out."""
+    if 'trace' in ro:
+        # John 2026-12-06 "Trace the curve properly and do it": the roll's centre line traced on panel 2 (back view, mm from
+        # the join, each side its own trace). Back-view x = R sin(phi) as in the line mode. Past the trace's outer end
+        # (the photo's edge of the roll) it carries on round the side to the temple (start_az, start_up), eased in.
+        tr = ro['trace']; xs = np.linspace(0, 1, 2)
+        xa = np.array([abs(v[0]) for v in tr['left']]); za = np.array([v[1] for v in tr['left']])
+        xb_ = np.array([abs(v[0]) for v in tr['right']]); zb = np.array([v[1] for v in tr['right']])
+        ap = np.abs(phi); ph_t = np.radians(ro['start_az_deg'])
+        xq = (np.interp(ap, *BACK_R) if BACK_R is not None else ro['R_mm']) * np.sin(np.minimum(ap, np.pi / 2))   # (the head's real radius there)
+        def side(xx, zz):                                                     # (each side follows its own trace)
+            if BACK_R is not None:
+                ag = BACK_R[0][BACK_R[0] <= np.pi / 2]; xg = np.interp(ag, *BACK_R) * np.sin(ag)
+                ph_end = float(np.interp(xx[-1], np.maximum.accumulate(xg), ag))
+            else:
+                ph_end = np.arcsin(min(xx[-1] / ro['R_mm'], 1.0))
+            e = np.clip((ap - ph_end) / max(ph_t - ph_end, 1e-6), 0, 1); e = e * e * (3 - 2 * e)
+            return np.where(ap <= ph_end, np.interp(xq, np.r_[0, xx], np.r_[0, zz]), zz[-1] + (ro['start_up_mm'] - zz[-1]) * e)
+        # x < 0 (phi < 0) is the left of the back view
+        return np.where(np.asarray(phi) < 0, side(xa, za), side(xb_, zb))
     if 'line_deg' in ro:
         # John 2026-12-06 "Fix the roll angles" (his lines on panel 5: 56 to 61 deg): in the back view the roll is a
         # straight line at line_deg from its crossing (x = R sin(phi) is where the roll shows in the back view, from x0
@@ -398,6 +420,9 @@ def main():
     yc = float(ys[dd < 0].mean())                                             # the axis: through the neck's middle
     rb = SC.cached(cache, 'bo-radial', (SC.arr_key(tie), head, round(yc, 4), RZ, SC.src_key(inspect.getsource(radial_body))), lambda: radial_body(sdf, HR, tie, yc), keep=4)
     tm['radial_s'] = round(time.time() - t1, 1); t1 = time.time()
+    global BACK_R
+    zr = (rb['z'] - tie[2]) / MM; band = (zr > 0) & (zr < 60); Rb = np.nanmean(rb['R'][band], axis=0) / MM + B['sheet']['over_hair_mm']
+    i0 = np.argmin(np.abs(rb['ph'])); BACK_R = (np.abs(rb['ph'][i0:]), 0.5 * (Rb[i0:] + Rb[i0::-1][:len(rb['ph']) - i0]))
     SH = sheet_surface(rb, B, tie, tree); tm['sheet_s'] = round(time.time() - t1, 1); t1 = time.time()
     F = forms(B, tie, sdf, HR, SH); tm['forms_s'] = round(time.time() - t1, 1)
     from PIL import Image, ImageDraw
