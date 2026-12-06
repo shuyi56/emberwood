@@ -1,5 +1,5 @@
 {
- "_about": "Panel 2 of ref9/steps-john-9.png (the topsy rolls) as solid forms. mm from the tie unless said. Sizes from the panel's 10 mm grid (roll-sandbox/panel2-10mm-grid.png) and earlier tries' measurements. rolls2/hollow2/tail2: panel 5 (the sides gathered to a second tie and flipped through).",
+ "_about": "Step 2 of ref9 (panel 2: the first section flipped, the side hair still hanging) as solid forms, the rolls as ribbons. mm from the tie unless said.",
  "sheet": {
   "over_scalp_mm": 6.0,
   "over_hair_mm": 8.0,
@@ -33,20 +33,55 @@
   "_note_shape": "shape_p 1.5 MEASURED-FIT with start_up 105: 35 deg off level 15 to 45 mm out (panel 2: 36), 44 mm up at 60 mm out (panel 2's visible roll: 37; its upper run is hidden under the side hair in the photo).",
   "sunk_join": 0.85,
   "_note_sunk_join": "sunk_join 0.85: the crossing sits 85% of its radius down into the opening (was 0.4, standing proud), so the tail leaves from inside it. DRAFT",
-  "line_deg": 58.0,
-  "x0_mm": 0.0,
   "R_mm": 120.0,
-  "_note_angle": "JOHN 2026-12-06 'Fix the roll angles', four lines drawn on panel 5, measured on the sheet's mm grid: first rolls 61 and 57 deg, side rolls 56 and 58 deg, so line_deg 58 for both. The side rolls' lines cross about 22 mm under the first rolls' (tie_below 22) and sit 20 mm further out (x0 20). This overrides panel 2's 36 deg: in panel 5 the second tie pulls the first rolls down steeper. R_mm 120 is the roll's measured distance from the head axis (through the neck) at the back, so the drawn x matches the back view."
+  "_note_angle": "Step 2 follows the traced panel 2 curve, not the 58 deg lines John drew on panel 5 (the second tie pulls the rolls steeper there).",
+  "ribbon": {
+   "w_top_mm": 80.0,
+   "th_top_mm": 10.0,
+   "twist_from": 0.35,
+   "turns": 0.5,
+   "sit": 0.9,
+   "_note": "JOHN 2026-12-06 'begins as sheets at the top and becomes rods as it twists', then 'fix the deformation' (roll-up chosen over turning about its own line, which stood the sheet on edge 26 mm off the skull). w_top 80 mm MEASURED (panel 2's 165 mm hair, half a side); th_top 10 mm from the hair count (40,600 hairs, 199 mm2 of 79 um hair, Goldstein 2012, in an 80 x 10 mm section = packing 0.32). The sheet's outer edge (the roll line) rolls up from twist_from (behind the ear) to the join; the rod's area grows with the hair wound onto it (radius ~ sqrt of the rolled share) to size_tubes' 24 mm (packing 0.44). twist_from DRAFT.",
+   "mode": "scroll"
+  },
+  "trace": {
+   "_note": "John 2026-12-06 chose 'Use my marks for the whole roll': straight from the join through his two marks per side (back view, mm from the join), then on round the side to the temple. Replaces the photo trace.",
+   "left": [
+    [
+     -47.0,
+     36.0
+    ],
+    [
+     -77.0,
+     65.0
+    ]
+   ],
+   "right": [
+    [
+     49.0,
+     42.0
+    ],
+    [
+     64.0,
+     71.0
+    ]
+   ]
+  },
+  "lift_join_mm": 9.0,
+  "_note_lift": "lift_join 9 mm (step 3): the tail tucked up under the crossing lifts it by its own depth (6.6 mm squeezed in the hole) plus 2 mm. Measured need: the crossing's inner face sat 9 mm into the tucked tail."
  },
  "tail": {
-  "len_mm": 34.0,
+  "len_mm": 150.0,
   "half_width_mm": [
    20.0,
-   22.0
+   27.0
   ],
   "half_depth_mm": 9.0,
-  "start_below_mm": 2.0,
-  "_note": "MEASURED panel 2: about 40 mm wide under the join. In panel 5 it is gathered into the second tie and the side rolls wrap over it, so it ends there (34 mm) and is drawn 18 mm deep (DRAFT)."
+  "start_below_mm": -8.0,
+  "_note": "MEASURED: about 40 mm wide under the join (panel 2), 55 mm at 100 mm down (try 30's column); depth from the hair count (size_tubes)",
+  "_note_knot": "start_below -8: the tail starts 8 mm over the join so its rounded top takes in both rods' ends (they run on inside it); the two rod stubs crossing in the open read as a knot (John 2026-12-06 'fix the knot at the tail')",
+  "end_taper": 0.35,
+  "_note_end": "end_taper 0.35 (the old tail's ends thin too, as the second tail's): DRAFT"
  },
  "left_down": {
   "over_scalp_mm": 4.0,
@@ -83,16 +118,99 @@
   "_note_open": "same rule for the side rolls' opening, 44 mm wide at 35 mm over the second tie (it passes the first tail and the side hair)"
  },
  "tail2": {
-  "len_mm": 150.0,
+  "len_mm": 65.0,
   "half_width_mm": [
-   28.0,
-   30.0
+   9.0,
+   16.0
   ],
   "half_depth_mm": 15.0,
-  "start_below_mm": 2.0,
-  "_note": "MEASURED panel 5: the combined tail is 34 to 40 px = 60 to 72 mm wide under the second tie; depth DRAFT (both tails, 30 mm)",
+  "start_below_mm": 0.0,
+  "_note": "JOHN 2026-12-06 'Get rid of that [the flip loop] and now gather the pulled hair into a tight tail'. The pulled sides only (26,800 hairs, 132 mm2 of 79 um hair) gathered at the gather point 22 mm under the join, on the old tail's back (panel 3: the hands hold the side hair there). Tight: packing 0.6 (Goldstein, Warren and Ball 2012: 0.95 at a clamp, 0.15 loose; a hand-held gather between), so 220 mm2: 18 mm wide at the gather (9 half width, the clamp) widening to 32 mm, depth from the count. Widths DRAFT.",
   "fall_in_deg": 20.0,
-  "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT"
+  "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT",
+  "hairs": 26800,
+  "packing": 0.6,
+  "end_taper": 0.7,
+  "_note_len": "JOHN 2026-12-06 'second tail much shorter than first' (after 220 mm from the creator's 300 mm hair). MEASURED panel 2 instead: the side hair is the shorter layer. Its locks root about 30 mm over the join and end 95 mm under it, so they hang about 145 mm over the head's curve. The pull from root to the gather takes about 80 mm, which leaves 65 mm of tail, against the first tail's 150. Its last half thins to the ends. This overrides the creator's 300 mm side length (the creator's style is not layered): noted per the hair rule (creator vs measurement).",
+  "end_pow": 1.0,
+  "end_frac": 0.04,
+  "_note_v": "JOHN 2026-12-06 'Same for the second tail' (after 'sharper V' on the pull): its end is a V: straight sides from 30% of its length down to a point (4% of the width), instead of the rounded leaf (last half, ends at 20%). DRAFT.",
+  "flip": {
+   "end_in": true,
+   "over_z_mm": 6.0,
+   "in_z_mm": 22.0,
+   "end_dip_mm": 8.0,
+   "in_lift_mm": 3.0,
+   "squeeze": 0.75,
+   "_note": "JOHN 2026-12-06 'Tuck it in now'. A topsy-tail tuck of the short gathered tail: from the gather (22 mm under the join, on the old tail) up over the old tail and the crossing (6 mm over the join), down into the opening at 32 mm (the hollow is 40 mm wide there, opened for the tail: it squeezes to 75%) and its end 12 mm further in, behind the crossing. The path's length is checked against the tail's 65 mm (printed). Heights DRAFT from panel 4.",
+   "behind_z_mm": 0.0,
+   "out_z_mm": -34.0,
+   "_note_len": "The full tuck path (gather, over the crossing, into the opening at 22 mm, 8 mm in) is 81 mm; the tail has 65 mm (panel 2), so it ends where its length runs out, its tip at the opening's lip. MEASURED path vs length.",
+   "from_behind": true,
+   "_note_back": "JOHN 2026-12-06 'Back tuck, you should be able to see the rolls': the tail goes up from the gather under the crossing (between it and the scalp, at the join) and its end comes up into the opening at 22 mm, so the rolls lie over it and stay in view.",
+   "gather_under": true,
+   "_note_under": "JOHN 2026-12-06 chose 'Gather under the old tail': the pulled sides meet on the neck, between the old tail and the nape, 22 mm under the join; the new tail goes straight up under the crossing into the opening, and the old tail lies over both."
+  }
+ },
+ "sizing": {
+  "hair_um": 79.0,
+  "hairs_first": 81200,
+  "hairs_sides": 26800,
+  "packing_roll": 0.44,
+  "packing_side_roll": 0.1,
+  "packing_tail": 0.5,
+  "outer_frac": 0.8,
+  "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below.",
+  "_note_tune": "JOHN 2026-12-06: 'Too thick' on the 41 mm first rolls, then 'It should be not as thick as the roll beneath it'. packing_roll 0.44 gives 24 mm: the top section is pulled tight and sleek (panel 5's upper rolls are narrow and glossy, about 13 px = 24 mm). packing_side_roll 0.10 (John's earlier choice) gives 29 mm, so the side roll beneath is the fuller one. Both stay over the tails' 22 to 23 mm depth."
+ },
+ "stage": 2,
+ "side_sheet": {
+  "th_mm": 4.0,
+  "from_deg": 58.0,
+  "to_deg": 100.0,
+  "hang_mm": 95.0,
+  "_note": "JOHN 2026-12-06: a second sheet for the sides, beneath the plates. th 4 mm from the hair count: 13,400 side hairs a side (66 mm2 of 79 um hair) hanging loose (packing about 0.15, Goldstein 2012) over a curtain about 110 mm round. from_deg 20 MEASURED on panel 2: the neck shows between the curtains 30 to 35 px = 55 to 65 mm wide under the join, so about 30 mm each side of centre (20 deg round the neck). hang 150 mm below the join: panel 2's side hair reaches the shoulders (bottom of the panel). to_deg 125 DRAFT (in front of the ear).",
+  "taper_from_mm": 40.0,
+  "centre_deg": 90.0,
+  "flare_mm": 18.0,
+  "_note_thin": "JOHN 2026-12-06 'The sides are too full to be gathered, look at the picture'. MEASURED on panel 2 (1.84 mm/px, from the join): each side's loose hair is one lock at the head's edge, 70 to 100 mm out and about 30 mm wide from 20 to 60 mm under the join, narrowing to about 10 mm at its wispy end 95 mm under; bare neck shows between it and the tail (20 to 65 mm out on the left). The slab before was 28 to 82 mm out (54 mm wide), square, 150 mm long. from_deg 58 puts its inner edge 70 mm out on this head (82 mm half-width); flare 18 mm carries the outer edge to 100; taper from 40 mm under the join. th 4 mm kept (count-based, loose packing 0.15).",
+  "_note_to": "to_deg 100 (was 125 DRAFT): the creator's side roots end 87 deg round (step2-sides-diagnosis.png), so no side hair hangs in front of the ear."
+ },
+ "side_fan": {
+  "packing": 0.5,
+  "gather_mm": 25.0,
+  "spread_deg": 40.0,
+  "band_mm": 22.0,
+  "into_tail_mm": 70.0,
+  "max_az_deg": 110.0,
+  "smooth_deg": 8.0,
+  "edge_mm": 0.25,
+  "root_pile_mm": 1.0,
+  "_note": "JOHN 2026-12-06 'properly model the sides so you can pull it back' (third correction on the sides: diagnosis step2-sides-diagnosis.png), then chose 'Straight back, over the crossing'. MEASURED from the creator's roots: the side hair grows in a wedge under the roll line, 3 to 60 deg round from the join plus a patch over the ear at 77 to 87 deg, 0 to 60 mm over the join; the hair is about 300 mm long and the pull to the join about 80 mm. Each root's hair runs straight to the gather point at the join, so the sheet is a fan that thickens inward: thickness = hairs beyond that point per radian x 79 um hair area / packing / distance. packing 0.5 pulled tight (between the clamp's 0.95 and the loose 0.15, Goldstein, Warren and Ball 2012, PRL 108 078101). Inside gather_mm (25) it leaves the head as a band 22 mm wide (6 mm thick) that lands on top of the crossing and runs 70 mm down the tail's outer face; the tail is sized with the sides' hair in it. gather_mm, band_mm, into_tail, root_pile (1 mm of root lift) are DRAFT.",
+  "band": false,
+  "_note_band": "band (the gathered end as a flat band over the crossing and down the tail) is EXPERIMENTAL and off: three tries (f02 to f05) crumpled at the crossing or stood off the tail. The fan runs in to the join under the rolls' edge and the tail is sized with the sides' hair.",
+  "gather_below_mm": 11.0,
+  "_note_tail2": "JOHN 2026-12-06 'I don't see the second tail anywhere': the fan gathers at its own tie, tie_below (22 mm) under the join as in the panel 5 blockout, and the second tail hangs from there. The first tail runs 34 mm into that tie (as in updo.json) and the second tail carries both sections' hair.",
+  "strand_deg": 6.0,
+  "_note_step3": "JOHN 2026-12-06 'Pull back now' (after thinning the sides to panel 2's loose locks). MEASURED panel 3 (1.84 mm/px): the side hair sweeps from the head's edge (outer edge 86 mm out at 59 mm over the join) down and in, under the rolls, to the hands 12 px = 22 mm under the crossing, so gather_below 22 (as the panel 5 tie). Every side root's hair runs straight to that point (fan thickness from the hair beyond, packing 0.5 tight). Strand lines are drawn every 3 deg round the gather so the pull reads.",
+  "taut": true,
+  "gather_off_mm": 14.0,
+  "_note_taut": "taut: pulled hair runs as straight strings from where it leaves the head to the hands, bridging the hollow under the occiput (panel 3). gather_off 20 mm (the gather sits on the first tail, 19 mm deep) DRAFT.",
+  "over_rolls": true,
+  "cover_from_mm": 40.0,
+  "cover_up_mm": 6.0,
+  "cover_th_mm": 2.0,
+  "clear_mm": 1.0,
+  "_note_over": "JOHN 2026-12-06 'this needs to go over, look at panel 3' (red circles round both fans). MEASURED panel 3: the rolls show only in the middle V, out to about 25 px = 46 mm each side of centre; beyond that the side hair covers them. So the pulled sides lie over the rolls from 40 mm round from centre outward, up to the roll line plus the roll and 6 mm, taut to the gather. Over the rolls it is at least 2 mm thick (the side lock's hair, lifted). cover_from, cover_up and cover_th are DRAFT.",
+  "cover_max_az_deg": 95.0,
+  "_note_cover_az": "cover_max_az 95: the creator's side roots end at 87 deg (step2-sides-diagnosis.png); no pulled hair in front of the ear.",
+  "v_deg": 55.0,
+  "_note_v": "JOHN 2026-12-06 'Angle of the pull is wrong, sharper V'. MEASURED panel 3 (1.84 mm/px): the dark V left open between the pulled sides closes at the hands (y 90 px); its edges run at 65 deg (left, (52,60) to (66,90) px) and 76 deg (right) from level, about 26 mm each side of centre 55 mm above the apex. The pulled sides now cover everything outside that V: the open half width is (height over the gather) / tan(70 deg), replacing the fixed 40 mm (cover_from), which made a wide U.",
+  "_note_gather_off": "gather_off 6 mm (was 20, on the old tail's back): the gather now sits on the neck under the old tail, the tail's half depth plus a little. DRAFT",
+  "_note_step4": "Step 4: gather at the knot (11 mm under the join). v_deg 55: the pulled sides' inner edges on panel 4 rise 60 (left) and 51 (right) deg from the knot (John's upper loops), so the open V between them is 55 deg each side. gather_off 14 DRAFT.",
+  "lower_deg": 13.0,
+  "lower_off_mm": 14.0,
+  "_note_lower": "lower_deg 13, lower_off 14: the pulled sheets end above the first rolls' level legs (John's lower loops run out at 17 and 9 deg; 14 mm = the roll's radius plus 2), so the rolls show beneath them instead of being covered. MEASURED angle, DRAFT offset."
  },
  "ref_panel": {
   "n": 4,
@@ -106,71 +224,15 @@
   ],
   "mm_per_px": 1.84
  },
- "sizing": {
-  "hair_um": 79.0,
-  "hairs_first": 81200,
-  "hairs_sides": 26800,
-  "packing_roll": 0.44,
-  "packing_side_roll": 0.1,
-  "packing_tail": 0.5,
-  "outer_frac": 0.8,
-  "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below.",
-  "_note_tune": "JOHN 2026-12-06: 'Too thick' on the 41 mm first rolls, then 'It should be not as thick as the roll beneath it'. packing_roll 0.44 gives 24 mm: the top section is pulled tight and sleek (panel 5's upper rolls are narrow and glossy, about 13 px = 24 mm). packing_side_roll 0.10 (John's earlier choice) gives 29 mm, so the side roll beneath is the fuller one. Both stay over the tails' 22 to 23 mm depth."
- },
- "_note_step4": "Step 4 (panel 4) rebuilt from John's four loops: see paths.",
+ "zbox_mm": [
+  -190,
+  130
+ ],
  "paths": {
   "knot_below_mm": 11.0,
   "floor_z_mm": -18.0,
   "_note": "JOHN 2026-12-06 'The rolls are beneath the second tail, look again' (four loops drawn on panel 4), then 'Make the fixes now' (reading: the lower loops are the first rolls). MEASURED from his loops, 1.84 mm/px, from the knot (11 mm under the first join): upper pair = the pulled sides, tips 113 and 112 mm out, rising 60 and 51 deg; lower pair = the first rolls, running out nearly level (17 and 9 deg) to 76 and 88 mm, then dropping to 52 and 39 mm under the knot and back to it (open loops). Thickness from the hair counts (size_tubes' rule): first roll 24 mm (40,600 hairs at 0.44); pulled side 17 mm at the knot (13,400 hairs at packing 0.3, DRAFT) thinning to 10 at its flat start; the dropping leg of each loop 14 mm (DRAFT); the tail 54 x 22 mm (both sections).",
   "forms": {
-   "side_left": {
-    "points": [
-     [
-      -56,
-      98
-     ],
-     [
-      -30,
-      52
-     ],
-     [
-      -4,
-      4
-     ]
-    ],
-    "r_mm": [
-     5,
-     7.5,
-     8.4
-    ],
-    "sunk": 0.3,
-    "lift_mm": 10.0,
-    "strand_deg": 17.0
-   },
-   "side_right": {
-    "points": [
-     [
-      71,
-      87
-     ],
-     [
-      38,
-      46
-     ],
-     [
-      4,
-      4
-     ]
-    ],
-    "r_mm": [
-     5,
-     7.5,
-     8.4
-    ],
-    "sunk": 0.3,
-    "lift_mm": 10.0,
-    "strand_deg": 17.0
-   },
    "roll_left": {
     "points": [
      [
@@ -296,6 +358,8 @@
     ],
     "sunk": 0.0
    }
-  }
- }
+  },
+  "_note_step3": "JOHN 2026-12-06 'Use the actual hair we worked on for phase 3': step 4 is step 3's hair carried on. The pulled sides stay step 3's taut sheets (side_fan), now meeting at the knot (11 mm under the first join); they are the upper pair of his loops. Only the first rolls (dropped to the lower loops) and the tail are traced paths."
+ },
+ "_note_step4": "Step 4 (panel 4) = step 3's hair carried on, see paths._note_step3."
 }
