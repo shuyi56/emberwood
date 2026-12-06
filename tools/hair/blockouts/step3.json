@@ -179,7 +179,15 @@
   "_note_step3": "JOHN 2026-12-06 'Pull back now' (after thinning the sides to panel 2's loose locks). MEASURED panel 3 (1.84 mm/px): the side hair sweeps from the head's edge (outer edge 86 mm out at 59 mm over the join) down and in, under the rolls, to the hands 12 px = 22 mm under the crossing, so gather_below 22 (as the panel 5 tie). Every side root's hair runs straight to that point (fan thickness from the hair beyond, packing 0.5 tight). Strand lines are drawn every 3 deg round the gather so the pull reads.",
   "taut": true,
   "gather_off_mm": 20.0,
-  "_note_taut": "taut: pulled hair runs as straight strings from where it leaves the head to the hands, bridging the hollow under the occiput (panel 3). gather_off 20 mm (the gather sits on the first tail, 19 mm deep) DRAFT."
+  "_note_taut": "taut: pulled hair runs as straight strings from where it leaves the head to the hands, bridging the hollow under the occiput (panel 3). gather_off 20 mm (the gather sits on the first tail, 19 mm deep) DRAFT.",
+  "over_rolls": true,
+  "cover_from_mm": 40.0,
+  "cover_up_mm": 6.0,
+  "cover_th_mm": 2.0,
+  "clear_mm": 1.0,
+  "_note_over": "JOHN 2026-12-06 'this needs to go over, look at panel 3' (red circles round both fans). MEASURED panel 3: the rolls show only in the middle V, out to about 25 px = 46 mm each side of centre; beyond that the side hair covers them. So the pulled sides lie over the rolls from 40 mm round from centre outward, up to the roll line plus the roll and 6 mm, taut to the gather. Over the rolls it is at least 2 mm thick (the side lock's hair, lifted). cover_from, cover_up and cover_th are DRAFT.",
+  "cover_max_az_deg": 95.0,
+  "_note_cover_az": "cover_max_az 95: the creator's side roots end at 87 deg (step2-sides-diagnosis.png); no pulled hair in front of the ear."
  },
  "ref_panel": {
   "n": 3,

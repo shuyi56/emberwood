@@ -394,6 +394,59 @@ def forms(B, tie, sdf, HR, SH):
     return out
 
 
+def fan_layer(SH, F, B):
+    """The pulled sides as a taut sheet over the rolls (John 2026-12-06 "this needs to go over, look at panel 3"). On the
+    fan's grid: the surface under it (hair, or the roll tubes where they lie there: each tube's outer face along the
+    head's radial ray) plus the fan's thickness, then pulled taut along each ray to the gather (the upper hull of
+    (rho, radius) with the gather point), so the hair spans from the rolls' tops straight to the hands."""
+    fi = SH['fan']; g = fi['grid']; fa = B['side_fan']; PH, ZZ, Rf = g['PH'], g['ZZ'], g['Rf']; cov = g['cover']; yc = g['yc']
+    under = g['R'].copy()
+    from scipy.spatial import cKDTree
+    for nm in ('roll_left', 'roll_right'):
+        if nm not in F:
+            continue
+        C = F[nm]['C']; R = np.asarray(F[nm]['R']); R = R if R.ndim == 1 else R[:, 1]
+        if F[nm].get('flat') is not None:
+            R = np.maximum(R, F[nm]['R'])
+        q = C - np.array([0, yc, 0]); phc = np.arctan2(q[:, 0], q[:, 1]); rc = np.hypot(q[:, 0], q[:, 1])
+        k = R > 0.5 * MM; phc, rc, zc, R = phc[k], rc[k], C[k, 2], R[k]
+        tr = cKDTree(np.stack([zc, rc * phc], 1)); idx = np.where(cov)
+        pts = np.stack([ZZ[idx], Rf[idx] * PH[idx]], 1)
+        nb = tr.query_ball_point(pts, r=float(R.max()))
+        top = np.full(len(pts), -1e9)
+        for i_, lst in enumerate(nb):
+            if lst:
+                l_ = np.asarray(lst); d2 = (pts[i_, 0] - zc[l_]) ** 2 + (pts[i_, 1] - rc[l_] * phc[l_]) ** 2
+                ok = d2 < R[l_] ** 2
+                if ok.any():
+                    top[i_] = (rc[l_][ok] + np.sqrt(R[l_][ok] ** 2 - d2[ok])).max()
+        under[idx] = np.maximum(under[idx], top)
+    Rl = under + (g['t'] + fa.get('clear_mm', 1.0)) * MM
+    rho, th = fi['rho'], fi['th']; r_g = fi.get('r_g', float(Rf[np.unravel_index(np.argmin(np.abs(ZZ - ZZ.mean())), ZZ.shape)]))
+    tbin = np.round(np.degrees(th) / 2.0).astype(int)
+    def hull_up(xs, ys):
+        hx, hy = [], []
+        for x_, y_ in zip(xs, ys):
+            while len(hx) >= 2 and (hx[-1] - hx[-2]) * (y_ - hy[-2]) - (hy[-1] - hy[-2]) * (x_ - hx[-2]) >= 0:
+                hx.pop(); hy.pop()
+            hx.append(x_); hy.append(y_)
+        return np.array(hx), np.array(hy)
+    Rt = Rl.copy()
+    for sg in (-1.0, 1.0):
+        sm = cov & ((np.sign(PH) == sg) | (PH == 0))
+        for b in np.unique(tbin[sm]):
+            mb = sm & (tbin == b); rr_ = rho[mb]; o = np.argsort(rr_)
+            hx, hy = hull_up(np.r_[0.0, rr_[o]], np.r_[r_g, Rl[mb][o]])
+            Rt[mb] = np.maximum(Rl[mb], np.interp(rr_, hx, hy))
+    Pp = np.stack([Rt * np.sin(PH), yc + Rt * np.cos(PH), ZZ], 2)
+    Nn = np.cross(np.gradient(Pp, axis=1), np.gradient(Pp, axis=0)); Nn /= np.maximum(np.linalg.norm(Nn, axis=2, keepdims=True), 1e-12)
+    rad = np.stack([np.sin(PH), np.cos(PH), np.zeros_like(PH)], 2); Nn *= np.sign((Nn * rad).sum(2, keepdims=True) + 1e-9)
+    alb = fi['alb']
+    SH['P'] = np.r_[SH['P'], Pp[cov]]; SH['N'] = np.r_[SH['N'], Nn[cov]]; SH['A'] = np.r_[SH['A'], alb[cov]]
+    fi['over_R'] = Rt; fi['under_R'] = under
+    return SH
+
+
 def radial_body(sdf, HR, tie, yc, dphi=1.0, dz=1.0):
     """The body's radius from the vertical axis (x 0, y yc) on a (z, azimuth) grid: azimuth 0 is straight back, +x at
     +90. NaN where the ray misses."""
@@ -532,7 +585,7 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
             fan_info['r_g'] = r_g
         R0 = np.where(fanr, Rfan, np.where(mid | combed, Rf, R0))
         bare = (bare | mid | combed) & ~fanr; mid = fanr; below = below | fanr
-        fan_info['t_mm'] = tfan; fan_info['region'] = fanr
+        fan_info['t_mm'] = tfan; fan_info['region'] = fanr; fan_info['rho'] = rho_g; fan_info['th'] = th_g
         fan_info['alb'] = CLAY_HAIR * (1 - 0.12 * (0.5 + 0.5 * np.cos(np.degrees(th_g) / fa.get('strand_deg', 3.0) * 2 * np.pi)) ** 2)   # (strand lines run to the gather)
     Rn = R0
     for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
@@ -551,6 +604,15 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     alb = np.full(Pp.shape[:2], CLAY_HAIR)
     if fan_info:
         alb = np.where(fan_info['region'], fan_info['alb'], alb)
+    if fan_info and B['side_fan'].get('over_rolls'):
+        # John 2026-12-06 "this needs to go over, look at panel 3": the pulled sides cross OVER the rolls (panel 3 shows the
+        # rolls only in the middle V, the side hair covering their outer runs). The covered area: up to the roll line plus
+        # the roll and cover_up_mm, from cover_from_mm round from centre outward, down to the gather. Its shape over the
+        # rolls is made after the rolls exist (fan_layer), so the rolls still sit on the head, not on the fan.
+        fa = B['side_fan']; zlr = roll_z_mm(PH, ro)
+        cov = (z <= zlr + ro['radius_outer_mm'] + fa['cover_up_mm']) & (Rf / MM * np.abs(PH) >= fa['cover_from_mm']) & (z >= -fa['gather_below_mm'] - 2) & ~mf & (np.abs(PH) < np.radians(fa.get('cover_max_az_deg', fa['max_az_deg'])))
+        cov = cov | fan_info['region']
+        fan_info.update(grid=dict(PH=PH, ZZ=ZZ, R=Rn, cover=cov, t=np.maximum(fan_info['t_mm'], fa['cover_th_mm']), yc=yc, Rf=Rf))
     return dict(A=alb[mask], P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc, fan=fan_info)
 
 
@@ -667,6 +729,8 @@ def main():
     i0 = np.argmin(np.abs(rb['ph'])); BACK_R = (np.abs(rb['ph'][i0:]), 0.5 * (Rb[i0:] + Rb[i0::-1][:len(rb['ph']) - i0]))
     SH = sheet_surface(rb, B, tie, tree); tm['sheet_s'] = round(time.time() - t1, 1); t1 = time.time()
     F = forms(B, tie, sdf, HR, SH); tm['forms_s'] = round(time.time() - t1, 1)
+    if SH.get('fan') and 'grid' in SH['fan']:
+        SH = fan_layer(SH, F, B)
     from PIL import Image, ImageDraw
     tiles = []; t1 = time.time(); tm['head_march_s'] = 0.0; kinds = {}
     for az, label, xbox in VIEWS:
