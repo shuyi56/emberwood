@@ -272,6 +272,10 @@ TOPSY_ROLL_DEG = 30.0     # MEASURED panel 2 (5x grid, back view): the left roll
                           # falls 80 px over 160 (27 deg below level); the right, (470, 290) to (330, 380), 90 over 140
                           # (33 deg); the mean is used for both. Try 4 ran the axis from the mean of the hairs' own
                           # approach points and came in at 50 to 60 deg, so the rolls read as steep spokes
+TOPSY_ROLL_MM = 25.0      # MEASURED panel 2 (5x grid, 0.42 mm per px): each roll's bright band is about 60 px thick across
+                          # its run where it meets the tie, 25 mm; the two side by side make the 50 mm join. Try 8 packed
+                          # each roll at the grip's 0.5 (17 mm across, a 27 mm join); 25 mm is a loose roll, packing about
+                          # 0.5 * (17/25)^2 = 0.23, inside the 0.12 to 0.3 of loose combed hair (hair_volume)
 TOPSY_PROUD = 1.0         # the roll stands over the elastic by this many of its own radii at the middle of the turn
 TOPSY_NARROW = 0.64       # MEASURED panel 2 (5x grid): the flipped tail hangs 100 px wide in a 450 px hair width (22%,
                           # about 35 mm) against round 12's 55 mm at the same depth: 35 / 55
@@ -367,17 +371,22 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
     for r, c in zip(starts, clamp):
         s_ = arclen(r); ka = int(np.searchsorted(s_, s_[c] - up)); ka = min(max(ka, 1), c - 1)
         info.append((ka, r[ka, 2] > tie[2] + 0.3 * up, r[ka, 0] < tie[0]))
-    seg = {}
+    # (try 10: every hair sampled over the same last TOPSY_UP_MM before the grip, in mm, so a hair rooted closer than
+    # that starts partway along the sheet (froot) and takes the turn and the lift only from there, blended in over
+    # 20 mm; try 9 stretched the whole turn over each such hair's own short run and its first nodes doubled back)
+    seg = {}; froot = {}
     for i, (r, c) in enumerate(zip(starts, clamp)):
-        ka = info[i][0]; s_ = arclen(r[ka:c + 1]); t = np.linspace(0, s_[-1], M)
-        seg[i] = np.c_[[np.interp(t, s_, r[ka:c + 1, k]) for k in range(3)]].T
+        s_ = arclen(r[:c + 1]); t = np.linspace(s_[-1] - up, s_[-1], M)
+        seg[i] = np.c_[[np.interp(t, s_, r[:c + 1, k]) for k in range(3)]].T
+        froot[i] = max(0.0, (up - s_[-1]) / up)
     sheet = {}
     for sd in (True, False):
         idx = [i for i in range(len(starts)) if info[i][1] and info[i][2] == sd]
         if len(idx) < 2:
             continue
         S = np.array([seg[i] for i in idx]); C = S.mean(0)
-        rr = float(np.sqrt(len(idx) * HAIRS_PER_TOP * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM
+        rp = float(np.sqrt(len(idx) * HAIRS_PER_TOP * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM
+        rr = max(0.5 * TOPSY_ROLL_MM * MM, rp)                          # (the roll's radius as measured, not packed)
         th_ = np.radians(TOPSY_ROLL_DEG); sg = -1.0 if sd else 1.0
         U = onto_head((tie + up * np.array([sg * np.cos(th_), 0.0, np.sin(th_)]))[None], rr, sdf, HR)[0]
         f = np.linspace(0, 1, M)
@@ -400,14 +409,21 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         ax_ = np.array([1.0, 0.0, 0.0]) if nt[1] > 0 else np.array([-1.0, 0.0, 0.0])   # (turns -z, down, to the outward normal)
         th = th * np.sign(float(T.mean(0) @ ax_))
         _, gn = HR._sample(sdf, C2); gn /= np.maximum(np.linalg.norm(gn, axis=1, keepdims=True), 1e-9)
-        for n_, i in enumerate(idx):
+        oend = S[:, -1] - C[-1]; oend = oend - (oend @ T[-1])[:, None] * T[-1]
+        sc_ = rr / max(float(np.percentile(np.linalg.norm(oend, axis=1), 95)), 1e-9)   # (the half's spread at the tie
+        for n_, i in enumerate(idx):                                    # opened out to the roll's measured radius)
             o = S[n_] - C
             ot = (o * T).sum(1, keepdims=True) * T; o = o - ot                     # (across the line only)
             ct, st = np.cos(th)[:, None], np.sin(th)[:, None]
             orot = o * ct + np.cross(T, o) * st + T * (T * o).sum(1, keepdims=True) * (1 - ct)
             q = C2 + orot + gn * (TOPSY_PROUD * rr * np.sin(np.pi * g))[:, None]
+            q = q + (orot * (sc_ - 1)) * w
+            fr = froot[i]; bl = np.clip((f - fr) / (20 * MM / up), 0, 1)[:, None]; bl = bl * bl * (3 - 2 * bl)
+            q = S[n_] + (q - S[n_]) * bl
+            q = q[f >= fr - 1e-9]
             sheet[i] = (q, E, T[-1])
         log('topsy sheet %s: %d strands, bundle radius %.1f mm' % ('left' if sd else 'right', len(idx), rr / MM))
+    ROLL_R = 0.5 * TOPSY_ROLL_MM * MM if sheet else None
     for i, (r, c) in enumerate(zip(starts, clamp)):
         L = arclen(r)[-1]
         tail = (r[c:] - r[c]) * np.array([TOPSY_NARROW, 1.0, 1.0])
@@ -423,8 +439,31 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             b = np.linspace(0, 1, 8)[1:-1, None]
             P1, P2 = qe + Te * h, s0 - d0 * h
             bz = (1 - b) ** 3 * qe + 3 * (1 - b) ** 2 * b * P1 + 3 * (1 - b) * b ** 2 * P2 + b ** 3 * s0
-            q = np.vstack([r[:info[i][0]], q, bz, s0 + tail[1:]])
+            pre = r[:info[i][0]] if froot[i] == 0 else r[:0]
+            q = np.vstack([pre, q, bz, s0 + tail[1:]])
             e = s0                                                   # (the grip holds it under the elastic)
+        elif ROLL_R is not None:
+            # (try 9: the back section swept up from the nape comes into the tie from its own side, under the roll, at
+            # the roll's height, and turns down into the tail behind the rolls' hair, so the turn is hidden; try 8 had
+            # these 86 strands come straight up from below and every one turned about 90 deg in view, the spikes left)
+            sgi = 1.0 if r[0, 0] >= tie[0] else -1.0
+            dn = np.linalg.norm(r[:c + 1] - tie, axis=1); kn = int(np.argmax(dn < 2.5 * ROLL_R)) if (dn < 2.5 * ROLL_R).any() else c - 1
+            kn = max(kn, 1)
+            W = onto_head((tie + np.array([sgi * 1.4 * ROLL_R, 0.0, 0.3 * ROLL_R]))[None], 2 * MM, sdf, HR)[0]
+            s0 = tie + np.array([e[0] - tie[0], -0.5 * ROLL_R, -r_grip])
+            d0 = tail[1] - tail[0]; d0 = d0 / max(np.linalg.norm(d0), 1e-12)
+            t0 = r[kn] - r[kn - 1]; t0 = t0 / max(np.linalg.norm(t0), 1e-12)
+            tw = np.array([-sgi, 0.0, 0.0])
+            b = np.linspace(0, 1, 8)[1:, None]
+            def cub(a, ta, z, tz):
+                h = 0.4 * np.linalg.norm(z - a)
+                return (1 - b) ** 3 * a + 3 * (1 - b) ** 2 * b * (a + ta * h) + 3 * (1 - b) * b ** 2 * (z - tz * h) + b ** 3 * z
+            tm = (s0 - W); tm = tm / max(np.linalg.norm(tm), 1e-12); tm = 0.5 * (tw + d0); tm /= max(np.linalg.norm(tm), 1e-12)
+            if (W - r[kn]) @ t0 > 0.3 * np.linalg.norm(W - r[kn]) and (s0 - W) @ (W - r[kn]) > 0 * 1.0 - 1e9 and np.linalg.norm(W - r[kn]) > ROLL_R:
+                q = np.vstack([r[:kn + 1], cub(r[kn], t0, W, tw), cub(W, tw, s0, d0)[1:], s0 + tail[1:]])
+            else:                                                       # (rooted beside the tie already: straight in,
+                q = np.vstack([r[:kn + 1], cub(r[kn], t0, s0, d0), s0 + tail[1:]])   # no detour out and back, try 9's spikes)
+            e = s0
         else:
             q = np.vstack([r[:c], e[None], e + tail[1:]])
         q = fit_length(resample(q, SEG_MM * MM), L)
@@ -635,7 +674,7 @@ def main():
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
-        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, SC.src_key(inspect.getsource(topsy_sheet)))
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, SC.src_key(inspect.getsource(topsy_sheet)))
         starts, clamp = SC.cached(cache, 'hu-topsy6', k_start, lambda: topsy_sheet(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
