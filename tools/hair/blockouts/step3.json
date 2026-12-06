@@ -116,25 +116,16 @@
  "tail2": {
   "len_mm": 150.0,
   "half_width_mm": [
-   28.0,
-   30.0
+   9.0,
+   16.0
   ],
   "half_depth_mm": 15.0,
-  "start_below_mm": 2.0,
-  "_note": "MEASURED panel 5: the combined tail is 34 to 40 px = 60 to 72 mm wide under the second tie; depth DRAFT (both tails, 30 mm)",
+  "start_below_mm": 0.0,
+  "_note": "JOHN 2026-12-06 'Get rid of that [the flip loop] and now gather the pulled hair into a tight tail'. The pulled sides only (26,800 hairs, 132 mm2 of 79 um hair) gathered at the gather point 22 mm under the join, on the old tail's back (panel 3: the hands hold the side hair there). Tight: packing 0.6 (Goldstein, Warren and Ball 2012: 0.95 at a clamp, 0.15 loose; a hand-held gather between), so 220 mm2: 18 mm wide at the gather (9 half width, the clamp) widening to 32 mm, depth from the count. Widths DRAFT.",
   "fall_in_deg": 20.0,
   "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT",
-  "flip": {
-   "over_z_mm": 6.0,
-   "in_z_mm": 32.0,
-   "behind_z_mm": 4.0,
-   "out_z_mm": -34.0,
-   "hang_mm": 120.0,
-   "squeeze": 0.75,
-   "_note": "JOHN 2026-12-06 'Tuck the new tail inside the rolls', then 'You have to first pull the new tail over the old one': a topsy-tail flip. The new tail leaves the gather (22 mm under the join, on the old tail's back), goes up over the old tail and the crossing (6 mm over the join), into the opening at 32 mm up (the hollow is 40 mm wide there, opened to the tail's width, so the 60 mm tail squeezes to 75%), back down behind the crossing on the scalp, out under it at 34 mm under the join and hangs 120 mm with the old tail over it. The heights are DRAFT, read from panel 4 (the crossing at 82 px, the twists meeting 10 to 15 px above it).",
-   "in_lift_mm": 4.0,
-   "fall_in_deg": 20.0
-  }
+  "hairs": 26800,
+  "packing": 0.6
  },
  "sizing": {
   "hair_um": 79.0,

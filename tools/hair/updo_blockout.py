@@ -58,7 +58,7 @@ def size_tubes(B):
         ro['radius_tie_mm'] = r; ro['radius_outer_mm'] = S['outer_frac'] * r       # (hair joins the roll along its length)
     fan = bool(B.get('side_fan')) and B.get('stage', 5) < 4                      # (step 2 fan: the sides' spare length joins the first tail)
     for key, n in (('tail', S['hairs_first']), ('tail2', S['hairs_first'] + S['hairs_sides'])):
-        ta = B[key]; A = n * a1 / S['packing_tail']; w = 2 * ta['half_width_mm'][1]
+        ta = B[key]; n = ta.get('hairs', n); A = n * a1 / ta.get('packing', S['packing_tail']); w = 2 * ta['half_width_mm'][1]
         ta['half_depth_mm'] = 2 * A / (np.pi * w)                                # (ellipse: A = pi/4 * w * depth)
     B['rolls2']['ride_mm'] = 2 * B['tail']['half_depth_mm']                       # the side rolls wrap over the first tail
     return B
