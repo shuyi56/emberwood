@@ -98,6 +98,14 @@ def roll_z_mm(phi, ro):
     reaches the join straight behind. z = start_up * (1 - (1 - u)^shape_p), u = |phi| / start_az: level where it leaves the
     temple (the section is combed back level there), steepest at the join. shape_p is set so the line matches panel 2:
     36 deg off level near the join and 37 mm up at 60 mm out."""
+    if 'line_deg' in ro:
+        # John 2026-12-06 "Fix the roll angles" (his lines on panel 5: 56 to 61 deg): in the back view the roll is a
+        # straight line at line_deg from its crossing (x = R sin(phi) is where the roll shows in the back view, from x0
+        # out), until it reaches start_up; from there it runs level round the side to the temple. (A soft minimum,
+        # corner_mm, rounds the corner.)
+        xb = ro['R_mm'] * np.sin(np.minimum(np.abs(phi), np.pi / 2)) - ro['x0_mm']
+        zl = np.tan(np.radians(ro['line_deg'])) * np.maximum(xb, 0.0); k = ro.get('corner_mm', 12.0)
+        return -k * np.logaddexp(-zl / k, -ro['start_up_mm'] / k) + k * np.log(1 + np.exp(-ro['start_up_mm'] / k))
     u = np.clip(np.abs(phi) / np.radians(ro['start_az_deg']), 0, 1)
     return ro['start_up_mm'] * (1 - (1 - u) ** ro['shape_p'])
 
@@ -218,10 +226,13 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     zs2 = np.minimum(roll_z_mm(PH, ro2) - t2 - ro2['radius_outer_mm'], zs)     # the sides: pulled to the side rolls
     drape = below & (z > zs)
     mid = below & ~drape & (z > zs2)                                          # combed back to the second tie
-    bare = below & ~drape & ~mid                                              # under the side rolls: all gathered (panel 5's nape)
+    under = below & ~drape & ~mid                                             # under the side rolls
+    bare = under & ~((dn.reshape(PH.shape) < 14 * MM) & ~mf)                                                     # skin with no hair growing (the neck): bare
+    combed = under & (dn.reshape(PH.shape) < 14 * MM) & ~mf                                                    # hair growing under the roll line is combed UP into it: a thin layer
     u = np.clip((part - z) / 15.0, 0, 1)                                      # (thicknesses blend: no lip at the parting)
     off = np.where(top, B['sheet']['over_scalp_mm'], B['sheet']['over_scalp_mm'] + (B['sheet']['over_hair_mm'] - B['sheet']['over_scalp_mm']) * u)
     off = np.where(mid, B['left_down']['over_scalp_mm'], off)
+    off = np.where(combed, B['left_down']['combed_up_mm'], off)
     off = np.where(bare, 0.0, off) * MM
     R0 = Rf + off
     Rn = R0

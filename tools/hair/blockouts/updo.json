@@ -32,7 +32,11 @@
   "shape_p": 1.5,
   "_note_shape": "shape_p 1.5 MEASURED-FIT with start_up 105: 35 deg off level 15 to 45 mm out (panel 2: 36), 44 mm up at 60 mm out (panel 2's visible roll: 37; its upper run is hidden under the side hair in the photo).",
   "sunk_join": 0.85,
-  "_note_sunk_join": "sunk_join 0.85: the crossing sits 85% of its radius down into the opening (was 0.4, standing proud), so the tail leaves from inside it. DRAFT"
+  "_note_sunk_join": "sunk_join 0.85: the crossing sits 85% of its radius down into the opening (was 0.4, standing proud), so the tail leaves from inside it. DRAFT",
+  "line_deg": 58.0,
+  "x0_mm": 0.0,
+  "R_mm": 120.0,
+  "_note_angle": "JOHN 2026-12-06 'Fix the roll angles', four lines drawn on panel 5, measured on the sheet's mm grid: first rolls 61 and 57 deg, side rolls 56 and 58 deg, so line_deg 58 for both. The side rolls' lines cross about 22 mm under the first rolls' (tie_below 22) and sit 20 mm further out (x0 20). This overrides panel 2's 36 deg: in panel 5 the second tie pulls the first rolls down steeper. R_mm 120 is the roll's measured distance from the head axis (through the neck) at the back, so the drawn x matches the back view."
  },
  "tail": {
   "len_mm": 34.0,
@@ -46,12 +50,14 @@
  },
  "left_down": {
   "over_scalp_mm": 4.0,
-  "_note": "the hair left down under the rolls, lying on the head; its hanging lengths are not in this blockout"
+  "_note": "the hair left down under the rolls, lying on the head; its hanging lengths are not in this blockout",
+  "combed_up_mm": 3.0,
+  "_note_combed": "hair growing under the side rolls' line (round the ears, the nape) is combed up into the rolls: a 3 mm layer over the scalp (PILE_MM range 1.5 to 6, DRAFT). Only skin with no hair is bare."
  },
  "rolls2": {
-  "tie_below_mm": 32.0,
+  "tie_below_mm": 22.0,
   "start_az_deg": 100.0,
-  "start_up_mm": 72.0,
+  "start_up_mm": 105.0,
   "shape_p": 1.6,
   "radius_temple_mm": 7.0,
   "radius_outer_mm": 10.0,
@@ -63,7 +69,11 @@
   "over_mm": 7.0,
   "_note": "MEASURED panel 5 (1.8 mm/px, from the hair's 92 px width = panel 2's 165 mm): the second (side) rolls meet 18 px = 32 mm under the first join, come in at about 31 deg and run parallel under the first rolls, about 15 px = 27 mm lower at the sides. start_az 100 (in front of the ear: the side hair covers the ears in panel 5) and start_up 72 mm over the second tie (40 mm over the first, a roll's width under the first rolls' line at the ear) are DRAFT from the panel; radii 20 to 24 mm thick, a little under the first rolls (John: thicker), DRAFT.",
   "ride_mm": 10.0,
-  "sunk_join": 0.85
+  "sunk_join": 0.85,
+  "line_deg": 58.0,
+  "x0_mm": 20.0,
+  "R_mm": 120.0,
+  "_note_angle": "see rolls._note_angle; start_up 105 over the second tie: John's outer lines reach 105 to 120 mm over their crossing at 86 to 97 mm out"
  },
  "hollow2": {
   "half_width_per_mm_up": 0.63,
@@ -91,11 +101,11 @@
    137
   ],
   "tie_px": [
-   72,
-   62
+   76,
+   80
   ],
   "mm_per_px": 1.8,
-  "_note": "panel 5: the first rolls cross at (72, 62); scale from the hair's width, 92 px = panel 2's 165 mm"
+  "_note": "panel 5: the first rolls' crossing at (76, 80), from John's drawn lines (the earlier (72, 62) sat 33 mm too high); scale 1.8 mm/px from the hair's width"
  },
  "sizing": {
   "hair_um": 79.0,
