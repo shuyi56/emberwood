@@ -268,6 +268,10 @@ TOPSY_UP_MM = 75.0        # MEASURED panel 2 (5x grid): each roll runs from the 
                           # turned only the last 25 mm (DRAFT) and the rolls did not read
 TOPSY_TWIST_MM = 38.0     # MEASURED panel 2: the bright roped lines lie in the last 80 to 100 px before the tie (35 to 40
                           # mm); the half turn is put there (try 3 spread it over 75 mm: about 20 deg, it read flat)
+TOPSY_ROLL_DEG = 30.0     # MEASURED panel 2 (5x grid, back view): the left roll's line, (170, 300) to the tie (330, 380),
+                          # falls 80 px over 160 (27 deg below level); the right, (470, 290) to (330, 380), 90 over 140
+                          # (33 deg); the mean is used for both. Try 4 ran the axis from the mean of the hairs' own
+                          # approach points and came in at 50 to 60 deg, so the rolls read as steep spokes
 TOPSY_PROUD = 1.0         # the roll stands over the elastic by this many of its own radii at the middle of the turn
 TOPSY_NARROW = 0.64       # MEASURED panel 2 (5x grid): the flipped tail hangs 100 px wide in a 450 px hair width (22%,
                           # about 35 mm) against round 12's 55 mm at the same depth: 35 / 55
@@ -294,11 +298,11 @@ def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         m = above & (side == sd)
         if m.sum() < 2:
             continue
-        U = np.mean([A[i][1] for i in np.where(m)[0]], 0)
-        d, g = HR._sample(sdf, U[None]); g = g[0] / max(np.linalg.norm(g[0]), 1e-9)
         nh = m.sum() * HAIRS_PER_TOP
         rr = float(np.sqrt(nh * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM
-        U = U + g * (rr - float(d[0]))                                   # (the rope's middle a radius off the skin)
+        th_ = np.radians(TOPSY_ROLL_DEG); sg = -1.0 if sd else 1.0       # (the roll's start at panel 2's angle off the
+        U = tie + up * np.array([sg * np.cos(th_), 0.0, np.sin(th_)])    # tie, seen from behind, then laid on the head
+        U = onto_head(U[None], rr, sdf, HR)[0]                           # with the rope's middle a radius off the skin)
         ax[sd] = (U, rr)
         log('topsy roll %s: %d strands, radius %.1f mm' % ('left' if sd else 'right', m.sum(), rr / MM))
     # each half gathered into its own rope first (try 3): the hair joins the rope where its combed path comes nearest
