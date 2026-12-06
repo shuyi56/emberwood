@@ -45,11 +45,12 @@ PHI_GRIP = 0.5            # SOURCED: pull_solve.TIE_PACKING (chignon_ponytail PH
                           # rope, PHI_ROPE) after "gathered too tightly"; John 2026-12-05 then asked for a "Tighter gather"
 HAIRS_PER_TOP = 1.0       # (set by main: the hairs each gathered strand carries)
 A_HAIR_MM2 = 0.00385      # one hair's section, 70 um (Robbins ch. 9; hang_rods HAIR_AREA_MM2)
-TIE_Z = 0.425             # MEASURED panels 1 and 2 again (4x grid, head 330 px across = 157 mm on head-v14, 0.48 mm/px),
-                          # after John 2026-12-06 "too high, move it down to the top of the neck": the tie lies 150 px
-                          # (71 mm) under the widest of the head (z 0.72), giving z 0.40, and 40 px (19 mm) over the first
-                          # skin of the neck, giving z 0.45 over head-v14's nape roots (z 0.363); the mean of the two.
-                          # Round 1 read 45 mm under the widest (z 0.52) off the gather's top edge, not its middle
+TIE_Z = 0.363             # John 2026-12-06, on try 17's back view: "Move it down too high" (the second time: the first
+                          # moved it from z 0.52 to 0.425 by panel 1's grid, 71 mm under the widest of the head and 19 mm
+                          # over the neck's first skin; a photo taken from above the head cannot give that height on a
+                          # level camera). Now set on the head, not on the photo: a low ponytail is tied at the nape
+                          # (hair.com "low ponytail": gathered at the nape of the neck), and head-v14's nape hairline, its
+                          # lowest roots on the midline, is at z 0.363 (T2_Z's measure). 16 mm under try 17's tie (0.437)
 TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
 FAN_DEG = 16.5            # MEASURED panel 1: the tail's edge half-angle below the gather
 FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the back (10 deg stood it out behind her in
@@ -108,6 +109,7 @@ def tie_point(H, loose, off_mm=TIE_OFF_MM):
     lifted and gathered over the hair left down, so the tail lies over it as in panel 1)."""
     m = (np.abs(H[:, 0]) < 0.03) & (np.abs(H[:, 2] - TIE_Z) < 0.015)
     p = H[m][np.argmax(H[m, 1])].copy()
+    p[2] = TIE_Z                                                       # (the nearest skin point sat up to 3 mm over TIE_Z: try 12's tie came out at z 0.437 for 0.425)
     if loose is not None and len(loose):
         q = loose[(np.abs(loose[:, 0]) < 15 * MM) & (np.abs(loose[:, 2] - TIE_Z) < 5 * MM)]
         if len(q):
