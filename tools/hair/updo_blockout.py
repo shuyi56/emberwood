@@ -41,6 +41,27 @@ ZBOX = (-160, 130)                                                     # mm from
 CLAY_HEAD = 0.80; CLAY_HAIR = 0.50
 
 
+def size_tubes(B):
+    """Every tube's thickness from the hair it carries (John 2026-12-06: "the roll should be far thicker than the tail";
+    chosen fix: count-based, side rolls looser). Cross-section area = hairs * pi/4 * d^2 / packing. d = 79 um and the
+    packing of a hair bundle (0.95 at an elastic, about 0.15 a centimetre away) are Goldstein, Warren and Ball 2012,
+    PRL 108 078101. A roll is taken at its packing; a tail is a flattened ellipse of its measured width."""
+    S = B.get('sizing')
+    if not S:
+        return B
+    a1 = np.pi / 4 * (S['hair_um'] / 1000.0) ** 2
+    def dia(n, phi):
+        return 2 * np.sqrt(n * a1 / phi / np.pi)
+    for key, n, phi in (('rolls', S['hairs_first'] / 2, S['packing_roll']), ('rolls2', S['hairs_sides'] / 2, S['packing_side_roll'])):
+        r = 0.5 * dia(n, phi); ro = B[key]
+        ro['radius_tie_mm'] = r; ro['radius_outer_mm'] = S['outer_frac'] * r       # (hair joins the roll along its length)
+    for key, n in (('tail', S['hairs_first']), ('tail2', S['hairs_first'] + S['hairs_sides'])):
+        ta = B[key]; A = n * a1 / S['packing_tail']; w = 2 * ta['half_width_mm'][1]
+        ta['half_depth_mm'] = 2 * A / (np.pi * w)                                # (ellipse: A = pi/4 * w * depth)
+    B['rolls2']['ride_mm'] = 2 * B['tail']['half_depth_mm']                       # the side rolls wrap over the first tail
+    return B
+
+
 def basis(az):
     t = np.radians(az)
     return np.array([np.cos(t), -np.sin(t), 0.0]), np.array([0, 0, 1.0]), np.array([-np.sin(t), -np.cos(t), 0.0])
@@ -126,18 +147,22 @@ def forms(B, tie, sdf, HR, SH):
         rh = surf(np.stack([Zh, ph], 1)) + lift[:160] + over[:160]
         Xh = rh * np.sin(ph); Yh = SH['yc'] + rh * np.cos(ph)
         Yt = np.interp(zc, SH['back_z'][::-1], SH['back_y'][::-1]) + tdep * MM * (0.6 + 0.4 * u) + over[160:]
-        wt_ = np.clip((tie_[2] - zc) / (8 * MM), 0, 1); Yc = (Yh[-1] + over[160:] - over[159]) * (1 - wt_) + Yt * wt_
+        wt_ = 0.0 * zc; Yc = (Yh[-1] + over[160:] - over[159]) * (1 - wt_) + Yt * wt_
         C = np.r_[np.stack([Xh, Yh, Zh], 1), np.stack([xc, Yc, zc], 1)]
         C = np.stack([gaussian_filter1d(C[:, j], 2.0, mode='nearest') for j in range(3)], 1)
         out[nm] = dict(C=C, R=R, twist_deg=sg * ro['strand_deg'])
     # the first tail runs into the second tie (panel 4: it is gathered with the sides); the second tail hangs from it
-    for nm, ta, tz in (('tail', B['tail'], tie[2]), ('tail2', B['tail2'], tie2[2])):
+    for nm, ta, tz, pair in (('tail', B['tail'], tie[2], 'roll'), ('tail2', B['tail2'], tie2[2], 'side')):
         n = 200; s = np.linspace(0, 1, n)
         Z = tz - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
         hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
         gth = 0.8 + 0.2 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)               # gathered at its tie, full 15 mm below
         hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
         Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
+        # John 2026-12-06: "the tail should be fit inside the rolls": it comes out of the crossing at the rolls' own depth
+        # (the mean depth of the two roll centres where they cross), not from under them
+        Yx = 0.5 * (out[pair + '_left']['C'][160, 1] + out[pair + '_right']['C'][160, 1])
+        Y[0] = max(Yx, Y[0])
         Y = np.maximum(Y, Y[0] - (Z[0] - Z) * np.tan(np.radians(ta.get('fall_in_deg', 20.0))))   # it falls in at most this steeply to the neck, then lies on it
         Yc_ = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
         for _ in range(3):                                                    # (a hair column bends gently: smooth, then keep it out of the body)
@@ -259,7 +284,7 @@ def main():
     size = int(a[a.index('--size') + 1]) if '--size' in a else 520
     tm = {}; t0 = time.time()
     S = np.load(inp, allow_pickle=True); tie = np.asarray(S['tie'], float); head, cache = str(S['head']), str(S['cache'])
-    B = json.load(open(bfile))
+    B = size_tubes(json.load(open(bfile)))
     import root_solve as RS
     from scipy.spatial import cKDTree
     HR = RS.HR; sdf = HU.body_sdf(head, cache)
@@ -306,6 +331,8 @@ def main():
         row = k[int(np.argmin(np.abs(zs - zmm)))]; mid = np.abs(xs) < 30
         rep['hair_span_mm_at_%d_up' % zmm] = [round(float(xs[row >= 2].min()), 0), round(float(xs[row >= 2].max()), 0)] if (row >= 2).any() else None
     np.savez_compressed(os.path.splitext(out)[0] + '-forms.npz', **{n_ + '_C': f_['C'] for n_, f_ in F.items()}, **{n_ + '_R': f_['R'] for n_, f_ in F.items()})
+    rep['sizes_mm'] = dict(first_roll=round(2 * B['rolls']['radius_tie_mm'], 1), side_roll=round(2 * B['rolls2']['radius_tie_mm'], 1),
+                           tail=[2 * B['tail']['half_width_mm'][1], round(2 * B['tail']['half_depth_mm'], 1)], tail2=[2 * B['tail2']['half_width_mm'][1], round(2 * B['tail2']['half_depth_mm'], 1)])
     json.dump(rep, open(os.path.splitext(out)[0] + '.json', 'w'), indent=1)
     print(json.dumps(rep))
 

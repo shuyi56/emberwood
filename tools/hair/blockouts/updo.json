@@ -71,7 +71,7 @@
   "len_mm": 150.0,
   "half_width_mm": [
    28.0,
-   34.0
+   30.0
   ],
   "half_depth_mm": 15.0,
   "start_below_mm": 2.0,
@@ -91,5 +91,15 @@
   ],
   "mm_per_px": 1.8,
   "_note": "panel 5: the first rolls cross at (72, 62); scale from the hair's width, 92 px = panel 2's 165 mm"
+ },
+ "sizing": {
+  "hair_um": 79.0,
+  "hairs_first": 81200,
+  "hairs_sides": 26800,
+  "packing_roll": 0.15,
+  "packing_side_roll": 0.1,
+  "packing_tail": 0.5,
+  "outer_frac": 0.8,
+  "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below."
  }
 }
