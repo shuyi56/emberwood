@@ -69,7 +69,7 @@
   }
  },
  "tail": {
-  "len_mm": 20.0,
+  "len_mm": 150.0,
   "half_width_mm": [
    20.0,
    27.0
@@ -120,13 +120,21 @@
    30.0
   ],
   "half_depth_mm": 15.0,
-  "start_below_mm": -24.0,
+  "start_below_mm": 2.0,
   "_note": "MEASURED panel 5: the combined tail is 34 to 40 px = 60 to 72 mm wide under the second tie; depth DRAFT (both tails, 30 mm)",
   "fall_in_deg": 20.0,
   "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT",
-  "tuck": true,
-  "_note_tuck": "JOHN 2026-12-06 'Tuck the new tail inside the rolls': the second tail comes out from under the first rolls' crossing: its top 2 mm over the join (start_below -24 from the second tie, 22 mm lower) and 14 mm deeper than the rolls' centres (tuck_mm), so the rolls lie over its top. The first tail is cut to 20 mm and lies inside it. DRAFT.",
-  "tuck_mm": 14.0
+  "flip": {
+   "over_z_mm": 6.0,
+   "in_z_mm": 32.0,
+   "behind_z_mm": 4.0,
+   "out_z_mm": -34.0,
+   "hang_mm": 120.0,
+   "squeeze": 0.75,
+   "_note": "JOHN 2026-12-06 'Tuck the new tail inside the rolls', then 'You have to first pull the new tail over the old one': a topsy-tail flip. The new tail leaves the gather (22 mm under the join, on the old tail's back), goes up over the old tail and the crossing (6 mm over the join), into the opening at 32 mm up (the hollow is 40 mm wide there, opened to the tail's width, so the 60 mm tail squeezes to 75%), back down behind the crossing on the scalp, out under it at 34 mm under the join and hangs 120 mm with the old tail over it. The heights are DRAFT, read from panel 4 (the crossing at 82 px, the twists meeting 10 to 15 px above it).",
+   "in_lift_mm": 4.0,
+   "fall_in_deg": 20.0
+  }
  },
  "sizing": {
   "hair_um": 79.0,

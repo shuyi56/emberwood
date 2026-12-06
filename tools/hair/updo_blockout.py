@@ -315,6 +315,46 @@ def forms(B, tie, sdf, HR, SH):
         for _ in range(3):                                                    # (a hair column bends gently: smooth, then keep it out of the body)
             Y = np.maximum(gaussian_filter1d(Y, 20.0, mode='nearest'), Yc_)
         out[nm] = dict(C=np.stack([X, Y, Z], 1), R=np.stack([hw, hd], 1), twist_deg=0.0)
+        if nm == 'tail2' and ta.get('flip'):
+            # John 2026-12-06 "Tuck the new tail inside the rolls", then "You have to first pull the new tail over the old one":
+            # a topsy-tail flip. From the gather (on the old tail's back) the new tail goes up over the old tail and the
+            # rolls' crossing, down into the opening above the crossing (the hollow, opened to the tail's width), through
+            # behind the crossing on the scalp, out under it, and hangs on the neck with the old tail lying over it.
+            fl = ta['flip']; t1 = out['tail']; hd0 = float(hd[0]); r_x = out['roll_left']['C'][160]; rr_x = float(np.atleast_1d(out['roll_left']['R'])[160]) if np.ndim(out['roll_left']['R']) == 1 else float(out['roll_left']['R'][160, 1])
+            def sk(zmm):                                                      # the head's back surface straight behind (skin + the hair on it)
+                return float(np.interp(tie[2] + zmm * MM, SH['back_z'][::-1], SH['back_y'][::-1]))
+            def old_back(zmm):
+                return float(np.interp(tie[2] + zmm * MM, t1['C'][::-1, 2], t1['C'][::-1, 1] + t1['R'][::-1, 1]))
+            j0_ = int(np.argmin(np.abs(SH['phf'])))
+            def skin(zmm):                                                    # the bare skull straight behind (the hole is parted to the scalp)
+                return float(np.interp(tie[2] + zmm * MM, SH['zf'][::-1], SH['yc'] + SH['Rskin'][::-1, j0_]))
+            hs = hd0 * fl['squeeze']                                          # (flattened in the hole)
+            zg = -B['rolls2']['tie_below_mm']
+            K = [(zg, old_back(zg) + hd0),                                   # the gather, on the old tail
+                 (fl['over_z_mm'], r_x[1] + rr_x + hd0),                     # over the crossing
+                 (fl['in_z_mm'], skin(fl['in_z_mm']) + hs + fl['in_lift_mm'] * MM),   # into the opening
+                 (fl['behind_z_mm'], min(skin(fl['behind_z_mm']) + hs + 1 * MM, r_x[1] - rr_x - hs)),   # behind the crossing, between it and the scalp
+                 (fl['out_z_mm'], skin(fl['out_z_mm']) + hs + 1 * MM)]       # out under it
+            Kz = np.array([k[0] for k in K]) * MM + tie[2]; Ky = np.array([k[1] for k in K])
+            ch = np.r_[0, np.cumsum(np.hypot(np.diff(Kz), np.diff(Ky)))]
+            from scipy.interpolate import CubicSpline
+            u = np.linspace(0, ch[-1], 160); Zf = CubicSpline(ch, Kz)(u); Yf = CubicSpline(ch, Ky)(u)
+            Zh = np.linspace(Kz[-1], Kz[-1] - fl['hang_mm'] * MM, 120)[1:]
+            Yb = np.array([sk((z_ - tie[2]) / MM) for z_ in Zh]) + hd0
+            Yh = np.maximum(Yf[-1] - (Kz[-1] - Zh) * np.tan(np.radians(fl.get('fall_in_deg', 20.0))), Yb)   # (falls in at most this steeply, as the tails do)
+            for _ in range(3):
+                Yh = np.maximum(gaussian_filter1d(Yh, 12.0, mode='nearest'), Yb)
+            Cf = np.stack([np.zeros(len(Zf) + len(Zh)), np.r_[Yf, Yh], np.r_[Zf, Zh]], 1)
+            sq = np.r_[np.interp(np.arange(len(Zf)), [0, 60, 90, 130, 159], [1, 1, fl['squeeze'], fl['squeeze'], 1]), np.ones(len(Zh))]
+            Rf_ = np.stack([float(hw.max()) * sq, hd0 * np.r_[np.interp(np.arange(len(Zf)), [0, 60, 90, 130, 159], [1, 1, fl['squeeze'], fl['squeeze'], 1]), np.ones(len(Zh))]], 1)
+            out[nm] = dict(C=Cf, R=Rf_, twist_deg=0.0)
+            # the old tail lies over the new one where both hang
+            Yo = t1['C'][:, 1].copy(); Zo = t1['C'][:, 2]
+            under = np.interp(Zo, Cf[::-1, 2], Cf[::-1, 1] + Rf_[::-1, 1]) + t1['R'][:, 1]
+            low = Zo < Kz[-1]; Yo = np.where(low, np.maximum(Yo, under), Yo)
+            for _ in range(3):
+                Yo = np.where(low | (Zo < Kz[-1] + 30 * MM), np.maximum(gaussian_filter1d(Yo, 8.0, mode='nearest'), np.where(low, under, -1e9)), Yo)
+            t1['C'] = np.stack([t1['C'][:, 0], np.maximum(Yo, t1['C'][:, 1]), Zo], 1)
     fa = B.get('side_fan') if B.get('stage', 5) < 4 else None
     if fa and SH.get('fan') and fa.get('band'):                               # (EXPERIMENTAL, off: the band crumples at the crossing and stands off the tail)
         # the fan's gathered end: from gather_mm out it leaves the head as one flat band a side, lands on top of the
