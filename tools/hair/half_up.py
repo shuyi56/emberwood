@@ -123,6 +123,39 @@ def onto_head(Q, lift, sdf, HR):
     return Q
 
 
+def comb_path(root, tie, sdf, HR, lift=PILE_MM[0] * MM, step=3.0 * MM):
+    """One gathered hair's combed line, root to tie (try 15). MEASURED panel 1 (5x grid, hair 88 px across = 0.74 head
+    units): seen from behind the section's edge is a straight V at about 30 deg, half-width 35 / 52 / 66 mm at 20 / 30 /
+    40 mm above the tie. The hair is brushed straight back first (hair.com half-ponytail steps: brushed back from the
+    temples, then gathered), so it runs back over the skin (the way of steepest gain in y on the surface) until the
+    skin under it faces the back, and from there it is drawn to the tie in a straight line as seen from behind, lying
+    on the back of the head. Tries 1 to 14 ran one great circle about a fixed centre from root to tie: a side hair
+    dropped at an even rate while still going round the side, which from behind is a wall straight down the head's
+    edge (59 / 80 / 95 mm at the same heights: the U)."""
+    ey = np.array([0.0, 1.0, 0.0]); q = np.asarray(root, float).copy(); pts = [q.copy()]
+    for _ in range(120):
+        _, g = HR._sample(sdf, q[None]); n = g[0] / max(np.linalg.norm(g[0]), 1e-9)
+        if n[1] >= 0.05:
+            break
+        t = ey - (ey @ n) * n; t /= max(np.linalg.norm(t), 1e-9)
+        q = onto_head((q + t * step)[None], np.array([lift]), sdf, HR)[0]; pts.append(q.copy())
+    xs, zs = q[0], q[2]
+    m = max(int(np.hypot(xs - tie[0], zs - tie[2]) / step), 3)
+    fr = np.linspace(0, 1, m + 1)[1:]
+    ys = np.linspace(0.75, -0.1, 300)
+    G = np.stack([np.repeat(xs + (tie[0] - xs) * fr, len(ys)), np.tile(ys, m), np.repeat(zs + (tie[2] - zs) * fr, len(ys))], 1)
+    d, _ = HR._sample(sdf, G); d = d.reshape(m, len(ys))
+    yl = q[1]
+    for j in range(m):                                                    # (the back of the head under each point of the line)
+        hit = d[j] < lift
+        if hit.any() and not hit[0]:
+            k = int(np.argmax(hit)); a, b = d[j, k - 1], d[j, k]
+            yl = ys[k - 1] + (ys[k] - ys[k - 1]) * (a - lift) / max(a - b, 1e-12)
+        pts.append(np.array([G[j * len(ys), 0], yl, G[j * len(ys), 2]]))
+    pts[-1] = np.asarray(tie, float).copy()
+    return resample(np.array(pts), step)
+
+
 def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_deg=FAN_BACK_DEG):
     """Each top hair: from its root combed over the skin to the gather (a great circle about the head's middle, laid
     at its pile height), then out of the grip in the measured cone, carrying its own wave (its old shape's sway off
@@ -141,12 +174,8 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_d
     appr = []
     for j, i in enumerate(np.where(top)[0]):
         p = strands[i]; L = arclen(p)[-1]
-        u0 = p[0] - HCc; u0 /= np.linalg.norm(u0)
-        om = np.arccos(np.clip(u0 @ ut, -1, 1))
-        k = max(int(om * rt / MM / 3.0), 3)
-        f = np.linspace(0, 1, k)
-        U = (np.sin((1 - f) * om)[:, None] * u0 + np.sin(f * om)[:, None] * ut) / max(np.sin(om), 1e-9)
-        Q = HCc + U * rt
+        Q = comb_path(p[0], tie, sdf, HR)
+        f = arclen(Q) / max(arclen(Q)[-1], 1e-9)
         lift = PILE_MM[0] * MM * np.minimum(1, f * 8)
         if lay is not None:                                                # (over the hair left down: on its outer face)
             nb = lay[0].query_ball_point(Q, 10 * MM)
@@ -653,7 +682,7 @@ def main():
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
     k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
-               SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)))
+               SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)), SC.src_key(inspect.getsource(comb_path)))
     t1 = time.time()
     global HAIRS_PER_TOP
     HAIRS_PER_TOP = float(np.median(wt[top]))
