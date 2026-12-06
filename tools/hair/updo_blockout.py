@@ -195,6 +195,9 @@ def forms(B, tie, sdf, HR, SH):
             ph = np.sign(cs[:, 0]) * np.interp(np.minimum(np.abs(cs[:, 0]), xg[-1]), xg, ag); Z = tie[2] + (cs[:, 1] - kz) * MM
             Zs = np.maximum(Z, tie[2] + pk['floor_z_mm'] * MM)
             rad = surf(np.stack([Zs, ph], 1)) + rr * (1 - pa.get('sunk', 0.3)) + pa.get('lift_mm', 0.0) * MM
+            if pa.get('bow_mm'):                                              # (John: "the rolls should open up, not on the scalp": the span bows out, held only at its ends)
+                e0, e1 = pa.get('bow_ends', [0.0, 1.0]); f_ = u / u[-1]
+                rad = rad + (e0 + (e1 - e0) * f_) * pa['bow_mm'] * MM + pa['bow_mm'] * MM * np.sin(np.pi * f_) ** 1.5 * (1 - max(e0, e1) * 0.5)
             C = np.stack([rad * np.sin(ph), SH['yc'] + rad * np.cos(ph), Z], 1)
             C = np.stack([gaussian_filter1d(C[:, j], 3.0, mode='nearest') for j in range(3)], 1)
             if 'half_width_mm' in pa:

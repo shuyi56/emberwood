@@ -253,7 +253,12 @@
      12,
      12
     ],
-    "sunk": 0.3
+    "sunk": 0.3,
+    "bow_mm": 14.0,
+    "bow_ends": [
+     0.0,
+     0.6
+    ]
    },
    "roll_right": {
     "points": [
@@ -275,7 +280,12 @@
      12,
      12
     ],
-    "sunk": 0.3
+    "sunk": 0.3,
+    "bow_mm": 14.0,
+    "bow_ends": [
+     0.0,
+     0.6
+    ]
    },
    "roll_left_drop": {
     "points": [
@@ -302,7 +312,12 @@
      7,
      7
     ],
-    "sunk": 0.3
+    "sunk": 0.3,
+    "bow_mm": 12.0,
+    "bow_ends": [
+     0.0,
+     0.6
+    ]
    },
    "roll_right_drop": {
     "points": [
@@ -329,7 +344,12 @@
      7,
      7
     ],
-    "sunk": 0.3
+    "sunk": 0.3,
+    "bow_mm": 12.0,
+    "bow_ends": [
+     0.0,
+     0.6
+    ]
    },
    "tail2": {
     "points": [
@@ -359,7 +379,8 @@
     "sunk": 0.0
    }
   },
-  "_note_step3": "JOHN 2026-12-06 'Use the actual hair we worked on for phase 3': step 4 is step 3's hair carried on. The pulled sides stay step 3's taut sheets (side_fan), now meeting at the knot (11 mm under the first join); they are the upper pair of his loops. Only the first rolls (dropped to the lower loops) and the tail are traced paths."
+  "_note_step3": "JOHN 2026-12-06 'Use the actual hair we worked on for phase 3': step 4 is step 3's hair carried on. The pulled sides stay step 3's taut sheets (side_fan), now meeting at the knot (11 mm under the first join); they are the upper pair of his loops. Only the first rolls (dropped to the lower loops) and the tail are traced paths.",
+  "_note_open": "JOHN 2026-12-06 'The rolls should open up, it shouldn't be on the scalp, there should be an opening'. Each loop is held at its outer end (on the head, where its hair grows) and at the knot (which sits off the nape on the tail, 0.6 of the bow); between them it bows out from the scalp, 14 mm at mid span for the roll and 12 mm for the dropping leg, so there is a gap between the loop and the head. EXPERIMENTAL: the bow's size is not measured (panel 4 is a back view; the gap shows there only as the dark hole inside each loop)."
  },
  "_note_step4": "Step 4 (panel 4) = step 3's hair carried on, see paths._note_step3."
 }
