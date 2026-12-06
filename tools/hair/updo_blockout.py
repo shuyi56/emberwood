@@ -227,7 +227,44 @@ def forms(B, tie, sdf, HR, SH):
             Cr = np.stack([gaussian_filter1d(Cr[:, j], 2.0, mode='nearest') for j in range(3)], 1)
             out[nm] = dict(C=Cr, R=np.stack([0.5 * W, 0.5 * Th], 1), twist_deg=sg * ro['strand_deg'], normal=rad, turn=turn,
                            hug=np.full(len(t), 1.0 / (ro['R_mm'] * MM)))
-    sl = B.get('side_locks') if B.get('stage', 5) < 4 else None
+    sp = B.get('side_pull') if B.get('stage', 5) < 4 else None
+    if sp:
+        # John 2026-12-06 "Don't pull into rods, use the sheet and pull tightly and above the rolls": each side's hair stays
+        # one flat sheet. From its root band on the side (root: azimuth, mm over the join) it is pulled up and back, tight on
+        # the head, rises onto the roll by cover_az and lies over it to the crossing, then runs into the tail with the roll.
+        # Its thickness comes from its hair at packing (tight): th = hairs * pi/4 d^2 / packing / width.
+        a1 = np.pi / 4 * (B['sizing']['hair_um'] / 1000.0) ** 2; A = B['sizing']['hairs_sides'] / 2 * a1 / sp['packing']   # mm2
+        sk2 = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rskin'][::-1], bounds_error=False, fill_value=None)
+        rbo = B['rolls'].get('ribbon') or {}
+        for sg, rn in ((-1.0, 'roll_left'), (1.0, 'roll_right')):
+            rl = out[rn]; Cr = rl['C']; Rr_ = np.asarray(rl['R']); Rr_ = Rr_ if Rr_.ndim == 1 else Rr_[:, 1]
+            n = 200; v = np.linspace(0, 1, n)
+            ph = sg * np.radians(sp['root_az_deg']) * (1 - v)                 # root (side) to straight behind
+            aph = np.abs(ph); ro = B['rolls']
+            e = np.clip((np.radians(sp['root_az_deg']) - aph) / max(np.radians(sp['root_az_deg'] - sp['cover_az_deg']), 1e-6), 0, 1)
+            e = e * e * (3 - 2 * e)                                           # 0 at the root, 1 where it lies on the roll
+            zl = roll_z_mm(ph, ro) + sp.get('above_mm', 0.0)
+            Z = tie[2] + (sp['root_up_mm'] + (zl - sp['root_up_mm']) * e) * MM
+            W = np.interp(v, [0, 1], sp['width_mm']); th = np.maximum(A / W, sp.get('min_th_mm', 1.5))
+            # how far out it lies: on the skin at the root, over the roll (its centre's radius plus its radius) along it
+            phr = np.arctan2(Cr[:160, 0], Cr[:160, 1] - SH['yc']); rr = np.hypot(Cr[:160, 0], Cr[:160, 1] - SH['yc']) + Rr_[:160]
+            o = np.argsort(phr); r_roll = np.interp(ph, phr[o], rr[o], left=np.nan, right=np.nan)
+            r_sk = sk2(np.stack([Z, ph], 1)); r_flat = r_sk + rbo.get('th_top_mm', 0.0) * MM
+            r_over = np.fmax(np.nan_to_num(r_roll, nan=0.0), r_flat)
+            r = r_sk + (r_over - r_sk) * e + 0.5 * th * MM
+            C = np.stack([r * np.sin(ph), SH['yc'] + r * np.cos(ph), Z], 1)
+            # past the join: down into the tail over the roll's own end
+            Ct = Cr[160:] + np.array([0, 1, 0]) * (Rr_[160:, None] + 0.5 * th[-1] * MM)
+            C = np.r_[C, Ct]; W = np.r_[W, np.full(len(Ct), W[-1]) * np.linspace(1, 0.7, len(Ct))]; th = np.r_[th, np.full(len(Ct), th[-1])]
+            C = np.stack([gaussian_filter1d(C[:, j], 3.0, mode='nearest') for j in range(3)], 1)
+            for _ in range(2):                                                # (lies on the roll, never through it: push out where smoothing sank it)
+                j = np.argmin(np.linalg.norm(C[:, None] - Cr[None], axis=2), axis=1); dv = C - Cr[j]; dl = np.linalg.norm(dv, axis=1)
+                need = Rr_[j] + 0.5 * th * MM; C = np.where((dl < need)[:, None], Cr[j] + dv / np.maximum(dl, 1e-9)[:, None] * need[:, None], C)
+                C = np.stack([gaussian_filter1d(C[:, j_], 1.0, mode='nearest') for j_ in range(3)], 1)
+            phc = np.arctan2(C[:, 0], C[:, 1] - SH['yc']); rad = np.stack([np.sin(phc), np.cos(phc), np.zeros(len(C))], 1)
+            out['pull_' + rn[5:]] = dict(C=C, R=np.stack([0.5 * W * MM, 0.5 * th * MM], 1), twist_deg=sg * sp['strand_deg'], normal=rad,
+                                         turn=np.zeros(len(C)), hug=np.full(len(C), 1.0 / (ro['R_mm'] * MM)))
+    sl = B.get('side_locks') if B.get('stage', 5) < 4 and not sp else None
     if sl:
         # John 2026-12-06 "Gather into locks and pull back": the side hair gathered into locks. Each starts on the scalp
         # under the plates (root: azimuth, mm over the join), is pulled back round the head to beside the nape (pull_to),
@@ -335,16 +372,17 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
         # current plates for the sides"). It lies on the scalp under them, and below the head's widest point it hangs plumb
         # as a curtain each side of the neck, down to its length; the nape between the curtains is bare (panel 2).
         cu = B['side_sheet']; aph = np.abs(PH)
-        if B.get('side_locks'):                                               # (John: gathered into locks and pulled back, no full sheet)
-            cu = dict(cu, hang_mm=-max(0.0, B['side_locks']['root_layer_to_mm']))
+        gat = B.get('side_pull') or B.get('side_locks')                       # (John: pulled back, no hanging curtain)
+        if gat:
+            cu = dict(cu, hang_mm=-max(0.0, gat['root_layer_to_mm']))
         Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)
         inside = (aph >= np.radians(cu['from_deg'])) & (aph <= np.radians(cu['to_deg'])) & (z > -cu['hang_mm'])
         soft = np.clip((aph - np.radians(cu['from_deg'])) / np.radians(8), 0, 1) * np.clip((z + cu['hang_mm']) / 15.0, 0, 1)
         curtain = mid & inside
-        if B.get('side_locks'):
+        if gat:
             curtain = mid & (dn.reshape(PH.shape) < 6 * MM) & ~mf & (aph >= np.radians(cu['from_deg']))   # (the combed layer only where hair grows)
             inside = curtain
-        R0 = np.where(curtain, (Rf + B['left_down']['combed_up_mm'] * MM) if B.get('side_locks') else (Rh + cu['th_mm'] * MM * np.sqrt(soft)), R0)
+        R0 = np.where(curtain, (Rf + B['left_down']['combed_up_mm'] * MM) if gat else (Rh + cu['th_mm'] * MM * np.sqrt(soft)), R0)
         bare = bare | (mid & ~inside)
         mid = curtain
     Rn = R0

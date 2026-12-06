@@ -45,71 +45,27 @@
    "mode": "scroll"
   },
   "trace": {
+   "_note": "John 2026-12-06 chose 'Use my marks for the whole roll': straight from the join through his two marks per side (back view, mm from the join), then on round the side to the temple. Replaces the photo trace.",
    "left": [
     [
-     -3.7,
-     5.5
+     -47.0,
+     36.0
     ],
     [
-     -12.9,
-     12.9
-    ],
-    [
-     -23.9,
-     20.2
-    ],
-    [
-     -36.8,
-     27.6
-    ],
-    [
-     -51.5,
-     36.8
-    ],
-    [
-     -64.4,
-     44.2
-    ],
-    [
-     -77.3,
-     53.4
-    ],
-    [
-     -84.6,
-     68.1
+     -77.0,
+     65.0
     ]
    ],
    "right": [
     [
-     5.5,
-     9.2
+     49.0,
+     42.0
     ],
     [
-     14.7,
-     18.4
-    ],
-    [
-     27.6,
-     27.6
-    ],
-    [
-     40.5,
-     35.0
-    ],
-    [
-     55.2,
-     44.2
-    ],
-    [
-     69.9,
-     53.4
-    ],
-    [
-     81.0,
-     71.8
+     64.0,
+     71.0
     ]
-   ],
-   "_note": "TRACED on panel 2 (ref9, 1.84 mm/px, join at (70, 79)), the bright twisted band's centre every 5 to 8 px, on the 6x grid sheet: left px [(68, 76), (63, 72), (57, 68), (50, 64), (42, 59), (35, 55), (28, 50), (24, 42)], right px [(73, 74), (78, 69), (85, 64), (92, 60), (100, 55), (108, 50), (114, 40)]. About 33 to 35 deg off level out to 75 mm, then turning up at the head's side."
+   ]
   }
  },
  "tail": {
@@ -188,30 +144,19 @@
   "hang_mm": 150.0,
   "_note": "JOHN 2026-12-06: a second sheet for the sides, beneath the plates. th 4 mm from the hair count: 13,400 side hairs a side (66 mm2 of 79 um hair) hanging loose (packing about 0.15, Goldstein 2012) over a curtain about 110 mm round. from_deg 20 MEASURED on panel 2: the neck shows between the curtains 30 to 35 px = 55 to 65 mm wide under the join, so about 30 mm each side of centre (20 deg round the neck). hang 150 mm below the join: panel 2's side hair reaches the shoulders (bottom of the panel). to_deg 125 DRAFT (in front of the ear)."
  },
- "side_locks": {
-  "roots": [
-   [
-    45,
-    30
-   ],
-   [
-    72,
-    22
-   ],
-   [
-    100,
-    15
-   ]
+ "side_pull": {
+  "root_az_deg": 100.0,
+  "root_up_mm": 35.0,
+  "cover_az_deg": 70.0,
+  "above_mm": 0.0,
+  "width_mm": [
+   60.0,
+   30.0
   ],
-  "pull_to": [
-   24,
-   -28
-  ],
-  "hang_mm": 120.0,
-  "spread_mm": 10.0,
-  "packing": 0.3,
-  "strand_deg": 10.0,
+  "packing": 0.5,
+  "min_th_mm": 1.5,
+  "strand_deg": 8.0,
   "root_layer_to_mm": -5.0,
-  "_note": "JOHN 2026-12-06 'Gather into locks and pull back too, don't need the full sheet for the sides'. Three locks a side (DRAFT count), each 13,400/3 = 4,470 hairs: 22 mm2 of 79 um hair at packing 0.3 (gathered, Goldstein 2012) = 10 mm thick. Roots under the plates behind, over and in front of the ear (azimuth, mm over the join, DRAFT); pulled back to beside the nape, 24 deg round and 28 mm under the join (just outside the 20 deg bare nape measured on panel 2), then hanging 120 mm. Under the plates the scalp keeps a 3 mm combed layer down to root_layer_to (5 mm under the join)."
+  "_note": "JOHN 2026-12-06 'Don't pull into rods, use the sheet and pull tightly and above the rolls' (replaces the locks). Each side's 13,400 hairs (66 mm2 of 79 um hair) stay one sheet, pulled tight: packing 0.5 (between the clamp's 0.95 and the loose 0.15, Goldstein, Warren and Ball 2012, PRL 108 078101) gives 2.2 mm thick at 60 mm wide at the root band and 4.4 mm at 30 mm wide where it gathers at the crossing. Root band centre over the ear (100 deg round, 35 mm over the join), rising onto the roll by 70 deg and lying over it to the crossing. Root band, widths and cover_az are DRAFT."
  }
 }
