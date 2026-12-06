@@ -99,20 +99,30 @@ def forms(B, tie, sdf, HR, SH):
     ro = B['rolls']; th = np.radians(ro['deg']); t = np.linspace(0, 1, 160)
     for nm, sg in (('roll_left', -1.0), ('roll_right', 1.0)):
         E = tie + np.array([sg * ro['end_off_mm'] * MM, 0, 0]); A = E + ro['len_mm'] * MM * np.array([sg * np.cos(th), 0, np.sin(th)])
-        Cc = E + np.array([0, 0, ro['bend'] * (A[2] - E[2])])                # (turns down a little into the join)
-        Cm = 0.5 * (A + E) + ro['bend'] * (Cc - 0.5 * (A + E))
-        X = (1 - t) ** 2 * A[0] + 2 * (1 - t) * t * Cm[0] + t ** 2 * E[0]; Z = (1 - t) ** 2 * A[2] + 2 * (1 - t) * t * Cm[2] + t ** 2 * E[2]
-        R = (ro['radius_outer_mm'] + (ro['radius_tie_mm'] - ro['radius_outer_mm']) * t) * MM
-        sunk = ro['sunk'] + (1.0 - ro['sunk']) * np.clip(1 - t / 0.3, 0, 1) ** 2      # the outer end comes up out of the sheet
-        lift = B['sheet']['over_hair_mm'] * MM + (1 - sunk) * R       # the tube sits 'sunk' radii into the sheet
+        # one path: down the roll's line, then turning over the join and running down INTO the tail (John 2026-12-06:
+        # "connect the tubes properly"): a cubic from 70% along the line, through the line's end, to 'into_tail' below
+        Dn = tie + np.array([sg * ro['tail_off_mm'] * MM, 0, -ro['into_tail_mm'] * MM]); Q = A + 0.7 * (E - A)
+        u = np.linspace(0, 1, 60)[:, None]; H1 = E + 0.15 * (E - A); H2 = Dn + np.array([0, 0, 0.5 * ro['into_tail_mm'] * MM])
+        cur = (1 - u) ** 3 * Q + 3 * (1 - u) ** 2 * u * H1 + 3 * (1 - u) * u ** 2 * H2 + u ** 3 * Dn
+        sag = ro['bend'] * 0.1 * ro['len_mm'] * MM * np.sin(np.pi * np.linspace(0, 1, 60))[:, None] * np.array([0, 0, -1.0])
+        path = np.r_[A + np.linspace(0, 1, 60)[:, None] * (Q - A) + sag * 0.0, cur[1:]]
+        sp = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]; t = np.linspace(0, 1, 220)
+        X = np.interp(t * sp[-1], sp, path[:, 0]); Z = np.interp(t * sp[-1], sp, path[:, 2])
+        tl = np.clip(t * sp[-1] / (ro['len_mm'] * MM), 0, 1)                  # 0 at the outer end, 1 at the join and beyond
+        R = (ro['radius_outer_mm'] + (ro['radius_tie_mm'] - ro['radius_outer_mm']) * tl) * MM
+        R = R * (1 - 0.35 * np.clip((t * sp[-1] - ro['len_mm'] * MM) / (sp[-1] - ro['len_mm'] * MM), 0, 1) ** 2)   # sinks into the tail
+        sunk = ro['sunk'] + (1.0 - ro['sunk']) * np.clip(1 - tl / 0.3, 0, 1) ** 2  # the outer end comes up out of the sheet
+        lift = B['sheet']['over_hair_mm'] * MM + (1 - sunk) * R
         Y = np.array([HU.back_y(X[k:k + 1], Z[k:k + 1], lift[k], sdf, HR, tie[1])[0] for k in range(len(t))])
+        wt_ = np.clip((tie[2] - Z) / (10 * MM), 0, 1)                         # under the join it lies with the tail
+        Y = Y * (1 - wt_) + (np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + B['tail']['half_depth_mm'] * MM) * wt_
         from scipy.ndimage import gaussian_filter1d
         Y = gaussian_filter1d(Y, 4.0, mode='nearest')
         out[nm] = dict(C=np.stack([X, Y, Z], 1), R=R, twist_deg=sg * ro['strand_deg'])
     ta = B['tail']; n = 200; s = np.linspace(0, 1, n)
     Z = tie[2] - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
     hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
-    gth = 0.5 + 0.5 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)                   # gathered at the join, full 15 mm below
+    gth = 0.8 + 0.2 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)                   # gathered at the join, full 15 mm below
     hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
     Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd                  # (lies on the hair left down)
     from scipy.ndimage import gaussian_filter1d
