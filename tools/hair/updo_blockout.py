@@ -416,13 +416,20 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
         if gat:
             cu = dict(cu, hang_mm=-max(0.0, gat['root_layer_to_mm']))
         Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)
-        inside = (aph >= np.radians(cu['from_deg'])) & (aph <= np.radians(cu['to_deg'])) & (z > -cu['hang_mm'])
-        soft = np.clip((aph - np.radians(cu['from_deg'])) / np.radians(8), 0, 1) * np.clip((z + cu['hang_mm']) / 15.0, 0, 1)
+        # John 2026-12-06 "The sides are too full to be gathered, look at the picture": panel 2's side hair is one loose lock
+        # a side at the head's edge that narrows to a wispy end, not a slab. Below taper_from the curtain narrows toward
+        # centre_deg (to 15% of its width at its end), and flare_mm swings it out over the shoulder.
+        tp = np.clip((-cu.get('taper_from_mm', 1e9) - z) / max(cu['hang_mm'] - cu.get('taper_from_mm', 1e9), 1e-6), 0, 1) * 0.85 if 'taper_from_mm' in cu else 0.0
+        pc = np.radians(cu.get('centre_deg', 0.5 * (cu['from_deg'] + cu['to_deg'])))
+        lo = np.radians(cu['from_deg']) + (pc - np.radians(cu['from_deg'])) * tp; hi = np.radians(cu['to_deg']) - (np.radians(cu['to_deg']) - pc) * tp
+        inside = (aph >= lo) & (aph <= hi) & (z > -cu['hang_mm'])
+        soft = np.clip((aph - lo) / np.radians(8), 0, 1) * np.clip((hi - aph) / np.radians(8), 0, 1) * np.clip((z + cu['hang_mm']) / 15.0, 0, 1)
+        Rh_flare = cu.get('flare_mm', 0.0) * MM * np.clip(-z / 60.0, 0, 1) ** 2 * (3 - 2 * np.clip(-z / 60.0, 0, 1)) * np.clip((aph - np.radians(cu['from_deg'])) / max(np.radians(90 - cu['from_deg']), 1e-6), 0, 1)   # (the inner edge hangs plumb, the outer swings out)
         curtain = mid & inside
         if gat:
             curtain = mid & (dn.reshape(PH.shape) < 6 * MM) & ~mf & (aph >= np.radians(cu['from_deg']))   # (the combed layer only where hair grows)
             inside = curtain
-        R0 = np.where(curtain, (Rf + B['left_down']['combed_up_mm'] * MM) if gat else (Rh + cu['th_mm'] * MM * np.sqrt(soft)), R0)
+        R0 = np.where(curtain, (Rf + B['left_down']['combed_up_mm'] * MM) if gat else (Rh + Rh_flare + cu['th_mm'] * MM * np.sqrt(soft)), R0)
         bare = bare | (mid & ~inside)
         mid = curtain
     fan_info = None
