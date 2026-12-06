@@ -45,7 +45,11 @@ PHI_GRIP = 0.5            # SOURCED: pull_solve.TIE_PACKING (chignon_ponytail PH
                           # rope, PHI_ROPE) after "gathered too tightly"; John 2026-12-05 then asked for a "Tighter gather"
 HAIRS_PER_TOP = 1.0       # (set by main: the hairs each gathered strand carries)
 A_HAIR_MM2 = 0.00385      # one hair's section, 70 um (Robbins ch. 9; hang_rods HAIR_AREA_MM2)
-TIE_Z = 0.52              # MEASURED panel 1: the gather 45 mm below the widest of the head (z 0.72 on head-v14)
+TIE_Z = 0.425             # MEASURED panels 1 and 2 again (4x grid, head 330 px across = 157 mm on head-v14, 0.48 mm/px),
+                          # after John 2026-12-06 "too high, move it down to the top of the neck": the tie lies 150 px
+                          # (71 mm) under the widest of the head (z 0.72), giving z 0.40, and 40 px (19 mm) over the first
+                          # skin of the neck, giving z 0.45 over head-v14's nape roots (z 0.363); the mean of the two.
+                          # Round 1 read 45 mm under the widest (z 0.52) off the gather's top edge, not its middle
 TIE_OFF_MM = 8.0          # DRAFT: the gathered bundle's middle off the skin (its radius at loose packing)
 FAN_DEG = 16.5            # MEASURED panel 1: the tail's edge half-angle below the gather
 FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the back (10 deg stood it out behind her in
@@ -395,8 +399,14 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         # join was 20 mm across at the tie against about 50 mm in panel 2, two rolls side by side)
         _, gE = HR._sample(sdf, tie[None]); nE = gE[0] / max(np.linalg.norm(gE[0]), 1e-9)
         E = tie + np.array([sg * rr, 0.0, 0.0])                         # (at the elastic's depth: a hair passes through it, it does not wrap round it; with the end set out by the grip radius too, try 8a stood 18 mm off the head and folded back 120 deg into the tail)
-        Lr = onto_head(U[None] + np.outer(f, E - U), rr, sdf, HR)
-        Lr[-6:] = U + np.outer(f[-6:], E - U) + (Lr[-7] - (U + f[-7] * (E - U)))[None] * np.linspace(1, 0, 6)[:, None]
+        # (try 12: the line runs from where the half's hair already is, 75 mm before the grip, and comes into the
+        # tie along panel 2's roll angle, a cubic with its end tangent from U to E; try 11, with the tie 21 mm lower,
+        # ran it out to U first, which lay beyond the hair at the sides, and 446 strands coiled there and back)
+        T0 = C[1] - C[0]; T0 /= max(np.linalg.norm(T0), 1e-12); d30 = (E - U) / max(np.linalg.norm(E - U), 1e-12)
+        hb = 0.4 * np.linalg.norm(E - C[0]); fb = f[:, None]
+        Lb = (1 - fb) ** 3 * C[0] + 3 * (1 - fb) ** 2 * fb * (C[0] + T0 * hb) + 3 * (1 - fb) * fb ** 2 * (E - d30 * hb) + fb ** 3 * E
+        Lr = onto_head(Lb, rr, sdf, HR)
+        Lr[-6:] = Lb[-6:] + (Lr[-7] - Lb[-7])[None] * np.linspace(1, 0, 6)[:, None]
         w = (f * f * (3 - 2 * f))[:, None]
         C2 = C + w * (Lr - C)
         tw = 1 - min(TOPSY_TWIST_MM * MM / up, 1.0)
