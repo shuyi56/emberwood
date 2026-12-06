@@ -1,0 +1,95 @@
+{
+ "_about": "Panel 2 of ref9/steps-john-9.png (the topsy rolls) as solid forms. mm from the tie unless said. Sizes from the panel's 10 mm grid (roll-sandbox/panel2-10mm-grid.png) and earlier tries' measurements. rolls2/hollow2/tail2: panel 5 (the sides gathered to a second tie and flipped through).",
+ "sheet": {
+  "over_scalp_mm": 6.0,
+  "over_hair_mm": 8.0,
+  "_note": "DRAFT thicknesses: half_up PILE_MM (1.5 to 6) for combed hair on skin, a little more where it lies over the hair left down"
+ },
+ "hollow": {
+  "half_width_per_mm_up": 0.375,
+  "top_mm": 55.0,
+  "floor_mm": 1.5,
+  "_note": "MEASURED panel 2: 15 mm wide 20 mm over the join, 30 mm at 40 mm"
+ },
+ "rolls": {
+  "deg": 36.0,
+  "len_mm": 63.0,
+  "radius_outer_mm": 11.0,
+  "radius_tie_mm": 13.0,
+  "into_tail_mm": 30.0,
+  "tail_off_mm": 9.0,
+  "end_off_mm": 10.0,
+  "bend": 0.25,
+  "sunk": 0.4,
+  "strand_deg": 17.0,
+  "_note": "MEASURED panel 2: 36 deg off level, 63 mm long, 16 to 22 mm thick, strands 17 deg off the roll's line. Radii 11 to 13 mm are JOHN 2026-12-06 (thicker), over the measured 8 to 11. into_tail and tail_off (where each roll ends inside the tail) are DRAFT. bend and sunk (how far the tube sits into the sheet, in radii) are DRAFT",
+  "start_az_deg": 97.0,
+  "start_up_mm": 105.0,
+  "radius_temple_mm": 7.0,
+  "over_mm": 8.0,
+  "_note_temple": "JOHN 2026-12-06: 'Build the full curve tube from the temples'. start_az 97 deg = the temple, 25 mm ahead of the ear on this head (frontotemporal region lies in front of and above the ear's root, Farkas ft); start_up 105 mm is JOHN 2026-12-06 ('Start higher up', then 'Even higher'; his drawn lines reach 108 mm over the join), 44 mm above the parting. radius_temple 7 mm and over_mm 8 (the left roll lifts over the right where they cross) are DRAFT.",
+  "shape_p": 1.5,
+  "_note_shape": "shape_p 1.5 MEASURED-FIT with start_up 105: 35 deg off level 15 to 45 mm out (panel 2: 36), 44 mm up at 60 mm out (panel 2's visible roll: 37; its upper run is hidden under the side hair in the photo)."
+ },
+ "tail": {
+  "len_mm": 34.0,
+  "half_width_mm": [
+   20.0,
+   22.0
+  ],
+  "half_depth_mm": 9.0,
+  "start_below_mm": 2.0,
+  "_note": "MEASURED panel 2: about 40 mm wide under the join. In panel 5 it is gathered into the second tie and the side rolls wrap over it, so it ends there (34 mm) and is drawn 18 mm deep (DRAFT)."
+ },
+ "left_down": {
+  "over_scalp_mm": 4.0,
+  "_note": "the hair left down under the rolls, lying on the head; its hanging lengths are not in this blockout"
+ },
+ "rolls2": {
+  "tie_below_mm": 32.0,
+  "start_az_deg": 100.0,
+  "start_up_mm": 72.0,
+  "shape_p": 1.6,
+  "radius_temple_mm": 7.0,
+  "radius_outer_mm": 10.0,
+  "radius_tie_mm": 12.0,
+  "sunk": 0.4,
+  "strand_deg": 17.0,
+  "into_tail_mm": 28.0,
+  "tail_off_mm": 9.0,
+  "over_mm": 7.0,
+  "_note": "MEASURED panel 5 (1.8 mm/px, from the hair's 92 px width = panel 2's 165 mm): the second (side) rolls meet 18 px = 32 mm under the first join, come in at about 31 deg and run parallel under the first rolls, about 15 px = 27 mm lower at the sides. start_az 100 (in front of the ear: the side hair covers the ears in panel 5) and start_up 72 mm over the second tie (40 mm over the first, a roll's width under the first rolls' line at the ear) are DRAFT from the panel; radii 20 to 24 mm thick, a little under the first rolls (John: thicker), DRAFT.",
+  "ride_mm": 10.0
+ },
+ "hollow2": {
+  "half_width_per_mm_up": 0.375,
+  "top_mm": 22.0,
+  "floor_mm": 1.5,
+  "_note": "the dark notch between the side rolls in panel 5, about 8 px = 15 mm wide at its top: DRAFT"
+ },
+ "tail2": {
+  "len_mm": 150.0,
+  "half_width_mm": [
+   28.0,
+   34.0
+  ],
+  "half_depth_mm": 15.0,
+  "start_below_mm": 2.0,
+  "_note": "MEASURED panel 5: the combined tail is 34 to 40 px = 60 to 72 mm wide under the second tie; depth DRAFT (both tails, 30 mm)",
+  "fall_in_deg": 20.0,
+  "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT"
+ },
+ "ref_panel": {
+  "n": 5,
+  "origin": [
+   137,
+   137
+  ],
+  "tie_px": [
+   72,
+   62
+  ],
+  "mm_per_px": 1.8,
+  "_note": "panel 5: the first rolls cross at (72, 62); scale from the hair's width, 92 px = panel 2's 165 mm"
+ }
+}

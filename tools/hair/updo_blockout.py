@@ -37,7 +37,7 @@ MM = HU.MM
 REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.png'
 PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
 VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
-ZBOX = (-70, 130)                                                     # mm from the tie, up
+ZBOX = (-160, 130)                                                     # mm from the tie, up
 CLAY_HEAD = 0.80; CLAY_HAIR = 0.50
 
 
@@ -71,13 +71,13 @@ def roll_line_mm(xmm, B):
     return np.maximum(np.abs(xmm) - B['rolls']['end_off_mm'], 0.0) * np.tan(np.radians(B['rolls']['deg']))
 
 
-def roll_z_mm(phi, B):
+def roll_z_mm(phi, ro):
     """Height (mm over the tie) of a roll's centre line at azimuth phi (0 straight back). John 2026-12-06: "Build the
     full curve tube from the temples": the roll starts at the temple (start_az) at start_up, wraps round the head and
     reaches the join straight behind. z = start_up * (1 - (1 - u)^shape_p), u = |phi| / start_az: level where it leaves the
     temple (the section is combed back level there), steepest at the join. shape_p is set so the line matches panel 2:
     36 deg off level near the join and 37 mm up at 60 mm out."""
-    ro = B['rolls']; u = np.clip(np.abs(phi) / np.radians(ro['start_az_deg']), 0, 1)
+    u = np.clip(np.abs(phi) / np.radians(ro['start_az_deg']), 0, 1)
     return ro['start_up_mm'] * (1 - (1 - u) ** ro['shape_p'])
 
 
@@ -106,37 +106,43 @@ def tube(C, R, step=0.3):
 def forms(B, tie, sdf, HR, SH):
     """The tubes of the blockout: centre curves (head units) and radii."""
     out = {}
-    ro = B['rolls']
     from scipy.interpolate import RegularGridInterpolator
     from scipy.ndimage import gaussian_filter1d
     surf = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rhair'][::-1], bounds_error=False, fill_value=None)
-    for nm, sg in (('roll_left', -1.0), ('roll_right', 1.0)):
+    tie2 = tie - np.array([0, 0, B['rolls2']['tie_below_mm'] * MM])
+    sets = [(B['rolls'], tie, 'roll', B['tail']['half_depth_mm']), (B['rolls2'], tie2, 'side', B['tail2']['half_depth_mm'])]
+    for (ro, tie_, pre, tdep), (nm, sg) in [(st, ns) for st in sets for ns in ((st[2] + '_left', -1.0), (st[2] + '_right', 1.0))]:
         # 1. over the head: temple (phi = sg * start_az) to straight behind (phi 0), on the hair's surface
-        ph = sg * np.radians(ro['start_az_deg']) * np.linspace(1, 0, 160); Zh = tie[2] + roll_z_mm(ph, B) * MM
+        ph = sg * np.radians(ro['start_az_deg']) * np.linspace(1, 0, 160); Zh = tie_[2] + roll_z_mm(ph, ro) * MM
         # 2. through the join: it crosses to the far side and runs down inside the tail (John: "connect the tubes")
         u = np.linspace(0, 1, 60)[1:]; d = ro['into_tail_mm']
-        xc = -sg * ro['tail_off_mm'] * np.sin(0.5 * np.pi * u) * MM; zc = tie[2] - d * MM * u ** 1.3
+        xc = -sg * ro['tail_off_mm'] * np.sin(0.5 * np.pi * u) * MM; zc = tie_[2] - d * MM * u ** 1.3
         t = np.r_[np.linspace(0, 1, 160) * 0.75, 0.75 + 0.25 * u]                         # 0 temple, 0.75 the join, 1 in the tail
         R = np.interp(t, [0, 0.4, 0.75, 1.0], [ro['radius_temple_mm'], ro['radius_outer_mm'], ro['radius_tie_mm'], 0.65 * ro['radius_tie_mm']]) * MM
         sunk = np.interp(t, [0, 0.2, 0.45, 1.0], [1.0, 1.0, ro['sunk'], ro['sunk']])                 # flat in the sheet at the temple, a roll from behind the ear
         lift = (1 - sunk) * np.r_[R[:160], R[160:]]
         over = (ro['over_mm'] if sg < 0 else 0.0) * MM * np.exp(-((t - 0.78) / 0.07) ** 2)  # the left one crosses over the right
+        over = over + ro.get('ride_mm', 0.0) * MM * np.clip((t - 0.45) / 0.25, 0, 1)        # (the side rolls wrap over the first tail)
         rh = surf(np.stack([Zh, ph], 1)) + lift[:160] + over[:160]
         Xh = rh * np.sin(ph); Yh = SH['yc'] + rh * np.cos(ph)
-        Yt = np.interp(zc, SH['back_z'][::-1], SH['back_y'][::-1]) + B['tail']['half_depth_mm'] * MM * (0.6 + 0.4 * u) + over[160:]
-        wt_ = np.clip((tie[2] - zc) / (8 * MM), 0, 1); Yc = (Yh[-1] + over[160:] - over[159]) * (1 - wt_) + Yt * wt_
+        Yt = np.interp(zc, SH['back_z'][::-1], SH['back_y'][::-1]) + tdep * MM * (0.6 + 0.4 * u) + over[160:]
+        wt_ = np.clip((tie_[2] - zc) / (8 * MM), 0, 1); Yc = (Yh[-1] + over[160:] - over[159]) * (1 - wt_) + Yt * wt_
         C = np.r_[np.stack([Xh, Yh, Zh], 1), np.stack([xc, Yc, zc], 1)]
         C = np.stack([gaussian_filter1d(C[:, j], 2.0, mode='nearest') for j in range(3)], 1)
         out[nm] = dict(C=C, R=R, twist_deg=sg * ro['strand_deg'])
-    ta = B['tail']; n = 200; s = np.linspace(0, 1, n)
-    Z = tie[2] - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
-    hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
-    gth = 0.8 + 0.2 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)                   # gathered at the join, full 15 mm below
-    hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
-    Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd                  # (lies on the hair left down)
-    from scipy.ndimage import gaussian_filter1d
-    Y = gaussian_filter1d(Y, 8.0, mode='nearest')
-    out['tail'] = dict(C=np.stack([X, Y, Z], 1), R=np.stack([hw, hd], 1), twist_deg=0.0)
+    # the first tail runs into the second tie (panel 4: it is gathered with the sides); the second tail hangs from it
+    for nm, ta, tz in (('tail', B['tail'], tie[2]), ('tail2', B['tail2'], tie2[2])):
+        n = 200; s = np.linspace(0, 1, n)
+        Z = tz - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
+        hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
+        gth = 0.8 + 0.2 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)               # gathered at its tie, full 15 mm below
+        hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
+        Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
+        Y = np.maximum(Y, Y[0] - (Z[0] - Z) * np.tan(np.radians(ta.get('fall_in_deg', 20.0))))   # it falls in at most this steeply to the neck, then lies on it
+        Yc_ = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
+        for _ in range(3):                                                    # (a hair column bends gently: smooth, then keep it out of the body)
+            Y = np.maximum(gaussian_filter1d(Y, 20.0, mode='nearest'), Yc_)
+        out[nm] = dict(C=np.stack([X, Y, Z], 1), R=np.stack([hw, hd], 1), twist_deg=0.0)
     return out
 
 
@@ -181,19 +187,26 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     top = scalp & (ZZ > HU.SECTION_Z)
     below = (ZZ <= HU.SECTION_Z) & col[None, :] & ~mf
     part = (HU.SECTION_Z - tie[2]) / MM
-    zs = np.minimum(roll_z_mm(PH, B) - B['rolls']['radius_outer_mm'], part)       # under the rolls the hair left down hangs
-    zs = np.where(np.abs(PH) >= np.radians(B['rolls']['start_az_deg']), part, zs)
+    ro, ro2 = B['rolls'], B['rolls2']; t2 = ro2['tie_below_mm']
+    zs = np.minimum(roll_z_mm(PH, ro) - ro['radius_outer_mm'], part)          # first section: pulled up to the first rolls
+    zs = np.where(np.abs(PH) >= np.radians(ro['start_az_deg']), part, zs)
+    zs2 = np.minimum(roll_z_mm(PH, ro2) - t2 - ro2['radius_outer_mm'], zs)     # the sides: pulled to the side rolls
     drape = below & (z > zs)
-    hang = below & ~drape
-    Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)            # plumb from the widest point under that line
+    mid = below & ~drape & (z > zs2)                                          # combed back to the second tie
+    bare = below & ~drape & ~mid                                              # under the side rolls: all gathered (panel 5's nape)
     u = np.clip((part - z) / 15.0, 0, 1)                                      # (thicknesses blend: no lip at the parting)
     off = np.where(top, B['sheet']['over_scalp_mm'], B['sheet']['over_scalp_mm'] + (B['sheet']['over_hair_mm'] - B['sheet']['over_scalp_mm']) * u)
-    off = np.where(hang, B['left_down']['over_scalp_mm'] + (off - B['left_down']['over_scalp_mm']) * np.clip(1 - (zs - z) / 15.0, 0, 1), off) * MM
-    R0 = np.where(hang, Rh, Rf) + off
-    ho = B['hollow']; inh = drape & back & (z < ho['top_mm']) & (np.abs(x) < ho['half_width_per_mm_up'] * z)
-    e1 = np.clip((ho['half_width_per_mm_up'] * z - np.abs(x)) / (0.6 * ho['half_width_per_mm_up'] * np.maximum(z, 1e-6) + 2.0), 0, 1); e2 = np.clip((ho['top_mm'] - z) / 25.0, 0, 1)
-    edge = e1 * e1 * (3 - 2 * e1) * e2 * e2 * (3 - 2 * e2)                    # (a soft V that fades out upward)
-    Rn = np.where(inh, R0 + (Rf + ho['floor_mm'] * MM - R0) * edge, R0)
+    off = np.where(mid, B['left_down']['over_scalp_mm'], off)
+    off = np.where(bare, 0.0, off) * MM
+    R0 = Rf + off
+    Rn = R0
+    for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
+        zh = z - zt; reg = (drape if zt == 0 else mid) & back
+        inh = reg & (zh > 0) & (zh < ho['top_mm']) & (np.abs(x) < ho['half_width_per_mm_up'] * zh)
+        e1 = np.clip((ho['half_width_per_mm_up'] * zh - np.abs(x)) / (0.6 * ho['half_width_per_mm_up'] * np.maximum(zh, 1e-6) + 2.0), 0, 1); e2 = np.clip((ho['top_mm'] - zh) / (0.45 * ho['top_mm']), 0, 1)
+        edge = e1 * e1 * (3 - 2 * e1) * e2 * e2 * (3 - 2 * e2)                # (a soft V that fades out upward)
+        Rn = np.where(inh, Rn + (Rf + ho['floor_mm'] * MM - Rn) * edge, Rn)
+    below = below & ~bare
     mask = top | below
     Rn = np.where(mask, Rn, Rf)
     Pp = np.stack([Rn * np.sin(PH), yc + Rn * np.cos(PH), ZZ], 2)
@@ -269,16 +282,22 @@ def main():
         tiles.append((Image.fromarray(img).convert('RGB'), label))
     tm['draw_s'] = round(time.time() - t1 - tm['head_march_s'], 1)
     # panel 2 at the back view's scale
-    ref = Image.open(REF).convert('RGB'); cx, cy = P2_ORIGIN[0] + P2_TIE_PX[0], P2_ORIGIN[1] + P2_TIE_PX[1]
-    xb = VIEWS[0][2]; box = (cx + xb[0] / PANEL_MM, cy - ZBOX[1] / PANEL_MM, cx + xb[1] / PANEL_MM, cy - ZBOX[0] / PANEL_MM)
-    pan = ref.crop(tuple(int(round(v)) for v in box)).resize(tiles[0][0].size, Image.LANCZOS)
-    tiles = [(pan, 'panel 2, same scale as the back view')] + tiles
+    rp = B.get('ref_panel', dict(n=2, origin=P2_ORIGIN, tie_px=P2_TIE_PX, mm_per_px=PANEL_MM)); pmm = rp['mm_per_px']
+    ref = Image.open(REF).convert('RGB'); cx, cy = rp['origin'][0] + rp['tie_px'][0], rp['origin'][1] + rp['tie_px'][1]
+    xb = VIEWS[0][2]; box = (cx + xb[0] / pmm, cy - ZBOX[1] / pmm, cx + xb[1] / pmm, cy - ZBOX[0] / pmm)
+    pnl = Image.new('RGB', ref.size, (245, 245, 245)); o = rp['origin']
+    pnl.paste(ref.crop((o[0], o[1], o[0] + 137, o[1] + 137)), tuple(o))           # (only this panel: no neighbours in the crop)
+    pan = pnl.crop(tuple(int(round(v)) for v in box)).resize(tiles[0][0].size, Image.LANCZOS)
+    tiles = [(pan, 'panel %d, same scale as the back view' % rp['n'])] + tiles
     sheet = Image.new('RGB', (sum(t.width for t, _ in tiles) + 8 * (len(tiles) - 1), size + 44), 'white'); d = ImageDraw.Draw(sheet); x = 0
     for t, label in tiles:
         sheet.paste(t, (x, 22)); d.text((x + 6, 5), label, fill=0); x += t.width + 8
     ro = B['rolls']
-    d.text((6, size + 26), 'blockout %s: rolls from the temples (%.0f deg round from straight back, %.0f mm up), crossing at the join into the tail; %.0f to %.0f mm thick, strands %.0f deg; hollow %.0f mm wide at 20 mm up; tail %.0f to %.0f mm wide'
-           % (os.path.basename(bfile), ro['start_az_deg'], ro['start_up_mm'], 2 * ro['radius_temple_mm'], 2 * ro['radius_tie_mm'], ro['strand_deg'], 40 * B['hollow']['half_width_per_mm_up'], 2 * B['tail']['half_width_mm'][0], 2 * B['tail']['half_width_mm'][1]), fill=0)
+    r2 = B.get('rolls2')
+    d.text((6, size + 26), 'blockout %s: rolls from the temples (%.0f deg round, %.0f mm up), crossing at the join into the tail, %.0f to %.0f mm thick'
+           % (os.path.basename(bfile), ro['start_az_deg'], ro['start_up_mm'], 2 * ro['radius_temple_mm'], 2 * ro['radius_tie_mm'])
+           + ('; side rolls from %.0f deg, %.0f mm over a second tie %.0f mm lower, %.0f mm thick; second tail %.0f to %.0f mm wide'
+              % (r2['start_az_deg'], r2['start_up_mm'], r2['tie_below_mm'], 2 * r2['radius_tie_mm'], 2 * B['tail2']['half_width_mm'][0], 2 * B['tail2']['half_width_mm'][1]) if r2 else ''), fill=0)
     sheet.save(out)
     # the blockout measured back from its own back view (the same quantities as the panel's)
     k = kinds['back']; h, w = k.shape; xs = np.linspace(xb[0], xb[1], w); zs = np.linspace(ZBOX[1], ZBOX[0], h)
