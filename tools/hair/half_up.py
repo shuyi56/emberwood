@@ -58,6 +58,7 @@ FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the ba
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
+JOIN_MM = 30.0            # DRAFT: the length before the grip over which a hair's depth in the stack is drawn to its place in the grip (GRIP_MM and a little)
 LIFT_SPAN_MM = 25.0       # DRAFT: the length over which a combed hair's lift over the loose hair under it is evened (see start_shapes)
 PULL = 0.75               # DRAFT (round 11 0.5, round 10 1.0; John: "Tighter gather"): share of the laid line the brushed-back hair holds to on its way to the grip
 GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
@@ -197,9 +198,22 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_d
         dl, _ = HR._sample(sdf, loose); lay = (cKDTree(loose), np.maximum(dl, 0))
     down = np.array([0, 0, -1.0]); back = np.array([0, 1.0, 0])
     appr = []
+    # (try 19) each hair is combed to its own place in the grip, not to the grip's middle: the places are set first,
+    # from a first comb to the middle (its bearing round the grip and its length give the ranks, as below), and the
+    # hair is then combed again to its place. Combed to the middle, every hair met in one point 5 mm over the tie (the
+    # section 13 mm across there against the grip's 20) and stepped out to its place in its last node: the pinch and
+    # the step John marked on try 18 ("Fix the join"), a turn of 56 deg at the tie for the median hair
+    first = [comb_path(strands[i][0], tie, sdf, HR) for i in np.where(top)[0]]
+    Lh0 = np.array([arclen(q)[-1] for q in first])
+    dv = np.array([q[max(len(q) - 4, 0)] - tie for q in first])
+    alpha = np.arctan2(dv[:, 0], dv[:, 2])                                  # 0 from straight above, +- from the sides
+    ux = 2 * np.argsort(np.argsort(alpha)) / max(len(first) - 1, 1) - 1
+    uy = 2 * np.argsort(np.argsort(Lh0)) / max(len(first) - 1, 1) - 1
+    sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
+    slots = tie + r_grip * (np.outer(sx, [1.0, 0, 0]) + np.outer(sy, [0, 1.0, 0]))
     for j, i in enumerate(np.where(top)[0]):
         p = strands[i]; L = arclen(p)[-1]
-        Q = comb_path(p[0], tie, sdf, HR)
+        Q = comb_path(p[0], slots[j], sdf, HR)
         f = arclen(Q) / max(arclen(Q)[-1], 1e-9)
         lift = PILE_MM[0] * MM * np.minimum(1, f * 8)
         if lay is not None:                                                # (over the hair left down: on its outer face)
@@ -247,18 +261,14 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_d
     # from further roots lies on top, so it sits on the outer side of the bundle, the nearest against the head). The
     # square of ranks is mapped onto the disc (x sqrt(1 - y^2/2), y sqrt(1 - x^2/2)). Round 6's first try took the
     # bearing in plan, so every hair came in from the head's side and the bundle was a half-disc against the skin
-    dv = np.array([q[max(len(q) - 4, 0)] - tie for _, _, q in appr])
-    alpha = np.arctan2(dv[:, 0], dv[:, 2])                                  # 0 from straight above, +- from the sides
-    ux = 2 * np.argsort(np.argsort(alpha)) / max(len(appr) - 1, 1) - 1
-    dd = Lh_
-    uy = 2 * np.argsort(np.argsort(dd)) / max(len(appr) - 1, 1) - 1
-    sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
-    slots = tie + r_grip * (np.outer(sx, [1.0, 0, 0]) + np.outer(sy, [0, 1.0, 0]))
     slot_l = []
     for (j, i, Q), slot in zip(appr, slots):
         slot_l.append(slot)
         p = strands[i]; L = arclen(p)[-1]
-        Q = Q.copy(); Q[-1] = slot
+        Q = Q.copy()
+        sb = np.clip(1 - (arclen(Q)[-1] - arclen(Q)) / (JOIN_MM * MM), 0, 1)       # (its depth in the stack drawn to its
+        Q = Q + np.outer(sb * sb * (3 - 2 * sb), slot - Q[-1])                    # place in the grip over the last JOIN_MM)
+        Q[-1] = slot
         Lh = arclen(Q)[-1]
         rem = L - Lh
         if rem < 20 * MM:                                                  # (too short to reach past the grip: stays combed)
@@ -697,7 +707,7 @@ def main():
     bang = (L < BANG_LEN_MM)
     top = (roots[:, 2] > section_z(roots)) & ~bang
     if BACK_UP:
-        top = top | (~bang & (roots[:, 1] > EAR_Y) & (np.abs(roots[:, 0]) < BACK_X))
+        top = top | (~bang & (roots[:, 1] > EAR_Y) & (np.abs(roots[:, 0]) < BACK_X) & (roots[:, 2] < TIE_Z))   # (swept UP: only hair rooted below the tie; with the tie at the nape hairline the hair beside it hangs, try 19)
     if STRAIGHT:
         strands = [s_ if b_ else straighten(s_) for s_, b_ in zip(strands, bang)]
     r_grip = float(np.sqrt(top.sum() * per * A_HAIR_MM2 / PHI_GRIP / np.pi))          # mm: the grip's bundle
@@ -714,7 +724,7 @@ def main():
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, LIFT_SPAN_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, LIFT_SPAN_MM, JOIN_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)), SC.src_key(inspect.getsource(comb_path)), SC.src_key(inspect.getsource(lay_line)))
     t1 = time.time()
     global HAIRS_PER_TOP
