@@ -176,7 +176,22 @@ def forms(B, tie, sdf, HR, SH):
         C = np.stack([gaussian_filter1d(C[:, j], 2.0, mode='nearest') for j in range(3)], 1)
         out[nm] = dict(C=C, R=R, twist_deg=sg * ro['strand_deg'])
         rb_ = ro.get('ribbon')
-        if rb_:
+        if rb_ and rb_.get('mode') == 'scroll':
+            # John 2026-12-06 "fix the deformation": the sheet rolls up like a scroll and stays on the head. The roll line
+            # is the sheet's outer edge; the sheet lies on the skull on its inner side, w_top wide. Going down, the outer
+            # edge curls over and the sheet winds onto a rod at the line: rolled share sm (0 at twist_from, 1 at the join),
+            # the flat part w_top * (1 - sm) wide, the rod's area growing with the hair wound onto it, so its radius is
+            # r_join * sqrt(sm). r_join is size_tubes' rod (the sheet's 40,600 hairs packed from 0.32 flat to 0.44 rolled).
+            D = 2 * ro['radius_tie_mm']; u_ = np.clip((t - rb_['twist_from']) / (0.75 - rb_['twist_from']), 0, 1); sm = u_ * u_ * (3 - 2 * u_)
+            rs = np.where(t <= 0.75, 0.5 * D * np.sqrt(np.maximum(sm, 1e-4)), 0.5 * D * (1 - 0.35 * np.clip((t - 0.75) / 0.25, 0, 1) ** 2)) * MM
+            rad = np.stack([np.sin(np.r_[ph, np.zeros(len(u))]), np.cos(np.r_[ph, np.zeros(len(u))]), np.zeros(len(t))], 1)
+            sk = surf(np.stack([Zh, ph], 1)) - (SH['Rhair_off'] if 'Rhair_off' in SH else 0.0)
+            Cs = np.stack([sk * np.sin(ph), SH['yc'] + sk * np.cos(ph), Zh], 1)                  # the line on the hair under it
+            Crod = C.copy(); Crod[:160] = Cs + (rs[:160] + over[:160])[:, None] * rad[:160]
+            Crod = np.stack([gaussian_filter1d(Crod[:, j], 2.0, mode='nearest') for j in range(3)], 1)
+            out[nm] = dict(C=Crod, R=rs, twist_deg=sg * ro['strand_deg'],
+                           flat=dict(C=Cs, n=rad[:160], w=rb_['w_top_mm'] * MM * (1 - sm[:160]), th=rb_['th_top_mm'] * MM, side=sg))
+        elif rb_:
             # the sheet that turns into the rod: flat (w_top x th_top) on the head down to twist_from, then over
             # twist_from..join it turns half a turn about its own line (the side edge rolls over, outward) and closes to
             # the rod (its diameter from size_tubes); past the join it is the rod
@@ -308,6 +323,29 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
     if not os.environ.get('BO_NO_SHEET'):
         splat(SH['P'], SH['N'], np.full(len(SH['P']), CLAY_HAIR), 2)
     for nm, fm in F.items():
+        if fm.get('flat') is not None:
+            fz = fm['flat']; from scipy.interpolate import RegularGridInterpolator
+            sk_ = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rskin'][::-1], bounds_error=False, fill_value=None)
+            s0_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(fz['C'], axis=0), axis=1))]; sn_ = np.linspace(0, s0_[-1], int(s0_[-1] / (0.3 * MM)) + 2)
+            fz = dict(fz, C=np.stack([np.interp(sn_, s0_, fz['C'][:, j]) for j in range(3)], 1), n=np.stack([np.interp(sn_, s0_, fz['n'][:, j]) for j in range(3)], 1),
+                      w=np.interp(sn_, s0_, fz['w']))                                # (rows closer than a pixel: no gaps)
+            Cs = fz['C']; T_ = np.gradient(Cs, axis=0); T_ /= np.linalg.norm(T_, axis=1, keepdims=True)
+            a_ = np.cross(T_, fz['n']); a_ /= np.maximum(np.linalg.norm(a_, axis=1, keepdims=True), 1e-9)
+            pref = np.array([-fz['side'] * 0.5, 0, 1.0]); a_ *= np.sign(a_ @ pref + 1e-9)[:, None]   # toward the sheet: up and in
+            ks = np.where(fz['w'] > 1 * MM)[0]
+            if len(ks) > 2:
+                nu = int(fz['w'].max() / (0.3 * MM)) + 2; uu = np.linspace(0, 1, nu)
+                G = Cs[ks, None] + a_[ks, None] * (fz['w'][ks, None, None] * uu[None, :, None])
+                q = G - np.array([0, SH['yc'], 0]); phq = np.arctan2(q[..., 0], q[..., 1])
+                edge = np.clip(np.minimum(uu, 1 - uu) * fz['w'][ks, None] / fz['th'] * 2, 0, 1)    # (rounded long edges)
+                rr = sk_(np.stack([G[..., 2].ravel(), phq.ravel()], 1)).reshape(phq.shape) + B['left_down']['over_scalp_mm'] * MM + fz['th'] * np.sqrt(edge)
+                G = np.stack([rr * np.sin(phq), SH['yc'] + rr * np.cos(phq), G[..., 2]], 2)
+                Ng = np.cross(np.gradient(G, axis=1), np.gradient(G, axis=0)); Ng /= np.maximum(np.linalg.norm(Ng, axis=2, keepdims=True), 1e-12)
+                radq = np.stack([np.sin(phq), np.cos(phq), 0 * phq], 2); Ng *= np.sign((Ng * radq).sum(2, keepdims=True) + 1e-9)
+                acr = fz['w'][ks, None] * uu[None, :] / MM
+                alb_f = CLAY_HAIR * (1 - 0.12 * (0.5 + 0.5 * np.cos(2 * np.pi * acr / 7.0)) ** 2)        # strands run along the sheet
+                ok_ = np.isfinite(G).all(2)
+                splat(G[ok_], Ng[ok_], alb_f[ok_], 3)
         Pp, Nn, s, th, Rr, tq, yb = tube(fm['C'], fm['R'], normal=fm.get('normal'), turn=fm.get('turn'), hug=fm.get('hug'))
         if fm.get('turn') is not None:
             # where the ribbon lies flat it lies ON the hair: each point goes to the hair's surface under it plus its height in
@@ -383,7 +421,7 @@ def main():
     for t, label in tiles:
         sheet.paste(t, (x, 22)); d.text((x + 6, 5), label, fill=0); x += t.width + 8
     ro = B['rolls']
-    r2 = B.get('rolls2')
+    r2 = B.get('rolls2') if B.get('stage', 5) >= 4 else None
     d.text((6, size + 26), 'blockout %s: rolls from the temples (%.0f deg round, %.0f mm up), crossing at the join into the tail, %.0f to %.0f mm thick'
            % (os.path.basename(bfile), ro['start_az_deg'], ro['start_up_mm'], 2 * ro['radius_temple_mm'], 2 * ro['radius_tie_mm'])
            + ('; side rolls from %.0f deg, %.0f mm over a second tie %.0f mm lower, %.0f mm thick; second tail %.0f to %.0f mm wide'

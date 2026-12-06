@@ -43,7 +43,8 @@
    "twist_from": 0.35,
    "turns": 0.5,
    "sit": 0.9,
-   "_note": "JOHN 2026-12-06 'properly model the twist and turning: it begins as sheets at the top and becomes rods as it twists'. w_top 80 mm MEASURED: panel 2's hair is 165 mm wide, half a side each. th_top 10 mm from the hair count: 40,600 hairs (199 mm2 of hair, 79 um, Goldstein 2012) in an 80 x 10 mm section packs at 0.32, a combed sheet (between 0.15 loose and 0.95 at a tie). It turns half a turn (the side edge rolls over outward, as the flip turns the section) from twist_from 0.35 (behind the ear) to the join, closing to the 24 mm rod. turns, twist_from and sit are DRAFT."
+   "_note": "JOHN 2026-12-06 'begins as sheets at the top and becomes rods as it twists', then 'fix the deformation' (roll-up chosen over turning about its own line, which stood the sheet on edge 26 mm off the skull). w_top 80 mm MEASURED (panel 2's 165 mm hair, half a side); th_top 10 mm from the hair count (40,600 hairs, 199 mm2 of 79 um hair, Goldstein 2012, in an 80 x 10 mm section = packing 0.32). The sheet's outer edge (the roll line) rolls up from twist_from (behind the ear) to the join; the rod's area grows with the hair wound onto it (radius ~ sqrt of the rolled share) to size_tubes' 24 mm (packing 0.44). twist_from DRAFT.",
+   "mode": "scroll"
   }
  },
  "tail": {
