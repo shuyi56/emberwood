@@ -58,6 +58,14 @@ FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the ba
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
+GRIP_ASPECT = 1.0         # (set by main) the grip's width over its depth: 1 a round, tight bundle
+TOPSY_TIE_W_MM = 60.0     # MEASURED panel 2 (John 2026-12-06: "Loosen the tie so it doesn't fan out anymore like the picture"):
+                          # the tail under the tie is a column, not a fan: 70 / 66 / 61 / 57 / 50 / 40 mm across at 44 / 53 / 63
+                          # / 72 / 81 / 90 mm below the tie (dark run through the midline, rows 105 to 130, 1.84 mm per px),
+                          # narrowing only as the cut ends thin out; by eye 46 to 52 mm just under the rolls. 60 mm taken for
+                          # the bundle at the tie. Try 25 was 20 mm at 13 mm below and fanned to 65 at 90. At the grip's depth
+                          # (its radius at PHI_GRIP) a 60 mm bundle packs at about 0.22: loose combed hair (hair_volume 0.12 to 0.3)
+TOPSY_TAIL_FAN = 0.0      # the share of panel 1's fan (FAN_DEG) the tail keeps under a loose tie: none, it hangs as a column
 JOIN_MM = 30.0            # DRAFT: the length before the grip over which a hair's depth in the stack is drawn to its place in the grip (GRIP_MM and a little)
 LIFT_SPAN_MM = 25.0       # DRAFT: the length over which a combed hair's lift over the loose hair under it is evened (see start_shapes)
 PULL = 0.75               # DRAFT (round 11 0.5, round 10 1.0; John: "Tighter gather"): share of the laid line the brushed-back hair holds to on its way to the grip
@@ -210,7 +218,7 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_d
     ux = 2 * np.argsort(np.argsort(alpha)) / max(len(first) - 1, 1) - 1
     uy = 2 * np.argsort(np.argsort(Lh0)) / max(len(first) - 1, 1) - 1
     sx, sy = ux * np.sqrt(1 - uy ** 2 / 2), uy * np.sqrt(1 - ux ** 2 / 2)
-    slots = tie + r_grip * (np.outer(sx, [1.0, 0, 0]) + np.outer(sy, [0, 1.0, 0]))
+    slots = tie + r_grip * (np.outer(sx, [GRIP_ASPECT, 0, 0]) + np.outer(sy, [0, 1.0, 0]))    # (GRIP_ASPECT: a loose tie's bundle lies wider than deep)
     for j, i in enumerate(np.where(top)[0]):
         p = strands[i]; L = arclen(p)[-1]
         Q = comb_path(p[0], slots[j], sdf, HR)
@@ -585,6 +593,16 @@ def back_y(X, Z, lift, sdf, HR, y0):
     return out
 
 
+def col_tail(tail):
+    """A tail piece (from its grip) hung as part of a column: its sideways lean (panel 1's fan and its own sway across)
+    cut to TOPSY_TAIL_FAN, its length kept (what it loses across it gains in drop)."""
+    if len(tail) < 2:
+        return tail
+    d = np.diff(tail, axis=0); L = np.linalg.norm(d, axis=1, keepdims=True)
+    d[:, 0] *= TOPSY_TAIL_FAN; d *= L / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
+    return np.vstack([tail[:1], tail[0] + np.cumsum(d, axis=0)])
+
+
 def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
     """Panel 2 try 22, on the V section: each half of the gathered section becomes a roll, a rope lying along the
     section's lower edge out from the tie, turned through a half twist over its length (the tail passed up and through
@@ -675,8 +693,12 @@ def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             q[k0 + 1:, 1] += w[k0 + 1:] ** 3 * (roll[0][1] - q[-1, 1])                 # (the last of it into its depth in the roll)
             q[-1] = roll[0]
             # out under the roll into the tail: its place in the grip mirrored in depth (the outer hair now inner)
-            tail = (r[c:] - r[c]) * np.array([TOPSY_NARROW, 1.0, 1.0])
-            e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]]) - np.array([0, 0, 0.5 * rr])
+            tail = col_tail(r[c:] - r[c])
+            # (try 27: across, it leaves under the roll where the roll set it down, the rolls' two thicknesses opened to the
+            # column's width, so no hair crosses under the tie; try 26 sent it to its old place in the grip by its bearing,
+            # the edge's hair out to the column's far side: 354 hairs turned over 90 deg there and the column's top was square)
+            e = slots[i] - tie
+            e = tie + np.array([(roll[-1][0] - tie[0]) * max(r_grip * GRIP_ASPECT / (2 * rl), 1.0), -e[1], e[2]]) - np.array([0, 0, 0.5 * rr])
             d0 = tail[1] - tail[0] if len(tail) > 1 else np.array([0, 0, -1.0]); d0 = d0 / max(np.linalg.norm(d0), 1e-12)
             Te = roll[-1] - roll[-2]; Te /= max(np.linalg.norm(Te), 1e-12)
             h = 0.5 * max(np.linalg.norm(roll[-1] - e), 0.5 * rr); b = np.linspace(0, 1, 8)[1:-1, None]
@@ -690,8 +712,9 @@ def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         log('topsy roll %s: %d of %d strands, radius %.1f mm, %.0f mm long at %.1f deg (panel 2: %.0f); sharpest turn in 15 mm, seen from behind, p50 %.0f p90 %.0f max %.0f deg'
             % ('left' if sd else 'right', len(idx), len(half), rr / MM, ROLL_LEN_MM, roll_deg, ROLL_DEG, b_[0], b_[1], b_[2]))
     for i in range(n):
-        if out[i] is None:
-            out[i] = starts[i]; cl[i] = clamp[i]
+        if out[i] is None:                                                  # (the hair over the middle: straight to the tie, its tail a column too)
+            r = starts[i]; c = clamp[i]
+            out[i] = fit_length(np.vstack([r[:c], r[c] + col_tail(r[c:] - r[c])]), arclen(r)[-1]); cl[i] = c
     return out, cl
 
 
@@ -854,6 +877,9 @@ def main():
         strands = [s_ if b_ else straighten(s_) for s_, b_ in zip(strands, bang)]
     r_grip = float(np.sqrt(top.sum() * per * A_HAIR_MM2 / PHI_GRIP / np.pi))          # mm: the grip's bundle
     log('grip: %d hairs, radius %.1f mm' % (top.sum() * per, r_grip))
+    global GRIP_ASPECT
+    GRIP_ASPECT = max(TOPSY_TIE_W_MM / (2 * r_grip), 1.0) if '--topsy' in a else 1.0
+    log('grip aspect %.2f: %.0f mm across, %.0f mm deep, packing %.2f' % (GRIP_ASPECT, 2 * r_grip * GRIP_ASPECT, 2 * r_grip, PHI_GRIP / GRIP_ASPECT))
     K = int(a[a.index('--guides') + 1]) if '--guides' in a else 1
     wt = np.full(len(strands), per)
     if K > 1:                                                           # (the cheap pass: a guide for 1/K of the strands,
@@ -877,7 +903,7 @@ def main():
     sk = lambda z: H[(np.abs(H[:, 0]) < 0.02) & (np.abs(H[:, 2] - z) < 0.01), 1].max()
     back_deg = -float(np.degrees(np.arctan2(sk(tie[2]) - sk(tie[2] - 30 * MM), 30 * MM)))
     log('tail leaves along the back: %.1f deg' % back_deg)
-    k_start = k_start + (HAIRS_PER_TOP, back_deg, PHI_GRIP)
+    k_start = k_start + (HAIRS_PER_TOP, back_deg, PHI_GRIP, GRIP_ASPECT)
     starts, clamp, slots = SC.cached(cache, 'hu-start', k_start, lambda: start_shapes(strands, top, tie, sdf, HR, log, r_grip=r_grip * MM, back_deg=back_deg, loose=np.concatenate([s_ for s_, t_ in zip(strands, top) if not t_])))
     tm['start_s'] = round(time.time() - t1, 1)
     loose = [s for s, t in zip(strands, top) if not t]
@@ -898,7 +924,7 @@ def main():
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
-        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_THICK_MM, ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_THICK_MM, TOPSY_TAIL_FAN, SC.src_key(inspect.getsource(col_tail)), ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
         starts, clamp = SC.cached(cache, 'hu-topsy7', k_start, lambda: topsy_rolls(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
