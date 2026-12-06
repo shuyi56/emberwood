@@ -619,7 +619,7 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
         # the roll and cover_up_mm, from cover_from_mm round from centre outward, down to the gather. Its shape over the
         # rolls is made after the rolls exist (fan_layer), so the rolls still sit on the head, not on the fan.
         fa = B['side_fan']; zlr = roll_z_mm(PH, ro)
-        cov = (z <= zlr + ro['radius_outer_mm'] + fa['cover_up_mm']) & (Rf / MM * np.abs(PH) >= fa['cover_from_mm']) & (z >= -fa['gather_below_mm'] - 2) & ~mf & (np.abs(PH) < np.radians(fa.get('cover_max_az_deg', fa['max_az_deg'])))
+        cov = (z <= zlr + ro['radius_outer_mm'] + fa['cover_up_mm']) & (Rf / MM * np.abs(PH) >= (np.maximum(z + fa['gather_below_mm'], 0) / np.tan(np.radians(fa['v_deg'])) if 'v_deg' in fa else fa['cover_from_mm'])) & (z >= -fa['gather_below_mm'] - 2) & ~mf & (np.abs(PH) < np.radians(fa.get('cover_max_az_deg', fa['max_az_deg'])))
         cov = cov | fan_info['region']
         fan_info.update(grid=dict(PH=PH, ZZ=ZZ, R=Rn, cover=cov, t=np.maximum(fan_info['t_mm'], fa['cover_th_mm']), yc=yc, Rf=Rf))
     return dict(A=alb[mask], P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc, fan=fan_info)

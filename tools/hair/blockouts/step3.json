@@ -182,7 +182,9 @@
   "clear_mm": 1.0,
   "_note_over": "JOHN 2026-12-06 'this needs to go over, look at panel 3' (red circles round both fans). MEASURED panel 3: the rolls show only in the middle V, out to about 25 px = 46 mm each side of centre; beyond that the side hair covers them. So the pulled sides lie over the rolls from 40 mm round from centre outward, up to the roll line plus the roll and 6 mm, taut to the gather. Over the rolls it is at least 2 mm thick (the side lock's hair, lifted). cover_from, cover_up and cover_th are DRAFT.",
   "cover_max_az_deg": 95.0,
-  "_note_cover_az": "cover_max_az 95: the creator's side roots end at 87 deg (step2-sides-diagnosis.png); no pulled hair in front of the ear."
+  "_note_cover_az": "cover_max_az 95: the creator's side roots end at 87 deg (step2-sides-diagnosis.png); no pulled hair in front of the ear.",
+  "v_deg": 70.0,
+  "_note_v": "JOHN 2026-12-06 'Angle of the pull is wrong, sharper V'. MEASURED panel 3 (1.84 mm/px): the dark V left open between the pulled sides closes at the hands (y 90 px); its edges run at 65 deg (left, (52,60) to (66,90) px) and 76 deg (right) from level, about 26 mm each side of centre 55 mm above the apex. The pulled sides now cover everything outside that V: the open half width is (height over the gather) / tan(70 deg), replacing the fixed 40 mm (cover_from), which made a wide U."
  },
  "ref_panel": {
   "n": 3,
