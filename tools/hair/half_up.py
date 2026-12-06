@@ -66,6 +66,7 @@ TOPSY_TIE_W_MM = 60.0     # MEASURED panel 2 (John 2026-12-06: "Loosen the tie s
                           # the bundle at the tie. Try 25 was 20 mm at 13 mm below and fanned to 65 at 90. At the grip's depth
                           # (its radius at PHI_GRIP) a 60 mm bundle packs at about 0.22: loose combed hair (hair_volume 0.12 to 0.3)
 TOPSY_TAIL_FAN = 0.0      # the share of panel 1's fan (FAN_DEG) the tail keeps under a loose tie: none, it hangs as a column
+TIP_FILL, TIP_MM = 0.3, 80.0   # EXPERIMENTAL (DRAFT): see settle
 JOIN_MM = 30.0            # DRAFT: the length before the grip over which a hair's depth in the stack is drawn to its place in the grip (GRIP_MM and a little)
 LIFT_SPAN_MM = 25.0       # DRAFT: the length over which a combed hair's lift over the loose hair under it is evened (see start_shapes)
 PULL = 0.75               # DRAFT (round 11 0.5, round 10 1.0; John: "Tighter gather"): share of the laid line the brushed-back hair holds to on its way to the grip
@@ -107,10 +108,15 @@ def resample(p, step):
 
 
 def section_z(R):
-    """The parting's height under each root: a V seen from the back, from SIDE_Z at the sides down to the gather at
-    the middle of the back (panel 1), level at SIDE_Z in front of the head's middle."""
-    v = TIE_Z + (SIDE_Z - TIE_Z) * np.minimum(np.abs(R[:, 0]) / SIDE_X, 1.0)
-    return np.where(R[:, 1] > 0.0, v, SIDE_Z)
+    """The parting's height under each root. Try 29: level at SECTION_Z all the way round the back (hair.com "half
+    ponytail": the top section is taken from the temples, level with the tops of the ears, back round the head; all the
+    hair under that line stays down). The V the panels show from behind is the gathered hair's own fall from that line
+    to the low tie, lying over the hair left down, and not the parting.
+    Tries 1 to 28 cut the parting itself as a V from the ear tops down to the tie: with the tie at the nape hairline the
+    first section took 71,000 of the head's hairs and left 11,000 behind the ears, so panel 4's side bands came out
+    11 mm wide against about 37 mm, and the first tail far too heavy (John 2026-12-06: "reduce the volume of the tail
+    it's too much")."""
+    return np.full(len(R), SECTION_Z)
 
 
 def tie_point(H, loose, off_mm=TIE_OFF_MM):
@@ -809,6 +815,12 @@ def settle(starts, clamp, w, under, sdf, log, groups=None, n_free=0, grip2=None)
         X0[i, :len(p)] = p; X0[i, len(p):] = p[-1]
     hold = (clamp, X0[np.arange(len(n)), clamp], L['passes'] + 1, True)
     fw = np.clip((np.arange(N)[None] - clamp[:, None] - 1) / 3.0, 0, 1)
+    # (try 29, John 2026-12-06: "reduce the volume of the tail at the ends it's too much") EXPERIMENTAL: the fill's
+    # push eased toward each hair's tip, to TIP_FILL of it over the last TIP_MM. The fill holds every part of the tail
+    # at loose combed hair's packing, tips too, and the tail measured 126 mm across 130 mm under the tie; panel 2's tail
+    # narrows toward its ends (70 mm across at 44 mm under the tie, 40 at 90), the tips of a lock lying together
+    tip = np.clip((n[:, None] - 1 - np.arange(N)[None]) * SEG_MM / TIP_MM, 0, 1); tip = tip * tip * (3 - 2 * tip)
+    fw = fw * (TIP_FILL + (1 - TIP_FILL) * tip)
     # the grip: a fist holds the gathered section over GRIP_MM, so the hairs leave it at the angle they were laid
     # (a clamp fixes the direction as well as the place; a single held node let every hair swing to vertical)
     # the pull: the top section is drawn tight from its roots to the grip, so each hair lies as a taut line over the
@@ -939,7 +951,7 @@ def main():
     under = (np.concatenate(fixed), np.full(sum(len(s) for s in fixed), per * HR.HAIR_AREA_MM2 * SEG_MM))
     import hair_volume as HV
     hr_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair', 'hang_rods.py')).read()
-    k_set = (k_start, 'spray-slots-sides-t2', PULL, BRUSH_MM, SC.src_key(inspect.getsource(brush_together)), SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE)
+    k_set = (k_start, 'spray-slots-sides-t2', PULL, BRUSH_MM, SC.src_key(inspect.getsource(brush_together)), SC.src_key(hr_src), SC.src_key(inspect.getsource(settle)), SC.src_key(inspect.getsource(lay_flat)), LAY_FLAT_MM, HV.PACKING, per, COHERE, TIP_FILL, TIP_MM)
     # the spray: the gathered section held as one body, each hair moving with its neighbours in the bundle (8 mm cells
     # of its place in the grip), so the tail keeps the shape it was combed to and does not part into ribbons
     gt_ = np.unique(np.floor((slots - tie) / (8 * MM)).astype(int), axis=0, return_inverse=True)[1].ravel()
