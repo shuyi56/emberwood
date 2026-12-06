@@ -563,6 +563,9 @@ ROLL_HOLE = (0.8, 0.7)    # DRAFT: where along the roll a hair joins it, the mid
                           # 13 px (24 mm) across 20 px (37 mm) over the tie, so the midline's hair is drawn about 12 mm aside
 
 
+ROLL_THICK_MM = 22.0      # MEASURED panel 2, two readings: the 5x grid's 60 px band (25 mm, TOPSY_ROLL_MM) and the 8x grid's
+                          # 13 px down the band at x 185, 10.5 px square to a 36 deg roll (19 mm at 1.84 mm per px); their mean.
+                          # At that size the roll's hair packs at about 0.2, inside loose combed hair's 0.12 to 0.3 (hair_volume)
 ROLL_BEND_DEG = 35.0      # DRAFT: the most a hair turns, seen from behind, where it comes onto its roll; hair that would turn
                           # further (the hair over the middle) runs straight to the tie under the rolls
 ROLL_FILLET_MM = 15.0     # DRAFT: the length that turn is rounded over
@@ -619,9 +622,19 @@ def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         idx = half[bear[half] >= edge - ROLL_BEND_DEG]                           # (the rest turns further: it stays out)
         rr = float(np.sqrt(len(idx) * HAIRS_PER_TOP * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM    # (its hair at the grip's packing)
         th_ = np.radians(roll_deg); t = np.linspace(0, 1, M)
-        E = tie + np.array([sg * rr, 0.0, 0.0]); A = E + ROLL_LEN_MM * MM * np.array([sg * np.cos(th_), 0.0, np.sin(th_)])
+        # (try 24, John 2026-12-06 "Roll looks thin": try 23's roll cut across measured 11 mm seen from behind against
+        # panel 2's ROLL_THICK_MM) the roll is a loose rope, not the elastic's packed bundle: its radius along its run
+        # is half the measured thickness, drawn down to the packed radius only over the last 30% into the elastic (try 24; taken out again in try 25, below)
+        # (try 25, John 2026-12-06 on panel 2, the join circled: "change the rolls so it doesn't end on a tight funnel
+        # anymore") the roll keeps that radius to its end: the two rolls end side by side over the elastic, each a roll
+        # radius to its own side of the tie (a join of two roll thicknesses, 44 mm; panel 2's join read about 50 mm at
+        # 5x), and the hair goes down into the elastic's packed bundle only under them, out of sight. Try 24 drew the
+        # roll down to the packed radius over its last 30%: the funnel
+        rl = max(0.5 * ROLL_THICK_MM * MM, rr); rv = np.full(len(t), rl)
+        log('topsy roll %s: radius %.1f mm along the run (packing %.2f), %.1f mm at the tie' % ('left' if sd else 'right', rl / MM, PHI_GRIP * (rr / rl) ** 2, rr / MM))
+        E = tie + np.array([sg * rl, 0.0, 0.0]); A = E + ROLL_LEN_MM * MM * np.array([sg * np.cos(th_), 0.0, np.sin(th_)])
         X = A[0] + (E[0] - A[0]) * t; Z = A[2] + (E[2] - A[2]) * t
-        Y = back_y(X, Z, rr + PILE_MM[0] * MM, sdf, HR, tie[1])
+        Y = back_y(X, Z, rl + PILE_MM[0] * MM, sdf, HR, tie[1])
         Y = Y + (E[1] - Y) * np.clip((t - 0.7) / 0.3, 0, 1) ** 2                  # (into the elastic's depth at the tie)
         AX = np.stack([X, Y, Z], 1)
         T = np.gradient(AX, axis=0); T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
@@ -640,7 +653,8 @@ def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             ph = sg * np.pi * tt                                                  # (the half twist, mirrored left and right)
             ax = np.stack([np.interp(tt, t, AX[:, k]) for k in range(3)], 1)
             B1 = np.stack([np.interp(tt, t, b1[:, k]) for k in range(3)], 1); B2 = np.stack([np.interp(tt, t, b2[:, k]) for k in range(3)], 1)
-            roll = ax + (np.cos(ph) * ox[n_] - np.sin(ph) * oy[n_])[:, None] * B1 + (np.sin(ph) * ox[n_] + np.cos(ph) * oy[n_])[:, None] * B2
+            sc = (np.interp(tt, t, rv) / rr)[:, None]
+            roll = ax + sc * ((np.cos(ph) * ox[n_] - np.sin(ph) * oy[n_])[:, None] * B1 + (np.sin(ph) * ox[n_] + np.cos(ph) * oy[n_])[:, None] * B2)
             # its straight run re-aimed at the join: every node of the run moved in proportion to its way along it, so
             # the line stays straight seen from behind; each node keeps its own height off the skin
             # (try 23, John 2026-12-06 on try 21's back view, the hair of each half circled where its run begins: "Start
@@ -884,7 +898,7 @@ def main():
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
-        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_THICK_MM, ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
         starts, clamp = SC.cached(cache, 'hu-topsy7', k_start, lambda: topsy_rolls(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
