@@ -943,6 +943,10 @@ def main():
     tm['start_s'] = round(time.time() - t1, 1)
     loose = [s for s, t in zip(strands, top) if not t]
     fixed = [s_ for s_, b_ in zip(loose, bang[~top]) if b_] if STRAIGHT else loose
+    if '--snapshot' in a:                                               # (the roll sandbox's inputs: tools/hair/roll_sandbox.py)
+        np.savez_compressed(a[a.index('--snapshot') + 1], starts=np.array(starts, dtype=object), clamp=np.asarray(clamp), slots=np.asarray(slots),
+                            tie=tie, r_grip=r_grip * MM, grip_aspect=GRIP_ASPECT, hairs_per_top=HAIRS_PER_TOP, wt=wt[top], head=head, cache=cache)
+        log('snapshot written'); return
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
         k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_THICK_MM, TOPSY_TAIL_FAN, SC.src_key(inspect.getsource(col_tail)), ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
         starts, clamp = SC.cached(cache, 'hu-topsy7', k_start, lambda: topsy_rolls(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
