@@ -298,7 +298,7 @@ def forms(B, tie, sdf, HR, SH):
         gth = 0.8 + 0.2 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)               # gathered at its tie, full 15 mm below
         hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
         if ta.get('end_taper'):                                               # (John 2026-12-06 "the second tail has no ends": the hair's ends thin it to a point)
-            e_ = np.clip((s - (1 - ta['end_taper'])) / ta['end_taper'], 0, 1); e_ = 1 - 0.8 * e_ ** 1.5
+            e_ = np.clip((s - (1 - ta['end_taper'])) / ta['end_taper'], 0, 1); e_ = 1 - (1 - ta.get('end_frac', 0.2)) * e_ ** ta.get('end_pow', 1.5)   # (end_pow 1: straight sides, a V point)
             hw = hw * e_; hd = hd * (0.3 + 0.7 * e_)
         Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
         # John 2026-12-06: "the tail should be fit inside the rolls": it comes out of the crossing at the rolls' own depth

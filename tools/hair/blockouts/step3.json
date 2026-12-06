@@ -128,8 +128,11 @@
   "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT",
   "hairs": 26800,
   "packing": 0.6,
-  "end_taper": 0.5,
-  "_note_len": "JOHN 2026-12-06 'second tail much shorter than first' (after 220 mm from the creator's 300 mm hair). MEASURED panel 2 instead: the side hair is the shorter layer. Its locks root about 30 mm over the join and end 95 mm under it, so they hang about 145 mm over the head's curve. The pull from root to the gather takes about 80 mm, which leaves 65 mm of tail, against the first tail's 150. Its last half thins to the ends. This overrides the creator's 300 mm side length (the creator's style is not layered): noted per the hair rule (creator vs measurement)."
+  "end_taper": 0.7,
+  "_note_len": "JOHN 2026-12-06 'second tail much shorter than first' (after 220 mm from the creator's 300 mm hair). MEASURED panel 2 instead: the side hair is the shorter layer. Its locks root about 30 mm over the join and end 95 mm under it, so they hang about 145 mm over the head's curve. The pull from root to the gather takes about 80 mm, which leaves 65 mm of tail, against the first tail's 150. Its last half thins to the ends. This overrides the creator's 300 mm side length (the creator's style is not layered): noted per the hair rule (creator vs measurement).",
+  "end_pow": 1.0,
+  "end_frac": 0.04,
+  "_note_v": "JOHN 2026-12-06 'Same for the second tail' (after 'sharper V' on the pull): its end is a V: straight sides from 30% of its length down to a point (4% of the width), instead of the rounded leaf (last half, ends at 20%). DRAFT."
  },
  "sizing": {
   "hair_um": 79.0,
