@@ -49,7 +49,7 @@ P = dict(
     LOOSEN_MM=25.0,          # SOURCED: "pull the elastic down about an inch" (Lulus topsy ponytail)
     LOOSEN_SCALE=1.3,        # DRAFT: the loosened elastic opens a third
     FLIP_DEG=180.0,          # the elastic turns over (half a turn)
-    PULL_N=1.0,              # DRAFT: a firm pull on a tail, the bench's twist pull (lock_bench PULL_N)
+    PULL_N=3.0,              # DRAFT: the hand's firm pull on a tail (lock_bench PULL_N: the tail weighs 1.7 N)
     SETTLE_S=0.4, LOOSEN_S=0.3, FLIP_S=1.0, PULL_S=0.5, REST_S=0.6,
     DAMP=8.0,
     HOLD=1,              # nodes held each side of the grip node: the elastic holds a short length of each wisp, so turning it
@@ -66,6 +66,10 @@ P = dict(
     RING_A=0.2,          # the elastic's hold on each wisp: the node nearest its slot drawn this share of the way each step; the
                          # node nearest changes as hair is pulled, so hair slides through the elastic (t05; t03, t04 held fixed
                          # nodes and the pull stretched the hair to 1.67 and 2.03 times)
+    HAND_NODES=8,        # the gathering hand holds 32 mm of the tail, just under the elastic
+    GATHER_V=0.04,       # m/s: how fast the hand draws hair through the elastic (numerical: how fast, not where)
+    GATHER_S=0.8,
+    GRAB_NODES=11,       # the flipping hand grips the tail's last 44 mm as one block (t06)
     PULL_DOWN_MM=70.0,   # the hand draws the tail's ends this far under the elastic to tighten (within the 85 mm of tail kept past it: t03's 140 mm overstretched the rods to 1.67)
 )
 
@@ -168,18 +172,10 @@ def run(S, p, sdf, HR, log, cache):
                 log('  %s t %.2f KE %.1e stretch %.4f contacts %d pen %.1f mm' % (tag, Sm.t, Sm.kinetic(), Sm.stretch(), Sm.stats.get('contacts', 0), 1000 * Sm.stats.get('pen_max', 0)))
         stats[tag + '_s'] = round(time.time() - t0, 1)
 
-    # 0. settle
-    def st0():
-        r_full = Sm.r.copy(); Sm.fixed[grip] = False; Sm.fixed[hold] = True
-        def relax(f):
-            Sm.r = r_full * (p['RELAX_R0'] + (1 - p['RELAX_R0']) * f)
-            Sm.X[hold] = Sm.X[hold] + 0.1 * (C0 + hold_off - Sm.X[hold]); Sm.V[hold] = 0
-        go(p['RELAX_S'], relax, 'relax')
-        Sm.r = r_full
-        go(p['SETTLE_S'], tag='settle'); return state(Sm)
-    restore(Sm, SC.cached(cache, 'tm-settle', base, st0)); stageX = {'settle': Sm.X / U}
-
-    # 1 + 2 + 3. loosen, part with a finger, pass the tail through, pull
+    # 0. gather (John 2026-12-06: "Gather first into a ponytail before you start rolling"): the section drawn through the
+    # elastic by a hand holding the tail until it is taut on the head (PULL_N, the bench's firm pull), then the elastic tied
+    # (it grips: no more sliding) and the hand lets go. t01 to t05 started from the comb's drawn paths held at the elastic,
+    # loose: the section hung slack and nothing pulled it round the head
     def drag(nodes, tgt, a):
         """A hand's soft hold: the nodes drawn a share a of the way to their targets each step, the rods' stretch solved after."""
         Sm.X[nodes] += a * (tgt - Sm.X[nodes]); Sm.V[nodes] *= 0.5
@@ -215,13 +211,44 @@ def run(S, p, sdf, HR, log, cache):
                         I.append(nodes[a_]); Jn.append(nodes[b_]); L0.append(np.linalg.norm(Sm.X[nodes[a_]] - Sm.X[nodes[b_]]))
         Sm.links = (np.array(I), np.array(Jn), np.array(L0), p['TIE_K'])
 
+    def tension_above():
+        J = ring['j']; seg = np.searchsorted(Sm.si, J - 2)
+        return float(np.maximum(Sm.tension(seg), 0).sum())
+
+    def st0():
+        r_full = Sm.r.copy(); Sm.fixed[:] = False; Sm.fixed[idx < 2] = True
+        axg = np.array([0, 0.4, -1.0]); axg /= np.linalg.norm(axg)               # the tail's way out of the elastic: down and back
+        slots0 = C0 + off0
+        def relax(f):
+            Sm.r = r_full * (p['RELAX_R0'] + (1 - p['RELAX_R0']) * f); hold_ring(slots0, axg, p['RING_A'])
+        go(p['RELAX_S'], relax, 'relax')
+        Sm.r = r_full
+        hand = np.concatenate([np.minimum(ring['j'] + 3 + d, last) for d in range(p['HAND_NODES'])])
+        hand = np.unique(hand); Sm.fixed[hand] = True; H0 = Sm.X[hand].copy()
+        pulled = dict(s=0.0, T=0.0)
+        def gather(f):
+            T = tension_above(); pulled['T'] += 0.05 * (T - pulled['T'])
+            if pulled['T'] < p['PULL_N']:
+                pulled['s'] += p['GATHER_V'] * Sm.dt
+            Sm.X[hand] = H0 + axg * pulled['s']; Sm.V[hand] = 0
+            hold_ring(slots0, axg, p['RING_A'])
+        go(p['GATHER_S'], gather, 'gather')
+        log('topsy move: gathered, the hand drew %.0f mm, pull %.2f N' % (pulled['s'] * 1000, pulled['T']))
+        # tied: the elastic grips the nodes it holds; the hand lets go; the tail hangs as one bundle
+        J = ring['j']; tied = np.concatenate([J - 1, J, J + 1]); Sm.fixed[tied] = True; Sm.fixed[hand] = False
+        ties()
+        go(p['SETTLE_S'], tag='settle')
+        st = state(Sm); st['ring_j'] = ring['j'].copy(); st['links'] = Sm.links; st['tied'] = tied; st['gather'] = dict(pulled); return st
+    st0_ = SC.cached(cache, 'tm-settle', base, st0); restore(Sm, st0_); ring['j'] = st0_['ring_j']; Sm.links = st0_['links']
+    stageX = {'gathered': Sm.X / U}; stats['gather'] = st0_['gather']
+
+    # 1 + 2 + 3. loosen, part with a finger, pass the tail through, pull
     def st1():
-        Sm.fixed[hold] = False
+        Sm.fixed[st0_['tied']] = False                                       # the elastic loosened: hair slides again
         C1 = C0 + np.array([0, 0, -p['LOOSEN_MM'] / 1000.0])
         o1 = off0 * p['LOOSEN_SCALE']; ax0 = np.array([0, 0, -1.0])            # the elastic's axis: the way the hair runs through it
         # 1. loosen: the elastic drawn down the tail and opened; the hair slides through it
         go(p['LOOSEN_S'], lambda f: hold_ring(C0 + (C1 - C0) * (f * f * (3 - 2 * f)) + off0 + (o1 - off0) * f, ax0, p['RING_A']), 'loosen')
-        ties()
         # 2. the finger goes in from behind just over the elastic and opens the gap
         Cn = C1.copy(); zf = Cn[2] + p['GAP_OVER_MM'] / 1000.0
         yb = Cn[1] + 0.06; yf = tie[1] - 0.004                                  # from well behind the hair to near the skin
@@ -237,7 +264,8 @@ def run(S, p, sdf, HR, log, cache):
             hold_ring(Cn + o1, ax0, p['RING_A'])
         go(0.3, finger_open, 'open')
         # 3. the hand takes the tail's end up behind, forward through the gap, down by the neck; the elastic turns over
-        E0 = Sm.X[last].copy(); Em = E0.mean(0); eoff = E0 - Em
+        grab = np.unique(np.concatenate([last - d for d in range(p['GRAB_NODES'])]))   # the hand grips the tail's last GRAB_NODES
+        Sm.fixed[grab] = True; B0 = Sm.X[grab].copy(); Em = B0.mean(0)                  # (t05 pushed its end point only: it crumpled)
         W = np.array([Em, Cn + [0, 0.06, -0.02], Cn + [0, 0.06, zf - Cn[2] + 0.03], Cn + [0, 0.025, zf - Cn[2]],
                       Cn + [0, yf - Cn[1], zf - Cn[2]], Cn + [0, yf - Cn[1], -0.07]])
         th = np.radians(p['FLIP_DEG'])
@@ -246,7 +274,7 @@ def run(S, p, sdf, HR, log, cache):
             sl = Cn + np.c_[o1[:, 0], o1[:, 1] * ca - o1[:, 2] * sa, o1[:, 1] * sa + o1[:, 2] * ca]
             axf = np.array([0, -sa * ax0[2] * -1, ca * ax0[2]]) if False else np.array([0, ax0[1] * ca - ax0[2] * sa, ax0[1] * sa + ax0[2] * ca])
             hold_ring(sl, axf, p['RING_A'])
-            drag(last, path_pt(W, f) + eoff * (1 - 0.8 * f), 0.05)
+            Sm.X[grab] = B0 + (path_pt(W, f) - Em); Sm.V[grab] = 0
             if f > 0.75:
                 FINGER['on'] = False                                            # the finger comes out once the tail is through
             for fr in (0.25, 0.5, 0.75):
@@ -255,7 +283,7 @@ def run(S, p, sdf, HR, log, cache):
         go(p['FLIP_S'], flip, 'flip')
         FINGER['on'] = False
         st = state(Sm); st['ring_j'] = ring['j'].copy(); st['slots'] = Cn + np.c_[o1[:, 0], o1[:, 1] * np.cos(th) - o1[:, 2] * np.sin(th), o1[:, 1] * np.sin(th) + o1[:, 2] * np.cos(th)]
-        st['frames'] = dict(FRAMES); st['ring_slots'] = st['slots'] / U
+        st['grab'] = grab; st['frames'] = dict(FRAMES); st['ring_slots'] = st['slots'] / U
         st['axis'] = np.array([0, ax0[1] * np.cos(th) - ax0[2] * np.sin(th), ax0[1] * np.sin(th) + ax0[2] * np.cos(th)]); st['links'] = Sm.links
         return st
     st_ = SC.cached(cache, 'tm-flip', base, st1); restore(Sm, st_); ring['j'] = st_['ring_j']; Sm.links = st_['links']; stageX['flip'] = Sm.X / U
@@ -265,9 +293,12 @@ def run(S, p, sdf, HR, log, cache):
 
     def st2():
         sl, axf = st_['slots'], st_['axis']
-        E0 = Sm.X[last].copy(); Ct = sl.mean(0)
-        tgt = np.c_[Ct[0] + 0.3 * (E0[:, 0] - Ct[0]), E0[:, 1], np.full(len(E0), Ct[2] - p['PULL_DOWN_MM'] / 1000.0)]
-        go(p['PULL_S'], lambda f: (hold_ring(sl, axf, p['RING_A']), drag(last, tgt, 0.03)), 'pull')
+        grab = st_['grab']; B1 = Sm.X[grab].copy(); Ct = sl.mean(0)
+        dz = (Ct[2] - p['PULL_DOWN_MM'] / 1000.0) - B1[:, 2].mean()
+        def pull(f):
+            hold_ring(sl, axf, p['RING_A']); Sm.X[grab] = B1 + np.array([0, 0, dz * (f * f * (3 - 2 * f))]); Sm.V[grab] = 0
+        go(p['PULL_S'], pull, 'pull')
+        Sm.fixed[grab] = False
         go(p['REST_S'], lambda f: hold_ring(sl, axf, p['RING_A']), 'rest')
         return state(Sm)
     restore(Sm, SC.cached(cache, 'tm-pull', base, st2)); stageX['pull'] = Sm.X / U
