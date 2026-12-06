@@ -69,7 +69,7 @@
   }
  },
  "tail": {
-  "len_mm": 34.0,
+  "len_mm": 150.0,
   "half_width_mm": [
    20.0,
    27.0
@@ -144,20 +144,5 @@
   "hang_mm": 150.0,
   "_note": "JOHN 2026-12-06: a second sheet for the sides, beneath the plates. th 4 mm from the hair count: 13,400 side hairs a side (66 mm2 of 79 um hair) hanging loose (packing about 0.15, Goldstein 2012) over a curtain about 110 mm round. from_deg 20 MEASURED on panel 2: the neck shows between the curtains 30 to 35 px = 55 to 65 mm wide under the join, so about 30 mm each side of centre (20 deg round the neck). hang 150 mm below the join: panel 2's side hair reaches the shoulders (bottom of the panel). to_deg 125 DRAFT (in front of the ear)."
  },
- "side_fan": {
-  "packing": 0.5,
-  "gather_mm": 25.0,
-  "spread_deg": 40.0,
-  "band_mm": 22.0,
-  "into_tail_mm": 70.0,
-  "max_az_deg": 110.0,
-  "smooth_deg": 8.0,
-  "edge_mm": 0.25,
-  "root_pile_mm": 1.0,
-  "_note": "JOHN 2026-12-06 'properly model the sides so you can pull it back' (third correction on the sides: diagnosis step2-sides-diagnosis.png), then chose 'Straight back, over the crossing'. MEASURED from the creator's roots: the side hair grows in a wedge under the roll line, 3 to 60 deg round from the join plus a patch over the ear at 77 to 87 deg, 0 to 60 mm over the join; the hair is about 300 mm long and the pull to the join about 80 mm. Each root's hair runs straight to the gather point at the join, so the sheet is a fan that thickens inward: thickness = hairs beyond that point per radian x 79 um hair area / packing / distance. packing 0.5 pulled tight (between the clamp's 0.95 and the loose 0.15, Goldstein, Warren and Ball 2012, PRL 108 078101). Inside gather_mm (25) it leaves the head as a band 22 mm wide (6 mm thick) that lands on top of the crossing and runs 70 mm down the tail's outer face; the tail is sized with the sides' hair in it. gather_mm, band_mm, into_tail, root_pile (1 mm of root lift) are DRAFT.",
-  "band": false,
-  "_note_band": "band (the gathered end as a flat band over the crossing and down the tail) is EXPERIMENTAL and off: three tries (f02 to f05) crumpled at the crossing or stood off the tail. The fan runs in to the join under the rolls' edge and the tail is sized with the sides' hair.",
-  "gather_below_mm": 22.0,
-  "_note_tail2": "JOHN 2026-12-06 'I don't see the second tail anywhere': the fan gathers at its own tie, tie_below (22 mm) under the join as in the panel 5 blockout, and the second tail hangs from there. The first tail runs 34 mm into that tie (as in updo.json) and the second tail carries both sections' hair."
- }
+ "_note_restore": "JOHN 2026-12-06 'go back to the proper version before we started working on panel 3': the sides hang as the second sheet under the plates (side_sheet), no locks, fan or second tail. The pulled-back fan and second tail are kept in step3-draft.json. The roll keeps John's marks (his choice 'Use my marks for the whole roll')."
 }
