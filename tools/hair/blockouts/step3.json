@@ -132,7 +132,19 @@
   "_note_len": "JOHN 2026-12-06 'second tail much shorter than first' (after 220 mm from the creator's 300 mm hair). MEASURED panel 2 instead: the side hair is the shorter layer. Its locks root about 30 mm over the join and end 95 mm under it, so they hang about 145 mm over the head's curve. The pull from root to the gather takes about 80 mm, which leaves 65 mm of tail, against the first tail's 150. Its last half thins to the ends. This overrides the creator's 300 mm side length (the creator's style is not layered): noted per the hair rule (creator vs measurement).",
   "end_pow": 1.0,
   "end_frac": 0.04,
-  "_note_v": "JOHN 2026-12-06 'Same for the second tail' (after 'sharper V' on the pull): its end is a V: straight sides from 30% of its length down to a point (4% of the width), instead of the rounded leaf (last half, ends at 20%). DRAFT."
+  "_note_v": "JOHN 2026-12-06 'Same for the second tail' (after 'sharper V' on the pull): its end is a V: straight sides from 30% of its length down to a point (4% of the width), instead of the rounded leaf (last half, ends at 20%). DRAFT.",
+  "flip": {
+   "end_in": true,
+   "over_z_mm": 6.0,
+   "in_z_mm": 22.0,
+   "end_dip_mm": 8.0,
+   "in_lift_mm": 3.0,
+   "squeeze": 0.75,
+   "_note": "JOHN 2026-12-06 'Tuck it in now'. A topsy-tail tuck of the short gathered tail: from the gather (22 mm under the join, on the old tail) up over the old tail and the crossing (6 mm over the join), down into the opening at 32 mm (the hollow is 40 mm wide there, opened for the tail: it squeezes to 75%) and its end 12 mm further in, behind the crossing. The path's length is checked against the tail's 65 mm (printed). Heights DRAFT from panel 4.",
+   "behind_z_mm": 4.0,
+   "out_z_mm": -34.0,
+   "_note_len": "The full tuck path (gather, over the crossing, into the opening at 22 mm, 8 mm in) is 81 mm; the tail has 65 mm (panel 2), so it ends where its length runs out, its tip at the opening's lip. MEASURED path vs length."
+  }
  },
  "sizing": {
   "hair_um": 79.0,

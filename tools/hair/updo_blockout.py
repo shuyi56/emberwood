@@ -344,10 +344,23 @@ def forms(B, tie, sdf, HR, SH):
                  (fl['in_z_mm'], skin(fl['in_z_mm']) + hs + fl['in_lift_mm'] * MM),   # into the opening
                  (fl['behind_z_mm'], min(skin(fl['behind_z_mm']) + hs + 1 * MM, r_x[1] - rr_x - hs)),   # behind the crossing, between it and the scalp
                  (fl['out_z_mm'], skin(fl['out_z_mm']) + hs + 1 * MM)]       # out under it
+            if fl.get('end_in'):
+                # John 2026-12-06 "Tuck it in now": the gathered tail is short (65 mm), so it goes up over the old tail and the
+                # crossing and its end is pushed down into the opening; it ends there, hidden behind the crossing
+                K = K[:3] + [(fl['in_z_mm'] - fl['end_dip_mm'], skin(fl['in_z_mm'] - fl['end_dip_mm']) + hs + 1 * MM)]
             Kz = np.array([k[0] for k in K]) * MM + tie[2]; Ky = np.array([k[1] for k in K])
             ch = np.r_[0, np.cumsum(np.hypot(np.diff(Kz), np.diff(Ky)))]
             from scipy.interpolate import CubicSpline
             u = np.linspace(0, ch[-1], 160); Zf = CubicSpline(ch, Kz)(u); Yf = CubicSpline(ch, Ky)(u)
+            if fl.get('end_in'):
+                sa = np.r_[0, np.cumsum(np.hypot(np.diff(Zf), np.diff(Yf)))]; Lp = sa[-1] / MM
+                fr = sa / sa[-1]; sq_ = np.interp(fr, [0, 0.45, 0.7, 1], [1, 1, fl['squeeze'], fl['squeeze']])
+                keep = sa / MM <= ta['len_mm']                                 # (the hair ends where its length runs out)
+                Zf, Yf, fr, sq_ = Zf[keep], Yf[keep], (sa[keep] / MM) / ta['len_mm'], sq_[keep]
+                Cf = np.stack([np.zeros(len(Zf)), Yf, Zf], 1)
+                Rf_ = np.stack([np.interp(fr, s, hw) * sq_, np.interp(fr, s, hd) * sq_], 1)
+                out[nm] = dict(C=Cf, R=Rf_, twist_deg=0.0); ta['_path_mm'] = round(float(Lp), 1)
+                continue
             Zh = np.linspace(Kz[-1], Kz[-1] - fl['hang_mm'] * MM, 120)[1:]
             Yb = np.array([sk((z_ - tie[2]) / MM) for z_ in Zh]) + hd0
             Yh = np.maximum(Yf[-1] - (Kz[-1] - Zh) * np.tan(np.radians(fl.get('fall_in_deg', 20.0))), Yb)   # (falls in at most this steeply, as the tails do)
