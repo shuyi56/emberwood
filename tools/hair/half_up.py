@@ -57,6 +57,7 @@ FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the ba
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
+LIFT_SPAN_MM = 25.0       # DRAFT: the length over which a combed hair's lift over the loose hair under it is evened (see start_shapes)
 PULL = 0.75               # DRAFT (round 11 0.5, round 10 1.0; John: "Tighter gather"): share of the laid line the brushed-back hair holds to on its way to the grip
 GRIP_MM = 25.0            # SOURCED: a fist's grip on a gathered section, about the width of a finger and thumb (DRAFT 25 mm)
 SEG_MM = 5.0
@@ -180,6 +181,14 @@ def start_shapes(strands, top, tie, sdf, HR, log, loose=None, r_grip=0.0, back_d
         if lay is not None:                                                # (over the hair left down: on its outer face)
             nb = lay[0].query_ball_point(Q, 10 * MM)
             over = np.array([np.percentile(lay[1][b], 90) if len(b) > 3 else 0.0 for b in nb])
+            # (try 16: the lift over the loose hair taken as its upper envelope along the hair, the largest within
+            # LIFT_SPAN_MM either way, then smoothed over the same span: a taut hair bridges the hollows between the
+            # locks under it and cannot follow bumps shorter than its own bending length (groom notes: a lone hair holds
+            # a shape over 45 mm; DRAFT span 25 mm). Point by point, the lift zigzagged and 54 strands took 3 or more
+            # turns over 50 deg above the ears, 20 mm off the skin: the coils)
+            from scipy.ndimage import maximum_filter1d, gaussian_filter1d
+            w_ = max(int(LIFT_SPAN_MM / 3.0), 1)
+            over = gaussian_filter1d(maximum_filter1d(over, 2 * w_ + 1, mode='nearest'), w_ / 2.0, mode='nearest')
             lift = np.maximum(lift, (over + PILE_MM[0] * MM) * np.minimum(1, f * 8))
         Q = onto_head(Q, lift, sdf, HR); Q[0] = p[0]
         appr.append((j, i, Q, lift))
@@ -681,7 +690,7 @@ def main():
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, LIFT_SPAN_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)), SC.src_key(inspect.getsource(comb_path)))
     t1 = time.time()
     global HAIRS_PER_TOP
