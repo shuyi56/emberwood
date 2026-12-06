@@ -302,9 +302,14 @@ def forms(B, tie, sdf, HR, SH):
         # (the mean depth of the two roll centres where they cross), not from under them
         if pair + '_left' in out:
             Yx = 0.5 * (out[pair + '_left']['C'][160, 1] + out[pair + '_right']['C'][160, 1])
+        elif ta.get('tuck'):
+            # John 2026-12-06 "Tuck the new tail inside the rolls": no side rolls yet, so the second tail comes out of the first
+            # rolls' crossing at their own depth (as the first tail does) and takes the first tail in; the pulled sides meet it
+            # at the gather on its surface
+            Yx = 0.5 * (out['roll_left']['C'][160, 1] + out['roll_right']['C'][160, 1]) - ta.get('tuck_mm', 0.0) * MM   # (its top under the rolls, not over them)
         else:                                                                 # (step 2 fan: no side rolls; the second tail starts on the first tail's back)
             t1_ = out['tail']; Yx = float(np.interp(tz, t1_['C'][::-1, 2], t1_['C'][::-1, 1])) + float(t1_['R'][:, 1].max()) * 0.5 + hd[0]
-        Y[0] = max(Yx, Y[0])
+        Y[0] = Yx if ta.get('tuck') else max(Yx, Y[0])
         Y = np.maximum(Y, Y[0] - (Z[0] - Z) * np.tan(np.radians(ta.get('fall_in_deg', 20.0))))   # it falls in at most this steeply to the neck, then lies on it
         Yc_ = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
         for _ in range(3):                                                    # (a hair column bends gently: smooth, then keep it out of the body)
