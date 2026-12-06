@@ -57,6 +57,16 @@ FAN_BACK_DEG = 0.0        # DRAFT: the tail leaves the grip straight down the ba
                           # the side view, round 3; panel 1 is a back view and gives no tilt)
 PILE_MM = (1.5, 6.0)      # DRAFT: the combed top's height off the skin, nearest the gather to furthest (chignon FLAT_MM floor)
 BANG_LEN_MM = 200.0       # bangs (the swept fringe, f151): the groom's strands under 200 mm (80 to 160 mm; the rest is 220 up)
+SIDE_FRINGE_X = 0.20      # SOURCED: the fringe section is the triangle from the top of the head to the outer corners of the eyes
+                          # (the standard cutting section, Milady); ex-ex 87 to 90 mm in women (Farkas), so +-44 mm = 0.20 u.
+                          # Short hair rooted outside it is side hair, not fringe
+SIDE_TIP_X = 0.30          # MEASURED asset: the curtain's ends hang at 64 to 100 mm out (66 mm = 0.30 u), the forehead fringe's inside that
+SIDE_GROW = True          # (try 31, John 2026-12-06 on try 30's back view, the curtains by the ears circled: "Second tail needs
+                          # to pull back the sides more change the model if you have to get the full rolls") the creator's short
+                          # side hair (80 to 125 mm, rooted outside the fringe triangle) cannot reach a tie 150 mm away: it is
+                          # grown to the rest of the hair's median length (one-length cut) and sectioned as the hair around it.
+                          # This overrides the creator's lengths on John's word; the forehead fringe and the wisps rooted in
+                          # front of the ears under the parting stay as the creator has them (panel 4 keeps wisps there)
 BANG_Y = 9.0             # (every short strand is the fringe: its section runs 60 mm back over the top)
 GRIP_ASPECT = 1.0         # (set by main) the grip's width over its depth: 1 a round, tight bundle
 TOPSY_TIE_W_MM = 60.0     # MEASURED panel 2 (John 2026-12-06: "Loosen the tie so it doesn't fan out anymore like the picture"):
@@ -886,6 +896,15 @@ def main():
     H = SF.load_head(head)
     roots = np.array([s[0] for s in strands]); L = np.array([arclen(s)[-1] / MM for s in strands])
     bang = (L < BANG_LEN_MM)
+    if SIDE_GROW:
+        # (try 32) and the creator's face-framing locks: short hair rooted inside the triangle whose ends hang beside the
+        # face (past the triangle's edge), not over the forehead; try 31 left them, and the curtains by the ears stayed
+        tipx = np.array([abs(s_[-1][0]) for s_ in strands])
+        grow = bang & ((np.abs(roots[:, 0]) > SIDE_FRINGE_X) | (tipx > SIDE_TIP_X))
+        L_long = float(np.median(L[~bang]))
+        strands = [fit_length(s_, L_long * MM) if g_ else s_ for s_, g_ in zip(strands, grow)]
+        log('side hair grown: %d strands (%.0f hairs) from %.0f mm (median) to %.0f mm; fringe left %d strands' % (grow.sum(), grow.sum() * per, np.median(L[grow]), L_long, (bang & ~grow).sum()))
+        L = np.where(grow, L_long, L); bang = bang & ~grow
     top = (roots[:, 2] > section_z(roots)) & ~bang
     if BACK_UP:
         top = top | (~bang & (roots[:, 1] > EAR_Y) & (np.abs(roots[:, 0]) < BACK_X) & (roots[:, 2] < TIE_Z))   # (swept UP: only hair rooted below the tie; with the tie at the nape hairline the hair beside it hangs, try 19)
@@ -908,7 +927,7 @@ def main():
     log('strands %d: top %d, loose %d, bangs %d' % (len(strands), top.sum(), (~top & ~bang).sum(), bang.sum()))
     t1 = time.time(); sdf = body_sdf(head, cache); tm['sdf_s'] = round(time.time() - t1, 1)
     akey = SC.arr_key(np.concatenate(strands))
-    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, LIFT_SPAN_MM, JOIN_MM, BANG_LEN_MM, BANG_Y, SEG_MM,
+    k_start = (akey, SC.arr_key(tie), r_grip, K, BACK_UP, EAR_Y, BACK_X, SIDE_Z, SIDE_X, SC.src_key(inspect.getsource(section_z)), WAVE_REST_GAIN, STRAIGHT, STRAIGHT_SIGMA_MM, ROOT_SET_MM, SECTION_Z, TIE_Z, TIE_OFF_MM, FAN_DEG, FAN_BACK_DEG, PILE_MM, LIFT_SPAN_MM, JOIN_MM, BANG_LEN_MM, BANG_Y, SEG_MM, SIDE_GROW, SIDE_FRINGE_X, SIDE_TIP_X, 'grow2',
                SC.src_key(inspect.getsource(start_shapes)), SC.src_key(inspect.getsource(onto_head)), SC.src_key(inspect.getsource(comb_path)), SC.src_key(inspect.getsource(lay_line)))
     t1 = time.time()
     global HAIRS_PER_TOP
@@ -928,7 +947,7 @@ def main():
         k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_THICK_MM, TOPSY_TAIL_FAN, SC.src_key(inspect.getsource(col_tail)), ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
         starts, clamp = SC.cached(cache, 'hu-topsy7', k_start, lambda: topsy_rolls(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     second = SIDE_GATHER or '--second' in a
-    side = ~top & ~bang & (roots[:, 1] > EAR_Y) & second
+    side = ~top & ~bang & ((roots[:, 1] > EAR_Y) | SIDE_GROW) & second     # (try 32: the hair rooted in front of the ears is swept back over them too)
     starts2, clamp2, slots2, grip2 = [], np.zeros(0, int), np.zeros((0, 3)), -np.ones(len(starts), int)
     if side.any():
         # panels 3 and 4 (John 2026-12-06: "gather the sides and build the second tail"): the hair left down behind the
@@ -947,7 +966,7 @@ def main():
         t2first = t2side + np.array([0, 1.0, 0]) * (r_side + r_grip) * MM   # the first tail's bundle, over it
         back2 = -float(np.degrees(np.arctan2(sk(t2z) - sk(t2z - 30 * MM), 30 * MM)))
         log('second tie at z %.3f (%.0f mm under the first): side sections %d strands, %d hairs, radius %.1f mm; leaves at %.1f deg' % (t2z, SECOND_TUCK_MM, side.sum(), wt[side].sum(), r_side, back2))
-        k2 = k_start + ('side3', 'coltail', EAR_Y, SECOND_TUCK_MM, r_side, back2, SC.src_key(inspect.getsource(through_second)), SC.src_key(inspect.getsource(fit_length)))
+        k2 = k_start + ('side4', 'coltail', EAR_Y, SECOND_TUCK_MM, r_side, back2, SC.src_key(inspect.getsource(through_second)), SC.src_key(inspect.getsource(fit_length)))
         starts2, clamp2, slots2 = SC.cached(cache, 'hu-start2', k2, lambda: start_shapes(strands, side, t2side, sdf, HR, log, r_grip=r_side * MM, back_deg=back2))
         if '--topsy' in a:                                              # (the side hair's tail a column too, as the first tail's: its
             starts2 = [fit_length(np.vstack([r_[:c_], r_[c_] + col_tail(r_[c_:] - r_[c_])]), arclen(r_)[-1]) for r_, c_ in zip(starts2, clamp2)]   # fan spread the ends to 161 mm across, try 30a)
