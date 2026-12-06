@@ -563,6 +563,11 @@ ROLL_HOLE = (0.8, 0.7)    # DRAFT: where along the roll a hair joins it, the mid
                           # 13 px (24 mm) across 20 px (37 mm) over the tie, so the midline's hair is drawn about 12 mm aside
 
 
+ROLL_BEND_DEG = 35.0      # DRAFT: the most a hair turns, seen from behind, where it comes onto its roll; hair that would turn
+                          # further (the hair over the middle) runs straight to the tie under the rolls
+ROLL_FILLET_MM = 15.0     # DRAFT: the length that turn is rounded over
+
+
 def back_y(X, Z, lift, sdf, HR, y0):
     """The back of the head under each point (X, Z) seen from behind: the y at which the skin is `lift` away."""
     ys = np.linspace(0.75, -0.1, 300); m = len(X)
@@ -578,40 +583,56 @@ def back_y(X, Z, lift, sdf, HR, y0):
 
 
 def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
-    """Panel 2 try 21, on the V section: each half of the gathered section becomes a roll, a rope lying along the
-    section's lower edge from ROLL_LEN_MM out to the tie at ROLL_DEG (measured), turned through a half twist over its
-    length (the tail passed up and through the gap over the elastic turns each half over: Lulus "Topsy Ponytail",
-    Missy Sue "Half-up topsy tail"). Each hair keeps its combed line and is drawn aside over the last TOPSY_UP_MM to
-    the place where it joins the roll (the edge's hair first, the midline's last, which opens the gap over the tie),
-    then runs in the roll to the tie, at its own place in the roll's cross-section, and out under it into the tail.
-    Tries 6 to 12 and try 20 bent each half's MEAN line onto a cubic into the tie: on the V section every hair of the
-    half swung out to 30 mm and hooked back in level (try 20), standing 30 mm off the head."""
-    up = TOPSY_UP_MM * MM; M = 24
-    n = len(starts)
-    side = np.array([r[max(c - int(up / (SEG_MM * MM)), 0), 0] < tie[0] for r, c in zip(starts, clamp)])
+    """Panel 2 try 22, on the V section: each half of the gathered section becomes a roll, a rope lying along the
+    section's lower edge out from the tie, turned through a half twist over its length (the tail passed up and through
+    the gap over the elastic turns each half over: Lulus "Topsy Ponytail", Missy Sue "Half-up topsy tail").
+    The roll lies on the line the section's edge hair is already combed along (its angle is taken from that hair, and
+    checked against panel 2's measured ROLL_DEG), so that hair runs straight into it. Every other hair of the roll is
+    combed in one straight line, seen from behind, to the place where it joins the roll (the edge's hair furthest
+    out, the rest nearer the tie), and turns onto the roll there by no more than ROLL_BEND_DEG, the turn rounded over
+    ROLL_FILLET_MM. The hair over the middle, which would have to turn further, is not in the rolls: it runs straight
+    down to the tie under them, as panel 2's dark hair between the rolls does. In the roll each hair keeps its own
+    place in the cross-section, and comes out under the tie into the tail.
+    Try 21 drew every hair aside over its last 75 mm to the roll at panel 2's 36 deg: a knee of up to 52 deg where it
+    met the roll, and a waver over it (John 2026-12-06: "Get the angle correct so there is no bend"). Tries 6 to 12
+    and 20 bent each half's MEAN line onto a cubic into the tie."""
+    from scipy.ndimage import gaussian_filter1d
+    M = 24; n = len(starts)
     out, cl = [None] * n, np.zeros(n, int)
+    # each hair's straight run to the tie seen from behind: from the node where its line first points at its end
+    leg0, bear = np.zeros(n, int), np.zeros(n)
+    for i, (r, c) in enumerate(zip(starts, clamp)):
+        q = r[:c + 1]; ch = q[-1][[0, 2]] - q[:-1][:, [0, 2]]; tg = np.diff(q[:, [0, 2]], axis=0)
+        cs = (ch * tg).sum(1) / np.maximum(np.linalg.norm(ch, axis=1) * np.linalg.norm(tg, axis=1), 1e-12)
+        bad = np.where(cs[:max(len(cs) - 2, 1)] < np.cos(np.radians(8.0)))[0]
+        k = int(bad[-1]) + 1 if len(bad) else 0
+        leg0[i] = min(k, max(c - 2, 0))
+        d_ = q[-1] - q[leg0[i]]; bear[i] = np.degrees(np.arctan2(abs(d_[0]), -d_[2]))    # 0 straight down .. 90 level
+    side = np.array([r[k, 0] < tie[0] for r, k in zip(starts, leg0)])
+    rep = {}
     for sd in (True, False):
-        idx = np.where(side == sd)[0]
-        if len(idx) < 2:
+        half = np.where(side == sd)[0]
+        if len(half) < 4:
             continue
         sg = -1.0 if sd else 1.0
-        rr = float(np.sqrt(len(idx) * HAIRS_PER_TOP * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM    # (the half's hair at the grip's packing)
-        th_ = np.radians(ROLL_DEG); t = np.linspace(0, 1, M)
+        roll_deg = ROLL_DEG; edge = 90.0 - roll_deg                              # (the roll's line from straight down)
+        idx = half[bear[half] >= edge - ROLL_BEND_DEG]                           # (the rest turns further: it stays out)
+        rr = float(np.sqrt(len(idx) * HAIRS_PER_TOP * A_HAIR_MM2 / PHI_GRIP / np.pi)) * MM    # (its hair at the grip's packing)
+        th_ = np.radians(roll_deg); t = np.linspace(0, 1, M)
         E = tie + np.array([sg * rr, 0.0, 0.0]); A = E + ROLL_LEN_MM * MM * np.array([sg * np.cos(th_), 0.0, np.sin(th_)])
         X = A[0] + (E[0] - A[0]) * t; Z = A[2] + (E[2] - A[2]) * t
         Y = back_y(X, Z, rr + PILE_MM[0] * MM, sdf, HR, tie[1])
-        Y = np.maximum(Y, 0) + (E[1] - Y) * np.clip((t - 0.7) / 0.3, 0, 1) ** 2      # (into the elastic's depth at the tie)
+        Y = Y + (E[1] - Y) * np.clip((t - 0.7) / 0.3, 0, 1) ** 2                  # (into the elastic's depth at the tie)
         AX = np.stack([X, Y, Z], 1)
         T = np.gradient(AX, axis=0); T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
         _, g = HR._sample(sdf, AX); b2 = g - (g * T).sum(1, keepdims=True) * T; b2 /= np.maximum(np.linalg.norm(b2, axis=1, keepdims=True), 1e-9)
         b1 = np.cross(T, b2)
-        # each hair's place in the roll's cross-section: across by its bearing round the tie, through by its length
-        # (the square of ranks mapped onto the disc, as the grip's slots)
-        bear = np.array([np.arctan2(abs(starts[i][max(clamp[i] - 4, 0), 0] - tie[0]), starts[i][max(clamp[i] - 4, 0), 2] - tie[2]) for i in idx])
-        u = np.argsort(np.argsort(bear)) / max(len(idx) - 1, 1)                 # 0 the midline .. 1 the section's edge
+        u = np.clip((bear[idx] - (edge - ROLL_BEND_DEG)) / ROLL_BEND_DEG, 0, 1)   # 0 the hair nearest the middle .. 1 the edge
         dep = np.array([arclen(starts[i][:clamp[i] + 1])[-1] for i in idx]); v = np.argsort(np.argsort(dep)) / max(len(idx) - 1, 1)
-        ux, uy = 2 * u - 1, 2 * v - 1
+        ur = np.argsort(np.argsort(u)) / max(len(idx) - 1, 1)
+        ux, uy = 2 * ur - 1, 2 * v - 1
         ox, oy = rr * ux * np.sqrt(1 - uy ** 2 / 2), rr * uy * np.sqrt(1 - ux ** 2 / 2)
+        bends = []
         for n_, i in enumerate(idx):
             r = starts[i]; c = clamp[i]; L = arclen(r)[-1]
             tj = ROLL_HOLE[0] - ROLL_HOLE[1] * u[n_]
@@ -620,11 +641,25 @@ def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             ax = np.stack([np.interp(tt, t, AX[:, k]) for k in range(3)], 1)
             B1 = np.stack([np.interp(tt, t, b1[:, k]) for k in range(3)], 1); B2 = np.stack([np.interp(tt, t, b2[:, k]) for k in range(3)], 1)
             roll = ax + (np.cos(ph) * ox[n_] - np.sin(ph) * oy[n_])[:, None] * B1 + (np.sin(ph) * ox[n_] + np.cos(ph) * oy[n_])[:, None] * B2
-            # the combed line drawn aside to the join over the last TOPSY_UP_MM (a hair shorter than that from its root on)
-            q = r[:c + 1].copy(); s_ = arclen(q); w = np.clip(1 - (s_[-1] - s_) / min(up, max(s_[-1], 1e-9)), 0, 1); w = w * w * (3 - 2 * w)
-            q = q + np.outer(w, roll[0] - q[-1])
-            d, gq = HR._sample(sdf, q); gq /= np.maximum(np.linalg.norm(gq, axis=1, keepdims=True), 1e-9)
-            q = q + gq * np.maximum(PILE_MM[0] * MM - d, 0)[:, None]; q[0] = r[0]
+            # its straight run re-aimed at the join: every node of the run moved in proportion to its way along it, so
+            # the line stays straight seen from behind; each node keeps its own height off the skin
+            # (try 23, John 2026-12-06 on try 21's back view, the hair of each half circled where its run begins: "Start
+            # there so you don't have to bend") its run to the tie replaced, from where the run begins, by one curve that
+            # leaves along the run's own direction and comes onto the roll along the roll's line: the whole turn is spread
+            # over the run (a cubic seen from behind), none of it left for the join. Each node keeps its height off the skin
+            q = r[:c + 1].copy(); k0 = leg0[i]; s_ = arclen(q)
+            w = np.clip((s_ - s_[k0]) / max(s_[-1] - s_[k0], 1e-9), 0, 1)
+            d0_, _ = HR._sample(sdf, q)
+            P0 = q[k0, [0, 2]]; J = roll[0][[0, 2]]
+            t0 = q[min(k0 + 1, len(q) - 1), [0, 2]] - P0; t0 /= max(np.linalg.norm(t0), 1e-12)
+            t1 = (roll[1] - roll[0])[[0, 2]]; t1 /= max(np.linalg.norm(t1), 1e-12)
+            hb = 0.35 * np.linalg.norm(J - P0); wb = w[:, None]
+            bzc = (1 - wb) ** 3 * P0 + 3 * (1 - wb) ** 2 * wb * (P0 + t0 * hb) + 3 * (1 - wb) * wb ** 2 * (J - t1 * hb) + wb ** 3 * J
+            q[k0:, 0] = bzc[k0:, 0]; q[k0:, 2] = bzc[k0:, 1]
+            for k in range(k0 + 1, len(q) - 1):
+                q[k, 1] = back_y(q[k:k + 1, 0], q[k:k + 1, 2], max(d0_[k], PILE_MM[0] * MM), sdf, HR, q[k, 1])[0]
+            q[k0 + 1:, 1] += w[k0 + 1:] ** 3 * (roll[0][1] - q[-1, 1])                 # (the last of it into its depth in the roll)
+            q[-1] = roll[0]
             # out under the roll into the tail: its place in the grip mirrored in depth (the outer hair now inner)
             tail = (r[c:] - r[c]) * np.array([TOPSY_NARROW, 1.0, 1.0])
             e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]]) - np.array([0, 0, 0.5 * rr])
@@ -632,9 +667,14 @@ def topsy_rolls(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             Te = roll[-1] - roll[-2]; Te /= max(np.linalg.norm(Te), 1e-12)
             h = 0.5 * max(np.linalg.norm(roll[-1] - e), 0.5 * rr); b = np.linspace(0, 1, 8)[1:-1, None]
             bz = (1 - b) ** 3 * roll[-1] + 3 * (1 - b) ** 2 * b * (roll[-1] + Te * h) + 3 * (1 - b) * b ** 2 * (e - d0 * h) + b ** 3 * e
-            full = fit_length(resample(np.vstack([q, roll[1:], bz, e + tail]), SEG_MM * MM), L)
+            up_ = resample(np.vstack([q, roll[1:]]), SEG_MM * MM)
+            p2 = up_[::3][:, [0, 2]]; tg = np.diff(p2, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
+            bends.append(float(np.degrees(np.arccos(np.clip((tg[:-1] * tg[1:]).sum(1), -1, 1))).max()) if len(tg) > 1 else 0.0)
+            full = fit_length(resample(np.vstack([up_, bz, e + tail]), SEG_MM * MM), L)
             out[i] = full; cl[i] = int(np.argmin(np.linalg.norm(full - e, axis=1)))
-        log('topsy roll %s: %d strands, radius %.1f mm, %.0f mm long at %.0f deg' % ('left' if sd else 'right', len(idx), rr / MM, ROLL_LEN_MM, ROLL_DEG))
+        b_ = np.percentile(bends, [50, 90, 100])
+        log('topsy roll %s: %d of %d strands, radius %.1f mm, %.0f mm long at %.1f deg (panel 2: %.0f); sharpest turn in 15 mm, seen from behind, p50 %.0f p90 %.0f max %.0f deg'
+            % ('left' if sd else 'right', len(idx), len(half), rr / MM, ROLL_LEN_MM, roll_deg, ROLL_DEG, b_[0], b_[1], b_[2]))
     for i in range(n):
         if out[i] is None:
             out[i] = starts[i]; cl[i] = clamp[i]
@@ -844,7 +884,7 @@ def main():
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
-        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, TOPSY_ROLL_DEG, TOPSY_ROLL_MM, ROLL_DEG, ROLL_LEN_MM, ROLL_HOLE, ROLL_BEND_DEG, ROLL_FILLET_MM, SC.src_key(inspect.getsource(topsy_rolls)), SC.src_key(inspect.getsource(back_y)))
         starts, clamp = SC.cached(cache, 'hu-topsy7', k_start, lambda: topsy_rolls(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
