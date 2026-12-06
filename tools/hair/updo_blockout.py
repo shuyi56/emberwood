@@ -459,10 +459,36 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
             tfan = np.where(side, t_, tfan)
             thm = float(np.average(np.arctan2(rz[m], rr[m] * np.abs(rph[m])), weights=None))
             fan_info[sg] = dict(theta=thm, hairs=float(H.sum()), roots=int(m.sum()))
-        fanr = (tfan > fa['edge_mm']) & (z <= zs) & ~mf & (np.abs(PH) < np.radians(fa['max_az_deg']))
-        R0 = np.where(fanr, Rf + (fa['root_pile_mm'] * np.clip(tfan / (4 * fa['edge_mm']), 0, 1) + tfan) * MM, np.where(mid | combed, Rf, R0))
+        fanr = (tfan > fa['edge_mm']) & (z <= zs) & (z >= -zg - 2) & ~mf & (np.abs(PH) < np.radians(fa['max_az_deg']))   # (down to the gather: below it there is no pulled hair)
+        Rfan = Rf + (fa['root_pile_mm'] * np.clip(tfan / (4 * fa['edge_mm']), 0, 1) + tfan) * MM
+        if fa.get('taut', True):
+            # pulled tight, each hair is a straight string from where it leaves the head to the hands: it bridges the hollow
+            # under the occiput instead of following the skin into the neck (panel 3: the sides span in the air to the
+            # gather). Along each ray from the gather the surface is the upper hull of the head (rho, radius) and the gather
+            # point (0, r_g); r_g = the skin straight behind at the gather's height + gather_off_mm (the tails it lies over).
+            i_g = int(np.argmin(np.abs(zf - (tie[2] - zg * MM)))); j0 = int(np.argmin(np.abs(phf)))
+            r_g = Rf[i_g, j0] + fa.get('gather_off_mm', 20.0) * MM
+            tbin = np.round(np.degrees(th_g) / 2.0).astype(int)
+            def hull_up(xs, ys):
+                hx, hy = [], []
+                for x_, y_ in zip(xs, ys):
+                    while len(hx) >= 2 and (hx[-1] - hx[-2]) * (y_ - hy[-2]) - (hy[-1] - hy[-2]) * (x_ - hx[-2]) >= 0:
+                        hx.pop(); hy.pop()
+                    hx.append(x_); hy.append(y_)
+                return np.array(hx), np.array(hy)
+            Rt = Rfan.copy()
+            for sg in (-1.0, 1.0):
+                sidem = fanr & ((np.sign(PH) == sg) | (PH == 0))
+                for b in np.unique(tbin[sidem]):
+                    mb = sidem & (tbin == b); rr_ = rho_g[mb]; o = np.argsort(rr_)
+                    hx, hy = hull_up(np.r_[0.0, rr_[o]], np.r_[r_g, Rfan[mb][o]])
+                    Rt[mb] = np.maximum(Rfan[mb], np.interp(rr_, hx, hy))
+            Rfan = Rt
+            fan_info['r_g'] = r_g
+        R0 = np.where(fanr, Rfan, np.where(mid | combed, Rf, R0))
         bare = (bare | mid | combed) & ~fanr; mid = fanr; below = below | fanr
         fan_info['t_mm'] = tfan; fan_info['region'] = fanr
+        fan_info['alb'] = CLAY_HAIR * (1 - 0.12 * (0.5 + 0.5 * np.cos(np.degrees(th_g) / fa.get('strand_deg', 3.0) * 2 * np.pi)) ** 2)   # (strand lines run to the gather)
     Rn = R0
     for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
         zh = z - zt; reg = ((drape | top) if zt == 0 else mid) & back
@@ -477,7 +503,10 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     Nn = np.cross(np.gradient(Pp, axis=1), np.gradient(Pp, axis=0)); Nn /= np.maximum(np.linalg.norm(Nn, axis=2, keepdims=True), 1e-12)
     rad = np.stack([np.sin(PH), np.cos(PH), np.zeros_like(PH)], 2); Nn *= np.sign((Nn * rad).sum(2, keepdims=True) + 1e-9)
     i0 = int(np.argmin(np.abs(phf)))
-    return dict(P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc, fan=fan_info)
+    alb = np.full(Pp.shape[:2], CLAY_HAIR)
+    if fan_info:
+        alb = np.where(fan_info['region'], fan_info['alb'], alb)
+    return dict(A=alb[mask], P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc, fan=fan_info)
 
 
 def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
@@ -498,7 +527,7 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
                 win = dd < depth[pid]
                 depth[pid[win]] = dd[win]; alb[pid[win]] = a[src[win]]; nrm[pid[win]] = Nn[src[win]]; kind[pid[win]] = k_
     if not os.environ.get('BO_NO_SHEET'):
-        splat(SH['P'], SH['N'], np.full(len(SH['P']), CLAY_HAIR), 2)
+        splat(SH['P'], SH['N'], SH.get('A', np.full(len(SH['P']), CLAY_HAIR)), 2)
     for nm, fm in F.items():
         if fm.get('flat') is not None:
             fz = fm['flat']; from scipy.interpolate import RegularGridInterpolator
