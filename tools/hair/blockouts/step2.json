@@ -144,19 +144,18 @@
   "hang_mm": 150.0,
   "_note": "JOHN 2026-12-06: a second sheet for the sides, beneath the plates. th 4 mm from the hair count: 13,400 side hairs a side (66 mm2 of 79 um hair) hanging loose (packing about 0.15, Goldstein 2012) over a curtain about 110 mm round. from_deg 20 MEASURED on panel 2: the neck shows between the curtains 30 to 35 px = 55 to 65 mm wide under the join, so about 30 mm each side of centre (20 deg round the neck). hang 150 mm below the join: panel 2's side hair reaches the shoulders (bottom of the panel). to_deg 125 DRAFT (in front of the ear)."
  },
- "side_pull": {
-  "root_az_deg": 100.0,
-  "root_up_mm": 35.0,
-  "cover_az_deg": 70.0,
-  "above_mm": 0.0,
-  "width_mm": [
-   60.0,
-   30.0
-  ],
+ "side_fan": {
   "packing": 0.5,
-  "min_th_mm": 1.5,
-  "strand_deg": 8.0,
-  "root_layer_to_mm": -5.0,
-  "_note": "JOHN 2026-12-06 'Don't pull into rods, use the sheet and pull tightly and above the rolls' (replaces the locks). Each side's 13,400 hairs (66 mm2 of 79 um hair) stay one sheet, pulled tight: packing 0.5 (between the clamp's 0.95 and the loose 0.15, Goldstein, Warren and Ball 2012, PRL 108 078101) gives 2.2 mm thick at 60 mm wide at the root band and 4.4 mm at 30 mm wide where it gathers at the crossing. Root band centre over the ear (100 deg round, 35 mm over the join), rising onto the roll by 70 deg and lying over it to the crossing. Root band, widths and cover_az are DRAFT."
+  "gather_mm": 25.0,
+  "spread_deg": 40.0,
+  "band_mm": 22.0,
+  "into_tail_mm": 70.0,
+  "max_az_deg": 110.0,
+  "smooth_deg": 8.0,
+  "edge_mm": 0.25,
+  "root_pile_mm": 1.0,
+  "_note": "JOHN 2026-12-06 'properly model the sides so you can pull it back' (third correction on the sides: diagnosis step2-sides-diagnosis.png), then chose 'Straight back, over the crossing'. MEASURED from the creator's roots: the side hair grows in a wedge under the roll line, 3 to 60 deg round from the join plus a patch over the ear at 77 to 87 deg, 0 to 60 mm over the join; the hair is about 300 mm long and the pull to the join about 80 mm. Each root's hair runs straight to the gather point at the join, so the sheet is a fan that thickens inward: thickness = hairs beyond that point per radian x 79 um hair area / packing / distance. packing 0.5 pulled tight (between the clamp's 0.95 and the loose 0.15, Goldstein, Warren and Ball 2012, PRL 108 078101). Inside gather_mm (25) it leaves the head as a band 22 mm wide (6 mm thick) that lands on top of the crossing and runs 70 mm down the tail's outer face; the tail is sized with the sides' hair in it. gather_mm, band_mm, into_tail, root_pile (1 mm of root lift) are DRAFT.",
+  "band": false,
+  "_note_band": "band (the gathered end as a flat band over the crossing and down the tail) is EXPERIMENTAL and off: three tries (f02 to f05) crumpled at the crossing or stood off the tail. The fan runs in to the join under the rolls' edge and the tail is sized with the sides' hair."
  }
 }

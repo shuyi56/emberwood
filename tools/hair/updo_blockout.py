@@ -56,7 +56,8 @@ def size_tubes(B):
     for key, n, phi in (('rolls', S['hairs_first'] / 2, S['packing_roll']), ('rolls2', S['hairs_sides'] / 2, S['packing_side_roll'])):
         r = 0.5 * dia(n, phi); ro = B[key]
         ro['radius_tie_mm'] = r; ro['radius_outer_mm'] = S['outer_frac'] * r       # (hair joins the roll along its length)
-    for key, n in (('tail', S['hairs_first']), ('tail2', S['hairs_first'] + S['hairs_sides'])):
+    fan = bool(B.get('side_fan')) and B.get('stage', 5) < 4                      # (step 2 fan: the sides' spare length joins the first tail)
+    for key, n in (('tail', S['hairs_first'] + (S['hairs_sides'] if fan else 0)), ('tail2', S['hairs_first'] + S['hairs_sides'])):
         ta = B[key]; A = n * a1 / S['packing_tail']; w = 2 * ta['half_width_mm'][1]
         ta['half_depth_mm'] = 2 * A / (np.pi * w)                                # (ellipse: A = pi/4 * w * depth)
     B['rolls2']['ride_mm'] = 2 * B['tail']['half_depth_mm']                       # the side rolls wrap over the first tail
@@ -306,6 +307,42 @@ def forms(B, tie, sdf, HR, SH):
         for _ in range(3):                                                    # (a hair column bends gently: smooth, then keep it out of the body)
             Y = np.maximum(gaussian_filter1d(Y, 20.0, mode='nearest'), Yc_)
         out[nm] = dict(C=np.stack([X, Y, Z], 1), R=np.stack([hw, hd], 1), twist_deg=0.0)
+    fa = B.get('side_fan') if B.get('stage', 5) < 4 else None
+    if fa and SH.get('fan') and fa.get('band'):                               # (EXPERIMENTAL, off: the band crumples at the crossing and stands off the tail)
+        # the fan's gathered end: from gather_mm out it leaves the head as one flat band a side, lands on top of the
+        # crossing (pushed out of both rolls) and runs down the tail's outer face, thinning into it (its 220 mm of spare
+        # length is counted in the tail's size)
+        a1 = np.pi / 4 * (B['sizing']['hair_um'] / 1000.0) ** 2; A = B['sizing']['hairs_sides'] / 2 * a1 / fa['packing']
+        sk2 = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rhair'][::-1], bounds_error=False, fill_value=None)
+        tl = out['tail']; nt = int(np.searchsorted((tl['C'][0, 2] - tl['C'][:, 2]) / MM, fa['into_tail_mm']))
+        for sg, nm in ((-1.0, 'left'), (1.0, 'right')):
+            thm = SH['fan'][sg]['theta']; n = 60; v = np.linspace(0, 1, n); rho = fa.get('lead_mm', 6.0) * (1 - v)   # (the fan itself runs in under the rolls' edge to the join; the band comes out on top there)
+            W = np.r_[np.full(n, fa['band_mm']), np.full(nt, fa['band_mm'])]
+            th = A / W * np.r_[np.ones(n), np.interp(np.linspace(0, 1, nt), [0, 0.5, 1], [1, 0.7, 0.25])]
+            Z = tie[2] + rho * np.sin(thm) * MM; r0 = sk2(np.stack([Z, np.zeros(n)], 1))
+            ph = sg * rho * np.cos(thm) * MM / r0; r = sk2(np.stack([Z, ph], 1)) + 0.5 * th[:n] * MM * v
+            C = np.stack([r * np.sin(ph), SH['yc'] + r * np.cos(ph), Z], 1)
+            Ct = tl['C'][:nt] + np.array([sg * 0.25 * fa['band_mm'] * MM, 0, 0]) + np.array([0, 1, 0]) * (tl['R'][:nt, 1:2] + 0.5 * th[n:, None] * MM)
+            C = np.r_[C, Ct]
+            C = np.stack([gaussian_filter1d(C[:, j], 3.0, mode='nearest') for j in range(3)], 1)
+            # on top of whatever lies under it (both rolls and the tail): the highest surface across the band's width at
+            # each point of its path, smoothed along it (hair bends gently), never below that surface
+            s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C[:, [0, 2]], axis=0), axis=1))] / MM
+            sn_ = np.linspace(0, s_[-1], int(s_[-1]) + 2); C = np.stack([np.interp(sn_, s_, C[:, j]) for j in range(3)], 1)
+            W = np.interp(sn_, s_, W); th = np.interp(sn_, s_, th); top = np.full(len(C), -1e9)
+            for on in ('roll_left', 'roll_right', 'tail'):
+                Co = out[on]['C']; Ro = np.asarray(out[on]['R']); rx = Ro if Ro.ndim == 1 else Ro[:, 0]; ry = Ro if Ro.ndim == 1 else Ro[:, 1]
+                dx = np.maximum(np.abs(C[:, None, 0] - Co[None, :, 0]) - 0.5 * W[:, None] * MM, 0.0); dz = np.abs(C[:, None, 2] - Co[None, :, 2])
+                q = (dx / rx[None]) ** 2 + (dz / np.maximum(ry[None], 3 * MM)) ** 2 if on != 'tail' else (dx / rx[None]) ** 2 + (dz / (2 * MM)) ** 2
+                top = np.maximum(top, np.where(q < 1, Co[None, :, 1] + ry[None] * np.sqrt(np.clip(1 - q, 0, 1)), -1e9).max(1))
+            need = top + 0.5 * th * MM
+            Y = np.maximum(C[:, 1], need)
+            for _ in range(3):
+                Y = np.maximum(gaussian_filter1d(Y, 3.0, mode='nearest'), need)
+            C = np.stack([C[:, 0], Y, C[:, 2]], 1)
+            phc = np.arctan2(C[:, 0], C[:, 1] - SH['yc']); rad = np.stack([np.sin(phc), np.cos(phc), np.zeros(len(C))], 1)
+            out['gather_' + nm] = dict(C=C, R=np.stack([0.5 * W * MM, 0.5 * th * MM], 1), twist_deg=0.0, normal=rad, turn=np.zeros(len(C)),
+                                       hug=np.full(len(C), 1.0 / (B['rolls']['R_mm'] * MM)), free=True)        # (free: it keeps its own path, off the skull)
     return out
 
 
@@ -367,7 +404,7 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     off = np.where(combed, B['left_down']['combed_up_mm'], off)
     off = np.where(bare, 0.0, off) * MM
     R0 = Rf + off
-    if B.get('stage', 5) < 4:
+    if B.get('stage', 5) < 4 and not B.get('side_fan'):
         # step 2: the side hair is a second sheet under the plates (John 2026-12-06 "Add a second sheet of hair beneath the
         # current plates for the sides"). It lies on the scalp under them, and below the head's widest point it hangs plumb
         # as a curtain each side of the neck, down to its length; the nape between the curtains is bare (panel 2).
@@ -385,6 +422,36 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
         R0 = np.where(curtain, (Rf + B['left_down']['combed_up_mm'] * MM) if gat else (Rh + cu['th_mm'] * MM * np.sqrt(soft)), R0)
         bare = bare | (mid & ~inside)
         mid = curtain
+    fan_info = None
+    if B.get('stage', 5) < 4 and B.get('side_fan'):
+        # John 2026-12-06 "properly model the sides so you can pull it back" (third correction; diagnosis
+        # step2-sides-diagnosis.png), then chose "Straight back, over the crossing". The side hair is modelled from where it
+        # grows: every side root (the creator's roots under the roll line) sends its hair straight over the head to the
+        # gather point at the join. On the unrolled head (arc round from behind, mm over the join) that is a fan in polar
+        # coordinates (rho, theta) about the gather point: the hair through (rho, theta) is the hair rooted further out on
+        # the same ray, so the sheet starts at nothing at its outer edge and thickens inward:
+        #     thickness = hairs per radian beyond rho * a_hair / packing / max(rho, gather_mm)
+        fa = B['side_fan']; rt = scalp_tree.data; a1 = np.pi / 4 * (B['sizing']['hair_um'] / 1000.0) ** 2
+        rph = np.arctan2(rt[:, 0], rt[:, 1] - yc); rz = (rt[:, 2] - tie[2]) / MM; rr = np.hypot(rt[:, 0], rt[:, 1] - yc) / MM
+        sd = (np.abs(rph) < np.radians(fa['max_az_deg'])) & (rz < np.minimum(roll_z_mm(rph, ro) - ro['radius_outer_mm'], part))
+        tb = np.radians(np.arange(-40.0, 92.0, 2.0)); rbins = np.arange(0.0, 182.0, 2.0)
+        ag = Rf / MM * np.abs(PH); rho_g = np.hypot(ag, z); th_g = np.arctan2(z, ag)
+        from scipy.interpolate import RegularGridInterpolator as RGI
+        tfan = np.zeros_like(Rf); fan_info = {}
+        for sg in (-1.0, 1.0):
+            m = sd & (np.sign(rph) == sg); w = B['sizing']['hairs_sides'] / 2 / max(int(m.sum()), 1)
+            H, _, _ = np.histogram2d(np.arctan2(rz[m], rr[m] * np.abs(rph[m])), np.hypot(rr[m] * np.abs(rph[m]), rz[m]), bins=(tb, rbins)); H = gaussian_filter(H * w, (fa['smooth_deg'] / 2.0, 2.0), mode='constant')
+            N = np.cumsum(H[:, ::-1], axis=1)[:, ::-1] / (tb[1] - tb[0])        # hairs per radian rooted at or beyond rho
+            f = RGI((0.5 * (tb[1:] + tb[:-1]), rbins[:-1]), N, bounds_error=False, fill_value=0.0)
+            side = (np.sign(PH) == sg) | (PH == 0)
+            t_ = f(np.stack([th_g, rho_g], 2)) * a1 / fa['packing'] / np.maximum(rho_g, fa['gather_mm'])
+            tfan = np.where(side, t_, tfan)
+            thm = float(np.average(np.arctan2(rz[m], rr[m] * np.abs(rph[m])), weights=None))
+            fan_info[sg] = dict(theta=thm, hairs=float(H.sum()), roots=int(m.sum()))
+        fanr = (tfan > fa['edge_mm']) & (z <= zs) & ~mf & (np.abs(PH) < np.radians(fa['max_az_deg']))
+        R0 = np.where(fanr, Rf + (fa['root_pile_mm'] * np.clip(tfan / (4 * fa['edge_mm']), 0, 1) + tfan) * MM, np.where(mid | combed, Rf, R0))
+        bare = (bare | mid | combed) & ~fanr; mid = fanr; below = below | fanr
+        fan_info['t_mm'] = tfan; fan_info['region'] = fanr
     Rn = R0
     for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
         zh = z - zt; reg = ((drape | top) if zt == 0 else mid) & back
@@ -399,7 +466,7 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     Nn = np.cross(np.gradient(Pp, axis=1), np.gradient(Pp, axis=0)); Nn /= np.maximum(np.linalg.norm(Nn, axis=2, keepdims=True), 1e-12)
     rad = np.stack([np.sin(PH), np.cos(PH), np.zeros_like(PH)], 2); Nn *= np.sign((Nn * rad).sum(2, keepdims=True) + 1e-9)
     i0 = int(np.argmin(np.abs(phf)))
-    return dict(P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc)
+    return dict(P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc, fan=fan_info)
 
 
 def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
@@ -459,7 +526,7 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
         if df is None:
             continue                                                          # (it ends inside the tail)
         Pp, Nn, s, th, Rr, tq, yb = tube(fm['C'][df:], fm['R'][df:], normal=fm.get('normal'), turn=fm.get('turn'), hug=fm.get('hug'), cap0=(df == 0))
-        if fm.get('turn') is not None:
+        if fm.get('turn') is not None and not fm.get('free'):
             # where the ribbon lies flat it lies ON the hair: each point goes to the hair's surface under it plus its height in
             # the section, so the sheet follows the skull's curves both ways (blended out as it turns over into the rod)
             from scipy.interpolate import RegularGridInterpolator
