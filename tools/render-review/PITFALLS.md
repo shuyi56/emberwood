@@ -500,3 +500,35 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Bound the stretch in the solve itself (a lock may not be longer than its measured length plus a few percent, so no 3x or 6x
   stretch ever reaches a render), match locks to the path by arc length rather than node index, and print stretch, the turns won, and
   the length left hanging after every pass. After two passes that fail on the same number, stop and name what holds the rope's end.
+
+## R029 A gathered section outlined by the comb path and its width, with the V's angle and the pull never measured on the photo
+
+- **Seen:** 6 rejections on the half-up and the topsy (2026-12-05 11:21Z to 2026-12-06 06:29Z, 5 by John). The gather read as a round
+  swirl with hair converging from all round, sides sectioned level, not as panel 1's tight triangular pull (11:21Z). The tie pinched to
+  a thin point with the sides not gathered (11:41Z), then the same again, side hair hanging loose, 68 percent of the loose hair at the
+  sides, a boxy tie top and no spray (11:51Z). The next round gathered too tightly and too far to the sides, every root behind the ears,
+  packing 0.5 (12:27Z). After the tie was lowered the V stayed a U: the outline from behind was 56 to 69 degrees at the sides against
+  the photo's 30, and John marked it a repeat (06:29Z). The thread traced it to the comb path, where each side hair drops at an even rate
+  while still going round the head, and the later steps (stack offset, rolls) were not to blame.
+- **Spot:** The diff changes the tie's height, the packing or the section's width and judges the result by the render, while the section's
+  outline from behind (half-width at 20, 30 and 40 mm above the tie) and the side pull angle are not printed beside the photo's.
+- **Fix:** Measure the photo's V first (edge angle, half-width at three heights, tie height on the head) and print the same numbers for
+  the comb stage, the stack and the settled hair before the render. When a number is off, trace one side strand through each stage to
+  find the first stage where it goes wrong, and fix that stage, not the last. A "repeat" from John on the same shape means no render until
+  the stage-by-stage numbers are shown.
+
+## R030 Rolls built as ropes, rods or one spiral instead of two mirrored halves that end side by side at the tie
+
+- **Seen:** 7 rejections on the topsy (2026-12-05 17:01Z to 2026-12-06 06:09Z, 2 by John). Rolls read as scattered crossing strands with
+  loops and strays (try 2, 17:01Z). A rope-first build converged but the half twist lay flat on the head at about 20 degrees (try 3,
+  17:24Z). The roll angle matched panel 2 at 30 degrees but the rolls read as thin twisted rods and the top hair kinked into them at the
+  join (try 5, 04:06Z). Both rolls were turned the same sense, so they swirled round the knot as one spiral (try 6, John, 04:46Z). Spikes
+  stood at the tie and the rolls joined on a thin lock 20 mm across (try 7, John, 05:07Z), and the spikes were the 88 back-section strands
+  swept up from the nape (try 10, 05:26Z). The ear coils after the tie was lowered were already in the combed paths as 50 to 80 degree
+  zigzags from the lift over the loose hair (try 11 to 13, 06:09Z).
+- **Spot:** The diff builds each roll as a rope or a twisted rod along an axis, both halves with the same twist sense, and the hair that
+  does not belong to a roll (back section, hair beside the tie) is swept to the tie.
+- **Fix:** Turn the section's sheet over about the tie line, the halves in mirror senses (the elastic flips about the head's left-right
+  axis), end both rolls side by side at the elastic and start the tail where each ends. Give the back and nape hair a flat path under the
+  tail or leave it out. Before the render print the roll thickness, its angle, the join width, the sharpest turn per hair and the count of
+  hairs turning more than 30 degrees, and smooth any lift along the hair so no zigzag exists in the combed paths.
