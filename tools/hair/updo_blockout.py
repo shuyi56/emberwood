@@ -37,7 +37,8 @@ MM = HU.MM
 REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.png'
 PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
 VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
-ZBOX = (-160, 130)                                                     # mm from the tie, up
+ZBOX = (-160, 130)
+RZ = (-160, 190)                                                      # the radial field reaches over the crown (ribbons lie there)
 CLAY_HEAD = 0.80; CLAY_HAIR = 0.50
 
 
@@ -110,26 +111,41 @@ def roll_z_mm(phi, ro):
     return ro['start_up_mm'] * (1 - (1 - u) ** ro['shape_p'])
 
 
-def tube(C, R, step=0.3):
+def tube(C, R, step=0.3, normal=None, turn=None, hug=None):
     """Points and normals of a tube round the centre curve C [k, 3] with radii R [k] or [k, 2] (across, deep), and each
-    point's (arc length, angle)."""
+    point's (arc length, angle).
+    A ribbon (John 2026-12-06: "it begins as sheets at the top and becomes rods as it twists"): normal [k, 3] is the
+    head's outward normal under the curve, so the cross-section's long axis lies flat on the head; turn [k] (radians) turns
+    the section about the curve; hug [k] (1/mm) bends the flat section round the head (its curvature), fading as it turns."""
     R = np.asarray(R, float); s0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
     sn = np.linspace(0, s0[-1], int(s0[-1] / (step * MM)) + 2)                 # (points closer than a pixel: no holes)
     C = np.stack([np.interp(sn, s0, C[:, j]) for j in range(3)], 1)
     R = np.interp(sn, s0, R) if R.ndim == 1 else np.stack([np.interp(sn, s0, R[:, j]) for j in range(2)], 1)
+    if normal is not None:
+        normal = np.stack([np.interp(sn, s0, normal[:, j]) for j in range(3)], 1); turn = np.interp(sn, s0, turn); hug = np.interp(sn, s0, hug)
     n_around = int(2 * np.pi * R.max() / (step * MM)) + 8
     capl = np.minimum(np.minimum(sn, sn[-1] - sn) / max(float(np.min(R[[0, -1]])), 1e-9), 1.0)
     capk = np.sqrt(np.clip(1 - (1 - capl) ** 2, 0.0, 1)) + 1e-3                # rounded ends
     R = R * (capk if R.ndim == 1 else capk[:, None])
     T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
     a = np.cross(T, [0, 1.0, 0]); a /= np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-9); b = np.cross(T, a)
+    if normal is not None:
+        a = np.cross(T, normal); a /= np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-9); b = np.cross(a, T)   # a across the head, b out
+        c_, s_ = np.cos(turn)[:, None], np.sin(turn)[:, None]; a, b = c_ * a + s_ * b, -s_ * a + c_ * b
     Rm = R if R.ndim == 1 else R[:, 0]; R = np.stack([R, R], 1) if R.ndim == 1 else R
     th = np.linspace(0, 2 * np.pi, n_around, endpoint=False)
     off = R[:, None, 0:1] * np.cos(th)[None, :, None] * a[:, None] + R[:, None, 1:2] * np.sin(th)[None, :, None] * b[:, None]
     nr = np.cos(th)[None, :, None] * a[:, None] / R[:, None, 0:1] + np.sin(th)[None, :, None] * b[:, None] / R[:, None, 1:2]
     nr /= np.linalg.norm(nr, axis=2, keepdims=True)
+    if normal is not None:                                                    # bend the flat section round the head
+        xa = R[:, None, 0:1] * np.cos(th)[None, :, None]
+        out_ = np.cos(turn)[:, None, None] * b[:, None] + np.sin(turn)[:, None, None] * a[:, None]   # (the head's outward direction)
+        off = off - out_ * (hug[:, None, None] * xa ** 2 / 2) * np.cos(turn)[:, None, None] ** 2
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-    return (C[:, None] + off).reshape(-1, 3), nr.reshape(-1, 3), np.repeat(s, n_around), np.tile(th, len(C)), np.repeat(Rm, n_around)
+    tq = np.repeat(turn, n_around) if turn is not None else np.zeros(len(C) * n_around)
+    yb = (R[:, None, 1] * np.sin(th)[None, :] + R[:, None, 1]).reshape(-1)      # (height over the section's lower face)
+    tube.shape = (len(C), n_around)
+    return (C[:, None] + off).reshape(-1, 3), nr.reshape(-1, 3), np.repeat(s, n_around), np.tile(th, len(C)), np.repeat(Rm, n_around), tq, yb
 
 
 def forms(B, tie, sdf, HR, SH):
@@ -139,7 +155,7 @@ def forms(B, tie, sdf, HR, SH):
     from scipy.ndimage import gaussian_filter1d
     surf = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rhair'][::-1], bounds_error=False, fill_value=None)
     tie2 = tie - np.array([0, 0, B['rolls2']['tie_below_mm'] * MM])
-    sets = [(B['rolls'], tie, 'roll', B['tail']['half_depth_mm']), (B['rolls2'], tie2, 'side', B['tail2']['half_depth_mm'])]
+    sets = [(B['rolls'], tie, 'roll', B['tail']['half_depth_mm'])] + ([(B['rolls2'], tie2, 'side', B['tail2']['half_depth_mm'])] if B.get('stage', 5) >= 4 else [])
     for (ro, tie_, pre, tdep), (nm, sg) in [(st, ns) for st in sets for ns in ((st[2] + '_left', -1.0), (st[2] + '_right', 1.0))]:
         # 1. over the head: temple (phi = sg * start_az) to straight behind (phi 0), on the hair's surface
         ph = sg * np.radians(ro['start_az_deg']) * np.linspace(1, 0, 160); Zh = tie_[2] + roll_z_mm(ph, ro) * MM
@@ -159,8 +175,23 @@ def forms(B, tie, sdf, HR, SH):
         C = np.r_[np.stack([Xh, Yh, Zh], 1), np.stack([xc, Yc, zc], 1)]
         C = np.stack([gaussian_filter1d(C[:, j], 2.0, mode='nearest') for j in range(3)], 1)
         out[nm] = dict(C=C, R=R, twist_deg=sg * ro['strand_deg'])
+        rb_ = ro.get('ribbon')
+        if rb_:
+            # the sheet that turns into the rod: flat (w_top x th_top) on the head down to twist_from, then over
+            # twist_from..join it turns half a turn about its own line (the side edge rolls over, outward) and closes to
+            # the rod (its diameter from size_tubes); past the join it is the rod
+            D = 2 * ro['radius_tie_mm']; u_ = np.clip((t - rb_['twist_from']) / (0.75 - rb_['twist_from']), 0, 1); sm = u_ * u_ * (3 - 2 * u_)
+            W = (rb_['w_top_mm'] + (D - rb_['w_top_mm']) * sm) * MM; Th = (rb_['th_top_mm'] + (D - rb_['th_top_mm']) * sm) * MM
+            ta_ = np.clip((t - 0.75) / 0.25, 0, 1); W = W * (1 - 0.35 * ta_ ** 2); Th = Th * (1 - 0.35 * ta_ ** 2)
+            turn = sg * np.pi * rb_['turns'] * 2 * sm
+            ext = np.sqrt((0.5 * W * np.sin(turn)) ** 2 + (0.5 * Th * np.cos(turn)) ** 2)  # how far the section stands out from its line
+            rad = np.stack([np.sin(np.r_[ph, np.zeros(len(u))]), np.cos(np.r_[ph, np.zeros(len(u))]), np.zeros(len(t))], 1)
+            Cr = C.copy(); Cr[:160] = np.stack([Xh, Yh, Zh], 1) - (lift[:160] - ext[:160] * rb_['sit'])[:, None] * rad[:160]
+            Cr = np.stack([gaussian_filter1d(Cr[:, j], 2.0, mode='nearest') for j in range(3)], 1)
+            out[nm] = dict(C=Cr, R=np.stack([0.5 * W, 0.5 * Th], 1), twist_deg=sg * ro['strand_deg'], normal=rad, turn=turn,
+                           hug=np.full(len(t), 1.0 / (ro['R_mm'] * MM)))
     # the first tail runs into the second tie (panel 4: it is gathered with the sides); the second tail hangs from it
-    for nm, ta, tz, pair in (('tail', B['tail'], tie[2], 'roll'), ('tail2', B['tail2'], tie2[2], 'side')):
+    for nm, ta, tz, pair in (('tail', B['tail'], tie[2], 'roll'),) + ((('tail2', B['tail2'], tie2[2], 'side'),) if B.get('stage', 5) >= 4 else ()):
         n = 200; s = np.linspace(0, 1, n)
         Z = tz - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
         hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
@@ -182,7 +213,7 @@ def forms(B, tie, sdf, HR, SH):
 def radial_body(sdf, HR, tie, yc, dphi=1.0, dz=1.0):
     """The body's radius from the vertical axis (x 0, y yc) on a (z, azimuth) grid: azimuth 0 is straight back, +x at
     +90. NaN where the ray misses."""
-    ph = np.radians(np.arange(-180.0, 180.0, dphi)); zz = tie[2] + np.arange(ZBOX[1], ZBOX[0] - 1e-9, -dz) * MM
+    ph = np.radians(np.arange(-180.0, 180.0, dphi)); zz = tie[2] + np.arange(RZ[1], RZ[0] - 1e-9, -dz) * MM
     PH, ZZ = np.meshgrid(ph, zz); D = np.stack([np.sin(PH).ravel(), np.cos(PH).ravel(), np.zeros(PH.size)], 1)
     A = np.stack([np.zeros(PH.size), np.full(PH.size, yc), ZZ.ravel()], 1)
     r = np.full(PH.size, 1.2); live = np.ones(PH.size, bool); hit = np.zeros(PH.size, bool)
@@ -224,6 +255,8 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     zs = np.minimum(roll_z_mm(PH, ro) - ro['radius_outer_mm'], part)          # first section: pulled up to the first rolls
     zs = np.where(np.abs(PH) >= np.radians(ro['start_az_deg']), part, zs)
     zs2 = np.minimum(roll_z_mm(PH, ro2) - t2 - ro2['radius_outer_mm'], zs)     # the sides: pulled to the side rolls
+    if B.get('stage', 5) < 4:
+        zs2 = np.full_like(zs, -1e9)                                          # step 2: the sides are not taken up yet
     drape = below & (z > zs)
     mid = below & ~drape & (z > zs2)                                          # combed back to the second tie
     under = below & ~drape & ~mid                                             # under the side rolls
@@ -235,6 +268,9 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     off = np.where(combed, B['left_down']['combed_up_mm'], off)
     off = np.where(bare, 0.0, off) * MM
     R0 = Rf + off
+    if B.get('stage', 5) < 4:                                                 # step 2: the hair left down hangs plumb from its widest point
+        Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)
+        R0 = np.where(mid, Rh + B['left_down']['over_scalp_mm'] * MM, R0)
     Rn = R0
     for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
         zh = z - zt; reg = ((drape | top) if zt == 0 else mid) & back
@@ -249,10 +285,10 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     Nn = np.cross(np.gradient(Pp, axis=1), np.gradient(Pp, axis=0)); Nn /= np.maximum(np.linalg.norm(Nn, axis=2, keepdims=True), 1e-12)
     rad = np.stack([np.sin(PH), np.cos(PH), np.zeros_like(PH)], 2); Nn *= np.sign((Nn * rad).sum(2, keepdims=True) + 1e-9)
     i0 = int(np.argmin(np.abs(phf)))
-    return dict(P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, zf=zf, phf=phf, yc=yc)
+    return dict(P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0], Rhair=R0, Rskin=Rf, zf=zf, phf=phf, yc=yc)
 
 
-def draw_view(head, B, F, SH, tie, az, xbox, size):
+def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
     r, up, f = basis(az); h, w = head['shape']
     P0 = head['P'].astype(float); N0 = head['N'].astype(float); hit = head['hit']
     depth = np.full(h * w, 1e9); alb = np.full(h * w, 1.0); nrm = np.zeros((h * w, 3)); kind = np.zeros(h * w, int)
@@ -269,10 +305,28 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):
                 first = np.r_[True, pid[1:] != pid[:-1]]; pid, dd, src = pid[first], dd[first], np.where(ok)[0][o][first]
                 win = dd < depth[pid]
                 depth[pid[win]] = dd[win]; alb[pid[win]] = a[src[win]]; nrm[pid[win]] = Nn[src[win]]; kind[pid[win]] = k_
-    splat(SH['P'], SH['N'], np.full(len(SH['P']), CLAY_HAIR), 2)
+    if not os.environ.get('BO_NO_SHEET'):
+        splat(SH['P'], SH['N'], np.full(len(SH['P']), CLAY_HAIR), 2)
     for nm, fm in F.items():
-        Pp, Nn, s, th, Rr = tube(fm['C'], fm['R'])
-        if fm['twist_deg']:
+        Pp, Nn, s, th, Rr, tq, yb = tube(fm['C'], fm['R'], normal=fm.get('normal'), turn=fm.get('turn'), hug=fm.get('hug'))
+        if fm.get('turn') is not None:
+            # where the ribbon lies flat it lies ON the hair: each point goes to the hair's surface under it plus its height in
+            # the section, so the sheet follows the skull's curves both ways (blended out as it turns over into the rod)
+            from scipy.interpolate import RegularGridInterpolator
+            sf = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rskin'][::-1], bounds_error=False, fill_value=None)   # (on the skull: the hair left down comes out from under it)
+            q = Pp - np.array([0, SH['yc'], 0]); phq = np.arctan2(q[:, 0], q[:, 1]); rq = np.hypot(q[:, 0], q[:, 1])
+            fl = np.cos(tq) ** 4; rt = sf(np.stack([Pp[:, 2], phq], 1)) + B['left_down']['over_scalp_mm'] * MM + yb
+            rn = fl * rt + (1 - fl) * rq
+            Pp = np.stack([rn * np.sin(phq), SH['yc'] + rn * np.cos(phq), Pp[:, 2]], 1)
+            G = Pp.reshape(tube.shape + (3,))                                   # normals from the laid surface itself
+            Ng = np.cross(np.gradient(G, axis=0), np.gradient(G, axis=1)).reshape(-1, 3)
+            Ng /= np.maximum(np.linalg.norm(Ng, axis=1, keepdims=True), 1e-12); Ng *= np.sign((Ng * Nn).sum(1, keepdims=True) + 1e-9)
+            Nn = np.where((fl > 0.5)[:, None], Ng, Nn)                           # (the turned part keeps the tube's own normals)
+            ok_ = np.isfinite(Pp).all(1); Pp, Nn, s, th, Rr, tq = Pp[ok_], Nn[ok_], s[ok_], th[ok_], Rr[ok_], tq[ok_]
+        if fm.get('turn') is not None:                                         # the ribbon's strands run along it and turn with it
+            fl = np.cos(tq) ** 2
+            a = CLAY_HAIR * (1 - 0.22 * (0.5 + 0.5 * np.cos(9 * th)) ** 3 * (0.4 + 0.6 * fl) - 0.22 * (1 - fl) * (0.5 + 0.5 * np.cos(7 * (th - s * np.tan(np.radians(abs(fm['twist_deg']))) / np.maximum(Rr, 1e-9)))) ** 3)
+        elif fm['twist_deg']:
             ph = th - s * np.tan(np.radians(fm['twist_deg'])) / np.maximum(Rr, 1e-9)        # (the strand line: Hearle's helix)
             a = CLAY_HAIR * (1 - 0.22 * (0.5 + 0.5 * np.cos(7 * ph)) ** 3)
         else:
@@ -304,7 +358,7 @@ def main():
     t1 = time.time()
     ys = np.linspace(-0.8, 0.9, 400); dd, _g = HR._sample(sdf, np.stack([np.zeros(400), ys, np.full(400, tie[2] - 40 * MM)], 1))
     yc = float(ys[dd < 0].mean())                                             # the axis: through the neck's middle
-    rb = SC.cached(cache, 'bo-radial', (SC.arr_key(tie), head, round(yc, 4), ZBOX, SC.src_key(inspect.getsource(radial_body))), lambda: radial_body(sdf, HR, tie, yc), keep=4)
+    rb = SC.cached(cache, 'bo-radial', (SC.arr_key(tie), head, round(yc, 4), RZ, SC.src_key(inspect.getsource(radial_body))), lambda: radial_body(sdf, HR, tie, yc), keep=4)
     tm['radial_s'] = round(time.time() - t1, 1); t1 = time.time()
     SH = sheet_surface(rb, B, tie, tree); tm['sheet_s'] = round(time.time() - t1, 1); t1 = time.time()
     F = forms(B, tie, sdf, HR, SH); tm['forms_s'] = round(time.time() - t1, 1)
