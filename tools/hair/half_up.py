@@ -351,6 +351,7 @@ EAR_Y = 0.0               # MEASURED head-v14: the ear (the head's widest at z 0
 SECOND_BELOW_MM = 26.0    # MEASURED panel 4 (8x grid, 1.84 mm per px): the first tie, where the first tail's rolls close, at
                           # (62, 207) px; the second, where the two side bands cross, at (63, 221): 14 px under it. The 4x
                           # grid's 37 mm (T2_Z) took the first tie at the top of its gap
+SECOND_TUCK_MM = 11.0     # DRAFT: half of ROLL_THICK_MM, the second tie just under the rolls' ends (see main)
 T2_Z = 0.37               # MEASURED panel 4 (grid at 4x, 0.53 mm/px DRAFT scale): the second tie 70 px (37 mm) under the
                           # first; on head-v14 that is z 0.36, kept 1 mm over the nape's lowest roots (z 0.363)
 BRUSH_MM = 25.0           # DRAFT: a brush stroke's width; strands rooted this close are combed to hang alike
@@ -934,17 +935,24 @@ def main():
         # ears is swept back from both sides and tied, with the first tail, in a second tie SECOND_BELOW_MM under the
         # first, on the midline. The first tail lies against the neck (inner); the side sections come in over it (outer:
         # panel 4's two bright bands cross over the first tail's top and meet at the tie), each bundle at the grip's packing
-        t2z = TIE_Z - SECOND_BELOW_MM * MM
+        # (try 30, John 2026-12-06: "The second tail is wrong it should be inside the ridges formed by the rolls") the
+        # second tie sits in the V where the two rolls meet, tucked just under their ends (SECOND_TUCK_MM under the
+        # first tie, half a roll's thickness), not SECOND_BELOW_MM down on the neck (try 28 and 29); the side sections,
+        # rooted under the first section's parting, come in under the rolls' ridges against the head (inner), and the
+        # first tail goes through the tie over them (outer)
+        t2z = TIE_Z - SECOND_TUCK_MM * MM
         r_side = float(np.sqrt(wt[side].sum() * A_HAIR_MM2 / PHI_GRIP / np.pi))
         y2 = float(back_y(np.array([0.0]), np.array([t2z]), PILE_MM[0] * MM, sdf, HR, tie[1])[0])
-        t2in = np.array([0.0, y2 + r_grip * MM, t2z])                       # the first tail's bundle, on the neck
-        t2out = t2in + np.array([0, 1.0, 0]) * (r_grip + r_side) * MM       # the side sections' bundle, over it
+        t2side = np.array([0.0, y2 + r_side * MM, t2z])                     # the side sections' bundle, on the skin
+        t2first = t2side + np.array([0, 1.0, 0]) * (r_side + r_grip) * MM   # the first tail's bundle, over it
         back2 = -float(np.degrees(np.arctan2(sk(t2z) - sk(t2z - 30 * MM), 30 * MM)))
-        log('second tie at z %.3f (%.0f mm under the first): side sections %d strands, %d hairs, radius %.1f mm; leaves at %.1f deg' % (t2z, SECOND_BELOW_MM, side.sum(), wt[side].sum(), r_side, back2))
-        k2 = k_start + ('side2', EAR_Y, SECOND_BELOW_MM, r_side, back2, SC.src_key(inspect.getsource(through_second)), SC.src_key(inspect.getsource(fit_length)))
-        under1 = np.concatenate(starts)
-        starts2, clamp2, slots2 = SC.cached(cache, 'hu-start2', k2, lambda: start_shapes(strands, side, t2out, sdf, HR, log, r_grip=r_side * MM, back_deg=back2, loose=under1))
-        starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2in)
+        log('second tie at z %.3f (%.0f mm under the first): side sections %d strands, %d hairs, radius %.1f mm; leaves at %.1f deg' % (t2z, SECOND_TUCK_MM, side.sum(), wt[side].sum(), r_side, back2))
+        k2 = k_start + ('side3', 'coltail', EAR_Y, SECOND_TUCK_MM, r_side, back2, SC.src_key(inspect.getsource(through_second)), SC.src_key(inspect.getsource(fit_length)))
+        starts2, clamp2, slots2 = SC.cached(cache, 'hu-start2', k2, lambda: start_shapes(strands, side, t2side, sdf, HR, log, r_grip=r_side * MM, back_deg=back2))
+        if '--topsy' in a:                                              # (the side hair's tail a column too, as the first tail's: its
+            starts2 = [fit_length(np.vstack([r_[:c_], r_[c_] + col_tail(r_[c_:] - r_[c_])]), arclen(r_)[-1]) for r_, c_ in zip(starts2, clamp2)]   # fan spread the ends to 161 mm across, try 30a)
+            clamp2 = np.array([int(np.argmin(np.linalg.norm(q_ - sl_, axis=1))) for q_, sl_ in zip(starts2, slots2)])
+        starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2first)
         k_start = k2
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
