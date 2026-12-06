@@ -38,7 +38,7 @@ REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.pn
 PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
 VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
 ZBOX = (-160, 130)
-ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7, side_left=9, side_right=10, roll_left_drop=4, roll_right_drop=5)
+ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7, side_left=9, side_right=10, roll_left_drop=4, roll_right_drop=5, pull_roll_left=3, pull_roll_right=3, pull_tuck=3)
 ELEM_RGB = {1: (0.80, 0.80, 0.80), 2: (0.93, 0.80, 0.45), 3: (0.62, 0.42, 0.85), 4: (0.90, 0.25, 0.22), 5: (0.98, 0.58, 0.15),
             6: (0.22, 0.48, 0.90), 7: (0.20, 0.72, 0.35), 8: (0.55, 0.55, 0.55), 9: (0.62, 0.42, 0.85), 10: (0.20, 0.75, 0.80)}
 ELEM_NAME = {2: 'first section + scalp layer', 3: 'pulled sides', 4: 'left roll', 5: 'right roll', 6: 'first tail', 7: 'second tail', 9: 'left side roll', 10: 'right side roll'}
@@ -195,6 +195,8 @@ def forms(B, tie, sdf, HR, SH):
             ph = np.sign(cs[:, 0]) * np.interp(np.minimum(np.abs(cs[:, 0]), xg[-1]), xg, ag); Z = tie[2] + (cs[:, 1] - kz) * MM
             Zs = np.maximum(Z, tie[2] + pk['floor_z_mm'] * MM)
             rad = surf(np.stack([Zs, ph], 1)) + rr * (1 - pa.get('sunk', 0.3)) + pa.get('lift_mm', 0.0) * MM
+            if pa.get('lift_profile_mm'):                                     # (a tuck: over the knot, then down into the opening)
+                lp = np.asarray(pa['lift_profile_mm'], float); rad = rad + np.interp(u, ch, lp) * MM
             if pa.get('bow_mm'):                                              # (John: "the rolls should open up, not on the scalp": the span bows out, held only at its ends)
                 e0, e1 = pa.get('bow_ends', [0.0, 1.0]); f_ = u / u[-1]
                 rad = rad + (e0 + (e1 - e0) * f_) * pa['bow_mm'] * MM + pa['bow_mm'] * MM * np.sin(np.pi * f_) ** 1.5 * (1 - max(e0, e1) * 0.5)
@@ -204,6 +206,8 @@ def forms(B, tie, sdf, HR, SH):
                 out[nm] = dict(C=C, R=np.stack([np.interp(u, ch, np.asarray(pa['half_width_mm'], float)) * MM, rr], 1), twist_deg=0.0)
             else:
                 out[nm] = dict(C=C, R=rr, twist_deg=np.sign(cs[0, 0] + cs[-1, 0] + 1e-9) * pa.get('strand_deg', 17.0))
+            if pa.get('on_fan'):
+                out[nm]['on_fan'] = float(pa.get('sunk', 0.3))
         return out
     tie2 = tie - np.array([0, 0, B['rolls2']['tie_below_mm'] * MM])
     sets = [(B['rolls'], tie, 'roll', B['tail']['half_depth_mm'])] + ([(B['rolls2'], tie2, 'side', B['tail2']['half_depth_mm'])] if B.get('stage', 5) >= 4 else [])
@@ -808,6 +812,16 @@ def main():
     F = forms(B, tie, sdf, HR, SH); tm['forms_s'] = round(time.time() - t1, 1)
     if SH.get('fan') and 'grid' in SH['fan']:
         SH = fan_layer(SH, F, B)
+        from scipy.interpolate import RegularGridInterpolator as _RGI          # forms that lie ON the pulled sheet (its rolled edge) are seated on it
+        g_ = SH['fan']['grid']; top_ = np.where(g_['cover'], SH['fan']['over_R'], g_['R']); zz_ = g_['ZZ'][:, 0]; o_ = np.argsort(zz_)
+        it_ = _RGI((zz_[o_], g_['PH'][0]), top_[o_], bounds_error=False, fill_value=None)
+        for nm_, f_ in F.items():
+            if 'on_fan' in f_:
+                C_ = f_['C']; q_ = C_ - np.array([0, g_['yc'], 0]); ph_ = np.arctan2(q_[:, 0], q_[:, 1]); r_ = np.asarray(f_['R']); r_ = r_ if r_.ndim == 1 else r_[:, 1]
+                T_ = it_(np.stack([C_[:, 2], ph_], 1)) + r_ * (1 - f_['on_fan']); k_ = np.linspace(0, 1, len(T_))
+                from scipy.ndimage import gaussian_filter1d as _g1                  # a twisted strand is taut: a straight run between its seated ends,
+                L_ = T_[0] + (T_[-1] - T_[0]) * k_                                  # lifted smoothly only where the sheet under it stands higher
+                rn_ = L_ + 1.2 * _g1(np.maximum(T_ - L_, 0), 8.0, mode='nearest'); f_['C'] = np.stack([rn_ * np.sin(ph_), g_['yc'] + rn_ * np.cos(ph_), C_[:, 2]], 1)
     from PIL import Image, ImageDraw
     tiles = []; t1 = time.time(); tm['head_march_s'] = 0.0; kinds = {}
     for az, label, xbox in VIEWS:
