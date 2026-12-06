@@ -96,10 +96,11 @@
   "hair_um": 79.0,
   "hairs_first": 81200,
   "hairs_sides": 26800,
-  "packing_roll": 0.15,
+  "packing_roll": 0.44,
   "packing_side_roll": 0.1,
   "packing_tail": 0.5,
   "outer_frac": 0.8,
-  "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below."
+  "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below.",
+  "_note_tune": "JOHN 2026-12-06: 'Too thick' on the 41 mm first rolls, then 'It should be not as thick as the roll beneath it'. packing_roll 0.44 gives 24 mm: the top section is pulled tight and sleek (panel 5's upper rolls are narrow and glossy, about 13 px = 24 mm). packing_side_roll 0.10 (John's earlier choice) gives 29 mm, so the side roll beneath is the fuller one. Both stay over the tails' 22 to 23 mm depth."
  }
 }
