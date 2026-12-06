@@ -46,12 +46,20 @@ P = dict(
     FLOOR=0.35,          # the rope's radius at its outer end at least this fraction of the tie's (DRAFT: the sheet's own thickness)
     PSI0=0.0,            # the top layer lands on the rope's outside (0, away from the skin) ...
     SPREAD=1.0,          # ... and the layers under it round the rim through SPREAD*180 deg toward the skin
-    TWIST=1.0,           # half twists (1.0 = 180 deg) over the rope's length, outer end to tie (one flip through the hole)
+    ALPHA_DEG=17.0,      # MEASURED panel 2 (John's 1179 px screenshot, 0.49 mm/px): the strands on the rolls' surface run 15 to
+                         # 20 deg off the roll's line. The twist rate follows from Hearle's idealised helical yarn (Hearle, Grosberg
+                         # and Backer 1969, ch. 4; lock_rods.py): tan(alpha) = 2 pi r T at the rim r, so T = tan(alpha) / (2 pi R_tie)
+    RIDE=1.0,            # 1: the rope rides at the combed hair's depth, its inner side a radius under it (r07); 0: on the skin
+    DIVE=1.0,            # the hair joining near the tie (the crown's middle) lands on the rope's skin side, under it, so the
+                         # hollow over the join is recessed (panel 2's dark V): 0 off, 1 full (r06)
     ROLL_DEG=36.0,       # the curl's line off the level, from panel 2
     ROLL_LEN_MM=63.0,    # its length from panel 2
     GAP_MM=0.0,          # extra opening between the two curls' inner ends at the tie (the hole), beyond touching
     STANDOFF_MM=1.5,     # the curl's skin side off the skin (PILE_MM[0])
     ARRIVE=0.35,         # handle of the arrival curve, as a fraction of the distance to the rope
+    HOLE_T=0.8,          # hair joining the rope past this far along it goes into the hole instead (r08)
+    HOLE_W=0.8,          # how far across the hole's floor it spreads, in rope radii from the rope end inward
+    EXIT_MM=15.0,        # the hair leaves the rope's end and is in the tail column this far below it (r06)
     BEND=0.6,            # how far the rope turns down into the tie (0 a straight rope, as tries 23 to 32; r04)
     ARRIVE_MM=30.0,      # the arrival curve starts this far up the comb from where the comb meets the rope's line (r03)
     SPLIT='root',        # how the section splits in two: by root x ('root') or by where it reaches the tie ('tie')
@@ -105,6 +113,17 @@ def rope_rolls(S, p, sdf, HR, log):
         Cc = E + np.array([0, 0, p['BEND'] * (A[2] - E[2])])
         X = (1 - t) ** 2 * A[0] + 2 * (1 - t) * t * Cc[0] + t ** 2 * E[0]; Z = (1 - t) ** 2 * A[2] + 2 * (1 - t) * t * Cc[2] + t ** 2 * E[2]
         Y = np.array([HU.back_y(X[k:k + 1], Z[k:k + 1], Rs[k] + p['STANDOFF_MM'] * MM, sdf, HR, tie[1])[0] for k in range(M)])
+        if p['RIDE']:
+            # (r07) the rope lies where its hair already is, not down on the skin: at each station its axis is at the depth of
+            # the combed hair crossing there (the median, a rope radius over the layer under it). r02 to r06 laid it on the
+            # skin, 15 to 25 mm under the combed stack, and every hair stepped forward onto it: the shelf in the side view
+            Q = np.concatenate([starts[i][:clamp[i] + 1] for i in idx]); Wq = np.concatenate([np.full(clamp[i] + 1, w[i]) for i in idx])
+            for k in range(M):
+                m_ = np.hypot(Q[:, 0] - X[k], Q[:, 2] - Z[k]) < max(Rs[k], 4 * MM)
+                if m_.sum() > 5:
+                    Y[k] = max(Y[k], float(np.median(Q[m_, 1])) - p['RIDE'] * Rs[k])
+            from scipy.ndimage import gaussian_filter1d
+            Y = gaussian_filter1d(Y, 2.0, mode='nearest')
         Y = Y + (E[1] - Y) * np.clip((t - 0.7) / 0.3, 0, 1) ** 2
         AX = np.stack([X, Y, Z], 1)
         T = np.gradient(AX, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
@@ -114,10 +133,14 @@ def rope_rolls(S, p, sdf, HR, log):
         hgt = np.array([HR._sample(sdf, starts[i][kj[m]:kj[m] + 1])[0][0] for m, i in enumerate(idx)])
         v = np.argsort(np.argsort(-hgt)) / max(len(idx) - 1, 1)                   # 0 the top layer .. 1 against the skin
         psi = p['PSI0'] + np.pi * p['SPREAD'] * v
+        g_ = np.clip((tj - 0.5) / 0.4, 0, 1); g_ = g_ * g_ * (3 - 2 * g_) * p['DIVE']
+        psi = psi + (np.pi - psi) * g_                                             # (late joiners under the rope)
+        Tr = np.tan(np.radians(p['ALPHA_DEG'])) / (2 * np.pi * Rt)                 # turns per unit length (Hearle)
+        sax = np.r_[0, np.cumsum(np.linalg.norm(np.diff(AX, axis=0), axis=1))]     # arc length along the rope
         for m, i in enumerate(idx):
             r = starts[i]; c = clamp[i]; L = HU.arclen(r)[-1]
             tt = np.linspace(tj[m], 1, max(int((1 - tj[m]) * p['ROLL_LEN_MM'] / 3.0), 3))
-            ph = psi[m] + sg * np.pi * p['TWIST'] * (tt - tj[m])
+            ph = psi[m] + sg * 2 * np.pi * Tr * (np.interp(tt, t, sax) - np.interp(tj[m], t, sax))
             rho = Rj[m] * np.ones_like(tt)
             ax = np.stack([np.interp(tt, t, AX[:, k]) for k in range(3)], 1)
             B1 = np.stack([np.interp(tt, t, b1[:, k]) for k in range(3)], 1); B2 = np.stack([np.interp(tt, t, b2[:, k]) for k in range(3)], 1)
@@ -131,11 +154,24 @@ def rope_rolls(S, p, sdf, HR, log):
             arr = (1 - b) ** 3 * P0 + 3 * (1 - b) ** 2 * b * (P0 + t0 * h) + 3 * (1 - b) * b ** 2 * (J - t1 * h) + b ** 3 * J
             tail = HU.col_tail(r[c:] - r[c])
             e = slots[i] - tie
-            e = tie + np.array([(E[0] - tie[0]) * max(S['r_grip'] * S['grip_aspect'] / (2 * Rt), 1.0) + (roll[-1][0] - ax[-1][0]), -e[1], e[2]]) - np.array([0, 0, 0.5 * Rt])
+            # (r06) out of the rope's end straight down into the tail, keeping its place across and in depth (the tail
+            # column the rope ends make), not back out to a slot in the grip: r02 to r05 sent it out again and it knotted
+            e = roll[-1] + np.array([0, 0, -p['EXIT_MM'] * MM])
             Te = roll[-1] - roll[-2]; Te /= max(np.linalg.norm(Te), 1e-12)
             d0 = tail[1] - tail[0] if len(tail) > 1 else np.array([0, 0, -1.0]); d0 /= max(np.linalg.norm(d0), 1e-12)
             he = 0.5 * max(np.linalg.norm(roll[-1] - e), 0.5 * Rt); bb = np.linspace(0, 1, 8)[1:-1, None]
             bz = (1 - bb) ** 3 * roll[-1] + 3 * (1 - bb) ** 2 * bb * (roll[-1] + Te * he) + 3 * (1 - bb) * bb ** 2 * (e - d0 * he) + bb ** 3 * e
+            if tj[m] > p['HOLE_T']:
+                # (r08) the hair that reaches the rope only at its last stretch (the crown's middle) does not go round it: it
+                # goes down into the hole between the rope ends, under them, straight into the tail (Lulus: the tail is
+                # pulled through the gap above the elastic, so the middle of the section is the hole's floor). r06 and r07
+                # put it on the rope for its last few mm and it knotted there
+                e = np.array([E[0] - sg * Rt * p['HOLE_W'] * (1 - v[m]), ax[-1][1] - 0.6 * Rt, E[2] - p['EXIT_MM'] * MM])
+                dl = np.linalg.norm(e - P0); h = 0.4 * dl; dn = np.array([0, 0, -1.0])
+                b = np.linspace(0, 1, max(int(dl / (3 * MM)), 2) + 1)[1:, None]
+                arr = (1 - b) ** 3 * P0 + 3 * (1 - b) ** 2 * b * (P0 + t0 * h) + 3 * (1 - b) * b ** 2 * (e - dn * h) + b ** 3 * e
+                full = HU.fit_length(HU.resample(np.vstack([r[:k0 + 1], arr, e + tail[1:]]), HU.SEG_MM * MM), L)
+                out[i] = full; cl[i] = int(np.argmin(np.linalg.norm(full - e, axis=1))); continue
             full = HU.fit_length(HU.resample(np.vstack([r[:k0 + 1], arr, roll, bz, e + tail]), HU.SEG_MM * MM), L)
             out[i] = full; cl[i] = int(np.argmin(np.linalg.norm(full - e, axis=1)))
         log('rope %s: %d strands, radius at the tie %.1f mm, join t p10/50/90 %s' % ('left' if sd else 'right', len(idx), Rt / MM, np.percentile(tj, [10, 50, 90]).round(2)))
@@ -168,7 +204,9 @@ def measure(paths, w, S, info, p):
         AX = np.array(info[name]['axis'])
         st = []
         for f in (0.1, 0.3, 0.5, 0.7, 0.9):                      # stations from the outer end (0) to the tie (1)
-            c = E + d * RL * MM * (1 - f); offs, hs, n_, sk = [], [], 0.0, []
+            ai_ = int(round(f * (len(AX) - 1)))                  # (the station on the rope's own line, curved or straight)
+            c = AX[ai_][[0, 2]]; tg_ = AX[min(ai_ + 1, len(AX) - 1)][[0, 2]] - AX[max(ai_ - 1, 0)][[0, 2]]; d = tg_ / max(np.linalg.norm(tg_), 1e-12); nn = np.array([-d[1], d[0]])
+            offs, hs, n_, sk = [], [], 0.0, []
             for q, w_ in zip(paths, w):
                 qq = q[:, [0, 2]] - c; s = qq @ d; o = qq @ nn
                 k = np.where((s[:-1] * s[1:] <= 0) & (np.abs(o[:-1]) < 2.0 * R) & (q[:-1, 2] > tie[2] - 0.02))[0]
@@ -187,6 +225,16 @@ def measure(paths, w, S, info, p):
         if ((np.abs(x) < 8) & (z > 5) & (z < 25)).any():
             hol += w_
     rep['hollow_hairs'] = int(hol)
+    hs = []
+    for q in paths:
+        x = (q[:, 0] - tie[0]) / MM; z = (q[:, 2] - tie[2]) / MM; m_ = (np.abs(x) < 8) & (z > 5) & (z < 25)
+        if m_.any():
+            hs.append(np.median(HU.RS.HR._sample(SDF, q[m_])[0]) / MM)
+    tops = []
+    for name in ('left', 'right'):
+        AX = np.array(info[name]['axis']); k = int(0.7 * (len(AX) - 1))
+        tops.append(HU.RS.HR._sample(SDF, AX[k:k + 1])[0][0] / MM + info[name].get('R_tie_mm', 10.0))
+    rep['hollow_recess_mm'] = round(float(np.mean(tops) - (np.median(hs) if hs else 0.0)), 1)
     tb = np.array([turns_15mm(q[:max(c_, 3) + 1]) for q, c_ in zip(paths, CL)])
     rep['turn_15mm_deg_p50_p90_max'] = np.percentile(tb, [50, 90, 100]).round(0).tolist()
     return rep
@@ -222,8 +270,8 @@ def draw(paths, left, S, rep, p, out, label, ref):
     lines = []
     for nm in ('left', 'right'):
         lines.append('%s roll thick mm (outer..tie): %s   hairs: %s' % (nm, ' '.join('%.0f' % s['thick_mm'] for s in rep[nm]), ' '.join('%d' % (s['hairs'] / 1000) + 'k' for s in rep[nm])))
-    lines.append('hollow over the join: %d hairs   sharpest turn in 15 mm p50/p90/max: %s deg   panel 2: thick %d-%d mm, %d deg, %d mm long'
-                 % (rep['hollow_hairs'], '/'.join('%.0f' % v for v in rep['turn_15mm_deg_p50_p90_max']), P2['thick_mm'][0], P2['thick_mm'][1], P2['roll_deg'], P2['roll_len_mm']))
+    lines.append('hollow over the join: %d hairs, %.0f mm below the rolls\' tops   sharpest turn in 15 mm p50/p90/max: %s deg   panel 2: thick %d-%d mm, %d deg, %d mm long'
+                 % (rep['hollow_hairs'], rep['hollow_recess_mm'], '/'.join('%.0f' % v for v in rep['turn_15mm_deg_p50_p90_max']), P2['thick_mm'][0], P2['thick_mm'][1], P2['roll_deg'], P2['roll_len_mm']))
     fig.suptitle(label + '\n' + '\n'.join(lines), fontsize=9, ha='left', x=0.01)
     fig.tight_layout(rect=(0, 0, 1, 0.86)); fig.savefig(out, dpi=110); plt.close(fig)
 
@@ -266,7 +314,7 @@ def main():
     rep['timing_s']['draw'] = round(time.time() - t3, 1)
     json.dump(rep, open(os.path.splitext(out)[0] + '.json', 'w'), indent=1, default=float)
     np.savez_compressed(os.path.splitext(out)[0] + '.npz', paths=np.array(paths, dtype=object), clamp=CL)
-    print(json.dumps({k: rep[k] for k in ('left', 'right', 'hollow_hairs', 'turn_15mm_deg_p50_p90_max', 'timing_s')}, default=float))
+    print(json.dumps({k: rep[k] for k in ('left', 'right', 'hollow_hairs', 'hollow_recess_mm', 'turn_15mm_deg_p50_p90_max', 'timing_s')}, default=float))
 
 
 if __name__ == '__main__':
