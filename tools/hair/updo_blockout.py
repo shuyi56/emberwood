@@ -1,0 +1,276 @@
+"""Updo blockout: the hairstyle as solid forms (tubes and sheets) on the head, drawn in clay with no hair.
+
+Why (John 2026-12-06: "Research extensively how to build that updo ... so we don't have to go through all this trouble",
+then "do it build the tubes"): games and film build a tied style from a proxy first (Maya XGen Tube Groom: guides
+generated from modelled tubes; Epic MetaHuman Groom Bun: a centre curve, Guide To Tube, Tube Fill; 80 Level's real-time
+updo: curve tubes with tapered ends), approve its silhouette, and only then put hair on it. The drawn rolls (tries 21
+to 32, sandbox r02 to r13) skipped that step, and the simulated hand move (topsy_move t01 to t06) never got the tail
+through the gap.
+
+    python3 tools/hair/updo_blockout.py INPUTS.npz ASSET.json BLOCKOUT.json OUT.png [--size 520]
+
+INPUTS.npz is half_up's --snapshot (the tie, the head and the cache). The forms (BLOCKOUT.json, mm from the tie):
+  sheet      the combed first section: the head's surface raised by its thickness, from the hairline to the rolls' line
+  hollow     the V between the rolls over the join, where the sheet is down at the skin
+  rolls      a tube each side from the head's side down to the join, with its strand angle drawn on it
+  tail       a tapered, flattened tube down from the join
+  left_down  the hair under the rolls, lying on the head (its hanging lengths are not drawn)
+Returned by forms(): each tube's centre curve and radii, for the fill that comes after approval.
+
+Drawing: the head is ray-marched through its distance field once per view (cached on disk, stage_cache 'bo-head');
+the forms are dense points with normals, z-buffered over it; lambert light plus a screen-space depth shadow so a
+recess reads dark. Stages: head march per view (cached), forms (under a second), sheet.
+"""
+import inspect
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import half_up as HU  # noqa: E402
+import stage_cache as SC  # noqa: E402
+
+MM = HU.MM
+REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.png'
+PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
+VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
+ZBOX = (-70, 130)                                                     # mm from the tie, up
+CLAY_HEAD = 0.80; CLAY_HAIR = 0.50
+
+
+def basis(az):
+    t = np.radians(az)
+    return np.array([np.cos(t), -np.sin(t), 0.0]), np.array([0, 0, 1.0]), np.array([-np.sin(t), -np.cos(t), 0.0])
+
+
+def march_head(sdf, HR, tie, az, xbox, size):
+    """Per pixel: where the view ray meets the body (points, normals), by sphere tracing the distance field."""
+    r, up, f = basis(az)
+    h = size; w = int(round(size * (xbox[1] - xbox[0]) / (ZBOX[1] - ZBOX[0])))
+    sx = (np.linspace(xbox[0], xbox[1], w) * MM)[None, :].repeat(h, 0); sz = (np.linspace(ZBOX[1], ZBOX[0], h) * MM)[:, None].repeat(w, 1)
+    O = tie[None] + sx.reshape(-1, 1) * r + sz.reshape(-1, 1) * up - 1.2 * f
+    t = np.zeros(len(O)); hit = np.zeros(len(O), bool); live = np.ones(len(O), bool)
+    for _ in range(90):
+        idx = np.where(live)[0]
+        if not len(idx):
+            break
+        d, _g = HR._sample(sdf, O[idx] + t[idx, None] * f)
+        got = d < 0.0006
+        hit[idx[got]] = True; live[idx[got]] = False
+        t[idx[~got]] += np.maximum(d[~got], 0.0015)
+        live[idx[t[idx] > 2.4]] = False
+    Pp = O + t[:, None] * f
+    _d, g = HR._sample(sdf, Pp); n = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+    return dict(P=Pp.astype(np.float32), N=n.astype(np.float32), hit=hit, t=t.astype(np.float32), shape=(h, w))
+
+
+def roll_line_mm(xmm, B):
+    return np.maximum(np.abs(xmm) - B['rolls']['end_off_mm'], 0.0) * np.tan(np.radians(B['rolls']['deg']))
+
+
+def tube(C, R, step=0.3):
+    """Points and normals of a tube round the centre curve C [k, 3] with radii R [k] or [k, 2] (across, deep), and each
+    point's (arc length, angle)."""
+    R = np.asarray(R, float); s0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    sn = np.linspace(0, s0[-1], int(s0[-1] / (step * MM)) + 2)                 # (points closer than a pixel: no holes)
+    C = np.stack([np.interp(sn, s0, C[:, j]) for j in range(3)], 1)
+    R = np.interp(sn, s0, R) if R.ndim == 1 else np.stack([np.interp(sn, s0, R[:, j]) for j in range(2)], 1)
+    n_around = int(2 * np.pi * R.max() / (step * MM)) + 8
+    capl = np.minimum(np.minimum(sn, sn[-1] - sn) / max(float(np.min(R[[0, -1]])), 1e-9), 1.0)
+    capk = np.sqrt(np.clip(1 - (1 - capl) ** 2, 0.0, 1)) + 1e-3                # rounded ends
+    R = R * (capk if R.ndim == 1 else capk[:, None])
+    T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
+    a = np.cross(T, [0, 1.0, 0]); a /= np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-9); b = np.cross(T, a)
+    Rm = R if R.ndim == 1 else R[:, 0]; R = np.stack([R, R], 1) if R.ndim == 1 else R
+    th = np.linspace(0, 2 * np.pi, n_around, endpoint=False)
+    off = R[:, None, 0:1] * np.cos(th)[None, :, None] * a[:, None] + R[:, None, 1:2] * np.sin(th)[None, :, None] * b[:, None]
+    nr = np.cos(th)[None, :, None] * a[:, None] / R[:, None, 0:1] + np.sin(th)[None, :, None] * b[:, None] / R[:, None, 1:2]
+    nr /= np.linalg.norm(nr, axis=2, keepdims=True)
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    return (C[:, None] + off).reshape(-1, 3), nr.reshape(-1, 3), np.repeat(s, n_around), np.tile(th, len(C)), np.repeat(Rm, n_around)
+
+
+def forms(B, tie, sdf, HR, SH):
+    """The tubes of the blockout: centre curves (head units) and radii."""
+    out = {}
+    ro = B['rolls']; th = np.radians(ro['deg']); t = np.linspace(0, 1, 160)
+    for nm, sg in (('roll_left', -1.0), ('roll_right', 1.0)):
+        E = tie + np.array([sg * ro['end_off_mm'] * MM, 0, 0]); A = E + ro['len_mm'] * MM * np.array([sg * np.cos(th), 0, np.sin(th)])
+        Cc = E + np.array([0, 0, ro['bend'] * (A[2] - E[2])])                # (turns down a little into the join)
+        Cm = 0.5 * (A + E) + ro['bend'] * (Cc - 0.5 * (A + E))
+        X = (1 - t) ** 2 * A[0] + 2 * (1 - t) * t * Cm[0] + t ** 2 * E[0]; Z = (1 - t) ** 2 * A[2] + 2 * (1 - t) * t * Cm[2] + t ** 2 * E[2]
+        R = (ro['radius_outer_mm'] + (ro['radius_tie_mm'] - ro['radius_outer_mm']) * t) * MM
+        sunk = ro['sunk'] + (1.0 - ro['sunk']) * np.clip(1 - t / 0.3, 0, 1) ** 2      # the outer end comes up out of the sheet
+        lift = B['sheet']['over_hair_mm'] * MM + (1 - sunk) * R       # the tube sits 'sunk' radii into the sheet
+        Y = np.array([HU.back_y(X[k:k + 1], Z[k:k + 1], lift[k], sdf, HR, tie[1])[0] for k in range(len(t))])
+        from scipy.ndimage import gaussian_filter1d
+        Y = gaussian_filter1d(Y, 4.0, mode='nearest')
+        out[nm] = dict(C=np.stack([X, Y, Z], 1), R=R, twist_deg=sg * ro['strand_deg'])
+    ta = B['tail']; n = 200; s = np.linspace(0, 1, n)
+    Z = tie[2] - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
+    hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
+    gth = 0.5 + 0.5 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)                   # gathered at the join, full 15 mm below
+    hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
+    Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd                  # (lies on the hair left down)
+    from scipy.ndimage import gaussian_filter1d
+    Y = gaussian_filter1d(Y, 8.0, mode='nearest')
+    out['tail'] = dict(C=np.stack([X, Y, Z], 1), R=np.stack([hw, hd], 1), twist_deg=0.0)
+    return out
+
+
+def radial_body(sdf, HR, tie, yc, dphi=1.0, dz=1.0):
+    """The body's radius from the vertical axis (x 0, y yc) on a (z, azimuth) grid: azimuth 0 is straight back, +x at
+    +90. NaN where the ray misses."""
+    ph = np.radians(np.arange(-180.0, 180.0, dphi)); zz = tie[2] + np.arange(ZBOX[1], ZBOX[0] - 1e-9, -dz) * MM
+    PH, ZZ = np.meshgrid(ph, zz); D = np.stack([np.sin(PH).ravel(), np.cos(PH).ravel(), np.zeros(PH.size)], 1)
+    A = np.stack([np.zeros(PH.size), np.full(PH.size, yc), ZZ.ravel()], 1)
+    r = np.full(PH.size, 1.2); live = np.ones(PH.size, bool); hit = np.zeros(PH.size, bool)
+    for _ in range(120):
+        idx = np.where(live)[0]
+        if not len(idx):
+            break
+        d, _g = HR._sample(sdf, A[idx] + r[idx, None] * D[idx]); got = d < 0.0006
+        hit[idx[got]] = True; live[idx[got]] = False
+        r[idx[~got]] -= np.maximum(d[~got], 0.0015); live[idx[r[idx] < 0.0]] = False
+    return dict(R=np.where(hit, r, np.nan).reshape(PH.shape), ph=ph, z=zz, yc=yc)
+
+
+def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
+    """The hair's sheet as a surface on a fine (z, azimuth) grid: points, normals, a mask, and the un-notched radius
+    (what the tail lies on).
+      above the parting   the scalp raised by sheet.over_scalp
+      the drape           from the parting down to the rolls' line: the skin raised by sheet.over_hair (pulled to the tie)
+      the hollow          the V over the join, down at hollow.floor
+      the hair left down  below the rolls' line it HANGS: its radius never comes back in under the head's widest
+                          point above it (a hanging sheet is plumb), raised by left_down.over_scalp"""
+    from scipy.ndimage import gaussian_filter, zoom
+    R = rb['R']; ph, zz, yc = rb['ph'], rb['z'], rb['yc']; miss = np.isnan(R)
+    Rs = np.where(miss, 0.0, R); wgt = gaussian_filter((~miss).astype(float), 2.0, mode=('nearest', 'wrap'))
+    Rs = gaussian_filter(Rs, 2.0, mode=('nearest', 'wrap')) / np.maximum(wgt, 1e-6)       # (takes the field's lumps out)
+    k = max(1, int(round((zz[0] - zz[1]) / MM / fine)))
+    Rf = zoom(Rs, k, order=1, mode='nearest'); mf = zoom(miss.astype(float), k, order=1, mode='nearest') > 0.3
+    phf = np.linspace(ph[0], ph[-1] + (ph[1] - ph[0]) * (k - 1) / k, Rf.shape[1]); zf = np.linspace(zz[0], zz[-1], Rf.shape[0])
+    PH, ZZ = np.meshgrid(phf, zf)
+    skin = np.stack([Rf * np.sin(PH), yc + Rf * np.cos(PH), ZZ], 2)
+    dn, _ = scalp_tree.query(skin.reshape(-1, 3)); scalp = (dn.reshape(PH.shape) < 7 * MM) & ~mf
+    x = (skin[..., 0] - tie[0]) / MM; z = (ZZ - tie[2]) / MM; back = np.cos(PH) > 0
+    ipart = int(np.argmin(np.abs(zf - HU.SECTION_Z)))
+    col = scalp[max(ipart - 12, 0):ipart + 1].any(0)                          # columns that have hair at the parting
+    top = scalp & (ZZ > HU.SECTION_Z)
+    below = (ZZ <= HU.SECTION_Z) & col[None, :] & ~mf
+    part = (HU.SECTION_Z - tie[2]) / MM
+    fr = np.clip(-np.cos(PH) / 0.3, 0, 1); fr = fr * fr * (3 - 2 * fr)        # in front of the ears nothing is pulled back
+    zs = roll_line_mm(x, B); zs = np.minimum(zs + (part - zs) * fr, part)     # where the hair left down comes out and hangs
+    drape = below & (z > zs)
+    hang = below & ~drape
+    Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)            # plumb from the widest point under that line
+    u = np.clip((part - z) / 15.0, 0, 1)                                      # (thicknesses blend: no lip at the parting)
+    off = np.where(top, B['sheet']['over_scalp_mm'], B['sheet']['over_scalp_mm'] + (B['sheet']['over_hair_mm'] - B['sheet']['over_scalp_mm']) * u)
+    off = np.where(hang, B['left_down']['over_scalp_mm'] + (off - B['left_down']['over_scalp_mm']) * np.clip(1 - (zs - z) / 15.0, 0, 1), off) * MM
+    R0 = np.where(hang, Rh, Rf) + off
+    ho = B['hollow']; inh = drape & back & (z < ho['top_mm']) & (np.abs(x) < ho['half_width_per_mm_up'] * z)
+    e1 = np.clip((ho['half_width_per_mm_up'] * z - np.abs(x)) / (0.6 * ho['half_width_per_mm_up'] * np.maximum(z, 1e-6) + 2.0), 0, 1); e2 = np.clip((ho['top_mm'] - z) / 25.0, 0, 1)
+    edge = e1 * e1 * (3 - 2 * e1) * e2 * e2 * (3 - 2 * e2)                    # (a soft V that fades out upward)
+    Rn = np.where(inh, R0 + (Rf + ho['floor_mm'] * MM - R0) * edge, R0)
+    mask = top | below
+    Rn = np.where(mask, Rn, Rf)
+    Pp = np.stack([Rn * np.sin(PH), yc + Rn * np.cos(PH), ZZ], 2)
+    Nn = np.cross(np.gradient(Pp, axis=1), np.gradient(Pp, axis=0)); Nn /= np.maximum(np.linalg.norm(Nn, axis=2, keepdims=True), 1e-12)
+    rad = np.stack([np.sin(PH), np.cos(PH), np.zeros_like(PH)], 2); Nn *= np.sign((Nn * rad).sum(2, keepdims=True) + 1e-9)
+    i0 = int(np.argmin(np.abs(phf)))
+    return dict(P=Pp[mask], N=Nn[mask], back_z=zf, back_y=yc + R0[:, i0])
+
+
+def draw_view(head, B, F, SH, tie, az, xbox, size):
+    r, up, f = basis(az); h, w = head['shape']
+    P0 = head['P'].astype(float); N0 = head['N'].astype(float); hit = head['hit']
+    depth = np.full(h * w, 1e9); alb = np.full(h * w, 1.0); nrm = np.zeros((h * w, 3)); kind = np.zeros(h * w, int)
+    depth[hit] = head['t'][hit]; alb[hit] = CLAY_HEAD; nrm[hit] = N0[hit]; kind[hit] = 1
+    px_u = (xbox[1] - xbox[0]) * MM / (w - 1)
+
+    def splat(Pp, Nn, a, k_):
+        q = Pp - tie; sx = q @ r; sz = q @ up; d = q @ f + 1.2
+        ix = np.round((sx - xbox[0] * MM) / px_u).astype(int); iy = np.round((ZBOX[1] * MM - sz) / px_u).astype(int)
+        for dx in (0, 1):
+            for dy in (0, 1):
+                jx, jy = ix + dx, iy + dy; ok = (jx >= 0) & (jx < w) & (jy >= 0) & (jy < h) & ((Nn @ f) < 0.15)
+                pid = jy[ok] * w + jx[ok]; dd = d[ok]; o = np.lexsort((dd, pid)); pid, dd = pid[o], dd[o]
+                first = np.r_[True, pid[1:] != pid[:-1]]; pid, dd, src = pid[first], dd[first], np.where(ok)[0][o][first]
+                win = dd < depth[pid]
+                depth[pid[win]] = dd[win]; alb[pid[win]] = a[src[win]]; nrm[pid[win]] = Nn[src[win]]; kind[pid[win]] = k_
+    splat(SH['P'], SH['N'], np.full(len(SH['P']), CLAY_HAIR), 2)
+    for nm, fm in F.items():
+        Pp, Nn, s, th, Rr = tube(fm['C'], fm['R'])
+        if fm['twist_deg']:
+            ph = th - s * np.tan(np.radians(fm['twist_deg'])) / np.maximum(Rr, 1e-9)        # (the strand line: Hearle's helix)
+            a = CLAY_HAIR * (1 - 0.22 * (0.5 + 0.5 * np.cos(7 * ph)) ** 3)
+        else:
+            a = CLAY_HAIR * (1 - 0.15 * (0.5 + 0.5 * np.cos(12 * th)) ** 3)
+        splat(Pp, Nn, a, 3)
+    D = depth.reshape(h, w); bgm = D > 1e8
+    from scipy.ndimage import gaussian_filter
+    Df = np.where(bgm, np.nan, D); fill = np.nanmax(Df); Dz = np.where(bgm, fill, D)
+    sig = 7 * MM / px_u
+    ao = np.clip((Dz - gaussian_filter(Dz, sig)) / (6 * MM), 0, 1)                           # deeper than its surroundings: in shadow
+    Lv = np.array([-0.35, 0.0, 0.55]) - 0.75 * f; Lv /= np.linalg.norm(Lv)
+    lam = np.clip(nrm @ Lv, 0, 1).reshape(h, w)
+    img = alb.reshape(h, w) * (0.32 + 0.68 * lam) * (1 - 0.6 * ao)
+    img = np.where(bgm, 0.96, img)
+    return (np.clip(img, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8), kind.reshape(h, w)
+
+
+def main():
+    a = sys.argv[1:]; inp, asset, bfile, out = a[:4]
+    size = int(a[a.index('--size') + 1]) if '--size' in a else 520
+    tm = {}; t0 = time.time()
+    S = np.load(inp, allow_pickle=True); tie = np.asarray(S['tie'], float); head, cache = str(S['head']), str(S['cache'])
+    B = json.load(open(bfile))
+    import root_solve as RS
+    from scipy.spatial import cKDTree
+    HR = RS.HR; sdf = HU.body_sdf(head, cache)
+    roots = SC.cached(cache, 'bo-roots', (os.path.getsize(asset), os.path.basename(asset)), lambda: np.array([s[0] for s in HU.load_asset(asset)[0]]))
+    tree = cKDTree(roots); tm['load_s'] = round(time.time() - t0, 1)
+    t1 = time.time()
+    ys = np.linspace(-0.8, 0.9, 400); dd, _g = HR._sample(sdf, np.stack([np.zeros(400), ys, np.full(400, tie[2] - 40 * MM)], 1))
+    yc = float(ys[dd < 0].mean())                                             # the axis: through the neck's middle
+    rb = SC.cached(cache, 'bo-radial', (SC.arr_key(tie), head, round(yc, 4), ZBOX, SC.src_key(inspect.getsource(radial_body))), lambda: radial_body(sdf, HR, tie, yc), keep=4)
+    tm['radial_s'] = round(time.time() - t1, 1); t1 = time.time()
+    SH = sheet_surface(rb, B, tie, tree); tm['sheet_s'] = round(time.time() - t1, 1); t1 = time.time()
+    F = forms(B, tie, sdf, HR, SH); tm['forms_s'] = round(time.time() - t1, 1)
+    from PIL import Image, ImageDraw
+    tiles = []; t1 = time.time(); tm['head_march_s'] = 0.0; kinds = {}
+    for az, label, xbox in VIEWS:
+        t2 = time.time()
+        hd = SC.cached(cache, 'bo-head', (SC.arr_key(tie), head, az, xbox, ZBOX, size, SC.src_key(inspect.getsource(march_head))), lambda: march_head(sdf, HR, tie, az, xbox, size), keep=8)
+        tm['head_march_s'] += round(time.time() - t2, 1)
+        img, kind = draw_view(hd, B, F, SH, tie, az, xbox, size); kinds[label] = kind
+        tiles.append((Image.fromarray(img).convert('RGB'), label))
+    tm['draw_s'] = round(time.time() - t1 - tm['head_march_s'], 1)
+    # panel 2 at the back view's scale
+    ref = Image.open(REF).convert('RGB'); cx, cy = P2_ORIGIN[0] + P2_TIE_PX[0], P2_ORIGIN[1] + P2_TIE_PX[1]
+    xb = VIEWS[0][2]; box = (cx + xb[0] / PANEL_MM, cy - ZBOX[1] / PANEL_MM, cx + xb[1] / PANEL_MM, cy - ZBOX[0] / PANEL_MM)
+    pan = ref.crop(tuple(int(round(v)) for v in box)).resize(tiles[0][0].size, Image.LANCZOS)
+    tiles = [(pan, 'panel 2, same scale as the back view')] + tiles
+    sheet = Image.new('RGB', (sum(t.width for t, _ in tiles) + 8 * (len(tiles) - 1), size + 44), 'white'); d = ImageDraw.Draw(sheet); x = 0
+    for t, label in tiles:
+        sheet.paste(t, (x, 22)); d.text((x + 6, 5), label, fill=0); x += t.width + 8
+    ro = B['rolls']
+    d.text((6, size + 26), 'blockout %s: rolls %.0f deg, %.0f mm long, %.0f to %.0f mm thick, strands %.0f deg; hollow %.0f mm wide at 20 mm up, %.0f at 40; tail %.0f to %.0f mm wide'
+           % (os.path.basename(bfile), ro['deg'], ro['len_mm'], 2 * ro['radius_outer_mm'], 2 * ro['radius_tie_mm'], ro['strand_deg'], 40 * B['hollow']['half_width_per_mm_up'], 80 * B['hollow']['half_width_per_mm_up'], 2 * B['tail']['half_width_mm'][0], 2 * B['tail']['half_width_mm'][1]), fill=0)
+    sheet.save(out)
+    # the blockout measured back from its own back view (the same quantities as the panel's)
+    k = kinds['back']; h, w = k.shape; xs = np.linspace(xb[0], xb[1], w); zs = np.linspace(ZBOX[1], ZBOX[0], h)
+    rep = dict(timing=tm)
+    for zmm in (20, 40):
+        row = k[int(np.argmin(np.abs(zs - zmm)))]; mid = np.abs(xs) < 30
+        rep['hair_span_mm_at_%d_up' % zmm] = [round(float(xs[row >= 2].min()), 0), round(float(xs[row >= 2].max()), 0)] if (row >= 2).any() else None
+    np.savez_compressed(os.path.splitext(out)[0] + '-forms.npz', **{n_ + '_C': f_['C'] for n_, f_ in F.items()}, **{n_ + '_R': f_['R'] for n_, f_ in F.items()})
+    json.dump(rep, open(os.path.splitext(out)[0] + '.json', 'w'), indent=1)
+    print(json.dumps(rep))
+
+
+if __name__ == '__main__':
+    main()
