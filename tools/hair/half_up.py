@@ -381,7 +381,13 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
         th_ = np.radians(TOPSY_ROLL_DEG); sg = -1.0 if sd else 1.0
         U = onto_head((tie + up * np.array([sg * np.cos(th_), 0.0, np.sin(th_)]))[None], rr, sdf, HR)[0]
         f = np.linspace(0, 1, M)
-        Lr = onto_head(U[None] + np.outer(f, tie - U), rr, sdf, HR)
+        # (try 8: the roll ends beside the other one over the elastic, its middle a roll radius to its own side of the
+        # tie and standing on the bundle (grip radius plus its own), not drawn into the grip's packed disc: try 7's
+        # join was 20 mm across at the tie against about 50 mm in panel 2, two rolls side by side)
+        _, gE = HR._sample(sdf, tie[None]); nE = gE[0] / max(np.linalg.norm(gE[0]), 1e-9)
+        E = tie + np.array([sg * rr, 0.0, 0.0])                         # (at the elastic's depth: a hair passes through it, it does not wrap round it; with the end set out by the grip radius too, try 8a stood 18 mm off the head and folded back 120 deg into the tail)
+        Lr = onto_head(U[None] + np.outer(f, E - U), rr, sdf, HR)
+        Lr[-6:] = U + np.outer(f[-6:], E - U) + (Lr[-7] - (U + f[-7] * (E - U)))[None] * np.linspace(1, 0, 6)[:, None]
         w = (f * f * (3 - 2 * f))[:, None]
         C2 = C + w * (Lr - C)
         tw = 1 - min(TOPSY_TWIST_MM * MM / up, 1.0)
@@ -400,15 +406,25 @@ def topsy_sheet(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             ct, st = np.cos(th)[:, None], np.sin(th)[:, None]
             orot = o * ct + np.cross(T, o) * st + T * (T * o).sum(1, keepdims=True) * (1 - ct)
             q = C2 + orot + gn * (TOPSY_PROUD * rr * np.sin(np.pi * g))[:, None]
-            sheet[i] = q
+            sheet[i] = (q, E, T[-1])
         log('topsy sheet %s: %d strands, bundle radius %.1f mm' % ('left' if sd else 'right', len(idx), rr / MM))
     for i, (r, c) in enumerate(zip(starts, clamp)):
         L = arclen(r)[-1]
         tail = (r[c:] - r[c]) * np.array([TOPSY_NARROW, 1.0, 1.0])
         e = slots[i] - tie; e = tie + np.array([e[0] * TOPSY_NARROW, -e[1], e[2]])
         if i in sheet:
-            q = sheet[i].copy(); q[-1] = e
-            q = np.vstack([r[:info[i][0]], q, e + tail[1:]])
+            # (the tail starts where the roll ends: the roll's end cross-section set down under the elastic, the two
+            # rolls side by side, so no hair folds back at the tie; try 7 started it from a slot flipped only in depth
+            # while the roll had flipped top to bottom, and 847 of 1048 hairs turned over 60 deg there: the spikes)
+            q, E, Te = sheet[i]; qe = q[-1]
+            s0 = tie + (qe - E) * np.array([TOPSY_NARROW, 0.3, 1.0]) + (E - tie) * np.array([0.5, 0.0, 0.0]) - np.array([0, 0, r_grip])
+            d0 = tail[1] - tail[0]; d0 = d0 / max(np.linalg.norm(d0), 1e-12)
+            h = 0.5 * max(np.linalg.norm(qe - s0), r_grip)
+            b = np.linspace(0, 1, 8)[1:-1, None]
+            P1, P2 = qe + Te * h, s0 - d0 * h
+            bz = (1 - b) ** 3 * qe + 3 * (1 - b) ** 2 * b * P1 + 3 * (1 - b) * b ** 2 * P2 + b ** 3 * s0
+            q = np.vstack([r[:info[i][0]], q, bz, s0 + tail[1:]])
+            e = s0                                                   # (the grip holds it under the elastic)
         else:
             q = np.vstack([r[:c], e[None], e + tail[1:]])
         q = fit_length(resample(q, SEG_MM * MM), L)
