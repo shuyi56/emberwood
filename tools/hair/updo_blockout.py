@@ -140,7 +140,7 @@ def forms(B, tie, sdf, HR, SH):
         xc = -sg * ro['tail_off_mm'] * np.sin(0.5 * np.pi * u) * MM; zc = tie_[2] - d * MM * u ** 1.3
         t = np.r_[np.linspace(0, 1, 160) * 0.75, 0.75 + 0.25 * u]                         # 0 temple, 0.75 the join, 1 in the tail
         R = np.interp(t, [0, 0.4, 0.75, 1.0], [ro['radius_temple_mm'], ro['radius_outer_mm'], ro['radius_tie_mm'], 0.65 * ro['radius_tie_mm']]) * MM
-        sunk = np.interp(t, [0, 0.2, 0.45, 1.0], [1.0, 1.0, ro['sunk'], ro['sunk']])                 # flat in the sheet at the temple, a roll from behind the ear
+        sunk = np.interp(t, [0, 0.2, 0.45, 0.62, 0.75, 1.0], [1.0, 1.0, ro['sunk'], ro['sunk'], ro.get('sunk_join', ro['sunk']), ro.get('sunk_join', ro['sunk'])])  # (the crossing tucks into the opening)                 # flat in the sheet at the temple, a roll from behind the ear
         lift = (1 - sunk) * np.r_[R[:160], R[160:]]
         over = (ro['over_mm'] if sg < 0 else 0.0) * MM * np.exp(-((t - 0.78) / 0.07) ** 2)  # the left one crosses over the right
         over = over + ro.get('ride_mm', 0.0) * MM * np.clip((t - 0.45) / 0.25, 0, 1)        # (the side rolls wrap over the first tail)
@@ -226,7 +226,7 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     R0 = Rf + off
     Rn = R0
     for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
-        zh = z - zt; reg = (drape if zt == 0 else mid) & back
+        zh = z - zt; reg = ((drape | top) if zt == 0 else mid) & back
         inh = reg & (zh > 0) & (zh < ho['top_mm']) & (np.abs(x) < ho['half_width_per_mm_up'] * zh)
         e1 = np.clip((ho['half_width_per_mm_up'] * zh - np.abs(x)) / (0.6 * ho['half_width_per_mm_up'] * np.maximum(zh, 1e-6) + 2.0), 0, 1); e2 = np.clip((ho['top_mm'] - zh) / (0.45 * ho['top_mm']), 0, 1)
         edge = e1 * e1 * (3 - 2 * e1) * e2 * e2 * (3 - 2 * e2)                # (a soft V that fades out upward)
