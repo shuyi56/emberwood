@@ -132,7 +132,7 @@ def places(surf, R):
 
 
 # ---------------------------------------------------------------- stage 3: the cap, swept from the roots to the tie
-def cap_strands(surf, F, pl, R, n_roots=5000, seed=2):
+def cap_strands(surf, F, pl, R, n_roots=int(os.environ.get('UPDO_ROOTS', 5000)), seed=2):
     rng = np.random.default_rng(seed)
     idx = np.flatnonzero(F['mask'])
     idx = rng.choice(idx, size=min(n_roots, idx.size), replace=False)
@@ -163,7 +163,8 @@ def cap_strands(surf, F, pl, R, n_roots=5000, seed=2):
             T = SF.on_skin_at(surf, SWEEP_L_TH, SWEEP_L_Z)
             E = SF.on_skin_at(surf, 1.62, 0.50)
             tl = float(np.clip((p[0] - part_x) / (SWEEP_L_MM * MM), 0, 1))
-            th_m, z_m = SWEEP_L_MID[0], SWEEP_L_MID[1] + 0.06 * (1 - tl)   # hair nearer the part dips less
+            z_m = SWEEP_L_MID[1] + 0.10 * (1 - tl)                         # hair nearer the part dips less
+            th_m = th_at_x(surf, (SWEEP_L_MID[0] + 0.05 * tl) * pl['H'], z_m)
             p0 = np.array([SF.on_skin_at(surf, th_r + (th_m - th_r) * u, p[2] + (z_m - p[2]) * math.sin(u * math.pi / 2))
                            for u in np.linspace(0, 1, 12)])
             pm = np.array([SF.on_skin_at(surf, th_m + (SWEEP_L_TH - th_m) * u, z_m + (SWEEP_L_Z - z_m) * u)
@@ -215,7 +216,7 @@ def cap_strands(surf, F, pl, R, n_roots=5000, seed=2):
 FRINGE_W_MM = 45.0                    # MEASURED (front view): the fringe section along the hairline, right of the part
 FRINGE_LOW_Z = 0.67                   # MEASURED (front view): the fringe's lower edge over the forehead, 0.65 H above chin
 SWEEP_L_MM = 50.0                     # MEASURED (front view): the left of the part swept to the temple over this width
-SWEEP_L_MID = (0.72, 0.70)            # MEASURED (front view): the sweep's lowest point over the left forehead corner
+SWEEP_L_MID = (0.20, 0.64)            # MEASURED (front view): the sweep's lowest point over the left forehead corner (x in H from the middle, z HH)
 SWEEP_L_TH, SWEEP_L_Z = 1.15, 0.68    # MEASURED (front view): where that sweep meets the left temple
 FRINGE_X = (0.175, 0.33)              # MEASURED (front view): the fringe's fall from the face's middle, inner edge over
                                       # the outer eye (0.175 H) to the hair's outer edge (0.33 H)
@@ -521,6 +522,33 @@ def hang(paths, sdf, set_until_mm=None, passes=900, seed=0, rest_styled=False):
     return [X[i, :n[i]] for i in range(len(res))], rep
 
 
+FRINGE_LOCKS = 7                      # MEASURED (front view): the reference's fringe reads as about 7 locks over the face
+CLUMP = 0.55                          # the creator's clump profile: hairs gather 55% of the way to their lock's middle at
+                                      # the tip (render.py, hair-building-guide.md "Drape" 5)
+
+
+def clump(paths, k):
+    """Gather a combed section into k locks: each hair is drawn toward its lock's middle line, nothing at the root,
+    CLUMP at the tip (smoothstep along the length), so the section reads as a few clear shapes with skin between
+    (CLAUDE.md: a hair feature is about 10 px, a few clear shapes, not many fine ones)."""
+    n = len(paths)
+    starts = np.array([p[0] for p in paths])
+    order = np.argsort(starts[:, 0])                 # neighbours along the part side to side
+    groups = np.array_split(order, k)
+    out = [None] * n
+    for g in groups:
+        m = min(len(paths[i]) for i in g)
+        mid = np.mean([paths[i][:m] for i in g], axis=0)
+        for i in g:
+            p = paths[i].copy(); L = len(p)
+            u = np.clip(np.arange(L) / max(L - 1, 1), 0, 1)
+            w = CLUMP * u * u * (3 - 2 * u)
+            mm = np.r_[mid, np.repeat(mid[-1:], L - m, 0)] if L > m else mid[:L]
+            p = p + w[:, None] * (mm - p)
+            out[i] = p
+    return out
+
+
 # ---------------------------------------------------------------- rendering: splats, the viewer's cameras
 class Cam:
     def __init__(self, az, size=600, pitch=PITCH_DEG, box=(-0.75, 0.75, -0.55, 1.2)):
@@ -582,6 +610,9 @@ def save(img, path):
     Image.fromarray((np.clip(img, 0, 1) ** (1 / 1.4) * 255).astype(np.uint8)).save(path)
 
 
+LAST = None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('ratios'); ap.add_argument('refviews'); ap.add_argument('out')
@@ -619,7 +650,8 @@ def main():
                                lambda: hang(fringe0, sdf, set_until_mm=[0.42 * x for x in fl], rest_styled=True))
     wisps, wi_rep = SC.cached(cache, 'wisps_hang', [SC.fn_key(hang), SC.arr_key(wisps0), SC.arr_key(sdf['d'])],
                               lambda: hang(wisps0, sdf, set_until_mm=[4.0] * len(wisps0)))
-    fringep = SC.cached(cache, 'fringe_pts', [SC.fn_key(tube_points), SC.arr_key(*fringe)], lambda: tube_points(fringe, 2.2))
+    fringe = SC.cached(cache, 'fringe_clump', [SC.fn_key(clump), SC.arr_key(*fringe)], lambda: clump(fringe, FRINGE_LOCKS))
+    fringep = SC.cached(cache, 'fringe_pts', [SC.fn_key(tube_points), SC.arr_key(*fringe)], lambda: tube_points(fringe, 1.3))
     wispp = SC.cached(cache, 'wisp_pts', [SC.fn_key(tube_points), SC.arr_key(*wisps)], lambda: tube_points(wisps, 0.9))
     lockp = SC.cached(cache, 'lock_pts', [SC.fn_key(tube_points), SC.arr_key(locks)],
                       lambda: tube_points(locks[::3], 1.6))
@@ -634,6 +666,11 @@ def main():
               (corep[0], corep[1], 'tail_base', None),
               (lockp[0], lockp[1], 'locks', None), (fringep[0], fringep[1], 'fringe', None),
               (wispp[0], wispp[1], 'wisps', None)]
+    global LAST
+    LAST = dict(cloud=cloud, body=body, surf=surf, F=F, pl=pl, cap=cap, bun=bun, fringe=fringe, wisps=wisps,
+                locks=locks_h, sdf=sdf, layers=layers, cache=cache, R=R)
+    if os.environ.get('UPDO_STAGES_ONLY'):
+        return
     views = QUICK if a.quick else tuple(VIEWS)
     t1 = time.time()
     out = {}
