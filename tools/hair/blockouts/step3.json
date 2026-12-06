@@ -66,7 +66,9 @@
      71.0
     ]
    ]
-  }
+  },
+  "lift_join_mm": 9.0,
+  "_note_lift": "lift_join 9 mm (step 3): the tail tucked up under the crossing lifts it by its own depth (6.6 mm squeezed in the hole) plus 2 mm. Measured need: the crossing's inner face sat 9 mm into the tucked tail."
  },
  "tail": {
   "len_mm": 150.0,
@@ -145,7 +147,9 @@
    "out_z_mm": -34.0,
    "_note_len": "The full tuck path (gather, over the crossing, into the opening at 22 mm, 8 mm in) is 81 mm; the tail has 65 mm (panel 2), so it ends where its length runs out, its tip at the opening's lip. MEASURED path vs length.",
    "from_behind": true,
-   "_note_back": "JOHN 2026-12-06 'Back tuck, you should be able to see the rolls': the tail goes up from the gather under the crossing (between it and the scalp, at the join) and its end comes up into the opening at 22 mm, so the rolls lie over it and stay in view."
+   "_note_back": "JOHN 2026-12-06 'Back tuck, you should be able to see the rolls': the tail goes up from the gather under the crossing (between it and the scalp, at the join) and its end comes up into the opening at 22 mm, so the rolls lie over it and stay in view.",
+   "gather_under": true,
+   "_note_under": "JOHN 2026-12-06 chose 'Gather under the old tail': the pulled sides meet on the neck, between the old tail and the nape, 22 mm under the join; the new tail goes straight up under the crossing into the opening, and the old tail lies over both."
   }
  },
  "sizing": {
@@ -190,7 +194,7 @@
   "strand_deg": 6.0,
   "_note_step3": "JOHN 2026-12-06 'Pull back now' (after thinning the sides to panel 2's loose locks). MEASURED panel 3 (1.84 mm/px): the side hair sweeps from the head's edge (outer edge 86 mm out at 59 mm over the join) down and in, under the rolls, to the hands 12 px = 22 mm under the crossing, so gather_below 22 (as the panel 5 tie). Every side root's hair runs straight to that point (fan thickness from the hair beyond, packing 0.5 tight). Strand lines are drawn every 3 deg round the gather so the pull reads.",
   "taut": true,
-  "gather_off_mm": 20.0,
+  "gather_off_mm": 6.0,
   "_note_taut": "taut: pulled hair runs as straight strings from where it leaves the head to the hands, bridging the hollow under the occiput (panel 3). gather_off 20 mm (the gather sits on the first tail, 19 mm deep) DRAFT.",
   "over_rolls": true,
   "cover_from_mm": 40.0,
@@ -201,7 +205,8 @@
   "cover_max_az_deg": 95.0,
   "_note_cover_az": "cover_max_az 95: the creator's side roots end at 87 deg (step2-sides-diagnosis.png); no pulled hair in front of the ear.",
   "v_deg": 70.0,
-  "_note_v": "JOHN 2026-12-06 'Angle of the pull is wrong, sharper V'. MEASURED panel 3 (1.84 mm/px): the dark V left open between the pulled sides closes at the hands (y 90 px); its edges run at 65 deg (left, (52,60) to (66,90) px) and 76 deg (right) from level, about 26 mm each side of centre 55 mm above the apex. The pulled sides now cover everything outside that V: the open half width is (height over the gather) / tan(70 deg), replacing the fixed 40 mm (cover_from), which made a wide U."
+  "_note_v": "JOHN 2026-12-06 'Angle of the pull is wrong, sharper V'. MEASURED panel 3 (1.84 mm/px): the dark V left open between the pulled sides closes at the hands (y 90 px); its edges run at 65 deg (left, (52,60) to (66,90) px) and 76 deg (right) from level, about 26 mm each side of centre 55 mm above the apex. The pulled sides now cover everything outside that V: the open half width is (height over the gather) / tan(70 deg), replacing the fixed 40 mm (cover_from), which made a wide U.",
+  "_note_gather_off": "gather_off 6 mm (was 20, on the old tail's back): the gather now sits on the neck under the old tail, the tail's half depth plus a little. DRAFT"
  },
  "ref_panel": {
   "n": 3,

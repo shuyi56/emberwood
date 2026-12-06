@@ -191,6 +191,7 @@ def forms(B, tie, sdf, HR, SH):
         lift = (1 - sunk) * np.r_[R[:160], R[160:]]
         over = (ro['over_mm'] if sg < 0 else 0.0) * MM * np.exp(-((t - 0.78) / 0.07) ** 2)  # the left one crosses over the right
         over = over + ro.get('ride_mm', 0.0) * MM * np.clip((t - 0.45) / 0.25, 0, 1)        # (the side rolls wrap over the first tail)
+        over = over + ro.get('lift_join_mm', 0.0) * MM * np.exp(-((t - 0.76) / 0.08) ** 2)  # (a tail tucked under the crossing lifts it by its own depth)
         rh = surf(np.stack([Zh, ph], 1)) + lift[:160] + over[:160]
         Xh = rh * np.sin(ph); Yh = SH['yc'] + rh * np.cos(ph)
         Yt = np.interp(zc, SH['back_z'][::-1], SH['back_y'][::-1]) + tdep * MM * (0.6 + 0.4 * u) + over[160:]
@@ -352,7 +353,8 @@ def forms(B, tie, sdf, HR, SH):
                     # John 2026-12-06 "Back tuck, you should be able to see the rolls": the tail goes in from behind: up under
                     # the crossing, between it and the scalp, and its end comes up into the opening, the rolls over it
                     zb_ = fl['behind_z_mm']
-                    K = [K[0], (zb_, min(skin(zb_) + hs + 1 * MM, r_x[1] - rr_x - hs)), (fl['in_z_mm'], skin(fl['in_z_mm']) + hs + 1 * MM)]
+                    g0 = (zg, skin(zg) + hd0 + 1 * MM) if fl.get('gather_under') else K[0]   # (John chose: gather under the old tail, on the neck)
+                    K = [g0, (zb_, min(skin(zb_) + hs + 1 * MM, r_x[1] - rr_x - hs)), (fl['in_z_mm'], skin(fl['in_z_mm']) + hs + 1 * MM)]
             Kz = np.array([k[0] for k in K]) * MM + tie[2]; Ky = np.array([k[1] for k in K])
             ch = np.r_[0, np.cumsum(np.hypot(np.diff(Kz), np.diff(Ky)))]
             from scipy.interpolate import CubicSpline
@@ -365,6 +367,13 @@ def forms(B, tie, sdf, HR, SH):
                 Cf = np.stack([np.zeros(len(Zf)), Yf, Zf], 1)
                 Rf_ = np.stack([np.interp(fr, s, hw) * sq_, np.interp(fr, s, hd) * sq_], 1)
                 out[nm] = dict(C=Cf, R=Rf_, twist_deg=0.0); ta['_path_mm'] = round(float(Lp), 1)
+                if fl.get('gather_under'):                                    # the old tail lies over the new one (and over the gather)
+                    Zo = t1['C'][:, 2]; inr = (Zo <= Cf[:, 2].max()) & (Zo >= Cf[:, 2].min() - 10 * MM)
+                    o_ = np.argsort(Cf[:, 2]); top_new = np.interp(Zo, Cf[o_, 2], Cf[o_, 1] + Rf_[o_, 1])
+                    need = np.where(inr, top_new + t1['R'][:, 1] + 1 * MM, -1e9); Yo = np.maximum(t1['C'][:, 1], need)
+                    for _ in range(3):
+                        Yo = np.maximum(gaussian_filter1d(Yo, 6.0, mode='nearest'), need)
+                    t1['C'] = np.stack([t1['C'][:, 0], Yo, Zo], 1)
                 continue
             Zh = np.linspace(Kz[-1], Kz[-1] - fl['hang_mm'] * MM, 120)[1:]
             Yb = np.array([sk((z_ - tie[2]) / MM) for z_ in Zh]) + hd0
