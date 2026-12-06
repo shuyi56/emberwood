@@ -7,7 +7,7 @@ along one side of a V, the hole left open as a dark hollow over the join.
 Inputs come from the full build (tools/hair/half_up.py ... --topsy --second --snapshot INPUTS.npz): every top hair
 combed to its slot in the tie, with the tie, the grip and the head. Only the roll is run here; nothing is solved.
 
-    python3 tools/hair/roll_sandbox.py INPUTS.npz OUT.png [--model rope|try32] [--set KEY=VALUE ...] [--ref PANELS.png]
+    python3 tools/hair/roll_sandbox.py INPUTS.npz OUT.png [--model rope|try32] [--set KEY=VALUE ...] [--ref PANELS.png] [--clay [--field-cache DIR]]
 
 Each run draws, on one sheet at panel 2's scale (mm from the tie, 1.84 mm per panel pixel, hair 162 mm across):
 panel 2 cropped round the join, our rolls seen from behind and from the side (each strand shaded by depth, the left
@@ -44,12 +44,17 @@ P = dict(
     PHI_ROLL=0.5,        # the rope's packing (PHI_GRIP: a twisted section packs as the tie's bundle); with all of a half's hair
                          # this gives the rope's radius at the tie, checked against panel 2's 16 to 22 mm across
     FLOOR=0.35,          # the rope's radius at its outer end at least this fraction of the tie's (DRAFT: the sheet's own thickness)
-    PSI0=0.0,            # the top layer lands on the rope's outside (0, away from the skin) ...
+    PSI0=0.0,            # the top layer lands on the rope's outside (0, away from the skin; pi/2 = its top, up the V) ...
+    V0=0.0,              # ... the layers centred on PSI0 when 0.5, starting there when 0
+    ROLL_SENSE=1.0,      # the twist's sense: -1 rolls the hair from the rope's top over its outside and under (r10)
+    SENSE_SG=1,          # 1: the sense mirrored left and right by sign (r02 to r09); 0: one sense in each rope's own frame,
+                         # whose up side is forced up the V on both, so it is mirrored already (r10)
     SPREAD=1.0,          # ... and the layers under it round the rim through SPREAD*180 deg toward the skin
     ALPHA_DEG=17.0,      # MEASURED panel 2 (John's 1179 px screenshot, 0.49 mm/px): the strands on the rolls' surface run 15 to
                          # 20 deg off the roll's line. The twist rate follows from Hearle's idealised helical yarn (Hearle, Grosberg
                          # and Backer 1969, ch. 4; lock_rods.py): tan(alpha) = 2 pi r T at the rim r, so T = tan(alpha) / (2 pi R_tie)
     RIDE=1.0,            # 1: the rope rides at the combed hair's depth, its inner side a radius under it (r07); 0: on the skin
+    PROUD=0.0,           # the rope's axis this many of its radii out past RIDE's depth: the ridge it makes over the hair above (r10)
     DIVE=1.0,            # the hair joining near the tie (the crown's middle) lands on the rope's skin side, under it, so the
                          # hollow over the join is recessed (panel 2's dark V): 0 off, 1 full (r06)
     ROLL_DEG=36.0,       # the curl's line off the level, from panel 2
@@ -57,6 +62,8 @@ P = dict(
     GAP_MM=0.0,          # extra opening between the two curls' inner ends at the tie (the hole), beyond touching
     STANDOFF_MM=1.5,     # the curl's skin side off the skin (PILE_MM[0])
     ARRIVE=0.35,         # handle of the arrival curve, as a fraction of the distance to the rope
+    TAIL_OPEN_MM=40.0,   # the tail opens to its width over this length below the rope ends (r11)
+    TAIL_W=0.0,          # 1: to the grip's own slots across; 0: kept at the rope ends' width (r02 to r10)
     HOLE_T=0.8,          # hair joining the rope past this far along it goes into the hole instead (r08)
     HOLE_W=0.8,          # how far across the hole's floor it spreads, in rope radii from the rope end inward
     EXIT_MM=15.0,        # the hair leaves the rope's end and is in the tail column this far below it (r06)
@@ -121,7 +128,7 @@ def rope_rolls(S, p, sdf, HR, log):
             for k in range(M):
                 m_ = np.hypot(Q[:, 0] - X[k], Q[:, 2] - Z[k]) < max(Rs[k], 4 * MM)
                 if m_.sum() > 5:
-                    Y[k] = max(Y[k], float(np.median(Q[m_, 1])) - p['RIDE'] * Rs[k])
+                    Y[k] = max(Y[k], float(np.median(Q[m_, 1])) - p['RIDE'] * Rs[k] + p['PROUD'] * Rs[k])
             from scipy.ndimage import gaussian_filter1d
             Y = gaussian_filter1d(Y, 2.0, mode='nearest')
         Y = Y + (E[1] - Y) * np.clip((t - 0.7) / 0.3, 0, 1) ** 2
@@ -132,7 +139,7 @@ def rope_rolls(S, p, sdf, HR, log):
         # its angle on the rim: its layer in the stack (height off the skin where it joins), outermost layer outside
         hgt = np.array([HR._sample(sdf, starts[i][kj[m]:kj[m] + 1])[0][0] for m, i in enumerate(idx)])
         v = np.argsort(np.argsort(-hgt)) / max(len(idx) - 1, 1)                   # 0 the top layer .. 1 against the skin
-        psi = p['PSI0'] + np.pi * p['SPREAD'] * v
+        psi = p['PSI0'] + np.pi * p['SPREAD'] * (v - p['V0'])
         g_ = np.clip((tj - 0.5) / 0.4, 0, 1); g_ = g_ * g_ * (3 - 2 * g_) * p['DIVE']
         psi = psi + (np.pi - psi) * g_                                             # (late joiners under the rope)
         Tr = np.tan(np.radians(p['ALPHA_DEG'])) / (2 * np.pi * Rt)                 # turns per unit length (Hearle)
@@ -140,7 +147,7 @@ def rope_rolls(S, p, sdf, HR, log):
         for m, i in enumerate(idx):
             r = starts[i]; c = clamp[i]; L = HU.arclen(r)[-1]
             tt = np.linspace(tj[m], 1, max(int((1 - tj[m]) * p['ROLL_LEN_MM'] / 3.0), 3))
-            ph = psi[m] + sg * 2 * np.pi * Tr * (np.interp(tt, t, sax) - np.interp(tj[m], t, sax))
+            ph = psi[m] + p['ROLL_SENSE'] * (sg if p['SENSE_SG'] else 1.0) * 2 * np.pi * Tr * (np.interp(tt, t, sax) - np.interp(tj[m], t, sax))
             rho = Rj[m] * np.ones_like(tt)
             ax = np.stack([np.interp(tt, t, AX[:, k]) for k in range(3)], 1)
             B1 = np.stack([np.interp(tt, t, b1[:, k]) for k in range(3)], 1); B2 = np.stack([np.interp(tt, t, b2[:, k]) for k in range(3)], 1)
@@ -157,6 +164,11 @@ def rope_rolls(S, p, sdf, HR, log):
             # (r06) out of the rope's end straight down into the tail, keeping its place across and in depth (the tail
             # column the rope ends make), not back out to a slot in the grip: r02 to r05 sent it out again and it knotted
             e = roll[-1] + np.array([0, 0, -p['EXIT_MM'] * MM])
+            # (r11) below the join the tail opens out to its own width (the grip's slots, panel 2's tail about 40 mm across 20 mm
+            # down), over TAIL_OPEN_MM, so the two rope ends do not pinch the tail into a 20 mm funnel (r09, r10)
+            sl_ = HU.arclen(tail) / MM; ra = np.clip(sl_ / max(p['TAIL_OPEN_MM'], 1e-6), 0, 1); ra = ra * ra * (3 - 2 * ra)
+            xt = tie[0] + sg * abs(slots[i][0] - tie[0])                      # (r13: on its own side; r12's left hair took right slots and the tails crossed)
+            tail = tail + np.outer(ra, [(xt - e[0]) * p['TAIL_W'], 0, 0])
             Te = roll[-1] - roll[-2]; Te /= max(np.linalg.norm(Te), 1e-12)
             d0 = tail[1] - tail[0] if len(tail) > 1 else np.array([0, 0, -1.0]); d0 /= max(np.linalg.norm(d0), 1e-12)
             he = 0.5 * max(np.linalg.norm(roll[-1] - e), 0.5 * Rt); bb = np.linspace(0, 1, 8)[1:-1, None]
@@ -276,6 +288,30 @@ def draw(paths, left, S, rep, p, out, label, ref):
     fig.tight_layout(rect=(0, 0, 1, 0.86)); fig.savefig(out, dpi=110); plt.close(fig)
 
 
+def clay(paths, w, head, field_cache, out, size=520):
+    """A quick clay view of the roll area alone (the top section's hair on the head, nothing else): from behind, from
+    the back 3/4 and from the side, boxes round the tie. Uses the build's own renderer (bun_wind.render's pipeline)."""
+    import gzip
+    import ponytail_flow as PF, part_lift as PL, front_locks as FL, render as RD, ponytail_render as PR, scalp_field as SF
+    from PIL import Image, ImageDraw
+    PF.HEAD = head; PF.CACHE = field_cache; FL.install(); PL.install()
+    B = PF.build(head)
+    RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
+    body = json.load(gzip.open(head))['bodies']['mannequin']
+    Pd = np.array([PR.resample(q, n=150) for q in paths])
+    PL.with_depth(RD, B['surf'])
+    tiles = []
+    for az, label, box in ((180, 'back', (-0.62, 0.62, 0.05, 1.0)), (135, 'back 3/4', (-0.62, 0.62, 0.05, 1.0)), (90, 'side', (-0.62, 0.62, 0.05, 1.0))):
+        cv = RD.Canvas(size, az, box); PL.DEPTH['px'] = cv.px
+        bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+        img = RD.render_hair(cv, Pd, 'clay', bg, zb, np.asarray(w, float))
+        tiles.append((Image.fromarray((RD.to_srgb(img) * 255).astype(np.uint8)), label))
+    sheet = Image.new('RGB', (sum(t.width for t, _ in tiles), max(t.height for t, _ in tiles) + 22), 'white'); x = 0; dr = ImageDraw.Draw(sheet)
+    for t, label in tiles:
+        sheet.paste(t, (x, 22)); dr.text((x + 6, 5), label, fill=0); x += t.width
+    sheet.save(out)
+
+
 def main():
     a = sys.argv[1:]
     inp, out = a[:2]
@@ -314,6 +350,12 @@ def main():
     rep['timing_s']['draw'] = round(time.time() - t3, 1)
     json.dump(rep, open(os.path.splitext(out)[0] + '.json', 'w'), indent=1, default=float)
     np.savez_compressed(os.path.splitext(out)[0] + '.npz', paths=np.array(paths, dtype=object), clamp=CL)
+    if '--clay' in a:
+        t4 = time.time()
+        fc = a[a.index('--field-cache') + 1] if '--field-cache' in a else os.path.join(os.path.dirname(cache), 'field')
+        clay(paths, w, head, fc, os.path.splitext(out)[0] + '-clay.png')
+        rep['timing_s']['clay'] = round(time.time() - t4, 1)
+        json.dump(rep, open(os.path.splitext(out)[0] + '.json', 'w'), indent=1, default=float)
     print(json.dumps({k: rep[k] for k in ('left', 'right', 'hollow_hairs', 'hollow_recess_mm', 'turn_15mm_deg_p50_p90_max', 'timing_s')}, default=float))
 
 
