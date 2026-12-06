@@ -38,10 +38,10 @@ REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.pn
 PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
 VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
 ZBOX = (-160, 130)
-ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7)
+ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7, side_left=9, side_right=10)
 ELEM_RGB = {1: (0.80, 0.80, 0.80), 2: (0.93, 0.80, 0.45), 3: (0.62, 0.42, 0.85), 4: (0.90, 0.25, 0.22), 5: (0.98, 0.58, 0.15),
-            6: (0.22, 0.48, 0.90), 7: (0.20, 0.72, 0.35), 8: (0.55, 0.55, 0.55)}
-ELEM_NAME = {2: 'first section + scalp layer', 3: 'pulled sides', 4: 'left roll', 5: 'right roll', 6: 'old (first) tail', 7: 'new (second) tail, tucked'}
+            6: (0.22, 0.48, 0.90), 7: (0.20, 0.72, 0.35), 8: (0.55, 0.55, 0.55), 9: (0.62, 0.42, 0.85), 10: (0.20, 0.75, 0.80)}
+ELEM_NAME = {2: 'first section + scalp layer', 3: 'pulled sides', 4: 'left roll', 5: 'right roll', 6: 'first tail', 7: 'second tail', 9: 'left side roll', 10: 'right side roll'}
 RZ = (-160, 190)                                                      # the radial field reaches over the crown (ribbons lie there)
 CLAY_HEAD = 0.80; CLAY_HAIR = 0.50
 
@@ -808,8 +808,11 @@ def main():
            + ('; side rolls from %.0f deg, %.0f mm over a second tie %.0f mm lower, %.0f mm thick; second tail %.0f to %.0f mm wide'
               % (r2['start_az_deg'], r2['start_up_mm'], r2['tie_below_mm'], 2 * r2['radius_tie_mm'], 2 * B['tail2']['half_width_mm'][0], 2 * B['tail2']['half_width_mm'][1]) if r2 else ''), fill=0)
     if B.get('color_pass') or os.environ.get('BO_COLOR'):
-        x = 600
+        d.rectangle([0, size + 22, sheet.width, size + 44], fill='white'); x = 6   # (the key replaces the caption line)
+        used = set(ELEM.get(n_, 8) for n_ in F) | set(np.unique(np.asarray(SH.get('E', 2))).tolist())
         for i_, nm_ in ELEM_NAME.items():
+            if i_ not in used:
+                continue
             c_ = tuple(int(255 * v) for v in ELEM_RGB[i_]); d.rectangle([x, size + 27, x + 12, size + 39], fill=c_); d.text((x + 16, size + 26), nm_, fill=0); x += 30 + 6 * len(nm_)
     sheet.save(out)
     # the blockout measured back from its own back view (the same quantities as the panel's)
