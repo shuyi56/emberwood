@@ -38,7 +38,7 @@ REF = '/mnt/attach/project-files/hair-rebuild/messy-low-bun/ref9/steps-john-9.pn
 PANEL_MM = 1.84; P2_ORIGIN = (137, 0); P2_TIE_PX = (70.0, 79.0)       # roll_sandbox's panel 2 scale and join
 VIEWS = ((0.0, 'back', (-100, 100)), (45.0, 'back 3/4', (-110, 130)), (90.0, 'side (back to the left)', (-70, 190)))
 ZBOX = (-160, 130)
-ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7, side_left=9, side_right=10)
+ELEM = dict(roll_left=4, roll_right=5, tail=6, tail2=7, side_left=9, side_right=10, roll_left_drop=4, roll_right_drop=5)
 ELEM_RGB = {1: (0.80, 0.80, 0.80), 2: (0.93, 0.80, 0.45), 3: (0.62, 0.42, 0.85), 4: (0.90, 0.25, 0.22), 5: (0.98, 0.58, 0.15),
             6: (0.22, 0.48, 0.90), 7: (0.20, 0.72, 0.35), 8: (0.55, 0.55, 0.55), 9: (0.62, 0.42, 0.85), 10: (0.20, 0.75, 0.80)}
 ELEM_NAME = {2: 'first section + scalp layer', 3: 'pulled sides', 4: 'left roll', 5: 'right roll', 6: 'first tail', 7: 'second tail', 9: 'left side roll', 10: 'right side roll'}
@@ -181,6 +181,27 @@ def forms(B, tie, sdf, HR, SH):
     from scipy.interpolate import RegularGridInterpolator
     from scipy.ndimage import gaussian_filter1d
     surf = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rhair'][::-1], bounds_error=False, fill_value=None)
+    if B.get('paths'):
+        # John 2026-12-06 (panel 4, his four loops measured: step4-panel4-reading.png): the forms traced as centre lines in the
+        # back view (mm from the knot: x across, z up), laid on the hair's surface. Back-view x maps to the angle round the
+        # head through the measured radius (BACK_R); below floor_z the surface is taken at floor_z, so a loop that drops
+        # under the occiput hangs plumb instead of following the neck in.
+        from scipy.interpolate import CubicSpline
+        pk = B['paths']; kz = pk['knot_below_mm']; ag = BACK_R[0][BACK_R[0] <= np.pi / 2]; xg = np.maximum.accumulate(np.interp(ag, *BACK_R) * np.sin(ag))
+        for nm, pa in pk['forms'].items():
+            pts = np.asarray(pa['points'], float); ch = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+            u = np.linspace(0, ch[-1], int(ch[-1] / 1.0) + 2); cs = CubicSpline(ch, pts, bc_type='natural')(u) if len(pts) > 2 else np.stack([np.interp(u, ch, pts[:, j]) for j in range(2)], 1)
+            rr = np.interp(u, ch, np.asarray(pa['r_mm'], float)) * MM
+            ph = np.sign(cs[:, 0]) * np.interp(np.minimum(np.abs(cs[:, 0]), xg[-1]), xg, ag); Z = tie[2] + (cs[:, 1] - kz) * MM
+            Zs = np.maximum(Z, tie[2] + pk['floor_z_mm'] * MM)
+            rad = surf(np.stack([Zs, ph], 1)) + rr * (1 - pa.get('sunk', 0.3)) + pa.get('lift_mm', 0.0) * MM
+            C = np.stack([rad * np.sin(ph), SH['yc'] + rad * np.cos(ph), Z], 1)
+            C = np.stack([gaussian_filter1d(C[:, j], 3.0, mode='nearest') for j in range(3)], 1)
+            if 'half_width_mm' in pa:
+                out[nm] = dict(C=C, R=np.stack([np.interp(u, ch, np.asarray(pa['half_width_mm'], float)) * MM, rr], 1), twist_deg=0.0)
+            else:
+                out[nm] = dict(C=C, R=rr, twist_deg=np.sign(cs[0, 0] + cs[-1, 0] + 1e-9) * pa.get('strand_deg', 17.0))
+        return out
     tie2 = tie - np.array([0, 0, B['rolls2']['tie_below_mm'] * MM])
     sets = [(B['rolls'], tie, 'roll', B['tail']['half_depth_mm'])] + ([(B['rolls2'], tie2, 'side', B['tail2']['half_depth_mm'])] if B.get('stage', 5) >= 4 else [])
     for (ro, tie_, pre, tdep), (nm, sg) in [(st, ns) for st in sets for ns in ((st[2] + '_left', -1.0), (st[2] + '_right', 1.0))]:

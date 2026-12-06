@@ -104,8 +104,7 @@
    65,
    72
   ],
-  "mm_per_px": 1.84,
-  "_note": "panel 4: the first crossing read at (65, 72) px, the second tie 10 px under it; scale as panel 2. DRAFT"
+  "mm_per_px": 1.84
  },
  "sizing": {
   "hair_um": 79.0,
@@ -118,5 +117,185 @@
   "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below.",
   "_note_tune": "JOHN 2026-12-06: 'Too thick' on the 41 mm first rolls, then 'It should be not as thick as the roll beneath it'. packing_roll 0.44 gives 24 mm: the top section is pulled tight and sleek (panel 5's upper rolls are narrow and glossy, about 13 px = 24 mm). packing_side_roll 0.10 (John's earlier choice) gives 29 mm, so the side roll beneath is the fuller one. Both stay over the tails' 22 to 23 mm depth."
  },
- "_note_step4": "Step 4 (panel 4, after the tuck): the pulled sides are flipped through and become their own twisted rolls under the first rolls, meeting at the second tie; the first rolls show again. This is the panel 5 blockout (updo.json) shown against panel 4."
+ "_note_step4": "Step 4 (panel 4) rebuilt from John's four loops: see paths.",
+ "paths": {
+  "knot_below_mm": 11.0,
+  "floor_z_mm": -18.0,
+  "_note": "JOHN 2026-12-06 'The rolls are beneath the second tail, look again' (four loops drawn on panel 4), then 'Make the fixes now' (reading: the lower loops are the first rolls). MEASURED from his loops, 1.84 mm/px, from the knot (11 mm under the first join): upper pair = the pulled sides, tips 113 and 112 mm out, rising 60 and 51 deg; lower pair = the first rolls, running out nearly level (17 and 9 deg) to 76 and 88 mm, then dropping to 52 and 39 mm under the knot and back to it (open loops). Thickness from the hair counts (size_tubes' rule): first roll 24 mm (40,600 hairs at 0.44); pulled side 17 mm at the knot (13,400 hairs at packing 0.3, DRAFT) thinning to 10 at its flat start; the dropping leg of each loop 14 mm (DRAFT); the tail 54 x 22 mm (both sections).",
+  "forms": {
+   "side_left": {
+    "points": [
+     [
+      -56,
+      98
+     ],
+     [
+      -30,
+      52
+     ],
+     [
+      -4,
+      4
+     ]
+    ],
+    "r_mm": [
+     5,
+     7.5,
+     8.4
+    ],
+    "sunk": 0.3,
+    "lift_mm": 10.0,
+    "strand_deg": 17.0
+   },
+   "side_right": {
+    "points": [
+     [
+      71,
+      87
+     ],
+     [
+      38,
+      46
+     ],
+     [
+      4,
+      4
+     ]
+    ],
+    "r_mm": [
+     5,
+     7.5,
+     8.4
+    ],
+    "sunk": 0.3,
+    "lift_mm": 10.0,
+    "strand_deg": 17.0
+   },
+   "roll_left": {
+    "points": [
+     [
+      -76,
+      24
+     ],
+     [
+      -40,
+      13
+     ],
+     [
+      -3,
+      0
+     ]
+    ],
+    "r_mm": [
+     10,
+     12,
+     12
+    ],
+    "sunk": 0.3
+   },
+   "roll_right": {
+    "points": [
+     [
+      88,
+      15
+     ],
+     [
+      45,
+      8
+     ],
+     [
+      3,
+      0
+     ]
+    ],
+    "r_mm": [
+     10,
+     12,
+     12
+    ],
+    "sunk": 0.3
+   },
+   "roll_left_drop": {
+    "points": [
+     [
+      -76,
+      24
+     ],
+     [
+      -62,
+      -20
+     ],
+     [
+      -27,
+      -52
+     ],
+     [
+      -8,
+      -30
+     ]
+    ],
+    "r_mm": [
+     7,
+     7,
+     7,
+     7
+    ],
+    "sunk": 0.3
+   },
+   "roll_right_drop": {
+    "points": [
+     [
+      88,
+      15
+     ],
+     [
+      62,
+      -22
+     ],
+     [
+      18,
+      -39
+     ],
+     [
+      6,
+      -28
+     ]
+    ],
+    "r_mm": [
+     7,
+     7,
+     7,
+     7
+    ],
+    "sunk": 0.3
+   },
+   "tail2": {
+    "points": [
+     [
+      0,
+      -6
+     ],
+     [
+      0,
+      -60
+     ],
+     [
+      0,
+      -150
+     ]
+    ],
+    "r_mm": [
+     9,
+     11,
+     11
+    ],
+    "half_width_mm": [
+     16,
+     25,
+     27
+    ],
+    "sunk": 0.0
+   }
+  }
+ }
 }
