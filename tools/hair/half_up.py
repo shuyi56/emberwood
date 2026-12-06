@@ -266,6 +266,9 @@ BRUSH_MM = 25.0           # DRAFT: a brush stroke's width; strands rooted this c
 TOPSY_UP_MM = 75.0        # MEASURED panel 2 (5x grid): each roll runs from the side, (170, 300) and (470, 290), into the
                           # tie at (330, 380): about 180 px in a 450 px hair width (0.40 of it, 75 mm at 190 mm). Try 1
                           # turned only the last 25 mm (DRAFT) and the rolls did not read
+TOPSY_TWIST_MM = 38.0     # MEASURED panel 2: the bright roped lines lie in the last 80 to 100 px before the tie (35 to 40
+                          # mm); the half turn is put there (try 3 spread it over 75 mm: about 20 deg, it read flat)
+TOPSY_PROUD = 1.0         # the roll stands over the elastic by this many of its own radii at the middle of the turn
 TOPSY_NARROW = 0.64       # MEASURED panel 2 (5x grid): the flipped tail hangs 100 px wide in a 450 px hair width (22%,
                           # about 35 mm) against round 12's 55 mm at the same depth: 35 / 55
 
@@ -318,7 +321,8 @@ def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             r = starts[i]; c = clamp[i]
             tq = np.clip(((r[:c + 1] - U) @ tu) / tl, -1, 1)
             dq = np.linalg.norm((r[:c + 1] - U) - np.outer(tq * tl, tu), axis=1)
-            kj = int(np.argmin(dq + 1e9 * (tq < -0.05)))                 # (nearest the axis, not behind its start)
+            ok = (tq >= -0.05) & (dq < 2.5 * rr)                         # (the first node near the rope, so a hair rooted
+            kj = int(np.argmax(ok)) if ok.any() else int(np.argmin(dq + 1e9 * (tq < -0.05)))   # far off joins it there, not with a leap from its root)
             rope_of[i] = (U, tu, tl, b1, b2, rr * sx[n_], rr * sy[n_], kj, max(float(tq[kj]), 0.0))
     for i, (r, c) in enumerate(zip(starts, clamp)):
         L = arclen(r)[-1]
@@ -329,9 +333,11 @@ def topsy(starts, clamp, slots, tie, r_grip, sdf, HR, log):
             U, tu, tl, b1, b2, ox, oy, kj, fj = rope_of[i]
             k = max(int((1 - fj) * tl / (SEG_MM * MM)) * 2, 6)
             f = np.linspace(fj, 1, k)
-            th = np.pi * (f * f * (3 - 2 * f))
+            f0 = max(1 - TOPSY_TWIST_MM * MM / tl, 0.0)
+            g = np.clip((f - f0) / max(1 - f0, 1e-9), 0, 1)
+            th = np.pi * (g * g * (3 - 2 * g))
             off = np.outer(np.cos(th) * ox - np.sin(th) * oy, b1) + np.outer(np.sin(th) * ox + np.cos(th) * oy, b2)
-            rope = U + np.outer(f * tl, tu) + off
+            rope = U + np.outer(f * tl, tu) + off + np.outer(TOPSY_PROUD * rr * np.sin(np.pi * g), b2)
             rope[-1] = e
             # (the join: from the comb to its place in the rope over 15 mm)
             jn = np.linspace(0, 1, max(int(15 / SEG_MM), 2) + 1)[1:-1, None]
@@ -546,7 +552,7 @@ def main():
         starts, grip2 = through_second(starts, clamp, slots, tie, r_grip * MM, t2out)
         k_start = k2
     if '--topsy' in a:                                                  # (panel 2: the tail passed through above the elastic)
-        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, SC.src_key(inspect.getsource(topsy)))
+        k_start = k_start + ('topsy', TOPSY_UP_MM, TOPSY_NARROW, TOPSY_TWIST_MM, TOPSY_PROUD, SC.src_key(inspect.getsource(topsy)))
         starts, clamp = SC.cached(cache, 'hu-topsy', k_start, lambda: topsy(starts, clamp, slots, tie, r_grip * MM, sdf, HR, log))
     free = [lay_flat(s_, sdf, HR) for s_, b_, d_ in zip(loose, bang[~top], side[~top]) if not b_ and not d_] if STRAIGHT else []
     free = brush_together(free)
