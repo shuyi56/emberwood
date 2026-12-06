@@ -227,6 +227,31 @@ def forms(B, tie, sdf, HR, SH):
             Cr = np.stack([gaussian_filter1d(Cr[:, j], 2.0, mode='nearest') for j in range(3)], 1)
             out[nm] = dict(C=Cr, R=np.stack([0.5 * W, 0.5 * Th], 1), twist_deg=sg * ro['strand_deg'], normal=rad, turn=turn,
                            hug=np.full(len(t), 1.0 / (ro['R_mm'] * MM)))
+    sl = B.get('side_locks') if B.get('stage', 5) < 4 else None
+    if sl:
+        # John 2026-12-06 "Gather into locks and pull back": the side hair gathered into locks. Each starts on the scalp
+        # under the plates (root: azimuth, mm over the join), is pulled back round the head to beside the nape (pull_to),
+        # and hangs from there. A cubic through those, kept a lock's radius off the skin.
+        sk2 = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rskin'][::-1], bounds_error=False, fill_value=None)
+        a1 = np.pi / 4 * (B['sizing']['hair_um'] / 1000.0) ** 2; nl = len(sl['roots'])
+        rL = 0.5 * 2 * np.sqrt(B['sizing']['hairs_sides'] / 2 / nl * a1 / sl['packing'] / np.pi) * MM
+        def on_skin(phd, zmm, off):
+            ph_ = np.radians(phd); zz_ = tie[2] + zmm * MM; r_ = float(sk2([[zz_, ph_]])[0]) + off
+            return np.array([r_ * np.sin(ph_), SH['yc'] + r_ * np.cos(ph_), zz_])
+        for sg in (-1.0, 1.0):
+            for i, (phd, zmm) in enumerate(sl['roots']):
+                P0 = on_skin(sg * phd, zmm, rL); P1 = on_skin(sg * 0.5 * (phd + sl['pull_to'][0]), 0.5 * (zmm + sl['pull_to'][1]), 1.5 * rL)
+                P2 = on_skin(sg * sl['pull_to'][0], sl['pull_to'][1], rL + i * 2 * rL)
+                P3 = P2 + np.array([sg * sl['spread_mm'] * (i - (nl - 1) / 2) * MM, 0.15 * sl['hang_mm'] * MM, -sl['hang_mm'] * MM])
+                u_ = np.linspace(0, 1, 120)[:, None]
+                Cl = np.where(u_ < 0.6, ((1 - u_ / 0.6) ** 2) * P0 + 2 * (1 - u_ / 0.6) * (u_ / 0.6) * P1 + (u_ / 0.6) ** 2 * P2,
+                              P2 + ((u_ - 0.6) / 0.4) * (P3 - P2))
+                q_ = Cl - np.array([0, SH['yc'], 0]); phq = np.arctan2(q_[:, 0], q_[:, 1]); rq = np.hypot(q_[:, 0], q_[:, 1])
+                rmin = sk2(np.stack([Cl[:, 2], phq], 1)) + rL; rq = np.maximum(rq, rmin)        # (never through the head)
+                Cl = np.stack([rq * np.sin(phq), SH['yc'] + rq * np.cos(phq), Cl[:, 2]], 1)
+                Cl = np.stack([gaussian_filter1d(Cl[:, j], 3.0, mode='nearest') for j in range(3)], 1)
+                Rl = rL * np.interp(np.linspace(0, 1, 120), [0, 0.12, 0.85, 1.0], [0.5, 1.0, 1.0, 0.6])
+                out['lock_%s%d' % ('l' if sg < 0 else 'r', i)] = dict(C=Cl, R=Rl, twist_deg=sg * sl['strand_deg'])
     # the first tail runs into the second tie (panel 4: it is gathered with the sides); the second tail hangs from it
     for nm, ta, tz, pair in (('tail', B['tail'], tie[2], 'roll'),) + ((('tail2', B['tail2'], tie2[2], 'side'),) if B.get('stage', 5) >= 4 else ()):
         n = 200; s = np.linspace(0, 1, n)
@@ -310,11 +335,16 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
         # current plates for the sides"). It lies on the scalp under them, and below the head's widest point it hangs plumb
         # as a curtain each side of the neck, down to its length; the nape between the curtains is bare (panel 2).
         cu = B['side_sheet']; aph = np.abs(PH)
+        if B.get('side_locks'):                                               # (John: gathered into locks and pulled back, no full sheet)
+            cu = dict(cu, hang_mm=-max(0.0, B['side_locks']['root_layer_to_mm']))
         Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)
         inside = (aph >= np.radians(cu['from_deg'])) & (aph <= np.radians(cu['to_deg'])) & (z > -cu['hang_mm'])
         soft = np.clip((aph - np.radians(cu['from_deg'])) / np.radians(8), 0, 1) * np.clip((z + cu['hang_mm']) / 15.0, 0, 1)
         curtain = mid & inside
-        R0 = np.where(curtain, Rh + cu['th_mm'] * MM * np.sqrt(soft), R0)
+        if B.get('side_locks'):
+            curtain = mid & (dn.reshape(PH.shape) < 6 * MM) & ~mf & (aph >= np.radians(cu['from_deg']))   # (the combed layer only where hair grows)
+            inside = curtain
+        R0 = np.where(curtain, (Rf + B['left_down']['combed_up_mm'] * MM) if B.get('side_locks') else (Rh + cu['th_mm'] * MM * np.sqrt(soft)), R0)
         bare = bare | (mid & ~inside)
         mid = curtain
     Rn = R0

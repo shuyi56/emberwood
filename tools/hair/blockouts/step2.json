@@ -187,5 +187,31 @@
   "to_deg": 125.0,
   "hang_mm": 150.0,
   "_note": "JOHN 2026-12-06: a second sheet for the sides, beneath the plates. th 4 mm from the hair count: 13,400 side hairs a side (66 mm2 of 79 um hair) hanging loose (packing about 0.15, Goldstein 2012) over a curtain about 110 mm round. from_deg 20 MEASURED on panel 2: the neck shows between the curtains 30 to 35 px = 55 to 65 mm wide under the join, so about 30 mm each side of centre (20 deg round the neck). hang 150 mm below the join: panel 2's side hair reaches the shoulders (bottom of the panel). to_deg 125 DRAFT (in front of the ear)."
+ },
+ "side_locks": {
+  "roots": [
+   [
+    45,
+    30
+   ],
+   [
+    72,
+    22
+   ],
+   [
+    100,
+    15
+   ]
+  ],
+  "pull_to": [
+   24,
+   -28
+  ],
+  "hang_mm": 120.0,
+  "spread_mm": 10.0,
+  "packing": 0.3,
+  "strand_deg": 10.0,
+  "root_layer_to_mm": -5.0,
+  "_note": "JOHN 2026-12-06 'Gather into locks and pull back too, don't need the full sheet for the sides'. Three locks a side (DRAFT count), each 13,400/3 = 4,470 hairs: 22 mm2 of 79 um hair at packing 0.3 (gathered, Goldstein 2012) = 10 mm thick. Roots under the plates behind, over and in front of the ear (azimuth, mm over the join, DRAFT); pulled back to beside the nape, 24 deg round and 28 mm under the join (just outside the 20 deg bare nape measured on panel 2), then hanging 120 mm. Under the plates the scalp keeps a 3 mm combed layer down to root_layer_to (5 mm under the join)."
  }
 }
