@@ -55,8 +55,10 @@ H_LOCAL_MM = 2.5                      # EXPERIMENTAL: the layer of a sleek pulle
 H_MAX_MM = 14.0                       # cap on the stack next to the tie (the tie itself is inside the bun)
 HAIR_OVER_CROWN_MM = 7.0              # as measure_ref.py
 EAR_DRAPE_Z = 0.62                    # MEASURED (side view): side roots below this height are laid over the ear
-EAR_OUT_MM = 20.0                     # SOURCED as the groom's ear collider: the ear stands about 18 mm off the head
-                                      # (ranger-foundations.md 4) plus the hair's own layer
+EAR_OUT_MM = 6.0                      # MEASURED, overriding the otoplasty norm (16-22 mm, Open Access Atlas of
+                                      # Otolaryngology, "Otoplasty"): the reference's hair runs flush past the ear
+                                      # (front view: the hair's width at the ear equals its width at the temple, 420 px
+                                      # both), pulled tight over a pressed-back ear; 20 mm made a helmet bulge each side
 PITCH_DEG = float(os.environ.get('UPDO_PITCH', 0.0))                       # EXPERIMENTAL: the viewer camera's elevation (fitted to the reference's views)
 COLOURS = {'skin': (0.80, 0.78, 0.76), 'cap': (0.25, 0.55, 0.95), 'part': (1.0, 1.0, 0.2),
            'bun_wrap': (0.95, 0.35, 0.25), 'bun_tuck': (0.95, 0.75, 0.2), 'tail_base': (0.6, 0.3, 0.9),
@@ -220,6 +222,7 @@ SWEEP_L_MID = (0.20, 0.64)            # MEASURED (front view): the sweep's lowes
 SWEEP_L_TH, SWEEP_L_Z = 1.15, 0.68    # MEASURED (front view): where that sweep meets the left temple
 FRINGE_X = (0.175, 0.33)              # MEASURED (front view): the fringe's fall from the face's middle, inner edge over
                                       # the outer eye (0.175 H) to the hair's outer edge (0.33 H)
+FRINGE_X_MOUTH = 0.12                 # MEASURED (front view): the fringe's inner edge at the mouth
 _THX = {}
 
 
@@ -261,16 +264,30 @@ def fringe_strands(surf, pl, R, roots, n=90):
                 th = th0 + (th_f - th0) * (1 - (1 - u) ** 1.6)
                 z = z0 + (z_low - z0) * math.sin(u * math.pi / 2) ** 0.8
                 off = 2.5 + 2.0 * (1 - t)                       # lying on the forehead
-            else:
-                u = (s_ - 0.4) / 0.6
-                z = z_low + (z_end + 0.03 * (1 - t) - z_low) * u
-                th = th_at_x(surf, -(FRINGE_X[0] + (FRINGE_X[1] - FRINGE_X[0]) * t) * H, max(z, 0.30))
-                off = 3.0 + 5.0 * u
+                q = SF.on_skin_at(surf, th, max(z, 0.30))
+                q = q + np.array([math.sin(th), -math.cos(th), 0.0]) * off * MM
+                q[2] = z
+                pts.append(q)
+        pts = np.array(pts)
+        # the free part: the hair's length to the measured end, laid out STRAIGHT along the direction the sweep leaves
+        # in (its rest shape: straight hair), and left to gravity and the face in hang() -- a heavy elastica launched
+        # from the set, so it curves from the sweep's diagonal toward the vertical over its bending length (about
+        # 4.5 cm for a lock, ranger-foundations.md 3), instead of the drawn vertical curtain of rounds 14-16
+        # the free part follows the reference's measured fall: down the face and drifting INWARD across the cheek (front
+        # view: inner edge 0.175 H from the middle at the brow, 0.12 H at the mouth), lying 3-8 mm off the skin. The
+        # reference's fringe is a set piece (held on the cheek against the face's outward slope, which free hair under
+        # gravity slides off: rounds 17-18), so its whole length is the styled shape and hang() only settles it
+        fall = []
+        for u in np.linspace(0, 1, 31)[1:]:
+            z = z_low + (z_end + 0.03 * (1 - t) - z_low) * u
+            x_in = FRINGE_X[0] + (FRINGE_X_MOUTH - FRINGE_X[0]) * u
+            xt = -(x_in + (FRINGE_X[1] - x_in) * t) * H
+            th = th_at_x(surf, xt, max(z, 0.30))
             q = SF.on_skin_at(surf, th, max(z, 0.30))
-            q = q + np.array([math.sin(th), -math.cos(th), 0.0]) * off * MM
+            q = q + np.array([math.sin(th), -math.cos(th), 0.0]) * (3.0 + 5.0 * u) * MM
             q[2] = z
-            pts.append(q)
-        out.append(np.array(pts))
+            fall.append(q)
+        out.append(np.r_[pts, np.array(fall)])
     return np.array(out)
 
 
@@ -494,7 +511,8 @@ def body_sdf(surf, body):
     return HR.body_field(inside, (-0.55, -0.62, -0.35), (0.55, 0.72, 1.15), 0.01)
 
 
-def hang(paths, sdf, set_until_mm=None, passes=900, seed=0, rest_styled=False):
+def hang(paths, sdf, set_until_mm=None, passes=4000, seed=0, rest_styled=False):
+    """(passes 4000: at 900 the free part had not settled: its ends still 110 mm higher; checked r17)"""
     """Hang strands from their roots: the drawn path is the comb and the set (styled, weight 1 for the set length,
     falling to 0 over the next 20 mm), gravity and the body settle the rest. Returns the settled paths."""
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), '..', 'solvers', 'hair'))
@@ -632,7 +650,7 @@ def main():
     neck = SC.cached(cache, 'body', [hk, SC.fn_key(body_points)], lambda: body_points(body))
     F = SC.cached(cache, 'scalp', [hk, SC.file_key(SF.__file__)], lambda: SF.build(surf, n=40000))
     pl = SC.cached(cache, 'places', [hk, R, SC.fn_key(places)], lambda: places(surf, R))
-    cap = SC.cached(cache, 'cap', [hk, R, SC.fn_key(cap_strands), SC.arr_key(pl['G'])],
+    cap = SC.cached(cache, 'cap', [hk, R, SC.fn_key(cap_strands), SC.fn_key(ear_bump), SC.fn_key(th_at_x), SC.arr_key(pl['G'])],
                     lambda: cap_strands(surf, F, pl, R))
     locks = SC.cached(cache, 'locks', [hk, R, SC.fn_key(lock_strands)], lambda: lock_strands(surf, F, pl, R))
     bun = SC.cached(cache, 'bun', [R, SC.fn_key(bun_form), SC.arr_key(pl['G'], pl['axis'])], lambda: bun_form(pl, R))
@@ -647,7 +665,7 @@ def main():
     # the fringe's set is the combed sweep across the forehead (40% of its drawn length); the wisps hold nothing
     fl = [np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))][-1] * HH_MM for q in fringe0]
     fringe, fr_rep = SC.cached(cache, 'fringe_hang', [SC.fn_key(hang), SC.arr_key(fringe0), SC.arr_key(sdf['d'])],
-                               lambda: hang(fringe0, sdf, set_until_mm=[0.42 * x for x in fl], rest_styled=True))
+                               lambda: hang(fringe0, sdf, set_until_mm=[0.9 * x for x in fl], rest_styled=True))
     wisps, wi_rep = SC.cached(cache, 'wisps_hang', [SC.fn_key(hang), SC.arr_key(wisps0), SC.arr_key(sdf['d'])],
                               lambda: hang(wisps0, sdf, set_until_mm=[4.0] * len(wisps0)))
     fringe = SC.cached(cache, 'fringe_clump', [SC.fn_key(clump), SC.arr_key(*fringe)], lambda: clump(fringe, FRINGE_LOCKS))
