@@ -180,5 +180,12 @@
   "_note": "Tube thickness from the hair it carries (size_tubes). hair_um and packing 0.15 a centimetre from a tie: Goldstein, Warren and Ball 2012, PRL 108 078101 (0.95 at the clamp). Hair counts from the build (half_up try 32: first section 81,200, sides 26,800). packing_side_roll 0.10 is JOHN's choice 2026-12-06 (side rolls looser, so every roll is thicker than the tail). packing_tail 0.5 (gathered, between the clamp's 0.95 and the loose 0.15) and outer_frac are DRAFT. These override the radius_* and tail half_depth values written below.",
   "_note_tune": "JOHN 2026-12-06: 'Too thick' on the 41 mm first rolls, then 'It should be not as thick as the roll beneath it'. packing_roll 0.44 gives 24 mm: the top section is pulled tight and sleek (panel 5's upper rolls are narrow and glossy, about 13 px = 24 mm). packing_side_roll 0.10 (John's earlier choice) gives 29 mm, so the side roll beneath is the fuller one. Both stay over the tails' 22 to 23 mm depth."
  },
- "stage": 2
+ "stage": 2,
+ "side_sheet": {
+  "th_mm": 4.0,
+  "from_deg": 20.0,
+  "to_deg": 125.0,
+  "hang_mm": 150.0,
+  "_note": "JOHN 2026-12-06: a second sheet for the sides, beneath the plates. th 4 mm from the hair count: 13,400 side hairs a side (66 mm2 of 79 um hair) hanging loose (packing about 0.15, Goldstein 2012) over a curtain about 110 mm round. from_deg 20 MEASURED on panel 2: the neck shows between the curtains 30 to 35 px = 55 to 65 mm wide under the join, so about 30 mm each side of centre (20 deg round the neck). hang 150 mm below the join: panel 2's side hair reaches the shoulders (bottom of the panel). to_deg 125 DRAFT (in front of the ear)."
+ }
 }

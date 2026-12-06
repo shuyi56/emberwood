@@ -305,9 +305,18 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
     off = np.where(combed, B['left_down']['combed_up_mm'], off)
     off = np.where(bare, 0.0, off) * MM
     R0 = Rf + off
-    if B.get('stage', 5) < 4:                                                 # step 2: the hair left down hangs plumb from its widest point
+    if B.get('stage', 5) < 4:
+        # step 2: the side hair is a second sheet under the plates (John 2026-12-06 "Add a second sheet of hair beneath the
+        # current plates for the sides"). It lies on the scalp under them, and below the head's widest point it hangs plumb
+        # as a curtain each side of the neck, down to its length; the nape between the curtains is bare (panel 2).
+        cu = B['side_sheet']; aph = np.abs(PH)
         Rh = np.maximum.accumulate(np.where(z <= zs, Rf, 0.0), axis=0)
-        R0 = np.where(mid, Rh + B['left_down']['over_scalp_mm'] * MM, R0)
+        inside = (aph >= np.radians(cu['from_deg'])) & (aph <= np.radians(cu['to_deg'])) & (z > -cu['hang_mm'])
+        soft = np.clip((aph - np.radians(cu['from_deg'])) / np.radians(8), 0, 1) * np.clip((z + cu['hang_mm']) / 15.0, 0, 1)
+        curtain = mid & inside
+        R0 = np.where(curtain, Rh + cu['th_mm'] * MM * np.sqrt(soft), R0)
+        bare = bare | (mid & ~inside)
+        mid = curtain
     Rn = R0
     for ho, zt in ((B['hollow'], 0.0), (B['hollow2'], -t2)):
         zh = z - zt; reg = ((drape | top) if zt == 0 else mid) & back
