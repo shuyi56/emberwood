@@ -133,7 +133,7 @@ def roll_z_mm(phi, ro):
     return ro['start_up_mm'] * (1 - (1 - u) ** ro['shape_p'])
 
 
-def tube(C, R, step=0.3, normal=None, turn=None, hug=None):
+def tube(C, R, step=0.3, normal=None, turn=None, hug=None, cap0=True):
     """Points and normals of a tube round the centre curve C [k, 3] with radii R [k] or [k, 2] (across, deep), and each
     point's (arc length, angle).
     A ribbon (John 2026-12-06: "it begins as sheets at the top and becomes rods as it twists"): normal [k, 3] is the
@@ -146,7 +146,7 @@ def tube(C, R, step=0.3, normal=None, turn=None, hug=None):
     if normal is not None:
         normal = np.stack([np.interp(sn, s0, normal[:, j]) for j in range(3)], 1); turn = np.interp(sn, s0, turn); hug = np.interp(sn, s0, hug)
     n_around = int(2 * np.pi * R.max() / (step * MM)) + 8
-    capl = np.minimum(np.minimum(sn, sn[-1] - sn) / max(float(np.min(R[[0, -1]])), 1e-9), 1.0)
+    capl = np.minimum(np.minimum(sn if cap0 else np.full_like(sn, 1e9), sn[-1] - sn) / max(float(np.min(R[[0, -1]])), 1e-9), 1.0)
     capk = np.sqrt(np.clip(1 - (1 - capl) ** 2, 0.0, 1)) + 1e-3                # rounded ends
     R = R * (capk if R.ndim == 1 else capk[:, None])
     T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
@@ -212,7 +212,7 @@ def forms(B, tie, sdf, HR, SH):
             Crod = C.copy(); Crod[:160] = Cs + (rs[:160] + over[:160])[:, None] * rad[:160]
             Crod = np.stack([gaussian_filter1d(Crod[:, j], 2.0, mode='nearest') for j in range(3)], 1)
             out[nm] = dict(C=Crod, R=rs, twist_deg=sg * ro['strand_deg'],
-                           flat=dict(C=Cs, n=rad[:160], w=rb_['w_top_mm'] * MM * (1 - sm[:160]), th=rb_['th_top_mm'] * MM, side=sg))
+                           flat=dict(C=Cs, n=rad[:160], w=rb_['w_top_mm'] * MM * (1 - sm[:160]), th=rb_['th_top_mm'] * MM, side=sg, r=rs[:160]), draw_from=150)
         elif rb_:
             # the sheet that turns into the rod: flat (w_top x th_top) on the head down to twist_from, then over
             # twist_from..join it turns half a turn about its own line (the side edge rolls over, outward) and closes to
@@ -350,25 +350,36 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
             sk_ = RegularGridInterpolator((SH['zf'][::-1], SH['phf']), SH['Rskin'][::-1], bounds_error=False, fill_value=None)
             s0_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(fz['C'], axis=0), axis=1))]; sn_ = np.linspace(0, s0_[-1], int(s0_[-1] / (0.3 * MM)) + 2)
             fz = dict(fz, C=np.stack([np.interp(sn_, s0_, fz['C'][:, j]) for j in range(3)], 1), n=np.stack([np.interp(sn_, s0_, fz['n'][:, j]) for j in range(3)], 1),
-                      w=np.interp(sn_, s0_, fz['w']))                                # (rows closer than a pixel: no gaps)
+                      w=np.interp(sn_, s0_, fz['w']), r=np.interp(sn_, s0_, fz['r']))                                # (rows closer than a pixel: no gaps)
             Cs = fz['C']; T_ = np.gradient(Cs, axis=0); T_ /= np.linalg.norm(T_, axis=1, keepdims=True)
             a_ = np.cross(T_, fz['n']); a_ /= np.maximum(np.linalg.norm(a_, axis=1, keepdims=True), 1e-9)
             pref = np.array([-fz['side'] * 0.5, 0, 1.0]); a_ *= np.sign(a_ @ pref + 1e-9)[:, None]   # toward the sheet: up and in
-            ks = np.where(fz['w'] > 1 * MM)[0]
-            if len(ks) > 2:
-                nu = int(fz['w'].max() / (0.3 * MM)) + 2; uu = np.linspace(0, 1, nu)
-                G = Cs[ks, None] + a_[ks, None] * (fz['w'][ks, None, None] * uu[None, :, None])
-                q = G - np.array([0, SH['yc'], 0]); phq = np.arctan2(q[..., 0], q[..., 1])
-                edge = np.clip(np.minimum(uu, 1 - uu) * fz['w'][ks, None] / fz['th'] * 2, 0, 1)    # (rounded long edges)
-                rr = sk_(np.stack([G[..., 2].ravel(), phq.ravel()], 1)).reshape(phq.shape) + B['left_down']['over_scalp_mm'] * MM + fz['th'] * np.sqrt(edge)
-                G = np.stack([rr * np.sin(phq), SH['yc'] + rr * np.cos(phq), G[..., 2]], 2)
-                Ng = np.cross(np.gradient(G, axis=1), np.gradient(G, axis=0)); Ng /= np.maximum(np.linalg.norm(Ng, axis=2, keepdims=True), 1e-12)
-                radq = np.stack([np.sin(phq), np.cos(phq), 0 * phq], 2); Ng *= np.sign((Ng * radq).sum(2, keepdims=True) + 1e-9)
-                acr = fz['w'][ks, None] * uu[None, :] / MM
-                alb_f = CLAY_HAIR * (1 - 0.12 * (0.5 + 0.5 * np.cos(2 * np.pi * acr / 7.0)) ** 2)        # strands run along the sheet
-                ok_ = np.isfinite(G).all(2)
-                splat(G[ok_], Ng[ok_], alb_f[ok_], 3)
-        Pp, Nn, s, th, Rr, tq, yb = tube(fm['C'], fm['R'], normal=fm.get('normal'), turn=fm.get('turn'), hug=fm.get('hug'))
+            # John 2026-12-06 "Merge the two properly, the plate and the roll": one surface. Across the roll line (a = 0) the
+            # height over the skull is the soft union of the sheet (th, on the inner side, rounded at its inner edge) and the
+            # rod (a circle of radius r standing on the skull at the line), so the sheet's top runs up over the rod in one
+            # piece. Soft union: smax(a, b) = (a + b + sqrt((a - b)^2 + k^2)) / 2 with k = 4 mm.
+            rmax, wmax = fz['r'].max(), fz['w'].max(); k_ = 4 * MM
+            na = int((rmax + wmax) / (0.3 * MM)) + 2; acr = np.linspace(-rmax, wmax, na)
+            A = acr[None, :]; w_ = fz['w'][:, None]; r_ = fz['r'][:, None]; th_ = fz['th']
+            ein = np.clip((w_ - A) / (0.5 * th_), 0, 1); hs = np.where((A >= -0.5 * th_) & (A <= w_), th_ * np.sqrt(ein), 0.0)
+            hr = np.where(np.abs(A) < r_, r_ + np.sqrt(np.maximum(r_ ** 2 - A ** 2, 0)), 0.0)
+            hh = 0.5 * (hs + hr + np.sqrt((hs - hr) ** 2 + k_ ** 2)) - 0.5 * k_
+            valid = (hh > 0.3 * MM) & (A >= -r_ * 0.999) & (A <= w_)
+            G = Cs[:, None] + a_[:, None] * A[..., None]
+            q = G - np.array([0, SH['yc'], 0]); phq = np.arctan2(q[..., 0], q[..., 1])
+            rr = sk_(np.stack([G[..., 2].ravel(), phq.ravel()], 1)).reshape(phq.shape) + B['left_down']['over_scalp_mm'] * MM + hh
+            G = np.stack([rr * np.sin(phq), SH['yc'] + rr * np.cos(phq), G[..., 2]], 2)
+            Ng = np.cross(np.gradient(G, axis=1), np.gradient(G, axis=0)); Ng /= np.maximum(np.linalg.norm(Ng, axis=2, keepdims=True), 1e-12)
+            radq = np.stack([np.sin(phq), np.cos(phq), 0 * phq], 2); Ng *= np.sign((Ng * radq).sum(2, keepdims=True) + 1e-9)
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Cs, axis=0), axis=1))][:, None] / MM
+            onrod = np.clip((hr - hs) / (2 * MM), 0, 1)                            # strands along the sheet, twisted on the rod
+            st_sheet = (0.5 + 0.5 * np.cos(2 * np.pi * A / MM / 7.0)) ** 2
+            ang = np.arctan2(np.maximum(hh - r_, -r_), A); st_rod = (0.5 + 0.5 * np.cos(7 * (ang - sl * np.tan(np.radians(abs(fm['twist_deg']))) / np.maximum(r_ / MM, 1)))) ** 3
+            alb_f = CLAY_HAIR * (1 - 0.12 * (1 - onrod) * st_sheet - 0.22 * onrod * st_rod)
+            ok_ = valid & np.isfinite(G).all(2)
+            splat(G[ok_], Ng[ok_], alb_f[ok_], 3)
+        df = fm.get('draw_from', 0)                                             # (a merged roll: its tube is drawn only past the join)
+        Pp, Nn, s, th, Rr, tq, yb = tube(fm['C'][df:], fm['R'][df:], normal=fm.get('normal'), turn=fm.get('turn'), hug=fm.get('hug'), cap0=(df == 0))
         if fm.get('turn') is not None:
             # where the ribbon lies flat it lies ON the hair: each point goes to the hair's surface under it plus its height in
             # the section, so the sheet follows the skull's curves both ways (blended out as it turns over into the rod)
