@@ -1,9 +1,48 @@
 {
  "_about": "Panel 2 of ref9/steps-john-9.png (the topsy rolls) as solid forms. mm from the tie unless said. Sizes from the panel's 10 mm grid (roll-sandbox/panel2-10mm-grid.png) and earlier tries' measurements.",
- "sheet": {"over_scalp_mm": 6.0, "over_hair_mm": 8.0, "_note": "DRAFT thicknesses: half_up PILE_MM (1.5 to 6) for combed hair on skin, a little more where it lies over the hair left down"},
- "hollow": {"half_width_per_mm_up": 0.375, "top_mm": 55.0, "floor_mm": 1.5, "_note": "MEASURED panel 2: 15 mm wide 20 mm over the join, 30 mm at 40 mm"},
- "rolls": {"deg": 36.0, "len_mm": 63.0, "radius_outer_mm": 11.0, "radius_tie_mm": 13.0, "into_tail_mm": 30.0, "tail_off_mm": 9.0, "end_off_mm": 10.0, "bend": 0.25, "sunk": 0.4,
-           "strand_deg": 17.0, "_note": "MEASURED panel 2: 36 deg off level, 63 mm long, 16 to 22 mm thick, strands 17 deg off the roll's line. Radii 11 to 13 mm are JOHN 2026-12-06 (thicker), over the measured 8 to 11. into_tail and tail_off (where each roll ends inside the tail) are DRAFT. bend and sunk (how far the tube sits into the sheet, in radii) are DRAFT"},
- "tail": {"len_mm": 150.0, "half_width_mm": [22.0, 27.0], "half_depth_mm": 13.0, "start_below_mm": 2.0, "_note": "MEASURED: about 40 mm wide under the join (panel 2), 55 mm at 100 mm down (try 30's column)"},
- "left_down": {"over_scalp_mm": 4.0, "_note": "the hair left down under the rolls, lying on the head; its hanging lengths are not in this blockout"}
+ "sheet": {
+  "over_scalp_mm": 6.0,
+  "over_hair_mm": 8.0,
+  "_note": "DRAFT thicknesses: half_up PILE_MM (1.5 to 6) for combed hair on skin, a little more where it lies over the hair left down"
+ },
+ "hollow": {
+  "half_width_per_mm_up": 0.375,
+  "top_mm": 55.0,
+  "floor_mm": 1.5,
+  "_note": "MEASURED panel 2: 15 mm wide 20 mm over the join, 30 mm at 40 mm"
+ },
+ "rolls": {
+  "deg": 36.0,
+  "len_mm": 63.0,
+  "radius_outer_mm": 11.0,
+  "radius_tie_mm": 13.0,
+  "into_tail_mm": 30.0,
+  "tail_off_mm": 9.0,
+  "end_off_mm": 10.0,
+  "bend": 0.25,
+  "sunk": 0.4,
+  "strand_deg": 17.0,
+  "_note": "MEASURED panel 2: 36 deg off level, 63 mm long, 16 to 22 mm thick, strands 17 deg off the roll's line. Radii 11 to 13 mm are JOHN 2026-12-06 (thicker), over the measured 8 to 11. into_tail and tail_off (where each roll ends inside the tail) are DRAFT. bend and sunk (how far the tube sits into the sheet, in radii) are DRAFT",
+  "start_az_deg": 97.0,
+  "start_up_mm": 58.0,
+  "radius_temple_mm": 7.0,
+  "over_mm": 8.0,
+  "_note_temple": "JOHN 2026-12-06: 'Build the full curve tube from the temples'. start_az 97 deg = the temple, 25 mm ahead of the ear on this head (frontotemporal region lies in front of and above the ear's root, Farkas ft); start_up 58 mm, just under the parting (61 mm), puts the centre line 37 mm up at 60 mm out, panel 2's measured roll line. radius_temple 7 mm and over_mm 8 (the left roll lifts over the right where they cross) are DRAFT.",
+  "shape_p": 3.0,
+  "_note_shape": "shape_p 3.0 MEASURED-FIT: the line is 39 mm up at 60 mm out and 32 deg off level 15 to 45 mm out (panel 2: 37 mm, 36 deg); sin() gave 27 mm and 24 deg, p 2.2 gave 33 mm and 28 deg"
+ },
+ "tail": {
+  "len_mm": 150.0,
+  "half_width_mm": [
+   22.0,
+   27.0
+  ],
+  "half_depth_mm": 13.0,
+  "start_below_mm": 2.0,
+  "_note": "MEASURED: about 40 mm wide under the join (panel 2), 55 mm at 100 mm down (try 30's column)"
+ },
+ "left_down": {
+  "over_scalp_mm": 4.0,
+  "_note": "the hair left down under the rolls, lying on the head; its hanging lengths are not in this blockout"
+ }
 }
