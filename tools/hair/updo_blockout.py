@@ -212,7 +212,7 @@ def forms(B, tie, sdf, HR, SH):
             Crod = C.copy(); Crod[:160] = Cs + (rs[:160] + over[:160])[:, None] * rad[:160]
             Crod = np.stack([gaussian_filter1d(Crod[:, j], 2.0, mode='nearest') for j in range(3)], 1)
             out[nm] = dict(C=Crod, R=rs, twist_deg=sg * ro['strand_deg'],
-                           flat=dict(C=Cs, n=rad[:160], w=rb_['w_top_mm'] * MM * (1 - sm[:160]), th=rb_['th_top_mm'] * MM, side=sg, r=rs[:160]), draw_from=150)
+                           flat=dict(C=Cs, n=rad[:160], w=rb_['w_top_mm'] * MM * (1 - sm[:160]), th=rb_['th_top_mm'] * MM, side=sg, r=rs[:160]), draw_from=None)
         elif rb_:
             # the sheet that turns into the rod: flat (w_top x th_top) on the head down to twist_from, then over
             # twist_from..join it turns half a turn about its own line (the side edge rolls over, outward) and closes to
@@ -379,6 +379,8 @@ def draw_view(head, B, F, SH, tie, az, xbox, size):  # noqa: C901
             ok_ = valid & np.isfinite(G).all(2)
             splat(G[ok_], Ng[ok_], alb_f[ok_], 3)
         df = fm.get('draw_from', 0)                                             # (a merged roll: its tube is drawn only past the join)
+        if df is None:
+            continue                                                          # (it ends inside the tail)
         Pp, Nn, s, th, Rr, tq, yb = tube(fm['C'][df:], fm['R'][df:], normal=fm.get('normal'), turn=fm.get('turn'), hug=fm.get('hug'), cap0=(df == 0))
         if fm.get('turn') is not None:
             # where the ribbon lies flat it lies ON the hair: each point goes to the hair's surface under it plus its height in
