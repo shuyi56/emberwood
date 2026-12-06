@@ -141,9 +141,11 @@
    "in_lift_mm": 3.0,
    "squeeze": 0.75,
    "_note": "JOHN 2026-12-06 'Tuck it in now'. A topsy-tail tuck of the short gathered tail: from the gather (22 mm under the join, on the old tail) up over the old tail and the crossing (6 mm over the join), down into the opening at 32 mm (the hollow is 40 mm wide there, opened for the tail: it squeezes to 75%) and its end 12 mm further in, behind the crossing. The path's length is checked against the tail's 65 mm (printed). Heights DRAFT from panel 4.",
-   "behind_z_mm": 4.0,
+   "behind_z_mm": 0.0,
    "out_z_mm": -34.0,
-   "_note_len": "The full tuck path (gather, over the crossing, into the opening at 22 mm, 8 mm in) is 81 mm; the tail has 65 mm (panel 2), so it ends where its length runs out, its tip at the opening's lip. MEASURED path vs length."
+   "_note_len": "The full tuck path (gather, over the crossing, into the opening at 22 mm, 8 mm in) is 81 mm; the tail has 65 mm (panel 2), so it ends where its length runs out, its tip at the opening's lip. MEASURED path vs length.",
+   "from_behind": true,
+   "_note_back": "JOHN 2026-12-06 'Back tuck, you should be able to see the rolls': the tail goes up from the gather under the crossing (between it and the scalp, at the join) and its end comes up into the opening at 22 mm, so the rolls lie over it and stay in view."
   }
  },
  "sizing": {

@@ -348,6 +348,11 @@ def forms(B, tie, sdf, HR, SH):
                 # John 2026-12-06 "Tuck it in now": the gathered tail is short (65 mm), so it goes up over the old tail and the
                 # crossing and its end is pushed down into the opening; it ends there, hidden behind the crossing
                 K = K[:3] + [(fl['in_z_mm'] - fl['end_dip_mm'], skin(fl['in_z_mm'] - fl['end_dip_mm']) + hs + 1 * MM)]
+                if fl.get('from_behind'):
+                    # John 2026-12-06 "Back tuck, you should be able to see the rolls": the tail goes in from behind: up under
+                    # the crossing, between it and the scalp, and its end comes up into the opening, the rolls over it
+                    zb_ = fl['behind_z_mm']
+                    K = [K[0], (zb_, min(skin(zb_) + hs + 1 * MM, r_x[1] - rr_x - hs)), (fl['in_z_mm'], skin(fl['in_z_mm']) + hs + 1 * MM)]
             Kz = np.array([k[0] for k in K]) * MM + tie[2]; Ky = np.array([k[1] for k in K])
             ch = np.r_[0, np.cumsum(np.hypot(np.diff(Kz), np.diff(Ky)))]
             from scipy.interpolate import CubicSpline
