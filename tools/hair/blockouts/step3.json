@@ -116,7 +116,7 @@
   "_note_open": "same rule for the side rolls' opening, 44 mm wide at 35 mm over the second tie (it passes the first tail and the side hair)"
  },
  "tail2": {
-  "len_mm": 220.0,
+  "len_mm": 65.0,
   "half_width_mm": [
    9.0,
    16.0
@@ -128,8 +128,8 @@
   "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT",
   "hairs": 26800,
   "packing": 0.6,
-  "end_taper": 0.35,
-  "_note_len": "JOHN 2026-12-06 'The second tail has no ends'. MEASURED from the creator's side hair: 300 mm long (median), and the pull from its roots to the gather is about 80 mm (step2-sides-diagnosis.png), so the tail is 220 mm. Its last 35% thins as the hairs end (cut ends of a layered length, to 20% of the width): DRAFT."
+  "end_taper": 0.5,
+  "_note_len": "JOHN 2026-12-06 'second tail much shorter than first' (after 220 mm from the creator's 300 mm hair). MEASURED panel 2 instead: the side hair is the shorter layer. Its locks root about 30 mm over the join and end 95 mm under it, so they hang about 145 mm over the head's curve. The pull from root to the gather takes about 80 mm, which leaves 65 mm of tail, against the first tail's 150. Its last half thins to the ends. This overrides the creator's 300 mm side length (the creator's style is not layered): noted per the hair rule (creator vs measurement)."
  },
  "sizing": {
   "hair_um": 79.0,
