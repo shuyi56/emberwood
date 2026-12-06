@@ -57,7 +57,7 @@ def size_tubes(B):
         r = 0.5 * dia(n, phi); ro = B[key]
         ro['radius_tie_mm'] = r; ro['radius_outer_mm'] = S['outer_frac'] * r       # (hair joins the roll along its length)
     fan = bool(B.get('side_fan')) and B.get('stage', 5) < 4                      # (step 2 fan: the sides' spare length joins the first tail)
-    for key, n in (('tail', S['hairs_first'] + (S['hairs_sides'] if fan else 0)), ('tail2', S['hairs_first'] + S['hairs_sides'])):
+    for key, n in (('tail', S['hairs_first']), ('tail2', S['hairs_first'] + S['hairs_sides'])):
         ta = B[key]; A = n * a1 / S['packing_tail']; w = 2 * ta['half_width_mm'][1]
         ta['half_depth_mm'] = 2 * A / (np.pi * w)                                # (ellipse: A = pi/4 * w * depth)
     B['rolls2']['ride_mm'] = 2 * B['tail']['half_depth_mm']                       # the side rolls wrap over the first tail
@@ -291,7 +291,7 @@ def forms(B, tie, sdf, HR, SH):
                 Rl = rL * np.interp(np.linspace(0, 1, 120), [0, 0.12, 0.85, 1.0], [0.5, 1.0, 1.0, 0.6])
                 out['lock_%s%d' % ('l' if sg < 0 else 'r', i)] = dict(C=Cl, R=Rl, twist_deg=sg * sl['strand_deg'])
     # the first tail runs into the second tie (panel 4: it is gathered with the sides); the second tail hangs from it
-    for nm, ta, tz, pair in (('tail', B['tail'], tie[2], 'roll'),) + ((('tail2', B['tail2'], tie2[2], 'side'),) if B.get('stage', 5) >= 4 else ()):
+    for nm, ta, tz, pair in (('tail', B['tail'], tie[2], 'roll'),) + ((('tail2', B['tail2'], tie2[2], 'side'),) if (B.get('stage', 5) >= 4 or B.get('side_fan')) else ()):
         n = 200; s = np.linspace(0, 1, n)
         Z = tz - (ta['start_below_mm'] + s * ta['len_mm']) * MM; X = np.zeros(n)
         hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
@@ -300,7 +300,10 @@ def forms(B, tie, sdf, HR, SH):
         Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
         # John 2026-12-06: "the tail should be fit inside the rolls": it comes out of the crossing at the rolls' own depth
         # (the mean depth of the two roll centres where they cross), not from under them
-        Yx = 0.5 * (out[pair + '_left']['C'][160, 1] + out[pair + '_right']['C'][160, 1])
+        if pair + '_left' in out:
+            Yx = 0.5 * (out[pair + '_left']['C'][160, 1] + out[pair + '_right']['C'][160, 1])
+        else:                                                                 # (step 2 fan: no side rolls; the second tail starts on the first tail's back)
+            t1_ = out['tail']; Yx = float(np.interp(tz, t1_['C'][::-1, 2], t1_['C'][::-1, 1])) + float(t1_['R'][:, 1].max()) * 0.5 + hd[0]
         Y[0] = max(Yx, Y[0])
         Y = np.maximum(Y, Y[0] - (Z[0] - Z) * np.tan(np.radians(ta.get('fall_in_deg', 20.0))))   # it falls in at most this steeply to the neck, then lies on it
         Yc_ = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
@@ -435,12 +438,13 @@ def sheet_surface(rb, B, tie, scalp_tree, fine=0.4):
         rph = np.arctan2(rt[:, 0], rt[:, 1] - yc); rz = (rt[:, 2] - tie[2]) / MM; rr = np.hypot(rt[:, 0], rt[:, 1] - yc) / MM
         sd = (np.abs(rph) < np.radians(fa['max_az_deg'])) & (rz < np.minimum(roll_z_mm(rph, ro) - ro['radius_outer_mm'], part))
         tb = np.radians(np.arange(-40.0, 92.0, 2.0)); rbins = np.arange(0.0, 182.0, 2.0)
-        ag = Rf / MM * np.abs(PH); rho_g = np.hypot(ag, z); th_g = np.arctan2(z, ag)
+        zg = fa.get('gather_below_mm', 0.0)                                   # (John: "I don't see the second tail": the fan gathers at its own tie, under the join)
+        ag = Rf / MM * np.abs(PH); rho_g = np.hypot(ag, z + zg); th_g = np.arctan2(z + zg, ag)
         from scipy.interpolate import RegularGridInterpolator as RGI
         tfan = np.zeros_like(Rf); fan_info = {}
         for sg in (-1.0, 1.0):
             m = sd & (np.sign(rph) == sg); w = B['sizing']['hairs_sides'] / 2 / max(int(m.sum()), 1)
-            H, _, _ = np.histogram2d(np.arctan2(rz[m], rr[m] * np.abs(rph[m])), np.hypot(rr[m] * np.abs(rph[m]), rz[m]), bins=(tb, rbins)); H = gaussian_filter(H * w, (fa['smooth_deg'] / 2.0, 2.0), mode='constant')
+            H, _, _ = np.histogram2d(np.arctan2(rz[m] + zg, rr[m] * np.abs(rph[m])), np.hypot(rr[m] * np.abs(rph[m]), rz[m] + zg), bins=(tb, rbins)); H = gaussian_filter(H * w, (fa['smooth_deg'] / 2.0, 2.0), mode='constant')
             N = np.cumsum(H[:, ::-1], axis=1)[:, ::-1] / (tb[1] - tb[0])        # hairs per radian rooted at or beyond rho
             f = RGI((0.5 * (tb[1:] + tb[:-1]), rbins[:-1]), N, bounds_error=False, fill_value=0.0)
             side = (np.sign(PH) == sg) | (PH == 0)
