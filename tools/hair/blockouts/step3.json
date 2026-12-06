@@ -77,7 +77,9 @@
   "half_depth_mm": 9.0,
   "start_below_mm": -8.0,
   "_note": "MEASURED: about 40 mm wide under the join (panel 2), 55 mm at 100 mm down (try 30's column); depth from the hair count (size_tubes)",
-  "_note_knot": "start_below -8: the tail starts 8 mm over the join so its rounded top takes in both rods' ends (they run on inside it); the two rod stubs crossing in the open read as a knot (John 2026-12-06 'fix the knot at the tail')"
+  "_note_knot": "start_below -8: the tail starts 8 mm over the join so its rounded top takes in both rods' ends (they run on inside it); the two rod stubs crossing in the open read as a knot (John 2026-12-06 'fix the knot at the tail')",
+  "end_taper": 0.35,
+  "_note_end": "end_taper 0.35 (the old tail's ends thin too, as the second tail's): DRAFT"
  },
  "left_down": {
   "over_scalp_mm": 4.0,
@@ -114,7 +116,7 @@
   "_note_open": "same rule for the side rolls' opening, 44 mm wide at 35 mm over the second tie (it passes the first tail and the side hair)"
  },
  "tail2": {
-  "len_mm": 150.0,
+  "len_mm": 220.0,
   "half_width_mm": [
    9.0,
    16.0
@@ -125,7 +127,9 @@
   "fall_in_deg": 20.0,
   "_note_fall": "fall_in_deg 20: how steeply the tail swings in from the tie to lie on the neck; panel 9's side view (bun close on the nape) and panel 5's tail lying on the neck. DRAFT",
   "hairs": 26800,
-  "packing": 0.6
+  "packing": 0.6,
+  "end_taper": 0.35,
+  "_note_len": "JOHN 2026-12-06 'The second tail has no ends'. MEASURED from the creator's side hair: 300 mm long (median), and the pull from its roots to the gather is about 80 mm (step2-sides-diagnosis.png), so the tail is 220 mm. Its last 35% thins as the hairs end (cut ends of a layered length, to 20% of the width): DRAFT."
  },
  "sizing": {
   "hair_um": 79.0,
@@ -192,5 +196,9 @@
   ],
   "mm_per_px": 1.84,
   "_note": "panel 3's crossing at (72, 82) px, scale as panel 2 (same framing). DRAFT"
- }
+ },
+ "zbox_mm": [
+  -260,
+  130
+ ]
 }

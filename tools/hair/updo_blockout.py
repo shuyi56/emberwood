@@ -297,6 +297,9 @@ def forms(B, tie, sdf, HR, SH):
         hw = (ta['half_width_mm'][0] + (ta['half_width_mm'][1] - ta['half_width_mm'][0]) * np.clip(s / 0.67, 0, 1)) * MM
         gth = 0.8 + 0.2 * np.clip(s * ta['len_mm'] / 15.0, 0, 1)               # gathered at its tie, full 15 mm below
         hw = hw * gth; hd = ta['half_depth_mm'] * MM * gth
+        if ta.get('end_taper'):                                               # (John 2026-12-06 "the second tail has no ends": the hair's ends thin it to a point)
+            e_ = np.clip((s - (1 - ta['end_taper'])) / ta['end_taper'], 0, 1); e_ = 1 - 0.8 * e_ ** 1.5
+            hw = hw * e_; hd = hd * (0.3 + 0.7 * e_)
         Y = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
         # John 2026-12-06: "the tail should be fit inside the rolls": it comes out of the crossing at the rolls' own depth
         # (the mean depth of the two roll centres where they cross), not from under them
@@ -312,6 +315,12 @@ def forms(B, tie, sdf, HR, SH):
         Y[0] = Yx if ta.get('tuck') else max(Yx, Y[0])
         Y = np.maximum(Y, Y[0] - (Z[0] - Z) * np.tan(np.radians(ta.get('fall_in_deg', 20.0))))   # it falls in at most this steeply to the neck, then lies on it
         Yc_ = np.interp(Z, SH['back_z'][::-1], SH['back_y'][::-1]) + hd
+        lo = Z < SH['back_z'].min() + 5 * MM
+        if lo.any():                                                          # (below the head's field: lie on the body's back, from the body's distance field)
+            ys_ = np.linspace(-0.2, 1.2, 281); pts = np.stack([np.zeros((lo.sum(), len(ys_))), ys_[None].repeat(lo.sum(), 0), Z[lo][:, None].repeat(len(ys_), 1)], 2).reshape(-1, 3)
+            dd_, _ = HR._sample(sdf, pts); inside = dd_.reshape(lo.sum(), len(ys_)) < 0
+            yb_ = np.where(inside.any(1), ys_[np.where(inside, np.arange(len(ys_))[None], -1).max(1)], -1.0)
+            Yc_[lo] = np.maximum(Yc_[lo], yb_ + hd[lo] + 1 * MM)
         for _ in range(3):                                                    # (a hair column bends gently: smooth, then keep it out of the body)
             Y = np.maximum(gaussian_filter1d(Y, 20.0, mode='nearest'), Yc_)
         out[nm] = dict(C=np.stack([X, Y, Z], 1), R=np.stack([hw, hd], 1), twist_deg=0.0)
@@ -714,6 +723,8 @@ def main():
     tm = {}; t0 = time.time()
     S = np.load(inp, allow_pickle=True); tie = np.asarray(S['tie'], float); head, cache = str(S['head']), str(S['cache'])
     B = size_tubes(json.load(open(bfile)))
+    global ZBOX
+    ZBOX = tuple(B.get('zbox_mm', ZBOX))                                     # (a longer tail needs a taller frame)
     import root_solve as RS
     from scipy.spatial import cKDTree
     HR = RS.HR; sdf = HU.body_sdf(head, cache)
