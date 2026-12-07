@@ -64,7 +64,7 @@ const fs = require('fs'), path = require('path');
     const ears = (S.ears || []).filter((m) => m.visible && m.geometry.index);
     return {
       head: mesh(S.head, ['uv1', 'skinRest', 'skinZones', 'sssMask']),
-      restBaked: S.B && S.B.ref ? Array.from(S.B.ref) : null,      // (the rest the patterns were baked at, which every shape keeps)
+      restBaked: S.B && S.B.ref && S.B.ref.length === S.head.geometry.attributes.position.count * 3 ? Array.from(S.B.ref) : null,      // (the rest the patterns were baked at, which every shape keeps; left out when the head's points no longer match it, as with the sculpt's own nose and eyes, and the port then uses the head's own skinRest)
       eyes: S.eyes.map((m) => Object.assign(mesh(m), { map: texPng(m.material.map),
         mat: { roughness: m.material.roughness, clearcoat: m.material.clearcoat, clearcoatRoughness: m.material.clearcoatRoughness, ior: m.material.ior, specularIntensity: m.material.specularIntensity } })),
       ears: ears.map((m) => Object.assign(mesh(m), { mat: { color: col(m.material.color), roughness: m.material.roughness } })),
