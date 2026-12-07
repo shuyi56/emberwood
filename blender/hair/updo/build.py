@@ -46,10 +46,10 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 # Frizz Hair Curves, which offsets every point at random; a real hair is smooth at that scale (bending stiffness:
 # a lone hair holds a shape over 45 mm, ponytail recipe). Frizz is off for the body of the hair (frizz_mm 0); the
 # only disorder left is Hair Curves Noise at a long wavelength (scale 18 /m, about 55 mm).
-REF = dict(cap=dict(dup=90, dup_mm=2.0, clump_mm=8.0, clump=0.5, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
-           bun=dict(dup=70, dup_mm=2.2, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+REF = dict(cap=dict(dup=90, dup_mm=2.0, trim_mm=25.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+           bun=dict(dup=70, dup_mm=2.2, trim_mm=15.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
-           free=dict(dup=8, dup_mm=1.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
+           free=dict(dup=8, dup_mm=0.8, trim_mm=20.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 
 
 def key_of(*parts):
@@ -65,7 +65,7 @@ def load_hair_nodes(bpy):
     if not os.path.exists(lib):
         import glob
         lib = glob.glob(os.path.join(os.path.dirname(bpy.__file__), '**', 'procedural_hair_node_assets.blend'), recursive=True)[0]
-    want = ['Duplicate Hair Curves', 'Clump Hair Curves', 'Frizz Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile']
+    want = ['Duplicate Hair Curves', 'Clump Hair Curves', 'Frizz Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
     with bpy.data.libraries.load(lib) as (src, dst):
         dst.node_groups = [n for n in src.node_groups if n in want]
     return {g.name: g for g in bpy.data.node_groups if g.name in want}
@@ -106,10 +106,14 @@ def steps_for(P, seed):
     s = [('Duplicate Hair Curves', {'Amount': P['dup'], 'Radius': P['dup_mm'] * mm, 'Seed': seed})]
     if P['clump'] > 0:
         s.append(('Clump Hair Curves', {'Factor': P['clump'], 'Shape': P['clump_shape'], 'Guide Distance': P['clump_mm'] * mm,
-                                        'Existing Guide Map': False, 'Preserve Length': True}))
+                                        'Existing Guide Map': False, 'Preserve Length': False}))      # True buckles a hair pulled sideways into a zigzag (the braids at the temple, b04-b06)
     s.append(('Hair Curves Noise', {'Distance': P['noise_mm'] * mm, 'Scale': P.get('noise_scale', 60.0), 'Seed': seed + 1, 'Preserve Length': True}))
     if P['frizz_mm'] > 0:
         s.append(('Frizz Hair Curves', {'Distance': P['frizz_mm'] * mm, 'Seed': seed + 2, 'Preserve Length': True}))
+    if P.get('trim_mm', 0) > 0:
+        # a lock's hairs end at different lengths (Trim takes up to trim_mm off each tip at random); without it every
+        # copy of a guide ends where the guide ends and the lock is cut square (the stepped blocks in b04)
+        s.insert(1, ('Trim Hair Curves', {'Replace Length': False, 'Length Factor': 1.0, 'Random Offset': P['trim_mm'] * mm, 'Seed': seed + 3}))
     s.append(('Set Hair Curve Profile', {'Radius': P['radius_mm'] * mm, 'Shape': 0.3}))
     return s
 

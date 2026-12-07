@@ -114,11 +114,12 @@ def main():
         import reflayers as RL
         Rg = np.load(a.ref); g = Rg['guides']; part = Rg['part']; bc = Rg['bun_centre']; br = float(Rg['bun_radius'])
         def layers():
-            Q, T, Hh = RL.flow_samples(g[part == 0], bc, S['surf'])
+            # the flow from the SOLID cards only: wisps lie across the main flow (baby hairs, face strands)
+            Q, T, Hh = RL.flow_samples(g[(part == 0) & Rg['solid']], bc, S['surf'])
             under, lam = RL.rooted(S['cap']['roots'], S['surf'], Q, T, Hh, bc, br)
             return dict(under=under, lam=lam, bun=RL.bun_shells(g[part == 1], bc))
-        Ly = SC.cached(a.cache, 'blender_ref_layers', [SC.arr_key(g, part, S['cap']['roots']), RL.STEP_MM, RL.MAX_MM, RL.K, RL.FAR_MM, RL.RISE_MM,
-                                                      RL.LAYER_MIN, RL.BUN_SHELLS, SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted), SC.fn_key(RL.bun_shells)], layers)
+        Ly = SC.cached(a.cache, 'blender_ref_layers', [SC.arr_key(g, part, Rg['solid'].astype(float), S['cap']['roots']), RL.STEP_MM, RL.MAX_MM, RL.K, RL.FAR_MM, RL.RISE_MM,
+                                                      RL.LAYER_MIN, RL.SMOOTH_MM, RL.BUN_SHELLS, SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted), SC.fn_key(RL.bun_shells)], layers)
         d.update(cap=g[part == 0] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Ly['bun'] * M_PER_HH, free=g[part == 2] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), 'roots')

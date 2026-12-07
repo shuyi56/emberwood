@@ -46,6 +46,8 @@ ALPHA_MIN = 0.35
 LOOSE_COVER = 0.45
 ALONG_MM = 2.0
 MIN_RUN_MM = 12.0
+WISP_RIDGE = 0.3          # a column of the atlas at least this full along the card is a strand's ridge
+WISP_SEP_MM = 1.2         # ridges nearer than this are one strand
 SOLID_COVER = 0.6         # islands at least this full of hair are solid locks (lines of constant u); the rest are wisps (chained runs)
 
 
@@ -134,6 +136,29 @@ def card_guides(H, spacing_mm):
                     if len(g) >= 4 and np.linalg.norm(np.diff(g, axis=0), axis=1).sum() * 1000 >= MIN_RUN_MM:
                         guides.append(g); card.append(ci)
             continue
+        # a wisp card. Its strands run the card's length; where they are near upright in the atlas (the thin-strand
+        # columns) each strand is a ridge of the alpha along u: one guide per ridge, from the strand's first hair to
+        # its last, bridging the alpha's breaks. (Chaining runs row to row broke every strand at each break: the
+        # wisps came out 35 mm long at the median on cards 100-250 mm long, and drew as lace at the temple, b04.)
+        colcov = np.where(has.any(0), keep.sum(0) / np.maximum(has.sum(0), 1), 0.0)
+        if len(cols) >= 3:
+            sm_ = np.convolve(colcov, np.ones(3) / 3, mode='same')
+            pk = [x for x in range(len(cols)) if sm_[x] >= WISP_RIDGE and sm_[x] == sm_[max(0, x - 2):x + 3].max()]
+            minsep = max(1, int(round(WISP_SEP_MM / max(px_mm, 1e-6)))); chosen = []
+            for x in sorted(pk, key=lambda x: -sm_[x]):
+                if all(abs(x - y) >= minsep for y in chosen):
+                    chosen.append(x)
+            if not chosen:
+                # an island of curved baby hairs (no column is a ridge): its three fullest columns stand for it.
+                # Chaining the alpha's runs row to row here drew braids and lace along the hairline (b04-b06).
+                chosen = [x for x in np.argsort(-sm_)[:3] if sm_[x] > 0.08]
+            if chosen:
+                for x in chosen:
+                    rows_ = np.flatnonzero(keep[:, x])
+                    g = P[rows_.min():rows_.max() + 1, x]; g = g[np.isfinite(g[:, 0])]
+                    if len(g) >= 4 and np.linalg.norm(np.diff(g, axis=0), axis=1).sum() * 1000 >= MIN_RUN_MM:
+                        guides.append(g); card.append(ci)
+            continue
         active = []          # chains: list of (row, a, b)
         done = []
         for rrow in range(nv):
@@ -193,21 +218,36 @@ def fit(head_pts, head_top, chin_y, our_cloud):
     return scale, best[0], dict(rms_mm=best[1] * SF.HH_MM, mean_mm=best[2] * SF.HH_MM), ours, best[3]
 
 
+WARP_SIGMA = 0.14         # rad: the skull difference is taken as a smooth field (about 15 mm on the scalp)
+WARP_MAX_MM = 12.0
+
+
 def warp(guides, card, ours, ref, bun_cards):
     """Move every point along its direction from the skull's centre by the two skulls' difference there; the bun's
-    cards move together, by the difference at the bun's own direction."""
+    cards move together, by the difference at the bun's own direction. The difference is a SMOOTH field of the
+    direction: point by point it carries both surfaces' roughness (each is nearest points weighted by angle), and a
+    strand moved by that came out zigzag wherever the surfaces are rough, along the hairline and over the face
+    (the braids at the temple, b01-b06)."""
+    k = np.arange(3000) + 0.5; z = 1 - 2 * k / 3000; aa = np.pi * (1 + 5 ** 0.5) * k
+    Ud = np.c_[np.sqrt(1 - z * z) * np.cos(aa), np.sqrt(1 - z * z) * np.sin(aa), z]
+    Ue = Ud.copy(); Ue[:, 2] = np.maximum(Ue[:, 2], -0.45); Ue = SF.unit(Ue)
+    raw = np.clip(ours.radius(Ue) - ref.radius(Ue), -WARP_MAX_MM * SF.MM, WARP_MAX_MM * SF.MM)
+    tree = cKDTree(Ud)
+    def delta(u):
+        d, j = tree.query(u, k=48)
+        w = np.exp(-0.5 * (d / WARP_SIGMA) ** 2)
+        return (raw[j] * w).sum(1) / w.sum(1)
     out = []
     allp = np.concatenate([g for g, c in zip(guides, card) if c in bun_cards]) if len(bun_cards) else None
     rigid = None
     if allp is not None:
         ub = SF.unit((allp.mean(0) - SF.CENTRE)[None])
-        rigid = ub[0] * float(ours.radius(ub)[0] - ref.radius(ub)[0])
+        rigid = ub[0] * float(delta(ub)[0])
     for g, c in zip(guides, card):
         if c in bun_cards:
             out.append(g + rigid); continue
-        q = g - SF.CENTRE; u = SF.unit(q)
-        ue = u.copy(); ue[:, 2] = np.maximum(ue[:, 2], -0.45); ue = SF.unit(ue)
-        out.append(g + u * (ours.radius(ue) - ref.radius(ue))[:, None])
+        u = SF.unit(g - SF.CENTRE)
+        out.append(g + u * delta(u)[:, None])
     return out, rigid
 
 
@@ -223,7 +263,7 @@ def main():
     fkey = hashlib.sha1(open(a.model, 'rb').read()).hexdigest(); hkey = hashlib.sha1(open(a.our_head, 'rb').read()).hexdigest()
     t0 = time.time()
     M = SC.cached(cache, 'refg_parse', [fkey, a.hair, a.head, SC.fn_key(parse)], lambda: parse(a.model, a.hair, a.head))
-    guides, card, cover = SC.cached(cache, 'refg_guides', [fkey, a.hair, a.spacing_mm, SOLID_COVER, ALPHA_MIN, ALONG_MM, MIN_RUN_MM, SC.fn_key(card_guides)],
+    guides, card, cover = SC.cached(cache, 'refg_guides', [fkey, a.hair, a.spacing_mm, SOLID_COVER, WISP_RIDGE, WISP_SEP_MM, ALPHA_MIN, ALONG_MM, MIN_RUN_MM, SC.fn_key(card_guides)],
                                     lambda: card_guides(M['hair'], a.spacing_mm))
     cloud = SF.load_head(a.our_head)
     def do_fit():
@@ -244,7 +284,7 @@ def main():
                 cards_far.add(int(c))
         gw, rigid = warp(g0, card, ours, ref, cards_far)
         return dict(scale=scale, dy=dy, res=res, guides=gw, bun_cards=sorted(cards_far), rigid=rigid)
-    Ft = SC.cached(cache, 'refg_fit', [fkey, hkey, a.chin_y, a.spacing_mm, SC.fn_key(fit), SC.fn_key(warp), SC.fn_key(to_ours), SC.fn_key(card_guides)], do_fit)
+    Ft = SC.cached(cache, 'refg_fit', [fkey, hkey, a.chin_y, a.spacing_mm, WARP_SIGMA, WARP_MAX_MM, SC.fn_key(fit), SC.fn_key(warp), SC.fn_key(to_ours), SC.fn_key(card_guides)], do_fit)
     gw = Ft['guides']; bun_cards = set(Ft['bun_cards'])
     part = np.array([1 if c in bun_cards else (2 if cover[c] < LOOSE_COVER else 0) for c in card])
     bp = np.concatenate([g for g, p in zip(gw, part) if p == 1])
@@ -252,7 +292,7 @@ def main():
     n = max(len(g) for g in gw); Gd = np.full((len(gw), n, 3), np.nan)
     for i, g in enumerate(gw):
         Gd[i, :len(g)] = g
-    np.savez_compressed(os.path.join(a.out, 'refguides.npz'), guides=Gd, card=card, part=part, bun_centre=bc, bun_radius=br)
+    np.savez_compressed(os.path.join(a.out, 'refguides.npz'), guides=Gd, card=card, part=part, solid=np.array([cover[c] >= SOLID_COVER for c in card]), bun_centre=bc, bun_radius=br)
     ext = (bp.max(0) - bp.min(0)) * SF.HH_MM
     rep = dict(cards=int(len(cover)), guides=len(gw), by_part=dict(cap=int((part == 0).sum()), bun=int((part == 1).sum()), loose=int((part == 2).sum())),
                bun_cards=sorted(bun_cards), model_head_height_mm=round(1000 / Ft['scale'], 1), scale_to_ours=round(Ft['scale'] * SF.HH_MM / 1000, 4),

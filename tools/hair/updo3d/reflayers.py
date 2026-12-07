@@ -20,10 +20,11 @@ import scalp_field as SF
 
 STEP_MM = 3.0
 MAX_MM = 420.0
-K = 8
+K = 16                 # the flow at a point is the mean of this many nearest strand points: one card's edge does not steer a hair
 FAR_MM = 28.0          # no card strand within this of a root or a step: no flow there, the hair stops
 RISE_MM = 15.0         # SOURCED: hair leaves the scalp at its follicle angle and is laid flat within 1-2 cm (ranger-foundations)
 LAYER_MIN = 0.12
+SMOOTH_MM = 24.0        # SOURCED: a lone hair holds a shape over about 45 mm (ponytail recipe); bends shorter than half that are not hair
 BUN_SHELLS = (0.86, 0.72, 0.58)
 
 
@@ -69,7 +70,21 @@ def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3):
         P[idx] = surf.point(SF.unit(q - SF.CENTRE))
         alive[idx[stop]] = False
     keep = np.isfinite(path[:, :, 0]).sum(1) >= 6
-    return path[keep], lam[keep]
+    path = path[keep]
+    # the skin under the walk is the head export's points interpolated by direction: fine on the face, coarse and
+    # terraced on the scalp, and every hair crossing a terrace stepped with it (b04/b05: a braid-like ripple along
+    # the hairline). A hair is stiffer than that: its bends are smoothed over SMOOTH_MM, root and tip held.
+    w = max(1, int(round(SMOOTH_MM / STEP_MM / 2)))
+    for i in range(len(path)):
+        m = int(np.isfinite(path[i, :, 0]).sum()); g = path[i, :m]
+        for _ in range(3):
+            c = np.cumsum(np.r_[np.zeros((1, 3)), g], axis=0)
+            lo = np.maximum(np.arange(m) - w, 0); hi = np.minimum(np.arange(m) + w + 1, m)
+            k = np.minimum(np.arange(m) - lo, hi - 1 - np.arange(m))          # a symmetric window, shrinking to the ends
+            lo2 = np.arange(m) - k; hi2 = np.arange(m) + k + 1
+            g = (c[hi2] - c[lo2]) / (hi2 - lo2)[:, None]
+        path[i, :m] = g
+    return path, lam[keep]
 
 
 def bun_shells(bun_guides, bun_centre):
