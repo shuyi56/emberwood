@@ -1,0 +1,88 @@
+"""The messy low bun groom (blender/hair/updo/guides.py's guides.npz) drawn on the mannequin by the wavy hair's fibre
+renderer (render.py, as groom_full_render.py drives it for the wavy groom): the same light, clay mannequin and scalp.
+
+    python3 tools/hair/updo3d/updo_fibre_render.py GUIDES.npz OUT_DIR --lift-dir DIR [--quick] [--close] [--eight] [--size 750]
+
+Every Blender curve is one fibre. Its hairs are build.py's REF: a cap curve is one 80 um hair, a bun or free curve
+is drawn at 0.09 mm, (0.09/0.04)^2 = 5 hairs, an under curve is duplicated 5 times, 6 hairs. So the render's
+coverage is the groom's own. The free wisps are the top layer (render.TOP_LAYER), as the wavy groom's bangs.
+Draws front, 3/4 left, side left, 3/4 back and back on head and shoulders (--close: groom_full_render's close box);
+--quick keeps front, side left and back; --eight adds the 8 facings.
+Stages cached on disk (stage_cache): the fibres (keyed on the guides), then each view (keyed on the fibres, the view
+and render.py's code).
+"""
+import argparse, gzip, hashlib, json, os, sys, time
+import numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import part_lift as PL, ponytail_flow as PF, scalp_field as SF, stage_cache as SC
+M_PER_HH = SF.HH_MM / 1000.0
+HAIRS_PER_CURVE = dict(cap=1.0, under=6.0, bun=(0.09 / 0.04) ** 2, free=(0.09 / 0.04) ** 2)   # build.py REF
+NODES = 160                                                                                    # groom_full_render's
+
+
+def fibres(G):
+    out, H, top = [], [], []
+    for name in ('under', 'cap', 'bun', 'free'):
+        for p in G[name] / M_PER_HH:
+            p = p[np.isfinite(p).all(1)]
+            if len(p) < 2:
+                continue
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            if s[-1] <= 0:
+                continue
+            t = np.linspace(0, s[-1], NODES)
+            out.append(np.c_[[np.interp(t, s, p[:, j]) for j in range(3)]].T)
+            H.append(HAIRS_PER_CURVE[name]); top.append(name == 'free')
+    return np.array(out), np.array(H), np.array(top)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('guides'); ap.add_argument('out'); ap.add_argument('--lift-dir', required=True)
+    ap.add_argument('--key', default='-0.12,-0.65,0.75'); ap.add_argument('--fill', type=float, default=0.28)   # groom_full_render's
+    ap.add_argument('--size', type=int, default=750); ap.add_argument('--quick', action='store_true')
+    ap.add_argument('--close', action='store_true'); ap.add_argument('--eight', action='store_true')
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
+    head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
+    import front_locks as FL; FL.install(); PL.install()
+    t0 = time.time(); B = PF.build(head); body = json.load(gzip.open(head))['bodies']['mannequin']
+    print('head and scalp field %.0f s' % (time.time() - t0))
+    import render as RD
+    from PIL import Image, ImageDraw
+    RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
+    RD.LIGHT0 = np.array([float(v) for v in a.key.split(',')]); RD.DIFF_FLOOR = a.fill
+    G = np.load(a.guides)
+    gk = hashlib.sha1(open(a.guides, 'rb').read()).hexdigest()[:16]
+    t0 = time.time()
+    allp, H, top = SC.cached(cache, 'fibres', (gk, HAIRS_PER_CURVE, NODES, SC.fn_key(fibres)), lambda: fibres(G))
+    print('fibres %d, %.0f hairs, %.0f s' % (len(allp), H.sum(), time.time() - t0))
+    RD.TOP_LAYER = top
+    fk = SC.arr_key(allp[:, ::20], H); rk = (SC.src_key(open(RD.__file__).read()), a.key, a.fill)
+
+    def view(az, box):
+        def make():
+            cv = RD.Canvas(a.size, az, box); bg, zb = RD.clay_backdrop(cv, B['surf'], body, 'clay')
+            return (RD.to_srgb(RD.render_hair(cv, allp, 'full', bg, zb, H)) * 255).astype(np.uint8)
+        t = time.time(); im = SC.cached(cache, 'view', (fk, rk, az, box, a.size), make)
+        print('view az %d %.0f s' % (az, time.time() - t)); return im
+    close = (-0.6, 0.6, 0.0, 1.15); full = (-1.0, 1.0, -0.9, 1.2)
+    names = [('front', 0), ('front34L', -45), ('sideL', -90), ('back34L', -135), ('back', 180)]
+    if a.quick:
+        names = [n for n in names if n[0] in ('front', 'sideL', 'back')]
+    box = close if a.close else full
+    ims = [view(az, box) for _, az in names]
+    row = Image.fromarray(np.concatenate(ims, 1)); d = ImageDraw.Draw(row)
+    for i, (n, az) in enumerate(names):
+        d.text((8 + i * a.size, 6), '%s (az %d)' % (n, az), fill=(160, 30, 30))
+    row.save(os.path.join(a.out, 'closeups.png' if a.close else 'views.png'))
+    if a.eight:
+        eight = [view(az, full) for az in (0, 45, 90, 135, 180, 225, 270, 315)]
+        Image.fromarray(np.concatenate([np.concatenate(eight[:4], 1), np.concatenate(eight[4:], 1)], 0)).save(
+            os.path.join(a.out, 'eight-facings.png'))
+    SC.report(); print('wrote', a.out)
+
+
+if __name__ == '__main__':
+    main()
