@@ -463,7 +463,15 @@ FRAME_ROOT_MM = (30.0, 38.0, 46.0)  # DRAFT: the three locks' roots a side, from
 FRAME_WIN = (35.0, 90.0)             # the temple window (|x| mm) where b35's side-swept front hair ends
 
 
-def frame_locks(cap, roots, hl, skin, seed=22):
+# John's line on b41 (2026-12-07, "left lock should fall from there", "this line"): her right lock starts at the part,
+# runs along the front edge of the swept hair across the top of the forehead and falls at the outer end of the brow.
+# Read off his front-view drawing with the pupils as the scale (61.4 mm apart, 145 px; pupil z 116.5 mm): (x, z) mm.
+DRAWN_LOCK = {-1: ((20.0, 201.0), (-22.0, 186.0), (-56.0, 148.0), (-73.0, 110.0))}
+DRAWN_ROOT_MM = (4.0, 9.0, 14.0)     # the drawn lock's three locks: roots this far from the part along the hairline
+
+
+def frame_locks(cap, roots, hl, skin, seed=22, front=None):
+    frame_locks.centres = {}
     """Locks from the hairline, through where the front hair ends at each temple, down the lock line. Returns
     (strands, indices of the cap hairs they are made of)."""
     from scipy.interpolate import splprep, splev
@@ -485,14 +493,20 @@ def frame_locks(cap, roots, hl, skin, seed=22):
         else:                                            # (too few on this side: the other side's, mirrored about x = 0)
             w2 = ((-sx) > FRAME_WIN[0] * MM) & ((-sx) < FRAME_WIN[1] * MM) & (tips[:, 1] < -30 * MM) & (tips[:, 2] < tz - 0.05 * W) & (tips[:, 2] > tz - 0.5 * W)
             via = [np.median(mids[w2], 0) * [-1, 1, 1], np.median(tips[w2], 0) * [-1, 1, 1]]
+        drawn = side in DRAWN_LOCK and front is not None
+        if drawn:
+            via = []
+            for (x, z) in DRAWN_LOCK[side][1:]:
+                q = np.array([x * MM, 0.0, z * MM]); fy = front(q[0], q[2])
+                q[1] = fy - 1.0 * MM; via.append(q)
         dv = (tz - via[-1][2]) / W
-        for j, rm in enumerate(FRAME_ROOT_MM):
+        for j, rm in enumerate(DRAWN_ROOT_MM if drawn else FRAME_ROOT_MM):
             x0 = xs + side * rm * MM
             c = hl[hlt.query([[x0]])[1][0]]
             c = roots[tree.query(c)[1]]
             idx = [i for i in tree.query(c, k=3 * FS.LOCK_HAIRS)[1] if i not in used][:FS.LOCK_HAIRS]
             used += idx
-            ctrl = [c] + [v + np.array([side * j * 4 * MM, 0, -j * 3 * MM]) for v in via]
+            ctrl = [c] + [v + (np.array([side * j * 2 * MM, -j * 1.0 * MM, -j * 2 * MM]) if drawn else np.array([side * j * 4 * MM, 0, -j * 3 * MM])) for v in via]
             ctrl += [np.array([side * (lx * W + rng.normal(0, 3) * MM), ly * MM, tz - lz * W]) for (lx, lz), ly in zip(FS.LOCK_LINE, FS.LOCK_Y_MM) if lz > dv + 0.08]
             ctrl[-1][2] += j * FS.LOCK_STAGGER * W / 2 + rng.random() * 0.03 * W
             for q in ctrl[1:]:
@@ -503,10 +517,16 @@ def frame_locks(cap, roots, hl, skin, seed=22):
             tck, _ = splprep(C.T, s=0, k=3)
             L = FS._resample(np.array(splev(np.linspace(0, 1, 800), tck)).T, STEP_MM * MM)
             ramp = np.minimum(1, np.linspace(0, 1, len(L)) * 6) * FS.LOCK_OFF_MM * MM
+            if drawn:                                   # over the swept hair: on its front surface, not through it
+                for k in range(len(L)):
+                    fy = front(L[k, 0], L[k, 2])
+                    if np.isfinite(fy):
+                        L[k, 1] = min(L[k, 1], fy - 1.0 * MM)
             for _ in range(6):
                 L = skin.clear(L, np.maximum(ramp, 0.5 * MM))
                 for _ in range(15):
                     L[1:-1] = 0.25 * L[:-2] + 0.5 * L[1:-1] + 0.25 * L[2:]
+            frame_locks.centres[(side, j)] = L.copy()
             T = np.gradient(L, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-12
             nrm = np.cross(T, np.array([0, 0, 1.0])); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
             bi = np.cross(T, nrm)
@@ -562,6 +582,9 @@ def lift_smooth(H, surf, skin_pts):
 #     for t < R (vertical at the root, level at t = R, where the ease starts level too), so the rise follows the head;
 #  3. the push turns from the smoothed root normal to the head's radial direction over the rise, never in one step.
 NORMAL_SMOOTH_MM = 8.0          # DRAFT: about two root rows of the cap
+STRAY_HALF_MM = 35.0            # the middle of the forehead either side of the part (John's "inner hairs in the middle")
+STRAY_LEFT_MM = 15.0            # DRAFT: how far past the part (her left) the middle reaches
+JOIN_W_MM = 8.0                 # DRAFT: the drawn lock's width where the hanging hairs join it (it carries the sweep's edge)
 
 
 def lift_existing_smooth(H, surf, skin_pts):
@@ -574,10 +597,8 @@ def lift_existing_smooth(H, surf, skin_pts):
     w = (1 - _ss((dep - LIFT_DEPTH_MM[0]) / (LIFT_DEPTH_MM[1] - LIFT_DEPTH_MM[0]))) * (1 - _ss((d - 0.6 * LIFT_SIDE_MM) / (0.4 * LIFT_SIDE_MM)))
     w[roots[:, 1] > 0.05] = 0
     Rm = radius_mm(d) * w
-    # framing locks drawn out of the front hair (frame_locks), from the hair as it lies before the lift
-    Lk, ui = frame_locks(H['cap'], roots, hl, skin)
-    used = np.zeros(len(roots), bool); used[ui] = True
-    sel = np.where((Rm >= MIN_R_MM) & ~used)[0]
+    used = np.zeros(len(roots), bool)
+    sel = np.where(Rm >= MIN_R_MM)[0]
     N0 = np.array([_frame(skin, r) for r in roots[sel]])
     t = cKDTree(roots[sel]); N = np.zeros_like(N0)
     for k, r in enumerate(roots[sel]):
@@ -600,12 +621,70 @@ def lift_existing_smooth(H, surf, skin_pts):
         S = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
         tt = np.linspace(0, min(s[-1] * MM, S[-1]), len(p))
         cap[i][ok] = np.c_[[np.interp(tt, S, Q[:, j]) for j in range(3)]].T
-    out = dict(cap=cap[~used], under=H['under'], free=H['free'])
+    # the swept hair's front surface (front view): the drawn lock lies on it
+    P = cap.reshape(-1, 3); P = P[np.isfinite(P).all(1)]; P = P[P[:, 1] < 0]
+    fxz = cKDTree(P[:, [0, 2]])
+    def front(x, z):
+        i = fxz.query_ball_point([x, z], 2.5 * MM)
+        fs = skin.front_y(x, z)
+        v = [P[i, 1].min()] if i else []
+        if fs is not None:
+            v.append(fs)
+        return min(v) if v else np.nan
+    # framing locks drawn out of the front hair (frame_locks), laid on the lifted hair
+    Lk, ui = frame_locks(cap, roots, hl, skin, front=front)
+    used[ui] = True
+    # the hairs hanging below the drawn line, down the middle of the forehead (John on b41, "get rid of the inner hairs
+    # in the middle"): on her right of the part they join the drawn lock (combed onto its line, each its own length,
+    # so the lock is graduated and has the sweep's weight); on the other side of the part they go
+    tz = FS.TRICHION_Z; xs = FS.PART_X_MM * MM
+    dl = np.array(DRAWN_LOCK[-1]) * MM; o_ = np.argsort(dl[:, 0])
+    def zline(x):                                    # past the part (her left), the middle's own edge: 20 mm under the hairline
+        return np.where(x <= xs, np.interp(x, dl[o_, 0], dl[o_, 1]), tz - 20 * MM)
+    def hanging(A):
+        m = np.zeros(len(A), bool)
+        for i, p in enumerate(A):
+            q = p[np.isfinite(p).all(1)]
+            k = (q[:, 0] > dl[:, 0].min()) & (q[:, 0] < xs + STRAY_LEFT_MM * MM) & (q[:, 1] < -60 * MM) & (q[:, 2] < zline(q[:, 0]) - 4 * MM) & (q[:, 2] > tz - 120 * MM)
+            m[i] = k.sum() > 3
+        return m
+    rng = np.random.default_rng(7)
+    Lc = [frame_locks.centres[(-1, j)] for j in range(len(DRAWN_ROOT_MM))]
+    joined = []
+    def comb_in(p, r0):
+        L = Lc[rng.integers(len(Lc))]
+        T = np.gradient(L, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-12
+        nrm = np.cross(T, np.array([0, 0, 1.0])); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        o = rng.normal(0, 0.5) * JOIN_W_MM * MM
+        P = L + nrm * o * (1 - 0.7 * np.clip(sl / sl[-1], 0, 1))[:, None]
+        # from its own root onto the lock's line over the first 25 mm
+        i0 = int(np.argmin(np.linalg.norm(L - r0, axis=1)))
+        P = P[i0:]; sl = sl[i0:] - sl[i0]
+        wgt = (1 - _ss(sl / (25 * MM)))[:, None]
+        P = P + (r0 - P[0]) * wgt
+        Lh = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
+        return P[sl <= max(Lh, 40 * MM)]
+    def sort(A, nm):
+        hm = hanging(A); keep = np.ones(len(A), bool); n_j = n_r = 0
+        for i in np.where(hm)[0]:
+            p = A[i][np.isfinite(A[i]).all(1)]
+            if p[0, 0] < xs and nm == 'cap':
+                joined.append(comb_in(p, p[0])); n_j += 1
+            keep[i] = False; n_r += 1
+        return A[keep], n_j, n_r - n_j
+    capk = cap[~used]
+    capk, j1, r1 = sort(capk, 'cap')
+    out = dict(cap=capk, under=H['under'], free=H['free'])
+    out['free'], j2, r2 = sort(H['free'], 'free')
+    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2)
+    Lk = list(Lk) + joined
     r_under = H['under'][:, 0]
-    out['under'] = H['under'][cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM]
+    ku = cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM
+    out['under'] = H['under'][ku]
     n = max(len(p) for p in Lk); A = np.full((len(Lk), n, 3), np.nan)
     for i, p in enumerate(Lk):
         A[i, :len(p)] = p
     out['locks'] = A
-    rep = dict(lifted=len(sel), lock_hairs=len(Lk), cap=len(out['cap']), R_mm_median=float(np.median(Rm[sel])))
+    rep = dict(lifted=len(sel), lock_hairs=len(Lk), cap=len(out['cap']), R_mm_median=float(np.median(Rm[sel])), stray_removed=rep_stray)
     return out, rep
