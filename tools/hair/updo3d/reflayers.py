@@ -26,6 +26,20 @@ RISE_MM = 15.0         # SOURCED: hair leaves the scalp at its follicle angle an
 LAYER_MIN = 0.12
 SMOOTH_MM = 24.0        # SOURCED: a lone hair holds a shape over about 45 mm (ponytail recipe); bends shorter than half that are not hair
 BUN_SHELLS = (0.86, 0.72, 0.58)
+# the nape and behind the ear (John on b07-b09, "the inner layer"): scalp_field's hairline there is PROVISIONAL (NAPE_Z
+# 0.30, no source) and stood 20-56 mm above where the reference's solid cards lie on the skin. MEASURED on the
+# reference (b09-inner-rootmap): the lowest solid-card hair on the skin is at 0.215-0.255 HH, median 0.236, round the
+# back from 2.29 to 3.08 rad (bins hidden by the bun excluded). The updo's scalp goes down to that line behind the ear.
+NAPE_LINE_Z = 0.236
+# behind the auricle the reference's solid cards lie on the skin from 0.267-0.293 HH (bins 1.37-1.90 rad, b10 measure);
+# scalp_field's knots leave the skin bare below 0.58 HH at 1.81 rad (just behind the auricle) and 0.395 at 2.06: the
+# bald patch behind the ear in the side view (John on b09). The line runs 0.28 behind the ear to NAPE_LINE_Z at the back.
+NAPE_LINE = ((1.85, 0.28), (2.30, NAPE_LINE_Z), (3.15, NAPE_LINE_Z))
+NAPE_FROM_TH, NAPE_FULL_TH = 1.78, 1.92   # rad: from the back of the auricle (scalp_field's knot at 1.81), full by 1.92
+BUN_STOP = 0.8           # a hair from outside the bun ends at this share of the bun's radius (its outer turns)
+BUN_STOP_UNDER = 0.55    # a hair rooted under the bun runs up the nape and ends here, under the bun's base
+TO_BUN_REACH = 2.5       # with no card within FAR_MM, a hair within this many bun radii heads for the bun (all hair goes to the tie)
+NAPE_LIFT_MM = 4.0       # nape hairs lie within this of the skin, as the reference's cards there do (the measured set)
 HAIR_DRAWN_MM = 0.18    # the drawn hair's width (radius 0.09 mm in build.py); the count is matched to the card's ink at this width
 END_STAGGER_MM = 40.0   # MEASURED on the reference cap cards: neighbouring strands (2.5 mm apart) start 18.5 mm and end 23.2 mm
                         # apart at the median; uniform cuts of 0-40 mm give the same spread (median of |U-U'| = 0.29 x 40 = 12, plus
@@ -48,7 +62,30 @@ def flow_samples(cap_guides, bun_centre, surf):
     return np.concatenate(Q), np.concatenate(T), np.maximum(np.concatenate(Hh), 1.0 * SF.MM)
 
 
-def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3):
+def nape_roots(roots, surf, hairline, seed=5):
+    """Scalp roots between scalp_field's hairline and NAPE_LINE_Z behind the ears, at the existing roots' spacing."""
+    from scipy.spatial import cKDTree as KD
+    sp = np.median(KD(roots).query(roots, k=2)[0][:, 1])
+    n = 200000; k = np.arange(n) + 0.5; z = 1 - 2 * k / n; aa = np.pi * (1 + 5 ** 0.5) * k
+    U = np.c_[np.sqrt(1 - z * z) * np.cos(aa), np.sqrt(1 - z * z) * np.sin(aa), z]
+    P = surf.point(U); th = np.abs(SF.theta(P))
+    w = np.clip((th - NAPE_FROM_TH) / (NAPE_FULL_TH - NAPE_FROM_TH), 0, 1); w = w * w * (3 - 2 * w)
+    line = np.interp(th, [a for a, _ in NAPE_LINE], [b for _, b in NAPE_LINE])
+    top = hairline(SF.theta(P)); low = top + (np.minimum(line, top) - top) * w
+    # never on the ear: the auricle stands off the skull, so a point whose radius is well over its neighbours' is ear
+    from scipy.ndimage import uniform_filter1d
+    q = P - SF.CENTRE; rr = np.linalg.norm(q, axis=1); sm = surf.radius(SF.unit(q * np.array([0.92, 1.0, 1.0])))
+    ear = (rr - sm) * SF.HH_MM > 4.0
+    cand = P[(P[:, 2] < top) & (P[:, 2] >= low) & (w > 0) & ~ear]
+    rng = np.random.default_rng(seed); cand = cand[rng.permutation(len(cand))]
+    tree = KD(roots); keep = []
+    for c in cand:                                    # dart throwing at the scalp's own spacing
+        if tree.query(c)[0] >= sp and (not keep or np.min(np.linalg.norm(np.array(keep) - c, axis=1)) >= sp):
+            keep.append(c)
+    return np.array(keep).reshape(-1, 3)
+
+
+def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3, to_bun=None):
     tree = cKDTree(Q)
     n = len(roots)
     U = SF.unit(roots - SF.CENTRE)
@@ -58,7 +95,11 @@ def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3):
     alive = np.ones(n, bool)
     P = surf.point(U)
     d0, _ = tree.query(P)
-    alive &= d0 * SF.HH_MM < FAR_MM
+    to_bun = np.zeros(n, bool) if to_bun is None else to_bun.copy()
+    near_bun = np.linalg.norm(P - bun_centre, axis=1) < TO_BUN_REACH * bun_radius
+    to_bun |= (d0 * SF.HH_MM >= FAR_MM) & near_bun
+    alive &= (d0 * SF.HH_MM < FAR_MM) | to_bun
+    stop_r = np.where(np.linalg.norm(P - bun_centre, axis=1) < BUN_STOP * bun_radius, BUN_STOP_UNDER, BUN_STOP) * bun_radius
     for s in range(steps + 1):
         idx = np.flatnonzero(alive)
         if not len(idx):
@@ -67,11 +108,15 @@ def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3):
         d, j = tree.query(p + u * 0.01, k=K)                     # a little above the skin, where the strands are
         w = 1.0 / np.maximum(d, 1e-4) ** 2; w /= w.sum(1, keepdims=True)
         dirn = (T[j] * w[..., None]).sum(1); henv = (Hh[j] * w).sum(1)
+        tb = to_bun[idx]
+        if tb.any():
+            # under and beside the bun the cards' flow runs down into it from above: a nape hair goes up to it instead
+            dirn[tb] = SF.unit(bun_centre - p[tb]); henv[tb] = np.minimum(henv[tb], NAPE_LIFT_MM * SF.MM)
         ramp = np.clip(s * STEP_MM / RISE_MM, 0, 1); ramp = ramp * ramp * (3 - 2 * ramp)
         path[idx, s] = p + u * (lam[idx] * henv * ramp)[:, None]
         dirn = dirn - u * (dirn * u).sum(1, keepdims=True)
         nd = np.linalg.norm(dirn, axis=1)
-        stop = (d[:, 0] * SF.HH_MM > FAR_MM) | (nd < 0.2) | (np.linalg.norm(path[idx, s] - bun_centre, axis=1) < 0.8 * bun_radius)
+        stop = ((d[:, 0] * SF.HH_MM > FAR_MM) & ~tb) | (nd < 0.2) | (np.linalg.norm(path[idx, s] - bun_centre, axis=1) < stop_r[idx])
         q = p + dirn / np.maximum(nd, 1e-9)[:, None] * STEP_MM * SF.MM
         P[idx] = surf.point(SF.unit(q - SF.CENTRE))
         alive[idx[stop]] = False

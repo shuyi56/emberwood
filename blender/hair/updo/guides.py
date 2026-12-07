@@ -117,10 +117,14 @@ def main():
         def layers():
             # the flow from the SOLID cards only: wisps lie across the main flow (baby hairs, face strands)
             Q, T, Hh = RL.flow_samples(g[(part == 0) & Rg['solid']], bc, S['surf'])
-            under, lam = RL.rooted(S['cap']['roots'], S['surf'], Q, T, Hh, bc, br)
-            return dict(under=under, lam=lam)
+            hl = SF.make_hairline(SF.landmarks(S['surf']))[0]
+            nape = RL.nape_roots(S['cap']['roots'], S['surf'], hl)
+            roots = np.r_[S['cap']['roots'], nape]; tb = np.r_[np.zeros(len(S['cap']['roots']), bool), np.ones(len(nape), bool)]
+            under, lam = RL.rooted(roots, S['surf'], Q, T, Hh, bc, br, to_bun=tb)
+            return dict(under=under, lam=lam, n_nape=len(nape))
         Ly = SC.cached(a.cache, 'blender_ref_layers', [SC.arr_key(g, part, Rg['solid'].astype(float), S['cap']['roots']), RL.STEP_MM, RL.MAX_MM, RL.K, RL.FAR_MM, RL.RISE_MM,
-                                                      RL.LAYER_MIN, RL.SMOOTH_MM, SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted)], layers)
+                                                      RL.LAYER_MIN, RL.SMOOTH_MM, RL.NAPE_LINE_Z, RL.NAPE_LINE, RL.NAPE_FROM_TH, RL.NAPE_FULL_TH, RL.BUN_STOP, RL.BUN_STOP_UNDER, RL.TO_BUN_REACH, RL.NAPE_LIFT_MM,
+                                                      SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted), SC.fn_key(RL.nape_roots), SC.fn_key(SF.make_hairline)], layers)
         # every hair a card stands for, counted from the card's own ink (refguides card_ink), ends staggered as the
         # cards' are; Blender then only clumps, adds noise and gives the profile (build.py REF dup 0)
         ink = Rg['card_ink_mm2']
@@ -134,7 +138,7 @@ def main():
                                                       RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells)], hairs)
         d.update(cap=Hc['cap'] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
-        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), 'roots;', {k: len(v) for k, v in Hc.items()}, 'card hairs')
+        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), '+', Ly.get('n_nape'), 'nape roots;', {k: len(v) for k, v in Hc.items()}, 'card hairs')
     if a.head_mesh:
         # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
         # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:
