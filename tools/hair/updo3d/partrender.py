@@ -22,6 +22,39 @@ import render as RD  # noqa: E402
 import updo3d as U  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
+SHADOW_BIAS = (1.0, 1.5, 6.0)  # texels of depth a hair's own layer is let off, plus this much of the first surface's
+                               # depth step across a texel, capped (texels). Slope-scaled depth bias, the standard cure
+                               # for shadow acne on a surface seen by the light at a slant (Williams 1978 shadow maps;
+                               # every rasteriser's "slope-scaled depth bias"). render.py ranks the samples of one light
+                               # texel by depth with no bias: on a smooth combed cap each texel holds one tilted
+                               # layer, the deeper half of it was shadowed by the nearer half, and the cap showed
+                               # rings a texel apart (John 2026-12-07, "strands are still wrong"; diag-s07)
+
+
+def biased_shadow(P, texel, hairs_per_child, light=None):
+    """render.deep_shadow with a slope-scaled depth bias."""
+    L = RD.unit(RD.LIGHT if light is None else light)
+    up = np.array([0, 0, 1.0]) if abs(L[2]) < 0.95 else np.array([0, 1.0, 0]); r = RD.unit(np.cross(up, L)); u2 = np.cross(L, r)
+    i = np.floor((P @ r) / texel).astype(np.int64); j = np.floor((P @ u2) / texel).astype(np.int64)
+    ii = i - i.min(); jj = j - j.min()
+    z = -(P @ L); zz = z - z.min(); span = zz.max() + 1.0
+    key = ii * (jj.max() + 1) + jj
+    comp = key * span + zz
+    o = np.argsort(comp); cs_ = comp[o]
+    cover = np.asarray(hairs_per_child, float) * np.ones(len(P)) * 80e-6 / (texel * SF.HH_MM / 1000)
+    cs = np.r_[0, np.cumsum(cover[o])]
+    shp = (ii.max() + 3, jj.max() + 3)
+    m = np.full(shp[0] * shp[1], np.inf); np.minimum.at(m, (ii + 1) * shp[1] + (jj + 1), zz); m[np.isinf(m)] = np.nan
+    z0 = m.reshape(shp); c = z0[1:-1, 1:-1]; g = np.zeros_like(c)
+    for sl in (z0[2:, 1:-1], z0[:-2, 1:-1], z0[1:-1, 2:], z0[1:-1, :-2]):
+        dd = np.abs(sl - c); dd[np.isnan(dd)] = 0; g = np.maximum(g, dd)
+    bias = SHADOW_BIAS[0] * texel + SHADOW_BIAS[1] * np.minimum(g, SHADOW_BIAS[2] * texel)[ii, jj]
+    lo = np.searchsorted(cs_, key * span, 'left')
+    hi = np.searchsorted(cs_, np.maximum(comp - bias, key * span), 'left')
+    return np.exp(-(cs[hi] - cs[lo]) * 0.6)
+
+
+
 REF = '/mnt/project-files/hair-rebuild/updo-3dref/refA/views/'
 REF_MM = 0.3986
 # our canvas: 1.5 HH over 600 px. The reference is cut through compare.py's registration of the same run's blockout
@@ -55,12 +88,16 @@ def main():
     m = {'bun': inb & ~free[:, None], 'cap': ~inb & ~free[:, None], 'free': np.broadcast_to(free[:, None], inb.shape)}[part]
     Q = P.copy(); Q[~m] = np.nan
     cloud = SF.load_head(head); surf = SF.Surface(cloud); body = json.load(gzip.open(head))['bodies']['mannequin']
+    RD.deep_shadow = biased_shadow
     RD.HEAD_CLOUD = cloud; RD.FILL_SRGB = (0x24, 0x22, 0x22); RD.CE, RD.CP = 8.0, 0.0      # black hair, as the reference
     cols = []
     for v in views:
         cv = RD.Canvas(600, U.VIEWS[v], box=(-0.75, 0.75, -0.55, 1.2))
         bg, zb = RD.clay_backdrop(cv, surf, body, 'full')
-        img = RD.render_hair(cv, Q, 'full', bg, zb, hpc)
+        mode = os.environ.get('PART_MODE', 'clay')        # clay: light grey fibres, to read the form (John: 'too dark')
+        if mode == 'clay':
+            bg, zb = RD.clay_backdrop(cv, surf, body, 'clay')
+        img = RD.render_hair(cv, Q, mode, bg, zb, hpc)
         o = Image.fromarray((RD.to_srgb(img) * 255).astype(np.uint8))
         # the part's box on our canvas, padded 12 mm
         pts = P[m]; pts = pts[np.isfinite(pts[:, 0])]
@@ -80,7 +117,7 @@ def main():
             band = hair[top:top + int(40 / mmpx)]
             cs = band.sum(0); cols = np.flatnonzero(cs > 0.3 * cs.max())
             return top, 0.5 * (cols.min() + cols.max())
-        ty_o, tx_o = anchor(os.path.join(run, 'strands-full-%s.png' % v), OUR_MM)
+        ty_o, tx_o = anchor(os.path.join(os.environ.get('ANCHOR_RUN', run), 'strands-full-%s.png' % v), OUR_MM)
         ty_r, tx_r = anchor(REF + v + '.png', REF_MM)
         rx0, ry0 = tx_r + (x0 - tx_o) * s, ty_r + (y0 - ty_o) * s
         rc = Image.open(REF + v + '.png').convert('RGB').crop((int(rx0), int(ry0), int(rx0 + (x1 - x0) * s), int(ry0 + (y1 - y0) * s)))

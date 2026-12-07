@@ -27,7 +27,16 @@ import updo3d as U  # noqa: E402
 import stage_cache as SC  # noqa: E402
 import scalp_field as SF  # noqa: E402
 
-TWIST_DEG = 30.0
+TWIST_DEG = 21.0              # MEASURED (reference back view, structure tensor over the bun): the hairs run 21 deg off
+                              # the ring direction (median; quartiles 10 and 35), so the rope's surface helix angle
+LOCKS_RING, LOCK_LAYERS = 18, 2  # DERIVED: locks about 8 mm wide (the cap's ribbons measure 7 to 11 mm on the reference)
+                              # round the rope's 113 mm girth (radius 18 mm), in an outer and an inner layer
+LOCK_CLUMP = 0.30             # the creator's clump profile (hairs drawn 55% of the way to their lock's middle);
+                              # production grooms clump at several levels (80.lv XGen article: three levels)
+LOCK_SUB = 1                  # second clump level: each lock split in three strands
+SUB_CLUMP = 0.35
+LOCK_LIFT_MM = 1.5            # EXPERIMENTAL: each lock's lift off its neighbours (sd), smooth along the lock (the
+                              # XGen Noise modifier's low frequency and correlation)
 END_SPREAD = (0.75, 1.0)
 STEP_MM = 2.5
 COLUMN = 0.25                 # EXPERIMENTAL: how far the tied column stands out, as a share of the coil's depth
@@ -124,6 +133,16 @@ def grow(cap, bun, pl, seed=11):
     # turned the coil's section into a rotating slab: the bun read as a pinched bow from the side (section cuts, s03)
     psi = psi.min() + 2 * math.pi * np.argsort(np.argsort(psi)) / len(psi)
     lines, stray = comb_cap(lines, psi, key)
+    # each hair's lock: by its place in the tied bundle (bearing and depth), so neighbours stay together
+    ring_rank = np.floor((psi - psi.min()) / (2 * math.pi) * LOCKS_RING).astype(int) % LOCKS_RING
+    layer = (rho < 0.62).astype(int)
+    subk = (np.floor(SC.unit_hash(key, 7) * LOCK_SUB)).astype(int)
+    lock_of = list(zip(ring_rank, layer, subk))
+    rng_l = np.random.default_rng(seed + 1)
+    def smooth_noise(sd, corr_mm=40.0):
+        f = rng_l.normal(size=4) * sd; ph0 = rng_l.uniform(0, 2 * np.pi, 4)
+        return lambda q: sum(f[j] * np.sin(2 * np.pi * q / (corr_mm * (j + 1)) + ph0[j]) for j in range(4)) / 2.0
+    lock_lift = [smooth_noise(LOCK_LIFT_MM) for _ in range(LOCKS_RING * LOCK_LAYERS)]
     c0 = X[0]
     out = []
     for i in range(n):
@@ -138,8 +157,24 @@ def grow(cap, bun, pl, seed=11):
         Md = U.unit(mdir[k - 1] * (1 - w) + mdir[k] * w)
         aa = a_r[k - 1] * (1 - w[:, 0]) + a_r[k] * w[:, 0]
         bb = b_r[k - 1] * (1 - w[:, 0]) + b_r[k] * w[:, 0]
-        ph = psi[i] + 2 * math.pi * twist * q
-        off = (Rd * (rho[i] * aa * np.cos(ph))[:, None] + Md * (rho[i] * bb * np.sin(ph))[:, None]) * U.MM
+        # the hair in its lock: production grooms interpolate hairs between guides and pull them into clumps (Disney
+        # Frozen pipeline: ~1,000 guides, ~400k hairs; ZENN; XGen). Here each lock is a guide twisting round the rope
+        # at the measured helix angle; the hair is drawn toward its lock (and toward its strand inside the lock), so
+        # the wrap shows as separate locks with gaps between them, not as a solid ring of parallel copies
+        lk, lr, ls = lock_of[i]
+        rho_l = 0.85 if lr == 0 else 0.45
+        psi_l = 2 * math.pi * (lk + 0.5 * lr) / LOCKS_RING
+        psi_s = psi_l + (ls - 1) * (2 * math.pi / LOCKS_RING) / LOCK_SUB
+        ph = 2 * math.pi * twist * q
+        oh = np.array([rho[i] * np.cos(psi[i]), rho[i] * np.sin(psi[i])])
+        ol = np.array([rho_l * np.cos(psi_l), rho_l * np.sin(psi_l)])
+        os_ = np.array([rho_l * np.cos(psi_s), rho_l * np.sin(psi_s)])
+        sub = oh + SUB_CLUMP * (os_ - oh)
+        o2 = sub + LOCK_CLUMP * (ol - sub)
+        cph, sph = np.cos(ph), np.sin(ph)
+        u = o2[0] * cph - o2[1] * sph; v = o2[0] * sph + o2[1] * cph
+        off = (Rd * (u * aa)[:, None] + Md * (v * bb)[:, None]) * U.MM
+        off = off + Rd * (lock_lift[lk + LOCKS_RING * lr](q) * (rho_l > 0.6))[:, None] * U.MM
         coil = Xc + off
         # the tail leaves the tie as a round twisted bundle (radius r_tie) standing out along the axis to the coil's
         # back face, which fills the coil's middle, then folds over into the first turn
@@ -175,18 +210,26 @@ def children(paths, k=CHILDREN_FREE, spread_mm=1.6, seed=5):
     return out
 
 
+PAD_MM = 1.0                  # resample step: hair meshes draw each strand as a C1 Catmull-Rom curve (Yuksel et al.
+                              # 2009); a polyline 2.5 mm a step shades flat per segment and read as beads (round b01)
+
+
 def pad(paths, m=None):
-    """Every path resampled to the same number of points by arc length (render.py wants one array; padding a short
-    path with its last point gave zero-length segments, NaN tangents and black splotches)."""
-    m = m or max(len(p) for p in paths)
+    """Every path resampled to the same number of points by arc length, along a C1 cubic through its points
+    (render.py wants one array; padding a short path with its last point gave zero-length segments, NaN tangents
+    and black splotches)."""
+    from scipy.interpolate import CubicSpline
+    if m is None:
+        Lmax = max(np.linalg.norm(np.diff(np.asarray(p, float), axis=0), axis=1).sum() for p in paths) * U.HH_MM
+        m = int(Lmax / PAD_MM) + 2
     A = np.zeros((len(paths), m, 3))
     for i, p in enumerate(paths):
         p = np.asarray(p, float)
-        keep = np.r_[True, np.linalg.norm(np.diff(p, axis=0), axis=1) > 1e-9]
+        keep = np.r_[True, np.linalg.norm(np.diff(p, axis=0), axis=1) > 1e-7]
         p = p[keep]
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
         t = np.linspace(0, s[-1], m)
-        A[i] = np.c_[[np.interp(t, s, p[:, c]) for c in range(3)]].T
+        A[i] = CubicSpline(s, p, bc_type='natural')(t) if len(p) > 3 else np.c_[[np.interp(t, s, p[:, c]) for c in range(3)]].T
     return A
 
 
@@ -203,7 +246,7 @@ def main():
     U.main()
     S = U.LAST
     cache = S['cache']
-    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
+    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.arr_key(np.array([TWIST_DEG, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
                                                          SC.arr_key(S['cap']['lines'], S['bun']['X'], S['bun']['a'], S['bun']['b'])],
                                   lambda: grow(S['cap'], S['bun'], S['pl']))
     free = SC.cached(cache, 'strands_free', [SC.fn_key(children), SC.arr_key(*S['fringe'], *S['locks'], *S['wisps'])],
@@ -224,7 +267,7 @@ def main():
     views = U.QUICK if a.quick else tuple(U.VIEWS)
     import time
     t0 = time.time()
-    for mode in ('clay', 'full'):
+    for mode in [m_ for m_ in os.environ.get('STRAND_MODES', 'clay,full').split(',') if m_]:
         for v in views:
             cv = RD.Canvas(a.size, U.VIEWS[v], box=(-0.75, 0.75, -0.55, 1.2))
             bg, zb = RD.clay_backdrop(cv, S['surf'], S['body'], mode)
