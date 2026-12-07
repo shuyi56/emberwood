@@ -131,8 +131,10 @@ def main():
         skin_pts = skin_nrm = None; skin_key = None
         if a.head_mesh:
             import gzip, hashlib, trimesh
-            o0 = json.load(gzip.open(a.head_mesh))['parts'][0]
-            mm_ = trimesh.Trimesh(np.array(o0['p']).reshape(-1, 3), np.array(o0['f']).reshape(-1, 3), process=False)
+            Ps, Fs, n0 = [], [], 0
+            for o0 in json.load(gzip.open(a.head_mesh))['parts']:
+                v_ = np.array(o0['p']).reshape(-1, 3); Ps.append(v_); Fs.append(np.array(o0['f']).reshape(-1, 3) + n0); n0 += len(v_)
+            mm_ = trimesh.Trimesh(np.concatenate(Ps), np.concatenate(Fs), process=False)
             rs = np.random.RandomState(4); np.random.seed(4)
             skin_pts, fi = trimesh.sample.sample_surface(mm_, 200000); skin_pts = np.asarray(skin_pts); skin_nrm = mm_.face_normals[fi]
             skin_key = hashlib.sha1(open(a.head_mesh, 'rb').read()).hexdigest()

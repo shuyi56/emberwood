@@ -387,7 +387,10 @@ def main():
     skin, skey = None, None
     if a.skin:
         import gzip, trimesh
-        o = json.load(gzip.open(a.skin))['parts'][0]
+        Ps, Fs, n0 = [], [], 0
+        for o_ in json.load(gzip.open(a.skin))['parts']:                 # the head, and the body's neck when given
+            v_ = np.array(o_['p']).reshape(-1, 3); Ps.append(v_); Fs.append(np.array(o_['f']).reshape(-1, 3) + n0); n0 += len(v_)
+        o = dict(p=np.concatenate(Ps).ravel(), f=np.concatenate(Fs).ravel())
         skin = np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(np.array(o['p']).reshape(-1, 3), np.array(o['f']).reshape(-1, 3), process=False), 200000, seed=2)[0]) \
             if 'seed' in trimesh.sample.sample_surface.__code__.co_varnames else np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(np.array(o['p']).reshape(-1, 3), np.array(o['f']).reshape(-1, 3), process=False), 200000)[0])
         skey = hashlib.sha1(open(a.skin, 'rb').read()).hexdigest()
