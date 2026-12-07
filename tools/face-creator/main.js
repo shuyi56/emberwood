@@ -1495,10 +1495,14 @@ function buildHeadGeometry() {
       /* over the mouth the painting is looked up where the point came from on the unsculpted head, not where the
          sculpt pushed it (down and outward along the normal), so the lips' colour sits on the sculpted lips */
       var lm = y < 0 ? sm(0.15, 0.12, Math.abs(OUT[4])) * sm(0.145, 0.165, z) * sm(0.325, 0.305, z) : 0;
-      // (behind the head the same canvas lookup shows the lips on the nape: there the lookup is folded to one side and shifted out past
-      // the width of the lips, across the height of the mouth, and eased in and out so it never shears or splits at the middle)
-      var bk = sm(0, 0.6, y) * sm(0.08, 0.2, z) * sm(0.46, 0.34, z);      // (eased in over the first 15 mm behind the ear plane: switched on at y = 0 it jumped the look-up 0.09 of the canvas between two columns, a seam that rendered as a dark line from the earlobe down the jaw, Blender 2026-12-07)
-      uv[k * 2] = x / HH + bk * (Math.abs(x / HH) + 0.14 - x / HH) + lm * (OUT[4] - x / HH) + 0.5; uv[k * 2 + 1] = (zz / HH + lm * (z - zz / HH) + 0.13) / 1.13; uv1[k * 2] = THS[i] * 0.36 + 0.5; uv1[k * 2 + 1] = uv[k * 2 + 1];
+      // (behind the head the front canvas would show the face again on the nape. Behind the ear plane (y > 0) the look-up first
+      // runs straight out to the canvas's own side edge (uniform base skin, never across the features), then up that edge to
+      // the canvas's top rows, so the two sides meet down the back of the head on plain skin. Both steps are eased, so no two
+      // neighbouring points look up far-apart texels: the old fold switched on at y = 0 and jumped the look-up across the lips
+      // between two columns, which rendered as a dark line from the earlobe down the jaw, Blender 2026-12-07)
+      var ea = y > 0 ? sm(0, 0.6, y) : 0, eb = y > 0 ? sm(0.6, 1.2, y) : 0, xs = x / HH + lm * (OUT[4] - x / HH), vs = (zz / HH + lm * (z - zz / HH) + 0.13) / 1.13;
+      var vs0 = vs; xs += ea * ((x < 0 ? -0.48 : 0.48) - xs); vs += eb * (0.995 - vs);      // (the skin layers, uv1, keep the true height: vs0)
+      uv[k * 2] = xs + 0.5; uv[k * 2 + 1] = vs; uv1[k * 2] = THS[i] * 0.36 + 0.5; uv1[k * 2 + 1] = vs0;
       front[k] = OUT[3];
     }
   }
