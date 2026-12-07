@@ -470,6 +470,37 @@ DRAWN_LOCK = {-1: ((20.0, 201.0), (-22.0, 186.0), (-56.0, 148.0), (-73.0, 110.0)
 DRAWN_ROOT_MM = (4.0, 9.0, 14.0)     # the drawn lock's three locks: roots this far from the part along the hairline
 
 
+LOCK_SMOOTH = 240               # passes of the 1-2-1 filter on the drawn lock below the brow (1 mm steps)
+SUB_N = 3                       # sub-locks a lock: the reference's wisps are 1.1 to 1.9 mm wide and 4 to 5.6 mm apart
+SUB_W_MM = 1.5                  # (build.py, measured on refA's front, scaled by the eye spacing); b46's locks were one
+SUB_GAP_MM = (2.0, 4.8)         # flat 8 mm band of hairs and read as paper (John). Gap at the root -> at the tip.
+
+
+def pt_frame(L, c):
+    """A parallel-transport frame along a line (tangent, normal, binormal): cross(T, up) flips where the line turns
+    vertical, which kinked every strand of the hanging locks 40 deg in 4 mm at the temple (b47 try 1)."""
+    T = np.gradient(L, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-12
+    n0 = L[0] - c; n0 -= np.dot(n0, T[0]) * T[0]; n0 /= np.linalg.norm(n0) + 1e-12     # first normal: away from the head
+    N = np.zeros_like(L); N[0] = n0
+    for k in range(1, len(L)):
+        n = N[k - 1] - np.dot(N[k - 1], T[k]) * T[k]
+        N[k] = n / (np.linalg.norm(n) + 1e-12)
+    B = np.cross(T, N)
+    return T, B, N          # (B lies across the lock, along the head; N away from the head)
+
+
+def sublock_offset(rng, nrm, bi, s_):
+    """A hair's offset from its lock's centre line: one of SUB_N round sub-locks (SUB_W_MM across), the sub-locks
+    SUB_GAP_MM apart, parting a little toward the tips; each hair narrows into its sub-lock toward the tip."""
+    k = rng.integers(SUB_N)
+    gap = (SUB_GAP_MM[0] + (SUB_GAP_MM[1] - SUB_GAP_MM[0]) * s_) * MM
+    cu = (k - (SUB_N - 1) / 2) * gap
+    cv = rng.normal(0, 0.6) * MM
+    o = rng.normal(0, 0.5, 2) * SUB_W_MM * MM
+    taper = 1 - 0.6 * s_
+    return nrm * (cu + o[0] * taper) + bi * (cv + o[1] * taper)
+
+
 def frame_locks(cap, roots, hl, skin, seed=22, front=None):
     frame_locks.centres = {}
     """Locks from the hairline, through where the front hair ends at each temple, down the lock line. Returns
@@ -526,6 +557,18 @@ def frame_locks(cap, roots, hl, skin, seed=22, front=None):
                 L = skin.clear(L, np.maximum(ramp, 0.5 * MM))
                 for _ in range(15):
                     L[1:-1] = 0.25 * L[:-2] + 0.5 * L[1:-1] + 0.25 * L[2:]
+            if drawn:
+                # b46 (John, side view: "bad bend"): below the brow the line went back 13 mm toward the ear and forward
+                # again (turns of 13 to 18 deg per 4 mm at z 89 to 121 mm): the drawn point at the brow's end sat on the
+                # face's side while the lock line runs in front of it. The line below the forehead is low-passed
+                # (LOCK_SMOOTH passes, about a 15 mm wavelength) and held off the skin again.
+                k0 = int(np.argmax(L[:, 2] < tz - 0.15 * W))
+                # (held off the skin by a radial push, which is smooth along the line; skin.clear pushes each point
+                # to its own nearest skin point and turned the line 40 deg in 4 mm at the temple)
+                for _ in range(4):
+                    for _ in range(LOCK_SMOOTH // 4):
+                        L[k0:-1] = 0.25 * L[k0 - 1:-2] + 0.5 * L[k0:-1] + 0.25 * L[k0 + 1:]
+                    L[k0:] = skin.onto(L[k0:], np.full(len(L) - k0, FS.LOCK_OFF_MM * MM), push_only=True)
             frame_locks.centres[(side, j)] = L.copy()
             T = np.gradient(L, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-12
             nrm = np.cross(T, np.array([0, 0, 1.0])); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
@@ -533,6 +576,12 @@ def frame_locks(cap, roots, hl, skin, seed=22, front=None):
             s_ = np.linspace(0, 1, len(L))[:, None]; t_mm = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))] / MM
             w = _ss(1 - t_mm / (25.0 if drawn else 12.0))[:, None]
             for h in idx:
+                if drawn:
+                    _, Bp, Np = pt_frame(L, skin.c)
+                    P = L + sublock_offset(rng, Bp, Np, s_)
+                    P = P + (roots[h] - P[0]) * w
+                    out.append(P)
+                    continue
                 o = rng.normal(0, 0.5, 2) * FS.LOCK_W_MM * MM * 1.6          # (wider at the top: the lock is the bangs' edge there)
                 P = L + (nrm * o[0] + bi * o[1] * 0.4) * (1 - 0.75 * s_)
                 P = P + (roots[h] - P[0]) * w
@@ -707,8 +756,8 @@ def lift_existing_smooth(H, surf, skin_pts):
         T = np.gradient(L, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-12
         nrm = np.cross(T, np.array([0, 0, 1.0])); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
         sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
-        o = rng.normal(0, 0.5) * JOIN_W_MM * MM
-        P = L + nrm * o * (1 - 0.7 * np.clip(sl / sl[-1], 0, 1))[:, None]
+        _, Bp, Np = pt_frame(L, skin.c)
+        P = L + sublock_offset(rng, Bp, Np, np.clip(sl / sl[-1], 0, 1)[:, None])
         # from its own root onto the lock's line over the first 25 mm
         i0 = int(np.argmin(np.linalg.norm(L - r0, axis=1)))
         P = P[i0:]; sl = sl[i0:] - sl[i0]
