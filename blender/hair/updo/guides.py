@@ -147,10 +147,12 @@ def main():
             if skin_pts is not None:
                 out['bun'], out['settle'] = RL.settle_bun(out['bun'], skin_pts, skin_nrm, bc)
                 out['free'], nm_ = RL.brush_neck(out['free'], skin_pts, skin_nrm); out['settle'] = dict(out['settle'], free_brushed=nm_)
+                out['bun'], nb_ = RL.brush_neck(out['bun'], skin_pts, skin_nrm, bun=(bc, br), down_only=True); out['settle'] = dict(out['settle'], bun_brushed=nb_)
+                out['under'], nu_ = RL.brush_neck(Ly['under'], skin_pts, skin_nrm, bun=(bc, br), down_only=True); out['settle'] = dict(out['settle'], under_brushed=nu_)
             return out
         Hc = SC.cached(a.cache, 'blender_ref_hairs', [SC.arr_key(g, part, ink, Rg['card'].astype(float)), RL.HAIR_DRAWN_MM, RL.SHAFT_MM, RL.CAP_COVER, RL.END_STAGGER_MM, RL.END_MAX_SHARE,
-                                                      RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells), SC.fn_key(RL.settle_bun), RL.SETTLE_CLEAR_MM, RL.SETTLE_MAX_DEG, SC.fn_key(RL.brush_neck), RL.BRUSH_CLEAR_MM, RL.BRUSH_REACH_MM, RL.BRUSH_TOP_Z, RL.BRUSH_RAMP_MM, skin_key], hairs)
-        d.update(cap=Hc['cap'] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
+                                                      RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells), SC.fn_key(RL.settle_bun), RL.SETTLE_CLEAR_MM, RL.SETTLE_MAX_DEG, SC.fn_key(RL.brush_neck), 'free-no-bun-bun-spokes', RL.BRUSH_CLEAR_MM, RL.BRUSH_REACH_MM, RL.BRUSH_TOP_Z, RL.BRUSH_RAMP_MM, RL.BRUSH_BUN_FADE, SC.arr_key(Ly['under']), skin_key], hairs)
+        d.update(cap=Hc['cap'] * M_PER_HH, under=Hc.get('under', Ly['under']) * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('bun settle:', Hc.get('settle'))
         print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), '+', Ly.get('n_nape'), 'nape roots;', {k: len(v) for k, v in Hc.items() if k != 'settle'}, 'card hairs')
