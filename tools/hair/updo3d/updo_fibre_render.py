@@ -1,7 +1,7 @@
 """The messy low bun groom (blender/hair/updo/guides.py's guides.npz) drawn on the mannequin by the wavy hair's fibre
 renderer (render.py, as groom_full_render.py drives it for the wavy groom): the same light, clay mannequin and scalp.
 
-    python3 tools/hair/updo3d/updo_fibre_render.py GUIDES.npz OUT_DIR --lift-dir DIR [--quick] [--close] [--eight] [--size 750]
+    python3 tools/hair/updo3d/updo_fibre_render.py GUIDES.npz OUT_DIR --lift-dir DIR [--quick] [--close] [--eight] [--snap] [--size 750]
 
 Every Blender curve is one fibre. Its hairs are build.py's REF: a cap curve is one 80 um hair, a bun or free curve
 is drawn at 0.09 mm, (0.09/0.04)^2 = 5 hairs, an under curve is duplicated 5 times, 6 hairs. So the render's
@@ -42,7 +42,7 @@ def main():
     ap.add_argument('guides'); ap.add_argument('out'); ap.add_argument('--lift-dir', required=True)
     ap.add_argument('--key', default='-0.12,-0.65,0.75'); ap.add_argument('--fill', type=float, default=0.28)   # groom_full_render's
     ap.add_argument('--size', type=int, default=750); ap.add_argument('--quick', action='store_true')
-    ap.add_argument('--close', action='store_true'); ap.add_argument('--eight', action='store_true')
+    ap.add_argument('--close', action='store_true'); ap.add_argument('--snap', action='store_true'); ap.add_argument('--eight', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
     head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
@@ -59,7 +59,9 @@ def main():
     allp, H, top = SC.cached(cache, 'fibres', (gk, HAIRS_PER_CURVE, NODES, SC.fn_key(fibres)), lambda: fibres(G))
     print('fibres %d, %.0f hairs, %.0f s' % (len(allp), H.sum(), time.time() - t0))
     RD.TOP_LAYER = top
-    fk = SC.arr_key(allp[:, ::20], H); rk = (SC.src_key(open(RD.__file__).read()), a.key, a.fill)
+    if a.snap:                                     # render.py's old drawing: each sample snapped to one pixel, ranked shadow
+        RD.SPLAT = RD.SPLAT_PHASE = RD.DOM = False
+    fk = SC.arr_key(allp[:, ::20], H); rk = (SC.src_key(open(RD.__file__).read()), a.key, a.fill, RD.SPLAT, RD.SPLAT_PHASE, RD.DOM)
 
     def view(az, box):
         def make():
