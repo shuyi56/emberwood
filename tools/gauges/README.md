@@ -530,7 +530,7 @@ draws fixed-camera clay sheets and horizontal section cuts for before and after.
 **In and out.** `prep.py` builds the heads into `$FACE_WF` (default `/tmp/wf`, cached). `measure.py` writes
 `measure.json`; `run.py NAME PARAMS` patches the creator through a patch script (`apply-sculpt-study.py`), dumps the
 Warden (cached by the page's hash) and links it as `$FACE_WF/runs/NAME`; `gauge.py names...` prints the gauge columns
-side by side ('sculpt' is the reference); `sheet.py`, `sec.py` and `zoom.py` draw the clay sheet (ten views), the
+side by side ('sculpt' is the reference); `tipgauge.py out.png names...` measures the nose tip in the midline profile (the radius fitted at the pronasale, the infratip lobule's drop to the columella's break, the columella-lobule angle, norm 30-45 in women) and overlays the profiles; `sheet.py`, `sec.py` and `zoom.py` draw the clay sheet (ten views), the
 sections from 4 mm under to 14 mm over the subnasale, and a close-up.
 
 **Run.**
