@@ -86,8 +86,14 @@ def head():
     # jagged neck end in the Blender render 2026-12-07).
     t[:2]=0; S0[:2]=P[:2]; S[1]=S[2]; S[1,:,1]=S[2,:,1].min()-3.0; S[0]=S[1].mean(0)
     print('  neck cap: rim at z %.1f, centre at %s'%(S[1,0,1],np.round(S[0,0],1)))
+    # the crown's pole (the last row: 300 copies of one point in the creator) set on the clay straight above the last whole
+    # ring's middle. Moved along its rays it scattered (94 rays found no surface) and opened a notch in the crown.
+    c_=S[-2].mean(0); zz_=np.arange(c_[1],c_[1]+60,0.1); d_=fs(np.stack([np.full_like(zz_,c_[0]),zz_,np.full_like(zz_,c_[2])],-1)[None])[0]
+    kk_=np.where((d_[:-1]<0)&(d_[1:]>=0))[0]; top_=zz_[kk_[0]] if len(kk_) else S[-2,:,1].max()
+    t[-1]=0; S0[-1]=P[-1]; S[-1]=[c_[0],top_,c_[2]]; M[-1]=True
+    print('  crown pole at z %.1f (last ring %.1f to %.1f)'%(top_,S[-2,:,1].min(),S[-2,:,1].max()))
     return dict(D=t,ok=ok,S=S,V=S-S0,M=M|(np.arange(R)<2)[:,None],n=n,P=P)
-kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v15')
+kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v16')
 H_,hit=cached('head',kh,head); print('head grid', 'cached' if hit else 'built', '| rays without a surface:', int((~H_['ok']).sum()),'| move mm: %.1f to %.1f'%(H_['D'].min(),H_['D'].max()))
 # ---- stage 2: the features taken out (the creator lays its own nose, lips and eye openings on the plain face) and filled
 LM=dict(pupil=48.5,sn=0.0,sto=-20.0,n=40.0,exx=89.1,enh=19.5); KEEP_LIPS=int(os.environ.get('KEEP_LIPS','1')); EYE_AX=json.loads(os.environ.get('EYE_AX','[1,6]')); KEEP_NOSE=int(os.environ.get('KEEP_NOSE','1'))
