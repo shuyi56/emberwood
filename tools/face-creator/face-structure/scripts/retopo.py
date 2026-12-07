@@ -31,7 +31,7 @@ def snap(fs,P0,n,lo,hi,step=0.25,prefer=0.0,outward=True,outer=False):
 # ---- stage 1: the head grid on the sculpt's head (no ears)
 def head():
     fs=vol_sampler('/tmp/wf/ff/vol_head.npz'); P=to_s(b['P']); N=b['N']; n=np.stack([N[...,0],N[...,2],-N[...,1]],-1)
-    t,ok=snap(fs,P,n,-45,45,outer=FULL)      # (full import: the outermost surface, so a ray through the eye's opening lands on the pocket behind it)
+    t,ok=snap(fs,P,n,-45,45)      # (the nearest surface: the nose and the eyes, where a ray meets the surface more than once, are patches of their own, stage 5)
     # rays that found no surface (the neck's cut end, the crown's pole): the nearest ring's move carried over
     for j in list(range(t.shape[0]//2,t.shape[0]))+list(range(t.shape[0]//2,-1,-1)):
         bad=~ok[j]
@@ -43,7 +43,7 @@ def head():
     for j in range(jr): t[j]=t[jr]*np.clip(1-np.abs(n[j][:,1])/0.7,0,1)
     t[-1]=t[-2].mean()
     return dict(D=t,ok=ok,S=P+n*t[...,None],n=n,P=P)
-kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v6')
+kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v7')
 H_,hit=cached('head',kh,head); print('head grid', 'cached' if hit else 'built', '| rays without a surface:', int((~H_['ok']).sum()),'| move mm: %.1f to %.1f'%(H_['D'].min(),H_['D'].max()))
 # ---- stage 2: the features taken out (the creator lays its own nose, lips and eye openings on the plain face) and filled
 LM=dict(pupil=48.5,sn=0.0,sto=-20.0,n=40.0,exx=89.1,enh=19.5); KEEP_LIPS=int(os.environ.get('KEEP_LIPS','1')); EYE_AX=json.loads(os.environ.get('EYE_AX','[1,6]')); KEEP_NOSE=int(os.environ.get('KEEP_NOSE','1'))
@@ -60,11 +60,11 @@ def plain():
         Pd=np.pad(A,((1,1),(0,0)),mode='edge'); B=0.25*(Pd[:-2]+Pd[2:]+np.roll(A,1,1)+np.roll(A,-1,1)); A[hole]=B[hole]
     # the seam eased: a narrow blend across the hole's edge
     from scipy.ndimage import distance_transform_edt
-    dd=distance_transform_edt(~hole); w=np.clip(1-dd/4,0,1)*(~hole); As=gaussian_filter(A,1.2,mode=['nearest','wrap']); A=A+(As-A)*np.maximum(w,hole*1.0)
-    A=0.5*(A+A[:,::-1][:,list(range(1,A.shape[1]))+[0]] if False else A)
+    dd=distance_transform_edt(~hole) if hole.any() else np.full(hole.shape,99.0);      # (no hole: nothing eased; an all-ones input read as distance 0 everywhere and blurred the whole head)
+    w=np.clip(1-dd/4,0,1)*(~hole); As=gaussian_filter(A,1.2,mode=['nearest','wrap']); A=A+(As-A)*np.maximum(w,hole*1.0)
     lipw=gaussian_filter(lips.astype(float),3,mode=['nearest','wrap'])
     return dict(D=A,hole=hole,lipw=np.clip(lipw*1.6,0,1)*(0.0 if KEEP_LIPS else 1.0))      # (the sculpt's own lips kept: the creator's lips relief off)
-kp=key(kh,LM,KEEP_LIPS,KEEP_NOSE,EYE_AX,FULL,'p8')
+kp=key(kh,LM,KEEP_LIPS,KEEP_NOSE,EYE_AX,FULL,'p10')
 PL,hit=cached('plain',kp,plain); print('plain face', 'cached' if hit else 'built', '| filled vertices:', int(PL['hole'].sum()))
 # ---- stage 3: the ears on the creator's ear layout
 import ear as EARM
@@ -93,7 +93,15 @@ ke=key('/tmp/wf/ff/vol_v8.npz','/tmp/wf/ff/ear.py','/tmp/wf/ff/ear_co.npy','e4')
 EA,hit=cached('ears',ke,ears); m=EA['moved']; print('ear grid', 'cached' if hit else 'built', '| snapped %.0f%%, move median %.2f mm, max %.2f'%(100*EA['ok'].mean(),np.median(np.abs(m[EA['ok']])),np.abs(m).max()))
 # ---- stage 4: the tables for the creator, and a preview mesh
 S=H_['P']+H_['n']*PL['D'][...,None]
-np.savez(f'{OUT}/retopo_mesh.npz',head=S,ear=EA['S'],D=PL['D'],lipw=PL['lipw'])
+# ---- stage 5: the nose and the eyes as patches cut from the sculpt's surface (patches.py), full import only
+import patches as PA
+def patch():
+    d=np.load('/tmp/wf/ff/v8.npz'); fs=vol_sampler('/tmp/wf/ff/vol_v8.npz'); e=0.3
+    def grad(Q): return np.stack([(fs(Q+np.eye(3)[k]*e)-fs(Q-np.eye(3)[k]*e)) for k in range(3)],-1)
+    cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); return dict(cells=cells,PP=PP,PT=PT)
+if FULL:
+    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q1'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+np.savez(f'{OUT}/retopo_mesh.npz',head=S,ear=EA['S'],D=PL['D'],lipw=PL['lipw'],**({'cells':PQ['cells'],'PP':PQ['PP'],'PT':PQ['PT']} if FULL else {}))
 zs=b['zs']; ths=b['ths']; thw=np.concatenate([ths,[ths[0]+2*np.pi]])
 Dw=np.concatenate([PL['D'],PL['D'][:,:1]],1)/HU; Lw=np.concatenate([PL['lipw'],PL['lipw'][:,:1]],1)
 NZ,NA=400,720; zu=np.linspace(zs[0],zs[-1],NZ); tu=np.linspace(-np.pi,np.pi,NA,endpoint=False)
@@ -113,6 +121,12 @@ b64=lambda a:base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
 ear=[]
 for side in (-1,1):
     Sc=to_c(EA['S'].reshape(-1,3)*np.array([side,1,1])); ear.append(dict(side=side,P=b64(Sc.astype(np.float32).ravel()),FL=b64((EA['FL'].ravel()*255).round().astype(np.uint8)),SH=b64((EA['SH'].ravel()*255).round().astype(np.uint8)),NT=int(EA['NT']),NC=int(EA['NC'])))
-T=dict(full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,
+# each patch point's place round the head (the grid's own th, which is a parameter, not the angle): from its nearest grid points
+if FULL:
+    from scipy.spatial import cKDTree
+    gl=S.reshape(-1,3); thg=np.tile(b['ths'],S.shape[0]); keep=~np.repeat(np.concatenate([PQ['cells'],np.zeros((1,S.shape[1]),bool)]).ravel()[:,None],1,1)[:,0]
+    dq,iq=cKDTree(gl).query(PQ['PP'],k=6); wq=1/(dq+0.3); THP=(thg[iq]*wq).sum(1)/wq.sum(1)
+PATCH=dict(th=b64(THP.astype(np.float32)),cells=b64(PQ['cells'].astype(np.uint8).ravel()),P=b64(to_c(PQ['PP']).astype(np.float32).ravel()),T=b64(PQ['PT'].astype(np.int32).ravel())) if FULL else None
+T=dict(dg=b64(np.round(PL['D']/0.05).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,
        note='The standard sculpt (version 8) retopologized onto the Face Creator: d = each head point\'s move along the plain head\'s normal (int16, dq mm a step, rows z from z0 to z1, columns th from -pi), lw = the lips\' weight (uint8 /255), ears = the creator ear layout (float32 head heights, rows round the outline, columns bowl to rim and back). Built by face-structure/scripts/retopo.py.')
 json.dump(T,open(f'{OUT}/warden-head.json','w'),separators=(',',':')); print('table written', os.path.getsize(f'{OUT}/warden-head.json')//1024,'KB')
