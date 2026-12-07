@@ -471,9 +471,9 @@ DRAWN_ROOT_MM = (4.0, 9.0, 14.0)     # the drawn lock's three locks: roots this 
 
 
 LOCK_SMOOTH = 240               # passes of the 1-2-1 filter on the drawn lock below the brow (1 mm steps)
-SUB_N = 3                       # sub-locks a lock: the reference's wisps are 1.1 to 1.9 mm wide and 4 to 5.6 mm apart
+SUB_N = 5                       # sub-locks a lock: the reference's wisps are 1.1 to 1.9 mm wide and 4 to 5.6 mm apart
 SUB_W_MM = 1.5                  # (build.py, measured on refA's front, scaled by the eye spacing); b46's locks were one
-SUB_GAP_MM = (2.0, 4.8)         # flat 8 mm band of hairs and read as paper (John). Gap at the root -> at the tip.
+SUB_GAP_MM = (1.2, 3.2)         # flat 8 mm band of hairs and read as paper (John). Gap at the root -> at the tip.
 
 
 def pt_frame(L, c):
@@ -489,13 +489,30 @@ def pt_frame(L, c):
     return T, B, N          # (B lies across the lock, along the head; N away from the head)
 
 
+GAP_BROW_Z_MM = (135.0, 160.0)  # the joined hairs spread to the hairline above 160 mm (the brow is at about 135)
+GAP_DOWN_MM = 22.0              # DRAFT: read off John's mark (the hook reaches about 22 mm under the part's root)
+GAP_DOWN_FADE_MM = 45.0
+WISP_KEEP = (0.45, 1.0)         # DRAFT: each lock hair keeps this share of its length past the brow (staggered ends: a wisp)
+
+
+def wisp_cut(P, rng, brow_z=GAP_BROW_Z_MM[0] * MM):
+    """Cut a lock hair at a random share of its length past the brow, so the lock thins to a wisp, not a blunt end
+    (John on b47: "it should end as a wisp like the right side")."""
+    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    below = np.where(P[:, 2] < brow_z)[0]
+    if not len(below):
+        return P
+    s0 = sl[below[0]]; keep = rng.uniform(*WISP_KEEP) ** 0.7
+    return P[sl <= s0 + keep * (sl[-1] - s0)]
+
+
 def sublock_offset(rng, nrm, bi, s_):
     """A hair's offset from its lock's centre line: one of SUB_N round sub-locks (SUB_W_MM across), the sub-locks
     SUB_GAP_MM apart, parting a little toward the tips; each hair narrows into its sub-lock toward the tip."""
     k = rng.integers(SUB_N)
     gap = (SUB_GAP_MM[0] + (SUB_GAP_MM[1] - SUB_GAP_MM[0]) * s_) * MM
     cu = (k - (SUB_N - 1) / 2) * gap
-    cv = rng.normal(0, 0.6) * MM
+    cv = rng.normal(0, 1.0) * MM                     # (b47: three sub-locks in one plane read as ruled lines)
     o = rng.normal(0, 0.5, 2) * SUB_W_MM * MM
     taper = 1 - 0.6 * s_
     return nrm * (cu + o[0] * taper) + bi * (cv + o[1] * taper)
@@ -580,7 +597,7 @@ def frame_locks(cap, roots, hl, skin, seed=22, front=None):
                     _, Bp, Np = pt_frame(L, skin.c)
                     P = L + sublock_offset(rng, Bp, Np, s_)
                     P = P + (roots[h] - P[0]) * w
-                    out.append(P)
+                    out.append(wisp_cut(P, rng))
                     continue
                 o = rng.normal(0, 0.5, 2) * FS.LOCK_W_MM * MM * 1.6          # (wider at the top: the lock is the bangs' edge there)
                 P = L + (nrm * o[0] + bi * o[1] * 0.4) * (1 - 0.75 * s_)
@@ -751,10 +768,28 @@ def lift_existing_smooth(H, surf, skin_pts):
     rng = np.random.default_rng(7)
     Lc = [frame_locks.centres[(-1, j)] for j in range(len(DRAWN_ROOT_MM))]
     joined = []
+    zh = Sheet(hl).zh
     def comb_in(p, r0):
-        L = Lc[rng.integers(len(Lc))]
-        T = np.gradient(L, axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-12
-        nrm = np.cross(T, np.array([0, 0, 1.0])); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
+        L = Lc[rng.integers(len(Lc))].copy()
+        # the gap between the hairline and the lock (John on b47, "fill that gap with hair"): above the brow each joined
+        # hair lies a share v of the way from the lock's line up to the hairline, on the front surface, so the joined
+        # hairs make a sheet from the hairline down to the line; below the brow they all run into the lock
+        v = rng.random()
+        f = _ss((L[:, 2] - GAP_BROW_Z_MM[0] * MM) / ((GAP_BROW_Z_MM[1] - GAP_BROW_Z_MM[0]) * MM))
+        up = np.maximum(zh(L[:, 0]) - 2 * MM - L[:, 2], 0)
+        # and the wedge under the part (John's second mark on b47, the hook at the part): the bare forehead between the
+        # lock leaving the part and the hair on her left of it. Half the joined hairs drape below the lock's line there,
+        # down to GAP_DOWN_MM under it at the part, fading out GAP_DOWN_FADE_MM along toward her temple.
+        if rng.random() < 0.5:
+            dn = GAP_DOWN_MM * MM * (1 - _ss((xs - L[:, 0]) / (GAP_DOWN_FADE_MM * MM))) * f
+            up = -dn
+        L[:, 2] += v * f * up
+        for k in np.where(np.abs(v * f * up) > 0.5 * MM)[0]:
+            fy = front(L[k, 0], L[k, 2])
+            if np.isfinite(fy):
+                L[k, 1] = fy - 1.0 * MM
+        for _ in range(20):
+            L[1:-1] = 0.25 * L[:-2] + 0.5 * L[1:-1] + 0.25 * L[2:]
         sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
         _, Bp, Np = pt_frame(L, skin.c)
         P = L + sublock_offset(rng, Bp, Np, np.clip(sl / sl[-1], 0, 1)[:, None])
@@ -764,7 +799,8 @@ def lift_existing_smooth(H, surf, skin_pts):
         wgt = (1 - _ss(sl / (25 * MM)))[:, None]
         P = P + (r0 - P[0]) * wgt
         Lh = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
-        return P[sl <= max(Lh, 40 * MM)]
+        P = P[sl <= max(Lh, 40 * MM)]
+        return wisp_cut(P, rng)
     def sort(A, nm):
         hm = hanging(A); keep = np.ones(len(A), bool); n_j = n_r = 0
         for i in np.where(hm)[0]:
