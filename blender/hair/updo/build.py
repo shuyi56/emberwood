@@ -53,7 +53,13 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            bun=dict(dup=0, dup_mm=2.2, trim_mm=0.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
-           free=dict(dup=0, dup_mm=0.8, trim_mm=0.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
+           free=dict(dup=4, dup_mm=0.8, trim_mm=0.0, clump_mm=5.0, clump=0.6, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
+# free clump (John on m03, "the front strands are a tad too wispy"): measured on the reference front (refA/views/front.png,
+# scaled by the eye spacing, 167 px for 63 mm [Dodgson 2004, mean adult interpupillary distance 63 mm]) the wisps over the
+# forehead are locks 1.1 to 1.9 mm wide, 4 to 5.6 mm apart, and opaque. Unclumped, each loose hair hung on its own and the
+# fringe read as a veil. Clump at 5 mm (the lock spacing), factor 0.6: a lock's hairs gather to 40% of that, about 2 mm.
+# Clumped alone (m04) a lock held 3 to 5 hairs and still read as a veil; a 1.5 mm lock lying flat is about 19 hairs of
+# 80 um across, so each loose hair is duplicated 4 times within 0.8 mm (5 in all; b08's rods came from 90 copies in 2 mm).
 
 
 def key_of(*parts):

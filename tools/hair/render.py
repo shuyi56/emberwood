@@ -176,6 +176,10 @@ class Canvas:
 
 SKIN_SRGB = None                   # the character's skinTone in the creator (--skin), for the head in the full render
 SCALP_F = None                     # the scalp field (set in main): where hair grows, the skin is drawn in the root colour
+SCALP_FROM = None                  # optional: SCALP_FROM(points) -> (hairy, part) per head point. Without it the scalp and the
+                                   # part come from SCALP_F, the wavy groom's field, whose part is a centre part: on another
+                                   # groom (the updo, parted 10 to 20 mm to her left) it drew a bare strip where no part is
+                                   # (John 2026-12-07, "fix the parting"). A driver sets it from its groom's roots.
 SCALP_SHADE = 0.35                 # the root colour against the hair's fill: the scalp under the hair is in its shade
 
 
@@ -194,6 +198,8 @@ def clay_backdrop(cv, surf, body, mode='clay'):
         hairy = F['mask'][cKDTree(F['P']).query(Ph)[1]] > 0.5
         tr = F['landmarks']['trichion']
         part = (np.abs(Ph[:, 0]) < PART_HALF_HH) & (Ph[:, 1] < 0.25) & (Ph[:, 2] > tr[2] - 0.01)
+        if SCALP_FROM is not None:          # the groom's own scalp and part (see SCALP_FROM)
+            hairy, part = SCALP_FROM(Ph)
         hairy &= ~part
     else:
         part = np.zeros(len(Ph), bool)

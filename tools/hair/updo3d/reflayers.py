@@ -331,6 +331,31 @@ def clear_eyes(strands):
     return strands[~hit], int(hit.sum())
 
 
+CROWN_LOOP_Z = 0.9          # a root above this height (HH) is on the top of the head
+CROWN_LOOP_RISE_MM = 6.6     # a hair from there that climbs this far above its own root loops at the crown
+CROWN_TIP_Z = 0.75           # a hair from there that also ends above this height ends on the crown: a short tuft
+
+
+def clear_crown_loops(strands):
+    """No loose hair loops up off the top of the head (John on m03: "fix the parting of the hair and that artifact",
+    circling the part: 13 of the 923 loose wisps, rooted 9 to 21 mm to her left on the part, rose 6.6 mm or more
+    over their roots in tight curls). A lone hair holds a shape over only 4.5 cm (ponytail recipe, bending stiffness),
+    so on a head of straight hair pulled back to a bun nothing holds a curl standing on the crown; the reference's
+    crown lies flat. Also taken out (m04, the tuft left at the top of the part): loose hairs rooted on the top that end
+    on the crown, above CROWN_TIP_Z: 19 short wisps 54 to 89 mm long rooted along the part at x +19 to +21 mm, and a few
+    from 4 to 12 mm, which stood up as a tuft instead of reaching the bun. The strand is taken out whole. Returns
+    (strands kept, number removed)."""
+    ok = np.isfinite(strands[..., 2])
+    first = ok.argmax(1)
+    z0 = strands[np.arange(len(strands)), first, 2]
+    with np.errstate(invalid='ignore'):
+        zmax = np.nanmax(strands[..., 2], axis=1)
+    last = ok.shape[1] - 1 - ok[:, ::-1].argmax(1)
+    zt = strands[np.arange(len(strands)), last, 2]
+    hit = (z0 > CROWN_LOOP_Z) & ((zmax > z0 + CROWN_LOOP_RISE_MM * SF.MM) | (zt > CROWN_TIP_Z))
+    return strands[~hit], int(hit.sum())
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:

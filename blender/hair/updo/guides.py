@@ -156,6 +156,9 @@ def main():
             return out
         Hc = SC.cached(a.cache, 'blender_ref_hairs', [SC.arr_key(g, part, ink, Rg['card'].astype(float)), RL.HAIR_DRAWN_MM, RL.SHAFT_MM, RL.CAP_COVER, RL.END_STAGGER_MM, RL.END_MAX_SHARE,
                                                       RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells), SC.fn_key(RL.settle_bun), RL.SETTLE_CLEAR_MM, RL.SETTLE_MAX_DEG, SC.fn_key(RL.brush_neck), 'free-no-bun-bun-spokes', SC.fn_key(RL.relax_kinks), RL.MIN_BEND_MM, SC.fn_key(RL.clear_eyes), RL.EYE_MARGIN_MM, RL.BRUSH_CLEAR_MM, RL.BRUSH_REACH_MM, RL.BRUSH_TOP_Z, RL.BRUSH_RAMP_MM, RL.BRUSH_BUN_FADE, SC.arr_key(Ly['under']), skin_key], hairs)
+        Hc = dict(Hc)
+        Hc['free'], nl_ = RL.clear_crown_loops(Hc['free'])        # (cheap, after the cached stage: it rebuilds nothing before it)
+        print('crown loops removed from free:', nl_)
         d.update(cap=Hc['cap'] * M_PER_HH, under=Hc.get('under', Ly['under']) * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('bun settle:', Hc.get('settle'))
