@@ -40,10 +40,48 @@ def head():
             t[j][bad]=t[jj][bad] if ok[jj].all() or True else 0; ok[j][bad]=False
     # the neck below the sculpt's cut (86 mm under the subnasale) runs straight down as the last whole ring moved; the crown's pole is the ring under it closed
     zr=P[...,1].mean(1); jr=int(np.where(zr>-86)[0][0])
-    for j in range(jr): t[j]=t[jr]*np.clip(1-np.abs(n[j][:,1])/0.7,0,1)
+    # (each lower ring is moved so its outline is the cut ring's, straight down: the move along its own normal that reaches the cut
+    # ring's x and depth. The old rule scaled the cut ring's move down by how much the normal tilts, which left a 6 mm step at the
+    # cut that rendered as a line round the neck, John 2026-12-07.)
+    Sc=P[jr]+n[jr]*t[jr][:,None]
+    for j in range(2,jr):      # (row 1 is the neck's bottom cap, facing down: left where it is)
+        tgt=P[j].copy(); tgt[:,0]=Sc[:,0]; tgt[:,2]=Sc[:,2]; hz=n[j].copy(); hz[:,1]=0
+        t[j]=((tgt-P[j])*hz).sum(1)/np.maximum((hz*hz).sum(1),0.2)
     t[-1]=t[-2].mean()
-    return dict(D=t,ok=ok,S=P+n*t[...,None],n=n,P=P)
-kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v7')
+    # folds: under the chin and at the nape the rays of neighbouring rows cross (the base's normals there point down past the
+    # jaw's underside), and the folded quads, facing inward, rendered as dark lines across the neck (John, Blender render
+    # 2026-12-07). Moving the rows along their own normals cannot untangle them without lifting the skin off the sculpt
+    # (a least-squares try: 1,300 points off by up to 5 mm). So there the grid slides along the surface instead: umbrella
+    # (Laplacian) smoothing of the folded area and three rows round it, each step projected back onto the clay along the
+    # distance field's gradient (|grad f| = 1, so S - f grad f is the nearest surface point; Taubin 1995 / Desbrun 1999
+    # surface fairing, the projection as in Botsch et al., Polygon Mesh Processing, ch. 6, tangential relaxation).
+    # The slide is kept as a vector per vertex (V) on top of the move along the normal.
+    def grad(S,e=0.25):
+        g=np.zeros_like(S)
+        for k in range(3):
+            d=np.zeros(3); d[k]=e; g[...,k]=(fs(S+d)-fs(S-d))/(2*e)
+        return g
+    def inverted(S):
+        q=np.cross(S[1:,:-1]-S[:-1,:-1],S[:-1,1:]-S[:-1,:-1]); Q=(S[1:,:-1]+S[:-1,1:])/2; g=grad(Q)
+        d=(q*g).sum(-1)/(np.linalg.norm(q,axis=-1)*np.linalg.norm(g,axis=-1)+1e-12); return d
+    from scipy.ndimage import binary_dilation
+    S0=P+n*t[...,None]; S=S0.copy(); R,C=t.shape; sg_=np.sign(np.median(inverted(S0))); M=np.zeros((R,C),bool)
+    def fl_(S): f=(inverted(S)*sg_<0.05); f[:jr+1]=False; f[-3:]=False; return f
+    nf0=int(fl_(S).sum())
+    for it in range(40):
+        f=fl_(S)
+        if not f.any(): break
+        m=np.zeros((R,C),bool); m[:-1,:-1]|=f; m[1:,:-1]|=f; m[:-1,1:]|=f; m[1:,1:]|=f
+        M|=binary_dilation(m,iterations=3,structure=np.ones((3,3),bool)); M[:jr+1]=False; M[-3:]=False
+        for _ in range(5):
+            Pd=np.pad(S,((1,1),(0,0),(0,0)),mode='edge'); L=0.25*(np.roll(S,1,1)+np.roll(S,-1,1)+Pd[:-2]+Pd[2:])-S
+            Sm=S[M]+0.5*L[M]
+            for _p in range(2):
+                g=grad(Sm[None])[0]; Sm=Sm-fs(Sm[None])[0][:,None]*g/np.maximum((g*g).sum(-1),0.5)[:,None]
+            S[M]=Sm
+    print('  folded quads: %d before, %d after %d rounds; %d vertices slid, at most %.1f mm, off the clay at most %.2f mm'%(nf0,int(fl_(S).sum()),it,int(M.sum()),np.linalg.norm(S-S0,axis=-1).max(),np.abs(fs(S[M][None])).max() if M.any() else 0))
+    return dict(D=t,ok=ok,S=S,V=S-S0,M=M,n=n,P=P)
+kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v14')
 H_,hit=cached('head',kh,head); print('head grid', 'cached' if hit else 'built', '| rays without a surface:', int((~H_['ok']).sum()),'| move mm: %.1f to %.1f'%(H_['D'].min(),H_['D'].max()))
 # ---- stage 2: the features taken out (the creator lays its own nose, lips and eye openings on the plain face) and filled
 LM=dict(pupil=48.5,sn=0.0,sto=-20.0,n=40.0,exx=89.1,enh=19.5); KEEP_LIPS=int(os.environ.get('KEEP_LIPS','1')); EYE_AX=json.loads(os.environ.get('EYE_AX','[1,6]')); KEEP_NOSE=int(os.environ.get('KEEP_NOSE','1'))
@@ -92,7 +130,7 @@ def ears(NT=200,NF=44,NB=16):
 ke=key('/tmp/wf/ff/vol_v8.npz','/tmp/wf/ff/ear.py','/tmp/wf/ff/ear_co.npy','e4')
 EA,hit=cached('ears',ke,ears); m=EA['moved']; print('ear grid', 'cached' if hit else 'built', '| snapped %.0f%%, move median %.2f mm, max %.2f'%(100*EA['ok'].mean(),np.median(np.abs(m[EA['ok']])),np.abs(m).max()))
 # ---- stage 4: the tables for the creator, and a preview mesh
-S=H_['P']+H_['n']*PL['D'][...,None]
+S=H_['P']+H_['n']*PL['D'][...,None]+H_['V']      # (plus the slide along the surface that untangles the folds under the jaw)
 # ---- stage 5: the nose and the eyes as patches cut from the sculpt's surface (patches.py), full import only
 import patches as PA
 def patch():
@@ -151,6 +189,7 @@ def brow_table():
     zc=(L+r)/HU+zSn-0.525      # (head heights over the creator's eye line, as its browCentre's zc)
     return dict(ub0=float(ubs[0]),ub1=float(ubs[-1]),zc=[round(float(q)*8.6,5) for q in zc],lower_mm=[round(float(q),2) for q in L],x_mm=[round(float(q),2) for q in xb],rim_mm=[round(float(R(q)),2) for q in xb])
 BROW=brow_table(); print('brow: lower edge z', BROW['lower_mm'][0], max(BROW['lower_mm']), BROW['lower_mm'][-1], '| rim', BROW['rim_mm'][0], BROW['rim_mm'][-1])
-T=dict(dg=b64(np.round(PL['D']/0.05).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
+Mi=np.where(H_['M'].ravel())[0]; Vs=H_['V'].reshape(-1,3)[Mi]
+T=dict(sv=dict(i=b64(Mi.astype(np.int32)),v=b64(np.round(np.stack([Vs[:,0],-Vs[:,2],Vs[:,1]],-1)/0.05).astype(np.int16).ravel())),dg=b64(np.round(PL['D']/0.05).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
        note='The standard sculpt (version 8) retopologized onto the Face Creator: d = each head point\'s move along the plain head\'s normal (int16, dq mm a step, rows z from z0 to z1, columns th from -pi), lw = the lips\' weight (uint8 /255), ears = the creator ear layout (float32 head heights, rows round the outline, columns bowl to rim and back). Built by face-structure/scripts/retopo.py.')
 json.dump(T,open(f'{OUT}/warden-head.json','w'),separators=(',',':')); print('table written', os.path.getsize(f'{OUT}/warden-head.json')//1024,'KB')
