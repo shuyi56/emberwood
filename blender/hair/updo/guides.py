@@ -93,6 +93,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('ratios'); ap.add_argument('refviews'); ap.add_argument('out'); ap.add_argument('--cache', required=True)
     ap.add_argument('--ref', default=None, help='refguides.npz: take the hair guides from the reference model\'s cards')
+    ap.add_argument('--front', default=None, help="'bangs': the front restyled as the messy bun with bangs (front_style.py)")
     ap.add_argument('--head-mesh', default=None, help='the creator\'s skin as a mesh (tools/hair/updo3d/head_mesh_export.cjs): the head drawn under the hair')
     a = ap.parse_args()
     os.environ['UPDO_STAGES_ONLY'] = '1'
@@ -161,6 +162,17 @@ def main():
         print('crown loops removed from free:', nl_)
         Hc['free'], nk_, nc_ = RL.thin_cheek_wisps(Hc['free'])
         print('cheek wisps: %d kept long, %d cut above the eye' % (nk_, nc_))
+        if a.front == 'bangs':
+            # the messy bun with bangs (John 2026-12-07, the hairstyle sheet's panel 10): curtain bangs from a fringe
+            # section at the part, framing locks from the temples (tools/hair/updo3d/front_style.py, measured ratios)
+            import front_style as FS
+            Hc['under'] = Hc.get('under', Ly['under'])
+            fk = [SC.fn_key(FS.restyle), SC.fn_key(FS.bangs), SC.fn_key(FS.locks), SC.fn_key(FS.fringe_section),
+                  SC.src_key(open(FS.__file__).read()), SC.arr_key(Hc['cap'][:, 0], Hc['under'][:, 0], Hc['free']), skin_key]
+            Hf, rep_ = SC.cached(a.cache, 'blender_front_bangs', fk,
+                                 lambda: FS.restyle({k: Hc[k] for k in ('cap', 'under', 'free')}, Hc['cap'][:, 0], S['surf'], skin_pts))
+            Hc.update(Hf); print('front restyle:', rep_)
+            d.update(bangs=Hf['bangs'] * M_PER_HH, locks=Hf['locks'] * M_PER_HH)
         d.update(cap=Hc['cap'] * M_PER_HH, under=Hc.get('under', Ly['under']) * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('bun settle:', Hc.get('settle'))
