@@ -450,6 +450,7 @@ repeated on more than one garment. The reviewer applies them once John merges th
   separate cords with a loose outer loop (lay 6, 15:16Z), locks as separate discs with 10 to 20 mm of air between them and the top
   half floating 40 to 80 mm off the head hair (lay 9, 23:50Z), a collar standing off the head like a flange (03:28Z), the bun a
   tall flat slab 121 x 51 mm (03:44Z, John), and loops standing off the core with air between layers (04:06Z).
+- **Also seen (2026-12-07 00:51Z to 04:16Z, 5 by John, on the updo):** a bun wound on a sphere still read as loose separate rings with hairs outside the outline when the lock flatness was raised (02:51Z), the knob came off an inner turn of a 1.85-turn spiral and dived into a pit (John: it comes from the outer ring, 03:51Z), the side view split between the back ring and a separate base wrap with a tight vortex for a knob (04:08Z), and the bun was 67 mm of hair against the reference's 94, too small and low (04:16Z).
 - **Spot:** The diff builds a bun, chignon or knot from pieces (ribbons, coils, spirals, loops, one per section) placed against the
   photo's outline or bands, and the head hair does not run on into it.
 - **Fix:** Build in the stylist's order: roots, sections (left, middle, right), pull the whole head back as one sheet, tie, wind one
@@ -526,9 +527,34 @@ repeated on more than one garment. The reviewer applies them once John merges th
   stood at the tie and the rolls joined on a thin lock 20 mm across (try 7, John, 05:07Z), and the spikes were the 88 back-section strands
   swept up from the nape (try 10, 05:26Z). The ear coils after the tie was lowered were already in the combed paths as 50 to 80 degree
   zigzags from the lift over the loose hair (try 11 to 13, 06:09Z).
+- **Also seen (2026-12-06 09:40Z to 13:39Z, 8 by John, on half-up try 30 and the updo blockout):** rolls carried 6k hairs at their outer end against 11k in the middle and were 7 to 9 mm thick against 19 (09:40Z), the lower section still converged as a funnel, John: "this is worse" (10:05Z), step 4 had four straight parallel rods with the first rolls on top where panel 4 has them as lower loops under the second tail (13:29Z), the loops lay flat on the scalp with no gap behind them (13:34Z), and at step 5 the tuck sat on the surface as a blob while the loops were too closed to pass the tail, John: "open up the rolls more" (13:39Z).
 - **Spot:** The diff builds each roll as a rope or a twisted rod along an axis, both halves with the same twist sense, and the hair that
   does not belong to a roll (back section, hair beside the tie) is swept to the tie.
 - **Fix:** Turn the section's sheet over about the tie line, the halves in mirror senses (the elastic flips about the head's left-right
   axis), end both rolls side by side at the elastic and start the tail where each ends. Give the back and nape hair a flat path under the
   tail or leave it out. Before the render print the roll thickness, its angle, the join width, the sharpest turn per hair and the count of
   hairs turning more than 30 degrees, and smooth any lift along the hair so no zigzag exists in the combed paths.
+
+## R031 An inner layer built as one shell and patched region by region instead of measured for coverage against the reference
+
+- **Seen:** 8 rejections on the updo (2026-12-07 05:13Z to 07:41Z, all by John). One sheet of hair 4 mm over the scalp, 12 percent of the scalp with a root, nape and behind-ear cards giving no guides (05:13Z). The inner layer under the bun was a herringbone of short crossed hairs where the reference is a smooth dark mass from the nape into the bun (05:59Z). "Still not fixed (third time)": behind the ear and from the nape up to the bun the reference is solid dark and ours showed skin (06:10Z), then the fourth time after nape roots and a stop rule under the bun (06:26Z). Then hair that did not settle on the neck, bare neck between the jaw and the bun (06:46Z), inner hair too thick and not brushing the neck (07:18Z), the under layer lying over the outer hair (07:29Z), and the nape hair standing out (07:41Z).
+- **Spot:** The diff adds roots, cards or a stop rule for one region (nape, behind the ear, under the bun) and the check is the render, not a coverage map and layer order against the reference.
+- **Fix:** Before the render, print the coverage map of the reference against ours (visible hair per region, from the same cameras), the share of the scalp with a root, the hair shell thickness off the skin per region, and the layer order on section cuts. After the second correction of the same region stop patching: render the reference mesh itself with our cameras and compare it to the groom region by region, and settle the hair on the real skin mesh.
+
+## R032 Pulled side hair built as rods, strips or slabs instead of hair pulled straight from where it grows
+
+- **Seen:** 6 rejections on the updo blockout (2026-12-06 12:25Z to 13:05Z, all by John, the third correction on the sides by 12:31Z). Side hair was gathered into rods (locks) where John wants a tight sheet lying above the rolls (12:25Z). The sheet was a strip laid along the roll from over the ear, not hair pulled from its roots (12:31Z). The fan and second tail were rejected and the step restored (12:35Z). The restored sheet was a square slab 54 mm wide and 150 mm long where panel 2 shows one loose lock a side 30 mm wide (12:38Z). The pulled sides ran under the rolls where panel 3 shows them crossing over (13:03Z), and a flip loop of the new tail was not wanted at that step (13:05Z).
+- **Spot:** The diff draws the side hair as a shape (rods, a strip, a slab, a fan) placed on the head against the photo, with its width and layer order set by feel.
+- **Fix:** Build each side from the creator's side roots, each hair pulled straight to the gather point, with the width, the thickness (packing) and which layer it lies over measured on the photo's panel before the render. Add only what the panel's step shows: no extra loop or tail that the step does not have.
+
+## R033 A face region moved by a banded offset without carrying the parts that depend on it
+
+- **Seen:** 7 rejections on the Warden face study (2026-12-07 07:57Z to 08:42Z, all by the thread). The midface setback built from smoothstep bands gave horizontal shading stripes across the cheek and pushed the mouth corners through the lips (07:57Z). The face was set back but the nose wing was not, so section cuts showed the wing standing free with an undercut (07:57Z). Skin crumpled beside the upper lip because the nose grid's ray centre stayed where it was (07:57Z). A radix lift moved the measured nasion up and made the nose 59 mm long, and a subnasale lift did not move the measured point (07:57Z). A level setback band left a dark band across the cheek at the wing's height (07:57Z). In the textured renders, a hard tone line across the cheeks and a flat nose base with a dark slit remained (08:26Z, 08:42Z), traced to face mesh rows jumping from 0.9 to 1.7 mm apart.
+- **Spot:** The diff moves the face surface back or forward by bands or steps and judges the result in the clay front view, without section cuts through the nose and the textured render.
+- **Fix:** Use one smooth falloff in height and width, move every part tied to the moved region (nose wing, grid ray centres, patches) by the same offset, and check section cuts at sn+4 to 7 mm, the spacing of mesh rows (neighbours within a few percent) and the textured render in front, 3/4 and profile before reporting.
+
+## R034 Strand noise added per point, so strands read as wire wool, kinks and zigzags
+
+- **Seen:** 4 rejections on the updo strand render (2026-12-07 00:51Z to 08:12Z, all by John). The cap was a dotted grid, 16k strands 1 px wide and 3.5 px apart (00:51Z). Strands were kinked 0.3 mm at every 2 mm point because the Frizz node offsets each point at random, reading as wire wool (05:13Z). Braid-like zigzag strands, lace wisps and square-cut clumps stood at the temple, where the head-fit displacement was point-by-point and rough (05:45Z). A broken, kinked strand stood at the front (08:12Z).
+- **Spot:** The diff adds frizz, jitter or a displacement to every point of a strand, or fits strands to the head point by point.
+- **Fix:** Use long-wavelength noise only, measure the sharpest turn along every strand and bound it by a bend radius before the render, and make head-fit displacement a smooth field. Print the strand count against the reference's and the share of strands over the bend limit.
