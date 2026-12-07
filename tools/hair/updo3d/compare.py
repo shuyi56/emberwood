@@ -103,7 +103,7 @@ def main():
             ref_box = [px['bun_back_x'], px['bun_top'], px['bun_attach_x'], px['bun_bottom']]
         if ref_box:
             ref_box = [ref_box[0] * s + tx, ref_box[1] * s + ty, ref_box[2] * s + tx, ref_box[3] * s + ty]
-        res[v] = dict(iou=round(inter / union, 4), missing=round(miss.sum() / max(wm.sum(), 1), 4),
+        res[v] = dict(tx=float(tx), ty=float(ty), iou=round(inter / union, 4), missing=round(miss.sum() / max(wm.sum(), 1), 4),
                       extra=round(extra.sum() / max(wm.sum(), 1), 4), scale=round(s, 4),
                       bun_ours=ours_box, bun_ref=[round(x, 1) for x in ref_box] if ref_box else None)
         if ref_box and ours_box:
