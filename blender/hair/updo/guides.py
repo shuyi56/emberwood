@@ -128,17 +128,28 @@ def main():
         # every hair a card stands for, counted from the card's own ink (refguides card_ink), ends staggered as the
         # cards' are; Blender then only clumps, adds noise and gives the profile (build.py REF dup 0)
         ink = Rg['card_ink_mm2']
+        skin_pts = skin_nrm = None; skin_key = None
+        if a.head_mesh:
+            import gzip, hashlib, trimesh
+            o0 = json.load(gzip.open(a.head_mesh))['parts'][0]
+            mm_ = trimesh.Trimesh(np.array(o0['p']).reshape(-1, 3), np.array(o0['f']).reshape(-1, 3), process=False)
+            rs = np.random.RandomState(4); np.random.seed(4)
+            skin_pts, fi = trimesh.sample.sample_surface(mm_, 200000); skin_pts = np.asarray(skin_pts); skin_nrm = mm_.face_normals[fi]
+            skin_key = hashlib.sha1(open(a.head_mesh, 'rb').read()).hexdigest()
         def hairs():
             out = {}
             for nm, p_ in (('cap', 0), ('bun', 1), ('free', 2)):
                 m = part == p_; out[nm] = RL.card_hairs(g[m], Rg['card'][m], ink, S['surf'], seed=11 + p_)[0]
             out['bun'] = RL.bun_shells(out['bun'], bc)
+            if skin_pts is not None:
+                out['bun'], out['settle'] = RL.settle_bun(out['bun'], skin_pts, skin_nrm, bc)
             return out
         Hc = SC.cached(a.cache, 'blender_ref_hairs', [SC.arr_key(g, part, ink, Rg['card'].astype(float)), RL.HAIR_DRAWN_MM, RL.END_STAGGER_MM, RL.END_MAX_SHARE,
-                                                      RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells)], hairs)
+                                                      RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells), SC.fn_key(RL.settle_bun), RL.SETTLE_CLEAR_MM, RL.SETTLE_MAX_DEG, skin_key], hairs)
         d.update(cap=Hc['cap'] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
-        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), '+', Ly.get('n_nape'), 'nape roots;', {k: len(v) for k, v in Hc.items()}, 'card hairs')
+        print('bun settle:', Hc.get('settle'))
+        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), '+', Ly.get('n_nape'), 'nape roots;', {k: len(v) for k, v in Hc.items() if k != 'settle'}, 'card hairs')
     if a.head_mesh:
         # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
         # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:

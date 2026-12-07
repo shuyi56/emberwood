@@ -175,6 +175,40 @@ def card_hairs(guides, card, ink_mm2, surf, spacing_mm=2.5, seed=11, min_hairs=1
     return P, np.array(src)
 
 
+SETTLE_CLEAR_MM = 2.0     # the bun rests this far off the skin (a few hairs' depth)
+SETTLE_MAX_DEG = 25.0
+
+
+def settle_bun(bun, skin, skin_n, bun_centre, step_deg=0.5):
+    """The bun hangs from where it meets the head and swings down onto the neck under its own weight: turn it about
+    a horizontal axis (across the head) through its contact with the skin, lower part toward the neck, until the
+    lower half rests SETTLE_CLEAR_MM off the skin. The reference's bun rests on a neck that leans back under it
+    (50 deg); on the Warden's more upright neck (30 deg) the same bun touched only at its upper front and its lower
+    half hung in the air (John on b11, "does not settle on the neck")."""
+    tree = cKDTree(skin)
+    P = bun.reshape(-1, 3); ok = np.isfinite(P[:, 0]); X = P[ok]
+    def gap(Y):
+        d, j = tree.query(Y, k=6); c = skin[j].mean(1); n = SF.unit(skin_n[j].mean(1))
+        return ((Y - c) * n).sum(1)
+    g0 = gap(X)
+    hinge = X[np.argsort(g0)[:max(20, len(X) // 500)]].mean(0)          # where the bun meets the head now
+    low = X[:, 2] < bun_centre[2]
+    best = 0.0
+    for k in range(1, int(SETTLE_MAX_DEG / step_deg) + 1):
+        a = np.radians(k * step_deg)
+        # about the x axis through the hinge; the sign that brings the part below the hinge forward (toward -y)
+        c, s_ = np.cos(a), np.sin(a)
+        Y = X - hinge; Yr = np.c_[Y[:, 0], c * Y[:, 1] + s_ * Y[:, 2], -s_ * Y[:, 1] + c * Y[:, 2]] + hinge
+        if np.percentile(gap(Yr[low]), 1) * SF.HH_MM < SETTLE_CLEAR_MM:
+            break
+        best = k * step_deg
+    a = np.radians(best); c, s_ = np.cos(a), np.sin(a)
+    Y = X - hinge; X2 = np.c_[Y[:, 0], c * Y[:, 1] + s_ * Y[:, 2], -s_ * Y[:, 1] + c * Y[:, 2]] + hinge
+    out = P.copy(); out[ok] = X2
+    return out.reshape(bun.shape), dict(settle_deg=best, hinge=hinge.round(4).tolist(),
+                                        lower_gap_mm_p1_before=float(np.percentile(g0[low], 1) * SF.HH_MM), lower_gap_mm_p1_after=float(np.percentile(gap(X2[low]), 1) * SF.HH_MM))
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:
