@@ -40,7 +40,7 @@ if 'chin' in P['ops']: vol[s]=sample(X/sc,Z,Y)
 # to the nasolabial fold, in front of the masseter) is laid in as a shallow hollow so the 3/4 outline makes the ogee S
 # (depth chosen to give that S: experimental). The SDF is a true distance (|grad| 1.000), so subtracting d moves the skin d mm out.
 if 'cheek' in P['ops']:
-    C=dict(ap=[40.0,14.0],amp=3.0,r=[15.0,9.0],tilt=30.0,y0=-62.0,hol=[42.0,-7.0],hamp=1.5,hr=[11.0,8.0],htilt=-20.0); C.update(P.get('cheek',{}))
+    C=dict(ap=[40.0,14.0],amp=3.0,r=[15.0,9.0],tilt=30.0,y0=-62.0,hol=[42.0,-7.0],hamp=0.0,hr=[11.0,8.0],htilt=-20.0); C.update(P.get('cheek',{}))
     s,(X,Z,Y)=box([-80,-40,-75],[80,50,20]); A=np.abs(X)
     def ell(c,r,t):
         t=np.radians(t); du=(A-c[0])*np.cos(t)+(Z-c[1])*np.sin(t); dv=-(A-c[0])*np.sin(t)+(Z-c[1])*np.cos(t)
