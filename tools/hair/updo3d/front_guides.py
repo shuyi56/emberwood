@@ -587,6 +587,52 @@ STRAY_LEFT_MM = 15.0            # DRAFT: how far past the part (her left) the mi
 JOIN_W_MM = 8.0                 # DRAFT: the drawn lock's width where the hanging hairs join it (it carries the sweep's edge)
 
 
+COMB_ON = False                 # EXPERIMENTAL, off: averaging shapes across neighbours (b45) halved the neighbour spread
+                                # (p90 at 20 mm 3.2 -> 1.3 mm) but mixed hair across the part, flattened the lift on her
+                                # left and roughened the outline (y -30: 2.0 -> 5.2 mm). Stopped after two tries.
+COMB_SIGMA_MM = 4.0             # DRAFT: a comb's tooth spacing is 2 to 5 mm; one sigma of neighbours averaged
+COMB_N = 48                     # samples along each hair for the average
+
+
+def comb_smooth(cap, sel, roots, passes=2, step_mm=2.0):
+    """Each hair's shape (points less its root, by millimetres along it) averaged with its neighbours' over the length
+    they share; no rescaling (scaling an averaged, shorter path back to length pushed it off the scalp, b45 try 1)."""
+    sh = {}
+    for i in sel:
+        ok = np.isfinite(cap[i]).all(1); p = cap[i][ok]
+        if len(p) < 3:
+            continue
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        t = np.arange(0, s[-1], step_mm * MM)
+        sh[i] = np.c_[[np.interp(t, s, p[:, j]) for j in range(3)]].T - p[0]
+    ids = np.array(list(sh)); R = roots[ids]; tr = cKDTree(R)
+    n = max(len(v) for v in sh.values())
+    S = np.full((len(ids), n, 3), np.nan)
+    for k, i in enumerate(ids):
+        S[k, :len(sh[i])] = sh[i]
+    m = np.isfinite(S[:, :, 0]); j6 = min(6, n - 1)
+    D = np.nan_to_num(S[:, j6]); D /= np.linalg.norm(D, axis=1)[:, None] + 1e-12
+    for _ in range(passes):
+        S2 = S.copy()
+        for k, r in enumerate(R):
+            nb = np.array(tr.query_ball_point(r, 2.5 * COMB_SIGMA_MM * MM))
+            nb = nb[(D[nb] @ D[k]) > 0.7]
+            w = np.exp(-0.5 * (np.linalg.norm(R[nb] - r, axis=1) / (COMB_SIGMA_MM * MM)) ** 2)
+            L = m[k].sum()
+            W = w[:, None] * m[nb, :L]
+            avg = (np.nan_to_num(S[nb, :L]) * W[:, :, None]).sum(0) / np.maximum(W.sum(0), 1e-12)[:, None]
+            S2[k, :L] = avg
+        S = S2
+    out = cap.copy()
+    for k, i in enumerate(ids):
+        ok = np.isfinite(cap[i]).all(1); nn = ok.sum()
+        q = roots[i] + S[k][m[k]]
+        s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        t = np.linspace(0, s_[-1], nn)
+        out[i] = np.nan; out[i, :nn] = np.c_[[np.interp(t, s_, q[:, j]) for j in range(3)]].T
+    return out
+
+
 def lift_existing_smooth(H, surf, skin_pts):
     L = SF.landmarks(surf); FS.TRICHION_Z = float(L['trichion'][2])
     H = dict(H); skin = FS.Skin(skin_pts); c = skin.c
@@ -621,7 +667,12 @@ def lift_existing_smooth(H, surf, skin_pts):
         S = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
         tt = np.linspace(0, min(s[-1] * MM, S[-1]), len(p))
         cap[i][ok] = np.c_[[np.interp(tt, S, Q[:, j]) for j in range(3)]].T
-    # the swept hair's front surface (front view): the drawn lock lies on it
+    # the front layer combed smooth (John 2026-12-07 on b44, "smooth the front most layer of hair"): each lifted hair's
+    # shape (its points less its root, at the same fractions of its length) becomes the gaussian average of its
+    # neighbours' within COMB_SIGMA_MM, the way a comb lays neighbouring hairs together, so the layer reads as one
+    # sheet instead of separate stringy clumps. Only neighbours heading the same way are averaged (the part stays).
+    if COMB_ON:                                   # off: b45 (both tries) was worse than b44, see COMB_ON
+        cap = comb_smooth(cap, sel, roots)
     P = cap.reshape(-1, 3); P = P[np.isfinite(P).all(1)]; P = P[P[:, 1] < 0]
     fxz = cKDTree(P[:, [0, 2]])
     def front(x, z):

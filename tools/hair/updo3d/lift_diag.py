@@ -34,7 +34,8 @@ print('heading difference between neighbours deg median/p90', np.nanmedian(dh).r
 # 3. kinks: max turning angle per hair over 2 mm steps
 def maxturn(p):
     q=at(p,np.arange(0,arcl(p)[-1],2.0)); v=np.diff(q,axis=0); v/=np.linalg.norm(v,axis=1)[:,None]+1e-9
-    a=np.degrees(np.arccos(np.clip((v[1:]*v[:-1]).sum(1),-1,1))); return a.max(), np.argmax(a)*2
+    a=np.degrees(np.arccos(np.clip((v[1:]*v[:-1]).sum(1),-1,1)))
+    return (a.max(), np.argmax(a)*2) if len(a) else (0.0, 0.0)
 K=np.array([maxturn(H1[i]) for i in L[::10]]); K0=np.array([maxturn(H0[j[i]]) for i in L[::10]])
 print('max turn per 2 mm deg median/p90: b19',np.median(K0[:,0]).round(1),np.percentile(K0[:,0],90).round(1),' b35',np.median(K[:,0]).round(1),np.percentile(K[:,0],90).round(1),' where (mm along, median)',np.median(K[:,1]))
 # 4. outer envelope roughness on coronal cuts
