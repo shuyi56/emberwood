@@ -80,8 +80,14 @@ def head():
                 g=grad(Sm[None])[0]; Sm=Sm-fs(Sm[None])[0][:,None]*g/np.maximum((g*g).sum(-1),0.5)[:,None]
             S[M]=Sm
     print('  folded quads: %d before, %d after %d rounds; %d vertices slid, at most %.1f mm, off the clay at most %.2f mm'%(nf0,int(fl_(S).sum()),it,int(M.sum()),np.linalg.norm(S-S0,axis=-1).max(),np.abs(fs(S[M][None])).max() if M.any() else 0))
-    return dict(D=t,ok=ok,S=S,V=S-S0,M=M,n=n,P=P)
-kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v14')
+    # the neck's bottom: row 1 is the cap's rim (its normal points down, so a move along it cannot follow the sculpt's neck
+    # in or out) and row 0 the cap's centre. The rim is set 3 mm under row 2 on row 2's outline and the centre under the
+    # rim's middle, both through the slide vector, so the cap closes the neck flat instead of folding up inside it (the
+    # jagged neck end in the Blender render 2026-12-07).
+    t[:2]=0; S0[:2]=P[:2]; S[1]=S[2]; S[1,:,1]=S[2,:,1].min()-3.0; S[0]=S[1].mean(0)
+    print('  neck cap: rim at z %.1f, centre at %s'%(S[1,0,1],np.round(S[0,0],1)))
+    return dict(D=t,ok=ok,S=S,V=S-S0,M=M|(np.arange(R)<2)[:,None],n=n,P=P)
+kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v15')
 H_,hit=cached('head',kh,head); print('head grid', 'cached' if hit else 'built', '| rays without a surface:', int((~H_['ok']).sum()),'| move mm: %.1f to %.1f'%(H_['D'].min(),H_['D'].max()))
 # ---- stage 2: the features taken out (the creator lays its own nose, lips and eye openings on the plain face) and filled
 LM=dict(pupil=48.5,sn=0.0,sto=-20.0,n=40.0,exx=89.1,enh=19.5); KEEP_LIPS=int(os.environ.get('KEEP_LIPS','1')); EYE_AX=json.loads(os.environ.get('EYE_AX','[1,6]')); KEEP_NOSE=int(os.environ.get('KEEP_NOSE','1'))
