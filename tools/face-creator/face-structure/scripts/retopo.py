@@ -142,7 +142,11 @@ def brow_table():
     MMU=HU/8.6; EX=0.145*8.6*MMU; Kb=0.76/1.1; ubs=np.linspace(-0.6,1.1,35); xb=EX+ubs/Kb*0.76*MMU
     lo_in=R(xb[0])+0.75; xa=41.0
     from scipy.interpolate import PchipInterpolator
-    L=PchipInterpolator([xb[0],xa,xb[-1]],[lo_in,R(xa)+3.0,max(R(xb[-1])+0.75,lo_in+1.5)])(xb)
+    # (John: more curved. The arch now after Yalcinkaya et al. 2016 (PubMed 25348339): the apex over the lateral limbus (x 37,
+    # here 39, toward the canthus), the two ends at about one level, a woman's brow several mm over the rim; the apex 6 mm over
+    # the ends, the creator's own arch (0.24 head units): that amount is a choice. One sine arch, not three points joined.)
+    A_=float(os.environ.get('BROW_ARCH','6.0')); xa=39.0; sp=(xa-xb[0])/(xb[-1]-xb[0]); kq=np.log(0.5)/np.log(sp)
+    L=lo_in+A_*np.sin(np.pi*np.clip((xb-xb[0])/(xb[-1]-xb[0]),0,1)**kq)
     t=np.clip((ubs+0.6)/1.7,0,1); rise=np.sin(0.5*np.pi*np.minimum(1,t/0.28)); r=(0.016+0.17*(1-t)**0.65*(0.62+0.38*rise))*MMU
     zc=(L+r)/HU+zSn-0.525      # (head heights over the creator's eye line, as its browCentre's zc)
     return dict(ub0=float(ubs[0]),ub1=float(ubs[-1]),zc=[round(float(q)*8.6,5) for q in zc],lower_mm=[round(float(q),2) for q in L],x_mm=[round(float(q),2) for q in xb],rim_mm=[round(float(R(q)),2) for q in xb])
