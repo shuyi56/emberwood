@@ -531,7 +531,7 @@ def frame_locks(cap, roots, hl, skin, seed=22, front=None):
             nrm = np.cross(T, np.array([0, 0, 1.0])); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
             bi = np.cross(T, nrm)
             s_ = np.linspace(0, 1, len(L))[:, None]; t_mm = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))] / MM
-            w = np.clip(1 - t_mm / 12.0, 0, 1)[:, None] ** 2
+            w = _ss(1 - t_mm / (25.0 if drawn else 12.0))[:, None]
             for h in idx:
                 o = rng.normal(0, 0.5, 2) * FS.LOCK_W_MM * MM * 1.6          # (wider at the top: the lock is the bangs' edge there)
                 P = L + (nrm * o[0] + bi * o[1] * 0.4) * (1 - 0.75 * s_)
@@ -640,7 +640,7 @@ def lift_existing_smooth(H, surf, skin_pts):
     tz = FS.TRICHION_Z; xs = FS.PART_X_MM * MM
     dl = np.array(DRAWN_LOCK[-1]) * MM; o_ = np.argsort(dl[:, 0])
     def zline(x):                                    # past the part (her left), the middle's own edge: 20 mm under the hairline
-        return np.where(x <= xs, np.interp(x, dl[o_, 0], dl[o_, 1]), tz - 20 * MM)
+        return np.where(x <= xs, np.interp(x, dl[o_, 0], dl[o_, 1]), tz - 6 * MM)     # (b43: a stray at 175 mm stayed at 20 mm)
     def hanging(A):
         m = np.zeros(len(A), bool)
         for i, p in enumerate(A):
