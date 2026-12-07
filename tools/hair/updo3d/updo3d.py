@@ -48,8 +48,19 @@ LEFT_OUT = 0.04                       # EXPERIMENTAL: share of hair left out of 
 PHI_CAP = 0.30                        # EXPERIMENTAL inside SOURCED range 0.165 loose to 0.5 tight (ponytail recipe)
 PHI_TIE = 0.5                         # SOURCED range: a tight band packs to about 0.5 (ponytail recipe, tie_funnel.py)
 BUN_TILT_DEG = 12.0                   # MEASURED (side view): the bun's back face, top (200,420) to bottom (250,652)
-BUN_FLAT = 1.18                       # EXPERIMENTAL: the wound rope's width over its round radius
-TUCK_RAD = 0.8                        # EXPERIMENTAL: the end's dive under the knob, radians of winding
+BUN_FLAT = 1.4                        # EXPERIMENTAL: the wound rope's width over its round radius (1.18 left a groove a rope deep between the base wrap and the ring, side view)
+RING_DEG = 57.0                       # MEASURED (John's marking, back-left view): the ring's middle line off the back pole
+RING_START_DEG = 225.0                # MEASURED: the ring starts at the upper left seen from behind (0 down, 90 right)
+RING_TURN_DEG = 315.0                 # MEASURED: over the top, down the right, along the bottom, to the left
+RING_LEAN = 6.0                       # MEASURED: the dome reaches the pole at the top; 45 deg there against 57 at the bottom
+KNOB_TURN_DEG = 120.0                 # EXPERIMENTAL: the ring's end turning in to the pole
+KNOB_DEG = 12.0                       # MEASURED: the knob's middle beside the pole (lobe 28 mm across, left of the pole)
+KNOB_SIZE = 0.8                       # MEASURED: knob 28 mm across against the rope's 37 (the end thins: staggered ends)
+KNOB_TUCK = 0.3                       # EXPERIMENTAL: the last share of the knob's turn that goes under the ring's start
+KNOB_DIVE = 0.3                       # EXPERIMENTAL: how far that end sinks, as a share of the ball's radius
+LEAD_DEG = 300.0                      # EXPERIMENTAL: the base wrap's turn against the head (the wound rope comes to 1.1 x the tail's derived length V / A)
+BASE_DEG = 125.0                      # DERIVED: the base wrap's middle line off the back pole: the back ring's edge (57 + 50) to the head
+LEAD_TH_DEG = 150.0                   # EXPERIMENTAL: where the rope leaves the tie, off the back pole
 BUN_PRESS = 0.6                       # EXPERIMENTAL: the first ring's middle line stands 0.6 r off the tie's plane
 BUN_PITCH = 0.95                      # EXPERIMENTAL: neighbouring turns lie 0.95 rope widths apart (pressed together)
 BUN_PHASE = 2.2                       # MEASURED (back view): where the rope's end comes in, the knob sitting low and to
@@ -410,30 +421,48 @@ def bun_form(pl, R):
     an, bm = r / BUN_FLAT, r * BUN_FLAT
     Rm = Rs - an
     zc = D - Rs                                           # the ball's centre behind the tie, along the axis
-    th0 = math.acos(np.clip((BUN_PRESS * r - zc) / Rm, -1, 1))    # first ring: the rope pressed BUN_PRESS r into the cap
-    th1 = math.asin(np.clip(0.45 * r / Rm, 0, 1))         # last ring: the rope closing on itself at the pole
-    dth = 2 * r * BUN_PITCH / (2 * math.pi * Rm)          # polar angle per radian of winding
-    phi_end = (th0 - th1) / dth
-    turns = phi_end / (2 * math.pi)
-    # the winding runs all the way to the pole ring (the knob closed) and only THEN the end dives in over a last
-    # stretch of TUCK_RAD of winding. (Rounds 21-23 started the tuck at 85% of the winding, where the ring is still
-    # 17 mm across: the knob never closed and the back showed a pit.)
+    # John's marking on the reference's back-left view (2026-12-07, third correction of the knob: "it comes from the
+    # outer ring"): the rope makes ONE ring round the ball and the knob is that same ring's end turned in to the back
+    # pole. Measured on his marking (bun 84 mm across = 480 px): the ring's inner edge at the bottom lies 17 mm below
+    # the pole (24 deg off it) and its outer edge is the ball's rim (90 deg), so the ring's middle line runs at
+    # RING_DEG = 57 off the pole; the knob is a lobe 28 mm across on the left of the pole, its tip 41% down the bun,
+    # under the edge of the ring's own start. The ring runs clockwise seen from behind: in from the head at the upper
+    # left, over the top, down the character's right, along the bottom, up the left, in to the pole.
+    # Rounds 21-27 wound a spiral of 1.85 turns from the head to the pole with the end diving 85% of the way to the
+    # ball's centre: the knob came off an inner turn and left a pit beside it.
+    lead, ring, knob = math.radians(LEAD_DEG), math.radians(RING_TURN_DEG), math.radians(KNOB_TURN_DEG)
     nT = 500
-    t = np.linspace(0, phi_end + TUCK_RAD, nT)
+    t = np.linspace(0, lead + ring + knob, nT)
     f = t / t[-1]
-    th = np.maximum(th0 - dth * t, th1)
-    tk = np.clip((t - phi_end) / TUCK_RAD, 0, 1)
-    Rr = Rm - 0.85 * Rm * tk ** 1.2          # the end dives in under the knob's last turn (hidden)
+    ss = lambda x: np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
+    tk = np.clip((t - lead - ring) / knob, 0, 1)
+    ph = math.radians(RING_START_DEG) + lead - t           # clockwise from behind (e1 down, e2 the character's right)
+    # the ring sits closer to the pole over the top (the reference's dome reaches the pole there) than along the
+    # bottom (RING_DEG, measured there): RING_LEAN degrees either way
+    th_ring = RING_DEG - RING_LEAN * (1 + np.cos(ph - math.pi))
+    # the base wrap: off the tie on to a ring at BASE_DEG against the head, round under the bun, and only over its
+    # last fifth up on to the back ring. (A steady climb from the tie left the top and the character's right side
+    # with one rope's width only: a notch between bun and head in the side view, b13-b15.)
+    xl = np.clip(t / lead, 0, 1)
+    th_lead = LEAD_TH_DEG + (BASE_DEG - LEAD_TH_DEG) * ss(xl / 0.35)
+    th = np.radians(th_lead + (th_ring - th_lead) * ss((xl - 0.8) / 0.2) + (KNOB_DEG - th_ring) * ss(tk))
+    th0, th1 = float(th[0]), float(th[-1])
+    turns = float(t[-1] / (2 * math.pi))
+    tuck = np.clip((tk - (1 - KNOB_TUCK)) / KNOB_TUCK, 0, 1)
+    Rr = Rm * (1 - KNOB_DIVE * tuck ** 2)    # only the very end goes under the ring's start
     axis = pl['axis']
     dn = np.array([0, 0, -1.0])
     e1 = unit(dn - axis * (axis @ dn))
     e2 = np.cross(axis, e1)
     Cb = pl['G'] + axis * zc * MM
-    X = Cb[None] + (np.outer(Rr * np.cos(th), axis) + np.outer(Rr * np.sin(th) * np.cos(t + BUN_PHASE), e1)
-                    + np.outer(Rr * np.sin(th) * np.sin(t + BUN_PHASE), e2)) * MM
+    X = Cb[None] + (np.outer(Rr * np.cos(th), axis) + np.outer(Rr * np.sin(th) * np.cos(ph), e1)
+                    + np.outer(Rr * np.sin(th) * np.sin(ph), e2)) * MM
     L = float(np.linalg.norm(np.diff(X, axis=0), axis=1).sum() * HH_MM)
-    sec_a = an * (1 - 0.9 * tk ** 1.5)
-    sec_b = bm * (1 - 0.9 * tk ** 1.5)
+    # the rope keeps its whole section through the knob (the knob is the rope, not a thinned tail); it rounds up
+    # from the pressed ring (an x bm) to the round rope as it leaves the ball's side, and thins only in the tuck
+    rnd = ss(tk / 0.5)
+    sec_a = (an + (r * KNOB_SIZE - an) * rnd) * (1 - 0.6 * tuck ** 1.5)
+    sec_b = (bm + (r * KNOB_SIZE - bm) * rnd) * (1 - 0.6 * tuck ** 1.5)
     info = dict(W=W, Hb=Hb, D=D, A=A, V=V, L=L, a=r, b=r, R1=Rm, turns=turns, R_out=Rs, r_tie=r_tie, Rs=Rs, r=r,
                 Rm=Rm, zc=zc, th0_deg=math.degrees(th0), th1_deg=math.degrees(th1), fill=L * A / (4 / 3 * math.pi * Rs ** 3))
     return dict(X=X, t=t, f=f, a=sec_a, b=sec_b, axis=axis, e1=e1, e2=e2, info=info, Cb=Cb)
@@ -709,7 +738,7 @@ def main():
                       lambda: tube_points(locks[::3], 1.6))
     locks_h, lk_rep = SC.cached(cache, 'locks_hang', [SC.fn_key(hang), SC.arr_key(locks), SC.arr_key(sdf['d'])], lambda: hang(locks[::3], sdf, set_until_mm=[60.0] * len(locks[::3])))
     lockp = SC.cached(cache, 'lock_pts2', [SC.fn_key(tube_points), SC.arr_key(*locks_h)], lambda: tube_points(locks_h, 1.6))
-    tuck = bunp[2] > 1 - TUCK_RAD / (bun['t'][-1])
+    tuck = bunp[2] > 1 - math.radians(KNOB_TURN_DEG) * KNOB_TUCK / (bun["t"][-1])
     corep = SC.cached(cache, 'core_pts', [SC.fn_key(core_points), SC.arr_key(bun['X'])], lambda: core_points(pl, bun))
     sk = head[2] > 0
     layers = [(head[0][~sk], head[1][~sk], 'skin', 1), (head[0][sk], head[1][sk], 'skin', 4), (neck[0], neck[1], 'skin', None),
