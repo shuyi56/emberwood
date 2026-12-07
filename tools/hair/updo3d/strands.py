@@ -37,7 +37,7 @@ LOCK_SUB = 1                  # second clump level: each lock split in three str
 SUB_CLUMP = 0.35
 LOCK_LIFT_MM = 1.5            # EXPERIMENTAL: each lock's lift off its neighbours (sd), smooth along the lock (the
                               # XGen Noise modifier's low frequency and correlation)
-END_SPREAD = (0.75, 1.0)
+END_SPREAD = (0.93, 1.0)        # the knob is the whole rope (John: a lobe): ends staggered over the tuck only, not over a quarter of the rope
 STEP_MM = 2.5
 COLUMN = 0.25                 # EXPERIMENTAL: how far the tied column stands out, as a share of the coil's depth
 CHILDREN_FREE = 4             # drawn children per hung free strand (fringe, lock, wisps)
@@ -173,9 +173,8 @@ def grow(cap, bun, pl, seed=11):
         o2 = sub + LOCK_CLUMP * (ol - sub)
         cph, sph = np.cos(ph), np.sin(ph)
         u = o2[0] * cph - o2[1] * sph; v = o2[0] * sph + o2[1] * cph
-        off = (Rd * (u * aa)[:, None] + Md * (v * bb)[:, None]) * U.MM
-        off = off + Rd * (lock_lift[lk + LOCKS_RING * lr](q) * (rho_l > 0.6))[:, None] * U.MM
-        coil = Xc + off
+        Rmm = np.linalg.norm(Xc - bun['Cb'], axis=1) * U.HH_MM
+        coil = U.wrap_section(Xc, Rd, Md, Rmm, aa, bb, u, v, lock_lift[lk + LOCKS_RING * lr](q) * (rho_l > 0.6))
         # the tail leaves the tie as a round twisted bundle (radius r_tie) standing out along the axis to the coil's
         # back face, which fills the coil's middle, then folds over into the first turn
         r_tie = bun['info']['r_tie']
@@ -246,7 +245,7 @@ def main():
     U.main()
     S = U.LAST
     cache = S['cache']
-    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.arr_key(np.array([TWIST_DEG, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
+    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.arr_key(np.array([*END_SPREAD, TWIST_DEG, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame), SC.fn_key(U.wrap_section),
                                                          SC.arr_key(S['cap']['lines'], S['bun']['X'], S['bun']['a'], S['bun']['b'])],
                                   lambda: grow(S['cap'], S['bun'], S['pl']))
     free = SC.cached(cache, 'strands_free', [SC.fn_key(children), SC.arr_key(*S['fringe'], *S['locks'], *S['wisps'])],

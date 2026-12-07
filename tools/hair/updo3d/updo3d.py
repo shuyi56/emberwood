@@ -49,18 +49,18 @@ PHI_CAP = 0.30                        # EXPERIMENTAL inside SOURCED range 0.165 
 PHI_TIE = 0.5                         # SOURCED range: a tight band packs to about 0.5 (ponytail recipe, tie_funnel.py)
 BUN_TILT_DEG = 12.0                   # MEASURED (side view): the bun's back face, top (200,420) to bottom (250,652)
 BUN_FLAT = 1.4                        # EXPERIMENTAL: the wound rope's width over its round radius (1.18 left a groove a rope deep between the base wrap and the ring, side view)
-RING_DEG = 57.0                       # MEASURED (John's marking, back-left view): the ring's middle line off the back pole
-RING_START_DEG = 225.0                # MEASURED: the ring starts at the upper left seen from behind (0 down, 90 right)
-RING_TURN_DEG = 315.0                 # MEASURED: over the top, down the right, along the bottom, to the left
-RING_LEAN = 6.0                       # MEASURED: the dome reaches the pole at the top; 45 deg there against 57 at the bottom
-KNOB_TURN_DEG = 120.0                 # EXPERIMENTAL: the ring's end turning in to the pole
-KNOB_DEG = 12.0                       # MEASURED: the knob's middle beside the pole (lobe 28 mm across, left of the pole)
+RING_DEG = 66.0                       # MEASURED (John's markings, back-left view): the turn's middle line off the back pole
+RING_START_DEG = 225.0                # MEASURED: the dome starts at the upper left seen from behind (0 down, 90 right)
+RING_TURN_DEG = 285.0                 # MEASURED: over the top, down the right, along the bottom, to the lower left
+KNOB_TURN_DEG = 95.0                  # MEASURED: the band's end turning up the left to the dome's leading edge
+KNOB_DEG = 22.0                       # MEASURED: the knob lobe's middle, left of the pole (tip 41% down the bun)
 KNOB_SIZE = 0.8                       # MEASURED: knob 28 mm across against the rope's 37 (the end thins: staggered ends)
-KNOB_TUCK = 0.3                       # EXPERIMENTAL: the last share of the knob's turn that goes under the ring's start
-KNOB_DIVE = 0.3                       # EXPERIMENTAL: how far that end sinks, as a share of the ball's radius
-LEAD_DEG = 300.0                      # EXPERIMENTAL: the base wrap's turn against the head (the wound rope comes to 1.1 x the tail's derived length V / A)
-BASE_DEG = 125.0                      # DERIVED: the base wrap's middle line off the back pole: the back ring's edge (57 + 50) to the head
-LEAD_TH_DEG = 150.0                   # EXPERIMENTAL: where the rope leaves the tie, off the back pole
+KNOB_TUCK = 0.35                      # EXPERIMENTAL: the last share of the knob's turn that sinks under the dome's edge
+KNOB_DIVE = 0.35                      # EXPERIMENTAL: how far that end sinks, as a share of its radius
+LEAD_DEG = 60.0                       # EXPERIMENTAL: the tail's run from the tie on to the dome
+LEAD_TH_DEG = 150.0                   # EXPERIMENTAL: where the tail leaves the tie, off the back pole
+DOME_B = 30.0                         # DERIVED: the dome's half width, mm: head (121 deg) to pole (11 deg) round RING_DEG
+BAND_B = 22.0                         # MEASURED: the bottom band's half width, mm: inner edge 20-24 deg off the pole
 BUN_PRESS = 0.6                       # EXPERIMENTAL: the first ring's middle line stands 0.6 r off the tie's plane
 BUN_PITCH = 0.95                      # EXPERIMENTAL: neighbouring turns lie 0.95 rope widths apart (pressed together)
 BUN_PHASE = 2.2                       # MEASURED (back view): where the rope's end comes in, the knob sitting low and to
@@ -430,26 +430,34 @@ def bun_form(pl, R):
     # left, over the top, down the character's right, along the bottom, up the left, in to the pole.
     # Rounds 21-27 wound a spiral of 1.85 turns from the head to the pole with the end diving 85% of the way to the
     # ball's centre: the knob came off an inner turn and left a pit beside it.
+    # John's second marking (2026-12-07, on b16): the side view showed a SPLIT between the back ring and a separate
+    # base wrap, and the knob was a tight vortex, not a lobe. Section cuts of b16: two tori side by side, each a flat
+    # ellipse, so their round shoulders leave a groove a rope deep. The reference has no base wrap: its top turn is
+    # the tail FANNED into a sheet that runs from the head to the pole (the "dome"), which gathers to a band along
+    # the bottom, whose end turns up the left as a lobe (the knob) and stops against the dome's leading edge.
+    #   the sheet's half width DOME_B covers 11 to 121 deg off the pole round a middle line at RING_DEG = 66
+    #   the band's half width BAND_B puts its inner edge 20 deg off the pole (measured 24 on John's first marking)
+    #   thickness follows from the tail's section: a = A / (pi b); the outside stays on the measured ball (Rs)
     lead, ring, knob = math.radians(LEAD_DEG), math.radians(RING_TURN_DEG), math.radians(KNOB_TURN_DEG)
     nT = 500
     t = np.linspace(0, lead + ring + knob, nT)
     f = t / t[-1]
     ss = lambda x: np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
+    xl = np.clip(t / lead, 0, 1)
+    xr = np.clip((t - lead) / ring, 0, 1)
     tk = np.clip((t - lead - ring) / knob, 0, 1)
     ph = math.radians(RING_START_DEG) + lead - t           # clockwise from behind (e1 down, e2 the character's right)
-    # the ring sits closer to the pole over the top (the reference's dome reaches the pole there) than along the
-    # bottom (RING_DEG, measured there): RING_LEAN degrees either way
-    th_ring = RING_DEG - RING_LEAN * (1 + np.cos(ph - math.pi))
-    # the base wrap: off the tie on to a ring at BASE_DEG against the head, round under the bun, and only over its
-    # last fifth up on to the back ring. (A steady climb from the tie left the top and the character's right side
-    # with one rope's width only: a notch between bun and head in the side view, b13-b15.)
-    xl = np.clip(t / lead, 0, 1)
-    th_lead = LEAD_TH_DEG + (BASE_DEG - LEAD_TH_DEG) * ss(xl / 0.35)
-    th = np.radians(th_lead + (th_ring - th_lead) * ss((xl - 0.8) / 0.2) + (KNOB_DEG - th_ring) * ss(tk))
+    th = np.radians(LEAD_TH_DEG + (RING_DEG - LEAD_TH_DEG) * ss(xl) + (KNOB_DEG - RING_DEG) * ss(tk))
     th0, th1 = float(th[0]), float(th[-1])
     turns = float(t[-1] / (2 * math.pi))
     tuck = np.clip((tk - (1 - KNOB_TUCK)) / KNOB_TUCK, 0, 1)
-    Rr = Rm * (1 - KNOB_DIVE * tuck ** 2)    # only the very end goes under the ring's start
+    sec_b = r_tie + (DOME_B - r_tie) * ss(xl)                       # the tied bundle fans out on to the dome
+    sec_b = sec_b + (BAND_B - DOME_B) * ss((xr - 0.45) / 0.35)      # gathers down the right side to the bottom band
+    sec_b = sec_b + (r * KNOB_SIZE - BAND_B) * ss(tk / 0.5)         # and rounds up into the knob
+    sec_a = A / (math.pi * sec_b) * (1 + (KNOB_SIZE ** 2 * math.pi * r * r / A - 1) * ss(tk / 0.5))
+    sec_a, sec_b = sec_a * (1 - 0.5 * tuck ** 1.5), sec_b * (1 - 0.5 * tuck ** 1.5)
+    Rr = (Rs - sec_a) * (1 - KNOB_DIVE * tuck ** 2)        # the outside on the measured ball; only the end sinks
+    Rm = float(Rr[int(nT * 0.4)])
     axis = pl['axis']
     dn = np.array([0, 0, -1.0])
     e1 = unit(dn - axis * (axis @ dn))
@@ -458,14 +466,18 @@ def bun_form(pl, R):
     X = Cb[None] + (np.outer(Rr * np.cos(th), axis) + np.outer(Rr * np.sin(th) * np.cos(ph), e1)
                     + np.outer(Rr * np.sin(th) * np.sin(ph), e2)) * MM
     L = float(np.linalg.norm(np.diff(X, axis=0), axis=1).sum() * HH_MM)
-    # the rope keeps its whole section through the knob (the knob is the rope, not a thinned tail); it rounds up
-    # from the pressed ring (an x bm) to the round rope as it leaves the ball's side, and thins only in the tuck
-    rnd = ss(tk / 0.5)
-    sec_a = (an + (r * KNOB_SIZE - an) * rnd) * (1 - 0.6 * tuck ** 1.5)
-    sec_b = (bm + (r * KNOB_SIZE - bm) * rnd) * (1 - 0.6 * tuck ** 1.5)
     info = dict(W=W, Hb=Hb, D=D, A=A, V=V, L=L, a=r, b=r, R1=Rm, turns=turns, R_out=Rs, r_tie=r_tie, Rs=Rs, r=r,
                 Rm=Rm, zc=zc, th0_deg=math.degrees(th0), th1_deg=math.degrees(th1), fill=L * A / (4 / 3 * math.pi * Rs ** 3))
     return dict(X=X, t=t, f=f, a=sec_a, b=sec_b, axis=axis, e1=e1, e2=e2, info=info, Cb=Cb)
+
+
+def wrap_section(Xc, Rd, Md, R_mm, a, b, u, v, lift=0.0):
+    """A point of the rope's section, WRAPPED round the ball: u through the rope (unit, times a), v across it (unit,
+    times b) measured along the ball's surface, not along a flat chord. A flat ellipse 60 mm wide on a 42 mm ball
+    stands off it at both edges (b16: two tori and a groove); real hair pressed on a bun lies on it."""
+    al = np.clip(v * b / np.maximum(R_mm, 1e-6), -1.4, 1.4)
+    rad = R_mm + u * a + lift
+    return Xc + (Rd * (rad * np.cos(al) - R_mm)[..., None] + Md * (rad * np.sin(al))[..., None]) * MM
 
 
 def core_points(pl, bun, step_mm=1.2):

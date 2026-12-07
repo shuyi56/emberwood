@@ -35,8 +35,12 @@ def surface(bun, nps=260):
     a = np.interp(q, s, bun['a']); b = np.interp(q, s, bun['b'])
     ps = np.linspace(0, 2 * math.pi, nps, endpoint=False)
     c, sn = np.cos(ps)[None, :, None], np.sin(ps)[None, :, None]
-    P = Xq[:, None] + (nq[:, None] * a[:, None, None] * c + mq[:, None] * b[:, None, None] * sn) * U.MM
-    N = U.unit(nq[:, None] * c / np.maximum(a, 1e-3)[:, None, None] + mq[:, None] * sn / np.maximum(b, 1e-3)[:, None, None])
+    Rmm = (np.linalg.norm(Xq - bun['Cb'], axis=1) * U.HH_MM)[:, None]
+    u, v = np.cos(ps)[None, :], np.sin(ps)[None, :]
+    P = U.wrap_section(Xq[:, None], nq[:, None], mq[:, None], Rmm, a[:, None], b[:, None], u, v)
+    al = np.clip(v * b[:, None] / Rmm, -1.4, 1.4)[..., None]
+    nw = nq[:, None] * np.cos(al) + mq[:, None] * np.sin(al); mw = -nq[:, None] * np.sin(al) + mq[:, None] * np.cos(al)
+    N = U.unit(nw * c / np.maximum(a, 1e-3)[:, None, None] + mw * sn / np.maximum(b, 1e-3)[:, None, None])
     f = np.broadcast_to((q / q[-1])[:, None], P.shape[:2])
     return P.reshape(-1, 3), N.reshape(-1, 3), f.reshape(-1), Xq
 
