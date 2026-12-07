@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 import params as PR  # noqa: E402
 from graph import Context, Graph, run  # noqa: E402
 
-FAMILIES = {'tied': 'families.tied', 'loose': 'families.loose'}
+FAMILIES = {'tied': 'families.tied', 'loose': 'families.loose', 'ref3d': 'families.ref3d'}
 
 
 def family(name):
@@ -39,7 +39,7 @@ def family(name):
 
 def code_files(code_root):
     fs = []
-    for pat in ('tools/hair/*.py', 'tools/solvers/hair/*.py', 'tools/gauges/hair/*.py'):
+    for pat in ('tools/hair/*.py', 'tools/solvers/hair/*.py', 'tools/gauges/hair/*.py', 'tools/hair/updo3d/*.py', 'blender/hair/updo/*.py'):
         fs += sorted(glob.glob(os.path.join(code_root, pat)))
     for pat in ('*.py', 'families/*.py'):                        # (the pipeline's own code, wherever --code points)
         fs += sorted(glob.glob(os.path.join(HERE, pat)))
