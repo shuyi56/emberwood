@@ -51,6 +51,7 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 # a lone hair holds a shape over 45 mm, ponytail recipe). Frizz is off for the body of the hair (frizz_mm 0); the
 # only disorder left is Hair Curves Noise at a long wavelength (scale 18 /m, about 55 mm).
 REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
+           capfront=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.2, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),   # DRAFT: the lifted front hair, combed smooth (John on b44, "smooth the front most layer"): the cap's clump 0.35 split it into 8 mm strings with dark gaps
            bun=dict(dup=0, dup_mm=2.2, trim_mm=0.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            bangs=dict(dup=0, dup_mm=0.6, trim_mm=0.0, clump_mm=2.0, clump=0.25, clump_shape=0.5, noise_mm=0.0, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
@@ -189,7 +190,7 @@ def build_scene(bpy, G):
     parts = [('cap', G['cap'], REF['cap'] if ref else CAP), ('bun', G['bun'], REF['bun'] if ref else BUN), ('free', G['free'], REF['free'] if ref else FREE)]
     if 'under' in G:
         parts.append(('under', G['under'], REF['under']))
-    for nm in ('bangs', 'locks'):              # the messy bun with bangs (guides.py --front bangs): parts of their own
+    for nm in ('capfront', 'bangs', 'locks'):  # the messy bun with bangs (guides.py --front bangs): parts of their own
         if nm in G:
             parts.append((nm, G[nm], REF[nm]))
     for k, (name, lines, P) in enumerate(parts):
@@ -287,7 +288,7 @@ def ref_crop(ref_dir, anchor_run, view, centre_hh, width_hh, size):
     return Image.open(os.path.join(ref_dir, view + '.png')).convert('RGB').crop(tuple(int(v) for v in box)).resize((size, size), Image.LANCZOS)
 
 
-LAYER_RGB = dict(front0=(0.95, 0.30, 0.85), front1=(0.75, 0.25, 0.95), front2=(0.10, 0.85, 0.85), front3=(0.10, 0.60, 0.95), bangs=(0.95, 0.30, 0.85), locks=(0.10, 0.85, 0.85), cap=(0.85, 0.10, 0.10), under=(0.10, 0.25, 0.90), free=(0.95, 0.80, 0.05), bun=(0.10, 0.65, 0.20))     # the colour-coded layer pass
+LAYER_RGB = dict(capfront=(0.95, 0.55, 0.15), front0=(0.95, 0.30, 0.85), front1=(0.75, 0.25, 0.95), front2=(0.10, 0.85, 0.85), front3=(0.10, 0.60, 0.95), bangs=(0.95, 0.30, 0.85), locks=(0.10, 0.85, 0.85), cap=(0.85, 0.10, 0.10), under=(0.10, 0.25, 0.90), free=(0.95, 0.80, 0.05), bun=(0.10, 0.65, 0.20))     # the colour-coded layer pass
 
 
 def main():
@@ -311,7 +312,7 @@ def main():
     else:
         build_scene(bpy, G); bpy.ops.wm.save_as_mainfile(filepath=blend); stages['scene'] = 'built %.1f s' % (time.time() - t0)
     counts = {}
-    names = [n for n in ('cap', 'bun', 'free', 'under', 'bangs', 'locks', 'front0', 'front1', 'front2', 'front3') if n in bpy.data.objects]
+    names = [n for n in ('cap', 'capfront', 'bun', 'free', 'under', 'bangs', 'locks', 'front0', 'front1', 'front2', 'front3') if n in bpy.data.objects]
     for part in names:
         f = os.path.join(a.out, 'cache', 'eval-%s-%s.npz' % (part, skey))
         if not os.path.exists(f):

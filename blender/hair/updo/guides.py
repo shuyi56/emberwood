@@ -196,10 +196,11 @@ def main():
         import front_guides as FG, front_style as FS
         Hc['under'] = Hc.get('under', Ly['under'])
         fk = ['lift', SC.src_key(open(FG.__file__).read()), SC.src_key(open(FS.__file__).read()), SC.arr_key(Hc['cap'], Hc['under'][:, 0], Hc['free']), skin_key]
-        Hf, rep_ = SC.cached(a.cache, 'blender_front_smooth8', fk, lambda: FG.lift_existing_smooth({k: Hc[k] for k in ('cap', 'under', 'free')}, S['surf'], skin_pts))
+        Hf, rep_ = SC.cached(a.cache, 'blender_front_smooth9', fk, lambda: FG.lift_existing_smooth({k: Hc[k] for k in ('cap', 'under', 'free')}, S['surf'], skin_pts))
         print('front lift:', rep_)
-        for k in ('cap', 'under', 'free', 'locks'):
-            d[k] = Hf[k] * M_PER_HH
+        for k in ('cap', 'under', 'free', 'locks', 'capfront'):
+            if k in Hf:
+                d[k] = Hf[k] * M_PER_HH
     if a.head_mesh:
         # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
         # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:

@@ -726,7 +726,12 @@ def lift_existing_smooth(H, surf, skin_pts):
         return A[keep], n_j, n_r - n_j
     capk = cap[~used]
     capk, j1, r1 = sort(capk, 'cap')
-    out = dict(cap=capk, under=H['under'], free=H['free'])
+    # the lifted front hairs as a part of their own, so the render can clump them less (build.py REF['capfront'])
+    lifted = np.zeros(len(roots), bool); lifted[sel] = True
+    fr_keep = lifted[~used]
+    hm_ = hanging(cap[~used])                        # (sort() dropped these rows: match its order)
+    fr_keep = fr_keep[~hm_]
+    out = dict(cap=capk[~fr_keep], capfront=capk[fr_keep], under=H['under'], free=H['free'])
     out['free'], j2, r2 = sort(H['free'], 'free')
     rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2)
     Lk = list(Lk) + joined
