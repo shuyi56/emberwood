@@ -5,7 +5,7 @@ import sys,json,time,numpy as np; sys.path.insert(0,'/tmp/wf/ff')
 import volume as VOL
 from scipy.ndimage import gaussian_filter,map_coordinates
 P=dict(smooth=0.8, chin=[0.85,0.85,0.93], chin_z=[-54,-40,-16],
-       ear_c=[-101.0,32.2], ear_tilt=15.0, ear_w=16.2, ear_h=29.5, ear_reach_s=[-1.15,-1.0,-0.8,-0.45,0.0,0.5,0.8,0.95,1.15], ear_reach=[5,9,17,21,17.5,12,9.5,6.5,4], melt_x=[26,40], ops='fill,ear2', ear2_c=[-95.0,31.0], ear2_k=2.5, ear2_s=2.2, canal=0, ear_thick=0.35,
+       ear_c=[-101.0,32.2], ear_tilt=15.0, ear_w=16.2, ear_h=29.5, ear_reach_s=[-1.15,-1.0,-0.8,-0.45,0.0,0.5,0.8,0.95,1.15], ear_reach=[5,9,17,21,17.5,12,9.5,6.5,4], melt_x=[26,40], ops='fill,ear2,cheek', ear2_c=[-95.0,31.0], ear2_k=2.5, ear2_s=2.2, canal=0, ear_thick=0.35,
        lip_h=10.5, ch=21.5, sto=-18.5, lip_back=2.4, lip_a=0.52, lip_k=5.0, lip_melt=3.0, lip_gap=1.2, lip_sink=3.0, final=0.5, melt_up=[4.0,0.5], lip_e=0.9, taubin=15)
 if len(sys.argv)>2: P.update(json.loads(sys.argv[2]))
 H=VOL.H; LO=VOL.LO
@@ -31,6 +31,22 @@ def sample(x,z,y): return map_coordinates(vol,[(x-LO[0])/H,(z-LO[1])/H,(y-LO[2])
 s,(X,Z,Y)=box([-58,-90,-80],[58,-10,25])
 sc=1-(1-P['chin'][0])*sm(P['chin_z'][2],P['chin_z'][0],Z)*sm(-84,-68,Z)*sm(-75,-40,Y)*sm(54,44,np.abs(X))
 if 'chin' in P['ops']: vol[s]=sample(X/sc,Z,Y)
+# ---- cheekbones (John: cheeks too round; the sculpt's cheek was a vertical cylinder, y flat from z -10 to 32, with no apex)
+# The malar eminence's apex: Wilkinson puts it on the vertical from the lateral canthus (x 44), a third of the way down to the
+# jaw angle (z 47 to -30, so z 21); Hinderer's lines (ex-ch and al-tragus) cross at x 32, z 9 and the apex lies in the
+# upper-outer quadrant of that cross. Apex taken between them, x 40, z 20. Its projection: the cheek prominence about 2 mm
+# ahead of the cornea (vector analysis, PMC8744533); the sculpt's is -1.1 under the pupil, so +3 mm. The eminence runs along the
+# zygomatic arch (up and back toward the tragus, about 30 deg). Below it Binder's submalar triangle (under the eminence, lateral
+# to the nasolabial fold, in front of the masseter) is laid in as a shallow hollow so the 3/4 outline makes the ogee S
+# (depth chosen to give that S: experimental). The SDF is a true distance (|grad| 1.000), so subtracting d moves the skin d mm out.
+if 'cheek' in P['ops']:
+    C=dict(ap=[40.0,20.0],amp=3.0,r=[15.0,9.0],tilt=30.0,y0=-62.0,hol=[42.0,-2.0],hamp=1.5,hr=[11.0,8.0],htilt=-20.0); C.update(P.get('cheek',{}))
+    s,(X,Z,Y)=box([-80,-40,-75],[80,50,20]); A=np.abs(X)
+    def ell(c,r,t):
+        t=np.radians(t); du=(A-c[0])*np.cos(t)+(Z-c[1])*np.sin(t); dv=-(A-c[0])*np.sin(t)+(Z-c[1])*np.cos(t)
+        return np.exp(-0.5*((du/r[0])**2+(dv/r[1])**2))
+    f=C['amp']*ell(C['ap'],C['r'],C['tilt'])-C['hamp']*ell(C['hol'],C['hr'],C['htilt'])
+    vol[s]=vol[s]-f*sm(C['y0']-8,C['y0'],Y)
 # ---- ears (x > 0, then mirrored)
 d=np.load('/tmp/wf/ff/vol_in.npz'); V=d['V']; vx,vz,vy=np.abs(V[:,0]),V[:,1],V[:,2]
 ebox=(vy>-142)&(vy<-68)&(vz>2)&(vz<80); near=(vx>40)&(vy>-165)&(vy<-45)&(vz>-20)&(vz<100)&~ebox
