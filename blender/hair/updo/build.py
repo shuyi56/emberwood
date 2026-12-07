@@ -49,7 +49,7 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 REF = dict(cap=dict(dup=90, dup_mm=2.0, trim_mm=25.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            bun=dict(dup=70, dup_mm=2.2, trim_mm=15.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
-           free=dict(dup=8, dup_mm=0.8, trim_mm=20.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
+           free=dict(dup=8, dup_mm=0.8, trim_mm=0.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 
 
 def key_of(*parts):
@@ -150,8 +150,13 @@ def build_scene(bpy, G):
     sc = bpy.context.scene
     groups = load_hair_nodes(bpy)
     clay_hair = material(bpy, 'clay_hair', (0.74, 0.73, 0.70), 0.55); hair = hair_material(bpy)
-    skin = material(bpy, 'clay_skin', (0.62, 0.62, 0.64), 0.7)
-    head = mesh_object(bpy, 'head', G['head_v'], G['head_f']); body = mesh_object(bpy, 'body', G['body_v'], G['body_f'])
+    skin = material(bpy, 'clay_skin', (0.36, 0.36, 0.38), 0.7)      # darker than the hair clay, so a lone wisp over the face or neck reads
+    bf = G['body_f']
+    if 'low_pts' not in G:
+        # with the creator's own head mesh the neck is the head's, down to its lower edge; the body below is the
+        # drape collider, wider than the neck, and drawn above that edge it stood round the neck like a collar
+        bf = bf[(G['body_v'][bf][:, :, 2] < G['head_v'][:, 2].min() + 0.004).all(1)]
+    head = mesh_object(bpy, 'head', G['head_v'], G['head_f']); body = mesh_object(bpy, 'body', G['body_v'], bf)
     for ob in (head, body):
         ob.data.materials.append(skin)
     if 'low_pts' in G:

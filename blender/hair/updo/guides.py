@@ -11,7 +11,7 @@ Writes OUT/guides.npz, in metres (1 head height = 0.219 m), z up, face toward -y
   tie, bun_centre, bun_radius
 The whole export is one cached stage keyed on the build's arrays and this code.
 """
-import math
+import json, math
 import os
 import sys
 
@@ -93,6 +93,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('ratios'); ap.add_argument('refviews'); ap.add_argument('out'); ap.add_argument('--cache', required=True)
     ap.add_argument('--ref', default=None, help='refguides.npz: take the hair guides from the reference model\'s cards')
+    ap.add_argument('--head-mesh', default=None, help='the creator\'s skin as a mesh (tools/hair/updo3d/head_mesh_export.cjs): the head drawn under the hair')
     a = ap.parse_args()
     os.environ['UPDO_STAGES_ONLY'] = '1'
     sys.argv = [sys.argv[0], a.head, a.ratios, a.refviews, a.out, '--cache', a.cache]
@@ -123,6 +124,15 @@ def main():
         d.update(cap=g[part == 0] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Ly['bun'] * M_PER_HH, free=g[part == 2] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), 'roots')
+    if a.head_mesh:
+        # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
+        # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:
+        # John on b07, "fix the model, what's going on with the face".
+        import gzip
+        V, F, n0 = [], [], 0
+        for o in json.load(gzip.open(a.head_mesh))['parts']:
+            v = np.array(o['p'], float).reshape(-1, 3); V.append(v); F.append(np.array(o['f'], int).reshape(-1, 3) + n0); n0 += len(v)
+        d['head_v'] = np.concatenate(V) * M_PER_HH; d['head_f'] = np.concatenate(F); d.pop('low_pts', None)
     np.savez_compressed(os.path.join(a.out, 'guides.npz'), **d)
     print({k: np.shape(v) for k, v in d.items()})
 
