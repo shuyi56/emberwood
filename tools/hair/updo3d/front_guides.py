@@ -252,3 +252,160 @@ def lift_existing(H, surf, skin_pts):
     out = dict(cap=cap[~used], under=H['under'][keep_u], free=H['free'], locks=A)
     rep = dict(lifted=n_l, cap=len(cap), lock_hairs=len(Lk), R_mm_median=float(np.median(Rs)) if Rs else 0, R_mm_max=float(max(Rs)) if Rs else 0)
     return out, rep
+
+
+# The lift as one smooth sheet (John 2026-12-07 on b35, "lift is not smooth"; diagnosis d08: lifting each hair by its
+# own root's radius left a hollow, ragged cloud, envelope roughness 2.5 mm against b19's 1.1 to 1.8). Here the lift is
+# a height field h over the scalp, a smooth function of position: every point of every existing hair (cap, under,
+# free: the layers move together, so the sheet stays filled and keeps b19's order) is pushed out from the head centre
+# by h at that point. The root rises on a quarter circle of radius h(root) (the half-off-base 90 deg lift, John's
+# pick: vertical at the scalp, tangent to the sheet at the top), so the rise and the sheet join without a kink.
+# h: 17.5 mm by the part (ghd, 35 mm round brush), easing to 6 mm 70 mm out and to nothing by 100 mm; full up to
+# 45 mm behind the hairline, nothing past 90 mm; a soft dip of 35 % on the part itself (the part line reads, b34 cuts).
+SHEET_SIDE_MM = (70.0, 100.0)   # DRAFT: R_PART -> R_EDGE by 70 mm from the part, then to 0 by 100 mm
+SHEET_DEPTH_MM = (45.0, 90.0)   # DRAFT
+PART_DIP = (0.35, 6.0)          # DRAFT: depth share and width (mm, gaussian sigma) of the dip on the part
+FOREHEAD_FADE_MM = 12.0         # in front of the hairline the sheet goes to 0 over this
+SECTION_HALF_MM = 43.0          # the bang section's half-base on the scalp: to the outer eye corners (Curl Centric, "how to cut
+                                # curtain bangs": base from the outer corner of each eye, no wider than the brows; Farkas
+                                # ex-ex, women, about 87 mm). The 0.62 W base (109 mm, panel 10) is where the bangs fall on
+                                # the forehead, not the section: taking all of it made 9,600 bangs and bared the top (b36)
+JOIN_U = (0.55, 0.95)           # DRAFT: fringe hairs by share of the half-base: from 0.55 their ends run on down the lock
+                                # line, the outermost (0.95) all the way to the lock's end (panel 10: the bang edge at
+                                # 0.44 W flows into the lock that starts at 0.55 W, measure.json)
+
+
+def _ss(t):
+    t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
+
+
+class Sheet:
+    def __init__(self, hl):
+        self.hl = hl; self.t = cKDTree(hl)
+        self.zh = np.poly1d(np.polyfit(hl[:, 0], hl[:, 2], 4))
+
+    def h_mm(self, P):
+        dx = np.abs(P[:, 0] - FS.PART_X_MM * MM) / MM
+        hx = R_PART_MM + (R_EDGE_MM - R_PART_MM) * _ss(dx / SHEET_SIDE_MM[0])
+        hx *= 1 - _ss((dx - SHEET_SIDE_MM[0]) / (SHEET_SIDE_MM[1] - SHEET_SIDE_MM[0]))
+        hx *= 1 - PART_DIP[0] * np.exp(-0.5 * (dx / PART_DIP[1]) ** 2)
+        d = self.t.query(P)[0] / MM
+        behind = P[:, 2] >= self.zh(P[:, 0]) - 2 * MM
+        dep = np.where(behind, d, -d)
+        hd = np.where(dep >= 0, 1 - _ss((dep - SHEET_DEPTH_MM[0]) / (SHEET_DEPTH_MM[1] - SHEET_DEPTH_MM[0])), 1 - _ss(-dep / FOREHEAD_FADE_MM))
+        h = hx * hd
+        h[P[:, 1] > 0.05] = 0
+        return h
+
+
+def _rise(p, c, h_along, h_root):
+    """Push a hair (root first) out from c by h_along (mm per point), ramped in on a quarter circle of radius h_root
+    along its length; keep its length (the lift spends length, the tip ends sooner)."""
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / MM
+    Ls = max(h_root, 1.5)
+    t = np.clip(s / Ls, 0, 1); ramp = np.sqrt(1 - (1 - t) ** 2)
+    u = p - c; u /= np.linalg.norm(u, axis=1)[:, None]
+    Q = p + u * (h_along * ramp * MM)[:, None]
+    L0 = s[-1] * MM
+    S = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+    tt = np.linspace(0, min(L0, S[-1]), len(p))
+    return np.c_[[np.interp(tt, S, Q[:, j]) for j in range(3)]].T
+
+
+def _lock_tail(side, d_from, rng):
+    """The lock line (front_style.LOCK_LINE, front view x, z) from depth d_from (W) on, as front-view control points."""
+    W = FS.W_MM * MM; tz = FS.TRICHION_Z
+    return [np.array([side * lx * W, ly * MM, tz - lz * W]) for (lx, lz), ly in zip(FS.LOCK_LINE, FS.LOCK_Y_MM) if lz > d_from + 0.03]
+
+
+def bang_join(r0, s, dp_mm, hl, hz, skin, u, rng):
+    """A fringe hair's lane on the skin: fringe_lane's curtain, and past its cut, for the outer hairs (u over JOIN_U[0]),
+    on down the lock line, the farther the further out the hair lies (graduated, so bangs and lock read as one)."""
+    lane, la = fringe_lane(r0, s, 0, dp_mm, hl, hz, skin, rng)
+    # u: the lane's own share across the curtain (fringe_lane's, from where it crosses the hairline), not the root's
+    W = FS.W_MM * MM; xs = FS.PART_X_MM * MM
+    xh = r0[0] + s * np.tan(np.radians(FALL_OUT_DEG)) * 0.5 * dp_mm * MM
+    u = float(np.clip(abs(xh - xs) / (0.5 * FS.BASE * W), 0, 1))
+    j = _ss((u - JOIN_U[0]) / (JOIN_U[1] - JOIN_U[0]))
+    if j <= 0.02:
+        return lane, la
+    W = FS.W_MM * MM; tz = FS.TRICHION_Z
+    dend = (tz - lane[-1][2]) / W
+    tail = _lock_tail(np.sign(lane[-1][0] - 0.0) if abs(lane[-1][0]) > 5 * MM else s, dend, rng)
+    if not tail:
+        return lane, la
+    from scipy.interpolate import splprep, splev
+    dlast = (tz - tail[-1][2]) / W
+    dstop = dend + j * (dlast - dend)
+    k = max(2, len(lane) // 8)
+    C = np.r_[lane[-3 * k:-k:k], lane[-1:], np.array(tail)]
+    for q in C[len(lane[-3 * k:-k:k]) + 1:]:
+        fy = skin.front_y(q[0], q[2])
+        if fy is not None:
+            q[1] = min(q[1], fy - FS.LOCK_OFF_MM * MM)
+    tck, _ = splprep(C.T, s=0, k=min(3, len(C) - 1))
+    T = np.array(splev(np.linspace(0, 1, 800), tck)).T
+    T = T[(tz - T[:, 2]) / W <= dstop + 1e-6] if (T[:, 2] < tz - dstop * W).any() else T
+    i0 = int(np.argmin(np.linalg.norm(T - lane[-1], axis=1)))
+    P = FS._resample(np.r_[lane[:-1], T[i0:]], STEP_MM * MM)
+    for _ in range(8):
+        P[1:-1] = 0.25 * P[:-2] + 0.5 * P[1:-1] + 0.25 * P[2:]
+    Lr = FS._resample(lane, STEP_MM * MM); k = min(len(Lr), len(P)) - 3
+    P[:k] = Lr[:k]                                   # the curtain part stays as drawn; only the join and tail are smoothed
+    return P, la
+
+
+def sheet_lift(H, surf, skin_pts, seed=41):
+    """H: cap/under/free (NaN padded, HH). The same hairs, none added: cap, under and free lifted by the Sheet; the
+    cap's fringe hairs combed into curtain bangs whose outer hairs run into the locks; the locks from cap roots."""
+    L = SF.landmarks(surf); FS.TRICHION_Z = float(L['trichion'][2])
+    rng = np.random.default_rng(seed)
+    skin = FS.Skin(skin_pts); c = skin.c
+    roots = H['cap'][:, 0]
+    hl = FS._hairline_roots(roots); hz = cKDTree(hl[:, :1])
+    sh = Sheet(hl)
+    Lk, ui = FS.locks(roots, skin)
+    used = np.zeros(len(roots), bool); used[ui] = True
+    fr, depth = FS.fringe_section(roots, hl)
+    fr &= ~used & (np.abs(roots[:, 0] - FS.PART_X_MM * MM) <= SECTION_HALF_MM * MM * (1 - depth / (FS.DEPTH_MM * MM)))
+    xs = FS.PART_X_MM * MM; W = FS.W_MM * MM
+    out = {}; rep = {}
+    for nm in ('cap', 'under', 'free'):
+        A = H[nm].copy(); n = 0
+        for i in range(len(A)):
+            if nm == 'cap' and (used[i] or fr[i]):
+                continue
+            ok = np.isfinite(A[i]).all(1); p = A[i][ok]
+            if len(p) < 3:
+                continue
+            h = sh.h_mm(p)
+            if h.max() < 0.3:
+                continue
+            A[i][ok] = _rise(p, c, h, float(h[0])); n += 1
+        out[nm] = A; rep['lifted_' + nm] = n
+    # bangs: the fringe's own cap hairs, recombed (cut to the lane's length: bangs are cut)
+    cap = out['cap']; nb = 0; joined = 0
+    for i in np.where(fr)[0]:
+        r0 = roots[i]; s = 1 if r0[0] >= xs else -1
+        half = 0.5 * FS.BASE * W * max(1e-3, 1 - depth[i] / (FS.DEPTH_MM * MM))
+        u = float(np.clip(abs(r0[0] - xs) / (0.5 * FS.BASE * W), 0, 1))
+        lane, la = bang_join(r0, s, depth[i] / MM, hl, hz, skin, u, rng)
+        joined += len(lane) > la / STEP_MM + 1.25 * FS.EDGE_S * FS.W_MM
+        sl = np.arange(len(lane)) * STEP_MM
+        h0 = float(sh.h_mm(r0[None])[0]); h0 = max(h0, 0.6 * R_PART_MM)
+        g = _ss((sl - max(la, h0)) / FRINGE_EASE_MM)
+        hal = h0 + (END_OFF_MM - h0) * g
+        Q = _rise(lane, c, hal, h0)
+        Q = skin.clear(Q, np.r_[np.zeros(3), np.full(len(Q) - 3, 1.0 * MM)])
+        Lh = np.isfinite(H['cap'][i]).all(1).sum()
+        cap[i] = np.nan; m = min(len(Q), cap.shape[1]); cap[i, :m] = FS._resample(Q, np.linalg.norm(np.diff(Q, axis=0), axis=1).sum() / (m - 1))[:m]
+        nb += 1
+    out['cap'] = cap[~used]
+    r_under = H['under'][:, 0]
+    out['under'] = out['under'][cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM]
+    n = max(len(p) for p in Lk); A = np.full((len(Lk), n, 3), np.nan)
+    for i, p in enumerate(Lk):
+        A[i, :len(p)] = p
+    out['locks'] = A
+    rep.update(bangs=nb, bangs_into_locks=int(joined), lock_hairs=len(Lk), cap=len(out['cap']))
+    return out, rep

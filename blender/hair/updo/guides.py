@@ -191,11 +191,12 @@ def main():
         d.update(front_island=Hf['front_island'], front_vi=Hf['front_vi'], front_f=Hf['front_f'], front_density=Hf['front_count'] / (Hf['front_area'] * M_PER_HH ** 2))
     if a.ref and a.front == 'lift':
         # no new hair (John 2026-12-07 on b34, "Don't add new hair lift up the existing hair"): the cap's own front
-        # hairs keep their roots, lines and lengths and get the half-off-base root lift (front_guides.lift_existing)
+        # hairs keep their roots, lines and lengths and are lifted onto one smooth sheet (front_guides.sheet_lift; the
+        # per-hair lift_existing of b35 was ragged, d08), the fringe's hairs combed into bangs that run into the locks
         import front_guides as FG, front_style as FS
         Hc['under'] = Hc.get('under', Ly['under'])
         fk = ['lift', SC.src_key(open(FG.__file__).read()), SC.src_key(open(FS.__file__).read()), SC.arr_key(Hc['cap'], Hc['under'][:, 0], Hc['free']), skin_key]
-        Hf, rep_ = SC.cached(a.cache, 'blender_front_lift', fk, lambda: FG.lift_existing({k: Hc[k] for k in ('cap', 'under', 'free')}, S['surf'], skin_pts))
+        Hf, rep_ = SC.cached(a.cache, 'blender_front_sheet', fk, lambda: FG.sheet_lift({k: Hc[k] for k in ('cap', 'under', 'free')}, S['surf'], skin_pts))
         print('front lift:', rep_)
         for k in ('cap', 'under', 'free', 'locks'):
             d[k] = Hf[k] * M_PER_HH
