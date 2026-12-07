@@ -154,6 +154,7 @@ BAND_THICK_MM = 12.7          # DERIVED: the tail's section (1054 mm^2 at the bu
 KNOB_ROPE_MM = 11.0           # DERIVED: the knob's rope; one turn of it spiralling in fills the 43 mm opening (2 x 11 mm
                               # ropes side by side across the radius)
 KNOB_LEN_MM = 140.0           # DERIVED: one turn of the knob's spiral at about 15 mm, plus the tuck
+RING_DRIFT = 0.25             # EXPERIMENTAL: the band's drift across the ring in its one turn
 RING_START = 2.2              # MEASURED (back view, as the old BUN_PHASE): where the band starts round the axis
 CREASE_MM = 3.0               # EXPERIMENTAL: the dip between the outer ring and the knob
 
@@ -173,8 +174,14 @@ def two_ring_path(bun, lane, depth, phi0, L_mm, step=STEP_MM):
     pts = []
     ph = phi0
     # the ring
-    th_a = th0 - (th0 - th_rim) * 0.5 * lane
-    th_b = th_rim + (th0 - th_rim) * 0.5 * (1 - lane)
+    # the band spans the whole ring at every angle (a band as wide as the ring, wound once, its end lapping its
+    # start), drifting RING_DRIFT of its width toward the back over the turn. (Round b09 wound a band half the ring's
+    # width with a full half-width drift: at each angle half the ring was bare, the dark gap and the flat edge.)
+    span = th0 - th_rim
+    # the back edge (lane 1) stays on the knob's rim the whole turn, so the crease between the rings is tight; the
+    # drift is taken up at the front edge, against the head (round b10 drifted both edges: a dark gap at the rim)
+    th_a = th0 - span * lane
+    th_b = th_a - span * RING_DRIFT * (1 - lane)
     s_ = 0.0
     t = 0.0
     while t < 1.0:                              # the ring is always completed: every hair goes round once
@@ -372,7 +379,7 @@ def main():
     U.main()
     S = U.LAST
     cache = S['cache']
-    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.fn_key(wrap_path), SC.fn_key(two_ring_path), SC.arr_key(np.array([KNOB_ROPE_MM, KNOB_LEN_MM, RING_START, KNOB_MM, KNOB_TURNS, BAND_THICK_MM, CREASE_MM])), SC.arr_key(np.array([WRAP_TRACE, WRAP_POLE_RAD, *WRAP_SHELL, TWIST_DEG, *LOCK_HELIX, LOCK_WANDER_MM, LOCK_FLAT, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
+    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.fn_key(wrap_path), SC.fn_key(two_ring_path), SC.arr_key(np.array([RING_DRIFT, KNOB_ROPE_MM, KNOB_LEN_MM, RING_START, KNOB_MM, KNOB_TURNS, BAND_THICK_MM, CREASE_MM])), SC.arr_key(np.array([WRAP_TRACE, WRAP_POLE_RAD, *WRAP_SHELL, TWIST_DEG, *LOCK_HELIX, LOCK_WANDER_MM, LOCK_FLAT, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
                                                          SC.arr_key(S['cap']['lines'], S['bun']['X'], S['bun']['a'], S['bun']['b'])],
                                   lambda: grow(S['cap'], S['bun'], S['pl']))
     free = SC.cached(cache, 'strands_free', [SC.fn_key(children), SC.arr_key(*S['fringe'], *S['locks'], *S['wisps'])],
