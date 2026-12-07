@@ -31,7 +31,6 @@ TWIST_DEG = 30.0
 END_SPREAD = (0.75, 1.0)
 STEP_MM = 2.5
 COLUMN = 0.25                 # EXPERIMENTAL: how far the tied column stands out, as a share of the coil's depth
-FREE_SMOOTH_MM = 15.0          # the smoothing's sd along a loose strand (a third of the bending length)
 CHILDREN_FREE = 4             # drawn children per hung free strand (fringe, lock, wisps)
 
 
@@ -107,8 +106,7 @@ def comb_cap(lines, psi, key):
 
 def grow(cap, bun, pl, seed=11):
     lines = cap['lines']
-    G, axis = pl['G'], pl['axis']
-    e1 = U.unit(np.array([0, 0, -1.0]) - axis * axis[2] * -1.0); e2 = np.cross(axis, e1)
+    G, axis, e1, e2 = pl['G'], bun['axis'], bun['e1'], bun['e2']
     X, T, rdir, mdir, s = coil_frame(bun)
     a_r, b_r = bun['a'], bun['b']
     r_rope = math.sqrt(bun['info']['a'] * bun['info']['b'])          # the rope's radius before it flattens
@@ -135,12 +133,14 @@ def grow(cap, bun, pl, seed=11):
         q = np.arange(0, s_end, STEP_MM)
         k = np.clip(np.searchsorted(s, q), 1, len(s) - 1)
         w = ((q - s[k - 1]) / np.maximum(s[k] - s[k - 1], 1e-9))[:, None]
-        w1 = w[:, 0]
-        ip = lambda v: v[k - 1] * (1 - w1) + v[k] * w1
-        # a wide band is combed flat, not twisted: each hair keeps its place across the band (the reference's dome
-        # shows clean circles round the axis). u through the band, v across it
-        coil = U.bun_map(bun, ip(bun['Rr']), ip(bun['th']), ip(bun['ph']), ip(a_r), ip(b_r),
-                         rho[i] * np.cos(psi[i]) * np.ones(len(q)), rho[i] * np.sin(psi[i]) * np.ones(len(q)))
+        Xc = X[k - 1] * (1 - w) + X[k] * w
+        Rd = U.unit(rdir[k - 1] * (1 - w) + rdir[k] * w)
+        Md = U.unit(mdir[k - 1] * (1 - w) + mdir[k] * w)
+        aa = a_r[k - 1] * (1 - w[:, 0]) + a_r[k] * w[:, 0]
+        bb = b_r[k - 1] * (1 - w[:, 0]) + b_r[k] * w[:, 0]
+        ph = psi[i] + 2 * math.pi * twist * q
+        off = (Rd * (rho[i] * aa * np.cos(ph))[:, None] + Md * (rho[i] * bb * np.sin(ph))[:, None]) * U.MM
+        coil = Xc + off
         # the tail leaves the tie as a round twisted bundle (radius r_tie) standing out along the axis to the coil's
         # back face, which fills the coil's middle, then folds over into the first turn
         r_tie = bun['info']['r_tie']
@@ -164,16 +164,8 @@ def children(paths, k=CHILDREN_FREE, spread_mm=1.6, seed=5):
     (the strands of a lock part a little toward their ends)."""
     rng = np.random.default_rng(seed)
     out = []
-    from scipy.ndimage import gaussian_filter1d
     for p in paths:
-        p = np.asarray(p, float); L = len(p)
-        # a straight hair cannot hold a wave shorter than its bending length (about 45 mm, ranger-foundations.md 3):
-        # the rod solve's short buckles (20 mm waves down the loose strands) are smoothed out over that length,
-        # the root and the tip kept
-        step = max(np.linalg.norm(np.diff(p, axis=0), axis=1).mean() * U.HH_MM, 1e-6)
-        ps = gaussian_filter1d(p, FREE_SMOOTH_MM / step, axis=0, mode='nearest')
-        wgt = np.minimum(np.arange(L), 6)[:, None] / 6.0
-        p = p * (1 - wgt) + ps * wgt
+        p = np.asarray(p); L = len(p)
         T = U.unit(np.gradient(p, axis=0))
         a = U.unit(np.cross(T, [0.3, 0.1, 1.0])); b = np.cross(T, a)
         u = (np.arange(L) / max(L - 1, 1))[:, None]
@@ -198,100 +190,6 @@ def pad(paths, m=None):
     return A
 
 
-SHADOW_BIAS = (1.0, 1.5, 6.0)  # texels of depth a hair's own layer is let off, plus this much of the first surface's
-                               # depth step across a texel, capped (texels). Slope-scaled depth bias, the standard cure
-                               # for shadow acne on a surface seen by the light at a slant (Williams 1978 shadow maps;
-                               # every rasteriser's "slope-scaled depth bias"). render.py ranks the samples of one light
-                               # texel by depth with no bias: on a smooth combed cap each texel holds one tilted
-                               # layer, the deeper half of it was shadowed by the nearer half, and the cap showed
-                               # rings a texel apart (John 2026-12-07, "strands are still wrong"; diag-s07)
-
-
-def biased_shadow(P, texel, hairs_per_child, light=None):
-    """render.deep_shadow with a slope-scaled depth bias."""
-    import render as RD
-    L = RD.unit(RD.LIGHT if light is None else light)
-    up = np.array([0, 0, 1.0]) if abs(L[2]) < 0.95 else np.array([0, 1.0, 0]); r = RD.unit(np.cross(up, L)); u2 = np.cross(L, r)
-    i = np.floor((P @ r) / texel).astype(np.int64); j = np.floor((P @ u2) / texel).astype(np.int64)
-    ii = i - i.min(); jj = j - j.min()
-    z = -(P @ L); zz = z - z.min(); span = zz.max() + 1.0
-    key = ii * (jj.max() + 1) + jj
-    comp = key * span + zz
-    o = np.argsort(comp); cs_ = comp[o]
-    cover = np.asarray(hairs_per_child, float) * np.ones(len(P)) * 80e-6 / (texel * SF.HH_MM / 1000)
-    cs = np.r_[0, np.cumsum(cover[o])]
-    shp = (ii.max() + 3, jj.max() + 3)
-    m = np.full(shp[0] * shp[1], np.inf); np.minimum.at(m, (ii + 1) * shp[1] + (jj + 1), zz); m[np.isinf(m)] = np.nan
-    z0 = m.reshape(shp); c = z0[1:-1, 1:-1]; g = np.zeros_like(c)
-    for sl in (z0[2:, 1:-1], z0[:-2, 1:-1], z0[1:-1, 2:], z0[1:-1, :-2]):
-        dd = np.abs(sl - c); dd[np.isnan(dd)] = 0; g = np.maximum(g, dd)
-    bias = SHADOW_BIAS[0] * texel + SHADOW_BIAS[1] * np.minimum(g, SHADOW_BIAS[2] * texel)[ii, jj]
-    lo = np.searchsorted(cs_, key * span, 'left')
-    hi = np.searchsorted(cs_, np.maximum(comp - bias, key * span), 'left')
-    return np.exp(-(cs[hi] - cs[lo]) * 0.6)
-
-
-def fill_rows(P, N, copies=7):
-    """The creator's face points lie in rows several pixels apart: points and normals filled in between each point and
-    its nearest neighbour in the next row (a neighbour more than 45 deg off the point's own row)."""
-    from scipy.spatial import cKDTree
-    d, i = cKDTree(P).query(P, k=40)
-    row = U.unit(P[i[:, 1]] - P)
-    v = P[i[:, 1:]] - P[:, None, :]
-    vn = np.linalg.norm(v, axis=2)
-    cosr = np.abs((v * row[:, None, :]).sum(2)) / np.maximum(vn, 1e-12)
-    dist = np.where(cosr < 0.7, vn, np.inf)
-    j = dist.argmin(1); ok = np.isfinite(dist.min(1)) & (dist.min(1) < 0.06)
-    Q = P[i[np.arange(len(P)), j + 1]]; QN = N[i[np.arange(len(P)), j + 1]]
-    ts = (np.arange(copies) + 0.5) / copies
-    Pn = np.concatenate([P[ok] + (Q[ok] - P[ok]) * t for t in ts])
-    Nn = U.unit(np.concatenate([N[ok] + (QN[ok] - N[ok]) * t for t in ts]))
-    return np.r_[P, Pn], np.r_[N, Nn]
-
-
-def backdrop(cv, S, look):
-    """The head and the body as clay under the hair, z-buffered splats. render.clay_backdrop draws the head from a
-    radius map (no nose, no ears), the jaw from the export's bare points with sideways normals, and the mannequin's
-    neck carried up to the mouth: at this framing the face read as stripes and blocks (rounds s06-s13). Here: the
-    smooth skull, the creator's own face and ear points filled between their rows, the export's jaw and neck stub
-    with its own normals, the mannequin below; faces turned away are culled so no far side shows through a gap."""
-    import render as RD
-    from scipy.spatial import cKDTree
-    L = S['layers']
-    cloud = S['cloud']; nrm = S['normals']
-    low = cloud[:, 2] <= 0.12
-    fp, fn = fill_rows(np.r_[L[1][0], cloud[low]], np.r_[L[1][1], nrm[low]])
-    sk, skn = L[0][0], L[0][1]
-    F = S['F']
-    hairy = F['mask'][cKDTree(F['P']).query(sk)[1]] > 0.5
-    tr = F['landmarks']['trichion']
-    hairy &= ~((np.abs(sk[:, 0] - S['cap']['part_x']) < RD.PART_HALF_HH) & (sk[:, 1] < 0.25) & (sk[:, 2] > tr[2] - 0.01))
-    Pb, Nb = RD.body_points(S['body'])
-    kb = Pb[:, 2] < -0.10
-    P = np.r_[sk, fp, Pb[kb]]; N = np.r_[skn, fn, Nb[kb]]
-    good = np.isfinite(N).all(1) & (np.linalg.norm(N, axis=1) > 0.5)        # (a few export normals are zero: they drew black)
-    hairy = np.r_[hairy, np.zeros(len(P) - len(hairy), bool)][good]; P, N = P[good], N[good]
-    i, j, z, ok = cv.project(P)
-    ok &= (N @ cv.fwd) < 0.25
-    sh = 0.25 + 0.75 * np.clip(N @ RD.unit(RD.LIGHT), 0, 1)
-    clay = np.array([0.72, 0.70, 0.68]) * (1.45 if look != 'warden' else 1.0)
-    if look == 'warden':
-        clay = (np.array([0xef, 0xcf, 0xb9]) / 255.0) ** 2.2
-    root = (np.array(RD.FILL_SRGB) / 255.0) ** 2.2 * RD.SCALP_SHADE
-    c = np.where(hairy[:, None], root, clay) * sh[:, None]
-    zb = np.full((cv.H, cv.W), np.inf)
-    col = np.ones((cv.H, cv.W, 3)) * (np.array([0.52, 0.49, 0.49]) ** 2.2 if look != 'warden' else np.array([0.93, 0.93, 0.95]))
-    offs = [(di, dj) for di in (-2, -1, 0, 1, 2) for dj in (-2, -1, 0, 1, 2)]
-    for di, dj in offs:
-        ii, jj = np.clip(i + di, 0, cv.W - 1), np.clip(j + dj, 0, cv.H - 1)
-        np.minimum.at(zb, (jj[ok], ii[ok]), z[ok])
-    for di, dj in offs:
-        ii, jj = np.clip(i + di, 0, cv.W - 1), np.clip(j + dj, 0, cv.H - 1)
-        win = ok & (z <= zb[jj, ii] + 1e-9)
-        col[jj[win], ii[win]] = np.clip(c[win], 0, 1)
-    return col, zb
-
-
 def main():
     import argparse
     import gzip
@@ -305,21 +203,16 @@ def main():
     U.main()
     S = U.LAST
     cache = S['cache']
-    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.fn_key(comb_cap), SC.fn_key(coil_frame), SC.fn_key(U.bun_map),
+    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
                                                          SC.arr_key(S['cap']['lines'], S['bun']['X'], S['bun']['a'], S['bun']['b'])],
                                   lambda: grow(S['cap'], S['bun'], S['pl']))
     free = SC.cached(cache, 'strands_free', [SC.fn_key(children), SC.arr_key(*S['fringe'], *S['locks'], *S['wisps'])],
                      lambda: children(list(S['fringe']) + list(S['locks']) + list(S['wisps'])))
     import render as RD
-    RD.HEAD_CLOUD = S['cloud']; RD.SCALP_F = S['F']; RD.deep_shadow = biased_shadow
-    # two looks. 'ref' (default): the reference's own, to compare like with like -- white clay skin, near-black hair,
-    # grey ground (the reference's viewer). 'warden': the character's tones from the creator
-    look = os.environ.get('STRAND_LOOK', 'ref')
-    if look == 'warden':
-        RD.FILL_SRGB = (0x36, 0x25, 0x1c); RD.SKIN_SRGB = (0xef, 0xcf, 0xb9)
-    else:
-        RD.FILL_SRGB = (0x24, 0x22, 0x22); RD.SKIN_SRGB = None
-        RD.CE, RD.CP = 8.0, 0.0           # black hair: eumelanin about 8, no pheomelanin (PBRT 4 hair model's table)
+    RD.HEAD_CLOUD = S['cloud']; RD.SCALP_F = S['F']
+    RD.FILL_SRGB = (0x36, 0x25, 0x1c)        # the Warden's hairTone in the creator
+    RD.SKIN_SRGB = (0xef, 0xcf, 0xb9)        # the Warden's skinTone in the creator
+    RD.SKIN_SRGB = (0xef, 0xcf, 0xb9)        # the Warden's skinTone in the creator, so the face reads against the backdrop
     hpc_body = U.N_HAIRS * (1 - U.LEFT_OUT) / len(body_paths)
     n_free = len(free)
     hpc_free = U.N_HAIRS * U.LEFT_OUT / max(n_free, 1)
@@ -331,10 +224,10 @@ def main():
     views = U.QUICK if a.quick else tuple(U.VIEWS)
     import time
     t0 = time.time()
-    for mode in os.environ.get('STRAND_MODES', 'clay,full').split(','):
+    for mode in ('clay', 'full'):
         for v in views:
             cv = RD.Canvas(a.size, U.VIEWS[v], box=(-0.75, 0.75, -0.55, 1.2))
-            bg, zb = backdrop(cv, S, look)
+            bg, zb = RD.clay_backdrop(cv, S['surf'], S['body'], mode)
             img = RD.render_hair(cv, paths, mode, bg, zb, hpc)
             Image.fromarray((RD.to_srgb(img) * 255).astype(np.uint8)).save(os.path.join(a.out, 'strands-%s-%s.png' % (mode, v)))
     rep = dict(strands=len(paths), body=len(body_paths), free=n_free, hairs_per_strand=round(hpc_body, 1),

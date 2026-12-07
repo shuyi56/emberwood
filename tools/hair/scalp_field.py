@@ -51,9 +51,6 @@ TRICHION_TR_N_MM, TRICHION_TR_G_MM = 66.93, 51.29   # [KS16]
 TRANSITION = 20 * MM               # [W25]: the transition zone behind the leading edge, about 2 cm
 EAR_CLEAR = 4 * MM                 # EXPERIMENTAL: the hairline over the top of the ear ("a few millimetres", CLAUDE.md)
 NAPE_Z = 0.30                      # PROVISIONAL: the nape hairline's lowest point (no source found yet)
-NAPE_SIDE_Z = None                 # the hairline behind the ear, at theta 2.4 (None: halfway from the lobe to the nape + 0.03)
-BEHIND_EAR_Z = None                # the hairline half a radian behind the ear (None: the lobe's height + 0.03)
-ON_Z = 0.25                        # no scalp below this height (the default surface stops at 0.2)
 
 # ---- density [LS20], hairs/cm2 at the four sites (women)
 DENSITY = {'frontal': 153.9, 'vertex': 162.6, 'temporoparietal': 133.2, 'occipital': 160.1}
@@ -99,9 +96,9 @@ class Surface:
     """The head's skin as a radius from the skull's centre by direction, read off the exported points (nearest points
     by angle, weighted). The scalp can then be sampled evenly (the export is dense on the face and sparse on top), and
     the same radius is the head's collider: a point is inside the head when it is nearer the centre than the skin."""
-    def __init__(self, cloud, keep=None):
+    def __init__(self, cloud):
         from scipy.spatial import cKDTree
-        q = cloud[cloud[:, 2] > 0.2 if keep is None else keep] - CENTRE
+        q = cloud[cloud[:, 2] > 0.2] - CENTRE
         r = np.linalg.norm(q, axis=1)
         self.u, self.r = q / r[:, None], r
         self.tree = cKDTree(self.u)
@@ -228,7 +225,7 @@ def make_hairline(L):
     ear_th = float(theta(np.array([L['earlobe']]))[0])            # the ear's angle round the head
     knots = [(0.0, tr_z), (0.5 * tp_th, tr_z - 0.25 * (tr_z - tp_z) ** 1.0 * 0.4), (0.85 * tp_th, tp_z + 0.35 * (tr_z - tp_z)),
              (tp_th, tp_z), (ear_th - 0.18, EAR_CANAL[0]), (ear_th, EAR_TOP + EAR_CLEAR),
-             (ear_th + 0.25, EAR_TOP - 0.02), (ear_th + 0.5, EAR_BOTTOM + 0.03 if BEHIND_EAR_Z is None else BEHIND_EAR_Z), (2.4, 0.5 * (EAR_BOTTOM + NAPE_Z) + 0.03 if NAPE_SIDE_Z is None else NAPE_SIDE_Z),
+             (ear_th + 0.25, EAR_TOP - 0.02), (ear_th + 0.5, EAR_BOTTOM + 0.03), (2.4, 0.5 * (EAR_BOTTOM + NAPE_Z) + 0.03),
              (np.pi, NAPE_Z)]
     k = np.array(knots)
     x = np.r_[-k[:0:-1, 0], k[:, 0], 2 * np.pi - k[-2::-1, 0][:2]]
@@ -263,7 +260,7 @@ def build(surf, n=40000):
 
     # the scalp: the head above the hairline. behind: how far the point is below the hairline (> 0: bare skin)
     behind = hairline(th) - P[:, 2]
-    on = P[:, 2] > ON_Z
+    on = P[:, 2] > 0.25
     mask = on & (behind < 0)
     # distance behind the leading edge along the skin, roughly: the height gap over the surface's slope there
     slope = np.sqrt(np.clip(1 - N[:, 2] ** 2, 0.05, 1))
