@@ -35,7 +35,13 @@ LOCK_CLUMP = 0.30             # the creator's clump profile (hairs drawn 55% of 
                               # production grooms clump at several levels (80.lv XGen article: three levels)
 LOCK_SUB = 1                  # second clump level: each lock split in three strands
 SUB_CLUMP = 0.35
-LOCK_LIFT_MM = 1.5            # EXPERIMENTAL: each lock's lift off its neighbours (sd), smooth along the lock (the
+LOCK_HELIX = (10.0, 35.0)     # MEASURED (same structure tensor): the hairs' angle to the ring, quartiles: each lock its own
+                              # helix angle in that range, so neighbouring locks cross instead of running as even grooves
+LOCK_WANDER_MM = 2.0          # EXPERIMENTAL: each lock's slide across the rope (sd), smooth along it
+LOCK_FLAT = 0.0               # OFF (round b04: 0.75 spread the hairs past the rope and opened rings; worse). The clump's flatness (XGen Clump modifier 'Flatness': compresses the space between hairs
+                              # to flatten clumps): a wrapped lock lies as a ribbon on the coil, its depth cut by 75%
+                              # and its width spread by half that
+LOCK_LIFT_MM = 1.0            # EXPERIMENTAL: each lock's lift off its neighbours (sd), smooth along the lock (the
                               # XGen Noise modifier's low frequency and correlation)
 END_SPREAD = (0.75, 1.0)
 STEP_MM = 2.5
@@ -113,6 +119,96 @@ def comb_cap(lines, psi, key):
     return out, stray
 
 
+WRAP_TRACE = True             # the bun's hairs traced round the ball (see wrap_path) instead of placed in a rope section
+WRAP_POLE_RAD = 0.30          # EXPERIMENTAL: the winding stops this far from the pole and the end dives in (the knob)
+WRAP_SHELL = (0.55, 1.0)      # the layer each hair winds on, as a share of the ball's radius, by its depth in the tie
+
+
+def wrap_path(bun, R_mm, phi0, alpha, L_mm, step=STEP_MM):
+    """One hair wound round the bun's ball: traced along a direction field that circles the bun's axis and drifts
+    toward the back pole at the hair's own angle to the ring (the 'arc current' primitive of vector-field hair
+    modelling, which winds hair round like a roller: Yu 2001, "Modeling realistic virtual hairstyles", Pacific
+    Graphics). On a sphere of radius R a step ds turns the hair by ds cos(alpha) / (R sin(theta)) round the axis and
+    ds sin(alpha) / R toward the pole. Every hair keeps its own layer, so the wrap is a continuous shell of hair,
+    not hairs placed in a rope's section with gaps between (rounds b01-b04)."""
+    axis, e1, e2, Cb = bun['axis'], bun['e1'], bun['e2'], bun['Cb']
+    th = math.radians(bun['info']['th0_deg']); ph = phi0; R = R_mm
+    pts = []
+    s_ = 0.0
+    while s_ < L_mm:
+        if th > WRAP_POLE_RAD:
+            ph += step * math.cos(alpha) / (R * max(math.sin(th), 0.15))
+            th -= step * math.sin(alpha) / R
+        else:                                   # the end: one more small turn, diving under the last winding
+            ph += step / (max(R, 4.0) * max(math.sin(th), 0.15))
+            R = max(R - 0.5 * step, 3.0)
+        d = math.cos(th) * axis + math.sin(th) * (math.cos(ph) * e1 + math.sin(ph) * e2)
+        pts.append(Cb + d * R * U.MM)
+        s_ += step
+    return np.array(pts)
+
+
+KNOB_MM = 43.0                # MEASURED (back view, contrast raised): the knob, about half the bun's 84 mm width
+KNOB_TURNS = 1.0              # MEASURED (back 3/4 view): the knob's spiral closes in one turn
+BAND_THICK_MM = 12.7          # DERIVED: the tail's section (1054 mm^2 at the bun's packing) spread over the band
+KNOB_ROPE_MM = 11.0           # DERIVED: the knob's rope; one turn of it spiralling in fills the 43 mm opening (2 x 11 mm
+                              # ropes side by side across the radius)
+KNOB_LEN_MM = 140.0           # DERIVED: one turn of the knob's spiral at about 15 mm, plus the tuck
+RING_START = 2.2              # MEASURED (back view, as the old BUN_PHASE): where the band starts round the axis
+CREASE_MM = 3.0               # EXPERIMENTAL: the dip between the outer ring and the knob
+
+
+def two_ring_path(bun, lane, depth, phi0, L_mm, step=STEP_MM):
+    """John 2026-12-07: "It's not one ring it's two". The tail wrapped once round the base as a wide band (the outer
+    ring, from the head to the rim of the bun's back), and its end coiled into the ring's opening as the knob.
+    lane 0..1 the hair's place across the band (0 at the head), depth 0..1 its place through the band (1 outside).
+    Ring: one turn round the bun's axis; the band moves half its width across in that turn (the measured 21 deg helix
+    of the reference's hairs: half the band, 40 mm, over one turn at 40 mm radius, 250 mm, is 9 to 18 deg by lane).
+    Knob: from the rim the hair spirals in to the pole over KNOB_TURNS, on the ball's surface, a crease between."""
+    axis, e1, e2, Cb = bun['axis'], bun['e1'], bun['e2'], bun['Cb']
+    Rs = bun['info']['Rs']
+    th0 = math.radians(bun['info']['th0_deg'])
+    th_rim = math.asin(min(1.0, KNOB_MM / 2 / Rs))
+    R = Rs - BAND_THICK_MM * (1 - depth) - 0.5
+    pts = []
+    ph = phi0
+    # the ring
+    th_a = th0 - (th0 - th_rim) * 0.5 * lane
+    th_b = th_rim + (th0 - th_rim) * 0.5 * (1 - lane)
+    s_ = 0.0
+    t = 0.0
+    while t < 1.0:                              # the ring is always completed: every hair goes round once
+        th = th_a + (th_b - th_a) * t
+        d = math.cos(th) * axis + math.sin(th) * (math.cos(ph) * e1 + math.sin(ph) * e2)
+        pts.append(Cb + d * R * U.MM)
+        dph = step / (R * max(math.sin(th), 0.2))
+        ph += dph; t += dph / (2 * math.pi); s_ += step
+    # over the rim into the knob: a spiral on the ball from the rim to the pole
+    # the knob: the band's end gathered into a round rope (radius KNOB_ROPE_MM, from the hair that reaches it) coiled
+    # once from the rim in to the pole, so the coil fills the ring's opening as a dome. The hair keeps its place in
+    # the rope's section: lane across it (along the ball's meridian), depth through it (toward the ball's centre).
+    # (Round b08 drew the knob as one layer of hair: a paper-thin scroll.)
+    s_ring = s_
+    L_k = KNOB_LEN_MM * L_mm
+    rk = KNOB_ROPE_MM
+    thc0 = th_rim - 0.5 * rk / Rs
+    u = 0.0
+    a_sec = math.atan2(2 * depth - 1, 2 * lane - 1)
+    r_sec = min(1.0, math.hypot(2 * depth - 1, 2 * lane - 1)) * 0.9
+    while s_ < s_ring + L_k:
+        thc = thc0 * (1 - u)
+        Rc = Rs - rk - CREASE_MM * 0.3
+        tip = max(0.0, (s_ - (s_ring + L_k - 25.0)) / 25.0)       # the last 25 mm dives under the coil
+        rr = r_sec * rk * (1 - 0.7 * tip)
+        Rh = Rc + rr * math.sin(a_sec) - tip * 8.0
+        th = max(thc - rr * math.cos(a_sec) / max(Rc, 1.0), 0.02)
+        d = math.cos(th) * axis + math.sin(th) * (math.cos(ph) * e1 + math.sin(ph) * e2)
+        pts.append(Cb + d * Rh * U.MM)
+        dph = step / (Rc * max(math.sin(max(thc, 0.15)), 0.15))
+        ph += dph; u = min(u + dph / (2 * math.pi * KNOB_TURNS), 1.0); s_ += step
+    return np.array(pts)
+
+
 def grow(cap, bun, pl, seed=11):
     lines = cap['lines']
     G, axis, e1, e2 = pl['G'], bun['axis'], bun['e1'], bun['e2']
@@ -143,6 +239,8 @@ def grow(cap, bun, pl, seed=11):
         f = rng_l.normal(size=4) * sd; ph0 = rng_l.uniform(0, 2 * np.pi, 4)
         return lambda q: sum(f[j] * np.sin(2 * np.pi * q / (corr_mm * (j + 1)) + ph0[j]) for j in range(4)) / 2.0
     lock_lift = [smooth_noise(LOCK_LIFT_MM) for _ in range(LOCKS_RING * LOCK_LAYERS)]
+    lock_helix = rng_l.uniform(*LOCK_HELIX, LOCKS_RING * LOCK_LAYERS)
+    lock_wander = [smooth_noise(LOCK_WANDER_MM, 60.0) for _ in range(LOCKS_RING * LOCK_LAYERS)]
     c0 = X[0]
     out = []
     for i in range(n):
@@ -165,7 +263,8 @@ def grow(cap, bun, pl, seed=11):
         rho_l = 0.85 if lr == 0 else 0.45
         psi_l = 2 * math.pi * (lk + 0.5 * lr) / LOCKS_RING
         psi_s = psi_l + (ls - 1) * (2 * math.pi / LOCKS_RING) / LOCK_SUB
-        ph = 2 * math.pi * twist * q
+        tw = math.tan(math.radians(lock_helix[lk + LOCKS_RING * lr])) / (2 * math.pi * r_rope)
+        ph = 2 * math.pi * tw * q + lock_wander[lk + LOCKS_RING * lr](q) / r_rope
         oh = np.array([rho[i] * np.cos(psi[i]), rho[i] * np.sin(psi[i])])
         ol = np.array([rho_l * np.cos(psi_l), rho_l * np.sin(psi_l)])
         os_ = np.array([rho_l * np.cos(psi_s), rho_l * np.sin(psi_s)])
@@ -173,9 +272,36 @@ def grow(cap, bun, pl, seed=11):
         o2 = sub + LOCK_CLUMP * (ol - sub)
         cph, sph = np.cos(ph), np.sin(ph)
         u = o2[0] * cph - o2[1] * sph; v = o2[0] * sph + o2[1] * cph
+        # flatten the lock against the coil: the hair's offset from its lock's middle, split into depth (toward the
+        # rope's centre line) and width (across the coil's surface)
+        ul = ol[0] * cph - ol[1] * sph; vl = ol[0] * sph + ol[1] * cph
+        nl = np.hypot(ul, vl) + 1e-9; nu, nv = ul / nl, vl / nl
+        du, dv = u - ul, v - vl
+        dep = du * nu + dv * nv
+        tu, tv = du - dep * nu, dv - dep * nv
+        u = ul + dep * nu * (1 - LOCK_FLAT) + tu * (1 + 0.5 * LOCK_FLAT)
+        v = vl + dep * nv * (1 - LOCK_FLAT) + tv * (1 + 0.5 * LOCK_FLAT)
         off = (Rd * (u * aa)[:, None] + Md * (v * bb)[:, None]) * U.MM
         off = off + Rd * (lock_lift[lk + LOCKS_RING * lr](q) * (rho_l > 0.6))[:, None] * U.MM
         coil = Xc + off
+        if WRAP_TRACE:
+            # the lock's shared layer, start and angle, each hair a little off its lock (the clump)
+            Rs = bun['info']['Rs']
+            lr_ = lock_of[i][1]
+            band = (rho_l if lr_ == 0 else 0.45)
+            R_l = Rs * (WRAP_SHELL[0] + (WRAP_SHELL[1] - WRAP_SHELL[0]) * band) - 2.0
+            R_h = R_l + (rho[i] - band) * 6.0 * (1 - LOCK_CLUMP)
+            phi_h = psi_l + (psi[i] - psi_l) * (1 - LOCK_CLUMP)
+            al = math.radians(lock_helix[lk + LOCKS_RING * lr])
+            # lane across the band and depth through it from the hair's place in the tie (bearing, depth), drawn
+            # toward its lock (the clump)
+            lane_h = ((psi[i] - psi.min()) / (2 * math.pi)) % 1.0
+            lane_l = (lk + 0.5) / LOCKS_RING
+            lane = lane_h + (lane_l - lane_h) * LOCK_CLUMP
+            # a wound band starts at one place round the axis (where the tail leaves the tie); its hairs differ by
+            # lane across it, not by start (round b06 started each hair at its bearing: a thin diagonal ribbon)
+            coil = two_ring_path(bun, lane, rho[i], RING_START + lock_wander[lk + LOCKS_RING * lr](0.0) / 40.0,
+                                 0.35 + 0.65 * (endf[i] - END_SPREAD[0]) / (END_SPREAD[1] - END_SPREAD[0]))
         # the tail leaves the tie as a round twisted bundle (radius r_tie) standing out along the axis to the coil's
         # back face, which fills the coil's middle, then folds over into the first turn
         r_tie = bun['info']['r_tie']
@@ -246,7 +372,7 @@ def main():
     U.main()
     S = U.LAST
     cache = S['cache']
-    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.arr_key(np.array([TWIST_DEG, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
+    body_paths, stray = SC.cached(cache, 'strands_body', [SC.fn_key(grow), SC.fn_key(wrap_path), SC.fn_key(two_ring_path), SC.arr_key(np.array([KNOB_ROPE_MM, KNOB_LEN_MM, RING_START, KNOB_MM, KNOB_TURNS, BAND_THICK_MM, CREASE_MM])), SC.arr_key(np.array([WRAP_TRACE, WRAP_POLE_RAD, *WRAP_SHELL, TWIST_DEG, *LOCK_HELIX, LOCK_WANDER_MM, LOCK_FLAT, LOCKS_RING, LOCK_LAYERS, LOCK_CLUMP, LOCK_SUB, SUB_CLUMP, LOCK_LIFT_MM])), SC.fn_key(comb_cap), SC.fn_key(coil_frame),
                                                          SC.arr_key(S['cap']['lines'], S['bun']['X'], S['bun']['a'], S['bun']['b'])],
                                   lambda: grow(S['cap'], S['bun'], S['pl']))
     free = SC.cached(cache, 'strands_free', [SC.fn_key(children), SC.arr_key(*S['fringe'], *S['locks'], *S['wisps'])],
