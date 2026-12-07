@@ -1497,7 +1497,7 @@ function buildHeadGeometry() {
       var lm = y < 0 ? sm(0.15, 0.12, Math.abs(OUT[4])) * sm(0.145, 0.165, z) * sm(0.325, 0.305, z) : 0;
       // (behind the head the same canvas lookup shows the lips on the nape: there the lookup is folded to one side and shifted out past
       // the width of the lips, across the height of the mouth, and eased in and out so it never shears or splits at the middle)
-      var bk = y > 0 ? sm(0.08, 0.2, z) * sm(0.46, 0.34, z) : 0;
+      var bk = sm(0, 0.6, y) * sm(0.08, 0.2, z) * sm(0.46, 0.34, z);      // (eased in over the first 15 mm behind the ear plane: switched on at y = 0 it jumped the look-up 0.09 of the canvas between two columns, a seam that rendered as a dark line from the earlobe down the jaw, Blender 2026-12-07)
       uv[k * 2] = x / HH + bk * (Math.abs(x / HH) + 0.14 - x / HH) + lm * (OUT[4] - x / HH) + 0.5; uv[k * 2 + 1] = (zz / HH + lm * (z - zz / HH) + 0.13) / 1.13; uv1[k * 2] = THS[i] * 0.36 + 0.5; uv1[k * 2 + 1] = uv[k * 2 + 1];
       front[k] = OUT[3];
     }
