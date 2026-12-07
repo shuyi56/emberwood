@@ -267,6 +267,51 @@ def brush_neck(strands, skin, skin_n, iters=6, bun=None, down_only=False):
     return out, moved
 
 
+MIN_BEND_MM = 5.0        # the tightest bend a hair is drawn with: a curl of 10 mm across (tight curly hair, type 3 curl
+                         # diameters are about a marker's width, 10 mm). Straight hair bends far more gently; a sharper
+                         # turn than this in a strand is a break in the polyline, not a curl.
+
+
+def relax_kinks(strands, min_bend_mm=None, max_iter=400):
+    """No hair turns sharper than a bend of MIN_BEND_MM: where the turn between two steps is more than step / radius,
+    the points round it are smoothed until it is not (the root stays, the rest of the strand is untouched). The card
+    tracker steps sideways between two painted wisps (67 of 612 reference guides turn over 60 deg in one step) and
+    brushing onto the skin folded strands near the ear, where the nearest skin jumps from ear to neck (180 deg
+    zigzags, John on b15: "the one broken strand on the front"). Returns (strands, number changed, worst turn before
+    and after in degrees)."""
+    R = (min_bend_mm or MIN_BEND_MM) * SF.MM
+    out = strands.copy(); changed = 0; worst0 = 0.0; worst1 = 0.0
+
+    def turns(g):
+        d = np.diff(g, axis=0); L = np.linalg.norm(d, axis=1); t = d / np.maximum(L, 1e-12)[:, None]
+        a = np.arccos(np.clip((t[1:] * t[:-1]).sum(1), -1, 1))
+        return a, np.minimum(1.0, 0.5 * (L[1:] + L[:-1]) / R) * 1.15           # the turn allowed over that step, radians
+    for i in range(len(out)):
+        m = int(np.isfinite(out[i, :, 0]).sum())
+        if m < 5:
+            continue
+        g = out[i, :m].copy(); a, lim = turns(g); worst0 = max(worst0, float(a.max()))
+        if not (a > lim).any():
+            worst1 = max(worst1, float(a.max())); continue
+        changed += 1
+        for _ in range(max_iter):
+            bad = np.flatnonzero(a > lim) + 1
+            if not len(bad):
+                break
+            mk = np.zeros(m, bool)
+            for o_ in range(-3, 4):
+                mk[np.clip(bad + o_, 1, m - 2)] = True
+            sm = g.copy(); sm[1:-1] = 0.25 * g[:-2] + 0.5 * g[1:-1] + 0.25 * g[2:]
+            g[mk] = sm[mk]
+            a, lim = turns(g)
+        # even steps again along the smoothed line (smoothing bunches the points at the old kink)
+        s_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+        ss = np.linspace(0, s_[-1], m); g = np.c_[[np.interp(ss, s_, g[:, j]) for j in range(3)]].T
+        worst1 = max(worst1, float(turns(g)[0].max()))
+        out[i, :m] = g
+    return out, changed, (float(np.degrees(worst0)), float(np.degrees(worst1)))
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:
