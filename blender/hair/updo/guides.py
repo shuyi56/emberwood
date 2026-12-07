@@ -161,6 +161,9 @@ def main():
         print('crown loops removed from free:', nl_)
         Hc['free'], nk_, nc_ = RL.thin_cheek_wisps(Hc['free'])
         print('cheek wisps: %d kept long, %d cut above the eye' % (nk_, nc_))
+        Hc['cap'], nf_ = RL.fill_part_cap(Hc['cap'])
+        Hc['free'], nl2_ = RL.lay_free_on_cap(Hc['free'], Hc['cap'])
+        print('part: %d cap hairs added beside it, %d loose hairs laid onto the cap' % (nf_, nl2_))
         d.update(cap=Hc['cap'] * M_PER_HH, under=Hc.get('under', Ly['under']) * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('bun settle:', Hc.get('settle'))

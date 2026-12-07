@@ -394,6 +394,81 @@ def thin_cheek_wisps(strands, seed=5):
     return out, len(keep), cut
 
 
+PART_FILL_X_MM = (13.0, 35.0)   # her left of the part, where the cap was thin (d02): x from the part (13 to 21 mm) out
+PART_FILL_TOP_Z = 0.72          # HH: on the top and front of the head, above the temple
+PART_FILL_FRONT_Y = -0.25       # HH: rooted in front of this (the lock's band in d02's sections lies at y -60 to -85 mm)
+PART_FILL_COPIES = 2            # d02 measured 606 cap + 76 under hairs crossing the band against 1586 + 817 beside it,
+                                # 3.5x thinner: two more copies of each cap hair rooted there make it 3x
+PART_FILL_MM = 1.2              # a copy lies within this of its hair (build.py CAP dup_mm, Duplicate Hair Curves' radius)
+PART_FILL_GROW_MM = 10.0        # and grows out to it over the first 10 mm, so the root stays in the scalp
+                                # (groom_full_render.fibres' copies)
+
+
+def fill_part_cap(cap, seed=7):
+    """More cap hair beside the part on her left (John on m05, "black lock is still there"; d02: the cap there was 3.5x
+    thinner than beside it, so the loose locks' shadow fell on a few hairs and the scalp behind them). Each cap hair
+    rooted in the band gets PART_FILL_COPIES copies, offset across it. Returns (cap, number added)."""
+    rng = np.random.default_rng(seed)
+    ok = np.isfinite(cap[..., 0]); first = ok.argmax(1)
+    R = cap[np.arange(len(cap)), first]
+    band = np.where((R[:, 0] * SF.HH_MM > PART_FILL_X_MM[0]) & (R[:, 0] * SF.HH_MM < PART_FILL_X_MM[1])
+                    & (R[:, 2] > PART_FILL_TOP_Z) & (R[:, 1] < PART_FILL_FRONT_Y))[0]
+    new = []
+    for i in band:
+        g = cap[i]; m = ok[i]
+        p = g[m]
+        if len(p) < 3:
+            continue
+        sl = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] * SF.HH_MM
+        T = SF.unit(np.gradient(p, axis=0))
+        out_ = SF.unit(p - np.array([SF.AXIS[0], SF.AXIS[1], 0.55]))
+        side = SF.unit(np.cross(T, out_))
+        for c in range(PART_FILL_COPIES):
+            a = (rng.random() * 2 - 1) * PART_FILL_MM * SF.MM
+            q = g.copy(); q[m] = p + side * (a * np.clip(sl / PART_FILL_GROW_MM, 0, 1))[:, None]
+            new.append(q)
+    return (np.concatenate([cap, np.array(new)]) if new else cap), len(new)
+
+
+LAY_CLEAR_MM = 0.5     # a loose lock lies this far over the cap's surface (BRUSH_CLEAR_MM: combed hair rests on the hair)
+LAY_REACH_MM = 15.0    # a loose hair within this over the cap is laid onto it (d02: they floated 3.5 mm, p90 6.9)
+LAY_TOP_Z = 0.62       # HH: on the head only (above the eye), not where the locks hang free by the face
+
+
+def lay_free_on_cap(free, cap, iters=6):
+    """Loose locks lie on the hair under them (d02: over the thin cap beside the part they floated a median 3.5 mm and
+    shadowed it). brush_neck's laying, with the cap's own hair as the surface: each point above LAY_TOP_Z within
+    LAY_REACH_MM over the cap is brought down to LAY_CLEAR_MM over it, never lifted; the strand is smoothed and keeps
+    its length. Below LAY_TOP_Z the pull fades out over 0.05 HH, so the hanging ends keep their fall.
+    Returns (free, number moved)."""
+    C = cap[np.isfinite(cap[..., 0])]; C = C[C[:, 2] > LAY_TOP_Z - 0.06][::4]
+    tree = cKDTree(C)
+    centre = np.array([SF.AXIS[0], SF.AXIS[1], 0.55])
+    out = free.copy(); moved = 0
+    for i in range(len(out)):
+        m = int(np.isfinite(out[i, :, 0]).sum())
+        if m < 4 or np.nanmax(out[i, :m, 2]) < LAY_TOP_Z:
+            continue
+        g = out[i, :m].copy(); L0 = np.linalg.norm(np.diff(g, axis=0), axis=1)
+        for it in range(iters):
+            d, j = tree.query(g, k=8); c = C[j].mean(1)
+            n = SF.unit(c - centre)
+            gap = ((g - c) * n).sum(1)
+            w = np.clip((g[:, 2] - (LAY_TOP_Z - 0.05)) / 0.05, 0, 1) * (d[:, 0] * SF.HH_MM < LAY_REACH_MM)
+            tgt = np.where((gap > 0) & (gap * SF.HH_MM < LAY_REACH_MM), LAY_CLEAR_MM * SF.MM, gap)
+            tgt = np.minimum(tgt, np.maximum(gap, LAY_CLEAR_MM * SF.MM))        # never lifted
+            g = g + n * ((tgt - gap) * w)[:, None]
+            if it < iters - 1:
+                for _ in range(2):
+                    g[1:-1] = 0.25 * g[:-2] + 0.5 * g[1:-1] + 0.25 * g[2:]
+            for k in range(1, m):
+                v = g[k] - g[k - 1]; g[k] = g[k - 1] + v / max(np.linalg.norm(v), 1e-12) * L0[k - 1]
+        if np.abs(g - out[i, :m]).max() * SF.HH_MM > 0.5:
+            moved += 1
+        out[i, :m] = g
+    return out, moved
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:
