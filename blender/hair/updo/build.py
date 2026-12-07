@@ -32,6 +32,8 @@ HAIR_LIB = 'datafiles/assets/nodes/procedural_hair_node_assets.blend'
 VIEWS = {'front': 0, 'front34L': 315, 'sideL': 270, 'back34L': 225, 'back': 180, 'back34R': 135, 'sideR': 90, 'front34R': 45}
 M_PER_HH = 0.219
 
+# b13: the inner layer is drawn at a real hair's width: shaft 80 um [LS20] (scalp_field SHAFT_UM), radius 0.04 mm. At
+# 0.09 its 80k hairs covered the side of the head 2.25 times over what real hair does (John on b12, "inner hair too thick").
 # b09: the card parts (cap, bun, free) come as every hair already (guides.py card_hairs: count from the card's ink,
 # ends staggered); dup 0 skips Duplicate and Trim. 90 copies of a guide inside 2 mm drew rods (John on b08).
 # Settings per part, lengths in mm. Sources: lock width 7-11 mm measured on the reference's cap ribbons; clump levels
@@ -50,7 +52,7 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 # only disorder left is Hair Curves Noise at a long wavelength (scale 18 /m, about 55 mm).
 REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            bun=dict(dup=0, dup_mm=2.2, trim_mm=0.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
-           under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+           under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            free=dict(dup=0, dup_mm=0.8, trim_mm=0.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 
 

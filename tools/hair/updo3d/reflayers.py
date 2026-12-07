@@ -209,6 +209,44 @@ def settle_bun(bun, skin, skin_n, bun_centre, step_deg=0.5):
                                         lower_gap_mm_p1_before=float(np.percentile(g0[low], 1) * SF.HH_MM), lower_gap_mm_p1_after=float(np.percentile(gap(X2[low]), 1) * SF.HH_MM))
 
 
+BRUSH_CLEAR_MM = 1.0     # a wisp brushing the neck lies this far off the skin
+BRUSH_REACH_MM = 30.0    # below the jaw, a wisp nearer the skin than this falls onto it (it hangs against the neck)
+BRUSH_TOP_Z = 0.30       # HH: from the earlobe's height down (EAR_BOTTOM 0.365 less a margin), where wisps meet the neck
+BRUSH_RAMP_MM = 20.0     # the pull grows over this much of the strand from where it starts, so the root is not moved
+
+
+def brush_neck(strands, skin, skin_n, iters=3):
+    """Loose strands hang onto the neck: each point below BRUSH_TOP_Z within BRUSH_REACH_MM of the skin is laid at
+    BRUSH_CLEAR_MM off it (a hair hanging past the neck rests on it under gravity), the pull ramped in along the strand,
+    then the strand is smoothed and given back its length. On the Warden's neck the reference's wisps stood 15 mm off
+    the skin under the ear (b12 thickness probes; the reference's lie on its own neck), John: "not brushing the neck"."""
+    tree = cKDTree(skin)
+    out = strands.copy(); moved = 0
+    for i in range(len(out)):
+        m = int(np.isfinite(out[i, :, 0]).sum())
+        if m < 4:
+            continue
+        g = out[i, :m].copy(); L0 = np.linalg.norm(np.diff(g, axis=0), axis=1)
+        s_ = np.r_[0.0, np.cumsum(L0)] * SF.HH_MM
+        for _ in range(iters):
+            d, j = tree.query(g, k=6); c = skin[j].mean(1); n = SF.unit(skin_n[j].mean(1))
+            gap = ((g - c) * n).sum(1)
+            w = np.clip(s_ / BRUSH_RAMP_MM, 0, 1) * np.clip((BRUSH_TOP_Z - g[:, 2]) / 0.05, 0, 1)
+            near = (gap * SF.HH_MM < BRUSH_REACH_MM)
+            tgt = np.where(near, BRUSH_CLEAR_MM * SF.MM, gap)
+            tgt = np.maximum(tgt, BRUSH_CLEAR_MM * SF.MM)                       # never inside the skin
+            g = g + n * ((tgt - gap) * w)[:, None]
+            for _ in range(2):                                                   # a hair is smooth
+                g[1:-1] = 0.25 * g[:-2] + 0.5 * g[1:-1] + 0.25 * g[2:]
+            # give back the length, segment by segment from the root
+            for k in range(1, m):
+                v = g[k] - g[k - 1]; g[k] = g[k - 1] + v / max(np.linalg.norm(v), 1e-12) * L0[k - 1]
+        if np.abs(g - out[i, :m]).max() * SF.HH_MM > 0.5:
+            moved += 1
+        out[i, :m] = g
+    return out, moved
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:
