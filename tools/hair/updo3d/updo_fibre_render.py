@@ -142,7 +142,10 @@ def main():
     else:
         allp, H, top = SC.cached(cache, 'fibres', (gk, HAIRS_PER_CURVE, NODES, SC.fn_key(fibres)), lambda: fibres(G))
     print('fibres %d, %.0f hairs, %.0f s' % (len(allp), H.sum(), time.time() - t0))
-    RD.TOP_LAYER = top
+    # No top layer for the updo (John on m04, "the black lock on the right"): render.TOP_SHADE darkens the hair under
+    # a top layer by up to 65% more, the wavy bangs' look; the updo's loose locks lie in the hair, and under them a lock
+    # went near black (tested on a crop with and without). The deep opacity map already shadows by the hair in front.
+    RD.TOP_LAYER = None
     if a.eval:
         RD.SCALP_FROM = scalp_from_roots(a.eval)
     if a.snap:                                     # render.py's old drawing: each sample snapped to one pixel, ranked shadow

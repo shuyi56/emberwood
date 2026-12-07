@@ -356,6 +356,44 @@ def clear_crown_loops(strands):
     return strands[~hit], int(hit.sum())
 
 
+CHEEK_KEEP = 7               # loose locks left hanging below the eyes beside her right cheek: the reference front
+                             # (refA/views/front.png) shows 7, 7, 5, 5, 4 dark strands crossing rows from the eye
+                             # (y 430) to the mouth (y 580) beside her right cheek
+CHEEK_CUT_Z = 0.60           # the others end above this height (HH): the top of the eye (EYE_Z1 0.595)
+CHEEK_STAGGER_MM = 15.0      # their ends staggered up to this far above it, as a layered cut's soft ends
+CHEEK_SIDE_X = -0.20         # beside her right cheek: x below this (HH), and in front of the ear's back (y < CHEEK_BACK_Y)
+CHEEK_BACK_Y = 0.15          # m05: with y < 0 the wisps hanging over the ear stayed (seen from the front they hang by the cheek)
+
+
+def thin_cheek_wisps(strands, seed=5):
+    """Fewer loose hairs hanging by her right cheek (John on m04: "too messy on the left"): 94 of the 870 loose wisps
+    hung below her eyes there, each drawn 5 hairs wide, a veil to the jaw, where the reference has a clean side and
+    about 7 strands. CHEEK_KEEP of them, spread evenly across the side, keep their length; the rest are cut above
+    the eye with staggered ends, so the pieces still frame the face from the part and the temple. Returns (strands,
+    number kept long, number cut)."""
+    rng = np.random.default_rng(seed)
+    x, y, z = strands[..., 0], strands[..., 1], strands[..., 2]
+    with np.errstate(invalid='ignore'):
+        low = (x < CHEEK_SIDE_X) & (y < CHEEK_BACK_Y) & (z < CHEEK_CUT_Z)
+    hang = np.where(low.any(1))[0]
+    if len(hang) <= CHEEK_KEEP:
+        return strands, len(hang), 0
+    with np.errstate(invalid='ignore'):
+        xl = np.array([np.nanmean(np.where(low[i], x[i], np.nan)) for i in hang])
+    order = hang[np.argsort(xl)]
+    keep = set(order[np.round(np.linspace(0, len(order) - 1, CHEEK_KEEP)).astype(int)].tolist())
+    out = strands.copy(); cut = 0
+    for i in hang:
+        if i in keep:
+            continue
+        zc = CHEEK_CUT_Z + rng.random() * CHEEK_STAGGER_MM * SF.MM
+        with np.errstate(invalid='ignore'):
+            below = np.where((z[i] < zc) & (x[i] < CHEEK_SIDE_X + 0.05) & (y[i] < CHEEK_BACK_Y + 0.05))[0]
+        if len(below):
+            out[i, below[0]:] = np.nan; cut += 1
+    return out, len(keep), cut
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:
