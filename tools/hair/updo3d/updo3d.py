@@ -53,14 +53,16 @@ RING_DEG = 66.0                       # MEASURED (John's markings, back-left vie
 RING_START_DEG = 225.0                # MEASURED: the dome starts at the upper left seen from behind (0 down, 90 right)
 RING_TURN_DEG = 285.0                 # MEASURED: over the top, down the right, along the bottom, to the lower left
 KNOB_TURN_DEG = 95.0                  # MEASURED: the band's end turning up the left to the dome's leading edge
-KNOB_DEG = 22.0                       # MEASURED: the knob lobe's middle, left of the pole (tip 41% down the bun)
-KNOB_SIZE = 0.8                       # MEASURED: knob 28 mm across against the rope's 37 (the end thins: staggered ends)
+KNOB_DEG = 10.0                       # MEASURED: the knob closes the pole from its left (John's marking on b19: the lobe reaches the middle)
+KNOB_SIZE = 1.0                       # MEASURED: the knob is the whole rope, 37 mm (35-40 measured), closing the hollow at the pole (John's marking on b19)
 KNOB_TUCK = 0.35                      # EXPERIMENTAL: the last share of the knob's turn that sinks under the dome's edge
 KNOB_DIVE = 0.35                      # EXPERIMENTAL: how far that end sinks, as a share of its radius
 LEAD_DEG = 60.0                       # EXPERIMENTAL: the tail's run from the tie on to the dome
 LEAD_TH_DEG = 150.0                   # EXPERIMENTAL: where the tail leaves the tie, off the back pole
-DOME_B = 30.0                         # DERIVED: the dome's half width, mm: head (121 deg) to pole (11 deg) round RING_DEG
-BAND_B = 22.0                         # MEASURED: the bottom band's half width, mm: inner edge 20-24 deg off the pole
+DOME_LEAN = 14.0                      # DERIVED: 66 + 14 = 80 at the top, the middle of 20 (pole side) to 140 (the head)
+SKIN = 0.85                           # the outer locks sit at 0.85 of the section (strands.py rho_l), and they are what shows
+DOME_B = 39.0                         # DERIVED: the dome's half width, mm: head (140 deg) to 20 deg off the pole at the top
+BAND_B = 25.0                         # MEASURED: the bottom band's half width, mm: inner edge 25 deg off the pole (24 on John's marking)
 BUN_PRESS = 0.6                       # EXPERIMENTAL: the first ring's middle line stands 0.6 r off the tie's plane
 BUN_PITCH = 0.95                      # EXPERIMENTAL: neighbouring turns lie 0.95 rope widths apart (pressed together)
 BUN_PHASE = 2.2                       # MEASURED (back view): where the rope's end comes in, the knob sitting low and to
@@ -413,6 +415,11 @@ def bun_form(pl, R):
     # The turns (about 1.5) and the tail's length are results, not inputs. The flat-spiral ribbon of rounds 7-20
     # (78 mm wide, 17 thick) was the wrong reading of "wrap round the base".
     Rs = 0.25 * (W + Hb)
+    # MEASURED again on the part sheets (b19, back-left view, 0.28 mm/px): the reference's bun is 94 mm high and 94
+    # across there, top 48 mm above and bottom 46 mm below our ball's centre; the side view gives 92 high. The back
+    # view's 84 x 85 under-read it (the bun's rim is lost against the dark hair behind). Ours showed 67 mm of hair,
+    # 17 short at the top and 9 at the bottom: John, "push the bun up".
+    Rs = 0.5 * R['bun_height_side'] * H
     r_tie = math.sqrt(N_HAIRS * A_HAIR * (1 - LEFT_OUT) / PHI_TIE / math.pi)     # the tied bundle's radius
     r = math.sqrt(A / math.pi)
     # wound turns press flat on each other: the section is BUN_FLAT wider along the ball's meridian and as much
@@ -447,7 +454,10 @@ def bun_form(pl, R):
     xr = np.clip((t - lead) / ring, 0, 1)
     tk = np.clip((t - lead - ring) / knob, 0, 1)
     ph = math.radians(RING_START_DEG) + lead - t           # clockwise from behind (e1 down, e2 the character's right)
-    th = np.radians(LEAD_TH_DEG + (RING_DEG - LEAD_TH_DEG) * ss(xl) + (KNOB_DEG - RING_DEG) * ss(tk))
+    # over the top the sheet's middle line lies DOME_LEAN further toward the head, so the sheet runs from the head
+    # (140 deg) to 20 deg off the pole there: the dome's hair comes off the head, with no gap behind the bun
+    th_ring = RING_DEG + DOME_LEAN * 0.5 * (1 + np.cos(ph - math.pi))
+    th = np.radians(LEAD_TH_DEG + (th_ring - LEAD_TH_DEG) * ss(xl) + (KNOB_DEG - th_ring) * ss(tk))
     th0, th1 = float(th[0]), float(th[-1])
     turns = float(t[-1] / (2 * math.pi))
     tuck = np.clip((tk - (1 - KNOB_TUCK)) / KNOB_TUCK, 0, 1)
@@ -456,7 +466,7 @@ def bun_form(pl, R):
     sec_b = sec_b + (r * KNOB_SIZE - BAND_B) * ss(tk / 0.5)         # and rounds up into the knob
     sec_a = A / (math.pi * sec_b) * (1 + (KNOB_SIZE ** 2 * math.pi * r * r / A - 1) * ss(tk / 0.5))
     sec_a, sec_b = sec_a * (1 - 0.5 * tuck ** 1.5), sec_b * (1 - 0.5 * tuck ** 1.5)
-    Rr = (Rs - sec_a) * (1 - KNOB_DIVE * tuck ** 2)        # the outside on the measured ball; only the end sinks
+    Rr = (Rs - SKIN * sec_a) * (1 - KNOB_DIVE * tuck ** 2)  # the outer LOCKS on the measured ball; only the end sinks
     Rm = float(Rr[int(nT * 0.4)])
     axis = pl['axis']
     dn = np.array([0, 0, -1.0])
