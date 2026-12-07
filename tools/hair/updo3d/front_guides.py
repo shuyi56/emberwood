@@ -198,3 +198,57 @@ def restyle(H, surf, skin_pts):
     rep = dict(guides=len(G['guides']), per_island=np.bincount(G['island']).tolist(), front_hairs=int(G['front'].sum()),
                cap_taken=int(take.sum()), under_taken=int((~keep_u).sum()), lock_hairs=len(Lk), patch_area_cm2=area * (SF.HH_MM / 10) ** 2)
     return out, rep
+
+
+# The existing hair lifted (John 2026-12-07 on b34, "Don't add new hair lift up the existing hair"): no hair is added
+# or grown. Every cap hair whose root lies in the front region keeps its root and its own line back to the bun, and
+# gets the half-off-base lift (90 deg, John's pick) on that line: the root stands on the scalp normal and winds a
+# quarter circle of the round brush's radius (ghd, 35 mm brush: R 17.5 mm by the part) into its own heading, then the
+# lift settles into the cap over TOP_EASE_MM. The radius fades away from the part (radius_mm) and back from the
+# hairline (LIFT_DEPTH_MM), so the lifted hair meets the flat cap without a step (the b34 gap on her right).
+LIFT_DEPTH_MM = (45.0, 90.0)   # DRAFT: full lift up to 45 mm behind the hairline, none past 90 mm (smoothstep between)
+LIFT_SIDE_MM = 90.0            # DRAFT: and none past 90 mm to either side of the part
+MIN_R_MM = 2.0                 # below this the lift is a no-op
+
+
+def lift_existing(H, surf, skin_pts):
+    """H: dict cap/under/free (NaN padded, HH). Returns the same parts, the cap's front hairs lifted in place (same
+    hairs, same roots, same length), plus the framing locks (front_style.locks, from cap roots, not added hair)."""
+    L = SF.landmarks(surf); FS.TRICHION_Z = float(L['trichion'][2])
+    H = dict(H); cap = H['cap'].copy(); roots = cap[:, 0]
+    skin = FS.Skin(skin_pts)
+    hl = FS._hairline_roots(roots)
+    _, depth = FS.fringe_section(roots, hl)
+    dep = depth / MM; d = np.abs(roots[:, 0] - FS.PART_X_MM * MM) / MM
+    def ss(t):
+        t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
+    w = (1 - ss((dep - LIFT_DEPTH_MM[0]) / (LIFT_DEPTH_MM[1] - LIFT_DEPTH_MM[0]))) * (1 - ss((d - 0.6 * LIFT_SIDE_MM) / (0.4 * LIFT_SIDE_MM)))
+    w[roots[:, 1] > 0.05] = 0
+    Rm = radius_mm(d) * w
+    Lk, ui = FS.locks(roots, skin)
+    used = np.zeros(len(roots), bool); used[ui] = True
+    n_l, Rs = 0, []
+    for i in np.where((Rm >= MIN_R_MM) & ~used)[0]:
+        p = cap[i]; p = p[np.isfinite(p).all(1)]
+        if len(p) < 3:
+            continue
+        L0 = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
+        lane = FS._resample(p, STEP_MM * MM)
+        if len(lane) < int(2 * Rm[i] / STEP_MM) + 8:
+            continue
+        R = float(Rm[i]); t = np.arange(len(lane)) * STEP_MM
+        g = ss((t - R) / TOP_EASE_MM)
+        Q = lift(lane, skin, R, R * (1 - g))
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+        Q = Q[s <= L0 + 1e-9]                                # same hair, same length: the lift spends length, the tip ends sooner
+        Q = FS._resample(Q, L0 / (len(p) - 1))[:len(p)]
+        cap[i, :] = np.nan; cap[i, :len(Q)] = Q
+        n_l += 1; Rs.append(R)
+    r_under = H['under'][:, 0]
+    keep_u = cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM if used.any() else np.ones(len(r_under), bool)
+    n = max(len(p) for p in Lk); A = np.full((len(Lk), n, 3), np.nan)
+    for i, p in enumerate(Lk):
+        A[i, :len(p)] = p
+    out = dict(cap=cap[~used], under=H['under'][keep_u], free=H['free'], locks=A)
+    rep = dict(lifted=n_l, cap=len(cap), lock_hairs=len(Lk), R_mm_median=float(np.median(Rs)) if Rs else 0, R_mm_max=float(max(Rs)) if Rs else 0)
+    return out, rep
