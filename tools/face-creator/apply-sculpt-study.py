@@ -51,6 +51,15 @@ Each change is one shared parameter, set from a measured target, and every one i
    over the corner line so MRD1 goes from 2.85 to 4.0 and MRD2 from 4.95 to 5.4 (Rana 2023, Vaca 2021; the
    opening 9.4 against 9.5 +/- 1.3). The preset's 'open' does not reach a traced table, so it is the table's scale.
 
+8. TIP (EXPERIMENTAL, off in FINAL): the tip rebuilt from a straight sn-prn line, a columella-lobule break
+   (StatPearls / PMC4656173: 30-45 degrees in women) and a dome radius from the envelope, so the profile is round
+   (tip radius 2.5 -> 7.2 mm). Rejected in clay (N7): the nostrils opened toward the camera.
+9. LOFT (EXPERIMENTAL, off in FINAL, needs TIP): the whole nose as a lofted height field (nose-loft/loft.js),
+   bridge a flat bell fitted to the sculpt's measured half-widths (3.8 / 5.8 mm at 1 / 3 mm below the ridge),
+   nostril an ellipsoid in a base plane parallel to the columella (10.8 x 6 mm, PMC3139855). Stopped after four
+   rounds: the face grid is laid on the solid along rays from one point C, so only a surface star-shaped from C
+   meshes, and the nostrils and alar crease are not. See docs/faces/sculpt-study.md.
+
 FINAL is the set applied to the Warden (John chose all six, 2026-12-07); the measured results are in
 docs/faces/sculpt-study.md.
 
@@ -61,8 +70,12 @@ import json
 import re
 
 DEFAULTS = {'MID_D': 0.0, 'MID_X0': 4.0, 'MID_X1': 14.0, 'MID_XC': 17.0, 'MID_SX': 16.0, 'MID_ZC': 0.37, 'MID_SZ': 0.045, 'MID_TAN': 0.0,
-            'WING_BACK': 1.0, 'EYE_DEEP': 0.0, 'TILT': 0.0, 'SCOOP': 4.2, 'LID_K': [1.0, 1.0], 'GRADE_TOP': 0.39, 'PRESET': 'Warden'}
+            'WING_BACK': 1.0, 'EYE_DEEP': 0.0, 'TILT': 0.0, 'SCOOP': 4.2, 'LID_K': [1.0, 1.0], 'GRADE_TOP': 0.39, 'TIP': 0, 'TIP_SNPRN': 19.0, 'TIP_COL': 15.0, 'TIP_CL': 40.0, 'TIP_LOB': 0.3333, 'TIP_R': 0.0, 'LOFT': 0, 'PRESET': 'Warden'}
 FINAL = dict(DEFAULTS, GRADE_TOP=0.47, MID_D=8.0, MID_TAN=1.0, EYE_DEEP=3.5, TILT=7.0, SCOOP=0.0, LID_K=[1.174, 1.235])
+LOFT = {'radix': 1.2, 'supratip': 1.5, 'scoop': 0.0, 'kbreak': 1.5, 'ksupra': 3.0, 'w1': [3.8, 4.2], 'w3': [5.8, 6.8],
+        'colw': 3.0, 'show': 3.0, 'foot': 1.0, 'tipw': 0, 'fab': 2.0, 'ala': [3.6, 9.5, 4.6], 'alau': 5.6, 'alaf': 0.55,
+        'kala': 1.5, 'kparts': 2.5, 'kface': 2.5, 'radfade': 6.0, 'colgap': 0.8, 'wall': 1.8, 'nback': 2.0, 'nwall': 2.5,
+        'nlen': 10.8, 'nwid': 6.0, 'naxis': 25.0, 'nup': 4.5, 'hfk': 0.8, 'sidefall': 3.0, 'kbase': 1.0}
 MARK = '/* sculpt study (apply-sculpt-study.py) */'
 SK = '(P.sculpt || 0)'      # the preset's own switch: 1 in the Warden, 0 (no change) in every other face
 
@@ -90,6 +103,30 @@ def patch(src, P):
     r = 'sm(0.39, 0.375, z)) / dens;'
     assert src.count(r) == 1, 'ring grade anchor'
     src = src.replace(r, 'sm(%.3f, 0.375, z)) / dens; /*sculpt grade*/' % P['GRADE_TOP'])
+    # 8. the tip rebuilt in profile: a dome on an infratip lobule, on a columella
+    if P['TIP']:
+        put("  zPrn = nSmin(zPrn, zSn + rT + 2.0 * mm + 0.11 * aH0 * (Tp - rT) / clamp(Tp - rEnv, 0.55 * Tp, 0.75 * Tp), 1.0 * mm);\n",
+            "  %s var TIPP = null, scT = NL.scale || 1, tcl = Math.tan(%.3f * Math.PI / 180); if (P.sculpt) { var aT = (1 - %.4f) * tcl + %.4f * Math.tan(%.3f * Math.PI / 180), qa = 1 + aT * aT, qb = 2 * mm * aT, qc = mm * mm - Math.pow(%.3f * mm, 2), Tq = (-qb + Math.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa); Tp = Tq / scT; zPrn = zSn + 1.0 * mm + Tq * aT; yPrn = ySn - Tp; domeY = yPrn + rT; }      // (the tip's protrusion sn-prn and its height from the columella and the lobule's slopes, as the face shows them)\n"
+            % (MARK, P['TIP_COL'], P['TIP_LOB'], P['TIP_LOB'], P['TIP_COL'] + P['TIP_CL'], P['TIP_SNPRN']), name='tip protrusion')
+        put("  var fBr = vBr, uBr = W4.off * mm + fBr * tanB;\n",
+            "  %s if (P.sculpt) { tanB = scT * tcl; var tR = %s, tA = %.3f * Math.PI / 180, tcf = Tp * scT - tR, tcu = zPrn - zSn, tTf = tcf + tR * Math.sin(tA), tTu = tcu - tR * Math.cos(tA), tt = (tTu - W4.off * mm - tTf * tcl) / (Math.sin(tA) - Math.cos(tA) * tcl); TIPP = { R: tR, a: tA, cf: tcf, cu: tcu, Tu: tTu, fBk: tTf - tt * Math.cos(tA), uBk: tTu - tt * Math.sin(tA), sc: scT }; fBr = TIPP.fBk / scT; uBr = W4.off * mm + fBr * tanB; }      // (the dome, the lobule's line tangent to it, and the break where that line meets the columella)\n"
+            % (MARK, ('%.3f * mm' % P['TIP_R']) if P['TIP_R'] else 'rEnv', P['TIP_COL'] + P['TIP_CL']), name='tip profile')
+        put("    var q = clamp((hP - u) / Math.max(1e-6, hP - uBr), 0, 1.6), fF = Tp - (Tp - fBr) * Math.pow(q, W4.pf);\n",
+            "    %s if (TIPP) { var tdu = u - TIPP.cu; fF = (u <= TIPP.uBk ? TIPP.fBk : u < TIPP.Tu ? TIPP.fBk + (u - TIPP.uBk) / Math.tan(TIPP.a) : TIPP.cf + Math.sqrt(Math.max(0, TIPP.R * TIPP.R - tdu * tdu))) / TIPP.sc; }      // (the lobule's front in profile: the columella's break, the lobule, the dome)\n"
+            % MARK, name='tip front')
+        put("    dL = -nSmin(-dL, -(u - (hP + W4.top * rEnv)), 3 * mm);\n",
+            "    %s if (TIPP) dL = -nSmin(-(-nSmin(-eS, -eF, W4.kball * rEnv)), -eB, W4.kbase * mm), dL = -nSmin(-dL, -(u - (hP + TIPP.R)), 3 * mm);      // (the lower wedge capped at the dome's top, not just over the tip, so the dome rounds the tip in profile)\n"
+            % MARK, before=False, name='tip cap')
+        put("    var w = (tc < 0.5 ? lerp(NL.ridge[1], NL.ridge[0], sm(0.5, 1, tc))",
+            "    %s if (TIPP && t < 0) yl = ySup;      // (the bridge stops at the supratip: run on below it, its line came out past the dome and made the tip a wedge's corner)\n" % MARK,
+            before=True, name='bridge end')
+    # 9. the whole nose as a loft (nose-loft/loft.js), on the tip of step 8
+    if P['LOFT'] and P['TIP']:
+        import os, json as _j
+        js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nose-loft', 'loft.js')).read().rstrip('\n').split('\n')
+        lp = dict(LOFT); lp.update(P.get('LOFT_P', {}))
+        put("function noseSolid(zSn, zN, ySn, yN, faceY) {\n", "%s var LOFT = %s;\n" % (MARK, _j.dumps(lp)), before=True, name='loft params')
+        put("  S.D = D; S.parts = partsS; S.nR = nR;\n", ''.join('%s %s\n' % (MARK, l) for l in js), before=True, name='loft')
     # 1. the paranasal face set back (faceRelief)
     put('    d += gauss(x, z, s * 0.235 * es, 0.53, 0.035, 0.085, 0.016);\n',
         '    %s if (x * s > 0 && %s) d -= %s * %.4f / 219 * sm(%.5f, %.5f, x * s) * Math.exp(-Math.pow(Math.max(0, x * s - %.5f) / %.5f, 2) - Math.pow((z - %.4f + %.4f * Math.max(0, x * s - %.5f)) / %.4f, 2));'

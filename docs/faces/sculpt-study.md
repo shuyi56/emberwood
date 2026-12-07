@@ -86,3 +86,25 @@ vertex for vertex on the Ranger).
 
 - The eye's upper-lid peak sits 1.4 mm out from the pupil (eye_measure flags it; it did before this change).
 - n-sn stays long (54.9 mm). That needs the nose length and the eye line, not this change.
+
+## Whole-nose rebuild: stopped after four rounds (2026-12-07)
+
+John asked for a round profile, then for the whole nose rebuilt. Both are in `apply-sculpt-study.py` as
+experiments, off in FINAL (steps 8 and 9), with the loft in `tools/face-creator/nose-loft/loft.js`.
+
+- **Tip (step 8).** Profile fixed: tip radius 2.5 -> 7.2 mm, columella-lobule angle 39 (30-45 in women,
+  StatPearls). Clay front showed the nostrils open toward the camera.
+- **Loft (step 9), four rounds.** Bridge now a flat bell matching the sculpt's half-widths. Every round still
+  showed the nostrils as black holes from the front, and the alar lobes came out as a plateau 7-9 mm proud of the
+  cheek with vertical walls at x = +-16 mm (sculpt: a sloping lobe that runs into the cheek, see
+  `nose_loft_L4_diagnosis.png` in the project files).
+- **Upstream cause (modelling, not tuning).** `buildNose` lays the face's grid on the nose solid along rays from
+  one point C inside the nose. That can only mesh a surface every ray leaves once (star-shaped from C). The
+  nostril is a cavity entered from below and the alar crease is an undercut, so rays from C land on the cavity's
+  back wall: the hole shows from the front and the wing's side becomes a cliff of stretched cells. No profile or
+  base-plane tuning changes that.
+- **Second cause.** Our face beside the nose base sits about 4 mm further forward than the sculpt's (x = +-20 mm:
+  -8 against -12 mm from the subnasale), so any ala has to stand on a ledge instead of sloping back into the cheek.
+
+Next (John decides): give the nose its own patch with its own topology (loops round each nostril and along the
+alar crease, as in a sculpt's edge flow), stitched into the face grid's nose hole, and set the paranasal face back.
