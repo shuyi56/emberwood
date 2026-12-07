@@ -5,7 +5,7 @@
 #   depth: radix 13 mm ahead of the cornea (Byrd and Hobar: 9 to 14), chin forward to a 12 to 16 deg facial convexity
 import sys,json; sys.path.insert(0,'/tmp/wf/s'); import numpy as np
 from rast import render,rot_y,clay; from PIL import Image,ImageDraw
-STD=dict(pupil=48.0,sn=0.0,sto=-18.5,me=-62.5,exx=88.0,n_ahead=13.0,chin=3.5,chin_z=[-31,-45],chin_w=0.95,chin_ball=19.0,chin_ball_z=-46.0,mouth=0.08,lip_fill=4.2,lip_relax=40,lip_melt=400,lip_h=9.5,chin_taper=[0.66,0.70,0.84,0.94],ear_tilt=15.0,ear_c=[-99.0,39.0],jaw=0.11,ear_out=17.0,ear_h=30.0,ear_w=18.5)
+STD=dict(pupil=48.0,sn=0.0,sto=-18.5,me=-62.5,exx=88.0,n_ahead=13.0,chin=3.5,chin_z=[-31,-45],chin_w=0.95,chin_ball=19.0,chin_ball_z=-46.0,mouth=0.08,lip_fill=4.2,lip_relax=40,lip_melt=400,lip_h=9.5,chin_taper=[0.66,0.70,0.84,0.94],ear_tilt=15.0,ear_c=[-99.0,39.0],jaw=0.11,ear_out=17.0,ear_h=30.0,ear_w=18.5,jaw_round=4.0,jaw_round_z=-55.0,jaw_round_s=10.0)
 import os; STD.update(json.loads(os.environ.get('STD','{}'))); OUTN=os.environ.get('STDOUT','/tmp/wf/ff/std.npz')
 R=json.load(open('/tmp/wf/measure.json'))['sculpt']; s=R['mm_per_unit']; L={k:np.array(v) for k,v in R['L'].items()}
 d=np.load('/tmp/wf/ff/sculpt_weld.npz'); sn=L['sn']      # (the sculpt's four mesh chunks welded: their duplicate border vertices shaded as seams)
@@ -51,6 +51,13 @@ def warp(V,F=None):
         fm=(np.abs(X)<2)&(np.abs(Z-STD['chin_ball_z'])<2)&(Y>-20); yc=Y[fm].max()-16.0 if fm.any() else -6.0
         tt=np.clip((STD['chin_ball_z']-Z)/STD['chin_ball'],0,0.85); sb=np.sqrt(1-tt*tt); wb=sm(30,16,np.abs(X))*sm(yc-16,yc-4,Y)*sm(-78,-66,Z)
         kb=1-wb*(1-sb); X=X*kb; Y=yc+(Y-yc)*kb
+    # the jaw's lower border rounded (John: jaw a tad too sharp). Every version of the sculpt's lower face is a straight V in the
+    # front view (width falling 2.3 mm per mm from the mouth to the chin, measured), so the jaw line met the chin at a point.
+    # The mandible's border is a convex curve from the angle to the chin; the side is swelled most halfway down (z -44) and
+    # not at the midline, so the mouth, the jaw angles and the chin's centre stay put (amount set to reach the chin width norm
+    # of 32 to 35 mm 4.5 mm over the menton, measured 28: experimental).
+    if STD.get('jaw_round',0)>0:
+        ax=np.abs(X); X=X+sg*STD['jaw_round']*np.exp(-((Z-STD.get('jaw_round_z',-44.0))/STD.get('jaw_round_s',8.0))**2)*sm(6,22,ax)*sm(-75,-45,Y)
     # the ears (John: elves, then more rounding): the sculpt's pointed ear is taken off (laid flat on the head's side, read from
     # the skin round it) and the Face Creator's own human ear set in its place, at 59 mm tall (Farkas: 59 +- 4 for women)
     ax=np.abs(X); box=(Y>-142)&(Y<-68)&(Z>2)&(Z<80)

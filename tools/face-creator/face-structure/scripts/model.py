@@ -21,7 +21,7 @@ def fill_voids(lo,hi,seal=2):
     s=tuple(slice(int((lo[k]-LO[k])/H),int((hi[k]-LO[k])/H)+1) for k in range(3)); v=vol[s]; solid=v<0
     lab,n=label(~binary_dilation(solid,iterations=seal)); ext=lab==lab[:,:,-1].max() if False else None
     front=np.unique(lab[:,:,-1]); front=front[front>0]; ext=np.isin(lab,front)      # air reached from the box's front face
-    void=(~solid)&~binary_dilation(ext,iterations=seal+1); g=np.meshgrid(*[ax[k][s[k]] for k in range(3)],indexing='ij'); void&=(np.abs(g[0])<36)&(g[1]>lo[1]+4)&(g[1]<hi[1]-4); v[void]=-1.5; vol[s]=v; return int(void.sum())
+    void=(~solid)&~binary_dilation(ext,iterations=seal+1); g=np.meshgrid(*[ax[k][s[k]] for k in range(3)],indexing='ij'); void&=(np.abs(g[0])<44)&(g[1]>lo[1]+4)&(g[1]<hi[1]-4); v[void]=-1.5; vol[s]=v; return int(void.sum())
 if 'fill' in P['ops']: print('mouth hollow filled, voxels:',fill_voids([-60,-50,-70],[60,-4,24]))
 def box(lo,hi):
     s=tuple(slice(max(0,int(np.floor((lo[k]-LO[k])/H))),min(vol.shape[k],int(np.ceil((hi[k]-LO[k])/H))+1)) for k in range(3))
@@ -34,19 +34,26 @@ if 'chin' in P['ops']: vol[s]=sample(X/sc,Z,Y)
 # ---- cheekbones (John: cheeks too round; the sculpt's cheek was a vertical cylinder, y flat from z -10 to 32, with no apex)
 # The malar eminence's apex: Wilkinson puts it on the vertical from the lateral canthus (x 44), a third of the way down to the
 # jaw angle (z 47 to -30, so z 21); Hinderer's lines (ex-ch and al-tragus) cross at x 32, z 9 and the apex lies in the
-# upper-outer quadrant of that cross. Apex taken between them, x 40, z 20. Its projection: the cheek prominence about 2 mm
+# upper-outer quadrant of that cross. Apex taken between them, x 40, z 14 (John: z 20 read a tad high; 14 is the middle of the 9 to 21 range). Its projection: the cheek prominence about 2 mm
 # ahead of the cornea (vector analysis, PMC8744533); the sculpt's is -1.1 under the pupil, so +3 mm. The eminence runs along the
 # zygomatic arch (up and back toward the tragus, about 30 deg). Below it Binder's submalar triangle (under the eminence, lateral
 # to the nasolabial fold, in front of the masseter) is laid in as a shallow hollow so the 3/4 outline makes the ogee S
 # (depth chosen to give that S: experimental). The SDF is a true distance (|grad| 1.000), so subtracting d moves the skin d mm out.
 if 'cheek' in P['ops']:
-    C=dict(ap=[40.0,20.0],amp=3.0,r=[15.0,9.0],tilt=30.0,y0=-62.0,hol=[42.0,-2.0],hamp=1.5,hr=[11.0,8.0],htilt=-20.0); C.update(P.get('cheek',{}))
+    C=dict(ap=[40.0,14.0],amp=3.0,r=[15.0,9.0],tilt=30.0,y0=-62.0,hol=[42.0,-7.0],hamp=1.5,hr=[11.0,8.0],htilt=-20.0); C.update(P.get('cheek',{}))
     s,(X,Z,Y)=box([-80,-40,-75],[80,50,20]); A=np.abs(X)
     def ell(c,r,t):
         t=np.radians(t); du=(A-c[0])*np.cos(t)+(Z-c[1])*np.sin(t); dv=-(A-c[0])*np.sin(t)+(Z-c[1])*np.cos(t)
         return np.exp(-0.5*((du/r[0])**2+(dv/r[1])**2))
     f=C['amp']*ell(C['ap'],C['r'],C['tilt'])-C['hamp']*ell(C['hol'],C['hr'],C['htilt'])
     vol[s]=vol[s]-f*sm(C['y0']-8,C['y0'],Y)
+# ---- the clay behind the cheek made solid beside the mouth: the sculpt's oral cavity leaves a thin valley (SDF -0.5) 5 mm under
+# the skin at x 34, z -19; the cheek hollow brought the skin near it and the retopology snapped a few points onto it (4 mm pits)
+s,(X,Z,Y)=box([-50,-36,-40],[50,-2,20]); v=vol[s]; A=np.abs(X)
+solid=v<0; first=np.where(solid.any(2),solid.shape[2]-1-np.argmax(solid[:,:,::-1],axis=2),-1)      # the frontmost solid voxel along y
+deep=(np.arange(v.shape[2])[None,None,:]<first[:,:,None]-int(round(3.0/H)))&(first[:,:,None]>=0)
+band=sm(26,30,A)*sm(50,46,A)
+vol[s]=np.where(deep,np.minimum(v,v*(1-band)+band*np.minimum(v,-3.0)),v)
 # ---- ears (x > 0, then mirrored)
 d=np.load('/tmp/wf/ff/vol_in.npz'); V=d['V']; vx,vz,vy=np.abs(V[:,0]),V[:,1],V[:,2]
 ebox=(vy>-142)&(vy<-68)&(vz>2)&(vz<80); near=(vx>40)&(vy>-165)&(vy<-45)&(vz>-20)&(vz<100)&~ebox

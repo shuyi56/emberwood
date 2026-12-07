@@ -57,11 +57,17 @@ def build(S,n,V,F,grad,inset=0.45):
     C=V[F].mean(1)
     # the grid's own winding, against outward (grad): its triangles are (j,i),(j,i+1),(j+1,i)
     a,b,c=flat[100*NS+NS//2],flat[100*NS+NS//2+1],flat[101*NS+NS//2]; sg=np.sign(np.dot(np.cross(b-a,c-a),grad(((a+b+c)/3)[None])[0]))
+    from scipy.spatial import cKDTree
     for name,vm in regions(S,n):
         cm=cellmask(vm); cm&=~cells
         L=border(cm,NS); PB=flat[L]
         poly=Path(PB[:,[0,1]])
-        ins=poly.contains_points(C[:,[0,1]]); 
+        ins=poly.contains_points(C[:,[0,1]])
+        # (the front-view outline folds over itself at the alar crease once the cheek stands forward, and the even-odd test
+        # then punched 65 holes in the nose piece: a face also counts as in when its nearest grid point is a corner of a masked cell)
+        pm=np.zeros((NR,NS),bool); pm[:-1]|=cm; pm[1:]|=cm; pm|=np.roll(pm,1,1)&np.roll(pm,-1,1)
+        gi=np.zeros(NR*NS,bool); gi[np.where(pm.ravel())[0]]=True; ins|=gi[cKDTree(flat).query(C)[1]]
+
         # inset: faces within inset mm (front view) of the border are left out, for the zipper
         from scipy.spatial import cKDTree
         dB=cKDTree(np.vstack([np.linspace(PB[k],PB[(k+1)%len(PB)],8) for k in range(len(PB))])).query(C)[0]      # (in 3D: measured in the front view, the gap ran 2 to 3 mm wide down the nose's steep sides and the join creased)
@@ -75,6 +81,19 @@ def build(S,n,V,F,grad,inset=0.45):
         near=cKDTree(V[u]).query(PB)[1]; keep=np.bincount(lab[near]).argmax()
         Fi=Fi[lab[inv[:,0]]==keep]
         # the outer edge of the piece, and any inner one (capped)
+        # bow-tie points on the cut's edge (two edge runs through one point, where the inset line pinches at the alar crease once the
+        # cheek stands forward) broke the edge into 66 pieces: the zipper took one and the rest were fanned shut. Faces touching
+        # such a point are dropped until the edge is one clean loop.
+        for _ in range(20):
+            from collections import Counter
+            ec=Counter((min(a,b),max(a,b)) for f in Fi for a,b in ((f[0],f[1]),(f[1],f[2]),(f[2],f[0])))
+            bo=Counter(a for f in Fi for a,b in ((f[0],f[1]),(f[1],f[2]),(f[2],f[0])) if ec[(min(a,b),max(a,b))]==1)
+            bad=np.array([k for k,c in bo.items() if c>1])
+            if not len(bad): break
+            Fi=Fi[~np.isin(Fi,bad).any(1)]
+            u,inv=np.unique(Fi,return_inverse=True); inv=inv.reshape(-1,3)
+            A=coo_matrix((np.ones(len(Fi)*3),(inv[:,[0,1,2]].ravel(),inv[:,[1,2,0]].ravel())),shape=(len(u),len(u)))
+            nc,lab=connected_components(A,directed=False); near=cKDTree(V[u]).query(PB)[1]; Fi=Fi[lab[inv[:,0]]==np.bincount(lab[near]).argmax()]
         loops=boundary_loops(Fi.tolist()); loops.sort(key=len,reverse=True); outer=loops[0]
         u=np.unique(Fi); remap={int(k):q+len(P_all) for q,k in enumerate(u)}; P_all.extend(V[u].tolist())
         T=[[remap[int(k)] for k in f] for f in Fi]

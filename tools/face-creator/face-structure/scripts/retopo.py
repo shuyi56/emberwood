@@ -100,7 +100,7 @@ def patch():
     def grad(Q): return np.stack([(fs(Q+np.eye(3)[k]*e)-fs(Q-np.eye(3)[k]*e)) for k in range(3)],-1)
     cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); return dict(cells=cells,PP=PP,PT=PT)
 if FULL:
-    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q1'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q3'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
 np.savez(f'{OUT}/retopo_mesh.npz',head=S,ear=EA['S'],D=PL['D'],lipw=PL['lipw'],**({'cells':PQ['cells'],'PP':PQ['PP'],'PT':PQ['PT']} if FULL else {}))
 zs=b['zs']; ths=b['ths']; thw=np.concatenate([ths,[ths[0]+2*np.pi]])
 Dw=np.concatenate([PL['D'],PL['D'][:,:1]],1)/HU; Lw=np.concatenate([PL['lipw'],PL['lipw'][:,:1]],1)
