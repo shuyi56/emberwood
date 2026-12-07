@@ -70,12 +70,13 @@ import json
 import re
 
 DEFAULTS = {'MID_D': 0.0, 'MID_X0': 4.0, 'MID_X1': 14.0, 'MID_XC': 17.0, 'MID_SX': 16.0, 'MID_ZC': 0.37, 'MID_SZ': 0.045, 'MID_TAN': 0.0,
-            'WING_BACK': 1.0, 'EYE_DEEP': 0.0, 'TILT': 0.0, 'SCOOP': 4.2, 'LID_K': [1.0, 1.0], 'GRADE_TOP': 0.39, 'TIP': 0, 'TIP_SNPRN': 19.0, 'TIP_COL': 15.0, 'TIP_CL': 40.0, 'TIP_LOB': 0.3333, 'TIP_R': 0.0, 'LOFT': 0, 'PRESET': 'Warden'}
+            'WING_BACK': 1.0, 'EYE_DEEP': 0.0, 'TILT': 0.0, 'SCOOP': 4.2, 'LID_K': [1.0, 1.0], 'GRADE_TOP': 0.39, 'TIP': 0, 'TIP_SNPRN': 19.0, 'TIP_COL': 15.0, 'TIP_CL': 40.0, 'TIP_LOB': 0.3333, 'TIP_R': 0.0, 'LOFT': 0, 'FACE': 0, 'FACE_ORB': [10.0, -3.5], 'PRESET': 'Warden'}
 FINAL = dict(DEFAULTS, GRADE_TOP=0.47, MID_D=8.0, MID_TAN=1.0, EYE_DEEP=3.5, TILT=7.0, SCOOP=0.0, LID_K=[1.174, 1.235])
 LOFT = {'radix': 1.2, 'supratip': 1.5, 'scoop': 0.0, 'kbreak': 1.5, 'ksupra': 3.0, 'w1': [3.8, 4.2], 'w3': [5.8, 6.8],
         'colw': 3.0, 'show': 3.0, 'foot': 1.0, 'tipw': 0, 'fab': 2.0, 'ala': [3.6, 9.5, 4.6], 'alau': 5.6, 'alaf': 0.55,
         'kala': 1.5, 'kparts': 2.5, 'kface': 2.5, 'radfade': 6.0, 'colgap': 0.8, 'wall': 1.8, 'nback': 2.0, 'nwall': 2.5,
-        'nlen': 10.8, 'nwid': 6.0, 'naxis': 25.0, 'nup': 4.5, 'hfk': 0.8, 'sidefall': 3.0, 'kbase': 1.0}
+        'nlen': 10.8, 'nwid': 6.0, 'naxis': 25.0, 'nup': 4.5, 'hfk': 0.8, 'sidefall': 3.0, 'kbase': 1.0,
+        'npatch': 0, 'wingp': 0.5, 'alaout': 0.0, 'fabface': 0, 'alawo': 0, 'lower': 0}
 MARK = '/* sculpt study (apply-sculpt-study.py) */'
 SK = '(P.sculpt || 0)'      # the preset's own switch: 1 in the Warden, 0 (no change) in every other face
 
@@ -127,6 +128,54 @@ def patch(src, P):
         lp = dict(LOFT); lp.update(P.get('LOFT_P', {}))
         put("function noseSolid(zSn, zN, ySn, yN, faceY) {\n", "%s var LOFT = %s;\n" % (MARK, _j.dumps(lp)), before=True, name='loft params')
         put("  S.D = D; S.parts = partsS; S.nR = nR;\n", ''.join('%s %s\n' % (MARK, l) for l in js), before=True, name='loft')
+    # 10. the midface fitted to the sculpt's (face-structure/warden-midface.json, midface_fit.py): her plain face, nose and lips
+    # masked out and filled on both heads, laid onto the sculpt's warped into her landmark frame
+    if P.get('MIDFACE'):
+        import os, json as _j
+        mf = P['MIDFACE'] if isinstance(P['MIDFACE'], str) else os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face-structure', 'warden-midface.json')
+        T = _j.load(open(mf)); s_ = T['mm_per_unit']; snU = T.get('snU', 2.643883)
+        flat = [v for row in T['d'] for v in row]
+        put("function faceRelief(x, z) {\n", "%s var MIDFACE = { x0: %g, z0: %g, g: %g, nx: %d, nz: %d, s: %.5f, snU: %.6f, d: new Float32Array(%s) };\n%s function midfaceD(x, z) { var M = MIDFACE, fx = (Math.abs(x) * HH * M.s - M.x0) / M.g, fz = (z * HH - M.snU) * M.s; fz = (fz - M.z0) / M.g; if (fx < 0 || fz < 0 || fx > M.nx - 1.001 || fz > M.nz - 1.001) return 0; var i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, o = j * M.nx + i, D = M.d; return (D[o] * (1 - tx) * (1 - tz) + D[o + 1] * tx * (1 - tz) + D[o + M.nx] * (1 - tx) * tz + D[o + M.nx + 1] * tx * tz) / (HH * M.s); }\n"
+            % (MARK, T['x0'], T['z0'], T['g'], T['nx'], T['nz'], s_, snU, _j.dumps(flat, separators=(',', ':')), MARK), before=True, name='midface table')
+        put("function faceRelief(x, z) {\n", "  %s var zRaw = z;\n" % MARK, name='midface zraw')
+        put("  if (P.sex) d += P.sex * maleRelief(x, z);\n  return d;\n", "  %s if (P.sculpt) d += (P.sculpt || 0) * midfaceD(x, zRaw);      // (the midface laid onto the sculpt's, in mm forward)\n" % MARK, before=True, name='midface term')
+    # 11. the face rebuilt from scratch (face-structure/warden-face.json, build_table.py): the plain face from brow to chin as
+    # one absolute surface in the frame of her eyes, laid in place of faceRelief's bumps. The base head's grid moves along
+    # its normals onto that surface; the lips' relief (mouthRelief) rides on it; outside it the head is the base head.
+    if P.get('FACE'):
+        import os, json as _j
+        ff = P['FACE'] if isinstance(P['FACE'], str) else os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face-structure', 'warden-face.json')
+        T = _j.load(open(ff))
+        flat = [v for row in T['y'] for v in row]; wflat = [v for row in T['w'] for v in row]
+        put("function headPoint(z, th) {\n",
+            "%s var FACEB = { x0: %g, z0: %g, g: %g, nx: %d, nz: %d, zsn: 0, y: new Float32Array(%s), w: new Float32Array(%s) };\n"
+            "%s function faceBAt(A, x, z) { var M = FACEB; if (!M.zsn) M.zsn = warpInv(0.345); var fx = (Math.abs(x) * 219 - M.x0) / M.g, fz = ((z - M.zsn) * 219 - M.z0) / M.g; fx = clamp(fx, 0, M.nx - 1.001); fz = clamp(fz, 0, M.nz - 1.001); var i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, o = j * M.nx + i; return A[o] * (1 - tx) * (1 - tz) + A[o + 1] * tx * (1 - tz) + A[o + M.nx] * (1 - tx) * tz + A[o + M.nx + 1] * tx * tz; }\n"
+            "%s function faceBD(x, y, z, nx, ny, nz, f) { function g(d) { return -(y + ny * d) * 219 - faceBAt(FACEB.y, x + nx * d, z + nz * d); } var d0 = 0, g0 = g(0), d1 = -g0 / (219 * Math.max(f, 0.25)), g1, k; for (k = 0; k < 8; k++) { g1 = g(d1); var den = g1 - g0; if (Math.abs(den) < 1e-6) break; var d2 = clamp(d1 - g1 * (d1 - d0) / den, d1 - 6 / 219, d1 + 6 / 219); d0 = d1; g0 = g1; d1 = d2; } return clamp(d1, -30 / 219, 25 / 219); }      // (how far along the normal the face's surface lies: secant steps)\n"
+            % (MARK, T['x0'], T['z0'], T['g'], T['nx'], T['nz'], _j.dumps(flat, separators=(',', ':')), _j.dumps(wflat, separators=(',', ':')), MARK, MARK), before=True, name='face table')
+        put("  var d = (f > 0 && u > 0 ? faceRelief(x, z) * f * u * u * (3 - 2 * u) : 0) + jawRelief(y, z);\n",
+            "  %s if (P.sculpt && f > 0.2 && z > 0.01 && z < 0.72) { var wF = sm(0.2, 0.5, f), tw = faceBAt(FACEB.w, x, z), uu = u * u * (3 - 2 * u); d = wF * (faceBD(x, y, z, nx, ny, nz, f) + tw * mouthRelief(x / P.mouthWidth, FACE_WARP(z)) * f * uu) + (1 - wF * tw) * jawRelief(y, z); } else if (P.sculpt) d = jawRelief(y, z);      // (the rebuilt face: the grid laid on its surface, the lips on top; the old relief is not used)\n"
+            % MARK, name='face term')
+        put("  var L = Object.assign({}, ORBIT_LIFE, o.life || {}), scale = o.scale || 1, tilt = o.tilt === undefined ? 0.092 : o.tilt;\n",
+            "  %s if (P.sculpt) { L.brow_ahead = %.3f; L.cheek_behind = %.3f; }      // (the cornea 10 mm behind the brow's soft tissue and 3 mm ahead of the infraorbital rim's: Plastic Surgery Key, Infraorbital rim)\n" % (MARK, P['FACE_ORB'][0], P['FACE_ORB'][1]), name='orbit norms')
+    # 12. the standard sculpt retopologized (face-structure/warden-head.json, scripts/retopo.py): the whole head, skull, jaw and
+    # neck, as the creator's own ring grid moved along its normals onto the sculpt (its nose, lips and eye openings filled, so
+    # the creator lays its own on it), and the ears as the creator's ear layout laid on the sculpt's ears.
+    if P.get('HEAD'):
+        import os, json as _j
+        hf = P['HEAD'] if isinstance(P['HEAD'], str) else os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face-structure', 'warden-head.json')
+        T = _j.load(open(hf))
+        ears = ','.join("{ side: %d, NT: %d, NC: %d, P: '%s', FL: '%s', SH: '%s' }" % (e['side'], e['NT'], e['NC'], e['P'], e['FL'], e['SH']) for e in T['ears'])
+        put("function headPoint(z, th) {\n",
+            "%s var HEADT = { z0: %r, z1: %r, nz: %d, na: %d, dq: %r, d: '%s', lw: '%s', ears: [%s] };\n"
+            "%s (function () { function u8(b) { var s = atob(b), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; } var H = HEADT, q = new Int16Array(u8(H.d).buffer), d = new Float32Array(q.length); for (var i = 0; i < q.length; i++) d[i] = q[i] * H.dq / 219; H.d = d; var l = u8(H.lw), lw = new Float32Array(l.length); for (i = 0; i < l.length; i++) lw[i] = l[i] / 255; H.lw = lw; H.ears = H.ears.map(function (e) { var f = u8(e.FL), sh = u8(e.SH), FL = new Float32Array(f.length), SH = new Float32Array(sh.length); for (var k = 0; k < f.length; k++) { FL[k] = f[k] / 255; SH[k] = sh[k] / 255; } return { side: e.side, NT: e.NT, NC: e.NC, P: new Float32Array(u8(e.P).buffer), FL: FL, SH: SH }; }); })();\n"
+            "%s function headTAt(A, z, th) { var H = HEADT, fz = clamp((z - H.z0) / (H.z1 - H.z0) * (H.nz - 1), 0, H.nz - 1.001), t = th / (2 * Math.PI) + 0.5; t -= Math.floor(t); var fa = t * H.na, j = Math.floor(fz), i = Math.floor(fa) %% H.na, i1 = (i + 1) %% H.na, tz = fz - j, ta = fa - Math.floor(fa), o = j * H.na; return (A[o + i] * (1 - ta) + A[o + i1] * ta) * (1 - tz) + (A[o + H.na + i] * (1 - ta) + A[o + H.na + i1] * ta) * tz; }\n"
+            % (MARK, T['z0'], T['z1'], T['nz'], T['na'], T['dq'], T['d'], T['lw'], ears, MARK, MARK), before=True, name='head table')
+        put("  var d = (f > 0 && u > 0 ? faceRelief(x, z) * f * u * u * (3 - 2 * u) : 0) + jawRelief(y, z);\n",
+            "  %s if (P.sculpt) { var uu = u * u * (3 - 2 * u), lwt = headTAt(HEADT.lw, z, th); d = headTAt(HEADT.d, z, th) + (lwt > 0 && f > 0 ? lwt * mouthRelief(x / P.mouthWidth, FACE_WARP(z)) * f * uu : 0); }      // (the retopologized sculpt: the grid moved onto it, the creator's lips on top; the old relief and jaw are not used)\n"
+            % MARK, name='head term')
+        put("  EARS = EAR.grids(200, 44, 16);\n", "  %s if (P.sculpt) EARS = HEADT.ears;      // (the sculpt's ears, retopologized onto the creator's ear layout)\n" % MARK, name='ears')
+        put("  var L = Object.assign({}, ORBIT_LIFE, o.life || {}), scale = o.scale || 1, tilt = o.tilt === undefined ? 0.092 : o.tilt;\n",
+            "  %s if (P.sculpt) { L.brow_ahead = %.3f; L.cheek_behind = %.3f; }      // (the cornea 10 mm behind the brow's soft tissue and 3 mm ahead of the infraorbital rim's: Plastic Surgery Key, Infraorbital rim)\n" % (MARK, P['FACE_ORB'][0], P['FACE_ORB'][1]), name='orbit norms (head)')
     # 1. the paranasal face set back (faceRelief)
     put('    d += gauss(x, z, s * 0.235 * es, 0.53, 0.035, 0.085, 0.016);\n',
         '    %s if (x * s > 0 && %s) d -= %s * %.4f / 219 * sm(%.5f, %.5f, x * s) * Math.exp(-Math.pow(Math.max(0, x * s - %.5f) / %.5f, 2) - Math.pow((z - %.4f + %.4f * Math.max(0, x * s - %.5f)) / %.4f, 2));'

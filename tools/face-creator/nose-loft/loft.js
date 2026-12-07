@@ -31,30 +31,31 @@
     }
     // the base: one plane under the nose, parallel to the columella's lower edge (from the subnasale to the break), raised by the
     // columella's show over the nostrils and coming down to the face at the wing's foot; the nostrils open in it
-    var colW = Lp.colw, Xa = aH - Lp.ala[0], tcb = (uBk - 1) / Math.max(1e-6, fBk);
+    var colW = Lp.colw, Xa = aH - Lp.ala[0] + (Lp.alaout || 0), tcb = (uBk - 1) / Math.max(1e-6, fBk);
     function bh(X) { return 1 + Lp.show * sm(colW, colW + 1.5, X) * (1 - sm(Xa, aH, X)) + Lp.foot * sm(Xa, aH, X); }
     function fcut(X, u) { return X <= colW ? 1e9 : (u - bh(X)) / tcb; }
     var rimTop = 1 + Lp.show;
     // the base seen from below: the tip's round end, then straight sides back to the wings' base
-    var Wt = Lp.tipw || R, fAb = Lp.fab;
+    var Wt = Lp.tipw || R, fAb = Lp.fab, FaB = Lp.fabface ? (Fc(aH, 2) || 0) : 0;      // (fabface: the wings' base meets the face, fab ahead of it, wherever the face is)
     function recess(X) {
-      var X1 = 0.75 * Wt, d1 = Wt - Math.sqrt(Wt * Wt - X1 * X1), m = (tipF - fAb - d1) / Math.max(1, aH - X1);
+      var X1 = 0.75 * Wt, d1 = Wt - Math.sqrt(Wt * Wt - X1 * X1), m = (tipF - FaB - fAb - d1) / Math.max(1, aH - X1);
       return X <= X1 ? Wt - Math.sqrt(Wt * Wt - X * X) : d1 + (X - X1) * m;
     }
-    var aU = Lp.ala[2], aUc = Lp.alau;
+    var aU = Lp.ala[2], aUc = Lp.alau, aW = Lp.ala[0];
     function front(X, u, F) {
       var P0 = Pf(u), low = -1e9, gb = 0;
       // the lower nose: the lobule's front carried down over the nostrils' sills (under the overhang), the columella in the middle
-      if (u >= 0 && u < cu + 0.6 * R) {
+      if (!Lp.lower && u >= 0 && u < cu + 0.6 * R) {
         var Pl = lerp(P0, Pf(Math.max(u, uBk)), sm(colW, colW + 1.5, X));
-        low = Pl - recess(X) - Lp.sidefall * Math.pow(Math.max(0, X - Xa), 2);      // (the lower nose ends inside the wing, which makes its side)
+        low = Pl - recess(X);
+        low -= (low - F + 0.5) * sm(Xa - Lp.sidefall, aH, X);      // (the lower nose ends inside the wing, easing down to the face under it: no wall)
         low -= (low - F) * sm(cu - 0.2 * R, cu + 0.6 * R, u) * sm(0.6 * Wt, Wt, X);      // (and above the tip its sides go into the bridge)
       }
       // the wing: an ellipsoid on the face, its outer edge at the alar width, cut under at its foot
-      var ex = (X - Xa) / Lp.ala[0], eu = (u - aUc) / aU, e2 = ex * ex + eu * eu;
-      if (e2 < 1) {
+      var ex = (X - Xa) / (X > Xa ? (Lp.alawo || aW) : aW), eu = (u - aUc) / aU, e2 = ex * ex + eu * eu;
+      if (!Lp.lower && e2 < 1) {
         var Fa = Fc(Xa, aUc), aF = Lp.alaf * tipF - (Fa === null ? F : Fa);
-        low = smax(low, F + aF * Math.sqrt(1 - e2), Lp.kala);
+        low = smax(low, F + aF * Math.pow(1 - e2, Lp.wingp), Lp.kala);      // (a lobe: its side meets the face at a slope, the crease a soft groove, not the ellipsoid's wall)
       }
       low = -smax(-low, -fcut(X, u), Lp.kbase);      // (cut underneath by the base)
       // the bridge: a bell over the face, its crest on the profile, fading out under the dome
@@ -84,13 +85,67 @@
       if (fy === null || Math.abs(x) > 26 * mm || z < zSn - 12 * mm || z > zN + 14 * mm) return dF;
       var X = Math.abs(x) * iM, u = (z - zSn) * iM, f = (ySn - y) * iM, F = (ySn - fy) * iM;
       var d = (f - front(X, u, F)) * mm * Lp.hfk;
-      return -nSmin(-d, nostril(X, u, f) * mm, kn * mm);
+      return Lp.npatch ? d : -nSmin(-d, nostril(X, u, f) * mm, kn * mm);      // (npatch: the base closed; the nostrils are carved as loops afterwards)
     }
     function PL(x, y, z, o) {
       var fy = faceY(x, z); if (fy === null) { o[0] = o[1] = o[2] = 1; o[3] = 0; return o; }
       var X = Math.abs(x) * iM, u = (z - zSn) * iM, f = (ySn - y) * iM, F = (ySn - fy) * iM, fr = front(X, u, F);
-      o[0] = fr - F > 0.05 ? (f - fr) * mm * Lp.hfk : 1; o[1] = 1; o[2] = nostril(X, u, f) * mm; o[3] = ((u - bh(Xn) - f * tcb) / nrm) * mm;
+      o[0] = fr - F > 0.05 ? (f - fr) * mm * Lp.hfk : 1; o[1] = 1; o[2] = Lp.npatch ? 1 : nostril(X, u, f) * mm; o[3] = ((u - bh(Xn) - f * tcb) / nrm) * mm;
       return o;
+    }
+    // ---- the lower nose from its anatomical parts (Lp.lower; John 2026-12-07, "nose and alar base only"): the tip lobule
+    // (the domes), the columella (the medial crura and footplates) and each alar lobule as a swept tube along the alar rim
+    // from the soft triangle to the alar base, joined with soft minima, cut underneath by the base plane (the nostril margin)
+    // and filleted into the face, whose fillet is the alar crease. The nostrils are carved as loops afterwards (npatch). ----
+    if (Lp.lower) {
+      var LW = Lp.lower, smin = function (a, b, k) { return nSmin(a, b, k); }, smx = function (a, b, k) { return -nSmin(-a, -b, k); };
+      function Fz(X, u) { var v = Fc(X, u); return v === null ? -20 : v; }
+      // the alar spine: soft triangle, lobule, alar base; each [X, u, f, r, sv]
+      var A = [
+        [LW.st[0], uBk + LW.st[1], fBk + LW.st[2], LW.st[3], LW.st[4]],
+        [aH - LW.lob[0], LW.lob[1], Fz(aH - LW.lob[0], LW.lob[1]) + LW.lob[2], LW.lob[3], LW.lob[4]],
+        [aH - LW.base[0], LW.base[1], Fz(aH - LW.base[0], LW.base[1]) + LW.base[2], LW.base[3], LW.base[4]]];
+      function chain(Pt, X, u, f) {
+        var best = 1e9;
+        for (var i = 0; i < Pt.length - 1; i++) {
+          var a = Pt[i], b = Pt[i + 1], dx = b[0] - a[0], du = b[1] - a[1], df = b[2] - a[2], L2 = dx * dx + du * du + df * df;
+          var t = clamp(((X - a[0]) * dx + (u - a[1]) * du + (f - a[2]) * df) / L2, 0, 1);
+          var cx = a[0] + t * dx, cu2 = a[1] + t * du, cf2 = a[2] + t * df, r = lerp(a[3], b[3], t), sv = lerp(a[4], b[4], t);
+          var qx = X - cx, qu = (u - cu2) / sv, qf = f - cf2, d = Math.sqrt(qx * qx + qu * qu + qf * qf) - r;
+          if (d < best) best = d;
+        }
+        return best;
+      }
+      var C0 = [0, 1 + LW.colh, LW.col0, LW.footw, 1], C1 = [0, uBk + 0.5 * LW.colh, fBk - 1, LW.colw, 1];
+      function colum(X, u, f) {      // (an elliptic bar: across by its width, up by colh)
+        var dx = C1[1] - C0[1], df = C1[2] - C0[2], L2 = dx * dx + df * df, t = clamp(((u - C0[1]) * dx + (f - C0[2]) * df) / L2, 0, 1);
+        var w = lerp(C0[3], C1[3], t); return nEll(X, u - (C0[1] + t * dx), f - (C0[2] + t * df), w, LW.colh, LW.colh + 0.5);
+      }
+      function bhc(X) { return 1 + Lp.show * sm(colW, colW + 1.5, X); }
+      function lowerD(X, u, f) {
+        var prof = f - Pf(u), tip = smx(nEll(X, u - cu, f - cf, LW.tipw, R, R), prof, 1.0);
+        var col = smx(colum(X, u, f), prof, 1.0), ala = chain(A, X, u, f);
+        var core = smin(smin(tip, col, LW.ktc), ala, LW.kcore);
+        if (LW.fill) {      // (the floor: the vestibules' roof seen closed, so the base is one surface at the nostril margin until the nostrils are carved)
+          var fl = LW.fill, Ff = Fz(fl[0], fl[1]);
+          core = smin(core, nEll(X, u - fl[1], f - 0.5 * (fBk + Ff), fl[0], fl[2], 0.5 * (fBk - Ff) + fl[3]), LW.kcore);
+        }
+        return smx(core, bhc(X) + tcb * f - u, LW.kbase);      // (cut by the base plane: the nostril margin, the columella's lower edge)
+      }
+      DL = function (x, y, z) {
+        var fy = faceY(x, z), dF = fy === null ? 1 : fy - y;
+        if (fy === null || Math.abs(x) > 26 * mm || z < zSn - 12 * mm || z > zN + 14 * mm) return dF;
+        var X = Math.abs(x) * iM, u = (z - zSn) * iM, f = (ySn - y) * iM, F = (ySn - fy) * iM;
+        var dBr = (f - front(X, u, F)) * Lp.hfk, dLo = lowerD(X, u, f);
+        return smin(dBr, dLo, LW.kface) * mm;
+      };
+      PL = function (x, y, z, o) {
+        var fy = faceY(x, z); if (fy === null) { o[0] = o[1] = o[2] = 1; o[3] = 0; return o; }
+        var X = Math.abs(x) * iM, u = (z - zSn) * iM, f = (ySn - y) * iM, F = (ySn - fy) * iM, fr = front(X, u, F);
+        o[0] = Math.min(fr - F > 0.05 ? (f - fr) * Lp.hfk : 1e3, lowerD(X, u, f)) * mm; o[1] = 1; o[2] = 1; o[3] = (u - bhc(X) - tcb * f) * mm;
+        return o;
+      };
+      S.lower = { A: A, C0: C0, C1: C1, tcb: tcb, show: Lp.show, colW: colW };
     }
     D = DL; partsS = PL; nR = [nHalfW * mm, nL * mm, nH * mm];
     S.loft = { H: H, tipF: tipF, hP: cu, R: R, fBk: fBk, uBk: uBk, rimTop: rimTop, aH: aH, nostril: [2 * nHalfW, 2 * nL, nH] };
