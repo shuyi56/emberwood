@@ -312,6 +312,25 @@ def relax_kinks(strands, min_bend_mm=None, max_iter=400):
     return out, changed, (float(np.degrees(worst0)), float(np.degrees(worst1)))
 
 
+# MEASURED on the Warden's eye meshes (head_mesh_export, the two 6,543-point eyeballs): centre |x| 0.1445, half-width
+# 0.0555 (24.3 mm across), z 0.486 to 0.595, front of the ball y -0.39, back -0.275. In head heights.
+EYE_X, EYE_HALF_W, EYE_Z0, EYE_Z1, EYE_BACK_Y = 0.1445, 0.0555, 0.486, 0.595, -0.20
+EYE_MARGIN_MM = 2.0      # the loose layer's noise in build.py is 0.8 mm; a strand this near the eye's edge still reads as on it
+
+
+def clear_eyes(strands):
+    """No strand hangs across an eye (John on b16: "remove the strands crossing over the middle of the eye"; the
+    reference lets its fringe wisps cross the face, his instruction overrides it). A strand with any point in front of
+    an eyeball's outline, seen from the front, is taken out whole: cutting it at the brow would leave a stub pointing
+    at the eye. Returns (strands kept, number removed)."""
+    mg = EYE_MARGIN_MM * SF.MM
+    x, y, z = strands[..., 0], strands[..., 1], strands[..., 2]
+    with np.errstate(invalid='ignore'):
+        over = (np.abs(np.abs(x) - EYE_X) < EYE_HALF_W + mg) & (z > EYE_Z0 - mg) & (z < EYE_Z1 + mg) & (y < EYE_BACK_Y)
+    hit = over.any(1)
+    return strands[~hit], int(hit.sum())
+
+
 def bun_shells(bun_guides, bun_centre):
     out = [bun_guides]
     for f in BUN_SHELLS:
