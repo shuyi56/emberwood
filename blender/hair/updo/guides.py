@@ -1,0 +1,122 @@
+"""Guides for Blender's hair tools, from the updo's cached build stages (no strands grown here).
+
+    UPDO_ROOTS=16000 python3 blender/hair/updo/guides.py HEAD.json.gz RATIOS.json REF_VIEWS OUT_DIR --cache DIR
+
+Writes OUT/guides.npz, in metres (1 head height = 0.219 m), z up, face toward -y:
+  cap       (n, m, 3)   the combed cap lines, scalp root to the tie (every root; Blender duplicates and clumps them)
+  bun       (g, k, 3)   BUN_GUIDES guides spread evenly THROUGH the rope's section (a sunflower, not a skin of locks),
+                        from the tie, up the tied column, over on to the rope, wound to its end
+  free      (f, k, 3)   fringe, face locks and nape wisps, NaN padded
+  head_v/head_f, body_v/body_f   the head and the mannequin as meshes (the cloud's radius-by-direction surface)
+  tie, bun_centre, bun_radius
+The whole export is one cached stage keyed on the build's arrays and this code.
+"""
+import math
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'hair', 'updo3d')); sys.path.insert(0, os.path.join(ROOT, 'tools', 'hair'))
+import updo3d as U            # noqa: E402
+import strands as ST          # noqa: E402
+import stage_cache as SC      # noqa: E402
+import scalp_field as SF      # noqa: E402
+import render as RD           # noqa: E402
+
+M_PER_HH = SF.HH_MM / 1000.0
+BUN_GUIDES = 91               # hexagonal number: an even sunflower through the section
+STEP_MM = 2.0
+GUIDE_REACH = 0.85            # the outermost guides at 0.85 of the section: Blender's duplicates (3.6 mm round each guide)
+                              # then end on the measured ball; at 0.97 the bun rendered 113 mm across against 98
+
+
+def bun_guides(bun, pl, n=BUN_GUIDES):
+    X, T, rdir, mdir, s = ST.coil_frame(bun)
+    r_rope = math.sqrt(bun['info']['a'] * bun['info']['b'])
+    twist = math.tan(math.radians(ST.TWIST_DEG)) / (2 * math.pi * r_rope)
+    G, axis, e1, e2 = pl['G'], bun['axis'], bun['e1'], bun['e2']
+    q = np.arange(0, s[-1], STEP_MM)
+    at = lambda A: np.stack([np.interp(q, s, A[:, k]) for k in range(3)], 1)
+    Xc, Rd, Md = at(X), U.unit(at(rdir)), U.unit(at(mdir))
+    aa, bb = np.interp(q, s, bun['a']), np.interp(q, s, bun['b'])
+    Rmm = np.linalg.norm(Xc - bun['Cb'], axis=1) * U.HH_MM
+    r_tie = bun['info']['r_tie']; Dc = ST.COLUMN * 2 * bun['info']['b']
+    zc = np.arange(0, Dc, STEP_MM)
+    out = []
+    for i in range(n):
+        rho = math.sqrt((i + 0.5) / n) * GUIDE_REACH
+        psi = i * math.pi * (3 - math.sqrt(5))
+        ph = psi + 2 * math.pi * twist * q
+        coil = U.wrap_section(Xc, Rd, Md, Rmm, aa, bb, rho * np.cos(ph), rho * np.sin(ph))
+        phc = psi - 2 * math.pi * twist * (Dc - zc)
+        col = G[None] + axis[None] * zc[:, None] * U.MM + (np.outer(np.cos(phc), e1) + np.outer(np.sin(phc), e2)) * (rho * r_tie * U.MM)
+        t = np.linspace(0, 1, 10)[1:-1, None]
+        p0, p2 = col[-1], coil[0]; p1 = p0 + (p2 - p0) * 0.5 + axis * 0.004
+        br = (1 - t) ** 2 * p0 + 2 * (1 - t) * t * p1 + t ** 2 * p2
+        out.append(np.r_[col, br, coil])
+    return np.array(out)
+
+
+def head_mesh(surf, nlat=140, nlon=280):
+    """The head as a lat-long mesh of the radius-by-direction surface, down to 35 deg below the skull's centre."""
+    lat = np.linspace(math.pi / 2, -0.62, nlat); lon = np.linspace(-math.pi, math.pi, nlon, endpoint=False)
+    la, lo = np.meshgrid(lat, lon, indexing='ij')
+    Ud = np.c_[(np.cos(la) * np.cos(lo)).ravel(), (np.cos(la) * np.sin(lo)).ravel(), np.sin(la).ravel()]
+    V = surf.point(Ud)
+    i, j = np.meshgrid(np.arange(nlat - 1), np.arange(nlon), indexing='ij')
+    a = (i * nlon + j).ravel(); b = (i * nlon + (j + 1) % nlon).ravel(); c = ((i + 1) * nlon + (j + 1) % nlon).ravel(); d = ((i + 1) * nlon + j).ravel()
+    Fq = np.c_[a, b, c, d]
+    return V, Fq[(V[Fq][:, :, 2] > 0.2).all(1)]      # below the jaw the radius-by-direction surface is not the skin
+
+
+def body_mesh(body):
+    P, _ = RD.body_points(body, da=2, dzs=2)
+    nth = body['na'] * 2; nz = len(P) // nth
+    i, j = np.meshgrid(np.arange(nz - 1), np.arange(nth), indexing='ij')
+    a = (i * nth + j).ravel(); b = (i * nth + (j + 1) % nth).ravel(); c = ((i + 1) * nth + (j + 1) % nth).ravel(); d = ((i + 1) * nth + j).ravel()
+    return P, np.c_[a, d, c, b]
+
+
+def pad(lists):
+    n = max(len(p) for p in lists)
+    A = np.full((len(lists), n, 3), np.nan)
+    for i, p in enumerate(lists):
+        A[i, :len(p)] = p
+    return A
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('head'); ap.add_argument('ratios'); ap.add_argument('refviews'); ap.add_argument('out'); ap.add_argument('--cache', required=True)
+    ap.add_argument('--ref', default=None, help='refguides.npz: take the hair guides from the reference model\'s cards')
+    a = ap.parse_args()
+    os.environ['UPDO_STAGES_ONLY'] = '1'
+    sys.argv = [sys.argv[0], a.head, a.ratios, a.refviews, a.out, '--cache', a.cache]
+    U.main(); S = U.LAST
+    def build():
+        hv, hf = head_mesh(S['surf']); bv, bf = body_mesh(S['body'])
+        free = [np.asarray(p) for p in list(S['fringe']) + list(S['locks']) + list(S['wisps'])]
+        return dict(cap=S['cap']['lines'] * M_PER_HH, bun=bun_guides(S['bun'], S['pl']) * M_PER_HH, free=pad(free) * M_PER_HH,
+                    head_v=hv * M_PER_HH, head_f=hf, low_pts=S['cloud'][S['cloud'][:, 2] <= 0.22] * M_PER_HH, body_v=bv * M_PER_HH, body_f=bf, tie=S['pl']['G'] * M_PER_HH,
+                    bun_centre=S['bun']['Cb'] * M_PER_HH, bun_radius=S['bun']['info']['Rs'] / 1000.0)
+    key = ['low_pts', SC.fn_key(bun_guides), SC.fn_key(head_mesh), SC.fn_key(body_mesh), BUN_GUIDES, STEP_MM, GUIDE_REACH, ST.TWIST_DEG, ST.COLUMN,
+           SC.arr_key(S['cap']['lines'], S['bun']['X'], S['bun']['a'], S['bun']['b'])]
+    d = SC.cached(a.cache, 'blender_guides', key, build)
+    os.makedirs(a.out, exist_ok=True)
+    d = dict(d); d['preset'] = 'invented'
+    if a.ref:
+        # the hair from the reference model's own cards (tools/hair/updo3d/refguides.py): cap, bun and loose strands
+        # replace the invented ones; the head and body meshes stay ours
+        Rg = np.load(a.ref); g = Rg['guides'] * M_PER_HH; part = Rg['part']
+        d.update(cap=g[part == 0], bun=g[part == 1], free=g[part == 2], bun_centre=Rg['bun_centre'] * M_PER_HH,
+                 bun_radius=float(Rg['bun_radius']) * M_PER_HH, preset='ref')
+    np.savez_compressed(os.path.join(a.out, 'guides.npz'), **d)
+    print({k: np.shape(v) for k, v in d.items()})
+
+
+if __name__ == '__main__':
+    main()

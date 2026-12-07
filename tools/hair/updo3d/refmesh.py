@@ -1,6 +1,6 @@
 """The reference hairstyle's own mesh as ground truth: its hair cards traced as strand paths.
 
-    python3 tools/hair/updo3d/refmesh.py MODEL.(glb|gltf|obj|ply) OUT_DIR [--cache DIR] [--min-verts 6]
+    python3 tools/hair/updo3d/refmesh.py MODEL.(glb|gltf|obj|ply) OUT_DIR [--geom NAME] [--cache DIR] [--min-verts 6]
 
 A game hairstyle is built from hair cards: strips of quads, each one a lock, textured with strands running along the
 strip. The strip's own middle line is therefore the lock's path, drawn by the artist. This reads the model, splits it
@@ -37,10 +37,23 @@ import stage_cache as SC
 SOLID_ASPECT = 2.5        # a piece shorter than 2.5 x its own width is not a strip
 
 
-def parse(path):
+def parse(path, geom=None):
+    """The model's vertices and faces in its own scene units (node transforms applied). geom: keep only the meshes
+    whose name contains it (a hairstyle file usually carries a head as well)."""
     import trimesh
-    m = trimesh.load(path, force='mesh', process=False)
-    V = np.asarray(m.vertices, float); F = np.asarray(m.faces, int)
+    sc = trimesh.load(path, process=False)
+    if isinstance(sc, trimesh.Trimesh):
+        V, F = np.asarray(sc.vertices, float), np.asarray(sc.faces, int)
+    else:
+        Vs, Fs, n = [], [], 0
+        for node in sc.graph.nodes_geometry:
+            T, gname = sc.graph[node]
+            if geom and geom not in gname:
+                continue
+            g = sc.geometry[gname]
+            v = np.asarray(g.vertices, float) @ T[:3, :3].T + T[:3, 3]
+            Vs.append(v); Fs.append(np.asarray(g.faces, int) + n); n += len(v)
+        V, F = np.concatenate(Vs), np.concatenate(Fs)
     # weld duplicate vertices (cards are usually exported with split UV seams)
     size = float(np.linalg.norm(V.max(0) - V.min(0)))
     q = np.round(V / (1e-5 * size)).astype(np.int64)
@@ -110,14 +123,14 @@ def main():
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('model'); ap.add_argument('out'); ap.add_argument('--cache', default=None)
-    ap.add_argument('--min-verts', type=int, default=6)
+    ap.add_argument('--min-verts', type=int, default=6); ap.add_argument('--geom', default=None)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     fkey = hashlib.sha1(open(a.model, 'rb').read()).hexdigest()
     t0 = time.time()
-    V, F = SC.cached(cache, 'refmesh_parse', [fkey, SC.fn_key(parse)], lambda: parse(a.model))
-    lines, widths, solid, k = SC.cached(cache, 'refmesh_lines', [fkey, a.min_verts, SC.fn_key(trace), SC.fn_key(middle_line), SC.fn_key(pieces)],
+    V, F = SC.cached(cache, 'refmesh_parse', [fkey, a.geom, SC.fn_key(parse)], lambda: parse(a.model, a.geom))
+    lines, widths, solid, k = SC.cached(cache, 'refmesh_lines', [fkey, a.geom, a.min_verts, SC.fn_key(trace), SC.fn_key(middle_line), SC.fn_key(pieces)],
                                         lambda: trace(V, F, a.min_verts))
     n = max(len(l) for l in lines) if lines else 1
     L = np.full((len(lines), n, 3), np.nan); W = np.full((len(lines), n), np.nan)

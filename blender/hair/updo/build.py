@@ -1,0 +1,302 @@
+"""The updo built with Blender's own hair tools (hair Curves objects and the bundled hair node groups), rendered in
+Cycles, one part at a time.
+
+    python3 blender/hair/updo/build.py GUIDES.npz OUT_DIR [--parts bun,cap,free,all] [--views sideL,back34L,back]
+                                       [--mode clay|hair] [--size 640] [--samples 48] [--ref REF_VIEWS --anchor RUN]
+
+Needs the `bpy` module (pip install bpy; Blender 5.3 here). The guides come from guides.py. What Blender does:
+
+  cap    every combed cap line is a hair curve; Duplicate Hair Curves multiplies it, Clump Hair Curves gathers the
+         hairs into locks about a finger wide (Blender picks the lock guides itself, CAP['clump_mm'] apart), Frizz
+         Hair Curves and Hair Curves Noise break the copies up, Set Hair Curve Profile tapers the tips.
+  bun    91 guides spread through the rope's whole section; Duplicate Hair Curves fills round each one (so the rope is
+         full of hair, not a skin of locks), then Clump, Noise, Frizz, Profile.
+  free   fringe, face locks and nape wisps: Duplicate with a tip spread, Frizz, Profile.
+
+Stages, each cached on disk under OUT/cache and re-run only when its inputs change: the scene (.blend, keyed on the
+guides and the settings below), the evaluated hair (points per part, for section cuts), and every render (keyed on the
+scene, part, view, mode, size and samples). Timings are written to OUT/build.json.
+"""
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+HAIR_LIB = 'datafiles/assets/nodes/procedural_hair_node_assets.blend'
+VIEWS = {'front': 0, 'front34L': 315, 'sideL': 270, 'back34L': 225, 'back': 180, 'back34R': 135, 'sideR': 90, 'front34R': 45}
+M_PER_HH = 0.219
+
+# Settings per part, lengths in mm. Sources: lock width 7-11 mm measured on the reference's cap ribbons; clump levels
+# and noise after production grooms (Disney Frozen pipeline; 80.lv XGen article: clump, then noise, then frizz);
+# values marked EXPERIMENTAL are first settings to be judged on the part renders.
+CAP = dict(dup=4, dup_mm=1.2, clump_mm=8.0, clump=0.55, clump_shape=0.5, noise_mm=0.5, frizz_mm=0.35, radius_mm=0.11)
+BUN = dict(dup=350, dup_mm=3.6, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.7, frizz_mm=0.35, radius_mm=0.11)
+FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.4, frizz_mm=0.5, radius_mm=0.11)
+
+
+# The same three parts when the guides are the reference model's card strands (guides.py --ref): guides lie 2.5 mm
+# apart across each card, so duplicates within 2 mm fill the sheet and give it a hair-layer's thickness.
+REF = dict(cap=dict(dup=120, dup_mm=2.0, clump_mm=8.0, clump=0.5, clump_shape=0.5, noise_mm=0.5, frizz_mm=0.35, radius_mm=0.11),
+           bun=dict(dup=260, dup_mm=2.2, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.6, frizz_mm=0.35, radius_mm=0.11),
+           free=dict(dup=14, dup_mm=1.2, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.4, frizz_mm=0.5, radius_mm=0.11))
+
+
+def key_of(*parts):
+    h = hashlib.sha1()
+    for p in parts:
+        h.update(p if isinstance(p, bytes) else json.dumps(p, sort_keys=True, default=str).encode())
+    return h.hexdigest()[:16]
+
+
+def load_hair_nodes(bpy):
+    lib = os.path.join(os.path.dirname(bpy.__file__), '..', '..', '..', HAIR_LIB)
+    lib = os.path.normpath(lib)
+    if not os.path.exists(lib):
+        import glob
+        lib = glob.glob(os.path.join(os.path.dirname(bpy.__file__), '**', 'procedural_hair_node_assets.blend'), recursive=True)[0]
+    want = ['Duplicate Hair Curves', 'Clump Hair Curves', 'Frizz Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile']
+    with bpy.data.libraries.load(lib) as (src, dst):
+        dst.node_groups = [n for n in src.node_groups if n in want]
+    return {g.name: g for g in bpy.data.node_groups if g.name in want}
+
+
+def curves_object(bpy, name, lines):
+    """Padded (n, m, 3) lines (NaN after each line's end) as one hair Curves object."""
+    ok = np.isfinite(lines[:, :, 0]); sizes = ok.sum(1)
+    keep = sizes >= 3
+    lines, ok, sizes = lines[keep], ok[keep], sizes[keep]
+    cu = bpy.data.hair_curves.new(name)
+    cu.add_curves([int(s) for s in sizes])
+    cu.attributes['position'].data.foreach_set('vector', lines[ok].astype(np.float32).ravel())
+    ob = bpy.data.objects.new(name, cu)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def hair_tree(bpy, name, groups, steps):
+    """One geometry node tree: Group Input -> the hair node groups in order -> Group Output."""
+    t = bpy.data.node_groups.new(name, 'GeometryNodeTree')
+    t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+    t.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    gin = t.nodes.new('NodeGroupInput'); gout = t.nodes.new('NodeGroupOutput')
+    prev = gin.outputs[0]
+    for k, (gname, vals) in enumerate(steps):
+        n = t.nodes.new('GeometryNodeGroup'); n.node_tree = groups[gname]; n.location = (220 * (k + 1), 0)
+        for sock, v in vals.items():
+            n.inputs[sock].default_value = v
+        t.links.new(prev, n.inputs[0]); prev = n.outputs[0]
+    gout.location = (220 * (len(steps) + 1), 0)
+    t.links.new(prev, gout.inputs[0])
+    return t
+
+
+def steps_for(P, seed):
+    mm = 0.001
+    s = [('Duplicate Hair Curves', {'Amount': P['dup'], 'Radius': P['dup_mm'] * mm, 'Seed': seed})]
+    if P['clump'] > 0:
+        s.append(('Clump Hair Curves', {'Factor': P['clump'], 'Shape': P['clump_shape'], 'Guide Distance': P['clump_mm'] * mm,
+                                        'Existing Guide Map': False, 'Preserve Length': True}))
+    s.append(('Hair Curves Noise', {'Distance': P['noise_mm'] * mm, 'Scale': 60.0, 'Seed': seed + 1, 'Preserve Length': True}))
+    s.append(('Frizz Hair Curves', {'Distance': P['frizz_mm'] * mm, 'Seed': seed + 2, 'Preserve Length': True}))
+    s.append(('Set Hair Curve Profile', {'Radius': P['radius_mm'] * mm, 'Shape': 0.3}))
+    return s
+
+
+def mesh_object(bpy, name, V, F):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(V.tolist(), [], F.tolist()); me.update()
+    for p in me.polygons:
+        p.use_smooth = True
+    ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def material(bpy, name, rgb, rough=0.6):
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    b = m.node_tree.nodes.get('Principled BSDF')
+    b.inputs['Base Color'].default_value = (*rgb, 1.0); b.inputs['Roughness'].default_value = rough
+    return m
+
+
+def hair_material(bpy):
+    m = bpy.data.materials.new('hair'); m.use_nodes = True
+    nt = m.node_tree; nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial'); h = nt.nodes.new('ShaderNodeBsdfHairPrincipled')
+    h.parametrization = 'MELANIN'
+    h.inputs['Melanin'].default_value = 0.85; h.inputs['Melanin Redness'].default_value = 0.35
+    h.inputs['Roughness'].default_value = 0.35; h.inputs['Radial Roughness'].default_value = 0.4
+    nt.links.new(h.outputs[0], out.inputs['Surface'])
+    return m
+
+
+def build_scene(bpy, G):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    groups = load_hair_nodes(bpy)
+    clay_hair = material(bpy, 'clay_hair', (0.74, 0.73, 0.70), 0.55); hair = hair_material(bpy)
+    skin = material(bpy, 'clay_skin', (0.62, 0.62, 0.64), 0.7)
+    head = mesh_object(bpy, 'head', G['head_v'], G['head_f']); body = mesh_object(bpy, 'body', G['body_v'], G['body_f'])
+    for ob in (head, body):
+        ob.data.materials.append(skin)
+    if 'low_pts' in G:
+        # the jaw, chin and neck straight from the head export's points (the radius-by-direction mesh stops at the
+        # jaw line), drawn as small spheres
+        me = bpy.data.meshes.new('low'); me.from_pydata(G['low_pts'].tolist(), [], []); low = bpy.data.objects.new('low', me)
+        sc.collection.objects.link(low)
+        t = bpy.data.node_groups.new('low_points', 'GeometryNodeTree')
+        t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+        t.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+        gi = t.nodes.new('NodeGroupInput'); go = t.nodes.new('NodeGroupOutput')
+        mp = t.nodes.new('GeometryNodeMeshToPoints'); mp.inputs['Radius'].default_value = 0.0022
+        sm = t.nodes.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = skin
+        t.links.new(gi.outputs[0], mp.inputs[0]); t.links.new(mp.outputs[0], sm.inputs[0]); t.links.new(sm.outputs[0], go.inputs[0])
+        low.modifiers.new('pts', 'NODES').node_group = t
+    ref = str(G.get('preset', '')) == 'ref'
+    sets = (REF['cap'], REF['bun'], REF['free']) if ref else (CAP, BUN, FREE)
+    for k, (name, lines, P) in enumerate((('cap', G['cap'], sets[0]), ('bun', G['bun'], sets[1]), ('free', G['free'], sets[2]))):
+        ob = curves_object(bpy, name, lines)
+        ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
+        md = ob.modifiers.new('hair', 'NODES'); md.node_group = hair_tree(bpy, 'hair_' + name, groups, steps_for(P, 10 * k))
+    w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
+    bg = w.node_tree.nodes['Background']; bg.inputs[0].default_value = (0.9, 0.9, 0.92, 1); bg.inputs[1].default_value = 0.3
+    sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')); sc.collection.objects.link(sun)
+    sun.data.energy = 4.5; sun.data.angle = math.radians(6)
+    cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam
+    cam.data.type = 'ORTHO'
+    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False
+    sc.cycles.max_bounces = 3; sc.render.threads_mode = 'AUTO'
+    try:
+        sc.cycles_curves.shape = 'RIBBONS'
+    except Exception:
+        pass
+    sc.view_settings.view_transform = 'Standard'
+
+
+def set_view(bpy, az, centre, width_m, size, aspect=1.0):
+    from mathutils import Vector
+    a = math.radians(az)
+    fwd = Vector((-math.sin(a), math.cos(a), 0.0)); right = Vector((math.cos(a), math.sin(a), 0.0)); up = Vector((0, 0, 1.0))
+    cam = bpy.data.objects['cam']
+    cam.location = Vector(centre) - fwd * 2.0
+    cam.rotation_euler = (-fwd).to_track_quat('Z', 'Y').to_euler()
+    cam.data.ortho_scale = width_m * max(1.0, 1.0 / aspect) if aspect >= 1 else width_m
+    cam.data.clip_start = 0.01; cam.data.clip_end = 10
+    sc = bpy.context.scene
+    sc.render.resolution_x = size; sc.render.resolution_y = int(size * aspect); sc.render.resolution_percentage = 100
+    sun = bpy.data.objects['sun']
+    sun.rotation_euler = (-(fwd * 0.75 - up * 0.55 + right * 0.35)).to_track_quat('Z', 'Y').to_euler()
+
+
+def evaluated_points(bpy, name):
+    dg = bpy.context.evaluated_depsgraph_get()
+    ob = bpy.data.objects[name].evaluated_get(dg)
+    best = None
+    for inst in dg.object_instances:
+        if inst.object.original.name == name and inst.object.type == 'CURVES':
+            best = inst.object.data
+    cu = best if best is not None else ob.data
+    n = len(cu.points); P = np.zeros(n * 3, np.float32); cu.attributes['position'].data.foreach_get('vector', P)
+    off = np.zeros(len(cu.curves) + 1, np.int32); cu.curve_offset_data.foreach_get('value', off)
+    return P.reshape(-1, 3), off
+
+
+def ref_crop(ref_dir, anchor_run, view, centre_hh, width_hh, size):
+    """The reference's crop for the same window, registered as tools/hair/updo3d/partrender.py does it (the scale
+    from the cameras' mm per pixel, the shift from the hair's top row and middle on our own full render)."""
+    from PIL import Image
+    OUR_MM = 1.5 * 219.0 / 600; REF_MM = 0.3986
+    def anchor(path, mmpx):
+        a = np.asarray(Image.open(path).convert('L')).astype(float)
+        hair = a < 70; hair[:60] = False
+        rows = np.flatnonzero(hair.sum(1) > 12); top = rows.min()
+        band = hair[top:top + int(40 / mmpx)]; cs = band.sum(0); cols = np.flatnonzero(cs > 0.3 * cs.max())
+        return top, 0.5 * (cols.min() + cols.max())
+    a = math.radians(VIEWS[view]); right = np.array([math.cos(a), math.sin(a), 0.0])
+    px = 1.5 / 600
+    cx = (centre_hh @ right + 0.75) / px; cy = (1.2 - centre_hh[2]) / px; half = 0.5 * width_hh / px
+    ty_o, tx_o = anchor(os.path.join(anchor_run, 'strands-full-%s.png' % view), OUR_MM)
+    ty_r, tx_r = anchor(os.path.join(ref_dir, view + '.png'), REF_MM)
+    s = OUR_MM / REF_MM
+    box = (tx_r + (cx - half - tx_o) * s, ty_r + (cy - half - ty_o) * s, tx_r + (cx + half - tx_o) * s, ty_r + (cy + half - ty_o) * s)
+    return Image.open(os.path.join(ref_dir, view + '.png')).convert('RGB').crop(tuple(int(v) for v in box)).resize((size, size), Image.LANCZOS)
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('guides'); ap.add_argument('out')
+    ap.add_argument('--parts', default='bun'); ap.add_argument('--views', default='sideL,back34L,back')
+    ap.add_argument('--mode', default='clay'); ap.add_argument('--size', type=int, default=640); ap.add_argument('--samples', type=int, default=48)
+    ap.add_argument('--ref', default=None); ap.add_argument('--anchor', default=None)
+    a = ap.parse_args()
+    import bpy
+    from PIL import Image, ImageDraw
+    os.makedirs(os.path.join(a.out, 'cache'), exist_ok=True)
+    G = dict(np.load(a.guides))
+    stages = {}
+    skey = key_of(open(a.guides, 'rb').read(), CAP, BUN, FREE, REF, open(__file__, 'rb').read().split(b'def set_view')[0])
+    blend = os.path.join(a.out, 'cache', 'scene-%s.blend' % skey)
+    t0 = time.time()
+    if os.path.exists(blend):
+        bpy.ops.wm.open_mainfile(filepath=blend); stages['scene'] = 'cached'
+    else:
+        build_scene(bpy, G); bpy.ops.wm.save_as_mainfile(filepath=blend); stages['scene'] = 'built %.1f s' % (time.time() - t0)
+    counts = {}
+    for part in ('cap', 'bun', 'free'):
+        f = os.path.join(a.out, 'cache', 'eval-%s-%s.npz' % (part, skey))
+        if not os.path.exists(f):
+            t1 = time.time(); P, off = evaluated_points(bpy, part); np.savez_compressed(f, P=P, off=off)
+            stages['eval_' + part] = 'built %.1f s' % (time.time() - t1)
+        else:
+            off = np.load(f)['off']; stages['eval_' + part] = 'cached'
+        counts[part] = int(len(off) - 1)
+    sc = bpy.context.scene; sc.cycles.samples = a.samples
+    centre = G['bun_centre']; R = float(G['bun_radius'])
+    sheets = []
+    for part in a.parts.split(','):
+        for name in ('cap', 'bun', 'free'):
+            ob = bpy.data.objects[name]; ob.hide_render = not (part == 'all' or part == name)
+            ob.data.materials[0], ob.data.materials[1] = (ob.data.materials[0], ob.data.materials[1])
+            mats = [m.name for m in ob.data.materials]
+            wantm = 'clay_hair' if a.mode == 'clay' else 'hair'
+            if mats[0] != wantm:
+                m0, m1 = ob.data.materials[0], ob.data.materials[1]; ob.data.materials[0] = m1; ob.data.materials[1] = m0
+        if part == 'bun':
+            c, width = centre, 2 * R + 0.036
+        else:
+            c, width = np.array([0.0, 0.02, 0.105]), 0.34
+        row = []
+        for v in a.views.split(','):
+            rkey = key_of(skey, part, v, a.mode, a.size, a.samples, list(np.round(c, 5)), width)
+            png = os.path.join(a.out, 'cache', '%s-%s-%s-%s.png' % (part, v, a.mode, rkey))
+            if not os.path.exists(png):
+                t1 = time.time(); set_view(bpy, VIEWS[v], c, width, a.size)
+                sc.render.filepath = png; bpy.ops.render.render(write_still=True)
+                stages['render_%s_%s' % (part, v)] = 'built %.1f s' % (time.time() - t1)
+            else:
+                stages['render_%s_%s' % (part, v)] = 'cached'
+            ours = Image.open(png).convert('RGB')
+            ref = ref_crop(a.ref, a.anchor, v, c / M_PER_HH, width / M_PER_HH, a.size) if a.ref and a.anchor else None
+            row.append((v, ref, ours))
+        W = sum(a.size + 8 for _ in row) + 8; rows = 2 if row[0][1] is not None else 1
+        S = Image.new('RGB', (W, rows * (a.size + 18) + 8), 'white'); dr = ImageDraw.Draw(S)
+        for k, (v, ref, ours) in enumerate(row):
+            x = 8 + k * (a.size + 8); y = 4
+            if ref is not None:
+                dr.text((x, y), 'reference ' + v, fill=(140, 30, 30)); S.paste(ref, (x, y + 14)); y += a.size + 18
+            dr.text((x, y), 'Blender hair curves, %s only, %s' % (part, v), fill=(140, 30, 30)); S.paste(ours, (x, y + 14))
+        f = os.path.join(a.out, '%s-%s.png' % (part, a.mode)); S.save(f); sheets.append(f)
+    rep = dict(blender=bpy.app.version_string, hairs=counts, sheets=sheets, stages=stages, total_s=round(time.time() - t0, 1),
+               settings=dict(cap=CAP, bun=BUN, free=FREE))
+    json.dump(rep, open(os.path.join(a.out, 'build.json'), 'w'), indent=1)
+    print(json.dumps(rep, indent=1))
+
+
+if __name__ == '__main__':
+    main()
