@@ -267,6 +267,13 @@ SPLAT = True                       # John 2026-12-07 "improve our renderer to ha
                                    # coverage). Here a tent (bilinear) footprint one pixel wide on each side: the sum of tents
                                    # at the sample spacing is flat along the line, so a strand reads as an even soft line.
                                    # Snapped (False), every sample hit one pixel and lone strands stair-stepped.
+OIT_DEPTH_MM = 4.4                 # the depth over which the blend's weight falls by e (it was 0.02 HH, the same 4.4 mm). Checked
+                                   # 2026-12-07 against front-to-back compositing, as Cycles draws it: on the b17 updo's Blender
+                                   # hairs the 5th hair from the front of a 0.58 mm pixel lies a median 2.6 mm deep (p25 1.0,
+                                   # p75 5.7), so a hair layer is about 0.6 mm; each 80 um hair takes about 14% of what is left,
+                                   # a fall of e every 0.6 / 0.15 = 4 mm. 0.3 mm (the d01 plan) would have shown only the front
+                                   # hair, which real compositing does not (McGuire & Bavoil 2013, JCGT 2(2): the weight's depth
+                                   # scale follows the scene's layer spacing).
 SPLAT_PHASE = True                 # each child's samples at its own phase along its segments (see hair_samples)
 
 
@@ -488,7 +495,7 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
         tau = -np.log(np.maximum(1 - a1, 1e-6)) * np.ones(len(P))
     zmin = np.full((cv.H, cv.W), np.inf)
     np.minimum.at(zmin, (J, I), zz)
-    w = np.exp(-(zz - zmin[J, I]) / 0.02) * (1 - np.exp(-tau))   # weighted blended OIT: front hair dominates (McGuire 2013)
+    w = np.exp(-(zz - zmin[J, I]) / (OIT_DEPTH_MM / SF.HH_MM)) * (1 - np.exp(-tau))   # weighted blended OIT (McGuire 2013)
     acc = np.zeros((cv.H, cv.W, 3)); wsum = np.zeros((cv.H, cv.W)); logT = np.zeros((cv.H, cv.W))
     for k in range(3):
         np.add.at(acc[..., k], (J, I), c[src, k] * w)
