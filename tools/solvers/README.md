@@ -443,3 +443,32 @@ node, the signed turn rate and the phase per lock (the tail's fixed helix is the
 natural curvature under gravity); Bergou et al. 2008, Discrete Elastic Rods (the Bishop frame). E 3.9 GPa, density
 1.3 g/cm3, 70 um (Robbins ch. 9). DRAFT: GJ/EI 0.7, the curl (radius 12 mm, pitch 100 mm, off the reference photo),
 contact stiffness, lock packing 0.1.
+
+### Lock rods (the mechanics of tied hair): `hair/lock_rods.py`, benches `tools/hair/lock_bench.py`
+
+**What it is for.** Tying hair by its mechanics, not by drawing its path: a tail is a bundle of wisps, each an inextensible
+rod that bends under its own weight, rests on the head and on the other wisps with friction, and is held by the tie, by a
+hand and by pins. Twist, wrap, press and pin are hand moves applied in order; the bun is what is left. Written after every
+drawn bun (w1 to c5) took the shape of its drawing (John, 4 Dec 2026: "What foundation are we missing for tying hair").
+
+**In and out.** `Sim(X, rod, radius, n_hairs, collide=...)`, `bundle(...)` for a hex-packed tail from the hairs still alive
+by length; the hand (`lock_bench.Hand`: grip, twist, slide, aim) and the moves (`run_twist`, `run_wrap`). Out: node
+positions and radii per wisp; `lock-bench.json`; colour-coded and clay views; section cuts.
+```
+python3 tools/hair/lock_bench.py GATHER.npz OUT --cache DIR [elastica] [ponytail] [twist] [wrap]
+```
+Stages cached: `lb-twist` (48 s built), `lb-wrap` (about 160 s built); 0 s on a rerun. The elastica bench is 230 s, uncached.
+
+**Trouble looks like.** Stretch over 0.1% (the tridiagonal stretch solve is off, or a rod is held at both ends and pulled);
+the hand's pull running away from its target (a wisp cannot slide: `Hand.slide`); kinetic energy that never falls (a move
+too fast for quasi-static); wisps inside the head; a tip more than 5% of its length from the exact elastica.
+
+**Use it when.** Any tied or wound style: bun, chignon, twist, rope braid. Run the benches after any change to the solver.
+
+**Grounded in.** Hair as wisps: Plante et al. 2001, Choe et al. 2005. Bending: Bergou et al. 2008 (discrete curvature),
+with one hair's stiffness 8e-9 N m^2 and weight 65 ug/cm from Goldstein, Warren and Ball 2012 (bending length 5 cm).
+Twist as helices and fibre slip: Hearle, Grosberg and Backer 1969. Squash: van Wyk 1946 with Goldstein's k = 1e-5, under
+the twisted bundle's own pressure F tau^2 / 2 pi. Solver: XPBD small steps (Macklin et al. 2016, 2019), direct stretch
+solve (Deul et al. 2018). Benches: tip within 2 to 5% of the exact elastica at 1, 2 and 5 bending lengths; helix angles
+within 2 deg of Hearle's tan(alpha) = 2 pi r T. Open: Goldstein's ponytail equation, scaled to her hair count, gives a far
+looser free tail (packing 0.03 at 10 cm) than PHI_LOOSE 0.165 (calibrated on renders); the calibrated value is kept.

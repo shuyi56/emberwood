@@ -292,6 +292,7 @@ COLOUR_SHADOW = False              # light that reaches a point through other ha
                                    # crossing is the fibre's albedo, Chiang et al. 2016). As a power per channel of the
                                    # grey shadow: s_c = s ** (ln a_c / ln Y(a)), the same luminance, the hair's hue. Off by
                                    # default (the approved brunette renders); blonde_render.py turns it on
+OIT_EXACT = False                  # front-to-back compositing per pixel (render_hair); off keeps the approved head renders as they were
 PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
@@ -409,6 +410,15 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     zmin = np.full((cv.H, cv.W), np.inf)
     np.minimum.at(zmin, (j, i), z)
     w = np.exp(-(z - zmin[j, i]) / 0.02) * a1            # weighted blended OIT: front hair dominates (McGuire 2013)
+    if OIT_EXACT:
+        # front-to-back "over" (Porter & Duff 1984): each sample is seen through the samples in front of it in its pixel,
+        # w = a1 (1 - a1)^(samples in front). The blended weight above treats everything within 0.02 HH (4.4 mm) as equally
+        # visible; in a bun 19 mm thick that is mostly hair the key light never reaches, and the lit surface is averaged away
+        pix = j.astype(np.int64) * cv.W + i
+        o = np.lexsort((z, pix)); ps = pix[o]
+        st = np.r_[0, np.nonzero(np.diff(ps))[0] + 1]
+        rank = np.arange(len(o)) - np.repeat(st, np.diff(np.r_[st, len(o)]))
+        w = np.empty(len(o)); w[o] = a1 * (1 - a1) ** rank
     acc = np.zeros((cv.H, cv.W, 3)); wsum = np.zeros((cv.H, cv.W)); logT = np.zeros((cv.H, cv.W))
     for k in range(3):
         np.add.at(acc[..., k], (j, i), c[:, k] * w)

@@ -32,17 +32,23 @@ The model (the shared pattern of the hair statics literature):
       under          (X [k, 3], hair volume per point) already at rest: a fixed fill the strands lie on
       hold           (node per strand [S], point per strand [S, 3], passes): the stylist's hand. A section brought
                      somewhere and let go: that node is kept at that point for the first passes while the rest of the
-                     strand settles on the body, then freed. Hair only falls; where it was laid is the styling
+                     strand settles on the body, then freed. Hair only falls; where it was laid is the styling.
+                     A fourth entry (True) makes it a TIE: while held, the node does not move under the strand's
+                     tension either (it takes the pull, as the root does), so a hair drawn taut to an elastic
+                     stays taut from the root to it and hangs free past it (pull_solve.py)
       styled         (target [S, N, 3], weight [S, N] in 0..1): the SET. Each node is drawn to its styled place by its
                      weight every pass: 1 holds it there, 0 leaves it free. Weight the first 45 mm from the root,
                      what a blow-dried set holds, falling to 0 (Iben et al. 2019, a soft constraint to the groom)
       floor          (height [S, N], weight): each node is kept at least this far off the skin: the groom's volume
                      on the head, which the fill's grid is too coarse to hold (Iben et al.'s scalp-relative constraint,
                      one-sided: the hair may stand higher)
+      fill_w         [S, N] in 0..1: how much of the fill's push each node takes. 0 inside a tie, where the elastic
+                     packs the hair far past the rest fill and holds it there (root_solve.REUSE_TIE_MM's funnel)
       comb           (direction per strand [S, 3], pull in steps per pass, passes, share): the comb. The last share of
                      each strand is drawn along its direction for the first passes, the strand coming taut over
                      whatever lies between, then let go. A fifth entry (normal [3], offset) stops the draw for a
                      strand once its tip is past that plane: brought as far as there and no farther, it keeps its slack
+      clamp          [S] node index: a grip (hand, tie) the strand leaves again as from a root, stiff where it leaves
       cohere         (group per strand [S] int, weight [S, N] in 0..1): the SPRAY. A set section's hairs move as one:
                      each node is drawn by its weight to its rest place (rest, else X0) moved by its group's mean
                      displacement from rest at that node, so the group keeps its set shape across and its hairs do not
@@ -128,7 +134,7 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True, w=None):
 
 def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1,
           clear=0.012, friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4,
-          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, log=None, final_lengths=0, cohere=None):
+          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, fill_w=None, log=None, final_lengths=0, cohere=None, clamp=None):
     """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is)."""
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
@@ -137,6 +143,14 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
     # the bending pull along the strand: stiff where it leaves the root (a root holds its direction), soft at the tip
     t = np.arange(N)[None] / np.maximum(n[:, None] - 1, 1)
     kb = (bend_tip + (bend - bend_tip) * np.exp(-t * 6.0))[..., None]
+    if clamp is not None:
+        # a CLAMP (a hand or a tie gripping the strand at node clamp[i]) is a second root: the strand is stiff again
+        # where it leaves the grip and keeps the angle it leaves at (a clamped end, Bertails et al. 2006 super-helices).
+        # Without it, past a tie 30% down the hair the strand was already soft and every hair turned straight down
+        # under the tie: the ponytail hung as a rod (rejection 422)
+        tc = (np.arange(N)[None] - np.asarray(clamp)[:, None]) / np.maximum(n[:, None] - np.asarray(clamp)[:, None] - 1, 1)
+        kc = np.where(tc >= 0, bend_tip + (bend - bend_tip) * np.exp(-np.maximum(tc, 0) * 6.0), 0.0)
+        kb = np.maximum(kb, kc[..., None])
     R2 = None if rest is None else rest[:, 2:] - 2 * rest[:, 1:-1] + rest[:, :-2]     # (the rest shape's bend at each node)
     V = np.zeros_like(X); rep = {}
     # the fill's grid
@@ -178,7 +192,7 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
             pn = np.linalg.norm(push, axis=2, keepdims=True)
             push = push * np.minimum(1.0, 0.5 * seg / np.maximum(pn, 1e-12))
             rep['fill_max'] = float(Fs.max())
-        X += push * live[..., None]
+        X += push * (live if fill_w is None else live * fill_w)[..., None]
         if styled is not None:                                           # (the set: each node drawn to its styled place by its weight)
             X += (styled[0] - X) * (styled[1] * live)[..., None]
         if cohere is not None:                                           # (the spray: a section's hairs held together as set)
@@ -196,7 +210,10 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         X[:, :2] = X0[:, :2]
         if hold is not None and it < hold[2]:                          # (the hand: a node of each strand kept where it was laid)
             X[np.arange(S), hold[0]] = hold[1]
-        X = _lengths(X, n, seg, final=False)
+        tied = hold is not None and len(hold) > 3 and it < hold[2]      # (a TIE: the held node takes the tension, as the root does)
+        if tied:
+            wt = np.ones((S, N)); wt[np.arange(S), hold[0]] = 0.0
+        X = _lengths(X, n, seg, final=False, w=wt if tied else None)
         d, g = _sample(sdf, X.reshape(-1, 3))
         d = d.reshape(S, N); g = g.reshape(S, N, 3)
         g = g / np.maximum(np.linalg.norm(g, axis=2, keepdims=True), 1e-9)
@@ -213,10 +230,12 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         # front drew every draped strand into a taut straight line from the root to the shoulder)
         combing = comb is not None and it < comb[2]                      # (the comb overcomes friction: no hold while it draws)
         wn = 1.0 - (0.0 if combing else 1.0 - stick) * hit * np.clip(g[..., 2], 0.0, 1.0)
-        X = _lengths(X, n, seg, newton=3, final=False, w=wn)
+        X = _lengths(X, n, seg, newton=3, final=False, w=wn * wt if tied else wn)
+        if tied:
+            X[np.arange(S), hold[0]] = hold[1]
         V = (X - Xo) * live[..., None]
         moved = float(np.linalg.norm(V, axis=2).max()) / mm
-        if it > 50 + (0 if hold is None else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
+        if it > 50 + (0 if hold is None or len(hold) > 3 else hold[2]) + (0 if comb is None else comb[2]) and moved < tol_mm:
             break
     # (final_lengths: the lengths made exact from the root down, then the body pushed out, so many times. The loop's
     # length solve is weighted by friction (`stick`), and where a set held the root against the weight of long hair
