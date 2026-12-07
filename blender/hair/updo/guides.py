@@ -93,7 +93,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('ratios'); ap.add_argument('refviews'); ap.add_argument('out'); ap.add_argument('--cache', required=True)
     ap.add_argument('--ref', default=None, help='refguides.npz: take the hair guides from the reference model\'s cards')
-    ap.add_argument('--front', default=None, help="'bangs': the front restyled as the messy bun with bangs (front_style.py)")
+    ap.add_argument('--front', default=None, help="'guides': the front regroomed from guide curves, grown by Blender's Interpolate Hair Curves (front_guides.py); 'bangs': the earlier per-hair build (front_style.py, rejected)")
     ap.add_argument('--head-mesh', default=None, help='the creator\'s skin as a mesh (tools/hair/updo3d/head_mesh_export.cjs): the head drawn under the hair')
     a = ap.parse_args()
     os.environ['UPDO_STAGES_ONLY'] = '1'
@@ -177,6 +177,18 @@ def main():
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
         print('bun settle:', Hc.get('settle'))
         print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), '+', Ly.get('n_nape'), 'nape roots;', {k: len(v) for k, v in Hc.items() if k != 'settle'}, 'card hairs')
+    if a.ref and a.front == 'guides':
+        # the front regroomed the way a Blender groom is (John 2026-12-07, "read how to lift hair in blender"): guide
+        # curves with the lift in their shape, combed away from the part; build.py grows the hair from them with
+        # Interpolate Hair Curves, parted by the patch's islands (tools/hair/updo3d/front_guides.py)
+        import front_guides as FG, front_style as FS
+        Hc['under'] = Hc.get('under', Ly['under'])
+        fk = [SC.src_key(open(FG.__file__).read()), SC.src_key(open(FS.__file__).read()), SC.arr_key(Hc['cap'][:, 0], Hc['under'][:, 0], Hc['free']), skin_key]
+        Hf, rep_ = SC.cached(a.cache, 'blender_front_guides', fk, lambda: FG.restyle({k: Hc[k] for k in ('cap', 'under', 'free')}, S['surf'], skin_pts))
+        print('front guides:', rep_)
+        for k in ('cap', 'under', 'free', 'locks', 'front_guides', 'front_v'):
+            d[k] = Hf[k] * M_PER_HH
+        d.update(front_island=Hf['front_island'], front_vi=Hf['front_vi'], front_f=Hf['front_f'], front_density=Hf['front_count'] / (Hf['front_area'] * M_PER_HH ** 2))
     if a.head_mesh:
         # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
         # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:

@@ -54,6 +54,7 @@ REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, cl
            bun=dict(dup=0, dup_mm=2.2, trim_mm=0.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            bangs=dict(dup=0, dup_mm=0.6, trim_mm=0.0, clump_mm=2.0, clump=0.25, clump_shape=0.5, noise_mm=0.0, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
+           front=dict(guides=3, dup=0, dup_mm=0.6, trim_mm=0.0, clump_mm=3.0, clump=0.2, existing_map=True, clump_shape=0.5, noise_mm=0.0, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),   # no noise: it drifts long hairs (b25). existing_map: clump to the interpolation's own guides, which respect the part; a fresh guide map clumped hairs at the part to guides across it and closed the curtain (b30)
            locks=dict(dup=0, dup_mm=0.8, trim_mm=0.0, clump_mm=2.0, clump=0.5, clump_shape=0.5, noise_mm=0.0, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.06),   # no noise: Preserve Length swung 250 mm locks 33 mm off at the tip (b25)
            free=dict(dup=4, dup_mm=0.8, trim_mm=0.0, clump_mm=5.0, clump=0.6, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 # free clump (John on m03, "the front strands are a tad too wispy"): measured on the reference front (refA/views/front.png,
@@ -77,7 +78,7 @@ def load_hair_nodes(bpy):
     if not os.path.exists(lib):
         import glob
         lib = glob.glob(os.path.join(os.path.dirname(bpy.__file__), '**', 'procedural_hair_node_assets.blend'), recursive=True)[0]
-    want = ['Duplicate Hair Curves', 'Clump Hair Curves', 'Frizz Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
+    want = ['Interpolate Hair Curves', 'Duplicate Hair Curves', 'Clump Hair Curves', 'Frizz Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
     with bpy.data.libraries.load(lib) as (src, dst):
         dst.node_groups = [n for n in src.node_groups if n in want]
     return {g.name: g for g in bpy.data.node_groups if g.name in want}
@@ -118,7 +119,7 @@ def steps_for(P, seed):
     s = [('Duplicate Hair Curves', {'Amount': P['dup'], 'Radius': P['dup_mm'] * mm, 'Seed': seed})] if P['dup'] > 0 else []
     if P['clump'] > 0:
         s.append(('Clump Hair Curves', {'Factor': P['clump'], 'Shape': P['clump_shape'], 'Guide Distance': P['clump_mm'] * mm,
-                                        'Existing Guide Map': False, 'Preserve Length': False}))      # True buckles a hair pulled sideways into a zigzag (the braids at the temple, b04-b06)
+                                        'Existing Guide Map': bool(P.get('existing_map', False)), 'Preserve Length': False}))      # True buckles a hair pulled sideways into a zigzag (the braids at the temple, b04-b06)
     s.append(('Hair Curves Noise', {'Distance': P['noise_mm'] * mm, 'Scale': P.get('noise_scale', 60.0), 'Seed': seed + 1, 'Preserve Length': True}))
     if P['frizz_mm'] > 0:
         s.append(('Frizz Hair Curves', {'Distance': P['frizz_mm'] * mm, 'Seed': seed + 2, 'Preserve Length': True}))
@@ -195,6 +196,33 @@ def build_scene(bpy, G):
         ob = curves_object(bpy, name, lines)
         ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
         md = ob.modifiers.new('hair', 'NODES'); md.node_group = hair_tree(bpy, 'hair_' + name, groups, steps_for(P, 10 * k))
+    if 'front_guides' in G:
+        # the front from guide curves (guides.py --front guides): the scalp patch, four islands split at the part and
+        # round the fringe, is the curves' surface; Interpolate Hair Curves spreads the front's hair count over it and
+        # shapes each hair from the guides of its own island [Blender manual: "Part by Mesh Islands"]
+        # One curves object an island, each with its own piece of scalp and only its own guides: the node's mesh-island
+        # parting let hairs by the part take a guide from across it (b31 to b33: 584 hairs hung straight down inside
+        # the curtain's opening, their islands read back from surface_uv_coordinate), and nothing can cross between objects
+        V, F, VI = G['front_v'], G['front_f'], G['front_vi']
+        lo = V[:, :2].min(0); sp = V[:, :2].max(0) - lo
+        P = REF['front']
+        for k in range(4):
+            vk = np.where(VI == k)[0]; remap = -np.ones(len(V), int); remap[vk] = np.arange(len(vk))
+            fk = F[(VI[F] == k).all(1)]
+            me = bpy.data.meshes.new('front_scalp%d' % k); me.from_pydata(V[vk].tolist(), [], remap[fk].tolist()); me.update()
+            uv = me.uv_layers.new(name='UVMap')
+            uvv = (V[vk][:, :2] - lo) / sp * 0.96 + 0.02
+            uv.data.foreach_set('uv', uvv[np.array([l.vertex_index for l in me.loops])].ravel())
+            scalp = bpy.data.objects.new('front_scalp%d' % k, me); sc.collection.objects.link(scalp); scalp.hide_render = True
+            gk = G['front_guides'][G['front_island'] == k]
+            ob = curves_object(bpy, 'front%d' % k, gk)
+            ob.data.surface = scalp; ob.data.surface_uv_map = 'UVMap'
+            at = ob.data.attributes.new('surface_uv_coordinate', 'FLOAT2', 'CURVE')
+            at.data.foreach_set('vector', ((gk[:, 0, :2] - lo) / sp * 0.96 + 0.02).astype(np.float32).ravel())
+            ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
+            steps = [('Interpolate Hair Curves', {'Follow Surface Normal': False, 'Part by Mesh Islands': False, 'Interpolation Guides': P['guides'],
+                                                  'Density': float(G['front_density']), 'Viewport Amount': 1.0, 'Seed': 3 + k})] + steps_for(P, 70 + k)
+            md = ob.modifiers.new('hair', 'NODES'); md.node_group = hair_tree(bpy, 'hair_front%d' % k, groups, steps)
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
     bg = w.node_tree.nodes['Background']; bg.inputs[0].default_value = (0.9, 0.9, 0.92, 1); bg.inputs[1].default_value = 0.3
     sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')); sc.collection.objects.link(sun)
@@ -259,7 +287,7 @@ def ref_crop(ref_dir, anchor_run, view, centre_hh, width_hh, size):
     return Image.open(os.path.join(ref_dir, view + '.png')).convert('RGB').crop(tuple(int(v) for v in box)).resize((size, size), Image.LANCZOS)
 
 
-LAYER_RGB = dict(bangs=(0.95, 0.30, 0.85), locks=(0.10, 0.85, 0.85), cap=(0.85, 0.10, 0.10), under=(0.10, 0.25, 0.90), free=(0.95, 0.80, 0.05), bun=(0.10, 0.65, 0.20))     # the colour-coded layer pass
+LAYER_RGB = dict(front0=(0.95, 0.30, 0.85), front1=(0.75, 0.25, 0.95), front2=(0.10, 0.85, 0.85), front3=(0.10, 0.60, 0.95), bangs=(0.95, 0.30, 0.85), locks=(0.10, 0.85, 0.85), cap=(0.85, 0.10, 0.10), under=(0.10, 0.25, 0.90), free=(0.95, 0.80, 0.05), bun=(0.10, 0.65, 0.20))     # the colour-coded layer pass
 
 
 def main():
@@ -283,7 +311,7 @@ def main():
     else:
         build_scene(bpy, G); bpy.ops.wm.save_as_mainfile(filepath=blend); stages['scene'] = 'built %.1f s' % (time.time() - t0)
     counts = {}
-    names = [n for n in ('cap', 'bun', 'free', 'under', 'bangs', 'locks') if n in bpy.data.objects]
+    names = [n for n in ('cap', 'bun', 'free', 'under', 'bangs', 'locks', 'front0', 'front1', 'front2', 'front3') if n in bpy.data.objects]
     for part in names:
         f = os.path.join(a.out, 'cache', 'eval-%s-%s.npz' % (part, skey))
         if not os.path.exists(f):

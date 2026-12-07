@@ -33,10 +33,12 @@ EDGE_S = 0.44                # W under the trichion: at the outer bang hairs
 OPEN_D = (0.0, 0.05, 0.11, 0.16, 0.27, 0.33, 0.40, 0.44)
 OPEN_H = (0.0, 0.025, 0.045, 0.10, 0.10, 0.125, 0.18, 0.20)
 FLARE = 0.06                 # W: the outer bang hairs sweep this much wider by the ends (the wing)
-ROOT_LIFT_DEG = 45.0         # a bang root's rise off the scalp: half-off base, medium volume (Milady Standard Cosmetology,
-                             # base control: on base full volume, half-off base medium, off base least)
+ROOT_LIFT_DEG = 90.0         # a bang root's rise off the scalp: half-off base, held straight up, medium volume (base control:
+                             # on base 135 deg overdirected, maximum; half-off 90 deg, medium; off base 45 deg, least; John
+                             # chose half-off on 2026-12-07; b27 used 45 deg, which is off base)
 CREST_MM = (17.5, 7.0)       # the lift's height off the skin at the part and at the section's edge: the 35 mm round brush's
                              # radius (ghd: "use a 35mm round brush to lift the hair away from the face") at the part
+ROOT_MIN_MM = 3.0            # DRAFT: the least a root stands (the back of the section, lying over the rows in front)
 LAYER_MM = 3.0               # DRAFT: a hair rooted at the back of the section lies this much higher (the hair under it)
 EASE_MM = 45.0               # DRAFT: the length over which the lift comes down onto the forehead
 BASE = 0.62                  # W: the fringe section's width at the hairline
@@ -140,7 +142,6 @@ def bangs(roots, depth, hl, skin, seed=21):
     W = W_MM * MM; xs = PART_X_MM * MM; tz = TRICHION_Z
     out = []
     hz = cKDTree(hl[:, :1])
-    tan = np.tan(np.radians(ROOT_LIFT_DEG))
     for r0, dp in zip(roots, depth):
         s = np.sign(r0[0] - xs) or (1.0 if rng.random() < 0.5 else -1.0)
         u = min(1.0, abs(r0[0] - xs) / (0.5 * BASE * W)); k = min(1.0, dp / (DEPTH_MM * MM))
@@ -161,14 +162,37 @@ def bangs(roots, depth, hl, skin, seed=21):
         t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))] / MM
         la = len(a) * STEP_MM
         crest = CREST_MM[0] + (CREST_MM[1] - CREST_MM[0]) * u + LAYER_MM * k
-        rise = np.minimum(t * tan, crest)
-        t_hold = max(la, crest / tan)
+        # the root: half-off base, straight up off the scalp (John chose 90 deg, 2026-12-07), wound forward over the
+        # round brush, a quarter circle of the crest's radius, so the crest stands over the root (b27 laid the root
+        # along its fall and lifted it by a growing offset: 37 deg, no hair standing at the root, d04)
+        nb = skin.pts[skin.near.query_ball_point(r0, 6 * MM)]
+        n = np.linalg.svd(nb - nb.mean(0))[2][2] if len(nb) >= 4 else (r0 - skin.c)
+        n = n / np.linalg.norm(n)
+        if np.dot(n, r0 - skin.c) < 0:
+            n = -n
+        j = min(len(P) - 1, max(1, int(5 * MM / (STEP_MM * MM))))
+        f = P[j] - P[0]; f -= np.dot(f, n) * n; f /= np.linalg.norm(f) + 1e-12
+        # the front row stands at the full brush radius; hair rooted further back stands less and lies over it (b28:
+        # every root stood at the full radius and the back of the section bristled above the part, seen from the front)
+        Rmm = max(ROOT_MIN_MM, crest * (1 - k))
+        R = Rmm * MM
+        th = np.radians(np.arange(0, 91, 3.0))[:, None]
+        arc = r0 + R * f * (1 - np.cos(th)) + R * n * np.sin(th)
+        # the rest of the hair from the lane point a brush radius on, held at the crest, then eased onto the forehead
+        k0 = int(np.searchsorted(t, Rmm))
+        rest_t = t[k0:]
+        t_hold = max(la, Rmm)
         endo = END_OFF_MM[0] + (END_OFF_MM[1] - END_OFF_MM[0]) * k
-        g = np.clip((t - t_hold) / max(EASE_MM, 1e-6), 0, 1); g = g * g * (3 - 2 * g)
-        off = np.where(t <= t_hold, rise, crest + (endo - crest) * g)
-        Q = skin.onto(P, np.maximum(off, 0.3) * MM)
+        r_ = np.clip((rest_t - Rmm) / max(t_hold - Rmm, 1e-6), 0, 1); r_ = r_ * r_ * (3 - 2 * r_)
+        g = np.clip((rest_t - t_hold) / max(EASE_MM, 1e-6), 0, 1); g = g * g * (3 - 2 * g)
+        held = Rmm + (crest - Rmm) * r_                       # rides up over the rows in front to the crest by the hairline
+        off = held + (endo - crest) * g
+        rest = skin.onto(P[k0:], off * MM)
+        # join: the arc's end (crest over the root) runs into the held lane
+        Q = _resample(np.r_[arc, rest[1:]], STEP_MM * MM)
+        na = int(np.pi / 2 * Rmm / STEP_MM) + 2               # the arc's points are kept as wound
         for _ in range(3):
-            Q[1:-1] = 0.25 * Q[:-2] + 0.5 * Q[1:-1] + 0.25 * Q[2:]
+            Q[na:-1] = 0.25 * Q[na - 1:-2] + 0.5 * Q[na:-1] + 0.25 * Q[na + 1:]
         out.append(Q)
     return out
 
@@ -227,6 +251,9 @@ def restyle(H, cap_roots, surf, skin_pts):
     free, and a report."""
     global TRICHION_Z
     L = SF.landmarks(surf); TRICHION_Z = float(L['trichion'][2])
+    import os
+    if os.environ.get('FRONT_DUMP'):
+        np.savez_compressed(os.environ['FRONT_DUMP'], cap=H['cap'], under=H['under'], free=H['free'], skin=skin_pts, trichion=TRICHION_Z)
     skin = Skin(skin_pts)
     hl = _hairline_roots(cap_roots)
     H = dict(H); rep = {}
