@@ -138,7 +138,14 @@ def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3, to_bun=None):
     return path, lam[keep]
 
 
-def card_hairs(guides, card, ink_mm2, surf, spacing_mm=2.5, seed=11, min_hairs=1):
+SHAFT_MM = 0.08          # a real shaft, 80 um [LS20], the width the outer layer is drawn at (radius 0.04 mm in build.py)
+CAP_COVER = 3.3          # the outer layer's hair area over what the card ink gives. MEASURED (b13 colour-coded layers): the
+                         # ink's hairs are 1006 cm2 over about 820 cm2 of covered skin, 1.2 layers deep, so a share
+                         # exp(-1.2) = 30% of the shell is open before clumping and the inner layer was the front-most
+                         # hair in 55-70% of the outer layer's pixels. 4 layers deep leaves exp(-4) = 2% open: 4 / 1.2.
+
+
+def card_hairs(guides, card, ink_mm2, surf, spacing_mm=2.5, seed=11, min_hairs=1, width_mm=None, cover=1.0):
     """Every hair a card's strand stands for, as its own curve: the number from the card's ink (ink / (drawn width x
     the card's strand length)), each hair spread across the strand's band of the card (spacing_mm wide, a third of
     that in depth), and each cut at its start (unless it grows from the skin) and its tip by its own random amount.
@@ -149,7 +156,7 @@ def card_hairs(guides, card, ink_mm2, surf, spacing_mm=2.5, seed=11, min_hairs=1
     out, src = [], []
     for c in np.unique(card):
         idx = np.flatnonzero(card == c)
-        per = ink_mm2[c] / (HAIR_DRAWN_MM * max(L[idx].sum(), 1e-6))
+        per = cover * ink_mm2[c] / ((width_mm or HAIR_DRAWN_MM) * max(L[idx].sum(), 1e-6))
         for i in idx:
             g = guides[i, :n[i]]
             if len(g) < 4:

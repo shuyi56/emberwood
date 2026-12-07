@@ -50,7 +50,7 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 # Frizz Hair Curves, which offsets every point at random; a real hair is smooth at that scale (bending stiffness:
 # a lone hair holds a shape over 45 mm, ponytail recipe). Frizz is off for the body of the hair (frizz_mm 0); the
 # only disorder left is Hair Curves Noise at a long wavelength (scale 18 /m, about 55 mm).
-REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            bun=dict(dup=0, dup_mm=2.2, trim_mm=0.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            free=dict(dup=0, dup_mm=0.8, trim_mm=0.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
@@ -248,6 +248,9 @@ def ref_crop(ref_dir, anchor_run, view, centre_hh, width_hh, size):
     return Image.open(os.path.join(ref_dir, view + '.png')).convert('RGB').crop(tuple(int(v) for v in box)).resize((size, size), Image.LANCZOS)
 
 
+LAYER_RGB = dict(cap=(0.85, 0.10, 0.10), under=(0.10, 0.25, 0.90), free=(0.95, 0.80, 0.05), bun=(0.10, 0.65, 0.20))     # the colour-coded layer pass
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
@@ -287,6 +290,18 @@ def main():
             ob.data.materials[0], ob.data.materials[1] = (ob.data.materials[0], ob.data.materials[1])
             mats = [m.name for m in ob.data.materials]
             wantm = 'clay_hair' if a.mode == 'clay' else 'hair'
+            if a.mode == 'layers':
+                # colour-coded pass: each layer its own flat colour, so which layer is in front reads directly
+                lm = bpy.data.materials.get('layer_' + name)
+                if lm is None:
+                    lm = bpy.data.materials.new('layer_' + name); lm.use_nodes = True; nt = lm.node_tree; nt.nodes.clear()
+                    e = nt.nodes.new('ShaderNodeEmission'); e.inputs[0].default_value = (*LAYER_RGB[name], 1.0)
+                    o_ = nt.nodes.new('ShaderNodeOutputMaterial'); nt.links.new(e.outputs[0], o_.inputs[0])
+                    ob.data.materials.append(lm)
+                k_ = [m.name for m in ob.data.materials].index(lm.name)
+                if k_ != 0:
+                    m0 = ob.data.materials[0]; ob.data.materials[0] = lm; ob.data.materials[k_] = m0
+                continue
             if mats[0] != wantm:
                 m0, m1 = ob.data.materials[0], ob.data.materials[1]; ob.data.materials[0] = m1; ob.data.materials[1] = m0
         if part == 'bun':
