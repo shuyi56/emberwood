@@ -8,8 +8,10 @@ alpha says where there is hair. So the artist's own strand paths are the card's 
 
   1. parse     the model's hair mesh (positions, faces, UVs, the atlas's alpha) and its head mesh, node transforms
                applied; pieces = connected cards (vertices welded by position);
-  2. guides    per card, lines of constant u every --spacing-mm across the card, sampled every 2 mm along v, each
-               sample placed in 3D through the UV triangle that holds it, kept where alpha > ALPHA_MIN (runs >= 18 mm);
+  2. guides    per card (a UV island), the atlas is walked row by row from root to tip; the alpha's runs along a row
+               are the strands' cross-sections and are chained to the run they overlap in the next row, so curved
+               wisps are followed; a wide run (a solid lock) carries one guide per --spacing-mm; every sample is
+               placed in 3D through the UV triangle that holds it; chains shorter than MIN_RUN_MM are dropped;
   3. fit       model frame (y up, face +z, metres) to ours (z up, face -y, head heights): scale by crown to chin, the
                front-back shift that best matches the two skulls' radius by direction; then every point is moved
                along its direction from the skull's centre by (our skull radius - the model's), so cards that lie on
@@ -43,7 +45,8 @@ import scalp_field as SF      # noqa: E402
 ALPHA_MIN = 0.35
 LOOSE_COVER = 0.45
 ALONG_MM = 2.0
-MIN_RUN_MM = 18.0        # shorter runs are an iso-u line crossing curved wisps in the atlas, not a strand (they drew as zigzags)
+MIN_RUN_MM = 12.0
+SOLID_COVER = 0.6         # islands at least this full of hair are solid locks (lines of constant u); the rest are wisps (chained runs)
 
 
 def parse(path, hair, head):
@@ -65,18 +68,21 @@ def parse(path, hair, head):
 
 
 def card_guides(H, spacing_mm):
+    """Strands read off the atlas, card by card. A card here is a UV ISLAND (faces joined through shared vertex
+    indices): pieces joined by position stack several strips on the same atlas area, and a UV sample then lands in
+    only one of them (b01: the bun's two biggest pieces, 1,452 faces, gave 2 guides each).
+
+    Per island the atlas is walked row by row from root (low v) to tip: along each row the alpha's runs are the
+    strands' cross-sections; a run is linked to the run it overlaps most in the next row, which follows a strand
+    even where it curves (the wisp rows of the atlas, where a line of constant u crosses several hairs). A chain
+    of wide runs (a solid lock) carries one guide per spacing_mm of its width."""
     V, F, UV, alpha = H['V'], H['F'], H['UV'], H['alpha']
-    size = float(np.linalg.norm(V.max(0) - V.min(0)))
-    q = np.round(V / (1e-5 * size)).astype(np.int64)
-    _, inv = np.unique(q, axis=0, return_inverse=True); inv = inv.reshape(-1)
-    E = np.r_[inv[F[:, [0, 1]]], inv[F[:, [1, 2]]], inv[F[:, [2, 0]]]]
-    n = inv.max() + 1
+    n = len(V)
+    E = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]
     A = sparse.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)).tocsr()
     k, lab = csgraph.connected_components(A + A.T, directed=False)
-    flab = lab[inv[F[:, 0]]]
+    flab = lab[F[:, 0]]
     Ht, Wt = alpha.shape
-    def alpha_at(u, v):
-        return alpha[np.clip(((1 - v) * Ht).astype(int), 0, Ht - 1), np.clip((u * Wt).astype(int), 0, Wt - 1)]
     guides, card, cover = [], [], []
     for c in range(k):
         f = F[flab == c]
@@ -90,20 +96,19 @@ def card_guides(H, spacing_mm):
         if ok.sum() < 2:
             continue
         a, e1, e2, det, pa, pb, pd = a[ok], e1[ok], e2[ok], det[ok], pa[ok], pb[ok], pd[ok]
-        # metres per unit of u and of v on this card (area weighted)
         dPdu = ((pb - pa) * e2[:, 1:2] - (pd - pa) * e1[:, 1:2]) / det[:, None]
         dPdv = (-(pb - pa) * e2[:, 0:1] + (pd - pa) * e1[:, 0:1]) / det[:, None]
         w = np.abs(det)
         mu = float((np.linalg.norm(dPdu, axis=1) * w).sum() / w.sum()); mv = float((np.linalg.norm(dPdv, axis=1) * w).sum() / w.sum())
         uv = np.r_[a, a + e1, a + e2]
         u0, u1, v0, v1 = uv[:, 0].min(), uv[:, 0].max(), uv[:, 1].min(), uv[:, 1].max()
-        nu = max(1, int(round((u1 - u0) * mu * 1000 / spacing_mm))); nv = max(4, int((v1 - v0) * mv * 1000 / ALONG_MM))
-        us = u0 + (np.arange(nu) + 0.5) / nu * (u1 - u0); vs = np.linspace(v0 + 1e-4, v1 - 1e-4, nv)
-        uu, vv = np.meshgrid(us, vs, indexing='ij'); pts = np.c_[uu.ravel(), vv.ravel()]
-        # the triangle holding each sample (barycentric, all pairs: cards are small)
+        c0, c1 = int(np.floor(u0 * Wt)), int(np.ceil(u1 * Wt))
+        cols = np.arange(c0, c1 + 1); us = (cols + 0.5) / Wt
+        nv = max(4, int((v1 - v0) * mv * 1000 / ALONG_MM)); vs = np.linspace(v0 + 1e-4, v1 - 1e-4, nv)
+        uu, vv = np.meshgrid(us, vs, indexing='xy'); pts = np.c_[uu.ravel(), vv.ravel()]      # (nv, ncols)
         P = np.full((len(pts), 3), np.nan)
-        for s0 in range(0, len(pts), 4000):
-            p = pts[s0:s0 + 4000]
+        for s0 in range(0, len(pts), 3000):
+            p = pts[s0:s0 + 3000]
             r = p[:, None, :] - a[None]
             l1 = (r[..., 0] * e2[None, :, 1] - r[..., 1] * e2[None, :, 0]) / det[None]
             l2 = (-r[..., 0] * e1[None, :, 1] + r[..., 1] * e1[None, :, 0]) / det[None]
@@ -111,15 +116,59 @@ def card_guides(H, spacing_mm):
             hit = inside.any(1); t = inside.argmax(1)
             i = np.flatnonzero(hit); ti = t[i]
             P[s0 + i] = pa[ti] + (pb[ti] - pa[ti]) * l1[i, ti][:, None] + (pd[ti] - pa[ti]) * l2[i, ti][:, None]
-        P = P.reshape(nu, nv, 3); al = alpha_at(uu, vv)
-        cover.append(float((al > ALPHA_MIN).mean()))
-        keep = (al > ALPHA_MIN) & np.isfinite(P[..., 0])
-        step = (v1 - v0) * mv * 1000 / nv
-        for j in range(nu):
-            kk = keep[j]; edges = np.flatnonzero(np.diff(np.r_[0, kk.astype(int), 0]))
-            for s_, e_ in zip(edges[::2], edges[1::2]):
-                if (e_ - s_) * step >= MIN_RUN_MM and e_ - s_ >= 3:
-                    guides.append(P[j, s_:e_]); card.append(len(cover) - 1)
+        P = P.reshape(nv, len(cols), 3)
+        al = alpha[np.clip(((1 - vv) * Ht).astype(int), 0, Ht - 1) % Ht, np.clip(cols, 0, Wt - 1)[None, :].repeat(nv, 0) % Wt]
+        has = np.isfinite(P[..., 0])
+        keep = (al > ALPHA_MIN) & has
+        cover.append(float(keep.sum() / max(has.sum(), 1)))
+        ci = len(cover) - 1
+        px_mm = mu * 1000 / Wt; step = (v1 - v0) * mv * 1000 / nv
+        if cover[-1] >= SOLID_COVER:
+            # a solid lock: its strands are the lines of constant u, one per spacing_mm, cut where the alpha is empty
+            ng = max(1, int(round((u1 - u0) * mu * 1000 / spacing_mm)))
+            for j in range(ng):
+                x = int(np.clip(round((j + 0.5) / ng * len(cols) - 0.5), 0, len(cols) - 1))
+                kk = keep[:, x]; ed = np.flatnonzero(np.diff(np.r_[0, kk.astype(int), 0]))
+                for s_, e_ in zip(ed[::2], ed[1::2]):
+                    g = P[s_:e_, x]
+                    if len(g) >= 4 and np.linalg.norm(np.diff(g, axis=0), axis=1).sum() * 1000 >= MIN_RUN_MM:
+                        guides.append(g); card.append(ci)
+            continue
+        active = []          # chains: list of (row, a, b)
+        done = []
+        for rrow in range(nv):
+            kk = keep[rrow]; ed = np.flatnonzero(np.diff(np.r_[0, kk.astype(int), 0]))
+            runs = list(zip(ed[::2], ed[1::2] - 1)); used = set(); nxt = []
+            for ch in active:
+                _, ca, cb = ch[-1]
+                best, bo = None, 0
+                for j, (ra, rb) in enumerate(runs):
+                    o = min(cb, rb) - max(ca, ra) + 1
+                    if j not in used and o > bo:
+                        best, bo = j, o
+                if best is None:
+                    done.append(ch)
+                else:
+                    used.add(best); ch.append((rrow, runs[best][0], runs[best][1])); nxt.append(ch)
+            for j, (ra, rb) in enumerate(runs):
+                if j not in used:
+                    nxt.append([(rrow, ra, rb)])
+            active = nxt
+        for ch in done + active:
+            if len(ch) < 4 or len(ch) * step < MIN_RUN_MM:
+                continue
+            rr = np.array([x[0] for x in ch]); ra = np.array([x[1] for x in ch], float); rb = np.array([x[2] for x in ch], float)
+            wmm = float(np.median(rb - ra + 1)) * px_mm
+            ng = max(1, int(round(wmm / spacing_mm)))
+            for j in range(ng):
+                x = ra + (j + 0.5) / ng * (rb - ra + 1) - 0.5
+                xi = np.clip(np.round(x).astype(int), 0, len(cols) - 1)
+                g = P[rr, xi]
+                g = g[np.isfinite(g[:, 0])]
+                if len(g) >= 4 and np.linalg.norm(np.diff(g, axis=0), axis=1).sum() * 1000 >= MIN_RUN_MM:
+                    if len(g) >= 7:          # take the pixel steps out (a strand is smooth over 6 mm)
+                        gs = g.copy(); gs[1:-1] = (g[:-2] + g[1:-1] + g[2:]) / 3; g = gs
+                    guides.append(g); card.append(ci)
     return guides, np.array(card), np.array(cover)
 
 
@@ -174,7 +223,7 @@ def main():
     fkey = hashlib.sha1(open(a.model, 'rb').read()).hexdigest(); hkey = hashlib.sha1(open(a.our_head, 'rb').read()).hexdigest()
     t0 = time.time()
     M = SC.cached(cache, 'refg_parse', [fkey, a.hair, a.head, SC.fn_key(parse)], lambda: parse(a.model, a.hair, a.head))
-    guides, card, cover = SC.cached(cache, 'refg_guides', [fkey, a.hair, a.spacing_mm, ALPHA_MIN, ALONG_MM, MIN_RUN_MM, SC.fn_key(card_guides)],
+    guides, card, cover = SC.cached(cache, 'refg_guides', [fkey, a.hair, a.spacing_mm, SOLID_COVER, ALPHA_MIN, ALONG_MM, MIN_RUN_MM, SC.fn_key(card_guides)],
                                     lambda: card_guides(M['hair'], a.spacing_mm))
     cloud = SF.load_head(a.our_head)
     def do_fit():
@@ -184,7 +233,15 @@ def main():
         mid = np.array([g.mean(0) for g in g0]); q = mid - SF.CENTRE; u = SF.unit(q)
         off = (np.linalg.norm(q, axis=1) - ref.radius(u)) * SF.HH_MM
         far = (off > 25) & (mid[:, 1] > 0.2) & (mid[:, 2] < 0.45)
-        cards_far = {int(c) for c in np.unique(card[far]) if (far[card == c]).mean() > 0.5}
+        seed = np.concatenate([g for g, f_ in zip(g0, far) if f_])
+        bc0 = 0.5 * (seed.min(0) + seed.max(0)); br0 = float(np.percentile(np.linalg.norm(seed - bc0, axis=1), 95))
+        # a card belongs to the bun when most of its strands' points lie in the ball round those far strands (the
+        # bun's widest card wraps the whole ball, so its own middle is not far from the skull: b01 left it in the cap)
+        cards_far = set()
+        for c in np.unique(card):
+            pts = np.concatenate([g for g, cc in zip(g0, card) if cc == c])
+            if (np.linalg.norm(pts - bc0, axis=1) < 1.08 * br0).mean() > 0.6:
+                cards_far.add(int(c))
         gw, rigid = warp(g0, card, ours, ref, cards_far)
         return dict(scale=scale, dy=dy, res=res, guides=gw, bun_cards=sorted(cards_far), rigid=rigid)
     Ft = SC.cached(cache, 'refg_fit', [fkey, hkey, a.chin_y, a.spacing_mm, SC.fn_key(fit), SC.fn_key(warp), SC.fn_key(to_ours), SC.fn_key(card_guides)], do_fit)

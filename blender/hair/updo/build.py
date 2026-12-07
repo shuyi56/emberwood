@@ -42,9 +42,13 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 
 # The same three parts when the guides are the reference model's card strands (guides.py --ref): guides lie 2.5 mm
 # apart across each card, so duplicates within 2 mm fill the sheet and give it a hair-layer's thickness.
-REF = dict(cap=dict(dup=120, dup_mm=2.0, clump_mm=8.0, clump=0.5, clump_shape=0.5, noise_mm=0.5, frizz_mm=0.35, radius_mm=0.11),
-           bun=dict(dup=260, dup_mm=2.2, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.6, frizz_mm=0.35, radius_mm=0.11),
-           free=dict(dup=14, dup_mm=1.2, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.4, frizz_mm=0.5, radius_mm=0.11))
+# John on b01, "the strands are wrong": measured, every hair kinked 0.3 mm (up to 0.7) at each 2 mm point. That was
+# Frizz Hair Curves, which offsets every point at random; a real hair is smooth at that scale (bending stiffness:
+# a lone hair holds a shape over 45 mm, ponytail recipe). Frizz is off for the body of the hair (frizz_mm 0); the
+# only disorder left is Hair Curves Noise at a long wavelength (scale 18 /m, about 55 mm).
+REF = dict(cap=dict(dup=90, dup_mm=2.0, clump_mm=8.0, clump=0.5, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+           bun=dict(dup=200, dup_mm=2.2, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+           free=dict(dup=8, dup_mm=1.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 
 
 def key_of(*parts):
@@ -102,8 +106,9 @@ def steps_for(P, seed):
     if P['clump'] > 0:
         s.append(('Clump Hair Curves', {'Factor': P['clump'], 'Shape': P['clump_shape'], 'Guide Distance': P['clump_mm'] * mm,
                                         'Existing Guide Map': False, 'Preserve Length': True}))
-    s.append(('Hair Curves Noise', {'Distance': P['noise_mm'] * mm, 'Scale': 60.0, 'Seed': seed + 1, 'Preserve Length': True}))
-    s.append(('Frizz Hair Curves', {'Distance': P['frizz_mm'] * mm, 'Seed': seed + 2, 'Preserve Length': True}))
+    s.append(('Hair Curves Noise', {'Distance': P['noise_mm'] * mm, 'Scale': P.get('noise_scale', 60.0), 'Seed': seed + 1, 'Preserve Length': True}))
+    if P['frizz_mm'] > 0:
+        s.append(('Frizz Hair Curves', {'Distance': P['frizz_mm'] * mm, 'Seed': seed + 2, 'Preserve Length': True}))
     s.append(('Set Hair Curve Profile', {'Radius': P['radius_mm'] * mm, 'Shape': 0.3}))
     return s
 
@@ -169,7 +174,7 @@ def build_scene(bpy, G):
     sun.data.energy = 4.5; sun.data.angle = math.radians(6)
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam
     cam.data.type = 'ORTHO'
-    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False
+    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False      # the denoiser fuses sub-pixel hairs into ribbons (b02)
     sc.cycles.max_bounces = 3; sc.render.threads_mode = 'AUTO'
     try:
         sc.cycles_curves.shape = 'RIBBONS'
