@@ -53,7 +53,7 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 REF = dict(cap=dict(dup=0, dup_mm=2.0, trim_mm=0.0, clump_mm=8.0, clump=0.35, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            bun=dict(dup=0, dup_mm=2.2, trim_mm=0.0, clump_mm=7.0, clump=0.35, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
-           bangs=dict(dup=0, dup_mm=0.6, trim_mm=0.0, clump_mm=3.0, clump=0.3, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
+           bangs=dict(dup=0, dup_mm=0.6, trim_mm=0.0, clump_mm=2.0, clump=0.25, clump_shape=0.5, noise_mm=0.0, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.04),
            locks=dict(dup=0, dup_mm=0.8, trim_mm=0.0, clump_mm=2.0, clump=0.5, clump_shape=0.5, noise_mm=0.0, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.06),   # no noise: Preserve Length swung 250 mm locks 33 mm off at the tip (b25)
            free=dict(dup=4, dup_mm=0.8, trim_mm=0.0, clump_mm=5.0, clump=0.6, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 # free clump (John on m03, "the front strands are a tad too wispy"): measured on the reference front (refA/views/front.png,

@@ -3,12 +3,13 @@ curtain bangs from a fringe section at the part, and thin face-framing locks fro
 
 Every number below is measured on panel 10 (/mnt/project-files/hair-rebuild/updo-3dref/bangs/measure.json, a pixel grid
 and row scans over the panel) in units of W, the hair's outer width at the temples (55 px there; 176 mm on our b19 groom
-at the same height, from the guides), and placed from our own landmarks (trichion, part). The sheet's fringe splits a
-little off centre to her right; ours splits at the groom's own part, 17 mm to her left, so the style is mirrored.
+at the same height, from the guides), and placed from our own landmarks (trichion, part). The sheet's fringe splits at
+the centre; ours splits at the groom's own part, 17 mm to her left.
 
   bang edge at the split      trichion - 0.40 W   (116 mm over the chin, the pupil's height)
   bang edge at the sides      trichion - 0.44 W   (curtain bangs: shortest in the middle, longer to the sides)
-  opening at the edge         0.25 W across, centred on the split; closes to nothing at the hairline
+  opening                     an arch from the part: 0.2 W across 0.16 W down, 0.36 to 0.40 W at the ends (OPEN_D, OPEN_H);
+                              the sheet's part is central (head centre 405.5 px, part 406 px)
   fringe section base         0.62 W across at the hairline (the bang sheets' outer edges, where they meet the side hair)
   framing locks               2 to 3 a side from the temple, an S: out over the cheek, in at the jaw, out again at the end
   lock ends                   trichion - 1.27 W (about 37 mm under the chin), 0.36 to 0.53 W out from the middle (0.45 used);
@@ -27,7 +28,17 @@ W_MM = 176.0                 # the hair's outer width at the temples on our groo
 PART_X_MM = 17.0             # the groom's part (updo_fibre_render: the part's root pairs straddle x 13 to 21 mm)
 EDGE_C = 0.40                # W under the trichion: the bang edge at the split
 EDGE_S = 0.44                # W under the trichion: at the outer bang hairs
-OPEN = 0.25                  # W: the curtain's opening at the edge
+# the opening's half-width (W) by depth under the apex (W), row scans of panel 10 (measure.json): it opens to 0.2 W in
+# the first 0.16 W, runs nearly straight, and flares at the ends (the winged flick)
+OPEN_D = (0.0, 0.05, 0.11, 0.16, 0.27, 0.33, 0.40, 0.44)
+OPEN_H = (0.0, 0.025, 0.045, 0.10, 0.10, 0.125, 0.18, 0.20)
+FLARE = 0.06                 # W: the outer bang hairs sweep this much wider by the ends (the wing)
+ROOT_LIFT_DEG = 45.0         # a bang root's rise off the scalp: half-off base, medium volume (Milady Standard Cosmetology,
+                             # base control: on base full volume, half-off base medium, off base least)
+CREST_MM = (17.5, 7.0)       # the lift's height off the skin at the part and at the section's edge: the 35 mm round brush's
+                             # radius (ghd: "use a 35mm round brush to lift the hair away from the face") at the part
+LAYER_MM = 3.0               # DRAFT: a hair rooted at the back of the section lies this much higher (the hair under it)
+EASE_MM = 45.0               # DRAFT: the length over which the lift comes down onto the forehead
 BASE = 0.62                  # W: the fringe section's width at the hairline
 DEPTH_MM = 60.0              # the fringe section's depth back from the hairline, on the part
 POINT_MM = (4.0, 9.0)        # point-cut depth, middle and sides
@@ -107,34 +118,58 @@ def fringe_section(roots, hl):
     return (roots[:, 1] < 0.05) & (depth <= DEPTH_MM * MM) & (np.abs(roots[:, 0] - xs) <= half), depth
 
 
+def _open_half(d):
+    """The curtain's opening, half its width in W, at depth d (W) under the apex (measure.json: an arch, not a V)."""
+    from scipy.interpolate import UnivariateSpline
+    if not hasattr(_open_half, 'f'):
+        # a smoothing spline through the row scans: they are read to the pixel (0.018 W), and straight lines between
+        # them put kinks in every hair's path at the knots
+        _open_half.f = UnivariateSpline(OPEN_D, OPEN_H, k=3, s=len(OPEN_D) * 0.008 ** 2)
+    return np.clip(_open_half.f(np.clip(d, 0, OPEN_D[-1])), 0, None) * np.clip(d / 0.05, 0, 1)
+
+
 def bangs(roots, depth, hl, skin, seed=21):
+    """Curtain bangs, lifted. Each side is dried away from the part over a round brush and the ends are flicked away
+    from the face (ghd, "How to style curtain bangs": "lift the bangs away from the face ... keep the brush close to
+    the roots ... flick the brush away from the face to create a winged shape"). In Blender's terms the root is
+    puffed, stood up off the scalp toward its normal (Blender manual, Puff Curves: "aligns the curve with the surface
+    normal"), and here every bang hair: leaves its root at ROOT_LIFT_DEG off the scalp (half-off base, medium volume)
+    until it stands CREST_MM off the skin, the round brush's radius; holds that over the hairline; eases down onto
+    the forehead; and its path across follows the measured opening, so the gap is an arch from the part."""
     rng = np.random.default_rng(seed)
-    W = W_MM * MM; xs = PART_X_MM * MM
+    W = W_MM * MM; xs = PART_X_MM * MM; tz = TRICHION_Z
     out = []
     hz = cKDTree(hl[:, :1])
+    tan = np.tan(np.radians(ROOT_LIFT_DEG))
     for r0, dp in zip(roots, depth):
         s = np.sign(r0[0] - xs) or (1.0 if rng.random() < 0.5 else -1.0)
-        u = min(1.0, abs(r0[0] - xs) / (0.5 * BASE * W)); k = dp / (DEPTH_MM * MM)
-        H = hl[hz.query([[r0[0]]])[1][0]]
-        H = np.array([r0[0], H[1], H[2]])
-        xe = xs + s * (0.5 * OPEN * W + u * (0.5 * BASE * W + 8 * MM - 0.5 * OPEN * W)) + rng.normal(0, 1.5) * MM
-        ze = TRICHION_Z - (EDGE_C + (EDGE_S - EDGE_C) * u) * W
-        ze += rng.random() * (POINT_MM[0] + (POINT_MM[1] - POINT_MM[0]) * u) * MM
-        # over the scalp, root to hairline, lying on it; then down the forehead, a curtain: falls from the split, then
-        # sweeps out toward the end (front view x, z; the depth comes from the skin)
-        a = _resample(np.array([r0, H]), STEP_MM * MM) if np.linalg.norm(H - r0) > STEP_MM * MM else r0[None]
-        n = 120
-        p0 = np.array([H[0], 0, H[2]]); p1 = np.array([xe, 0, ze])
-        c1 = p0 + np.array([0.20 * (xe - H[0]), 0, -0.45 * (H[2] - ze)])
-        c2 = p1 + np.array([-0.30 * (xe - H[0]), 0, 0.30 * (H[2] - ze)])
-        b = _bezier(p0, c1, c2, p1, n); b[:, 1] = H[1]
-        P = np.r_[a, b[1:]]
-        P = _resample(P, STEP_MM * MM)
-        t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]; la = np.linalg.norm(H - r0)
-        lift = (LIFT_MM[0] + (LIFT_MM[1] - LIFT_MM[0]) * k) * MM; endo = (END_OFF_MM[0] + (END_OFF_MM[1] - END_OFF_MM[0]) * k) * MM
-        f = np.clip(t / max(la, 1e-6), 0, 1); g = np.clip((t - la) / max(t[-1] - la, 1e-6), 0, 1)
-        off = np.where(t <= la, 0.3 * MM + (lift - 0.3 * MM) * f ** 2, lift + (endo - lift) * np.sqrt(g))
-        out.append(skin.onto(P, off))
+        u = min(1.0, abs(r0[0] - xs) / (0.5 * BASE * W)); k = min(1.0, dp / (DEPTH_MM * MM))
+        u = np.clip(u + rng.normal(0, 0.04), 0, 1)
+        dend = EDGE_C + (EDGE_S - EDGE_C) * u + (rng.random() - 0.5) * (POINT_MM[0] + (POINT_MM[1] - POINT_MM[0]) * u) * MM / W
+        dd = np.linspace(0, dend, 60)
+        x_in = xs + s * (_open_half(dd) + 0.5 * MM / W) * W
+        x_out = xs + s * (0.5 * BASE * W + FLARE * W * (dd / EDGE_S) ** 2)
+        xd = x_in + u * (x_out - x_in)
+        zd = tz - dd * W
+        Hh = hl[hz.query([[xd[0]]])[1][0]]
+        # over the scalp: root to the hairline at its own lane (combed away from the part)
+        a = np.array([r0, np.array([xd[0], Hh[1], max(Hh[2], tz)])])
+        a = _resample(a, STEP_MM * MM) if np.linalg.norm(a[1] - a[0]) > STEP_MM * MM else r0[None]
+        down = np.c_[xd, np.full(len(dd), Hh[1]), zd]
+        P = _resample(np.r_[a, down[1:]], STEP_MM * MM)
+        P = skin.onto(P, np.zeros(len(P)))                    # the lane on the skin first
+        t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))] / MM
+        la = len(a) * STEP_MM
+        crest = CREST_MM[0] + (CREST_MM[1] - CREST_MM[0]) * u + LAYER_MM * k
+        rise = np.minimum(t * tan, crest)
+        t_hold = max(la, crest / tan)
+        endo = END_OFF_MM[0] + (END_OFF_MM[1] - END_OFF_MM[0]) * k
+        g = np.clip((t - t_hold) / max(EASE_MM, 1e-6), 0, 1); g = g * g * (3 - 2 * g)
+        off = np.where(t <= t_hold, rise, crest + (endo - crest) * g)
+        Q = skin.onto(P, np.maximum(off, 0.3) * MM)
+        for _ in range(3):
+            Q[1:-1] = 0.25 * Q[:-2] + 0.5 * Q[1:-1] + 0.25 * Q[2:]
+        out.append(Q)
     return out
 
 
