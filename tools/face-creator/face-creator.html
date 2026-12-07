@@ -211,6 +211,7 @@ var LID_TABLES = {      // (lid tables by name, 401 heights over the corner line
 };
 function lidCurve(top) {
   if (window.__LIDTAB) return window.__LIDTAB[top ? 0 : 1];      // (a preview of curves drawn outside the creator)
+  /* sculpt study (apply-sculpt-study.py) */ if ((P.sculpt || 0) && P.lidTab && LID_TABLES[P.lidTab]) { var kL = top ? 1.1740 : 1.2350; if (kL !== 1) { var cK = P.lidTab + top + kL; if (!LID_CACHE[cK]) LID_CACHE[cK] = LID_TABLES[P.lidTab][top ? 0 : 1].map(function (v) { return v * kL; }); return LID_CACHE[cK]; } }      // (the traced lids opened to the norms' MRD1 and MRD2)
   if (P.lidTab && LID_TABLES[P.lidTab]) return LID_TABLES[P.lidTab][top ? 0 : 1];
   var key = [top, P.open, P.peakPos, P.innerAngle, P.innerRun, P.archFull, P.outerAngle].join(',');
   if (LID_CACHE[key]) return LID_CACHE[key];
@@ -529,6 +530,7 @@ Object.assign(DEFAULTS, { sex: 0,
 Object.assign(DEFAULTS, { mouthLoops: 1 });      // (the mouth's grid re-laid as loops round the parting line: carveMouth, below; 0: the plain grid)
 Object.assign(DEFAULTS, { noseMesh: 1 });      // (the nose built as a solid and the grid laid on it: buildNose, below; 0: the old nose pushed out of the face)
 Object.assign(DEFAULTS, { socket: 1 });      // (the carved eye sockets and round eyeballs: orbitCarve, below; 0: the old sculpted lids and almond ball)
+/* sculpt study (apply-sculpt-study.py) */ Object.assign(DEFAULTS, { sculpt: 0 });      // (the sculpt study's nose and eyes: apply-sculpt-study.py; 1 in the Warden preset)
 var P = JSON.parse(JSON.stringify(DEFAULTS));
 var MESH_KEYS = ['jawWidth', 'jawDef', 'jawSharp', 'jawAngle', 'jawUnder', 'jawShade0', 'jawShadeRange', 'jawShadeAmt', 'chinProj', 'chinWidth', 'chinHeight', 'chinTaper', 'cheekWidth', 'cheekbones', 'cbHeight', 'apples', 'cheekFull',
   'noseProj', 'noseWidth', 'noseLen', 'tipBall', 'nostrils', 'browRidge', 'sockets', 'eyeSpacing', 'mouthWidth', 'lipUpper', 'lipLower', 'smile',
@@ -536,6 +538,7 @@ var MESH_KEYS = ['jawWidth', 'jawDef', 'jawSharp', 'jawAngle', 'jawUnder', 'jawS
 MESH_KEYS.push('sex');
 MESH_KEYS.push('socket', 'lift', 'mouthLoops', 'lidTab');
 MESH_KEYS.push('noseMesh');      // (the corner line's drop below the pupil shapes the carved opening)
+/* sculpt study (apply-sculpt-study.py) */ MESH_KEYS.push('sculpt');
 function gauss(x, z, x0, z0, sx, sz, amp) { var a = (x - x0) / sx, b = (z - z0) / sz; return amp * Math.exp(-a * a - b * b); }
 function hexRgb(h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
 function rgbHex(c) { return '#' + c.map(function (v) { return ('0' + Math.round(clamp(v, 0, 255)).toString(16)).slice(-2); }).join(''); }
@@ -636,6 +639,7 @@ function faceRelief(x, z) {
     d += gauss(x, z, s * 0.043 * nw, 0.351 + nl, 0.009, 0.007, 0.003 * P.nostrils);
     }
     d += gauss(x, z, s * 0.235 * es, 0.53, 0.035, 0.085, 0.016);
+    /* sculpt study (apply-sculpt-study.py) */ if (x * s > 0 && (P.sculpt || 0)) d -= (P.sculpt || 0) * 8.0000 / 219 * sm(0.01826, 0.06393, x * s) * Math.exp(-Math.pow(Math.max(0, x * s - 0.07763) / 0.07306, 2) - Math.pow((z - 0.3700 + 1.0000 * Math.max(0, x * s - 0.07763)) / 0.0450, 2));      // (the paranasal face set back: the alar crease behind the lip line, the band along the nasolabial fold)
 
   }
   var zt = 0.36 + nl, h;
@@ -834,6 +838,7 @@ function otab(tab, u) { var f = (Math.min(1, Math.max(-1, u)) + 1) / 2 * (tab.le
 function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
   o = o || {};
   var L = Object.assign({}, ORBIT_LIFE, o.life || {}), scale = o.scale || 1, tilt = o.tilt === undefined ? 0.092 : o.tilt;
+  /* sculpt study (apply-sculpt-study.py) */ L.brow_ahead += (P.sculpt || 0) * 3.500; L.cheek_behind += (P.sculpt || 0) * 3.500;      // (the eye set deeper in the orbit)
   var mm = H / L.head_h;
   var e = mm * scale, r = L.globe_r * e, Rc = L.cornea_r * e, lim = L.limbus_r * e;
   var zl = Math.sqrt(r * r - lim * lim), cc = zl - Math.sqrt(Rc * Rc - lim * lim), apex = cc + Rc, px = ipd / 2;
@@ -1735,6 +1740,7 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
     return Math.max(d, v - (CT.vf * Tp - CT.rec * Math.max(0, s - CT.s0 * L)), s - cHs);
   }
   var W4 = {"off": 1.0, "tilt": 3.0, "show": 0.17, "colw": 0.2, "wback": 0.68, "wfront": 1.1, "lean": 0.4, "pf": 1.8, "kball": 0.9, "kbase": 3.0, "top": 0.5, "kjoin": 5.0, "wc": 0.32, "wl": 0.5, "wh": 0.5, "wp": 0.5, "arch": 0.06, "kw": 2.0, "wall": 0.32, "ncol": 0.5, "nb": 0.12, "nh": 1.3, "kwb": 3.0, "nf": 1.0, "goode": 0.55, "showmm": 3.0, "knos": 2.2, "archf": 1, "tear": 0.5, "tback": 1.15, "kcr": 4.2, "wasw": 1, "kflo": 3.2, "tipb": 0, "cbox": 1, "blg": 2.0, "blc": 0.3, "blw": 0.35, "cres": 1, "cf0": 0.0, "cf1": 0.75, "ctp": 0.5, "cwp": 1.2, "chb": 1.8, "chf": 0.6, "cgr": 0.3};
+  /* sculpt study (apply-sculpt-study.py) */ W4.cf0 -= (P.sculpt || 0) * 1.0000 * 8.000 * mm / alarHalf; W4.tilt += (P.sculpt || 0) * 13.500;      // (the wing attached along the alar groove, never free behind; the floor tilted up)
   var hP = zPrn - zSn, tanB = Math.tan(Math.atan2(Math.max(0, hP - rT - 2.0 * mm - W4.off * mm), Tp0 - rT) + W4.tilt * Math.PI / 180);
   var fBr = vBr, uBr = W4.off * mm + fBr * tanB;
   var wC = W4.wc * alarHalf, wRf = W4.wl * alarHalf, wRu = W4.wh * alarHalf, wT = alarHalf - lerp(W4.wback * alarHalf, W4.wfront * rEnv, sm(0, Tp, wC));
@@ -1742,7 +1748,7 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
     var ax = Math.abs(x);
     // the bridge: its line in profile, a rounded top of half-width w and side walls of slope s either side
     var t = clamp((z - zSup) / (zRad - zSup), -0.6, 1.6), tc = clamp(t, 0, 1);
-    var yl = lerp(ySup, yRad, t) - hump * Math.sin(Math.PI * tc) + 4.2 * mm * Math.sin(Math.PI * tc) * Math.pow(tc, 1.5) - 0.6 * mm * Math.exp(-Math.pow((tc - 0.38) / 0.16, 2)) + 0 * mm * Math.exp(-Math.pow((t - 0.04) / 0.08, 2));
+    var yl = lerp(ySup, yRad, t) - hump * Math.sin(Math.PI * tc) + (4.2 + (P.sculpt || 0) * -4.200) * mm * Math.sin(Math.PI * tc) * Math.pow(tc, 1.5) /*sculpt scoop*/ - 0.6 * mm * Math.exp(-Math.pow((tc - 0.38) / 0.16, 2)) + 0 * mm * Math.exp(-Math.pow((t - 0.04) / 0.08, 2));
     var w = (tc < 0.5 ? lerp(NL.ridge[1], NL.ridge[0], sm(0.5, 1, tc)) : lerp(NL.ridge[1], NL.ridge[0], sm(0.5, 1, tc))) * nw * mm;
     // (the crest fitted to the ball: over the tip its half-width is a set share of the ball's, so a small ball has a slim
     // bridge running into it, and the middle of the bridge is never wider than that)
@@ -1886,7 +1892,7 @@ function buildNose(pos) {
   S.raster = { R: R, X0: X0, Z0: Z0, hR: hR, RW: RW, RH: RH };
   // 4. lay the grid on it: along rays from a point inside the nose (behind the face, above the nostrils, so the
   // underside and the nostrils' roofs face it), out to the solid's surface
-  var C = [0, ySn + 9 * mm, zSn + 15 * mm], n = NR * NS, moved = new Uint8Array(n), orig = new Float32Array(pos);
+  /* sculpt study (apply-sculpt-study.py) */ var C = [0, ySn + (9 + (P.sculpt || 0) * 8.000) * mm, zSn + 15 * mm], n = NR * NS, moved = new Uint8Array(n), orig = new Float32Array(pos);
   var box = { x: 27 * mm, z0: zSn - 11 * mm, z1: zN + 9 * mm }, cnt = 0;
   for (j = 0; j < NR; j++) for (i = 0; i < NS; i++) {
     k = j * NS + i; var p = gp(k);
@@ -7682,7 +7688,7 @@ var FACES = {
   // (Warden: long and strong, a firm squarish jaw, a tall forward chin, a heavy brow over deep sockets, a high straight nose, a wide firm mouth)
   'Warden': { jawWidth: 0.03, jawDef: 1.6, jawSharp: 0.95, jawAngle: 0.6, chinProj: 1.3, chinWidth: 1.1, chinHeight: 1.15, chinTaper: -0.2, cheekWidth: -0.02,
     cheekbones: 1.5, cbHeight: -0.004, apples: 0.65, cheekFull: 0.55, noseProj: 1.25, noseWidth: 1.04, noseLen: -0.006, tipBall: 0.75, nostrils: 1.1,
-    browRidge: 1.6, sockets: 1.35, eyeSpacing: 0.145, mouthWidth: 1.06, lipUpper: 0.75, lipLower: 0.88, smile: 0.3, open: 0.64, tilt: 0.0975, lift: 0.183, lidTab: 'Warden',
+    browRidge: 1.6, sockets: 1.35, eyeSpacing: 0.145, mouthWidth: 1.06, lipUpper: 0.75, lipLower: 0.88, smile: 0.3, open: 0.64, tilt: 0.0975, lift: 0.183, lidTab: 'Warden', sculpt: 1 /*sculpt*/,
     ramp: 'warden', hairStyle: 'wavyFull', hairTone: '#36251c',
     // (her skin: fair and cool, almost no freckles, a matte finish)
     skinTone: '#efcfb9', freckles: 0.15, blotch: 0.9, oil: 0.8, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
@@ -7725,6 +7731,7 @@ var FACE_KEYS = MESH_KEYS.concat(['ramp', 'hairStyle', 'hairTone', 'shadow', 'sh
 var CUR_FACE = null;
 function markFace() { document.querySelectorAll('[data-face]').forEach(function (b) { var on = b.dataset.face === CUR_FACE; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }); }
 FACE_KEYS.push('sex', 'beard', 'beardTone', 'beardLen', 'beardDensity', 'beardGrey', 'cheekLine', 'neckLine', 'lashFuzz', 'lashLow', 'freckles', 'flushAmt');      // (the facial hair, and the Knight's bare face, go back to the ranger's too)
+/* sculpt study (apply-sculpt-study.py) */ FACE_KEYS.push('sculpt');      // (back to 0 in a face that leaves it out)
 function applyFace(nm) {
   FACE_KEYS.forEach(function (k) { P[k] = DEFAULTS[k]; });
   var F = FACES[nm]; Object.assign(P, F);

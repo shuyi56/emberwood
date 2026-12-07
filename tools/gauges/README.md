@@ -518,6 +518,44 @@ All on open PRs; they land here under `gauges/face/` and `gauges/measuring/`.
   creator's points.
 - `tools/face-creator/skin-noise-check.py` (PR #48): the creator's GLSL noise against Blender's own (all under 1e-4).
 
+### Sculpt compare: `face/sculpt_compare/`
+
+**What it is for.** Measures a reference head sculpt (a glTF, any units) and a Face Creator head the same way, from
+the same orthographic cameras, both scaled to 219 mm chin to crown, so the nose and the eyes can be compared number
+for number: the midline profile landmarks (g, n, prn, sn, ls, sto, li, pog, me), nasal lengths and angles, the alar
+width and crease, the Goode ratio, how far the face beside the nose lies behind the subnasale, the eye opening (where
+the eyeball wins the depth test), MRD1 and MRD2, and the nasion's and glabella's depth over the corneal apex. It also
+draws fixed-camera clay sheets and horizontal section cuts for before and after.
+
+**In and out.** `prep.py` builds the heads into `$FACE_WF` (default `/tmp/wf`, cached). `measure.py` writes
+`measure.json`; `run.py NAME PARAMS` patches the creator through a patch script (`apply-sculpt-study.py`), dumps the
+Warden (cached by the page's hash) and links it as `$FACE_WF/runs/NAME`; `gauge.py names...` prints the gauge columns
+side by side ('sculpt' is the reference); `sheet.py`, `sec.py` and `zoom.py` draw the clay sheet (ten views), the
+sections from 4 mm under to 14 mm over the subnasale, and a close-up.
+
+**Run.**
+
+```bash
+python3 tools/gauges/face/sculpt_compare/prep.py woman_face.glb          # the sculpt (meshes 1-4 face, 0 eyes)
+python3 tools/gauges/face/sculpt_compare/prep.py dump/face.json         # ours, from dump-face.cjs
+python3 tools/gauges/face/sculpt_compare/measure.py
+python3 tools/gauges/face/sculpt_compare/run.py base '{}'               # no change; then a round with its params
+python3 tools/gauges/face/sculpt_compare/gauge.py sculpt base NAME
+python3 tools/gauges/face/sculpt_compare/sheet.py out.png base NAME; python3 tools/gauges/face/sculpt_compare/sec.py sec.png base NAME
+```
+
+**Trouble looks like.** A section with an undercut behind the nose wing or a fold in the skin beside the lip; a clay
+front with level stripes across the cheek; a gauge column that moves the wrong way when its parameter changes (the
+parameter is not driving what it claims). A level shading line at 26 mm over the subnasale is the face grid's row
+spacing changing (0.9 to 1.7 mm), in every face, not a shape fault.
+
+**Use it when.** Any change to the nose, the midface or the eye's depth, and any study of a reference sculpt.
+
+**Grounded in.** Farkas (North American white women: al-al 31.4, n-sn 48.9, sn-sto 19.6, nasolabial 99.1); Rohrich
+2020, the 10-7-5 method (nasofrontal 134, nasolabial 95-110, nasion 15 mm ahead of the medial canthus, dorsum 2 mm
+behind its line); Suhk 2015 (Goode 0.55-0.60); Mowlavi 2003 (nasion 10 mm ahead of the cornea). First use:
+`docs/faces/sculpt-study.md`.
+
 ---
 
 ## Game cloth (open PR #83)
