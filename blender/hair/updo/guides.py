@@ -118,12 +118,23 @@ def main():
             # the flow from the SOLID cards only: wisps lie across the main flow (baby hairs, face strands)
             Q, T, Hh = RL.flow_samples(g[(part == 0) & Rg['solid']], bc, S['surf'])
             under, lam = RL.rooted(S['cap']['roots'], S['surf'], Q, T, Hh, bc, br)
-            return dict(under=under, lam=lam, bun=RL.bun_shells(g[part == 1], bc))
+            return dict(under=under, lam=lam)
         Ly = SC.cached(a.cache, 'blender_ref_layers', [SC.arr_key(g, part, Rg['solid'].astype(float), S['cap']['roots']), RL.STEP_MM, RL.MAX_MM, RL.K, RL.FAR_MM, RL.RISE_MM,
-                                                      RL.LAYER_MIN, RL.SMOOTH_MM, RL.BUN_SHELLS, SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted), SC.fn_key(RL.bun_shells)], layers)
-        d.update(cap=g[part == 0] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Ly['bun'] * M_PER_HH, free=g[part == 2] * M_PER_HH,
+                                                      RL.LAYER_MIN, RL.SMOOTH_MM, SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted)], layers)
+        # every hair a card stands for, counted from the card's own ink (refguides card_ink), ends staggered as the
+        # cards' are; Blender then only clumps, adds noise and gives the profile (build.py REF dup 0)
+        ink = Rg['card_ink_mm2']
+        def hairs():
+            out = {}
+            for nm, p_ in (('cap', 0), ('bun', 1), ('free', 2)):
+                m = part == p_; out[nm] = RL.card_hairs(g[m], Rg['card'][m], ink, S['surf'], seed=11 + p_)[0]
+            out['bun'] = RL.bun_shells(out['bun'], bc)
+            return out
+        Hc = SC.cached(a.cache, 'blender_ref_hairs', [SC.arr_key(g, part, ink, Rg['card'].astype(float)), RL.HAIR_DRAWN_MM, RL.END_STAGGER_MM, RL.END_MAX_SHARE,
+                                                      RL.ROOT_ON_SKIN_MM, RL.BUN_SHELLS, SC.fn_key(RL.card_hairs), SC.fn_key(RL.bun_shells)], hairs)
+        d.update(cap=Hc['cap'] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Hc['bun'] * M_PER_HH, free=Hc['free'] * M_PER_HH,
                  bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
-        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), 'roots')
+        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), 'roots;', {k: len(v) for k, v in Hc.items()}, 'card hairs')
     if a.head_mesh:
         # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
         # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:

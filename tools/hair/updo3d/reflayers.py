@@ -26,6 +26,12 @@ RISE_MM = 15.0         # SOURCED: hair leaves the scalp at its follicle angle an
 LAYER_MIN = 0.12
 SMOOTH_MM = 24.0        # SOURCED: a lone hair holds a shape over about 45 mm (ponytail recipe); bends shorter than half that are not hair
 BUN_SHELLS = (0.86, 0.72, 0.58)
+HAIR_DRAWN_MM = 0.18    # the drawn hair's width (radius 0.09 mm in build.py); the count is matched to the card's ink at this width
+END_STAGGER_MM = 40.0   # MEASURED on the reference cap cards: neighbouring strands (2.5 mm apart) start 18.5 mm and end 23.2 mm
+                        # apart at the median; uniform cuts of 0-40 mm give the same spread (median of |U-U'| = 0.29 x 40 = 12, plus
+                        # the guides' own stagger). Capped at END_MAX_SHARE of the strand
+END_MAX_SHARE = 0.35
+ROOT_ON_SKIN_MM = 2.0   # a strand starting nearer the skin than this grows from the scalp: its start is kept
 
 
 def flow_samples(cap_guides, bun_centre, surf):
@@ -85,6 +91,43 @@ def rooted(roots, surf, Q, T, Hh, bun_centre, bun_radius, seed=3):
             g = (c[hi2] - c[lo2]) / (hi2 - lo2)[:, None]
         path[i, :m] = g
     return path, lam[keep]
+
+
+def card_hairs(guides, card, ink_mm2, surf, spacing_mm=2.5, seed=11, min_hairs=1):
+    """Every hair a card's strand stands for, as its own curve: the number from the card's ink (ink / (drawn width x
+    the card's strand length)), each hair spread across the strand's band of the card (spacing_mm wide, a third of
+    that in depth), and each cut at its start (unless it grows from the skin) and its tip by its own random amount.
+    Duplicating one guide 90 times inside 2 mm made each strand a rod with a square end (John on b08)."""
+    rng = np.random.default_rng(seed)
+    n = np.isfinite(guides[:, :, 0]).sum(1)
+    L = np.array([np.linalg.norm(np.diff(g[:m], axis=0), axis=1).sum() for g, m in zip(guides, n)]) * SF.HH_MM
+    out, src = [], []
+    for c in np.unique(card):
+        idx = np.flatnonzero(card == c)
+        per = ink_mm2[c] / (HAIR_DRAWN_MM * max(L[idx].sum(), 1e-6))
+        for i in idx:
+            g = guides[i, :n[i]]
+            if len(g) < 4:
+                continue
+            k = max(min_hairs, int(rng.poisson(per)))
+            s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))] * SF.HH_MM
+            t = SF.unit(np.gradient(g, axis=0)); r = SF.unit(g - SF.CENTRE)
+            across = SF.unit(np.cross(t, r)); deep = SF.unit(np.cross(across, t))
+            q0 = g[0] - SF.CENTRE; on_skin = (np.linalg.norm(q0) - float(surf.radius(SF.unit(q0[None]))[0])) * SF.HH_MM < ROOT_ON_SKIN_MM
+            cap_ = min(END_STAGGER_MM, END_MAX_SHARE * s[-1])
+            for _ in range(k):
+                a0 = 0.0 if on_skin else rng.uniform(0, cap_); a1 = s[-1] - rng.uniform(0, cap_)
+                if a1 - a0 < 6.0:
+                    continue
+                ss = np.linspace(a0, a1, max(4, int((a1 - a0) / 2.0) + 1))
+                h = np.c_[[np.interp(ss, s, g[:, j]) for j in range(3)]].T
+                aa = np.c_[[np.interp(ss, s, across[:, j]) for j in range(3)]].T; dd = np.c_[[np.interp(ss, s, deep[:, j]) for j in range(3)]].T
+                u = rng.uniform(-0.5, 0.5) * spacing_mm * SF.MM; v = rng.uniform(-0.5, 0.5) * spacing_mm / 3 * SF.MM
+                out.append(h + aa * u + dd * v); src.append(i)
+    m = max(len(h) for h in out); P = np.full((len(out), m, 3), np.nan)
+    for j, h in enumerate(out):
+        P[j, :len(h)] = h
+    return P, np.array(src)
 
 
 def bun_shells(bun_guides, bun_centre):

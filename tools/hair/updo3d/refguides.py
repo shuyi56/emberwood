@@ -48,6 +48,10 @@ ALONG_MM = 2.0
 MIN_RUN_MM = 12.0
 WISP_RIDGE = 0.3          # a column of the atlas at least this full along the card is a strand's ridge
 WISP_SEP_MM = 1.2         # ridges nearer than this are one strand
+BUN_WISP_MIN_MM = 80.0    # a wisp card inside the bun's ball with strands shorter than this is a nape baby hair, not the bun
+WISP_REACH_MM = 1.2        # a ridge's track may move this far across the card from one row (2 mm) to the next
+WISP_GAP_MM = 14.0         # breaks in a strand's alpha bridged up to this length
+WISP_SMOOTH_MM = 16.0      # the track's sideways position is smoothed over this length
 SOLID_COVER = 0.6         # islands at least this full of hair are solid locks (lines of constant u); the rest are wisps (chained runs)
 
 
@@ -153,9 +157,48 @@ def card_guides(H, spacing_mm):
                 # Chaining the alpha's runs row to row here drew braids and lace along the hairline (b04-b06).
                 chosen = [x for x in np.argsort(-sm_)[:3] if sm_[x] > 0.08]
             if chosen:
+                # a strand leans across the atlas's columns, so a single column holds only part of it (measured:
+                # the longest guide of a wisp card 99 mm at the median, the cards 123 mm). Each ridge is FOLLOWED
+                # from its middle row both ways: row by row the alpha's run nearest the track within WISP_REACH_MM,
+                # breaks bridged up to WISP_GAP_MM; the track's column is then smoothed over WISP_SMOOTH_MM (a hair
+                # is smooth at that scale; pixel steps drew as braids, b04) and tracks that merge are kept once.
+                reach = max(1, int(round(WISP_REACH_MM / max(px_mm, 1e-6)))); gap = max(1, int(round(WISP_GAP_MM / max(step, 1e-6))))
+                tracks = []
                 for x in chosen:
-                    rows_ = np.flatnonzero(keep[:, x])
-                    g = P[rows_.min():rows_.max() + 1, x]; g = g[np.isfinite(g[:, 0])]
+                    rows_ = np.flatnonzero(keep[:, x]); r0 = int(rows_[len(rows_) // 2])
+                    xf = np.full(nv, np.nan); xf[r0] = x
+                    for dirn in (1, -1):
+                        xc, miss, r = float(x), 0, r0 + dirn
+                        while 0 <= r < nv and miss <= gap:
+                            lo = max(0, int(round(xc)) - reach); hi = min(len(cols), int(round(xc)) + reach + 1)
+                            kk = np.flatnonzero(keep[r, lo:hi]) + lo
+                            if len(kk):
+                                br_ = np.flatnonzero(np.diff(kk) > 1); st = np.r_[0, br_ + 1]; en = np.r_[br_, len(kk) - 1]
+                                cen = 0.5 * (kk[st] + kk[en]); xc = float(cen[np.argmin(np.abs(cen - xc))]); xf[r] = xc; miss = 0
+                            else:
+                                miss += 1
+                            r += dirn
+                    ok_ = np.flatnonzero(np.isfinite(xf)); ra, rb = ok_.min(), ok_.max()
+                    rr = np.arange(ra, rb + 1); xs = np.interp(rr, ok_, xf[ok_])
+                    w_ = max(1, int(round(WISP_SMOOTH_MM / max(step, 1e-6) / 2)))
+                    for _ in range(2):
+                        cs = np.cumsum(np.r_[0.0, xs]); i_ = np.arange(len(xs)); kq = np.minimum(np.minimum(i_, len(xs) - 1 - i_), w_)
+                        xs = (cs[i_ + kq + 1] - cs[i_ - kq]) / (2 * kq + 1)
+                    tracks.append((rr, xs))
+                tracks.sort(key=lambda t: -len(t[0])); kept = []
+                for rr, xs in tracks:
+                    dup_ = False
+                    for r2, x2 in kept:
+                        a_, b_ = max(rr[0], r2[0]), min(rr[-1], r2[-1])
+                        if b_ - a_ + 1 >= 0.6 * len(rr) and np.abs(xs[a_ - rr[0]:b_ - rr[0] + 1] - x2[a_ - r2[0]:b_ - r2[0] + 1]).mean() < minsep:
+                            dup_ = True; break
+                    if not dup_:
+                        kept.append((rr, xs))
+                for rr, xs in kept:
+                    x0 = np.clip(np.floor(xs).astype(int), 0, len(cols) - 1); x1 = np.clip(x0 + 1, 0, len(cols) - 1); t = (xs - x0)[:, None]
+                    pa_, pb_ = P[rr, x0], P[rr, x1]
+                    g = np.where(np.isfinite(pa_) & np.isfinite(pb_), pa_ * (1 - t) + pb_ * t, np.where(np.isfinite(pa_), pa_, pb_))
+                    g = g[np.isfinite(g[:, 0])]
                     if len(g) >= 4 and np.linalg.norm(np.diff(g, axis=0), axis=1).sum() * 1000 >= MIN_RUN_MM:
                         guides.append(g); card.append(ci)
             continue
@@ -195,6 +238,32 @@ def card_guides(H, spacing_mm):
                         gs = g.copy(); gs[1:-1] = (g[:-2] + g[1:-1] + g[2:]) / 3; g = gs
                     guides.append(g); card.append(ci)
     return guides, np.array(card), np.array(cover)
+
+
+def card_ink(H, per_face=40, seed=0):
+    """The hair a card carries: its area where the atlas alpha is over ALPHA_MIN, in the model's m^2, per UV island in
+    card_guides' order. Divided by a hair's drawn width and a strand's length it is the number of hairs side by side
+    the card stands for (b08: 13 per strand at the median; the build gave 90 and drew rods)."""
+    V, F, UV, alpha = H['V'], H['F'], H['UV'], H['alpha']
+    n = len(V); E = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]
+    A = sparse.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)).tocsr()
+    k, lab = csgraph.connected_components(A + A.T, directed=False); flab = lab[F[:, 0]]
+    Ht, Wt = alpha.shape; rng = np.random.default_rng(seed); ink = []
+    for c in range(k):
+        f = F[flab == c]
+        if len(f) < 2:
+            continue
+        a, b, d = UV[f[:, 0]], UV[f[:, 1]], UV[f[:, 2]]
+        e1, e2 = b - a, d - a
+        if (np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-12).sum() < 2:
+            continue
+        pa, pb, pd = V[f[:, 0]], V[f[:, 1]], V[f[:, 2]]
+        ar = 0.5 * np.linalg.norm(np.cross(pb - pa, pd - pa), axis=1)
+        r1 = rng.random((len(f), per_face)); r2 = rng.random((len(f), per_face)); fl = r1 + r2 > 1; r1[fl] = 1 - r1[fl]; r2[fl] = 1 - r2[fl]
+        uv = a[:, None] + e1[:, None] * r1[..., None] + e2[:, None] * r2[..., None]
+        al = alpha[np.clip(((1 - uv[..., 1]) * Ht).astype(int), 0, Ht - 1), np.clip((uv[..., 0] * Wt).astype(int), 0, Wt - 1)]
+        ink.append(float((ar * (al > ALPHA_MIN).mean(1)).sum()))
+    return np.array(ink)
 
 
 def to_ours(P, chin_y, scale, dy):
@@ -263,8 +332,9 @@ def main():
     fkey = hashlib.sha1(open(a.model, 'rb').read()).hexdigest(); hkey = hashlib.sha1(open(a.our_head, 'rb').read()).hexdigest()
     t0 = time.time()
     M = SC.cached(cache, 'refg_parse', [fkey, a.hair, a.head, SC.fn_key(parse)], lambda: parse(a.model, a.hair, a.head))
-    guides, card, cover = SC.cached(cache, 'refg_guides', [fkey, a.hair, a.spacing_mm, SOLID_COVER, WISP_RIDGE, WISP_SEP_MM, ALPHA_MIN, ALONG_MM, MIN_RUN_MM, SC.fn_key(card_guides)],
+    guides, card, cover = SC.cached(cache, 'refg_guides', [fkey, a.hair, a.spacing_mm, SOLID_COVER, WISP_RIDGE, WISP_SEP_MM, WISP_REACH_MM, WISP_GAP_MM, WISP_SMOOTH_MM, ALPHA_MIN, ALONG_MM, MIN_RUN_MM, SC.fn_key(card_guides)],
                                     lambda: card_guides(M['hair'], a.spacing_mm))
+    ink = SC.cached(cache, 'refg_ink', [fkey, a.hair, ALPHA_MIN, SC.fn_key(card_ink)], lambda: card_ink(M['hair']))
     cloud = SF.load_head(a.our_head)
     def do_fit():
         scale, dy, res, ours, ref = fit(M['head'], M['head_top'], a.chin_y, cloud)
@@ -286,16 +356,23 @@ def main():
         return dict(scale=scale, dy=dy, res=res, guides=gw, bun_cards=sorted(cards_far), rigid=rigid)
     Ft = SC.cached(cache, 'refg_fit', [fkey, hkey, a.chin_y, a.spacing_mm, WARP_SIGMA, WARP_MAX_MM, SC.fn_key(fit), SC.fn_key(warp), SC.fn_key(to_ours), SC.fn_key(card_guides)], do_fit)
     gw = Ft['guides']; bun_cards = set(Ft['bun_cards'])
+    # the baby hairs hanging at the nape lie inside the bun's ball but are not the bun: wisp cards whose strands are
+    # short (seven cards, 24-45 mm at the median; the bun's own wisp cards wrap it and run 119-276 mm). As bun they got
+    # the bun's 70 duplicates and its shrunken inner shells, which drew a herringbone under the bun (b08).
+    glen = np.array([np.linalg.norm(np.diff(g, axis=0), axis=1).sum() * SF.HH_MM for g in gw])
+    nape = {c for c in bun_cards if cover[c] < LOOSE_COVER and np.median(glen[card == c]) < BUN_WISP_MIN_MM}
+    bun_cards = bun_cards - nape
     part = np.array([1 if c in bun_cards else (2 if cover[c] < LOOSE_COVER else 0) for c in card])
     bp = np.concatenate([g for g, p in zip(gw, part) if p == 1])
     bc = 0.5 * (bp.min(0) + bp.max(0)); br = float(np.percentile(np.linalg.norm(bp - bc, axis=1), 98))
     n = max(len(g) for g in gw); Gd = np.full((len(gw), n, 3), np.nan)
     for i, g in enumerate(gw):
         Gd[i, :len(g)] = g
-    np.savez_compressed(os.path.join(a.out, 'refguides.npz'), guides=Gd, card=card, part=part, solid=np.array([cover[c] >= SOLID_COVER for c in card]), bun_centre=bc, bun_radius=br)
+    np.savez_compressed(os.path.join(a.out, 'refguides.npz'), guides=Gd, card=card, part=part, solid=np.array([cover[c] >= SOLID_COVER for c in card]), bun_centre=bc, bun_radius=br,
+                        card_ink_mm2=ink * (Ft['scale'] * SF.HH_MM) ** 2)
     ext = (bp.max(0) - bp.min(0)) * SF.HH_MM
     rep = dict(cards=int(len(cover)), guides=len(gw), by_part=dict(cap=int((part == 0).sum()), bun=int((part == 1).sum()), loose=int((part == 2).sum())),
-               bun_cards=sorted(bun_cards), model_head_height_mm=round(1000 / Ft['scale'], 1), scale_to_ours=round(Ft['scale'] * SF.HH_MM / 1000, 4),
+               bun_cards=sorted(bun_cards), nape_wisp_cards=sorted(int(c) for c in nape), model_head_height_mm=round(1000 / Ft['scale'], 1), scale_to_ours=round(Ft['scale'] * SF.HH_MM / 1000, 4),
                shift_back_hh=Ft['dy'], skull_fit=Ft['res'], bun_rigid_shift_mm=(np.array(Ft['rigid']) * SF.HH_MM).round(1).tolist(),
                bun_centre_hh=bc.round(4).tolist(), bun_size_mm=dict(across=round(float(ext[0]), 1), deep=round(float(ext[1]), 1), high=round(float(ext[2]), 1)),
                seconds=round(time.time() - t0, 2), stages=SC.report())
