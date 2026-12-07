@@ -111,9 +111,17 @@ def main():
     if a.ref:
         # the hair from the reference model's own cards (tools/hair/updo3d/refguides.py): cap, bun and loose strands
         # replace the invented ones; the head and body meshes stay ours
-        Rg = np.load(a.ref); g = Rg['guides'] * M_PER_HH; part = Rg['part']
-        d.update(cap=g[part == 0], bun=g[part == 1], free=g[part == 2], bun_centre=Rg['bun_centre'] * M_PER_HH,
-                 bun_radius=float(Rg['bun_radius']) * M_PER_HH, preset='ref')
+        import reflayers as RL
+        Rg = np.load(a.ref); g = Rg['guides']; part = Rg['part']; bc = Rg['bun_centre']; br = float(Rg['bun_radius'])
+        def layers():
+            Q, T, Hh = RL.flow_samples(g[part == 0], bc, S['surf'])
+            under, lam = RL.rooted(S['cap']['roots'], S['surf'], Q, T, Hh, bc, br)
+            return dict(under=under, lam=lam, bun=RL.bun_shells(g[part == 1], bc))
+        Ly = SC.cached(a.cache, 'blender_ref_layers', [SC.arr_key(g, part, S['cap']['roots']), RL.STEP_MM, RL.MAX_MM, RL.K, RL.FAR_MM, RL.RISE_MM,
+                                                      RL.LAYER_MIN, RL.BUN_SHELLS, SC.fn_key(RL.flow_samples), SC.fn_key(RL.rooted), SC.fn_key(RL.bun_shells)], layers)
+        d.update(cap=g[part == 0] * M_PER_HH, under=Ly['under'] * M_PER_HH, bun=Ly['bun'] * M_PER_HH, free=g[part == 2] * M_PER_HH,
+                 bun_centre=bc * M_PER_HH, bun_radius=br * M_PER_HH, preset='ref')
+        print('rooted under-layer hairs:', len(Ly['under']), 'of', len(S['cap']['roots']), 'roots')
     np.savez_compressed(os.path.join(a.out, 'guides.npz'), **d)
     print({k: np.shape(v) for k, v in d.items()})
 

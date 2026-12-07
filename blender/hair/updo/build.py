@@ -47,7 +47,8 @@ FREE = dict(dup=10, dup_mm=1.8, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_
 # a lone hair holds a shape over 45 mm, ponytail recipe). Frizz is off for the body of the hair (frizz_mm 0); the
 # only disorder left is Hair Curves Noise at a long wavelength (scale 18 /m, about 55 mm).
 REF = dict(cap=dict(dup=90, dup_mm=2.0, clump_mm=8.0, clump=0.5, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
-           bun=dict(dup=200, dup_mm=2.2, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+           bun=dict(dup=70, dup_mm=2.2, clump_mm=7.0, clump=0.45, clump_shape=0.5, noise_mm=0.6, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
+           under=dict(dup=5, dup_mm=1.2, clump_mm=8.0, clump=0.4, clump_shape=0.5, noise_mm=0.5, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09),
            free=dict(dup=8, dup_mm=1.0, clump_mm=0.0, clump=0.0, clump_shape=0.5, noise_mm=0.8, noise_scale=18.0, frizz_mm=0.0, radius_mm=0.09))
 
 
@@ -163,8 +164,10 @@ def build_scene(bpy, G):
         t.links.new(gi.outputs[0], mp.inputs[0]); t.links.new(mp.outputs[0], sm.inputs[0]); t.links.new(sm.outputs[0], go.inputs[0])
         low.modifiers.new('pts', 'NODES').node_group = t
     ref = str(G.get('preset', '')) == 'ref'
-    sets = (REF['cap'], REF['bun'], REF['free']) if ref else (CAP, BUN, FREE)
-    for k, (name, lines, P) in enumerate((('cap', G['cap'], sets[0]), ('bun', G['bun'], sets[1]), ('free', G['free'], sets[2]))):
+    parts = [('cap', G['cap'], REF['cap'] if ref else CAP), ('bun', G['bun'], REF['bun'] if ref else BUN), ('free', G['free'], REF['free'] if ref else FREE)]
+    if 'under' in G:
+        parts.append(('under', G['under'], REF['under']))
+    for k, (name, lines, P) in enumerate(parts):
         ob = curves_object(bpy, name, lines)
         ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
         md = ob.modifiers.new('hair', 'NODES'); md.node_group = hair_tree(bpy, 'hair_' + name, groups, steps_for(P, 10 * k))
@@ -253,7 +256,8 @@ def main():
     else:
         build_scene(bpy, G); bpy.ops.wm.save_as_mainfile(filepath=blend); stages['scene'] = 'built %.1f s' % (time.time() - t0)
     counts = {}
-    for part in ('cap', 'bun', 'free'):
+    names = [n for n in ('cap', 'bun', 'free', 'under') if n in bpy.data.objects]
+    for part in names:
         f = os.path.join(a.out, 'cache', 'eval-%s-%s.npz' % (part, skey))
         if not os.path.exists(f):
             t1 = time.time(); P, off = evaluated_points(bpy, part); np.savez_compressed(f, P=P, off=off)
@@ -265,7 +269,7 @@ def main():
     centre = G['bun_centre']; R = float(G['bun_radius'])
     sheets = []
     for part in a.parts.split(','):
-        for name in ('cap', 'bun', 'free'):
+        for name in names:
             ob = bpy.data.objects[name]; ob.hide_render = not (part == 'all' or part == name)
             ob.data.materials[0], ob.data.materials[1] = (ob.data.materials[0], ob.data.materials[1])
             mats = [m.name for m in ob.data.materials]
