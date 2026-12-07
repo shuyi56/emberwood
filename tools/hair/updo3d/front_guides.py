@@ -270,6 +270,8 @@ SECTION_HALF_MM = 43.0          # the bang section's half-base on the scalp: to 
                                 # curtain bangs": base from the outer corner of each eye, no wider than the brows; Farkas
                                 # ex-ex, women, about 87 mm). The 0.62 W base (109 mm, panel 10) is where the bangs fall on
                                 # the forehead, not the section: taking all of it made 9,600 bangs and bared the top (b36)
+RECOMB_DEPTH_MM = 30.0          # DRAFT: hair rooted up to this far behind the bang section is combed over in the bangs' place
+RECOMB_EASE_MM = 120.0          # DRAFT: over this length a re-combed hair eases from its own root onto the bang hair's old line
 JOIN_U = (0.55, 0.95)           # DRAFT: fringe hairs by share of the half-base: from 0.55 their ends run on down the lock
                                 # line, the outermost (0.95) all the way to the lock's end (panel 10: the bang edge at
                                 # 0.44 W flows into the lock that starts at 0.55 W, measure.json)
@@ -383,8 +385,47 @@ def sheet_lift(H, surf, skin_pts, seed=41):
                 continue
             A[i][ok] = _rise(p, c, h, float(h[0])); n += 1
         out[nm] = A; rep['lifted_' + nm] = n
+    # re-comb from the part (John 2026-12-07, b37): in b19 the top beside the part is covered by hairs rooted at the
+    # hairline by the part (median root 14 mm behind it), so the bang section takes the cover with it. The hair rooted
+    # just behind the section, on the same side of the part, is combed over in their place: each takes the line of one
+    # bang hair (one to one, nearest root first), moved to its own root and easing back to that line by RECOMB_EASE_MM.
+    cap = out['cap']
+    donors = np.where(fr)[0]
+    sd = np.sign(roots[:, 0] - xs)
+    behind = (~fr & ~used & (roots[:, 1] < 0.05) & (depth > 0) & (np.abs(roots[:, 0] - xs) <= (SECTION_HALF_MM + 10) * MM)
+              & (depth <= (FS.DEPTH_MM + RECOMB_DEPTH_MM) * MM))
+    taken = np.zeros(len(roots), bool); nre = 0
+    order = np.argsort(depth[np.where(behind)[0]])
+    bi = np.where(behind)[0][order]
+    from scipy.spatial import cKDTree as _T
+    for side in (-1, 1):
+        dn = donors[sd[donors] == side]; rc = bi[sd[bi] == side]
+        if not len(dn) or not len(rc):
+            continue
+        t = _T(roots[dn]); free = np.ones(len(dn), bool)
+        for i in rc:
+            k = min(16, free.sum())
+            if k == 0:
+                break
+            dd, jj = t.query(roots[i], k=min(len(dn), 64)); jj = np.atleast_1d(jj)
+            jj = [j for j in jj if free[j]]
+            if not jj:
+                continue
+            j = jj[0]; free[j] = False
+            p = H['cap'][dn[j]]; p = p[np.isfinite(p).all(1)]
+            q0 = H['cap'][i]; L0 = np.linalg.norm(np.diff(q0[np.isfinite(q0).all(1)], axis=0), axis=1).sum()
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            Q = p + (roots[i] - p[0])[None] * (1 - _ss(sl / (RECOMB_EASE_MM * MM)))[:, None]
+            Q = skin.onto(Q, 0.5 * MM, push_only=True)
+            h = sh.h_mm(Q); Q = _rise(Q, c, h, float(h[0]))
+            S = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+            Q = Q[S <= max(L0, S[-1] * 0.6)]
+            n = np.isfinite(cap[i]).all(1).sum() or cap.shape[1]
+            cap[i] = np.nan; m = min(cap.shape[1], max(n, 3)); cap[i, :m] = FS._resample(Q, max(1e-9, np.linalg.norm(np.diff(Q, axis=0), axis=1).sum() / (m - 1)))[:m]
+            nre += 1
+    rep['recombed'] = nre
     # bangs: the fringe's own cap hairs, recombed (cut to the lane's length: bangs are cut)
-    cap = out['cap']; nb = 0; joined = 0
+    nb = 0; joined = 0
     for i in np.where(fr)[0]:
         r0 = roots[i]; s = 1 if r0[0] >= xs else -1
         half = 0.5 * FS.BASE * W * max(1e-3, 1 - depth[i] / (FS.DEPTH_MM * MM))

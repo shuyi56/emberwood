@@ -49,6 +49,6 @@ for c,yc in enumerate((-70,-50,-30)):
         for x in xb:
             k=m&(np.abs(Q[:,0]-x)<1.5); env.append(np.percentile(dq[k],97) if k.sum()>10 else np.nan)
         env=np.array(env); dd=np.diff(env,2); rough=np.sqrt(np.nanmean(dd**2))
-        Ax.axvline(17,c='r',lw=0.6); Ax.set_aspect('equal'); Ax.set_xlim(-90,95); Ax.set_title('%s coronal cut y=%d mm  envelope roughness %.2f mm'%(nm,yc,rough)); Ax.grid(alpha=.3)
+        Ax.axvline(21.5,c='r',lw=0.6); Ax.set_aspect('equal'); Ax.set_xlim(-90,95); Ax.set_title('%s coronal cut y=%d mm  envelope roughness %.2f mm'%(nm,yc,rough)); Ax.grid(alpha=.3)
         print(nm,'y=%d envelope 2nd-diff rms %.2f mm, height mm by x:'%(yc,rough), dict(zip(xb[::4].tolist(),np.round(env[::4],1).tolist())))
 plt.tight_layout(); plt.savefig(out,dpi=60)

@@ -25,7 +25,10 @@ import scalp_field as SF
 
 MM = SF.MM
 W_MM = 176.0                 # the hair's outer width at the temples on our groom (guides, z 150 to 160 mm)
-PART_X_MM = 17.0             # the groom's part (updo_fibre_render: the part's root pairs straddle x 13 to 21 mm)
+PART_X_MM = 21.5             # the groom's part, measured from its flow (2026-12-07, b37): roots at x <= 21 mm head to her right at 30 mm
+                             # along (median dx -26 to -29 mm), roots at x >= 22 mm to her left (+23 to +27); 20 roots at 22 mm.
+                             # The earlier 17 mm (root pairs straddling 13 to 21 mm) put 2,700 of the heavy side's part-line
+                             # hairs on the wrong side, so the lift and the bang section were centred 4.5 mm off the part
 EDGE_C = 0.40                # W under the trichion: the bang edge at the split
 EDGE_S = 0.44                # W under the trichion: at the outer bang hairs
 # the opening's half-width (W) by depth under the apex (W), row scans of panel 10 (measure.json): it opens to 0.2 W in
