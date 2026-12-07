@@ -297,6 +297,9 @@ AO_TEXEL = 5                       # the occlusion's texel in image pixels: wide
 SHADOW_TEXEL = 4                   # the key light's shadow texel in image pixels. John 2026-11-30: "dark shading on some locks
                                    # make them too tubular": at 2 the shadow map resolved each lock as a lit rod with dark flanks.
                                    # Was 2
+SHADOW_AREA = False                # True: a sample's shadow cover is its projected area over the texel's (deep_shadow). The updo
+                                   # driver sets it (John 2026-12-07, "black lock"); the wavy renders keep the old count until
+                                   # John has seen them with it
 SHADOW_SOFT = 0.5                  # the key light's transmittance is raised to this power (an extinction of 0.3 per covered texel,
                                    # not 0.6): light hair scatters most light forward through a lock, so its far side is not black
 CLEFT = (0.4, 0.03, 1.5)           # the roots beside the part: how much darker at the part, the half-width of that band (HH,
@@ -425,8 +428,9 @@ DOM_LAYERS_MM = (0.0, 1.0, 2.5, 5.0, 10.0, 20.0, 40.0, 80.0)   # layer edges fro
                                    # layers growing in size; 1 mm at the front so a strand does not shadow its own neighbours)
 
 
-def deep_shadow(P, cv_light_px, hairs_per_child, light=None):
-    """How much hair lies between each point and the light, as a deep opacity map (DOM) or the old ranked bins."""
+def deep_shadow(P, cv_light_px, hairs_per_child, light=None, seg=None):
+    """How much hair lies between each point and the light, as a deep opacity map (DOM) or the old ranked bins.
+    seg (with SHADOW_AREA): each sample's segment as a vector in HH, so that its cover is its projected area."""
     if not DOM:
         return deep_shadow_ranked(P, cv_light_px, hairs_per_child, light)
     L = unit(LIGHT if light is None else light)
@@ -436,6 +440,13 @@ def deep_shadow(P, cv_light_px, hairs_per_child, light=None):
     i0 -= i0.min(); j0 -= j0.min(); nj = int(j0.max()) + 2
     z = -(P @ L)                                   # smaller: nearer the light
     cover = np.asarray(hairs_per_child, float) * np.ones(len(P)) * 80e-6 / (cv_light_px * SF.HH_MM / 1000)
+    if SHADOW_AREA and seg is not None:
+        # Beer-Lambert in a deep opacity map [YUKSEL08]: a sample's optical depth in a texel is the area its fibres cover
+        # there, fibre width x the segment's length across the light, over the texel's area. The line above counts every
+        # sample as one texel long, but samples come one per image pixel and a texel is SHADOW_TEXEL (AO_TEXEL) pixels:
+        # it counted each fibre 4 to 5 times over, and a few loose hairs over a lock cast a near-black shadow on it.
+        sl = np.linalg.norm(seg - np.outer(seg @ L, L), axis=1)
+        cover = cover * sl / cv_light_px
     corners = ((0, 0, (1 - fu) * (1 - fv)), (1, 0, fu * (1 - fv)), (0, 1, (1 - fu) * fv), (1, 1, fu * fv))
     keys = [(i0 + di) * nj + (j0 + dj) for di, dj, _ in corners]
     allk = np.concatenate(keys); uk, inv = np.unique(allk, return_inverse=True)
@@ -467,8 +478,9 @@ def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False
     vis[ok] = z[ok] < zb[j[ok], i[ok]] + 0.004
     P, T, along, i, j, z, child, slen = P[vis], T[vis], along[vis], i[vis], j[vis], z[vis], child[vis], slen[vis]
     hpc = hairs_per_child[child]
-    sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc) ** SHADOW_SOFT
-    sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d)) for d in AO_DIRS], axis=0)
+    seg = T * (slen * cv.px)[:, None] if SHADOW_AREA else None
+    sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc, seg=seg) ** SHADOW_SOFT
+    sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d), seg=seg) for d in AO_DIRS], axis=0)
     c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
     if mode == 'clay' and LAYER_TINT is not None:
         c = c * np.asarray(LAYER_TINT, float)[child]

@@ -146,11 +146,15 @@ def main():
     # a top layer by up to 65% more, the wavy bangs' look; the updo's loose locks lie in the hair, and under them a lock
     # went near black (tested on a crop with and without). The deep opacity map already shadows by the hair in front.
     RD.TOP_LAYER = None
+    # The shadow map counts each sample's projected area over the texel's (render.SHADOW_AREA): the old count took every
+    # sample as one texel long, 4 to 5 times its length, and the hairs lifted at the part shadowed the lock below them
+    # near black where Cycles, on the same hairs, lights it (John 2026-12-07, "black lock is still there")
+    RD.SHADOW_AREA = True
     if a.eval:
         RD.SCALP_FROM = scalp_from_roots(a.eval)
     if a.snap:                                     # render.py's old drawing: each sample snapped to one pixel, ranked shadow
         RD.SPLAT = RD.SPLAT_PHASE = RD.DOM = False
-    fk = SC.arr_key(allp[:, ::20], H); rk = (SC.src_key(open(RD.__file__).read()), a.key, a.fill, RD.SPLAT, RD.SPLAT_PHASE, RD.DOM,
+    fk = SC.arr_key(allp[:, ::20], H); rk = (SC.src_key(open(RD.__file__).read()), a.key, a.fill, RD.SPLAT, RD.SPLAT_PHASE, RD.DOM, RD.SHADOW_AREA,
                                                  (SC.fn_key(scalp_from_roots), PART_HALF_MM, SCALP_REACH_MM, SCALP_DENSE_MM, SCALP_DENSE_SHARE, LIE_MM, FLIP_MM) if a.eval else None)
 
     def view(az, box):
