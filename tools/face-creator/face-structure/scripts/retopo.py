@@ -127,6 +127,26 @@ if FULL:
     gl=S.reshape(-1,3); thg=np.tile(b['ths'],S.shape[0]); keep=~np.repeat(np.concatenate([PQ['cells'],np.zeros((1,S.shape[1]),bool)]).ravel()[:,None],1,1)[:,0]
     dq,iq=cKDTree(gl).query(PQ['PP'],k=6); wq=1/(dq+0.3); THP=(thg[iq]*wq).sum(1)/wq.sum(1)
 PATCH=dict(th=b64(THP.astype(np.float32)),cells=b64(PQ['cells'].astype(np.uint8).ravel()),P=b64(to_c(PQ['PP']).astype(np.float32).ravel()),T=b64(PQ['PT'].astype(np.int32).ravel())) if FULL else None
-T=dict(dg=b64(np.round(PL['D']/0.05).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,
+# the brows laid on the sculpt's brow ridge (John: the brows must follow the ridge; the creator paints them a fixed 25 mm over its
+# own eye centre). The ridge per x: the most forward skin above the eye (z 54 to 100). The brow's lower edge, after the PMC5587258
+# review: 0.5 to 1 mm over the rim (0.75 here) at the head, the apex about 3 mm over it between the lateral limbus and the lateral
+# canthus (x 41), the tail 1 to 2 mm (1.5) over the head's lowest point. Its centre is that edge plus the creator's own
+# half-thickness; written as the creator's zc (head heights over its eye line 0.525 HH) against ub (its brow coordinate).
+def brow_table():
+    V=np.load('/tmp/wf/ff/v8.npz')['V']; ax_,z_,y_=np.abs(V[:,0]),V[:,1],V[:,2]
+    xs=np.arange(10.0,66.0,2.0); rim=[]
+    for xx in xs:
+        m=(np.abs(ax_-xx)<0.6)&(z_>54)&(z_<100)&(y_>-60); zq=np.arange(54.0,100.0,1.0)
+        yq=np.array([y_[m&(np.abs(z_-q)<0.5)].max() if (m&(np.abs(z_-q)<0.5)).any() else -1e9 for q in zq]); rim.append(zq[yq.argmax()])
+    from scipy.ndimage import gaussian_filter1d; rim=gaussian_filter1d(np.array(rim),1.5); R=lambda x:np.interp(x,xs,rim)
+    MMU=HU/8.6; EX=0.145*8.6*MMU; Kb=0.76/1.1; ubs=np.linspace(-0.6,1.1,35); xb=EX+ubs/Kb*0.76*MMU
+    lo_in=R(xb[0])+0.75; xa=41.0
+    from scipy.interpolate import PchipInterpolator
+    L=PchipInterpolator([xb[0],xa,xb[-1]],[lo_in,R(xa)+3.0,max(R(xb[-1])+0.75,lo_in+1.5)])(xb)
+    t=np.clip((ubs+0.6)/1.7,0,1); rise=np.sin(0.5*np.pi*np.minimum(1,t/0.28)); r=(0.016+0.17*(1-t)**0.65*(0.62+0.38*rise))*MMU
+    zc=(L+r)/HU+zSn-0.525      # (head heights over the creator's eye line, as its browCentre's zc)
+    return dict(ub0=float(ubs[0]),ub1=float(ubs[-1]),zc=[round(float(q)*8.6,5) for q in zc],lower_mm=[round(float(q),2) for q in L],x_mm=[round(float(q),2) for q in xb],rim_mm=[round(float(R(q)),2) for q in xb])
+BROW=brow_table(); print('brow: lower edge z', BROW['lower_mm'][0], max(BROW['lower_mm']), BROW['lower_mm'][-1], '| rim', BROW['rim_mm'][0], BROW['rim_mm'][-1])
+T=dict(dg=b64(np.round(PL['D']/0.05).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
        note='The standard sculpt (version 8) retopologized onto the Face Creator: d = each head point\'s move along the plain head\'s normal (int16, dq mm a step, rows z from z0 to z1, columns th from -pi), lw = the lips\' weight (uint8 /255), ears = the creator ear layout (float32 head heights, rows round the outline, columns bowl to rim and back). Built by face-structure/scripts/retopo.py.')
 json.dump(T,open(f'{OUT}/warden-head.json','w'),separators=(',',':')); print('table written', os.path.getsize(f'{OUT}/warden-head.json')//1024,'KB')

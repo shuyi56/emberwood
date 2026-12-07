@@ -176,6 +176,12 @@ def patch(src, P):
         put("  var d = (f > 0 && u > 0 ? faceRelief(x, z) * f * u * u * (3 - 2 * u) : 0) + jawRelief(y, z);\n",
             "  %s if (P.sculpt) { var uu = u * u * (3 - 2 * u), lwt = headTAt(HEADT.lw, z, th); d = (HEADT.jj >= 0 && HEADT.dg && HEADT.gnr === NR && HEADT.gns === NS ? HEADT.dg[HEADT.jj * NS + HEADT.ii] : headTAt(HEADT.d, z, th)) + (lwt > 0 && f > 0 ? lwt * mouthRelief(x / P.mouthWidth, FACE_WARP(z)) * f * uu : 0); }      // (the retopologized sculpt: the grid moved onto it, the creator's lips on top; the old relief and jaw are not used)\n"
             % MARK, name='head term')
+        if T.get('brow'):
+            B = T['brow']
+            put("function browCentre(u) {\n",
+                "%s var BROWT = { ub0: %r, ub1: %r, zc: [%s] };      // (the brows on the sculpt's brow ridge: retopo.py brow_table, 0.75 mm over the rim at the head, 3 mm at the apex)\n" % (MARK, B['ub0'], B['ub1'], ','.join('%r' % q for q in B['zc'])), before=True, name='brow table')
+            put("  return [zc - EYE_LIFT - u * RX * P.tilt, r];\n",
+                "  %s if (P.sculpt) { var bq = clamp((ub - BROWT.ub0) / (BROWT.ub1 - BROWT.ub0), 0, 1) * (BROWT.zc.length - 1), bi = Math.min(BROWT.zc.length - 2, Math.floor(bq)); zc = lerp(BROWT.zc[bi], BROWT.zc[bi + 1], bq - bi) + P.browHeight; }\n" % MARK, before=True, name='brow ridge')
         n_ = "  var NOSE = P.noseMesh ? buildNose(pos) : null;\n"
         assert src.count(n_) == 1, 'nose anchor'
         src = src.replace(n_, "  var NOSE = P.noseMesh && !(P.sculpt && HEADT.nose) ? buildNose(pos) : null; /*sculpt nose*/\n")      # (the sculpt's own nose kept: the creator's solid nose not built, so the grid is not laid on it either)
