@@ -320,6 +320,53 @@ def warp(guides, card, ours, ref, bun_cards):
     return out, rigid
 
 
+ICP_ITERS = 50
+SKIN_SIGMA_MM = 12.0      # the skin-to-skin difference is smoothed over this (a hair lying on skin follows it, not its triangles)
+SKIN_REACH_MM = 15.0      # a hair point takes the field of the reference skin within about this distance
+SKIN_MAX_MM = 40.0
+
+
+def skin_fit(ref_skin, our_skin, guides, card, bun_cards):
+    """Fit the reference's head to ours as a whole: scale, rotation and shift (ICP, trimmed to the nearest 90%), so
+    the head's angle is matched, not only the skull's size and place; then move the hair by the remaining skin to
+    skin difference, read where the hair lies (nape, behind the ears, the neck), not by direction from the skull's
+    centre, which cannot describe the neck. John on b10: "the head angle is different", "the neck is different":
+    the reference's neck leans back at 50 deg (ours 30), is 100 mm deep (ours 80-89), and below the chin line its
+    nape is 12-28 mm behind ours; the nape hair and the bun's base rested on that neck."""
+    from scipy.spatial.transform import Rotation as Rot
+    tb = cKDTree(our_skin)
+    A = ref_skin[ref_skin[:, 2] > our_skin[:, 2].min()]
+    s_, R, t = 1.0, np.eye(3), np.zeros(3)
+    ap = lambda X: s_ * (X - SF.CENTRE) @ R.T + SF.CENTRE + t
+    for _ in range(ICP_ITERS):
+        dd, j = tb.query(ap(A)); k = dd < np.percentile(dd, 90)
+        P = A[k] - SF.CENTRE; Q = our_skin[j[k]] - SF.CENTRE
+        mp, mq = P.mean(0), Q.mean(0); P0, Q0 = P - mp, Q - mq
+        U_, S_, Vt = np.linalg.svd(P0.T @ Q0); D = np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U_.T))]); R = Vt.T @ D @ U_.T
+        s_ = (S_ * np.diag(D)).sum() / (P0 ** 2).sum(); t = mq - s_ * mp @ R.T
+    As = ap(A); d0, j = tb.query(As)
+    disp = our_skin[j] - As; nd = np.linalg.norm(disp, axis=1); disp *= (np.minimum(nd, SKIN_MAX_MM * SF.MM) / np.maximum(nd, 1e-12))[:, None]
+    ta = cKDTree(As); sig = SKIN_SIGMA_MM * SF.MM
+    dk, jk = ta.query(As, k=64); w = np.exp(-0.5 * (dk / sig) ** 2); disp = (disp[jk] * w[..., None]).sum(1) / w.sum(1)[:, None]
+    def field(X):
+        dk, jk = ta.query(X, k=32); w = np.exp(-0.5 * (dk / (SKIN_REACH_MM * SF.MM)) ** 2) + 1e-12
+        return (disp[jk] * w[..., None]).sum(1) / w.sum(1)[:, None]
+    out = []; gs = [ap(g) for g in guides]
+    bun_pts = np.concatenate([g for g, c in zip(gs, card) if c in bun_cards]) if len(bun_cards) else None
+    rigid = np.zeros(3)
+    if bun_pts is not None:
+        # the bun moves as one, by the field where it meets the head (its points nearest the skin)
+        dsk, _ = tb.query(bun_pts); contact = bun_pts[dsk < np.percentile(dsk, 10)]
+        rigid = field(contact).mean(0)
+    for g, c in zip(gs, card):
+        out.append(g + rigid if c in bun_cards else g + field(g))
+    e = Rot.from_matrix(R).as_euler('xyz', degrees=True)
+    res = dict(icp_rms_mm=float(np.sqrt((d0 ** 2).mean()) * SF.HH_MM), icp_median_mm=float(np.median(d0) * SF.HH_MM),
+               pitch_deg=float(e[0]), roll_deg=float(e[1]), yaw_deg=float(e[2]), scale=float(s_), shift_mm=(t * SF.HH_MM).round(1).tolist(),
+               bun_shift_mm=(rigid * SF.HH_MM).round(1).tolist())
+    return out, res
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
@@ -327,6 +374,7 @@ def main():
     ap.add_argument('--hair', default='geo_Hair'); ap.add_argument('--head', default='geo_Head_M_Head')
     ap.add_argument('--chin-y', type=float, default=1.567); ap.add_argument('--spacing-mm', type=float, default=2.5)
     ap.add_argument('--cache', default=None)
+    ap.add_argument('--skin', default=None, help='our skin as a mesh (head_mesh_export.cjs): fit the whole head, angle and neck included')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     fkey = hashlib.sha1(open(a.model, 'rb').read()).hexdigest(); hkey = hashlib.sha1(open(a.our_head, 'rb').read()).hexdigest()
@@ -336,6 +384,13 @@ def main():
                                     lambda: card_guides(M['hair'], a.spacing_mm))
     ink = SC.cached(cache, 'refg_ink', [fkey, a.hair, ALPHA_MIN, SC.fn_key(card_ink)], lambda: card_ink(M['hair']))
     cloud = SF.load_head(a.our_head)
+    skin, skey = None, None
+    if a.skin:
+        import gzip, trimesh
+        o = json.load(gzip.open(a.skin))['parts'][0]
+        skin = np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(np.array(o['p']).reshape(-1, 3), np.array(o['f']).reshape(-1, 3), process=False), 200000, seed=2)[0]) \
+            if 'seed' in trimesh.sample.sample_surface.__code__.co_varnames else np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(np.array(o['p']).reshape(-1, 3), np.array(o['f']).reshape(-1, 3), process=False), 200000)[0])
+        skey = hashlib.sha1(open(a.skin, 'rb').read()).hexdigest()
     def do_fit():
         scale, dy, res, ours, ref = fit(M['head'], M['head_top'], a.chin_y, cloud)
         g0 = [to_ours(g, a.chin_y, scale, dy) for g in guides]
@@ -352,9 +407,13 @@ def main():
             pts = np.concatenate([g for g, cc in zip(g0, card) if cc == c])
             if (np.linalg.norm(pts - bc0, axis=1) < 1.08 * br0).mean() > 0.6:
                 cards_far.add(int(c))
-        gw, rigid = warp(g0, card, ours, ref, cards_far)
+        if skin is not None:
+            gw, sres = skin_fit(to_ours(M['head'], a.chin_y, scale, dy), skin, g0, card, cards_far)
+            res = dict(res, **sres); rigid = np.array(sres['bun_shift_mm']) * SF.MM
+        else:
+            gw, rigid = warp(g0, card, ours, ref, cards_far)
         return dict(scale=scale, dy=dy, res=res, guides=gw, bun_cards=sorted(cards_far), rigid=rigid)
-    Ft = SC.cached(cache, 'refg_fit', [fkey, hkey, a.chin_y, a.spacing_mm, WARP_SIGMA, WARP_MAX_MM, SC.fn_key(fit), SC.fn_key(warp), SC.fn_key(to_ours), SC.fn_key(card_guides)], do_fit)
+    Ft = SC.cached(cache, 'refg_fit', [fkey, hkey, skey, ICP_ITERS, SKIN_SIGMA_MM, SKIN_REACH_MM, SKIN_MAX_MM, SC.fn_key(skin_fit), a.chin_y, a.spacing_mm, WARP_SIGMA, WARP_MAX_MM, SC.fn_key(fit), SC.fn_key(warp), SC.fn_key(to_ours), SC.fn_key(card_guides)], do_fit)
     gw = Ft['guides']; bun_cards = set(Ft['bun_cards'])
     # the baby hairs hanging at the nape lie inside the bun's ball but are not the bun: wisp cards whose strands are
     # short (seven cards, 24-45 mm at the median; the bun's own wisp cards wrap it and run 119-276 mm). As bun they got
