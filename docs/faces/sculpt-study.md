@@ -33,9 +33,10 @@ vertex for vertex on the Ranger).
 | 1 | `MID_D` paranasal setback, along the nasolabial fold (`MID_TAN`) | 8 mm, slope 1.0 | Goode 0.55-0.60 (Suhk 2015); alar crease 6-8 mm behind sn; the fold from al to ch (Farkas al-al 31.4, ch-ch 50) |
 | 1 | wing base (`W4.cf0`) and the nose grid's ray centre carried back with it | x MID_D | no undercut, no crumple (section cuts) |
 | 2 | `EYE_DEEP` | 3.5 mm | nasion 10 mm ahead of the cornea (Mowlavi 2003), 15 mm ahead of the medial canthus (Rohrich 2020) |
-| 3 | `TILT` (W4.tilt) | +13.5 deg | nasolabial 95-110 (Rohrich 2020), 99.1 +/- 8.7 (Farkas) |
+| 3 | `TILT` (W4.tilt) | +7 deg | nasolabial 95-110 (Rohrich 2020), 99.1 +/- 8.7 (Farkas) |
 | 4 | `SCOOP` | 0 (from 4.2) | dorsum 2 mm behind its line (Rohrich 2020) |
 | 5 | subnasale raised | not applied | see below |
+| 7 | `GRADE_TOP`, the face mesh's ring spacing graded over the cheek (every face) | 0.47 (from 0.39) | neighbouring rings within the usual 1.2 growth rate |
 | 6 | `LID_K` (Warden lid tables) | 1.174, 1.235 | MRD1 4.0 +/- 0.8, MRD2 5.4 +/- 1.0, aperture 9.5 +/- 1.3 (Rana 2023, Vaca 2021) |
 
 ## Results (sculpt, before, after)
@@ -46,7 +47,7 @@ vertex for vertex on the Ranger).
 | Alar crease behind sn, mm | 7.5 | 2.1 | 6.2 | |
 | al-al, mm | 30.6 | 35.0 | 33.1 | 31.4 +/- 1.9 |
 | Face 20 / 30 mm out, behind sn, mm | 12.3 / 19.0 | 2.3 / 4.8 | 8.8 / 7.9 | |
-| Nasolabial, deg | 110 | 89 | 100 | 95-110 |
+| Nasolabial, deg | 110 | 89 | 93 | 95-110 (Farkas 99 +/- 9) |
 | Nasofrontal, deg | 147 | 140 | 140 | 134 (women) |
 | Dorsum behind its line, mm | 1.9 | 4.0 | 2.4 | about 2 |
 | Nasion ahead of corneal apex, mm | 15.8 | 6.1 | 9.7 | 10 |
@@ -74,9 +75,14 @@ vertex for vertex on the Ranger).
   the nasolabial fold (slope 1.0) cleared it; 1.8 drew a hard line to the mouth corner.
 - **The preset's `open` does nothing on the Warden**: her lids are traced tables, so the opening is the tables' scale.
 
+- **The first textured render (John, 2026-12-07) showed two faults the clay views hid.** A hard tone line ran
+  across the cheeks at the wings' height. Its cause was the face mesh's rings jumping from 0.9 to 1.7 mm apart
+  there, which the setback made plain. The ring spacing is now graded. The nose base also faced the camera as a flat
+  shelf with a long dark slit, and the tip came to a point: the floor tilt of 13.5 degrees was too much. It is now
+  7 degrees (nasolabial 93). Lesson: render the textured face from the front and 3/4 before calling a face change
+  done, because the clay sheet does not show colour steps or how much of the nostril floor shows.
+
 ## Known and left
 
-- A faint level line across the cheek 26 mm over the subnasale is the face grid's row spacing changing from 0.9 to
-  1.7 mm. It is in every face, before and after.
 - The eye's upper-lid peak sits 1.4 mm out from the pupil (eye_measure flags it; it did before this change).
 - n-sn stays long (54.9 mm). That needs the nose length and the eye line, not this change.
