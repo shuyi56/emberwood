@@ -5,7 +5,7 @@
 #   depth: radix 13 mm ahead of the cornea (Byrd and Hobar: 9 to 14), chin forward to a 12 to 16 deg facial convexity
 import sys,json; sys.path.insert(0,'/tmp/wf/s'); import numpy as np
 from rast import render,rot_y,clay; from PIL import Image,ImageDraw
-STD=dict(pupil=48.0,sn=0.0,sto=-18.5,me=-62.5,exx=88.0,n_ahead=13.0,chin=3.5,chin_z=[-31,-45],chin_w=0.85,chin_ball=19.0,chin_ball_z=-46.0,mouth=0.08,lip_fill=4.2,lip_relax=40,lip_melt=400,lip_h=9.5,chin_taper=[0.66,0.70,0.84,0.94],ear_tilt=15.0,ear_c=[-99.0,39.0],jaw=0.11,ear_out=17.0,ear_h=30.0,ear_w=18.5)
+STD=dict(pupil=48.0,sn=0.0,sto=-18.5,me=-62.5,exx=88.0,n_ahead=13.0,chin=3.5,chin_z=[-31,-45],chin_w=0.95,chin_ball=19.0,chin_ball_z=-46.0,mouth=0.08,lip_fill=4.2,lip_relax=40,lip_melt=400,lip_h=9.5,chin_taper=[0.66,0.70,0.84,0.94],ear_tilt=15.0,ear_c=[-99.0,39.0],jaw=0.11,ear_out=17.0,ear_h=30.0,ear_w=18.5)
 import os; STD.update(json.loads(os.environ.get('STD','{}'))); OUTN=os.environ.get('STDOUT','/tmp/wf/ff/std.npz')
 R=json.load(open('/tmp/wf/measure.json'))['sculpt']; s=R['mm_per_unit']; L={k:np.array(v) for k,v in R['L'].items()}
 d=np.load('/tmp/wf/ff/sculpt_weld.npz'); sn=L['sn']      # (the sculpt's four mesh chunks welded: their duplicate border vertices shaded as seams)
@@ -29,7 +29,7 @@ def warp(V,F=None):
     # the mouth narrower (John: too big; 50 mm was Farkas's mean, 46 is one SD under), as a wide move: it fades over 49 mm to the side and
     # 18 mm (sd) downward, so no skin is compressed more than about 5%. (The first version faded in 14 mm and 5 mm and puckered the corner: the crease.)
     dz=Z-STD['sto']; wm=np.where(dz>0,np.exp(-np.maximum(0,dz-4)**2/(2*7.0**2)),np.exp(-np.maximum(0,-dz-6)**2/(2*18.0**2)))*sm(-75,-35,Y); k=STD['mouth']
-    lat=1-sm(26,75,ax); X=X-sg*k*wm*np.minimum(ax,26)*lat; Z=STD['sto']+dz*(1-k*wm*lat)
+    lat=1-sm(STD.get('mouth_lat',[26,34])[0],STD.get('mouth_lat',[26,34])[1],ax); X=X-sg*k*wm*np.minimum(ax,26)*lat; Z=STD['sto']+dz*(1-k*wm*lat)
     # the lower lip rolled forward under the parting line (John: the line at the bottom of the mouth). The sculpt's lower lip
     # stood 6 mm of flat wall behind the upper lip before its roll began, 9.5 mm below the parting; the wall lit as a band.
     # Now its most forward point sits 4.3 mm under the parting, 2 mm behind the upper lip's (Burstone: ls 3.5, li 2.2 mm ahead of sn-pg)
@@ -39,7 +39,7 @@ def warp(V,F=None):
     front=sm(4.5-0.33*ax,9.5-0.33*ax,Y)
     Y=Y+STD['lip_fill']*wl*np.clip(1-(ax/CH)**2,0,1)*front*sm(part+0.6,part-0.2,Z)
     # the jaw narrower across the angles (John: too square; go-go 105 against Farkas's 94.5 for women)
-    ax=np.abs(X); X=X-sg*ax*STD['jaw']*np.exp(-((Z+26)/20.0)**2)*sm(18,45,ax)*sm(-110,-85,Y)
+    ax=np.abs(X); X=X-sg*ax*STD['jaw']*np.exp(-((Z+26)/20.0)**2)*sm(18,45,ax)*sm(-70,-90,Y)      # (behind the cheek only: written sm(-110,-85,Y) it acted in front of -85 mm, on the whole lower face, and took 9 to 11 mm off its width)
     # the chin's base tapered (John: square in 3/4). The sculpt's chin is 49 mm wide 4.5 mm above the menton, a flat base; a woman's
     # chin is about as wide as the alar base or the inner canthi (32 to 35 mm), so the outline is drawn in toward the menton
     ax=np.abs(X); sc=1-(1-STD['chin_w'])*sm(-16,-54,Z)*sm(-84,-68,Z)*sm(-75,-40,Y)*sm(54,44,ax)      # one smooth ramp from the mouth's level down to the chin (as a clay resample this left a line across the jaw)

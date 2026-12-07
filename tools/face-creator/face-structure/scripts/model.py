@@ -75,6 +75,7 @@ if 'ear2' in P['ops']:
     ins=(w3<f2[None])&(w3>b2[None])&(s2[None]>0)&(np.abs(u2)<22)[None]&(np.abs(v2)<34)[None]
     pe=(edt(~ins)-edt(ins))*hf; pe=gaussian_filter(np.clip(pe,-4,4),P['ear2_s'])[::2,::2,::2][:X.shape[0],:X.shape[1],:X.shape[2]]
     k=P['ear2_k']; h_=np.maximum(k-np.abs(head-pe),0)/k; new=np.minimum(head,pe)-h_*h_*k*0.25
+    if P.get('ear2_none'): new=head      # (the head alone, the old ear taken off and no new one: for the retopology's head grid)
     cu,cv=E2['canal']
     if P['canal']: new=np.maximum(new,-(np.sqrt((u-cu)**2+(v-cv)**2+(np.maximum(w-1.0,0)/1.5)**2+(np.minimum(w-1.0,0)/4.0)**2)-2.2))      # the canal's opening
     vol[s]=new
@@ -96,6 +97,7 @@ b=np.maximum(b,0.3); a=np.maximum(a,0.3); lip=(np.sqrt(((Y-yc)/a)**2+((Z-zc)/b)*
 k=P['lip_k']; h_=np.maximum(k-np.abs(phi-lip),0)/k; phi=np.minimum(phi,lip)-h_*h_*k*0.25
 if 'lip' in P['ops']: vol[s]=phi
 vol=gaussian_filter(vol,P['final'])
+if P.get('save_vol'): np.savez(P['save_vol'],vol=vol.astype(np.float32),LO=np.array(LO),H=H)
 Vm,Fm=VOL.to_mesh(vol); 
 from taubin import taubin; Vm=taubin(Vm,Fm,P['taubin'])      # the clay grain's terraces taken off the mesh (moves points 0.2 mm, 0.6 at most)
 np.savez(sys.argv[1],V=Vm,F=Fm); print('mesh',len(Vm),len(Fm),'ear inverse err: median %.3f, share over 0.5 mm %.3f'%(np.median(err),(err>0.5).mean()))
