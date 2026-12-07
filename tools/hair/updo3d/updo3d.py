@@ -48,10 +48,6 @@ LEFT_OUT = 0.04                       # EXPERIMENTAL: share of hair left out of 
 PHI_CAP = 0.30                        # EXPERIMENTAL inside SOURCED range 0.165 loose to 0.5 tight (ponytail recipe)
 PHI_TIE = 0.5                         # SOURCED range: a tight band packs to about 0.5 (ponytail recipe, tie_funnel.py)
 BUN_TILT_DEG = 12.0                   # MEASURED (side view): the bun's back face, top (200,420) to bottom (250,652)
-BUN_FLAT = 1.18                       # EXPERIMENTAL: the wound rope's width over its round radius
-TUCK_RAD = 0.8                        # EXPERIMENTAL: the end's dive under the knob, radians of winding
-BUN_PRESS = 0.6                       # EXPERIMENTAL: the first ring's middle line stands 0.6 r off the tie's plane
-BUN_PITCH = 0.95                      # EXPERIMENTAL: neighbouring turns lie 0.95 rope widths apart (pressed together)
 BUN_PHASE = 2.2                       # MEASURED (back view): where the rope's end comes in, the knob sitting low and to
                                       # the character's right of the ball's middle
 DOME = 0.35                           # EXPERIMENTAL: outer turn's depth against the inner turn's
@@ -84,10 +80,12 @@ def unit(v):
 def head_points(cloud, normals, n=260000):
     """The skull from the radius map (dense, even) where it is star-shaped from the centre (the cranium behind the
     face), and the creator's own points and normals for the face (the radius map cannot hold the nose and sockets)."""
-    surf = SF.Surface(cloud)
+    surf = nape_surface(cloud)
     P, N, U = surf.sample(n)
     keep = (P[:, 2] > 0.12) & ((P[:, 1] > -0.05) | (P[:, 2] > 0.88))
     face = (cloud[:, 1] < 0.0) & (cloud[:, 2] > 0.0)
+    # the ears: the export's points standing more than 2.5 mm proud of the smooth skull (the radius map flattens them)
+    face |= (cloud[:, 2] > 0.25) & (cloud[:, 1] >= 0.0) & (surf.depth(cloud) < -2.5 * MM)
     return np.r_[P[keep], cloud[face]], np.r_[N[keep], normals[face]], np.r_[np.zeros(keep.sum()), np.ones(face.sum())]
 
 
@@ -140,11 +138,110 @@ def places(surf, R):
     return dict(C=C, G=G, axis=axis, depth=depth, tie_off_skin_mm=g_off_mm, z_back=z_back, y_hair_back=y_hair_back, H=H)
 
 
+# the nape. The shared scalp field stopped at 0.30 HH (PROVISIONAL, unsourced) on a surface cut at 0.2, so the updo
+# had no hair behind the ear or at the nape (John 2026-12-07, "strands are still wrong"). Measured on the reference's
+# side view (dark share of the columns between the bun and the ear): solid hair to 0.19-0.21, half cover at 0.14,
+# wisps to the chin's height. Anatomy agrees: the posterior hairline lies 1 B-cun below GV16, which sits under the
+# external occipital protuberance (WHO Standard Acupuncture Point Locations, 2008), about the C2 spinous process, the
+# mouth's height.
+NAPE_Z = 0.14                 # measured: the nape hairline at the back's midline
+NAPE_SIDE_Z = 0.19            # measured: the hairline behind the ear (theta 2.4)
+BEHIND_EAR_Z = 0.24           # measured (side view): solid hair to 0.23 from 14 mm behind the ear canal back to the bun
+NAPE_BACK_Y = 0.12            # the export's points behind this depth carry the surface down the back of the neck
+
+
+SKIN_GRID = 150000            # directions the smooth skin is solved at (0.9 mm apart on the skull)
+SKIN_SIGMA = 0.8              # the fit's reach, in spacings between the export's point rows there
+
+
+class SmoothSurface(SF.Surface):
+    """The head's skin as a smooth radius map. The export's skull points lie in ROWS: 0.9 mm apart along a row, the
+    rows 12 to 15 mm apart (20 at the back; measured, round 31). The shared Surface reads the radius off the 6 nearest
+    points, which are always in one row, so between two rows the skin jumps from one row's radius to the next: a
+    staircase with treads a row apart and risers up to 60 deg steep. Every strand laid on it carried those steps (the
+    cap's ribs) and the backdrop's skin shaded in stripes. Here the radius is fitted across the rows: a weighted
+    quadratic in the tangent plane (moving least squares, Levin 1998; Alexa et al. 2003 "Computing and rendering
+    point set surfaces"), its reach 0.8 of the local row spacing, solved once on an even set of directions and read
+    off that set afterwards."""
+    def __init__(self, cloud, keep=None, cache=None):
+        super().__init__(cloud, keep)
+        import tempfile
+        from scipy.spatial import cKDTree
+        key = SC.arr_key(self.u, self.r, np.array([SKIN_GRID, SKIN_SIGMA]))
+        path = os.path.join(cache or tempfile.gettempdir(), 'updo3d-skin-%s.npy' % str(key)[:16])
+        k = np.arange(SKIN_GRID) + 0.5
+        z = 1 - 2 * k / SKIN_GRID
+        a = np.pi * (1 + 5 ** 0.5) * k
+        self.gu = np.c_[np.sqrt(1 - z * z) * np.cos(a), np.sqrt(1 - z * z) * np.sin(a), z]
+        if os.path.exists(path):
+            self.gr = np.load(path)
+        else:
+            self.gr = self._solve()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            np.save(path, self.gr)
+        self.gtree = cKDTree(self.gu)
+
+    def _solve(self, K=700, chunk=6000):
+        u, r, tree = self.u, self.r, self.tree
+        # each export point's row spacing: its nearest neighbour that is not along its own row
+        d, i = tree.query(u, k=80)
+        row = unit(u[i[:, 1]] - u)
+        v = u[i[:, 1:]] - u[:, None, :]
+        vn = np.linalg.norm(v, axis=2)
+        cosr = np.abs((v * row[:, None, :]).sum(2)) / np.maximum(vn, 1e-12)
+        sp = np.where(cosr < 0.7, vn, np.inf).min(1)
+        sp = np.where(np.isfinite(sp), sp, d[:, -1])
+        out = np.empty(len(self.gu))
+        rp = np.r_[r, 0.0]
+        up = np.r_[u, np.zeros((1, 3))]
+        for c0 in range(0, len(self.gu), chunk):
+            q = self.gu[c0:c0 + chunk]
+            sig = np.clip(SKIN_SIGMA * np.median(sp[tree.query(q, k=8)[1]], axis=1), 0.01, 0.16)
+            d, i = tree.query(q, k=K, distance_upper_bound=float(2.5 * sig.max()))
+            w = np.where(np.isfinite(d) & (d < 2.5 * sig[:, None]), np.exp(-0.5 * (d / sig[:, None]) ** 2), 0.0)
+            t1 = np.cross(q, [0, 0, 1.0]); bad = np.linalg.norm(t1, axis=1) < 1e-6; t1[bad] = [1.0, 0, 0]
+            t1 = unit(t1); t2 = np.cross(q, t1)
+            dv = up[i] - q[:, None, :]
+            xi = (dv * t1[:, None, :]).sum(2) / sig[:, None]; et = (dv * t2[:, None, :]).sum(2) / sig[:, None]
+            B = np.stack([np.ones_like(xi), xi, et, xi * xi, xi * et, et * et], axis=2)
+            A = np.einsum('nk,nki,nkj->nij', w, B, B) + 1e-6 * np.eye(6)
+            y = np.einsum('nk,nki,nk->ni', w, B, rp[i])
+            coef = np.linalg.solve(A, y[..., None])[..., 0]
+            const = (w * rp[i]).sum(1) / np.maximum(w.sum(1), 1e-12)
+            ok = (w > 1e-3).sum(1) >= 12
+            out[c0:c0 + chunk] = np.where(ok & (np.abs(coef[:, 0] - const) < 0.03), coef[:, 0], const)
+            lone = w.sum(1) < 1e-9                         # nothing in reach (under the chin): the shared map's value
+            if lone.any():
+                out[c0:c0 + chunk][lone] = SF.Surface.radius(self, q[lone])
+        return out
+
+    def radius(self, U_):
+        d, i = self.gtree.query(U_, k=4)
+        w = 1.0 / np.maximum(d, 1e-7) ** 2
+        return (self.gr[i] * w).sum(1) / w.sum(1)
+
+
+_SURF = {}
+
+
+def nape_surface(cloud, cache=None):
+    """The head's skin, smooth, and carried down the back of the neck (the shared Surface stops at 0.2 HH)."""
+    k = id(cloud)
+    if k not in _SURF:
+        _SURF[k] = SmoothSurface(cloud, keep=(cloud[:, 2] > 0.2) | ((cloud[:, 1] > NAPE_BACK_Y) & (cloud[:, 2] > NAPE_Z - 0.2)),
+                                 cache=cache)
+    return _SURF[k]
+
+
 # ---------------------------------------------------------------- stage 3: the cap, swept from the roots to the tie
 def cap_strands(surf, F, pl, R, n_roots=int(os.environ.get('UPDO_ROOTS', 5000)), seed=2):
     rng = np.random.default_rng(seed)
     idx = np.flatnonzero(F['mask'])
-    idx = rng.choice(idx, size=min(n_roots, idx.size), replace=False)
+    # the field's points are even in DIRECTION from the skull's centre, not in area: the nape, far from the centre and
+    # seen at a slant, got a third of the crown's roots per cm^2. Each point stands for r^2 / cos(slant) of skin
+    U_ = unit(F['P'][idx] - SF.CENTRE)
+    area = (np.linalg.norm(F['P'][idx] - SF.CENTRE, axis=1) ** 2 / np.clip((F['N'][idx] * U_).sum(1), 0.25, 1))
+    idx = rng.choice(idx, size=min(n_roots, idx.size), replace=False, p=area / area.sum())
     roots = F['P'][idx]
     # the scalp field's points lie on a Fibonacci lattice: hair grown from them one for one beats against the
     # renderer's pixels and reads as stripes over the cap (rounds 1-20). Follicles are not on a lattice: each root is
@@ -156,8 +253,7 @@ def cap_strands(surf, F, pl, R, n_roots=int(os.environ.get('UPDO_ROOTS', 5000)),
     H = pl['H']
     px_ = R['part_offset_from_centre'] * H
     fr = (roots[:, 1] < -0.18) & (roots[:, 0] < px_) & (roots[:, 0] > px_ - FRINGE_W_MM * MM) & (roots[:, 2] > 0.80)
-    fringe_roots = roots[fr]
-    roots = roots[~fr]
+    fringe_roots = roots[fr]            # the loose face strands start among these; the section itself is swept (below)
     G = pl['G']
     UG = unit(G - SF.CENTRE)
     H = pl['H']
@@ -172,20 +268,29 @@ def cap_strands(surf, F, pl, R, n_roots=int(os.environ.get('UPDO_ROOTS', 5000)),
         w = float(np.clip((-(U0 @ UG) - 0.55) / 0.35, 0, 1))   # how nearly opposite the tie the root is
         th_r = SF.theta(p[None])[0]
         over_ear = (p[2] < 0.80) and (0.9 < abs(th_r) < 2.3)
-        swept_left = (p[0] > part_x) and (p[1] < -0.18) and (p[2] > 0.78) and (p[0] - part_x < SWEEP_L_MM * MM)
-        if swept_left:
-            # the short side of the part: combed sideways down over the forehead's corner to the temple (the
-            # reference covers the left forehead corner), then over the ear to the tie like the side hair
-            T = SF.on_skin_at(surf, SWEEP_L_TH, SWEEP_L_Z)
-            E = SF.on_skin_at(surf, 1.62, 0.50)
-            tl = float(np.clip((p[0] - part_x) / (SWEEP_L_MM * MM), 0, 1))
-            z_m = SWEEP_L_MID[1] + 0.10 * (1 - tl)                         # hair nearer the part dips less
-            th_m = th_at_x(surf, (SWEEP_L_MID[0] + 0.05 * tl) * pl['H'], z_m)
+        front = (p[1] < -0.18) and (p[2] > 0.78)
+        sw = (1 if p[0] > part_x else -1) if front and abs(p[0] - part_x) < (SWEEP_L_MM if p[0] > part_x else SWEEP_R_MM) * MM else 0
+        if sw:
+            # either side of the part: combed sideways down over the forehead's corner to the temple, then over the
+            # ear to the tie like the side hair. MEASURED on the reference's front view (solid hair's lower edge by
+            # height): the right of the part crosses 0.75 HH 27 mm from the face's middle and 0.65 at 51 mm; the left
+            # is shorter. (Rounds 1-30 hung the right section down the face as a fringe: a curtain to the chin where
+            # the reference has a sweep and a few strands 1.5 to 4 mm wide.)
+            wid, mid, th_t, z_t = ((SWEEP_L_MM, SWEEP_L_MID, SWEEP_L_TH, SWEEP_L_Z) if sw > 0 else
+                                   (SWEEP_R_MM, SWEEP_R_MID, -SWEEP_R_TH, SWEEP_R_Z))
+            tl = float(np.clip(abs(p[0] - part_x) / (wid * MM), 0, 1))
+            z_E = EAR_EDGE_Z + 0.04 + 0.14 * (1 - tl) ** 2       # the outer hairs lie lowest over the ear (edge at the lobe, measured)
+            E = SF.on_skin_at(surf, sw * 1.62, z_E)
+            z_t = z_t + 0.12 * (1 - tl) ** 2               # and they cross the temple spread over its height, not through one point
+            z_m = mid[1] + 0.10 * (1 - tl) ** 2                    # hair nearer the part dips less; squared, so the bulk
+                                                                   # lies low and the temple is covered solid (round s13:
+                                                                   # a few lines over a bare temple from both sides)
+            th_m = th_at_x(surf, sw * (mid[0] + 0.05 * tl) * pl['H'], z_m)
             p0 = np.array([SF.on_skin_at(surf, th_r + (th_m - th_r) * u, p[2] + (z_m - p[2]) * math.sin(u * math.pi / 2))
                            for u in np.linspace(0, 1, 12)])
-            pm = np.array([SF.on_skin_at(surf, th_m + (SWEEP_L_TH - th_m) * u, z_m + (SWEEP_L_Z - z_m) * u)
+            pm = np.array([SF.on_skin_at(surf, th_m + (th_t - th_m) * u, z_m + (z_t - z_m) * u)
                            for u in np.linspace(0, 1, 6)])
-            p1 = np.array([SF.on_skin_at(surf, SWEEP_L_TH + (1.62 - SWEEP_L_TH) * u, SWEEP_L_Z + (0.50 - SWEEP_L_Z) * u)
+            p1 = np.array([SF.on_skin_at(surf, th_t + (sw * 1.62 - th_t) * u, z_t + (z_E - z_t) * u)
                            for u in np.linspace(0, 1, 8)])
             p0 = np.r_[p0, pm[1:]]
             p2, a2 = surf.arc(unit(E - SF.CENTRE), UG, n=40)
@@ -233,6 +338,9 @@ FRINGE_W_MM = 45.0                    # MEASURED (front view): the fringe sectio
 FRINGE_LOW_Z = 0.67                   # MEASURED (front view): the fringe's lower edge over the forehead, 0.65 H above chin
 SWEEP_L_MM = 50.0                     # MEASURED (front view): the left of the part swept to the temple over this width
 SWEEP_L_MID = (0.20, 0.64)            # MEASURED (front view): the sweep's lowest point over the left forehead corner (x in H from the middle, z HH)
+SWEEP_R_MM = 70.0                     # MEASURED (front view): the part to the right forehead corner
+SWEEP_R_MID = (0.225, 0.65)           # MEASURED (front view): the right sweep's edge, 51 mm from the middle at 0.65 HH
+SWEEP_R_TH, SWEEP_R_Z = 1.15, 0.62    # MEASURED (front view): where it meets the right temple
 SWEEP_L_TH, SWEEP_L_Z = 1.15, 0.68    # MEASURED (front view): where that sweep meets the left temple
 FRINGE_X = (0.175, 0.33)              # MEASURED (front view): the fringe's fall from the face's middle, inner edge over
                                       # the outer eye (0.175 H) to the hair's outer edge (0.33 H)
@@ -255,7 +363,11 @@ FRINGE_TH = (-0.55, -1.00)            # MEASURED (front view): the fringe's fall
                                       # outer hair at the temple (theta round the head's axis, 0 at the front)
 
 
-def fringe_strands(surf, pl, R, roots, n=90):
+FRINGE_N = 6                          # MEASURED (front view, dark runs on the skin by height): 4 to 6 loose strands on the
+                                      # right of the face, each 1.5 to 4 mm wide; 2 to 3 on the left (lock_strands)
+
+
+def fringe_strands(surf, pl, R, roots, n=FRINGE_N):
     """The side-swept fringe left out of the tie: roots along the front hairline right of the part, combed across the
     forehead to the character's right temple, then falling in front of the ear to the measured end. The outer hairs
     (further from the part) droop lowest over the brow, as a combed section's lower edge does."""
@@ -270,6 +382,8 @@ def fringe_strands(surf, pl, R, roots, n=90):
         th0 = SF.theta(p[None])[0]
         z0 = p[2]
         z_low = 0.76 - (0.76 - FRINGE_LOW_Z + 0.06) * t      # outer hairs reach the outer brow (0.61)
+        short = float(SC.unit_hash(SC.point_keys(p[None]), 31)[0]) * 0.22      # each strand its own length (the reference's
+                                                                             # ends are staggered from the cheek to the jaw)
         pts = []
         for s_ in np.linspace(0, 1, 50):
             if s_ < 0.4:
@@ -293,7 +407,7 @@ def fringe_strands(surf, pl, R, roots, n=90):
         # gravity slides off: rounds 17-18), so its whole length is the styled shape and hang() only settles it
         fall = []
         for u in np.linspace(0, 1, 31)[1:]:
-            z = z_low + (z_end + 0.03 * (1 - t) - z_low) * u
+            z = z_low + (z_end + short + 0.03 * (1 - t) - z_low) * u
             x_in = FRINGE_X[0] + (FRINGE_X_MOUTH - FRINGE_X[0]) * u
             xt = -(x_in + (FRINGE_X[1] - x_in) * t) * H
             th = th_at_x(surf, xt, max(z, 0.30))
@@ -305,22 +419,23 @@ def fringe_strands(surf, pl, R, roots, n=90):
     return np.array(out)
 
 
-def wisp_strands(surf, n=8, seed=7):
-    """Loose wisps of a messy bun: short hairs from the lower side and nape hairline that the tie missed, hanging to
-    about the jaw (the reference's side view)."""
+def wisp_strands(surf, n=18, seed=7):
+    """The nape's short hairs that the tie missed: from the nape hairline, hanging down the neck. MEASURED on the
+    reference's side and back views: the solid hair ends at 0.14 to 0.19 HH and thin strands reach the chin's height
+    (0.0), so 15 to 40 mm long, lying on the neck."""
     rng = np.random.default_rng(seed)
     out = []
     for side in (-1, 1):
         for k in range(n):
-            th = side * rng.uniform(2.1, 2.9)        # MEASURED (back view): the wisps hang beside and under the bun
-            z0 = rng.uniform(0.33, 0.45)
-            z1 = rng.uniform(-0.04, 0.12)
+            th = side * rng.uniform(2.0, 3.1)
+            z0 = NAPE_Z + (NAPE_SIDE_Z - NAPE_Z) * (math.pi - abs(th)) / (math.pi - 2.4) + rng.uniform(0.0, 0.05)
+            z1 = z0 - rng.uniform(15, 40) * MM
+            flare = rng.uniform(0.0, 4.0)
             pts = []
             for s_ in np.linspace(0, 1, 24):
                 z = z0 + (z1 - z0) * s_
-                q = SF.on_skin_at(surf, th, max(z, 0.28))
-                q = q + np.array([math.sin(th), -math.cos(th), 0.0]) * (2.0 + 9.0 * s_ + 6 * (z < 0.28)) * MM
-                q[2] = z
+                q = SF.on_skin_at(surf, th, z)
+                q = q + np.array([math.sin(th), -math.cos(th), 0.0]) * (1.5 + flare * s_) * MM
                 pts.append(q)
             out.append(np.array(pts))
     return np.array(out)
@@ -345,12 +460,18 @@ def ear_bump(Q):
     return np.c_[np.sin(th), -np.cos(th), np.zeros_like(th)] * b[:, None]
 
 
-def lock_strands(surf, F, pl, R, n=90):
-    """Face-framing locks left out of the tie: from the front hairline either side of the part, down past the temple
-    to the measured lock end (lock_bottom_above_chin)."""
+LOCK_N = 8                            # MEASURED (side view, left): 8 to 10 loose strands in front of the ear
+LOCK_FWD = (0.05, 0.45)               # MEASURED (side view): their tips fan forward from just in front of the ear to the
+                                      # mouth's corner (radians round the head from where they leave the temple)
+LOCK_END_Z = (-0.05, 0.28)            # MEASURED (side view): the tips end between the jaw and just under the chin
+
+
+def lock_strands(surf, F, pl, R, n=LOCK_N, seed=4):
+    """Loose strands left out of the tie on the short side of the part: off the swept hair at the temple, falling in
+    front of the ear and fanning forward over the cheek, each to its own length."""
     H = pl['H']
-    z_end = R['lock_bottom_above_chin'] * H
     part_x = R['part_offset_from_centre'] * H
+    rng = np.random.default_rng(seed)
     out = []
     for side in (1,):
         for k in range(n):
@@ -358,6 +479,7 @@ def lock_strands(surf, F, pl, R, n=90):
             x0 = part_x + side * (0.02 + 0.06 * t)
             th0 = math.asin(np.clip((x0 - SF.AXIS[0]) / 0.40, -1, 1))
             th_t = side * (1.22 + 0.10 * t)          # in front of the ear (the reference's locks fall there)
+            fwd = rng.uniform(*LOCK_FWD); z_end = rng.uniform(*LOCK_END_Z); lift = rng.uniform(4.0, 12.0)
             pts = []
             for s_ in np.linspace(0, 1, 44):
                 if s_ < 0.35:                         # across the forehead along the hairline to the temple
@@ -365,11 +487,11 @@ def lock_strands(surf, F, pl, R, n=90):
                     th = th0 + (th_t - th0) * (1 - (1 - u) ** 2)
                     z = 0.87 - 0.13 * u ** 1.5
                     off = 3.0 + 2.0 * u
-                else:                                 # down in front of the ear to the lock's end
+                else:                                 # down in front of the ear, drifting forward, to the strand's end
                     u = (s_ - 0.35) / 0.65
-                    th = th_t + side * 0.05 * u
+                    th = th_t - side * fwd * u ** 1.5
                     z = 0.74 + (z_end - 0.74) * u
-                    off = 5.0 + 9.0 * u
+                    off = 5.0 + lift * u
                 q = SF.on_skin_at(surf, th, max(z, 0.30))
                 q = q + np.array([math.sin(th), -math.cos(th), 0.0]) * off * MM
                 q[2] = z
@@ -379,64 +501,82 @@ def lock_strands(surf, F, pl, R, n=90):
 
 
 # ---------------------------------------------------------------- stage 4: the bun, the wound tail
+PIT_MM = 50.0                 # MEASURED (back 3/4 view, contrast raised): the groove round the knob, rim to rim
+KNOB_MM = 40.0                # MEASURED: the back 3/4 view shows a 28 mm knob in shadow, but the side views' outline is one
+                              # smooth dome with no notch (both sides), so the knob fills the groove to within the
+                              # seam: 40 of the groove's 50 mm (round 32 drew 28 and the outline showed a notch)
+KNOB_SINK_MM = 2.0            # EXPERIMENTAL: the knob's top under the ball's pole (the back outline stays one dome)
+BASE_DEG = 140.0              # DERIVED: the band's edge against the head; the ball meets the tie's plane at 149 deg
+BAND_TURNS = 1.08             # MEASURED: one seam on the dome, so one wrap (the end laps the start)
+TRANS_TURNS, KNOB_TURNS, DIVE_TURNS = 0.6, 0.9, 0.3      # EXPERIMENTAL: the end's run into the groove, the knob, the tuck
+BUN_POLE = (-0.10, 0.95, -0.19)  # MEASURED (back and back 3/4 views): the wrap's pole, see bun_form
+BAND_BOX = 0.4                # EXPERIMENTAL: the band's section between a lens (1.0) and a box (0): how full its edges are
+
+
+def bun_dir(bun, th, ph):
+    return (np.cos(th)[:, None] * bun['axis'] + np.sin(th)[:, None] * (np.cos(ph)[:, None] * bun['e1'] + np.sin(ph)[:, None] * bun['e2']))
+
+
+def bun_map(bun, Rr, th, ph, a, b, u, v):
+    """A point of the band's section: u through the band (-1 inside, 1 outside), v across it along the ball's meridian
+    (1 toward the pole). The section is BENT round the ball's centre, so a wide band lies on the ball as a wrap does
+    (a flat section 54 mm wide on a 42 mm ball left the dome as a drum, rounds 7-20)."""
+    return bun['Cb'] + bun_dir(bun, th - v * b / np.maximum(Rr, 1e-6), ph) * ((Rr + a * u) * MM)[:, None]
+
+
 def bun_form(pl, R):
-    """The tail wound round its base as a flattened rope (ribbon). Derived sizes, see the module docstring."""
-    H = pl['H'] * HH_MM                          # mm per H
-    W = R['bun_width_back'] * H                  # MEASURED, mm
-    Hb = R['bun_height_back'] * H
-    D = R['bun_depth_side'] * H
+    """The tail wrapped once round its base as a wide band lying on a ball, its end run into a groove at the back and
+    coiled there as the knob."""
+    H = pl['H'] * HH_MM
+    W = R['bun_width_back'] * H; Hb = R['bun_height_back'] * H; D = R['bun_depth_side'] * H      # MEASURED, mm
     A = N_HAIRS * A_HAIR * (1 - LEFT_OUT) / PHI_BUN          # DERIVED: the tail's section, mm^2
-    V = math.pi / 6 * W * Hb * D                 # DERIVED: the bun's volume as an ellipsoid
-    L = V / A                                    # DERIVED: tail length wound into it
-    # The tail is twisted into a rope and wrapped round the base where the elastic sits (makeup.com "sleek wrapped
-    # bun"; StyleCraze). Measured on the reference (John's correction, 2026-12-07: "the bun is wrong", a drum with a
-    # flat back and a hole): its bun is a BALL from every side (side 78 deep x 92 high, back 84 x 85), about 3/4 of a
-    # sphere standing behind the head, its hairs running in rings round the back-pointing axis, with one outer band
-    # (22 mm showing) and a round knob (35-40 mm) closing the back. That is a rope wound on a sphere:
-    #   Rs = (W + Hb) / 4                 the ball's radius (MEASURED)
-    #   r  = sqrt(A / pi)                 the twisted rope's radius (DERIVED: hair count, shaft, packing): 18 mm, so
-    #                                     the knob, one rope across, is 2 r = 37 mm (measured 35-40)
-    #   Rm = Rs - r                       the sphere the rope's middle line lies on
-    #   one turn moves 2 r PITCH along the meridian, from the ring against the head (the first wrap round the base)
-    #   over the equator to the back pole, where the rope's last half turn is the knob and its end tucks in.
-    # The turns (about 1.5) and the tail's length are results, not inputs. The flat-spiral ribbon of rounds 7-20
-    # (78 mm wide, 17 thick) was the wrong reading of "wrap round the base".
+    # John 2026-12-07 (second correction): "bun is better but still wrong". Read again on the reference with the
+    # contrast raised (diag-s07): from every side the hairs run as circles round the back-pointing axis over the WHOLE
+    # dome, base to a groove 50 mm across, with one seam, and a 28 mm knob sits in the groove. That is one wide band
+    # wrapped once round the base (makeup.com: "wrap the hair around the base where the elastic sits ... hide the
+    # ends"), not a round rope climbing a ball in 1.8 turns (rounds 21-27: two fat rings and a knob standing out).
+    #   Rs      = (W + Hb) / 4                         the ball (MEASURED)
+    #   band    from the groove's rim, asin(PIT / 2 Rs) = 36 deg from the pole, to the base at 140 deg
+    #   an, bm  half thickness and half width: pi an bm = A with bm = half that arc on the band's middle (Rs - an)
+    #   knob    the end, thinned to KNOB / 2 - ring, coiled once in the groove
     Rs = 0.25 * (W + Hb)
-    r_tie = math.sqrt(N_HAIRS * A_HAIR * (1 - LEFT_OUT) / PHI_TIE / math.pi)     # the tied bundle's radius
-    r = math.sqrt(A / math.pi)
-    # wound turns press flat on each other: the section is BUN_FLAT wider along the ball's meridian and as much
-    # thinner through it (same area), which leaves the shallow creases the reference shows; round ropes leave
-    # grooves a full rope radius deep (round 25: a snowman from the side)
-    an, bm = r / BUN_FLAT, r * BUN_FLAT
-    Rm = Rs - an
-    zc = D - Rs                                           # the ball's centre behind the tie, along the axis
-    th0 = math.acos(np.clip((BUN_PRESS * r - zc) / Rm, -1, 1))    # first ring: the rope pressed BUN_PRESS r into the cap
-    th1 = math.asin(np.clip(0.45 * r / Rm, 0, 1))         # last ring: the rope closing on itself at the pole
-    dth = 2 * r * BUN_PITCH / (2 * math.pi * Rm)          # polar angle per radian of winding
-    phi_end = (th0 - th1) / dth
-    turns = phi_end / (2 * math.pi)
-    # the winding runs all the way to the pole ring (the knob closed) and only THEN the end dives in over a last
-    # stretch of TUCK_RAD of winding. (Rounds 21-23 started the tuck at 85% of the winding, where the ring is still
-    # 17 mm across: the knob never closed and the back showed a pit.)
-    nT = 500
-    t = np.linspace(0, phi_end + TUCK_RAD, nT)
-    f = t / t[-1]
-    th = np.maximum(th0 - dth * t, th1)
-    tk = np.clip((t - phi_end) / TUCK_RAD, 0, 1)
-    Rr = Rm - 0.85 * Rm * tk ** 1.2          # the end dives in under the knob's last turn (hidden)
-    axis = pl['axis']
+    r_tie = math.sqrt(N_HAIRS * A_HAIR * (1 - LEFT_OUT) / PHI_TIE / math.pi)
+    th_rim = math.asin(min(1.0, PIT_MM / 2 / Rs)); th_base = math.radians(BASE_DEG)
+    half = 0.5 * (th_base - th_rim)
+    an = 0.5 * (Rs - math.sqrt(max(Rs * Rs - 4 * A / (math.pi * half), 0.0)))        # an (Rs - an) half pi = A
+    Rm = Rs - an; bm = Rm * half
+    th_b = 0.5 * (th_base + th_rim)
+    r_k = 9.0                                              # EXPERIMENTAL: the thinned end's radius (a third of the hair)
+    ring_k = KNOB_MM / 2 - r_k
+    R_k = Rs - KNOB_SINK_MM - r_k
+    th_k = math.asin(ring_k / R_k)
+    zc = D - Rs
+    tB, tC, tD, tE = [2 * math.pi * x for x in np.cumsum([BAND_TURNS, TRANS_TURNS, KNOB_TURNS, DIVE_TURNS])]
+    nT = 700
+    t = np.linspace(0, tE, nT); f = t / tE
+    e = np.clip((t - tB) / (tC - tB), 0, 1); e = e * e * (3 - 2 * e)
+    dv = np.clip((t - tD) / (tE - tD), 0, 1)
+    th = th_b + (th_k - th_b) * e
+    Rr = (Rm + (R_k - Rm) * e) * (1 - 0.7 * dv ** 1.2)
+    sec_a = (an + (r_k - an) * e) * (1 - 0.8 * dv ** 1.5)
+    sec_b = (bm + (r_k - bm) * e) * (1 - 0.8 * dv ** 1.5)
+    # the wrap's pole (where the knob sits) is not the bun's stand-off axis: MEASURED from the knob's place against
+    # the ball's middle in two views (back: 4 mm to the character's right, 8 mm down; back 3/4 left: 25 mm toward the
+    # back), which gives the pole (-0.10, 0.95, -0.19): almost straight back, a little down. The stand-off axis leans
+    # 27 mm to the right with the bun, and the knob sat on the wrong side of the ball from the 3/4 view (round 30).
+    axis = unit(np.array(BUN_POLE))
     dn = np.array([0, 0, -1.0])
-    e1 = unit(dn - axis * (axis @ dn))
-    e2 = np.cross(axis, e1)
-    Cb = pl['G'] + axis * zc * MM
-    X = Cb[None] + (np.outer(Rr * np.cos(th), axis) + np.outer(Rr * np.sin(th) * np.cos(t + BUN_PHASE), e1)
-                    + np.outer(Rr * np.sin(th) * np.sin(t + BUN_PHASE), e2)) * MM
+    e1 = unit(dn - axis * (axis @ dn)); e2 = np.cross(axis, e1)
+    Cb = pl['G'] + pl['axis'] * zc * MM
+    bun = dict(axis=axis, e1=e1, e2=e2, Cb=Cb, stand=pl['axis'])
+    ph = t + BUN_PHASE
+    X = Cb + bun_dir(bun, th, ph) * (Rr * MM)[:, None]
     L = float(np.linalg.norm(np.diff(X, axis=0), axis=1).sum() * HH_MM)
-    sec_a = an * (1 - 0.9 * tk ** 1.5)
-    sec_b = bm * (1 - 0.9 * tk ** 1.5)
-    info = dict(W=W, Hb=Hb, D=D, A=A, V=V, L=L, a=r, b=r, R1=Rm, turns=turns, R_out=Rs, r_tie=r_tie, Rs=Rs, r=r,
-                Rm=Rm, zc=zc, th0_deg=math.degrees(th0), th1_deg=math.degrees(th1), fill=L * A / (4 / 3 * math.pi * Rs ** 3))
-    return dict(X=X, t=t, f=f, a=sec_a, b=sec_b, axis=axis, e1=e1, e2=e2, info=info, Cb=Cb)
+    info = dict(W=W, Hb=Hb, D=D, A=A, L=L, a=an, b=bm, R1=Rm, turns=tD / (2 * math.pi), R_out=Rs, r_tie=r_tie, Rs=Rs,
+                r=math.sqrt(an * bm), Rm=Rm, zc=zc, th_rim_deg=math.degrees(th_rim), th_band_deg=math.degrees(th_b),
+                band_mm=[round(2 * bm, 1), round(2 * an, 1)], knob_ring_mm=ring_k)
+    bun.update(X=X, t=t, f=f, a=sec_a, b=sec_b, Rr=Rr, th=th, ph=ph, info=info)
+    return bun
 
 
 def core_points(pl, bun, step_mm=1.2):
@@ -455,37 +595,29 @@ def core_points(pl, bun, step_mm=1.2):
     return np.concatenate(P), np.concatenate(N)
 
 
-def section_frame(bun, c, T):
-    """The rope's section axes at a point of its middle line: through the ball (its normal, the section's thin way)
-    and along the ball's meridian (its wide way)."""
-    n = unit(c - bun['Cb'])
-    n = unit(n - T * (n @ T))
-    return n, np.cross(T, n)
-
-
 def bun_points(bun, step_mm=1.2):
-    """Points and normals on the rope's surface (elliptical section, a across, b along the axis). The sections are
-    spaced by the OUTER arc, not the middle line: round a tight ring (the knob: ring 8 mm, rope 18 mm) sections a
-    step apart on the middle line stand (1 + r / ring) steps apart on the outside, and the surface showed as
-    separate hoops with the inside seen through them (rounds 21-24's "pit")."""
-    X, axis = bun['X'], bun['axis']
+    """Points and normals on the band's surface. Sections are spaced by the outer arc (a step on the middle line of
+    a tight ring is several steps on its outside: the surface showed as separate hoops, rounds 21-24)."""
+    X = bun['X']
     P, N, F = [], [], []
     seg = np.linalg.norm(np.diff(X, axis=0), axis=1)
     s = np.r_[0, np.cumsum(seg)] * HH_MM
     T_all = unit(np.gradient(X, axis=0))
     kap = np.linalg.norm(np.gradient(T_all, axis=0), axis=1) / np.maximum(np.gradient(s), 1e-9)   # curvature, 1/mm
     q = 0.0
+    sc = lambda x: np.sign(x) * np.abs(x) ** BAND_BOX
     while q < s[-1]:
         k = min(int(np.searchsorted(s, q)), len(X) - 1)
-        c = X[k]
-        T = T_all[k]
-        r_dir, m_dir = section_frame(bun, c, T)
         a, b = bun['a'][k], bun['b'][k]
-        nphi = max(24, int(2 * math.pi * max(a, b) / step_mm))
-        ph = np.linspace(0, 2 * math.pi, nphi, endpoint=False)
-        loc = np.outer(np.cos(ph) * a, r_dir) + np.outer(np.sin(ph) * b, m_dir)
-        nrm = unit(np.outer(np.cos(ph) / a, r_dir) + np.outer(np.sin(ph) / b, m_dir))
-        P.append(c + loc * MM); N.append(nrm); F.append(np.full(nphi, bun['f'][k]))
+        nphi = max(24, int(2.5 * 2 * math.pi * max(a, b) / step_mm))     # (the boxed section bunches its points)
+        al = np.linspace(0, 2 * math.pi, nphi, endpoint=False)
+        one = np.ones(nphi)
+        pt = lambda aa: bun_map(bun, bun['Rr'][k] * one, bun['th'][k] * one, bun['ph'][k] * one, a * one, b * one,
+                                sc(np.cos(aa)), sc(np.sin(aa)))
+        p = pt(al)
+        nrm = unit(np.cross(pt(al + 0.02) - pt(al - 0.02), T_all[k][None]))
+        nrm = nrm * np.sign((nrm * (p - X[k])).sum(1))[:, None]
+        P.append(p); N.append(nrm); F.append(np.full(nphi, bun['f'][k]))
         q += step_mm / (1.0 + max(a, b) * kap[k])
     return np.concatenate(P), np.concatenate(N), np.concatenate(F)
 
@@ -574,7 +706,7 @@ def hang(paths, sdf, set_until_mm=None, passes=4000, seed=0, rest_styled=False):
     return [X[i, :n[i]] for i in range(len(res))], rep
 
 
-FRINGE_LOCKS = 7                      # MEASURED (front view): the reference's fringe reads as about 7 locks over the face
+FRINGE_LOCKS = 6                      # MEASURED (front view): the reference's fringe reads as about 7 locks over the face
 CLUMP = 0.55                          # the creator's clump profile: hairs gather 55% of the way to their lock's middle at
                                       # the tip (render.py, hair-building-guide.md "Drape" 5)
 
@@ -677,8 +809,9 @@ def main():
     t0 = time.time()
     cloud = SF.load_head(a.head)
     body = json.load(gzip.open(a.head))['bodies']['mannequin']
-    hk = SC.arr_key(cloud)
-    surf = SF.Surface(cloud)
+    SF.NAPE_Z, SF.NAPE_SIDE_Z, SF.ON_Z, SF.BEHIND_EAR_Z = NAPE_Z, NAPE_SIDE_Z, NAPE_Z - 0.02, BEHIND_EAR_Z
+    hk = SC.arr_key(cloud, np.array([NAPE_Z, NAPE_SIDE_Z, NAPE_BACK_Y, SKIN_GRID, SKIN_SIGMA, 1.0, BEHIND_EAR_Z]))
+    surf = nape_surface(cloud, cache)
     nrm = np.array(json.load(gzip.open(a.head))['head']['n'], float).reshape(-1, 3)
     head = SC.cached(cache, 'head', [hk, SC.fn_key(head_points)], lambda: head_points(cloud, nrm))
     neck = SC.cached(cache, 'body', [hk, SC.fn_key(body_points)], lambda: body_points(body))
@@ -687,7 +820,7 @@ def main():
     cap = SC.cached(cache, 'cap', [hk, R, SC.fn_key(cap_strands), SC.fn_key(ear_bump), SC.fn_key(th_at_x), SC.arr_key(pl['G'])],
                     lambda: cap_strands(surf, F, pl, R))
     locks = SC.cached(cache, 'locks', [hk, R, SC.fn_key(lock_strands)], lambda: lock_strands(surf, F, pl, R))
-    bun = SC.cached(cache, 'bun', [R, SC.fn_key(bun_form), SC.arr_key(pl['G'], pl['axis'])], lambda: bun_form(pl, R))
+    bun = SC.cached(cache, 'bun', [R, SC.fn_key(bun_form), SC.fn_key(bun_map), SC.arr_key(pl['G'], pl['axis'])], lambda: bun_form(pl, R))
     bunp = SC.cached(cache, 'bun_pts', [SC.fn_key(bun_points), SC.arr_key(bun['X'], bun['a'], bun['b'])],
                      lambda: bun_points(bun))
     capp = SC.cached(cache, 'cap_pts', [SC.fn_key(cap_surface), SC.arr_key(cap['lines'])],
@@ -706,10 +839,10 @@ def main():
     fringep = SC.cached(cache, 'fringe_pts', [SC.fn_key(tube_points), SC.arr_key(*fringe)], lambda: tube_points(fringe, 1.3))
     wispp = SC.cached(cache, 'wisp_pts', [SC.fn_key(tube_points), SC.arr_key(*wisps)], lambda: tube_points(wisps, 0.9))
     lockp = SC.cached(cache, 'lock_pts', [SC.fn_key(tube_points), SC.arr_key(locks)],
-                      lambda: tube_points(locks[::3], 1.6))
-    locks_h, lk_rep = SC.cached(cache, 'locks_hang', [SC.fn_key(hang), SC.arr_key(locks), SC.arr_key(sdf['d'])], lambda: hang(locks[::3], sdf, set_until_mm=[60.0] * len(locks[::3])))
+                      lambda: tube_points(locks, 1.6))
+    locks_h, lk_rep = SC.cached(cache, 'locks_hang', [SC.fn_key(hang), SC.arr_key(locks), SC.arr_key(sdf['d'])], lambda: hang(locks, sdf, set_until_mm=[60.0] * len(locks)))
     lockp = SC.cached(cache, 'lock_pts2', [SC.fn_key(tube_points), SC.arr_key(*locks_h)], lambda: tube_points(locks_h, 1.6))
-    tuck = bunp[2] > 1 - TUCK_RAD / (bun['t'][-1])
+    tuck = bunp[2] > (BAND_TURNS + TRANS_TURNS) / (BAND_TURNS + TRANS_TURNS + KNOB_TURNS + DIVE_TURNS)   # the knob
     corep = SC.cached(cache, 'core_pts', [SC.fn_key(core_points), SC.arr_key(bun['X'])], lambda: core_points(pl, bun))
     sk = head[2] > 0
     layers = [(head[0][~sk], head[1][~sk], 'skin', 1), (head[0][sk], head[1][sk], 'skin', 4), (neck[0], neck[1], 'skin', None),
@@ -718,7 +851,7 @@ def main():
               (lockp[0], lockp[1], 'locks', None), (fringep[0], fringep[1], 'fringe', None),
               (wispp[0], wispp[1], 'wisps', None)]
     global LAST
-    LAST = dict(cloud=cloud, body=body, surf=surf, F=F, pl=pl, cap=cap, bun=bun, fringe=fringe, wisps=wisps,
+    LAST = dict(normals=nrm, cloud=cloud, body=body, surf=surf, F=F, pl=pl, cap=cap, bun=bun, fringe=fringe, wisps=wisps,
                 locks=locks_h, sdf=sdf, layers=layers, cache=cache, R=R)
     if os.environ.get('UPDO_STAGES_ONLY'):
         return
