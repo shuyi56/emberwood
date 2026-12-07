@@ -8,7 +8,7 @@ import sys,json,hashlib,os,time,numpy as np; sys.path.insert(0,'/tmp/wf/ff')
 from scipy.ndimage import map_coordinates,gaussian_filter
 from scipy.interpolate import RegularGridInterpolator
 OUT=sys.argv[1]; os.makedirs(OUT,exist_ok=True)
-HU=219.0; YC=82.0      # mm per head height; the cornea apex's depth ahead of the creator's axis (the face table's frame, build_table.py)
+FULL=int(os.environ.get('FULL','1')); HU=219.0; YC=82.0      # mm per head height; the cornea apex's depth ahead of the creator's axis (the face table's frame, build_table.py)
 def key(*a): h=hashlib.sha1();[h.update(open(x,'rb').read() if isinstance(x,str) and os.path.exists(x) else repr(x).encode()) for x in a]; return h.hexdigest()[:12]
 def cached(name,k,fn):
     f=f'{OUT}/{name}_{k}.npz'
@@ -21,17 +21,17 @@ def vol_sampler(f):
     v=np.load(f); A=v['vol'].astype(np.float64); LO=v['LO']; H=float(v['H'])
     from scipy.ndimage import spline_filter; A=spline_filter(A,3)      # (cubic: a linear lookup's kinks at every voxel showed as ripples on the grid)
     return lambda S: map_coordinates(A,[(S[...,k]-LO[k])/H for k in range(3)],order=3,mode='nearest',prefilter=False)
-def snap(fs,P0,n,lo,hi,step=0.25,prefer=0.0,outward=True):
+def snap(fs,P0,n,lo,hi,step=0.25,prefer=0.0,outward=True,outer=False):
     """the clay's surface along the line P0 + t n: the crossing (inside to outside going along n if outward) nearest t=prefer"""
     T=np.arange(lo,hi+step/2,step); S=P0[...,None,:]+T[:,None]*n[...,None,:]; d=fs(S)
     a,c=d[...,:-1],d[...,1:]; cr=(a<0)&(c>=0) if outward else (a>=0)&(c<0)
     tt=T[:-1]+step*a/np.where(a-c==0,-1e-9,a-c)
-    tt=np.where(cr,tt,np.inf); j=np.argmin(np.abs(tt-prefer),-1); t=np.take_along_axis(tt,j[...,None],-1)[...,0]
+    tt=np.where(cr,tt,np.inf); j=np.argmin(np.abs(tt-prefer),-1) if not outer else np.argmax(np.where(cr,tt,-np.inf),-1); t=np.take_along_axis(tt,j[...,None],-1)[...,0]
     ok=np.isfinite(t); return np.where(ok,t,0.0),ok
 # ---- stage 1: the head grid on the sculpt's head (no ears)
 def head():
     fs=vol_sampler('/tmp/wf/ff/vol_head.npz'); P=to_s(b['P']); N=b['N']; n=np.stack([N[...,0],N[...,2],-N[...,1]],-1)
-    t,ok=snap(fs,P,n,-45,45)
+    t,ok=snap(fs,P,n,-45,45,outer=FULL)      # (full import: the outermost surface, so a ray through the eye's opening lands on the pocket behind it)
     # rays that found no surface (the neck's cut end, the crown's pole): the nearest ring's move carried over
     for j in list(range(t.shape[0]//2,t.shape[0]))+list(range(t.shape[0]//2,-1,-1)):
         bad=~ok[j]
@@ -43,16 +43,17 @@ def head():
     for j in range(jr): t[j]=t[jr]*np.clip(1-np.abs(n[j][:,1])/0.7,0,1)
     t[-1]=t[-2].mean()
     return dict(D=t,ok=ok,S=P+n*t[...,None],n=n,P=P)
-kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,'v5')
+kh=key('/tmp/wf/ff/vol_head.npz','/tmp/wf/ff/base.npz',HU,YC,FULL,'v6')
 H_,hit=cached('head',kh,head); print('head grid', 'cached' if hit else 'built', '| rays without a surface:', int((~H_['ok']).sum()),'| move mm: %.1f to %.1f'%(H_['D'].min(),H_['D'].max()))
 # ---- stage 2: the features taken out (the creator lays its own nose, lips and eye openings on the plain face) and filled
-LM=dict(pupil=48.5,sn=0.0,sto=-20.0,n=40.0,exx=89.1,enh=19.5); KEEP_LIPS=int(os.environ.get('KEEP_LIPS','1')); EYE_AX=json.loads(os.environ.get('EYE_AX','[1,6]'))
+LM=dict(pupil=48.5,sn=0.0,sto=-20.0,n=40.0,exx=89.1,enh=19.5); KEEP_LIPS=int(os.environ.get('KEEP_LIPS','1')); EYE_AX=json.loads(os.environ.get('EYE_AX','[1,6]')); KEEP_NOSE=int(os.environ.get('KEEP_NOSE','1'))
 def plain():
     S=H_['S']; x,z,y=S[...,0],S[...,1],S[...,2]; ax=np.abs(x); front=H_['n'][...,2]>0.2
     nose=(z>LM['sn']-4)&(z<LM['n']+12)&(ax<np.interp(z,[LM['sn'],LM['sn']+14,LM['sn']+24,LM['n'],LM['n']+12],[21,21,14,10,9]))
     lips=(z>LM['sto']-15)&(z<LM['sn']-4)&(ax<28)
     cx=0.5*(LM['exx']/2+LM['enh']); eyes=((ax-cx)/(LM['exx']/4-LM['enh']/2+EYE_AX[0]))**2+((z-LM['pupil'])/EYE_AX[1])**2<1      # (only the eye's opening: the sculpt's orbit and lids' skin kept)
-    hole=(nose|(lips&(not KEEP_LIPS))|eyes)&front
+    hole=((nose&(not KEEP_NOSE))|(lips&(not KEEP_LIPS))|eyes)&front
+    if FULL: hole[:]=False      # (full import: nothing filled, the sculpt's own nose, lips and eyes)      # (the sculpt's own nose kept: John 2026-12-07, the creator's nose read as the old one)
     D=H_['D'].copy()
     A=D.copy(); A[hole]=np.mean(D[front&~hole])
     for _ in range(6000):      # harmonic fill on the grid (rows wrap round the head)
@@ -63,7 +64,7 @@ def plain():
     A=0.5*(A+A[:,::-1][:,list(range(1,A.shape[1]))+[0]] if False else A)
     lipw=gaussian_filter(lips.astype(float),3,mode=['nearest','wrap'])
     return dict(D=A,hole=hole,lipw=np.clip(lipw*1.6,0,1)*(0.0 if KEEP_LIPS else 1.0))      # (the sculpt's own lips kept: the creator's lips relief off)
-kp=key(kh,LM,KEEP_LIPS,EYE_AX,'p6')
+kp=key(kh,LM,KEEP_LIPS,KEEP_NOSE,EYE_AX,FULL,'p8')
 PL,hit=cached('plain',kp,plain); print('plain face', 'cached' if hit else 'built', '| filled vertices:', int(PL['hole'].sum()))
 # ---- stage 3: the ears on the creator's ear layout
 import ear as EARM
@@ -102,10 +103,16 @@ ear=[]
 for side in (-1,1):
     Sc=to_c(EA['S'].reshape(-1,3)*np.array([side,1,1])); ear.append(dict(side=side,P=[round(float(q),5) for q in Sc.ravel()],FL=[round(float(q),3) for q in EA['FL'].ravel()],SH=[round(float(q),3) for q in EA['SH'].ravel()],NT=int(EA['NT']),NC=int(EA['NC'])))
 import base64
+# the sculpt's eye opening, traced slice by slice (x 28 to 37 mm: the opening runs z 41 to 51; medial corner near x 15, lateral near 45):
+# the globe's axis at x 31 (the creator's own eye spacing, 0.14 head heights, is 30.7), z 47.2 (the opening's middle 46.5 plus 0.7,
+# the pupil sitting that far above it for MRD1 4.0 against MRD2 5.4, Rana 2023)
+ex,ez=31.0,47.2
+EYE_APEX=float(os.environ.get('EYE_APEX','-1.5'))      # (the cornea's apex just behind the lids' margins, which stand at 0 to 1 mm)
+eyes_c=dict(x=ex/HU*8.6,z=(ez/HU+zSn)*8.6,apex_y=-(EYE_APEX+YC)/HU*8.6)
 b64=lambda a:base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
 ear=[]
 for side in (-1,1):
     Sc=to_c(EA['S'].reshape(-1,3)*np.array([side,1,1])); ear.append(dict(side=side,P=b64(Sc.astype(np.float32).ravel()),FL=b64((EA['FL'].ravel()*255).round().astype(np.uint8)),SH=b64((EA['SH'].ravel()*255).round().astype(np.uint8)),NT=int(EA['NT']),NC=int(EA['NC'])))
-T=dict(z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,
+T=dict(full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,
        note='The standard sculpt (version 8) retopologized onto the Face Creator: d = each head point\'s move along the plain head\'s normal (int16, dq mm a step, rows z from z0 to z1, columns th from -pi), lw = the lips\' weight (uint8 /255), ears = the creator ear layout (float32 head heights, rows round the outline, columns bowl to rim and back). Built by face-structure/scripts/retopo.py.')
 json.dump(T,open(f'{OUT}/warden-head.json','w'),separators=(',',':')); print('table written', os.path.getsize(f'{OUT}/warden-head.json')//1024,'KB')
