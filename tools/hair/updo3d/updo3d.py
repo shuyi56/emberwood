@@ -48,12 +48,19 @@ LEFT_OUT = 0.04                       # EXPERIMENTAL: share of hair left out of 
 PHI_CAP = 0.30                        # EXPERIMENTAL inside SOURCED range 0.165 loose to 0.5 tight (ponytail recipe)
 PHI_TIE = 0.5                         # SOURCED range: a tight band packs to about 0.5 (ponytail recipe, tie_funnel.py)
 BUN_TILT_DEG = 12.0                   # MEASURED (side view): the bun's back face, top (200,420) to bottom (250,652)
+BUN_FLAT = 1.18                       # EXPERIMENTAL: the wound rope's width over its round radius
+TUCK_RAD = 0.8                        # EXPERIMENTAL: the end's dive under the knob, radians of winding
+BUN_PRESS = 0.6                       # EXPERIMENTAL: the first ring's middle line stands 0.6 r off the tie's plane
+BUN_PITCH = 0.95                      # EXPERIMENTAL: neighbouring turns lie 0.95 rope widths apart (pressed together)
+BUN_PHASE = 2.2                       # MEASURED (back view): where the rope's end comes in, the knob sitting low and to
+                                      # the character's right of the ball's middle
 DOME = 0.35                           # EXPERIMENTAL: outer turn's depth against the inner turn's
 TUCK = 0.15                           # EXPERIMENTAL: share of the tail tucked under the coil's edge
 PHI_BUN = 0.35                        # EXPERIMENTAL: a messy bun is looser than a tie (0.5) and tighter than loose hair
 H_LOCAL_MM = 2.5                      # EXPERIMENTAL: the layer of a sleek pulled-back cap far from the tie
 H_MAX_MM = 14.0                       # cap on the stack next to the tie (the tie itself is inside the bun)
 HAIR_OVER_CROWN_MM = 7.0              # as measure_ref.py
+ROOT_JITTER_MM = 1.6                  # DERIVED: the scalp lattice's spacing
 EAR_DRAPE_Z = 0.62                    # MEASURED (side view): side roots below this height are laid over the ear
 EAR_OUT_MM = 6.0                      # MEASURED, overriding the otoplasty norm (16-22 mm, Open Access Atlas of
                                       # Otolaryngology, "Otoplasty"): the reference's hair runs flush past the ear
@@ -139,6 +146,13 @@ def cap_strands(surf, F, pl, R, n_roots=int(os.environ.get('UPDO_ROOTS', 5000)),
     idx = np.flatnonzero(F['mask'])
     idx = rng.choice(idx, size=min(n_roots, idx.size), replace=False)
     roots = F['P'][idx]
+    # the scalp field's points lie on a Fibonacci lattice: hair grown from them one for one beats against the
+    # renderer's pixels and reads as stripes over the cap (rounds 1-20). Follicles are not on a lattice: each root is
+    # moved by up to one lattice spacing along the skin (scalp 564.6 cm^2 over 21,597 points: 2.6 mm^2 each, 1.6 mm
+    # apart), a fixed draw per root, as render.py's grow_children scatters its children
+    kj = SC.point_keys(roots)
+    jit = (np.c_[SC.unit_hash(kj, 21), SC.unit_hash(kj, 22), SC.unit_hash(kj, 23)] - 0.5) * 2 * ROOT_JITTER_MM * MM
+    roots = surf.point(unit(roots + jit - SF.CENTRE))
     H = pl['H']
     px_ = R['part_offset_from_centre'] * H
     fr = (roots[:, 1] < -0.18) & (roots[:, 0] < px_) & (roots[:, 0] > px_ - FRINGE_W_MM * MM) & (roots[:, 2] > 0.80)
@@ -374,49 +388,55 @@ def bun_form(pl, R):
     A = N_HAIRS * A_HAIR * (1 - LEFT_OUT) / PHI_BUN          # DERIVED: the tail's section, mm^2
     V = math.pi / 6 * W * Hb * D                 # DERIVED: the bun's volume as an ellipsoid
     L = V / A                                    # DERIVED: tail length wound into it
-    # The tail is twisted and wrapped round the base where the elastic sits (makeup.com, "sleek wrapped bun": "wrap the
-    # hair around the base where the elastic sits"; StyleCraze: "wrap it around the ponytail's base"), so the coil
-    # starts at the tie and each turn lies OUTSIDE the one before, flat against the head (an Archimedean spiral), the
-    # end tucked under the outer edge ("hide the ends"). The wound rope is a ribbon of section A = pi a b:
-    #   b (axial half-width) = D / 2                  the coil's depth is one ribbon width (MEASURED depth)
-    #   a (radial half-thickness) = A / (pi b)
-    #   turns n = (R_out - r_tie) / (2 a)             the turns stack outward from the tie's bundle to the outer edge
-    #   L = 2 pi n r_mean                             the tail length that fills it
-    # (the volume balance L A = (pi/4) pi (R_out^2 - r_tie^2) D then holds by itself: an ellipse fills pi/4 of its box)
-    R_out = 0.25 * (W + Hb)
+    # The tail is twisted into a rope and wrapped round the base where the elastic sits (makeup.com "sleek wrapped
+    # bun"; StyleCraze). Measured on the reference (John's correction, 2026-12-07: "the bun is wrong", a drum with a
+    # flat back and a hole): its bun is a BALL from every side (side 78 deep x 92 high, back 84 x 85), about 3/4 of a
+    # sphere standing behind the head, its hairs running in rings round the back-pointing axis, with one outer band
+    # (22 mm showing) and a round knob (35-40 mm) closing the back. That is a rope wound on a sphere:
+    #   Rs = (W + Hb) / 4                 the ball's radius (MEASURED)
+    #   r  = sqrt(A / pi)                 the twisted rope's radius (DERIVED: hair count, shaft, packing): 18 mm, so
+    #                                     the knob, one rope across, is 2 r = 37 mm (measured 35-40)
+    #   Rm = Rs - r                       the sphere the rope's middle line lies on
+    #   one turn moves 2 r PITCH along the meridian, from the ring against the head (the first wrap round the base)
+    #   over the equator to the back pole, where the rope's last half turn is the knob and its end tucks in.
+    # The turns (about 1.5) and the tail's length are results, not inputs. The flat-spiral ribbon of rounds 7-20
+    # (78 mm wide, 17 thick) was the wrong reading of "wrap round the base".
+    Rs = 0.25 * (W + Hb)
     r_tie = math.sqrt(N_HAIRS * A_HAIR * (1 - LEFT_OUT) / PHI_TIE / math.pi)     # the tied bundle's radius
-    b = 0.5 * D
-    a = A / (math.pi * b)
-    turns = (R_out - r_tie) / (2 * a)
-    r_mean = 0.5 * (R_out + r_tie)
-    L = 2 * math.pi * turns * r_mean
-    R1 = r_tie + a
-    info = dict(W=W, Hb=Hb, D=D, A=A, V=V, L=L, a=a, b=b, R1=R1, turns=turns, R_out=R_out, r_tie=r_tie)
-    nT = 400
-    t = np.linspace(0, turns * 2 * math.pi, nT)
+    r = math.sqrt(A / math.pi)
+    # wound turns press flat on each other: the section is BUN_FLAT wider along the ball's meridian and as much
+    # thinner through it (same area), which leaves the shallow creases the reference shows; round ropes leave
+    # grooves a full rope radius deep (round 25: a snowman from the side)
+    an, bm = r / BUN_FLAT, r * BUN_FLAT
+    Rm = Rs - an
+    zc = D - Rs                                           # the ball's centre behind the tie, along the axis
+    th0 = math.acos(np.clip((BUN_PRESS * r - zc) / Rm, -1, 1))    # first ring: the rope pressed BUN_PRESS r into the cap
+    th1 = math.asin(np.clip(0.45 * r / Rm, 0, 1))         # last ring: the rope closing on itself at the pole
+    dth = 2 * r * BUN_PITCH / (2 * math.pi * Rm)          # polar angle per radian of winding
+    phi_end = (th0 - th1) / dth
+    turns = phi_end / (2 * math.pi)
+    # the winding runs all the way to the pole ring (the knob closed) and only THEN the end dives in over a last
+    # stretch of TUCK_RAD of winding. (Rounds 21-23 started the tuck at 85% of the winding, where the ring is still
+    # 17 mm across: the knob never closed and the back showed a pit.)
+    nT = 500
+    t = np.linspace(0, phi_end + TUCK_RAD, nT)
     f = t / t[-1]
-    Rt = R1 + (R_out - a - R1) * f
-    ax = np.full(nT, b)
-    # the tuck: the last TUCK of the length goes in under the outer turn's edge, toward the head, thinning
-    tk = np.clip((f - (1 - TUCK)) / TUCK, 0, 1)
-    Rt = Rt - a * 1.2 * tk ** 1.5
-    ax = ax - 0.45 * b * tk ** 1.5
-    # frame: axis = bun axis; e1 down the head (the tail is wound downward first), e2 = axis x e1
+    th = np.maximum(th0 - dth * t, th1)
+    tk = np.clip((t - phi_end) / TUCK_RAD, 0, 1)
+    Rr = Rm - 0.85 * Rm * tk ** 1.2          # the end dives in under the knob's last turn (hidden)
     axis = pl['axis']
     dn = np.array([0, 0, -1.0])
     e1 = unit(dn - axis * (axis @ dn))
     e2 = np.cross(axis, e1)
-    X = []
-    for k in range(nT):
-        c = pl['G'] + axis * ax[k] * MM + (e1 * math.cos(t[k]) + e2 * math.sin(t[k])) * Rt[k] * MM
-        X.append(c)
-    X = np.array(X)
-    # the section shrinks as the tuck goes in (ends taper)
-    sec_a = a * (1 - 0.5 * tk)
-    sec_b = b * (1 - DOME * f) * (1 - 0.5 * tk)     # outer turns wrap over the side: shallower, so the bun is a dome
-    ax = ax - (b - sec_b) * 0.0 + 0 * f
-    ax = sec_b + 0.0 * ax                          # each turn's section sits on the head
-    return dict(X=X, t=t, f=f, a=sec_a, b=sec_b, axis=axis, e1=e1, e2=e2, info=info)
+    Cb = pl['G'] + axis * zc * MM
+    X = Cb[None] + (np.outer(Rr * np.cos(th), axis) + np.outer(Rr * np.sin(th) * np.cos(t + BUN_PHASE), e1)
+                    + np.outer(Rr * np.sin(th) * np.sin(t + BUN_PHASE), e2)) * MM
+    L = float(np.linalg.norm(np.diff(X, axis=0), axis=1).sum() * HH_MM)
+    sec_a = an * (1 - 0.9 * tk ** 1.5)
+    sec_b = bm * (1 - 0.9 * tk ** 1.5)
+    info = dict(W=W, Hb=Hb, D=D, A=A, V=V, L=L, a=r, b=r, R1=Rm, turns=turns, R_out=Rs, r_tie=r_tie, Rs=Rs, r=r,
+                Rm=Rm, zc=zc, th0_deg=math.degrees(th0), th1_deg=math.degrees(th1), fill=L * A / (4 / 3 * math.pi * Rs ** 3))
+    return dict(X=X, t=t, f=f, a=sec_a, b=sec_b, axis=axis, e1=e1, e2=e2, info=info, Cb=Cb)
 
 
 def core_points(pl, bun, step_mm=1.2):
@@ -435,24 +455,38 @@ def core_points(pl, bun, step_mm=1.2):
     return np.concatenate(P), np.concatenate(N)
 
 
+def section_frame(bun, c, T):
+    """The rope's section axes at a point of its middle line: through the ball (its normal, the section's thin way)
+    and along the ball's meridian (its wide way)."""
+    n = unit(c - bun['Cb'])
+    n = unit(n - T * (n @ T))
+    return n, np.cross(T, n)
+
+
 def bun_points(bun, step_mm=1.2):
-    """Points and normals on the ribbon's surface (elliptical section, a radial, b along the axis)."""
+    """Points and normals on the rope's surface (elliptical section, a across, b along the axis). The sections are
+    spaced by the OUTER arc, not the middle line: round a tight ring (the knob: ring 8 mm, rope 18 mm) sections a
+    step apart on the middle line stand (1 + r / ring) steps apart on the outside, and the surface showed as
+    separate hoops with the inside seen through them (rounds 21-24's "pit")."""
     X, axis = bun['X'], bun['axis']
     P, N, F = [], [], []
     seg = np.linalg.norm(np.diff(X, axis=0), axis=1)
     s = np.r_[0, np.cumsum(seg)] * HH_MM
-    ns = int(s[-1] / step_mm)
-    for q in np.linspace(0, s[-1], ns):
+    T_all = unit(np.gradient(X, axis=0))
+    kap = np.linalg.norm(np.gradient(T_all, axis=0), axis=1) / np.maximum(np.gradient(s), 1e-9)   # curvature, 1/mm
+    q = 0.0
+    while q < s[-1]:
         k = min(int(np.searchsorted(s, q)), len(X) - 1)
         c = X[k]
-        T = unit(X[min(k + 1, len(X) - 1)] - X[max(k - 1, 0)])
-        r_dir = unit(np.cross(T, axis))
+        T = T_all[k]
+        r_dir, m_dir = section_frame(bun, c, T)
         a, b = bun['a'][k], bun['b'][k]
         nphi = max(24, int(2 * math.pi * max(a, b) / step_mm))
         ph = np.linspace(0, 2 * math.pi, nphi, endpoint=False)
-        loc = np.outer(np.cos(ph) * a, r_dir) + np.outer(np.sin(ph) * b, axis)
-        nrm = unit(np.outer(np.cos(ph) / a, r_dir) + np.outer(np.sin(ph) / b, axis))
+        loc = np.outer(np.cos(ph) * a, r_dir) + np.outer(np.sin(ph) * b, m_dir)
+        nrm = unit(np.outer(np.cos(ph) / a, r_dir) + np.outer(np.sin(ph) / b, m_dir))
         P.append(c + loc * MM); N.append(nrm); F.append(np.full(nphi, bun['f'][k]))
+        q += step_mm / (1.0 + max(a, b) * kap[k])
     return np.concatenate(P), np.concatenate(N), np.concatenate(F)
 
 
@@ -675,13 +709,12 @@ def main():
                       lambda: tube_points(locks[::3], 1.6))
     locks_h, lk_rep = SC.cached(cache, 'locks_hang', [SC.fn_key(hang), SC.arr_key(locks), SC.arr_key(sdf['d'])], lambda: hang(locks[::3], sdf, set_until_mm=[60.0] * len(locks[::3])))
     lockp = SC.cached(cache, 'lock_pts2', [SC.fn_key(tube_points), SC.arr_key(*locks_h)], lambda: tube_points(locks_h, 1.6))
-    tuck = bunp[2] > 1 - TUCK
+    tuck = bunp[2] > 1 - TUCK_RAD / (bun['t'][-1])
     corep = SC.cached(cache, 'core_pts', [SC.fn_key(core_points), SC.arr_key(bun['X'])], lambda: core_points(pl, bun))
     sk = head[2] > 0
     layers = [(head[0][~sk], head[1][~sk], 'skin', 1), (head[0][sk], head[1][sk], 'skin', 4), (neck[0], neck[1], 'skin', None),
               (capp[0], capp[1], 'cap', None),
               (bunp[0][~tuck], bunp[1][~tuck], 'bun_wrap', None), (bunp[0][tuck], bunp[1][tuck], 'bun_tuck', None),
-              (corep[0], corep[1], 'tail_base', None),
               (lockp[0], lockp[1], 'locks', None), (fringep[0], fringep[1], 'fringe', None),
               (wispp[0], wispp[1], 'wisps', None)]
     global LAST
