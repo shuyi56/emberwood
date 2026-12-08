@@ -470,7 +470,12 @@ LAYER_TOP_PY = 772.0
 LAYER_TOP_PY = 598.0
 TIER_PY = [598.0, 772.0, 870.0, 993.0]            # above the hem; the first OUT_TIERS flick out, the rest turn in
 OUT_TIERS = 2
-FLICK_R_MM, FLICK_DEG, TURN_R_MM, TURN_DEG = 25.0, 0.0, 60.0, 0.0      # h47 (John: "No bending"): no end turns (were 80 and 55 deg)
+# h48 (John: "From this current settle build the inward curves now"). The settled (hung) lines stay as they are; only
+# the ends of the three lower tiers turn in, each along one arc tangent to where it hangs. Measured on the photo
+# (1.76 px per mm): tier1's end (A_TAIL 505,760 -> 392,872) turns from 24 to 67 deg off vertical over 74 mm (radius
+# about 70 mm); a hem lock (620,1000 -> 458,1123) turns about 55 deg over 115 mm (radius about 115 mm). One arc for
+# all: TURN_R_MM 90, TURN_DEG 60 (REF, the mean). The cheek and shoulder tiers stay straight (no out-flick asked).
+FLICK_R_MM, FLICK_DEG, TURN_R_MM, TURN_DEG = 25.0, 0.0, 90.0, 60.0
 
 
 def end_turn(col, C, u, R_mm, deg):
