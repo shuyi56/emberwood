@@ -18,6 +18,32 @@ import fill_lines as FL
 SC = GD.SC
 sys.modules['__main__'].Collider = GD.Collider
 N, EASE_MM, SKIP_MM = 7, 18.0, 2.0
+# g14, John on g13: "fix the twisting", then "read how to properly build curtain bangs in Blender". The groom rule in
+# both the Blender and XGen guides: a section's hair is one combed flow and its guides never cross (80.lv XGen tips:
+# "avoid intersections of generated hair primitives"); each half of the bang triangle is groomed apart (salon:
+# triangle split down the middle; Blender: one hair object per side, so interpolation never crosses the part).
+# crossings.py on g13: every neighbouring pair crossed over the temple. Cause: the shapes were blended point for point
+# along arc length, and the stroke turns out early and short while the bell turns late and long, so the same share of
+# length is a different part of each shape. Now:
+#  * every shape is a height over the distance out from the part, z(x) (both curves run outward without turning
+#    back), and the blends are taken at the same x: two blends z_a(x), z_b(x) differ by (a - b)(zI - zO), never zero
+#    while the stroke stays below the bell;
+#  * the stroke is kept INSIDE_MM below the bell (a smooth minimum), so the inner hair's flick tucks under the outer
+#    sweep instead of cutting across it (it lies underneath, as the hair from the front of a combed-forward section
+#    does);
+#  * each guide lies LAYER_MM (1.5 mm, a few hair diameters' worth of layer) lower than the one outside it, root to tip, and its clearance is
+#    layered the same way, so the layers never swap in depth (g13 pushed all of them to one 6 mm clearance).
+INSIDE_MM, LAYER_MM = 8.0, 1.5
+
+
+def as_zx(C, sd):
+    """A front-view curve as z over |x| out from the part, |x| made increasing."""
+    x = np.maximum.accumulate(np.abs(C[:, 0])); keep = np.r_[True, np.diff(x) > 1e-5]
+    return x[keep], C[keep, 1]
+
+
+def smin(a, b, k):
+    return -k * np.log(np.exp(-a / k) + np.exp(-b / k))
 
 
 def main():
@@ -39,17 +65,23 @@ def main():
     for name, sd in (('left', -1), ('right', 1)):
         O = to_hh(np.array(TL[name], float))
         Js = J.copy(); Js[:, 0] *= sd                                   # the stroke is on her left; mirrored for her right
-        n = 160; Oa, Ja = FL.arc(O, n), FL.arc(Js, n)
-        Oa_rel, Ja_rel = Oa - Oa[0], Ja - Ja[0]
         PR = FL.part_roots(col, roots, nrm, tr, sd, N)
+        Js = Js + (np.array([PR[-1][0][0], PR[-1][0][2]]) - Js[0])     # from the front root, where he drew it
+        xO, zO = as_zx(FL.arc(O, 400), sd); xI, zI = as_zx(FL.arc(Js, 400), sd)
+        X = np.linspace(0.0, xO[-1], 300)
+        ZO = np.interp(X, xO, zO)                                       # flat over the arch at the part
+        ZI = np.interp(X, xI, zI)
+        past = X > xI[-1]; ZI[past] = ZO[past] + (zI[-1] - np.interp(xI[-1], xO, zO))   # beyond his stroke: alongside the bell
+        ZI = smin(ZI, ZO - INSIDE_MM * GD.MM, 2.0 * GD.MM)               # always under the bell
         fronts[name] = []
         for i in range(N):
             w = i / (N - 1); r0 = PR[i][0]
-            start = (1 - w) * Oa[0] + w * np.array([r0[0], r0[2]])
-            P = start + (1 - w) * Oa_rel + w * Ja_rel
+            Z = (1 - w) * ZO + w * ZI
+            xe = (1 - w) * xO[-1] + w * xI[-1] * 1.15                    # the inner guides end shorter
+            m = X <= xe; P = np.c_[sd * X[m], Z[m]]
             P = FL.arc(P, max(int(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() / (3 * GD.MM)), 10))
-            C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1 - 0.4 * w * FL.T_MAX, lift=FL.LIFT[sd], root=PR[i],
-                                  skip_x=abs(r0[0]) + SKIP_MM * GD.MM, ease_mm=EASE_MM)
+            C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1.0, lift=FL.LIFT[sd], root=PR[i],
+                                  skip_x=abs(r0[0]) + SKIP_MM * GD.MM, ease_mm=EASE_MM, layer_mm=(N - 1 - i) * LAYER_MM)
             G.append(C); R.append(r0); SD.append(sd); fronts[name].append(to_px(P).tolist())
     from scipy.spatial import cKDTree
     gaps = [float(cKDTree(G[i + 1]).query(G[i][5:])[0].min() * 219) for i in range(len(G) - 1) if SD[i] == SD[i + 1]]

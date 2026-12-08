@@ -32,12 +32,12 @@ def hair_point(col, x, z, gap):
     return p
 
 
-def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, root=None, skip_x=0.04, ease_mm=None):
+def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, root=None, skip_x=0.04, ease_mm=None, layer_mm=0.0):
     """lift: multiplies the stand-off over the hairline and the scalp (blended in from z 0.70 to 0.85).
     root_y: when given, the root is the scalp point beside the part nearest this y (its place along the part)."""
     MM = GD.MM
     up = lambda z: 1 + (lift - 1) * float(np.clip((z - 0.70) / 0.15, 0, 1))
-    gap = lambda z: max(np.interp(z, GAP_Z, GAP_MM) * gscale * up(z), 7.0) * MM
+    gap = lambda z: (max(np.interp(z, GAP_Z, GAP_MM) * gscale * up(z), 7.0) + layer_mm) * MM     # layer_mm: this guide's extra height over the layers under it
     z_ap = P2[0, 1]
     # root: on the scalp beside the part (x 4 to 20 mm), the one whose on-base shell point sits under the apex
     ok = (np.sign(roots[:, 0]) == sd) & (np.abs(roots[:, 0]) > 0.003) & (np.abs(roots[:, 0]) < 0.012) & (roots[:, 1] < 0) & (roots[:, 2] > tr)
@@ -64,7 +64,7 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
     C = np.r_[GD.lift_arc(r0, e, F[k], tl, 24), F[k + 1:]]
     C = GD.resample(C, 2 * MM)
     sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-    cl = np.minimum(sC / (15 * MM), 1) * 6 * MM
+    cl = np.minimum(sC / (15 * MM), 1) * (6 + layer_mm) * MM
     for _ in range(20):                          # clear of skin and body, relaxed in small turns
         C[1:] = col.push(C[1:], cl[1:] + 1.5 * MM * (cl[1:] > 0))
         for _ in range(2):
