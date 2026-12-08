@@ -544,12 +544,21 @@ WISP_SPLIT_MM = 15.0            # wisps part over this distance either side of t
 
 LOCK_GUIDES = 5                 # guide curves a lock ("a few guides give the flow"; each is one big clump's centre)
 LOCK_GUIDE_GAP_MM = 6.0         # DRAFT: 5 guides, a 24 mm lock at the brow (b49's was 17 to 32 mm; at 4.5 mm the lock was a 10 mm rope, b51 try 1)
-LOCK_GUIDE_TAPER = 0.5          # DRAFT: the guides close to half that spacing at the tip (a lock narrows, it does not fan)
+LOCK_GUIDE_TAPER = 0.0          # b53: the guides keep their spacing to the tip, so the lock ends as 2 or 3 wisps (measure.json, panel 10:
+                                # 2 to 3 locks a side) and not one rope; at 0.5 her right lock closed to 12 mm and read as a rope with fuzz (John on b52)
+LOCK_EASE_FROM_Z_MM = 160.0     # the easing runs from the brow band down (GAP_BROW_Z_MM[1]); tried from 185 mm (just under the part):
+                                # her left fell to 19 mm where its line starts, her right rose only 35 -> 38 mm
+TURN_HALF = 5                   # the radius is read over 10 mm of line
+LOCK_BRIDGE_MM = 6.0            # off (= LOCK_OFF_MM): standing the line up to 16 mm off the skin made her left worse (39 -> 22 mm), her right 16 -> 26 mm
+LOCK_TURN_R_MM = 75.0           # DRAFT: the least radius where the lock turns down at the temple (front view). b52 had 33 to 39 mm (John: "too
+                                # tight"); his drawn line's three lower points lie on a 150 mm arc, the reference's line then drops vertically
 LOCK_GUIDE_BOW_SD = 0.04        # DRAFT: each guide's own bow, a share of its hanging length: guides differ, so no hair is a copy
 LOCK_GUIDE_KEEP = (0.7, 1.0)    # DRAFT: guides end at different lengths (a graduated lock)
 LOCK_GUIDE_PTS = 64
 SHEET_GUIDES = 6                # guides along the hairline for the sheet above the brow (about one per 8 mm of the 45 mm band)
-LOCK_FLY_SHARE = 0.05           # SOURCED: strays are about 5% of a groom (XGen percent-stray 5, The Rookies groom breakdown)
+UNDER_HANG_Z_MM = 120.0         # below the ear's top
+FACE_LOOSE_Y_MM = -5.0          # in front of the ear (her ear's front edge is about y 0)
+LOCK_FLY_SHARE = 0.0            # John on b52, "get rid of the loose strands": overrides the 5% strays of an XGen groom (The Rookies breakdown)
 
 
 def make_wisps(L, skin, rng, brow_z=GAP_BROW_Z_MM[0] * MM, n=WISPS_PER_LINE):
@@ -897,7 +906,10 @@ def lift_existing_smooth(H, surf, skin_pts):
     # her left framing section's hair: the front band of her left of the part (roots within LEFT_BAND_MM of the
     # hairline, out to LEFT_BAND_X_MM from the part), which ran straight back to the bun, combed into her left lock
     band = (~used & (roots[:, 1] < 0) & (roots[:, 0] > xs + 2 * MM) & (roots[:, 0] < xs + LEFT_BAND_X_MM * MM)
-            & (depth <= LEFT_BAND_MM * MM))
+            & (depth <= LEFT_BAND_MM * MM) & (roots[:, 2] >= GAP_BROW_Z_MM[1] * MM))
+    # b53 (d15): only the band above the temple. Her left hairline drops from 188 mm by the part to 136 mm at the
+    # temple; hair rooted down there had to climb 20 to 50 mm to the lock's start and fold back (a 5 to 10 mm hairpin,
+    # the braided look John circled twice). Above GAP_BROW_Z_MM[1] the roots sit beside the part, as on her right.
     for i in np.where(band)[0]:
         p = cap[i][np.isfinite(cap[i]).all(1)]
         if len(p) >= 3:
@@ -916,11 +928,57 @@ def lift_existing_smooth(H, surf, skin_pts):
     fr_keep = fr_keep[~hm_]
     out = dict(cap=capk[~fr_keep], capfront=capk[fr_keep], under=H['under'], free=H['free'])
     out['free'], j2, r2 = sort(H['free'], 'free')
-    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2, left_band=rep_band)
+    # b53 (John on b52: "get rid of the loose strands and the fuzz on the left behind the main lock"): the loose
+    # strands hanging beside her right cheek, in front of the ear (y < FACE_LOOSE_Y_MM) from the jaw to the brow, go;
+    # her right lock carries the face framing there alone, as on her left
+    def by_cheek(p, sd=-1):
+        q = p[np.isfinite(p).all(1)]
+        m = (sd * q[:, 0] > 40 * MM) & (q[:, 2] > 40 * MM) & (q[:, 2] < 170 * MM) & (q[:, 1] < FACE_LOOSE_Y_MM * MM)
+        return m.sum() > 3
+    kf = np.array([not by_cheek(p) for p in out['free']], bool)
+    out['free'] = out['free'][kf]; r2 += int((~kf).sum())
+    # b54 (John on b53: "the right screen side has those wispy strands behind the lock while the left only has
+    # fuzz"): behind her left lock the face-side hair is the reference's loose cards (part free, clumped into 5 mm
+    # wisps); behind her right it was cap hair (8 mm clumps at 0.35 over a dense layer), which read as fuzz. Her
+    # right cheek's cap hairs go, and her left's loose wisps are mirrored across the face's centre (x = 0) in their
+    # place: panel 10's face framing is symmetric (measure.json, the lock line at 0.40 W either side)
+    kc = np.ones(len(out['cap']), bool)              # b55: the cap hair by her right cheek stays (d16: it was not the fuzz)
+    mir = np.array([p for p in out['free'] if by_cheek(p, 1)])
+    if len(mir):
+        mir = mir * np.array([-1.0, 1.0, 1.0])
+        n = max(out['free'].shape[1], mir.shape[1])
+        padf = lambda A: np.concatenate([A, np.full((len(A), n - A.shape[1], 3), np.nan)], 1) if A.shape[1] < n else A
+        out['free'] = np.concatenate([padf(out['free']), padf(mir)])
+    out['cap'] = out['cap'][kc]
+    rep_cheek = dict(cap_cheek_removed=int((~kc).sum()), wisps_mirrored=len(mir))
+    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2, left_band=rep_band, **rep_cheek)
     Lk = list(Lk) + joined
     r_under = H['under'][:, 0]
     ku = cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM
     out['under'] = H['under'][ku]
+    # b55 (d16, John: the fuzz behind her right lock, raised three times): 128 hairs of the rooted inner layer, rooted
+    # at her right sideburn, followed the reference's hanging card down past the jaw (tips at z 13 mm), a 12 x 25 mm
+    # slab of fine hair at the cheek; on her left the same roots all run back to the bun. A sideburn hair that ends in
+    # front of the ear, below UNDER_HANG_Z_MM and away from the bun, takes the line of the nearest-rooted hair of the
+    # other side that does reach the bun, mirrored about x = 0 and eased from its own root over 25 mm.
+    U = out['under'].copy(); ur = U[:, 0]
+    ut = np.array([p[np.isfinite(p).all(1)][-1] for p in U])
+    bun_c = np.median(ut[np.abs(ur[:, 0]) < 30 * MM], 0)          # where the layer's hair ends: at the bun
+    hang = (ut[:, 1] < 20 * MM) & (ut[:, 2] < UNDER_HANG_Z_MM * MM) & (np.linalg.norm(ut - bun_c, axis=1) > 80 * MM) & (np.abs(ur[:, 0]) > 50 * MM)
+    n_back = 0
+    for sd in (-1, 1):
+        hs = np.where(hang & (sd * ur[:, 0] > 0))[0]
+        don = np.where(~hang & (sd * ur[:, 0] < 0))[0]
+        if not len(hs) or not len(don):
+            continue
+        dt = cKDTree(ur[don] * np.array([-1.0, 1.0, 1.0]))
+        for i in hs:
+            q = U[don[dt.query(ur[i])[1]]]; q = q[np.isfinite(q).all(1)] * np.array([-1.0, 1.0, 1.0])
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+            q = q + (ur[i] - q[0]) * (1 - _ss(sl / (25 * MM)))[:, None]
+            q = skin.onto(q, np.full(len(q), 0.5 * MM), push_only=True); q[0] = ur[i]
+            m = min(len(q), U.shape[1]); U[i] = np.nan; U[i, :m] = q[:m]; n_back += 1
+    out['under'] = U; rep_stray['under_sideburn_to_bun'] = n_back
     n = max(len(p) for p in Lk); A = np.full((len(Lk), n, 3), np.nan)
     for i, p in enumerate(Lk):
         A[i, :len(p)] = p
@@ -948,27 +1006,81 @@ def lift_existing_smooth(H, surf, skin_pts):
                 L[k, 1] = fy - 1.0 * MM
         for _ in range(20):
             L[1:-1] = 0.25 * L[:-2] + 0.5 * L[1:-1] + 0.25 * L[2:]
-        i0 = int(np.argmin(np.linalg.norm(L - r0, axis=1)))
+        below = np.where(L[:, 2] <= r0[2] - 3 * MM)[0]               # b53: joined below its root, never above (d15)
+        i0 = int(below[np.argmin(np.linalg.norm(L[below] - r0, axis=1))]) if len(below) else int(np.argmin(np.linalg.norm(L - r0, axis=1)))
         P = L[i0:]; sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         return P + (r0 - P[0]) * (1 - _ss(sl / (25 * MM)))[:, None]
     lr = np.array([p[0] for p in Lk]); lside = np.array([np.sign(p[-1][0]) for p in Lk]).astype(int)
     grng = np.random.default_rng(51); G_, gs = [], []
+    def ease_turn(L, k0, R):
+        # 1-2-1 passes below the brow until the front view's least radius (10 mm baseline) reaches R, held off the skin
+        def rmin(Q):                                 # over the turn at the temple only, z 90 to 170 mm (the tip's outward curl is the reference's)
+            a, b, c = Q[:-2 * TURN_HALF:2, [0, 2]], Q[TURN_HALF:-TURN_HALF:2, [0, 2]], Q[2 * TURN_HALF::2, [0, 2]]
+            A = np.linalg.norm(b - c, axis=1); B = np.linalg.norm(a - c, axis=1); C = np.linalg.norm(a - b, axis=1)
+            s2 = (A + B + C) / 2; ar = np.sqrt(np.maximum(s2 * (s2 - A) * (s2 - B) * (s2 - C), 1e-18))
+            r = A * B * C / (4 * ar); z = b[:, 1]
+            m = (z > 90 * MM) & (z < 170 * MM)
+            return r[m].min() / MM if m.any() else 1e9
+        def rpt(Q):                                  # per point of Q, the 10 mm radius (1e9 outside the turn)
+            r = np.full(len(Q), 1e9)
+            aa, bb, cc = Q[:-2 * TURN_HALF, [0, 2]], Q[TURN_HALF:-TURN_HALF, [0, 2]], Q[2 * TURN_HALF:, [0, 2]]
+            A = np.linalg.norm(bb - cc, axis=1); B = np.linalg.norm(aa - cc, axis=1); C = np.linalg.norm(aa - bb, axis=1); s2 = (A + B + C) / 2
+            r[TURN_HALF:-TURN_HALF] = A * B * C / (4 * np.sqrt(np.maximum(s2 * (s2 - A) * (s2 - B) * (s2 - C), 1e-18)))
+            r[(Q[:, 2] <= 90 * MM) | (Q[:, 2] >= 170 * MM)] = 1e9
+            return r
+        # A lock bridges a hollow instead of following it (a hair's bending stiffness spans concave skin: the
+        # 4.5 mm a lone hair holds a shape over, many times over for a lock). Smoothing alone pulled the line into
+        # the temple and the push off the skin put the corner back (her right: 22 -> 17 mm in 400 rounds), so where
+        # the turn is still tighter than R the line stands farther off the skin, up to LOCK_BRIDGE_MM.
+        L = L.copy(); r_in = rmin(L[k0:]); off = np.full(len(L) - k0, FS.LOCK_OFF_MM * MM)
+        for it in range(400):
+            if rmin(L[k0:]) >= R:
+                break
+            for _ in range(10):
+                L[k0:-1] = 0.25 * L[k0 - 1:-2] + 0.5 * L[k0:-1] + 0.25 * L[k0 + 1:]
+            off[rpt(L[k0:]) < R * MM] += 0.5 * MM
+            for _ in range(10):
+                off[1:-1] = 0.25 * off[:-2] + 0.5 * off[1:-1] + 0.25 * off[2:]
+            off = np.clip(off, FS.LOCK_OFF_MM * MM, LOCK_BRIDGE_MM * MM)
+            L[k0:] = skin.onto(L[k0:], off, push_only=True)
+        Q = L[k0:]; aa, bb, cc = Q[:-2 * TURN_HALF:2, [0, 2]], Q[TURN_HALF:-TURN_HALF:2, [0, 2]], Q[2 * TURN_HALF::2, [0, 2]]
+        A = np.linalg.norm(bb - cc, axis=1); B = np.linalg.norm(aa - cc, axis=1); C = np.linalg.norm(aa - bb, axis=1); s2 = (A + B + C) / 2
+        r = A * B * C / (4 * np.sqrt(np.maximum(s2 * (s2 - A) * (s2 - B) * (s2 - C), 1e-18))); r[(bb[:, 1] <= 90 * MM) | (bb[:, 1] >= 170 * MM)] = 1e9
+        print('lock turn: least radius %.0f -> %.0f mm in %d rounds, at x %.0f z %.0f; line z %.0f to %.0f' % (r_in, rmin(L[k0:]), it, *(bb[np.argmin(r)] / MM), Q[0, 2] / MM, Q[-1, 2] / MM))
+        return L
     for sd in (-1, 1):
-        L = frame_locks.centres[(sd, 1)]
+        L0 = frame_locks.centres[(sd, 1)]
+        kb0 = max(1, int(np.where(L0[:, 2] < LOCK_EASE_FROM_Z_MM * MM)[0][0]))
+        L = frame_locks.centres[(sd, 1)] = ease_turn(L0, kb0, LOCK_TURN_R_MM)
         sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
         below = np.where(L[:, 2] < GAP_BROW_Z_MM[0] * MM)[0]; kb = int(below[0])
         u = np.clip((sl - sl[kb]) / (sl[-1] - sl[kb]), 0, 1)
         _, B, _ = pt_frame(L, skin.c)
         rs = lr[lside == sd]; rt = cKDTree(rs)
+        # b56 (d17, John on b55: "bad twist"): roots in order ACROSS the lock, along the binormal B the guides are
+        # spread on (read at the line's point nearest each root), so guide k, the k-th offset, takes the k-th root and
+        # no two guides cross. Ordered by distance from the part, the highest root at the part took the innermost line
+        # and the four guides there crossed in their first 20 mm; Interpolate Curves then blended across them (a twist).
+        jn = cKDTree(L).query(rs)[1]
+        across = np.einsum('ij,ij->i', rs - L[jn], B[jn]); oa = np.argsort(across)
+        ro = rs[oa]; ra = across[oa]
         for k in range(LOCK_GUIDES):
-            acr = (k - (LOCK_GUIDES - 1) / 2) * LOCK_GUIDE_GAP_MM * MM
+            # and each guide is the line moved across by its own root's place across the lock (within the old 24 mm
+            # spread), so it starts beside its root instead of reaching over the others to a fixed offset
+            kq = int((k + 0.5) / LOCK_GUIDES * (len(ro) - 1))
+            acr = float(np.clip(ra[kq], -0.5 * (LOCK_GUIDES - 1) * LOCK_GUIDE_GAP_MM * MM, 0.5 * (LOCK_GUIDES - 1) * LOCK_GUIDE_GAP_MM * MM))
             Qg = L + B * (acr * (1 - LOCK_GUIDE_TAPER * u))[:, None]
             Qg = Qg + B * (grng.normal(0, LOCK_GUIDE_BOW_SD) * (sl[-1] - sl[kb]) * np.sin(np.pi * u))[:, None]
             Qg[kb:] = skin.onto(Qg[kb:], np.full(len(Qg) - kb, FS.LOCK_OFF_MM * MM), push_only=True)
             for _ in range(10):
                 Qg[1:-1] = 0.25 * Qg[:-2] + 0.5 * Qg[1:-1] + 0.25 * Qg[2:]
             Qg = Qg[sl <= sl[kb] + grng.uniform(*LOCK_GUIDE_KEEP) * (sl[-1] - sl[kb])]
-            r0 = rs[rt.query(Qg[0])[1]]; s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qg, axis=0), axis=1))]
+            # b53 (d15): each guide from a root of its own across this side's roots, joining the line at its nearest
+            # point BELOW the root: a guide that joined above its root climbed and folded back (her left's hairpin)
+            r0 = ro[kq]
+            below = np.where(Qg[:, 2] <= r0[2] - 3 * MM)[0]
+            i0 = int(below[np.argmin(np.linalg.norm(Qg[below] - r0, axis=1))]) if len(below) else 0
+            Qg = Qg[i0:]; s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qg, axis=0), axis=1))]
             G_.append(resamp(Qg + (r0 - Qg[0]) * (1 - _ss(s2 / (25 * MM)))[:, None])); gs.append(sd)
         # the sheet above the brow: guides rooted along the hairline where this side's lock hairs are rooted, each
         # farther from the part lying higher toward the hairline, all running into the lock below the brow

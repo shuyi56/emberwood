@@ -137,7 +137,7 @@ def main():
                 v_ = np.array(o0['p']).reshape(-1, 3); Ps.append(v_); Fs.append(np.array(o0['f']).reshape(-1, 3) + n0); n0 += len(v_)
             mm_ = trimesh.Trimesh(np.concatenate(Ps), np.concatenate(Fs), process=False)
             rs = np.random.RandomState(4); np.random.seed(4)
-            skin_pts, fi = trimesh.sample.sample_surface(mm_, 200000); skin_pts = np.asarray(skin_pts); skin_nrm = mm_.face_normals[fi]
+            skin_pts, fi = trimesh.sample.sample_surface(mm_, 200000, seed=4)   # seeded (b55, d16): trimesh draws from its own generator, not np.random, so every rebuild moved the locks up to 23 mm; skin_pts = np.asarray(skin_pts); skin_nrm = mm_.face_normals[fi]
             skin_key = hashlib.sha1(open(a.head_mesh, 'rb').read()).hexdigest()
         def hairs():
             out = {}
