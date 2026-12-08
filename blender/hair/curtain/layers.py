@@ -181,7 +181,7 @@ def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
     return P
 
 
-def ropes(col, heads, roots, zend, kind):
+def ropes(col, heads, roots, zend, kind, natural=False):
     """guides.long_guides' start ropes from where each line leaves the head: the front hair in front of the shoulder,
     spread from the neck (face side) to the shoulder's edge (crown side) (REF: the photo's front hair lies from hem x
     0.20 H by the neck out to sflick 0.71 H), the back hair down the back; then hung, cut to its layer and flicked."""
@@ -209,6 +209,8 @@ def ropes(col, heads, roots, zend, kind):
         bias = np.c_[np.zeros(n), np.full(n, 0.04), np.zeros(n)]; flare = None
     else:
         bias = np.c_[np.zeros(n), np.full(n, -0.06), np.zeros(n)]; flare = np.full(n, GD.FLARE_EXTRA)
+    if natural:                                          # h47: gravity and contact only
+        bias = None; flare = None
     P = hang(P, Hm, col, clear, bias=bias, flare=flare)
     out = []
     for i in range(n):
@@ -216,7 +218,7 @@ def ropes(col, heads, roots, zend, kind):
         below = np.where(C[:, 2] < zend[i])[0]; below = below[below > held[i]]
         C = C[:below[0] + 1] if len(below) else C
         nf = max(int(GD.TIP_LEN / GD.SEG), 3)          # guides.long_guides' flick: the end out and up (round brush). STYLE
-        if len(C) > nf + 4:
+        if len(C) > nf + 4 and not natural:
             o = np.array([C[-1, 0], C[-1, 1] - (0.05 if kind == 'back' else 0.0), 0.0]); o /= np.linalg.norm(o) + 1e-9
             w = np.linspace(0, 1, nf) ** 2
             C = C.copy(); C[-nf:] += (w[:, None] * (o[None] * 0.9 + np.array([0, 0, 0.5]))) * GD.TIP_LEN * 0.55
@@ -468,7 +470,7 @@ LAYER_TOP_PY = 772.0
 LAYER_TOP_PY = 598.0
 TIER_PY = [598.0, 772.0, 870.0, 993.0]            # above the hem; the first OUT_TIERS flick out, the rest turn in
 OUT_TIERS = 2
-FLICK_R_MM, FLICK_DEG, TURN_R_MM, TURN_DEG = 25.0, 80.0, 60.0, 55.0
+FLICK_R_MM, FLICK_DEG, TURN_R_MM, TURN_DEG = 25.0, 0.0, 60.0, 0.0      # h47 (John: "No bending"): no end turns (were 80 and 55 deg)
 
 
 def end_turn(col, C, u, R_mm, deg):
@@ -566,7 +568,7 @@ def fan_front(G, col):
     return G
 
 
-def layer_cut(col, G, R, apex, z_top, levels, ear_y):
+def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0):
     """Cut every line by the 180 deg rule, to the photo's tiers, and turn its end. L_top: the arc length of the line
     rooted nearest the apex down to z_top."""
     k = int(np.argmin([np.linalg.norm(r - apex) for r in R]))
@@ -591,13 +593,15 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y):
         n = int(np.searchsorted(sC, dist[i])) + 1
         tier_of[i] = int(np.argmin(np.abs(np.array(levels) - C[n - 1, 2]))) if n < len(C) else nt - 1
     out, tips, tiers = [], [], []
-    G = fan_front([bridge_front(C, GD.HC[2] - 10 * MM) for C in G], col)
-    G = [np.r_[C[:3], col.push(C[3:], 3 * MM)] for C in G]
+    # h47: bridge_front and fan_front (h46) are no longer applied: the hung lines need neither
     for C, r, ti in zip(G, R, tier_of):
         if ti < len(levels):
             b = np.where(C[:, 2] < levels[ti])[0]; b = b[b > 8]
             if len(b): C = C[:b[0] + 1]
             else: ti = len(levels)
+        if ti == len(levels):                            # h47: hung straight, the drawn lengths overshoot the photo's hem
+            b = np.where(C[:, 2] < z_hem)[0]; b = b[b > 8]
+            if len(b): C = C[:b[0] + 1]
         tip = C[-1]; sx = np.sign(tip[0]) if abs(tip[0]) > 1e-6 else 1.0
         if ti < OUT_TIERS:
             o = np.array([tip[0], tip[1], 0.0]); o /= np.linalg.norm(o) + 1e-9
@@ -636,6 +640,23 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
                 up = P2[:, 1] > ze; P2[up, 1] = ze + (P2[up, 1] - ze) * (zt - ze) / (zm - ze)
             G.append(lay_front(col, P2, r0, n0, red[sd], wb)); R.append(r0); SD.append(sd)
         nf0 = len(G) - len(sf)
+        # h47 (John, after the twist came back: "Let the hair settle naturally", "No bending"). Section cuts of h46's
+        # built hair: the front hair is one sheet 3 to 9 mm thick whose axis in top view turns 83 -> 53 -> 76 deg from
+        # the ear to the chest as it wraps round the shoulder, its inner edge 17 mm (z 20) to 84 mm (z -120) outside
+        # the photo's. Every path below the head was drawn (the photo family's sweep, the fan, the end turns), not
+        # hung. Now each front line keeps only what lies on the head and is hung from there as an inextensible rope
+        # under gravity with contact on head and body (ropes/hang, as the back always was), with no forward bias, no
+        # flare and no flick. Its length is the drawn line's own.
+        for j in range(nf0, len(G)):
+            C = G[j]; Rh, r = col.head_r(C - GD.HC)
+            off = np.where(((r - Rh) > (shell_mm(C[:, 2]) + 4.0) * MM) & (C[:, 2] < GD.HC[2]))[0]
+            k = int(off[0]) if len(off) else len(C) - 1
+            G[j] = (C[:max(k, 8)], float(np.linalg.norm(np.diff(C, axis=0), axis=1).sum()))
+        heads = [g[0] for g in G[nf0:]]; lens = [g[1] for g in G[nf0:]]
+        hung = ropes(col, heads, R[nf0:], np.full(len(heads), to_z(1127.0) - 0.3), 'front', natural=True)
+        for j, (C, L) in enumerate(zip(hung, lens)):
+            sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+            G[nf0 + j] = C[:max(int(np.searchsorted(sC, L)) + 1, 8)]
         edge = edge_lines(col, roots, nrm, bang_roots[np.sign(bang_roots[:, 0]) == sd], G[nf0], R[nf0], *bang_gr[sd])
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
         Hs, Rs = [], []
@@ -654,7 +675,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             G.append(C); R.append(r); SD.append(sd)
         n_side = n_main + len(subs)
         apex = S[np.argmax(S[:, 2])]
-        cut, L_top, tips, tiers = layer_cut(col, G[-n_side:], R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y)
+        cut, L_top, tips, tiers = layer_cut(col, G[-n_side:], R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y, to_z(1127.0))
         G[-n_side:] = cut
         INFO[str(sd)] = dict(front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
                              tier_lines=[int((tiers == i).sum()) for i in range(len(TIER_PY) + 1)], tier_z_mm=[round(float(to_z(p)) / MM) for p in TIER_PY], ear_s_mm=round(s_ear, 1))
