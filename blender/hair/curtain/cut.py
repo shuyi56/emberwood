@@ -27,7 +27,17 @@ BROW_TAIL_X_MM = 50.0     # the brow's tail: 7 mm past the eyeball's lateral edg
 BROW_Z_MM = 139.0         # brow height: 10 mm over the eye opening's top (0.589 HH = 129 mm)
 SNIP_MM, POINT_MM, RIBBON_MM, SEED = 3.0, 6.0, 25.0, 20261219     # RIBBON_MM: a section pinched between two fingers
 NS = 120
-FRONT_LEN_MM = 191.2     # the front-of-part guide's length in g17 (John's approved g16 inner length)
+FRONT_LEN_MM = 191.2     # h19: the front-of-part guide's length in g17 (John's approved g16 inner length)
+# h20: calibrate on the longest hair instead: the apex hair keeps the photo bell's full length to its flick tip (the
+# g17 outer guide, 246 mm), since the bell's outline is the ground truth and the guides no longer carry the flick
+# h20b: 246 mm put the longest tip at z 22 mm, 52 mm under the photo's flick tip (z 74 mm), because a straight fall
+# plus an end curl hangs lower than the bell's own curve. The apex hair is shortened by 52 / cos 16 deg (the fall's
+# lean) = 54 mm, to 192 mm, so the longest tip lands at the photo's flick height. Check: the shortest hair then ends
+# about 54 mm higher, near the cheekbone, which is where straight-hair curtain bangs start (Curl Centric:
+# "cheekbone height or just below").
+# Result: the longest tips rose to z 62 to 69 mm, but the 80 mm curl then starts near the brow on the shortest hairs
+# (140 mm) and they flick out at eye level: worse. Reverted to 246 mm; the next step is the curl's length, not this.
+CALIBRATE, OUTER_LEN_MM = 'apex', 246.0
 
 
 def surface_paths(mesh, roots, T):
@@ -73,7 +83,8 @@ def main():
         gi = np.where(S == sd)[0]
         front = gi[np.argmin(np.abs(R[gi, 0]) * 10 + R[gi, 2])]    # the part's front root (smallest |x|, lowest)
         path = lambda roots: np.linalg.norm(np.diff(surface_paths(mesh, roots, T), axis=1), axis=2).sum(1)
-        C = FRONT_LEN_MM / 1000 - path(R[front][None])[0]
+        apex = gi[np.argmax(R[gi, 2])]
+        C = (OUTER_LEN_MM / 1000 - path(R[apex][None])[0]) if CALIBRATE == 'apex' else (FRONT_LEN_MM / 1000 - path(R[front][None])[0])
         m = CS == sd
         L = path(CR[m]) + C
         # place across the pinched ribbon: the root's offset square to its comb line's mean direction, in the front view

@@ -71,10 +71,55 @@ def curves(bpy, name, G, radius, mat):
 # styled hair); Trim feathers the ends; an 80 um shaft (radius 0.04 mm).
 HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5), clump2=dict(mm=3.0, factor=0.3, shape=0.6, tip_mm=0.6),
             noise_mm=0.3, noise_scale=18.0, trim_mm=2.0, radius_mm=0.04,
+            # h20: the end of every hair curls as the photo's flick turns (the outer bell John approved, picture's right:
+            # 71 deg, from 16 deg off vertical where nested.fall_only cuts it to 87 deg at its tip, over its last 80 mm of
+            # front-view arc), outward and a little forward
+            curl=dict(deg=71.0, mm=80.0, forward=0.2),
             # h19: the gather (h18) is gone; the ends are cut (cut.py): each hair trimmed to min(cut, own length) less its
             # point-cut notch, read from the roots' attributes. trim_mm no longer used.
 )
 HAIR_LIB = 'procedural_hair_node_assets.blend'
+
+
+def curl_ends(N, Lk, geo, sd, c):
+    """Bend the last c['mm'] of every hair by c['deg'] at constant curvature, outward (sd x, a little forward), keeping
+    its length: offset = perp (1 - cos kt)/k + tangent (sin kt / k - t), t the arc past the curl's start."""
+    F = c['mm'] / 1000.0; k = math.radians(c['deg']) / F
+    def math_(op, a, b=None):
+        n = N.new('ShaderNodeMath'); n.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None: continue
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: Lk.new(v, n.inputs[i])
+        return n.outputs[0]
+    def vmath(op, a, b=None, sc=None):
+        n = N.new('ShaderNodeVectorMath'); n.operation = op
+        Lk.new(a, n.inputs[0])
+        if b is not None:
+            if isinstance(b, tuple): n.inputs[1].default_value = b
+            else: Lk.new(b, n.inputs[1])
+        if sc is not None:
+            if isinstance(sc, (int, float)): n.inputs['Scale'].default_value = sc
+            else: Lk.new(sc, n.inputs['Scale'])
+        return n.outputs['Value'] if op in ('DOT_PRODUCT', 'LENGTH') else n.outputs['Vector']
+    sp = N.new('GeometryNodeSplineParameter'); sl = N.new('GeometryNodeSplineLength')
+    t = math_('MAXIMUM', math_('SUBTRACT', sp.outputs['Length'], math_('SUBTRACT', sl.outputs['Length'], F)), 0.0)
+    # h20 fix: one frame per hair, the tangent where its curl starts (each point's own tangent made kinks, turns of 50
+    # to 117 deg instead of 71)
+    ix = N.new('GeometryNodeInputIndex'); od = N.new('GeometryNodeFieldOnDomain'); od.data_type = 'INT'; od.domain = 'CURVE'
+    Lk.new(ix.outputs[0], od.inputs[0])
+    sc_ = N.new('GeometryNodeSampleCurve'); sc_.mode = 'LENGTH'; sc_.use_all_curves = False
+    Lk.new(geo, sc_.inputs['Curves']); Lk.new(math_('MAXIMUM', math_('SUBTRACT', sl.outputs['Length'], F), 0.0), sc_.inputs['Length'])
+    Lk.new(od.outputs[0], sc_.inputs['Curve Index'])
+    T = vmath('NORMALIZE', sc_.outputs['Tangent'])
+    out = N.new('FunctionNodeInputVector'); out.vector = (float(sd), -c['forward'], 0.0)
+    perp = vmath('NORMALIZE', vmath('SUBTRACT', out.outputs[0], vmath('SCALE', T, sc=vmath('DOT_PRODUCT', out.outputs[0], T))))
+    kt = math_('MULTIPLY', t, k)
+    a = math_('DIVIDE', math_('SUBTRACT', 1.0, math_('COSINE', kt)), k)
+    b = math_('SUBTRACT', math_('DIVIDE', math_('SINE', kt), k), t)
+    off = vmath('ADD', vmath('SCALE', perp, sc=a), vmath('SCALE', T, sc=b))
+    spn = N.new('GeometryNodeSetPosition'); Lk.new(geo, spn.inputs['Geometry']); Lk.new(off, spn.inputs['Offset'])
+    return spn.outputs[0]
 
 
 def hair_bangs(bpy, d, P=HAIR):
@@ -128,6 +173,7 @@ def hair_bangs(bpy, d, P=HAIR):
         tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
         tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
         Lk.new(o, tn.inputs[0]); Lk.new(sb.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
+        o = curl_ends(N, Lk, o, sd, P['curl'])
         o = grp('Set Hair Curve Profile', o, {'Radius': P['radius_mm'] * mm, 'Shape': 0.3})
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])

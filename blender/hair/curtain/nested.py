@@ -42,6 +42,23 @@ def soften(P, min_r):
     return Q, sig
 
 
+# h20 (John chose "flick at each hair's end"): the guides carry only the fall. The bell is cut where it starts to turn
+# into the flick (the first point past its straightest stretch whose direction has turned TURN_DEG further out) and
+# carried on straight for EXTEND_MM, so every guide reaches past the longest cut near it. The haircut (cut.py) sets
+# each hair's length and build.py curls the end of every hair as the photo's flick turns (cut, then round-brush: Behind
+# the Chair "round-brush the final shape").
+FALL_ONLY, TURN_DEG, EXTEND_MM = True, 4.0, 150.0
+
+
+def fall_only(O):
+    t = np.gradient(O, axis=0); ang = np.degrees(np.arctan2(np.abs(t[:, 0]), -t[:, 1]))
+    lo = int(np.argmin(ang[: int(0.8 * len(O))]))
+    k = lo + int(np.argmax(ang[lo:] > ang[lo] + TURN_DEG))
+    d = O[k] - O[k - 5]; d /= np.linalg.norm(d)
+    ext = O[k] + d[None] * np.linspace(0, EXTEND_MM * MM, 60)[1:, None]
+    return FL.arc(np.r_[O[:k + 1], ext], 400), dict(index=k, z_mm=round(float(O[k, 1] * 219), 1), angle_deg=round(float(ang[k]), 1))
+
+
 def family(O, sd):
     """Parallel copies, all on one side of the outer guide: toward the face down its fall, and so below it round the
     flick's turn and under its sweep (a normal of one sign along the whole curve; g16's first runs flipped it per
@@ -169,6 +186,9 @@ def main():
     G, R, SD, fronts, info = [], [], [], {}, {}
     OM = FL.arc(to_hh(np.array(TL[MASTER[0]], float)), 400)
     OM, sig = soften(OM, MIN_R_MM * MM)
+    turn = None
+    if FALL_ONLY:
+        OM, turn = fall_only(OM)
     Wd = {}
     for name, sd in (('left', -1), ('right', 1)):
         O = OM * np.array([sd * MASTER[1], 1.0])                     # the master, mirrored onto this side
@@ -190,7 +210,7 @@ def main():
                 C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1.0, lift=FL.LIFT[MASTER[1]], root=root,
                                       skip_x=xm * MM + SKIP_MM * MM, ease_mm=EASE_MM, layer_mm=(N - 1) * LAYER_MM * (wA - 1))
                 G.append(C); R.append(root[0]); SD.append(sd); fronts[name].append(to_px(P).tolist()); ng += 1
-        info[name] = dict(master=MASTER[0], soften_sigma_pts=sig, min_radius_mm=round(float(radius(OM)[5:-5].min() * 219), 1),
+        info[name] = dict(master=MASTER[0], fall_cut=turn, soften_sigma_pts=sig, min_radius_mm=round(float(radius(OM)[5:-5].min() * 219), 1),
                           copy_crossings_2d=crossings(F), base_corner_mm=round(W, 1), guides=ng)
     # the part row's scalp curve, for each mesh point's distance back from the hairline
     th = np.radians(np.linspace(-10, 110, 600)); D = np.stack([np.zeros_like(th), -np.cos(th), np.sin(th)], 1); S = col.surface(D)
