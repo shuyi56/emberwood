@@ -33,7 +33,7 @@ ax[0].set_title('front view, her right: the bell\'s shoulder (photo) vs the guid
 for a, t in ((ax[1], 'side: height off skin, her right'), (ax[2], 'side: height off skin, her left')):
     for R, c in ((25, 'k'), (38, 'grey')):
         ss = np.linspace(0, 130, 300); q = np.pi * R / 2
-        hh = np.where(ss < q, R * (1 - np.cos(ss / R)), R - 0.25 * (ss - q))
+        hh = np.where(ss < q, R * np.sin(ss / R), R - 0.25 * (ss - q))      # on-base: straight up (slope 1), rounded over the brush to R at a quarter turn
         a.plot(ss, np.where(ss < q, hh, np.maximum(hh, 6)), '--', color=c, label='round-brush bell R %d mm (%s in brush)' % (R, '2' if R == 25 else '3'))
     a.set_xlim(0, 130); a.set_ylim(0, 45); a.set_xlabel('mm along the guide from its root'); a.set_ylabel('mm off the skin'); a.set_title(t); a.legend(fontsize=7); a.grid(alpha=.3)
 plt.tight_layout(); plt.savefig(sys.argv[4], dpi=85); json.dump(res, open(sys.argv[5], 'w'), indent=1)
