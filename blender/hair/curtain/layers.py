@@ -480,6 +480,7 @@ INNER_U, INNER_LOCK_Z_MM, INNER_R_MM, INNER_DEG = 0.35, [-84.0, -134.0, -175.0],
 # last 30 mm). Now each turns toward INNER_END_DEG off vertical on a wider arc (drop R sin a = 70 mm, reach
 # R (1 - cos a) = 26 mm), so it hangs in rather than across. REF angle; radius EXPERIMENTAL.
 INNER_END_DEG = 40.0
+END_VAR_MM, END_R_MM, END_DEG = 35.0, (70.0, 130.0), (20.0, 45.0)
 INNER_DROP_MM = 55.0
 # h48 (John: "From this current settle build the inward curves now"). The settled (hung) lines stay as they are; only
 # the ends of the three lower tiers turn in, each along one arc tangent to where it hangs. Measured on the photo
@@ -660,9 +661,20 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=N
             # -210 mm), each 20 to 30 mm wide where it leaves the mass and tapering to a point, its last 50 to 95 mm
             # turning in 50 to 60 deg: the same arc as curtain.jpg's in-turned tiers (TURN_R_MM, TURN_DEG, h48). The
             # hem keeps the long sweep to the V. The lock itself (width, point) is build.py's LAYERS clump.
-            if ti < len(levels):
-                sx = np.sign(C[-1, 0]) if abs(C[-1, 0]) > 1e-6 else 1.0
-                C = end_turn(col, C, np.array([-sx, 0.15, -0.35]), TURN_R_MM, TURN_DEG)
+            # h57 (John, strokes on h56's front over the long ends on the chest: "vary the ends slightly different
+            # lengths and curve"). Each forward lock now gets its own length and its own in-turn, seeded by its
+            # index: shortened by 0 to END_VAR_MM, and turned in on a radius and angle drawn from END_R_MM and
+            # END_DEG (the hem included, which had no turn). Point-cutting into the ends leaves uneven lengths so the
+            # ends separate into pieces (Sam Villa's long layering, point cut at 45 deg); the angles span the
+            # reference's 35 to 60 deg in-turns (h48, h54). Ranges EXPERIMENTAL.
+            rv = np.random.default_rng(GD.SEED + 57 + len(out))
+            cutv = rv.uniform(0, END_VAR_MM) * MM
+            sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+            C = C[:max(int(np.searchsorted(sC, sC[-1] - cutv)) + 1, 10)]
+            sx = np.sign(C[-1, 0]) if abs(C[-1, 0]) > 1e-6 else 1.0
+            a = np.radians(rv.uniform(*END_DEG) if ti == len(levels) else TURN_DEG)
+            C = end_turn(col, C, np.array([-sx * np.sin(a), -0.1, -np.cos(a)]) if ti == len(levels) else np.array([-sx, 0.15, -0.35]),
+                         rv.uniform(*END_R_MM), np.degrees(a) if ti == len(levels) else rv.uniform(0.6, 1.0) * TURN_DEG)
             out.append(C); tips.append(C[-1, 2]); tiers.append(ti); continue
         tip = C[-1]; sx = np.sign(tip[0]) if abs(tip[0]) > 1e-6 else 1.0
         if ti < OUT_TIERS:
@@ -792,6 +804,39 @@ def forward_lines(col, G, R, ear_y):
             Cn[2:m] = 0.5 * Cn[2:m] + 0.25 * (Cn[1:m - 1] + Cn[3:m + 1])
         G[j] = Cn; fwd[j] = True; uu_all[j] = uu
     return G, fwd, uu_all
+
+
+# h57b (John: "Inner bangs need to be outside, not inside: layering is wrong", the bangs circled). Measured on h57's
+# guides: of the long hair's points that lie over the bang area (within 6 mm of a bang guide on the head), 89% sit at
+# or above the bangs: 17.7 mm off the scalp against the bangs' 10.6. In a cut the bangs are the top layer at the face:
+# the fringe section is taken out first and combed down over everything (Sam Villa, the face frame "separated" and
+# detailed last; the triangle section lies on top). So wherever long hair passes under the bangs it is held
+# BANG_UNDER_MM inside the bangs' height there, fading out over BANG_FADE_MM round the bang area, never below
+# 2 mm off the scalp. SOURCED rule; the gap EXPERIMENTAL.
+BANG_UNDER_MM, BANG_NEAR_MM, BANG_FADE_MM = 3.0, 6.0, 12.0
+
+
+def under_bangs(col, G, bangs):
+    from scipy.spatial import cKDTree
+    B = np.concatenate(bangs)
+    DB = B - GD.HC; Rb, rb = col.head_r(DB); ub = DB / rb[:, None]; hb = rb - Rb
+    tree = cKDTree(ub); R0 = float(np.median(Rb))
+    out = []
+    for C in G:
+        D = C - GD.HC; Rh, r = col.head_r(D); u = D / r[:, None]; h = r - Rh
+        dd, j = tree.query(u)
+        dist = dd * R0 / MM
+        w = np.clip(1 - (dist - BANG_NEAR_MM) / BANG_FADE_MM, 0, 1); w = w * w * (3 - 2 * w)
+        w[C[:, 2] < GD.HC[2] - 0.25] = 0.0
+        tgt = np.maximum(hb[j] - BANG_UNDER_MM * MM, 2 * MM)
+        hn = np.where(h > tgt, h + w * (tgt - h), h)
+        if np.allclose(hn, h):
+            out.append(C); continue
+        dh = hn - h
+        for _ in range(6):
+            dh[1:-1] = np.minimum(dh[1:-1], 0.5 * dh[1:-1] + 0.25 * (dh[:-2] + dh[2:]))
+        out.append(C + u * dh[:, None])
+    return out
 
 
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
@@ -947,6 +992,7 @@ def main():
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
     G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
+    G = under_bangs(col, G, [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]])
     d = dict(np.load(a.bangs))
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
