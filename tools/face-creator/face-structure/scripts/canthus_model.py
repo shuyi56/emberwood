@@ -287,9 +287,14 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
             p = np.array([x, float(F(x))]); n = normal(F, x, top)
             lip = max(skin(*(p + 0.3 * n)), skin(*(p + 0.15 * n)))
             ring = [add(p + r * n, skin(*(p + r * n))) for r in SKIN] + [add(p, lip)]
-            q = p - oB * n; back = add(q, lip - MT)
-            q2 = p - oL * n; bq = float(ball(*q2)) + 0.15 if inball(*q2) else floor_at(*q2)
-            lin = add(q2, min(bq, lip - MT - 0.3))
+            # (the back edge of the margin lies on the ball: the posterior lid margin is apposed to the globe, its tear film
+            # between (eyelid anatomy, e.g. Kakizaki 2009 / standard texts). Where the lid stands further off the ball than a
+            # margin's thickness, the margin's top face widens instead of the lid's back face turning to the camera; past
+            # the ball's edge on the nose side it lies on the floor the caruncle sits on)
+            q = p - oB * n; bb = float(ball(*q)) + 0.1 if inball(*q) else floor_at(*q) + 0.6
+            back = add(q, min(lip - 0.5, max(bb, lip - 3.0 * MT)))
+            q2 = p - oL * n; bq = float(ball(*q2)) - 0.3 if inball(*q2) else floor_at(*q2)
+            lin = add(q2, min(bq, V[back][2] - 0.3))
             q3 = p - oF * n; fq = float(ball(*q3)) - 2.0 if inball(*q3) else floor_at(*q3)
             frn = add(q3, min(fq, V[lin][2] - 0.3))
             seg = ring + [back, lin, frn]
@@ -315,7 +320,7 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
         Cp = np.array([cx_, cz_]); lipC = 0.5 * (V[col[nS]][2] + V[col[M - 1 - nS]][2])
         iC = add(Cp, lipC)
         inward = np.array([-sgn, 0.0])      # (into the opening)
-        iB = add(Cp + 0.15 * inward, lipC - MT)
+        iB = add(Cp + 0.15 * inward, min(lipC - 0.5, max(floor_at(*(Cp + 0.15 * inward)) + 0.6, lipC - 3.0 * MT)))
         q = Cp + 0.4 * inward; iD = add(q, min(floor_at(*q), lipC - MT - 0.5))
         # corner column: rows [skin rings (upper)] C B D ... D B C [skin rings (lower)]: upper skin rings are the column's
         # own projected to the corner along the upper lid's normal, lower likewise; the fan joins them round the tip
