@@ -11,7 +11,7 @@ for g in range(len(A) - 1):
     hP = T.query(P)[0] * 219; hQ = T.query(Q)[0] * 219
     # match points of the inner guide to the outer guide's nearest point in the front view (x, z)
     d, j = cKDTree(P[:, [0, 2]]).query(Q[:, [0, 2]])
-    near = d * 219 < 4.0
+    near = (d * 219 < 4.0) & (Q[:, 2] < 0.85)      # below the hairline: on the top of the head the front view overlays the crown on the forehead
     diff = hP[j[near]] - hQ[near]
     out.append(dict(side=int(sd[g]), pair=[g % 7, g % 7 + 1], overlap_pts=int(near.sum()), min_mm=round(float(diff.min()), 1) if near.any() else None,
                     swaps=int((diff < 0).sum())))

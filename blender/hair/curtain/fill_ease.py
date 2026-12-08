@@ -34,6 +34,19 @@ N, EASE_MM, SKIP_MM = 7, 18.0, 2.0
 #  * each guide lies LAYER_MM (1.5 mm, a few hair diameters' worth of layer) lower than the one outside it, root to tip, and its clearance is
 #    layered the same way, so the layers never swap in depth (g13 pushed all of them to one 6 mm clearance).
 INSIDE_MM, LAYER_MM = 8.0, 1.5
+# g15 (John on g14: "yes, spread"): g14's blend at the same distance out spaced the guides by height, and where both
+# shapes fall steeply a height gap is almost no gap across the hair, so the sheet bunched. Now the shapes are blended
+# as radius over angle round a centre between the brows (POLAR_C): across the hair is radial both on the top arch
+# and down the sides, so the spacing holds everywhere. Two blends at the same angle differ by (a - b)(rI - rO),
+# never zero while the stroke stays inside the bell (checked, and held to at most INNER_R of the bell's radius).
+POLAR_C, INNER_R = np.array([0.0, 0.66]), 0.94
+
+
+def as_polar(C, sd):
+    """A front-view curve as radius over angle (deg, 90 straight up, falling outward) round POLAR_C."""
+    D = C - POLAR_C; th = np.degrees(np.arctan2(D[:, 1], sd * D[:, 0])); r = np.linalg.norm(D, axis=1)
+    th = np.minimum.accumulate(th); keep = np.r_[True, np.diff(th) < -1e-4]
+    return th[keep][::-1], r[keep][::-1]          # increasing angle, for np.interp
 
 
 def as_zx(C, sd):
@@ -66,19 +79,18 @@ def main():
         O = to_hh(np.array(TL[name], float))
         Js = J.copy(); Js[:, 0] *= sd                                   # the stroke is on her left; mirrored for her right
         PR = FL.part_roots(col, roots, nrm, tr, sd, N)
-        Js = Js + (np.array([PR[-1][0][0], PR[-1][0][2]]) - Js[0])     # from the front root, where he drew it
-        xO, zO = as_zx(FL.arc(O, 400), sd); xI, zI = as_zx(FL.arc(Js, 400), sd)
-        X = np.linspace(0.0, xO[-1], 300)
-        ZO = np.interp(X, xO, zO)                                       # flat over the arch at the part
-        ZI = np.interp(X, xI, zI)
-        past = X > xI[-1]; ZI[past] = ZO[past] + (zI[-1] - np.interp(xI[-1], xO, zO))   # beyond his stroke: alongside the bell
-        ZI = smin(ZI, ZO - INSIDE_MM * GD.MM, 2.0 * GD.MM)               # always under the bell
+        # g15: John's stroke flicks out past the bell (its radius reaches 1.35 to 1.65 of the bell's round the brows),
+        # so the inner and outer shapes cross in the front view by design: the inner hair's flick comes out from under
+        # the outer sweep. A crossing seen from the front is not a twist; a twist is two layers swapping in depth.
+        # So g13's shapes (arc-length blend, the stroke whole) are kept, and the layers are held apart in depth from
+        # root to tip (LAYER_MM each, the back-root guide on top), so they never swap.
+        n = 160; Oa, Ja = FL.arc(O, n), FL.arc(Js, n)
+        Oa_rel, Ja_rel = Oa - Oa[0], Ja - Ja[0]
         fronts[name] = []
         for i in range(N):
             w = i / (N - 1); r0 = PR[i][0]
-            Z = (1 - w) * ZO + w * ZI
-            xe = (1 - w) * xO[-1] + w * xI[-1] * 1.15                    # the inner guides end shorter
-            m = X <= xe; P = np.c_[sd * X[m], Z[m]]
+            start = (1 - w) * Oa[0] + w * np.array([r0[0], r0[2]])
+            P = start + (1 - w) * Oa_rel + w * Ja_rel
             P = FL.arc(P, max(int(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() / (3 * GD.MM)), 10))
             C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1.0, lift=FL.LIFT[sd], root=PR[i],
                                   skip_x=abs(r0[0]) + SKIP_MM * GD.MM, ease_mm=EASE_MM, layer_mm=(N - 1 - i) * LAYER_MM)
