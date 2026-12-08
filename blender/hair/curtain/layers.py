@@ -471,6 +471,8 @@ LAYER_TOP_PY = 598.0
 TIER_PY = [598.0, 772.0, 870.0, 993.0]            # above the hem; the first OUT_TIERS flick out, the rest turn in
 OUT_TIERS = 2
 FRONT_TIERS = 2
+INNER_U, INNER_LOCK_Z_MM, INNER_R_MM, INNER_DEG = 0.35, [-64.0, -114.0, -155.0], 60.0, 70.0
+INNER_DROP_MM = 25.0
 # h48 (John: "From this current settle build the inward curves now"). The settled (hung) lines stay as they are; only
 # the ends of the three lower tiers turn in, each along one arc tangent to where it hangs. Measured on the photo
 # (1.76 px per mm): tier1's end (A_TAIL 505,760 -> 392,872) turns from 24 to 67 deg off vertical over 74 mm (radius
@@ -585,7 +587,7 @@ def fan_front(G, col):
     return G
 
 
-def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None):
+def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=None):
     """Cut every line by the 180 deg rule, to the photo's tiers, and turn its end. L_top: the arc length of the line
     rooted nearest the apex down to z_top."""
     k = int(np.argmin([np.linalg.norm(r - apex) for r in R]))
@@ -615,6 +617,19 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None):
         lo, hi = dist[fwd].min(), dist[fwd].max()
         q = np.argsort(np.argsort(dist[fwd])) / max(fwd.sum() - 1.0, 1.0)
         tier_of[fwd] = np.where(q < FWD_SHARE[0], nt - 3, np.where(q < FWD_SHARE[1], nt - 2, nt - 1))
+    # h53 (John: "More inner locks", strokes on h52's front view). His three strokes run down the inner edge of the
+    # shoulder hair from about jaw level and hook in to near the chest's centre line (2 to 14 mm from it), ending at
+    # about z -64, -114 and -155 mm (front view, 2.2 px per mm from the head's height). So the inner part of the
+    # forward layer (INNER_U of the band, next to the neck) is cut into locks at those heights, lower roots longer,
+    # each hooking in on an arc that carries it the 35 to 40 mm from the band's inner edge (48 mm) to the centre:
+    # radius INNER_R_MM through INNER_DEG (R(1 - cos a) = 40 mm). Heights and reach from John's strokes; arc EXPERIMENTAL.
+    ufw = np.ones(len(R)) if ufw is None else ufw
+    inner = fwd & (ufw < INNER_U)
+    inner_z = np.full(len(R), np.nan)
+    if inner.any():
+        ii = np.where(inner)[0]; o = ii[np.argsort(-np.array([R[i][2] for i in ii]))]
+        for k, i in enumerate(o):
+            inner_z[i] = INNER_LOCK_Z_MM[min(k * len(INNER_LOCK_Z_MM) // len(o), len(INNER_LOCK_Z_MM) - 1)] * MM
     out, tips, tiers = [], [], []
     # h47: bridge_front and fan_front (h46) are no longer applied: the hung lines need neither
     for C, r, ti in zip(G, R, tier_of):
@@ -625,6 +640,12 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None):
         if ti == len(levels):                            # h47: hung straight, the drawn lengths overshoot the photo's hem
             b = np.where(C[:, 2] < z_hem)[0]; b = b[b > 8]
             if len(b): C = C[:b[0] + 1]
+        if not np.isnan(inner_z[len(out)]):
+            b = np.where(C[:, 2] < inner_z[len(out)] + INNER_DROP_MM * MM)[0]; b = b[b > 8]      # the hook drops about 25 mm (measured on the built lines)
+            if len(b): C = C[:b[0] + 1]
+            sx = np.sign(C[-1, 0]) if abs(C[-1, 0]) > 1e-6 else 1.0
+            C = end_turn(col, C, np.array([-sx, -0.2, -0.3]), INNER_R_MM, INNER_DEG)
+            out.append(C); tips.append(C[-1, 2]); tiers.append(1); continue
         if fwd[len(out)]:
             # h52 (John: "Add the inward curving locks now from the front"). layered2.png: in front of the shoulder
             # the layers above the hem end in separate locks hooked in toward the neck and chest (at z -75, -140 and
@@ -728,10 +749,10 @@ def forward_lines(col, G, R, ear_y):
     idx = [j for j, r in enumerate(R) if r[1] > ear_y - FWD_ROOT['y_front_mm'] * MM and abs(r[0]) > FWD_ROOT['x_min_mm'] * MM
            and r[2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM]
     if not idx:
-        return G, np.zeros(len(G), bool)
+        return G, np.zeros(len(G), bool), np.ones(len(G))
     az = np.array([np.arctan2(abs(R[j][0]), R[j][1] - ear_y) for j in idx])       # 0 toward the nape, 90 deg at the ear line
     u = (az - az.min()) / (az.max() - az.min() + 1e-9)
-    G = list(G); fwd = np.zeros(len(G), bool)
+    G = list(G); fwd = np.zeros(len(G), bool); uu_all = np.ones(len(G))
     for uu, j in zip(u, idx):
         C = G[j]; Rh, r = col.head_r(C - GD.HC)
         off = np.where((r - Rh) > (shell_mm(C[:, 2]) + 4.0) * MM)[0]
@@ -761,8 +782,8 @@ def forward_lines(col, G, R, ear_y):
         m = min(k + 25, len(Cn) - 1)                     # h51: the join between the run on the head and the fall, and the
         for _ in range(8):                               # root's lift, eased (corners of 30 to 87 deg 10 to 21 mm from the root)
             Cn[2:m] = 0.5 * Cn[2:m] + 0.25 * (Cn[1:m - 1] + Cn[3:m + 1])
-        G[j] = Cn; fwd[j] = True
-    return G, fwd
+        G[j] = Cn; fwd[j] = True; uu_all[j] = uu
+    return G, fwd, uu_all
 
 
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
@@ -849,8 +870,8 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             G.append(C); R.append(r); SD.append(sd)
         n_side = n_main + len(subs)
         apex = S[np.argmax(S[:, 2])]
-        Gs, fwd = forward_lines(col, G[-n_side:], R[-n_side:], ear_y)
-        cut, L_top, tips, tiers = layer_cut(col, Gs, R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y, to_z(1127.0), fwd)
+        Gs, fwd, ufw = forward_lines(col, G[-n_side:], R[-n_side:], ear_y)
+        cut, L_top, tips, tiers = layer_cut(col, Gs, R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y, to_z(1127.0), fwd, ufw)
         G[-n_side:] = cut
         INFO[str(sd)] = dict(forward=int(fwd.sum()), back_grid=len(Rg) + len(Rf), front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
                              tier_lines=[int((tiers == i).sum()) for i in range(len(TIER_PY) + 1)], tier_z_mm=[round(float(to_z(p)) / MM) for p in TIER_PY], ear_s_mm=round(s_ear, 1))
