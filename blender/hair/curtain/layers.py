@@ -449,21 +449,87 @@ def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=No
 # shoulder flick (sflick, y 772, the photo's shortest layer behind the face frame; LAYER_TOP_PY). SOURCED rule, REF
 # length. This replaces tier_py's by-eye order of which line takes which tier (EXPERIMENTAL until now).
 LAYER_TOP_PY = 772.0
+# h45 (John: "Build the layered cut"). The photo measured again for its layers (refmeasure landmarks, photo px; mm from
+# the chin at 1.76 px per mm):
+#   tier      ends at y    z mm    where / how the ends turn
+#   cheek     572-624     +34     the widest outline (x 106 / 641): pointed locks flicked OUT and a little up
+#   shoulder  772         -65     the outline's second step (x 41 / 695): flicked OUT and up
+#   tier1     870        -121     in front of the shoulder: ends turned IN toward the neck
+#   tier2     993        -191     turned IN
+#   hem      1123-1131   -267     turned IN and under, meeting in a V at the centre
+# So the cut has five separate tiers, not a continuous run of lengths, and the shortest long layer ends at the cheek,
+# not the shoulder: that is the texts' own rule for the top guide ("usually set by the fringe if you have long bangs",
+# hairfinder; the bangs are 180 to 257 mm). The 180 deg rule still says which root gets which length; each line's end
+# is then taken to the nearest photo tier (layers are cut section by section, each section to one length, Sam Villa),
+# never longer than the perimeter. LAYER_TOP_PY is 598 (the cheek flicks' mean). REF.
+# The ends are finished as a round-brush blow-dry leaves them: the last stretch wraps the brush and keeps its arc. A
+# large round brush for long hair is 43 to 53 mm across; the out-flicks take its radius (FLICK_R_MM 25) through
+# FLICK_DEG; the in-turned tiers are a wider, shallower turn read off the photo (TURN_R_MM, TURN_DEG: EXPERIMENTAL).
+LAYER_TOP_PY = 598.0
+TIER_PY = [598.0, 772.0, 870.0, 993.0]            # above the hem; the first OUT_TIERS flick out, the rest turn in
+OUT_TIERS = 2
+FLICK_R_MM, FLICK_DEG, TURN_R_MM, TURN_DEG = 25.0, 80.0, 60.0, 55.0
 
 
-def layer_cut(G, R, apex, z_top):
-    """Cut every line by the 180 deg rule. L_top: the arc length of the line rooted nearest the apex down to z_top."""
+def end_turn(col, C, u, R_mm, deg):
+    """The last R * angle of the line re-laid as an arc of radius R turning toward direction u."""
+    seg = float(np.median(np.linalg.norm(np.diff(C, axis=0), axis=1)))
+    m = int(min(R_mm * MM * np.radians(deg) / seg, len(C) - 12))
+    if m < 3:
+        return C
+    i0 = len(C) - 1 - m
+    t = C[i0] - C[i0 - 2]; t /= np.linalg.norm(t)
+    u = u / np.linalg.norm(u); dth = seg / (R_mm * MM); P = [C[i0]]
+    for _ in range(m):
+        ax = np.cross(t, u); na = np.linalg.norm(ax)
+        if na > 1e-6 and np.arccos(np.clip(t @ u, -1, 1)) > dth:
+            ax /= na
+            t = t * np.cos(dth) + np.cross(ax, t) * np.sin(dth) + ax * (ax @ t) * (1 - np.cos(dth))
+        P.append(P[-1] + t * seg)
+    P = col.push(np.array(P), 3 * MM)
+    return np.r_[C[:i0], P]
+
+
+def layer_cut(col, G, R, apex, z_top, levels, ear_y):
+    """Cut every line by the 180 deg rule, to the photo's tiers, and turn its end. L_top: the arc length of the line
+    rooted nearest the apex down to z_top."""
     k = int(np.argmin([np.linalg.norm(r - apex) for r in R]))
     C = G[k]; sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
     below = np.where(C[:, 2] < z_top)[0]
     L_top = float(sC[below[0]] if len(below) else sC[-1])
     c = apex + np.array([0, 0, L_top])
-    out, tips = [], []
-    for C, r in zip(G, R):
-        sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-        n = int(np.searchsorted(sC, np.linalg.norm(c - r))) + 1
-        C = C[:max(min(n, len(C)), 8)]; out.append(C); tips.append(C[-1, 2])
-    return out, L_top, np.array(tips)
+    # h45b: taking each line to the tier nearest its 180 deg length left the front with no hem at all and the lower
+    # tiers only at the outline (built hair, tips: none below z -200 in front; the photo's front has all five). The
+    # rule gives the ORDER (further from the guide = longer); the photo gives the tiers. So each section (front of the
+    # ear line, behind it) is divided into equal steps of the distance to the guide, as a cut takes equal partings,
+    # the nearest step cut to the cheek tier and the furthest left at the perimeter.
+    dist = np.array([np.linalg.norm(c - r) for r in R]); front = np.array([r[1] < ear_y for r in R])
+    tier_of = np.zeros(len(R), int); nt = len(levels) + 1
+    lo, hi = dist[front].min(), dist[front].max()
+    tier_of[front] = np.minimum(((dist[front] - lo) / (hi - lo + 1e-9) * nt).astype(int), nt - 1)
+    # the back is not in the photo, so there the rule alone decides: each line to the tier nearest its 180 deg length,
+    # which keeps the bulk at the perimeter (equal steps put 27% of all hair's ends at neck height and left the back's
+    # hem stringy: h45b's tips)
+    for i in np.where(~front)[0]:
+        C = G[i]; sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+        n = int(np.searchsorted(sC, dist[i])) + 1
+        tier_of[i] = int(np.argmin(np.abs(np.array(levels) - C[n - 1, 2]))) if n < len(C) else nt - 1
+    out, tips, tiers = [], [], []
+    for C, r, ti in zip(G, R, tier_of):
+        if ti < len(levels):
+            b = np.where(C[:, 2] < levels[ti])[0]; b = b[b > 8]
+            if len(b): C = C[:b[0] + 1]
+            else: ti = len(levels)
+        tip = C[-1]; sx = np.sign(tip[0]) if abs(tip[0]) > 1e-6 else 1.0
+        if ti < OUT_TIERS:
+            o = np.array([tip[0], tip[1], 0.0]); o /= np.linalg.norm(o) + 1e-9
+            C = end_turn(col, C, o + np.array([0, 0, 0.45]), FLICK_R_MM, FLICK_DEG)
+        elif tip[1] < 0:                                 # in front of the shoulder: in toward the neck
+            C = end_turn(col, C, np.array([-sx, 0.15, -0.35]), TURN_R_MM, TURN_DEG)
+        else:                                            # down the back: in and under
+            C = end_turn(col, C, np.array([-0.5 * sx, -1.0, -0.35]), TURN_R_MM, TURN_DEG)
+        out.append(C); tips.append(C[-1, 2]); tiers.append(ti)
+    return out, L_top, np.array(tips), np.array(tiers)
 
 
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
@@ -510,10 +576,10 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             G.append(C); R.append(r); SD.append(sd)
         n_side = n_main + len(subs)
         apex = S[np.argmax(S[:, 2])]
-        cut, L_top, tips = layer_cut(G[-n_side:], R[-n_side:], apex, to_z(LAYER_TOP_PY))
+        cut, L_top, tips, tiers = layer_cut(col, G[-n_side:], R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y)
         G[-n_side:] = cut
         INFO[str(sd)] = dict(front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
-                             tip_z_mm=[round(float(v) / MM) for v in np.percentile(tips, [0, 10, 25, 50, 75, 90, 100])], ear_s_mm=round(s_ear, 1))
+                             tier_lines=[int((tiers == i).sum()) for i in range(len(TIER_PY) + 1)], tier_z_mm=[round(float(to_z(p)) / MM) for p in TIER_PY], ear_s_mm=round(s_ear, 1))
     return G, R, SD, INFO
 
 
