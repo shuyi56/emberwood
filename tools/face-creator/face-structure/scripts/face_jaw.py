@@ -30,12 +30,20 @@ under the ear. So the field works by height AND depth:
     of the face at a crease (John 2026-12-08: "this region is sculpted wrong", circling both lower cheeks): the
     section's rise over its chord had halved, 10 to 5 mm. A young cheek is one convex sweep from the lid to the jaw
     (the ogee curve, Little 2000, Plast Reconstr Surg 105:252).
+CORRECTION (John 2026-12-08, the same day: "her face looks fat now because of the sagging near the jaw"; chose "widen
+the bone only, at the back"). Matching the full outline of a smiling photo on a resting face put the mass low and
+forward: section area +14 to 18 % from mouth to chin against +2 % at the cheekbone, +6 to 10 mm beside the chin and
+nothing by the ear at that level, and 45 mm out the surface hung straight down to the jaw's edge (a jowl). A smile
+lifts and bunches the cheek, so her 117 mm is not jaw. Now: the half width at L 30 is 59.5 (about 105 mm in our
+render; Farkas go-go 94.5 mm between the bone's corners plus about 5 mm of soft tissue a side), arch() falls off
+faster so nothing in front of f 45 moves, the swell is off (BULGE 0) and the edge eases over 8 mm, not 18.
 EXPERIMENTAL: arch()'s exponent and the border's ease (18 mm) are fitted to the photo, not from a table.
 """
 import sys, json, numpy as np
 MM = 219 / 8.6
 ME = 7.826
 DROP, HS = 2.0, 34.0
+GO30 = 59.5      # the outline's half width at L 30 (see the correction in the notes above)
 H0, DH, NH = -14.0, 3.0, 34
 F0, DF, NF = -50.0, 5.0, 30
 BORDER = [(-60, 110), (-30, 80), (-10, 52), (10, 25), (30, 21), (49, 13), (72, 0), (90, -2), (120, -2)]
@@ -47,7 +55,7 @@ def drop(h, f):
     return DROP * sm((HS - h) / (HS - 4.0)) * sm((f - 0.0) / 40.0) * sm((h + 45.0) / 40.0)
 
 def arch(f):
-    return np.where(f <= 20, 1.0, 1 - np.clip((f - 20) / 75.0, 0, 1) ** 2.2)
+    return np.where(f <= 20, 1.0, 1 - np.clip((f - 20) / 75.0, 0, 1) ** 1.6)
 
 def border(f):
     return np.interp(f, [b[0] for b in BORDER], [b[1] for b in BORDER])
@@ -63,17 +71,17 @@ def field(P, G72):
             Wb[i, j] = np.abs(P[kk, 0]).max() if kk.any() else 0
     Hh, Ff = np.meshgrid(hs, fs, indexing='ij')
     L = Hh - drop(Hh, Ff)
-    G = np.where(L >= 72, 0, G72 + (L - 72) * (G72 - 64.0) / (72 - 30.0))
+    G = np.where(L >= 72, 0, G72 + (L - 72) * (G72 - GO30) / (72 - 30.0))
     Wt = G * arch(Ff)
     D = np.clip(Wt - Wb, 0, 24) * (Wb > 5)
-    D *= sm((L - border(Ff) + 7) / 18.0)          # nothing under the jaw's edge
+    D *= sm((L - border(Ff) + 3) / 8.0)          # nothing under the jaw's edge
     D *= sm((Ff + 48) / 52.0)                     # the back of the neck is left
     D *= sm((72 - L) / 24.0)                      # in to nothing at the cheekbone
     for _ in range(2):                            # a light smoothing of the table
         D = (D + np.roll(D, 1, 0) + np.roll(D, -1, 0) + np.roll(D, 1, 1) + np.roll(D, -1, 1)) / 5
     return hs, fs, Wb, D
 
-BULGE = 0.25     # the lower cheek's forward swell, as a share of the row's widening (EXPERIMENTAL)
+BULGE = 0.0      # the lower cheek's forward swell, as a share of the row's widening (EXPERIMENTAL)
 
 if __name__ == '__main__':
     P = np.fromfile(sys.argv[1], dtype=np.float32).reshape(-1, 3) * MM
