@@ -16,7 +16,7 @@ import guides as GD
 SC = GD.SC
 sys.modules['__main__'].Collider = GD.Collider
 BEHIND_MM = 10.0
-G_MM = [0.0, 12.0, 18.0, 14.0, 9.0, 6.0, 6.0, 10.0]          # by arc fraction FR
+G_MM = [0.0, 12.0, 18.0, 14.0, 9.0, 6.0, 7.0, 12.0]          # by arc fraction FR
 FR = [0.0, 0.05, 0.12, 0.25, 0.45, 0.65, 0.85, 1.0]
 
 
@@ -45,10 +45,15 @@ def main():
     I = np.array(S[str(sd)]['inner'])
     I = np.r_[[[L['bang_apex'][0] + sd * 2, yap]], I]
     t_end = I[-1] - I[-10]; t_end /= np.linalg.norm(t_end)
-    lip_dir = np.array([sd * 1.0, 0.25]); lip_dir /= np.linalg.norm(lip_dir)
-    I = np.r_[I, [I[-1] + t_end * 10, I[-1] + t_end * 14 + lip_dir * 14, I[-1] + t_end * 14 + lip_dir * 30]]
     so = np.r_[0, np.cumsum(np.linalg.norm(np.diff(I, axis=0), axis=1))]
-    Ik = np.array([[np.interp(f * so[-1], so, I[:, 0]), np.interp(f * so[-1], so, I[:, 1])] for f in (0.0, 0.2, 0.45, 0.7, 0.88, 1.0)])
+    Ik = np.array([[np.interp(f * so[-1], so, I[:, 0]), np.interp(f * so[-1], so, I[:, 1])] for f in (0.0, 0.25, 0.5, 0.75, 0.92)])
+    # the S (John: yes, an S like the outer lock): past the bell edge's end the lock turns the other way, out and up
+    # away from the face over its last 34 px (17 mm), the same turn as the outer lock's lip
+    lip = np.array([sd * 1.0, -0.45]); lip /= np.linalg.norm(lip)
+    tip = I[-1]
+    Ik = np.r_[Ik, [tip + t_end * 6, tip + t_end * 8 + lip * 16, tip + t_end * 6 + lip * 34]]
+    # the bell's shoulder: off the part the lock heads out first, then turns down the edge (the first turn of the S)
+    Ik = np.r_[Ik[:1], [Ik[0] + np.array([sd * 16.0, 6.0]), Ik[0] + np.array([sd * 26.0, 20.0])], Ik[1:]]
     P2 = to_hh(Ik)
     s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P2, axis=0), axis=1))]; q = s2 / s2[-1]
     g = np.interp(q * 0.88 + 0.12, FR, G_MM) * MM                      # the front run starts at the hairline crest
