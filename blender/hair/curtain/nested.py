@@ -159,6 +159,8 @@ def main():
     head = GD.measure_head(parts[0]); tr = head['trichion']
     B = np.load(a.body); bv = B['body_v'] / GD.M_PER_HH
     col = SC.cached(a.cache, 'collider', [SC.fn_key(GD.head_map), SC.fn_key(GD.body_map), SC.arr_key(parts[0][0], bv)], lambda: GD.Collider(GD.head_map(parts), GD.body_map(bv)))
+    from scipy.spatial import cKDTree
+    JLb.HEAD_TREE = cKDTree(parts[0][0])          # h34: stand-off as the true distance to the skin
     roots, nrm = SC.cached(a.cache, 'scalp', [SC.fn_key(GD.scalp), SC.fn_key(GD.hairline_z), tr, SC.arr_key(parts[0][0])], lambda: GD.scalp(parts, col, tr))
     L = sheet['landmarks']; u = sheet['unit']; H = abs(L[u['b']][1] - L[u['a']][1])
     yap, ych, x0 = L['bang_apex'][1], L['chin'][1], L['chin'][0]; k = tr / ((ych - yap) / H)

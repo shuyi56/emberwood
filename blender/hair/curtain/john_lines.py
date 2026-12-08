@@ -22,14 +22,31 @@ GAP_MM = [12.0, 8.0, 12.0, 19.0, 25.0, 27.0, 22.0, 22.0]
 MIN_GAP_MM = 3.0     # h17: a layer laid under the brush surface (negative layer_mm) stays this far off the skin
 
 
+# h34 (John: "other side needs more lift", then "both bangs, keep the mirror"). front_point sets the stand-off along
+# the view ray (y), so on the sloped forehead and under the brow the skin was nearer than GAP_MM meant: the outer
+# layer stood 16.7 mm off at z 170 mm where the profile asks 25.3 (the 2 in round brush radius), 9 mm at the brow
+# where it asks 19.5 (h33 section cuts). With HEAD_TREE set (the skin's vertices, nested.py) the ray offset is solved
+# so the true nearest distance to the skin is the profile's gap.
+HEAD_TREE = None
+
+
 def hair_point(col, x, z, gap):
     """A point `gap` off the head whose front view is exactly (x, z): front_point offsets outward from the hit, which
-    raises z on the top of the head, so the hit height is solved for."""
-    zz = z
-    for _ in range(6):
-        p = GD.front_point(col, x, zz, gap)
-        zz += z - p[2]
-    p[0], p[2] = x, z
+    raises z on the top of the head, so the hit height is solved for. With HEAD_TREE, `gap` is the true distance to
+    the skin, not the offset along the ray."""
+    g = gap
+    for _ in range(6 if HEAD_TREE is not None else 1):
+        zz = z
+        for _ in range(6):
+            p = GD.front_point(col, x, zz, g)
+            zz += z - p[2]
+        p[0], p[2] = x, z
+        if HEAD_TREE is None:
+            break
+        d = HEAD_TREE.query(p)[0]
+        if abs(d - gap) < 0.2 * GD.MM:
+            break
+        g = g * gap / max(d, 0.5 * GD.MM)
     return p
 
 
