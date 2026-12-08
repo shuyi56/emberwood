@@ -36,9 +36,15 @@ FLOOR_GAP = 0.7     # the opening's floor this far behind the creator's caruncle
 XEND = 1.0          # the cage ends this far short of X0 toward the nose
 HOLE = 0.6          # the hole in the eye piece reaches this far past the cage's outer ring
 NFAN = 5            # spokes round the corner
+LID_GEOM = True     # the lids modelled as new cage geometry past the margin: tarsal band on the shell, fold, join (John 2026-12-08)
+LID_RINGS = (1.0, 0.8, 0.63, 0.48, 0.33, 0.2, 0.1, 0.04)   # ring distances as fractions of the room to the piece's edge, outermost first
 LID_SHELL = False   # the lid-shell press below; off: pushing the old mesh 4 to 8 mm tore it (rejection 583). EXPERIMENTAL
 LID_T = 1.6         # the lid's skin over the ball, mm: tarsus ~1.0 + skin and orbicularis 0.62 (UBM, PubMed 26914446)
-CREASE_U = 9.0      # upper crease, mm of arc above the margin: 8 to 10 in women (PMC5587258). Per face later
+CREASE_U = 9.0      # upper crease, mm of arc above the margin: 8 to 10 in women (PMC5587258). Used by the LID_SHELL press only
+PLATFORM_U = 3.9    # the upper lid that shows on the ball, margin to fold, mm at the centre: tarsal platform show 3.9 in women
+                    # (Wisconsin 2021); the fold hides the rest of the 10.6 mm tarsus. Per face later
+PLATFORM_TAPER = (0.58, 0.74)   # the band at the inner and outer ends, of its centre: the tarsus 6.2 and 7.8 against 10.6 mm (Springer 2018, 50 lids)
+FOLD_GEOM = 2.0     # the fold rises from the band's top to the skin's own depth over this much height, mm. EXPERIMENTAL
 FOLD_U = 5.0        # from the crease the skin rises to its own depth over this much height, mm (the fold). EXPERIMENTAL
 TARSUS_L = 4.5      # lower tarsus height, mm (standard anatomy, 4 to 5)
 FOLD_L = 4.0        # the lower lid eases into the cheek over this much, mm. EXPERIMENTAL
@@ -312,6 +318,35 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
     def floor_at(x, z):
         f = float(Hf.floor(np.array([x]), np.array([z]))[0])
         return min(f, float(ball(x, z)) - 2.5) if inball(x, z) else f
+    import os
+    eu_, ed_ = [float(v) for v in os.environ.get('EYE_AXES', '16,13').split(',')]
+    cset = np.linspace(SKIN[0], SKIN[-1], len(LID_RINGS)) if LID_GEOM else np.array(SKIN)      # (rings at the corners)
+    def ring_dists(x, top):
+        if not LID_GEOM: return np.array(SKIN)
+        e = np.sqrt(max(1 - ((x - 30.5) / 18.5) ** 2, 0)); edge = 46.5 + eu_ * e if top else 46.5 - ed_ * e      # (the eye piece's edge, patches.py)
+        room = (edge - float(U(x))) if top else (float(L(x)) - edge); D = max(room - 1.2, SKIN[0])
+        wc = float(sm(xE, xE + 6.0, x) * sm(XLc, XLc - 6.0, x)); return cset * (1 - wc) + D * np.array(LID_RINGS) * wc
+    Rs = gr + LID_T
+    def lid_skin(p, n, r, top, outer, r_out):
+        # the lid's own surface at the front-view point p + r n: a band on a shell LID_T over the ball, from the margin to
+        # the fold (PLATFORM_U of arc above the upper margin, tapering to the ends; TARSUS_L below the lower), then the fold
+        # rising to the skin's own depth over FOLD_GEOM (FOLD_L) of height. The fold is finished before the outermost
+        # ring, which is the skin itself (the join): a press still on at the join left a ragged ledge there (round 5)
+        q = p + r * n; s0 = skin(*q)
+        if not LID_GEOM or outer or not np.isfinite(s0): return s0
+        rho = np.sqrt(max(Rs * Rs - (q[0] - gx) ** 2, 1.0)); zr = q[1] - gz; zo = (p + r_out * n)[1]
+        e = np.arcsin(np.clip(zr / rho, -1, 1)); em = np.arcsin(np.clip((p[1] - gz) / rho, -1, 1))
+        if top:
+            band = PLATFORM_U * float(np.interp(q[0], [xE, gx, XLc], [PLATFORM_TAPER[0], 1.0, PLATFORM_TAPER[1]]))
+            zc = min(gz + rho * np.sin(min(em + band / rho, np.pi / 2)), p[1] + 0.5 * (zo - p[1])); ze = max(min(zc + FOLD_GEOM, zo - 0.3), zc + 0.2)
+            t = float(sm(zc, ze, q[1])) if q[1] > zc else 0.0
+        else:
+            zc = max(gz + rho * np.sin(max(em - TARSUS_L / rho, -np.pi / 2)), p[1] + 0.5 * (zo - p[1])); ze = min(max(zc - FOLD_L, zo + 0.3), zc - 0.2)
+            t = float(sm(zc, ze, q[1])) if q[1] < zc else 0.0
+        zrc = np.clip(zc - gz, -rho, rho)
+        sh = gf + np.sqrt(max(rho * rho - zr * zr, 0)) if t == 0.0 and abs(zr) < rho else gf + np.sqrt(rho * rho - zrc * zrc)
+        tgt = sh + (s0 - sh) * t; w = float(sm(4.0, 7.0, rho))
+        return s0 + w * min(0.0, tgt - s0)
     def normal(F, x, top):      # the front-view normal out of the opening at x on a lid line
         e = 0.05; t = np.array([1.0, (F(x + e) - F(x - e)) / (2 * e)]); t /= np.linalg.norm(t); n = np.array([-t[1], t[0]])
         return n if top else -n
@@ -325,7 +360,10 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
         for top, F in ((True, U), (False, L)):
             p = np.array([x, float(F(x))]); n = normal(F, x, top)
             lip = max(skin(*(p + 0.3 * n)), skin(*(p + 0.15 * n)))
-            ring = [add(p + r * n, skin(*(p + r * n))) for r in SKIN] + [add(p, lip)]
+            if LID_GEOM and inball(*p): lip = min(lip, float(ball(*p)) + MT)      # (the margin MT thick, its back on the ball)
+            rd = ring_dists(x, top)
+            while LID_GEOM and rd[0] > 1.0 and not np.isfinite(skin(*(p + (rd[0] + 0.8) * n))): rd = rd * 0.92      # (held inside the eye piece)
+            ring = [add(p + r * n, lid_skin(p, n, r, top, k == 0, rd[0])) for k, r in enumerate(rd)] + [add(p, lip)]
             # (the back edge of the margin lies on the ball: the posterior lid margin is apposed to the globe, its tear film
             # between (eyelid anatomy, e.g. Kakizaki 2009 / standard texts). Where the lid stands further off the ball than a
             # margin's thickness, the margin's top face widens instead of the lid's back face turning to the camera; past
@@ -344,7 +382,7 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
         mids = []
         for k in range(1, NFLOOR + 1):
             t = k / (NFLOOR + 1); q = fu * (1 - t) + fl_ * t; mids.append(add(q, floor_at(*q)))
-        nU = len(SKIN) + 4; col = col[:nU] + mids + col[nU:]
+        nU = len(cset) + 4; col = col[:nU] + mids + col[nU:]
         cols.append(col)
     F_ = []
     def quad(a, b, c, d):
@@ -353,7 +391,7 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
     for c0, c1 in zip(cols[:-1], cols[1:]):
         for k in range(len(c0) - 1): quad(c0[k], c1[k], c1[k + 1], c0[k + 1])
     # the corners: the margins meet in one point, everything inside it in one point behind; the skin rings fan round
-    M = len(cols[0]); nS = len(SKIN)
+    M = len(cols[0]); nS = len(cset)
     for end, (cx_, cz_), sgn in ((0, (xE, zE), -1), (1, (XLc, ZLc), +1)):
         col = cols[0] if end == 0 else cols[-1]
         Cp = np.array([cx_, cz_]); lipC = 0.5 * (V[col[nS]][2] + V[col[M - 1 - nS]][2])
@@ -364,7 +402,7 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
         # corner column: rows [skin rings (upper)] C B D ... D B C [skin rings (lower)]: upper skin rings are the column's
         # own projected to the corner along the upper lid's normal, lower likewise; the fan joins them round the tip
         nu_ = normal(U, cx_ - sgn * 0.3, True); nl_ = normal(L, cx_ - sgn * 0.3, False)
-        upS = [add(Cp + r * nu_, skin(*(Cp + r * nu_))) for r in SKIN]; loS = [add(Cp + r * nl_, skin(*(Cp + r * nl_))) for r in SKIN]
+        upS = [add(Cp + r * nu_, skin(*(Cp + r * nu_))) for r in cset]; loS = [add(Cp + r * nl_, skin(*(Cp + r * nl_))) for r in cset]
         ccol = upS + [iC, iB] + [iD] * (M - 2 * nS - 4) + [iB, iC] + loS[::-1]
         a, b = (ccol, col) if end == 0 else (col, ccol)
         for k in range(M - 1): quad(a[k], b[k], b[k + 1], a[k + 1])
@@ -376,7 +414,7 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
             a1 = a1 - 2 * np.pi if a1 > a0 else a1      # (through the temple side, angle 0)
         nf = NFAN if end == 0 else NFAN_L; rays = [upS[::-1]]
         for ang in np.linspace(a0, a1, nf + 2)[1:-1]:
-            d = np.array([np.cos(ang), np.sin(ang)]); rays.append([add(Cp + r * d, skin(*(Cp + r * d))) for r in SKIN[::-1]])
+            d = np.array([np.cos(ang), np.sin(ang)]); rays.append([add(Cp + r * d, skin(*(Cp + r * d))) for r in cset[::-1]])
         rays.append(loS[::-1])
         for r0, r1 in zip(rays[:-1], rays[1:]):
             F_.append([iC, r0[0], r1[0]])
@@ -389,7 +427,7 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
         crease += [[a, b, w] for a, b in zip(line[:-1], line[1:])]
     outer = [c[0] for c in cols]
     return dict(V=[list(v) for v in V], F=F2, crease=crease, vcrease=[], frame='sculpt mm: x from the midline, z up from the subnasale, forward; +x eye',
-                skin_rings=list(SKIN), stations=[float(x) for x in xs_], corners=[[float(xE), float(zE)], list(XL_CORNER)],
+                skin_rings=[float(v) for v in cset], stations=[float(x) for x in xs_], corners=[[float(xE), float(zE)], list(XL_CORNER)],
                 front_upper=[[float(x), float(U(x))] for x in xs_],
                 front_lower=[[float(x), float(L(x))] for x in xs_])
 

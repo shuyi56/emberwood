@@ -8,7 +8,11 @@ from matplotlib.path import Path
 def regions(S,n):
     x,z,y=S[...,0],S[...,1],S[...,2]; ax=np.abs(x); fr=n[...,2]>0.15
     nose=(z>-7)&(z<22)&(ax<np.interp(z,[-7,-2,6,14,22],[17,21,21,15,10]))&fr
-    eyes=[(((s*x-30.5)/18.5)**2+((z-46.5)/10.0)**2<1)&fr&(s*x>0) for s in (1,-1)]
+    # (EYE_AXES "up,down": the eye piece's semi-axes above and below its centre, mm; default 10, 10. CANTHUS=2 with the lids
+    # modelled sets 16, 13 so that the piece holds the upper lid to the crease and fold, and the lower lid to the cheek)
+    import os
+    bu,bd=[float(v) for v in os.environ.get('EYE_AXES','10,10').split(',')]; bz=np.where(z>46.5,bu,bd)
+    eyes=[(((s*x-30.5)/18.5)**2+((z-46.5)/bz)**2<1)&fr&(s*x>0) for s in (1,-1)]
     # (EYE_CORNER "x,z,r": the eye pieces grown by a disc round the inner corner, so that the corner's hollow up to the nose's
     # wall is cut from the sculpt too; the piece ended 1.3 mm from the corner on the nose side. retopo.py sets it with CANTHUS=2)
     import os

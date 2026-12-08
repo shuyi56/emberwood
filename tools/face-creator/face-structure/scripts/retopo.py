@@ -151,7 +151,8 @@ def patch():
     cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); CL,TL=PA.build.labels; return dict(cells=cells,PP=PP,PT=PT,CL=CL,TL=TL)
 if FULL:
     if int(os.environ.get('CANTHUS','0'))>=2: os.environ.setdefault('EYE_CORNER','16,44.5,7.5')
-    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q4',*([os.environ['EYE_CORNER']] if os.environ.get('EYE_CORNER') else [])); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+    if int(os.environ.get('CANTHUS','0'))>=2: os.environ.setdefault('EYE_AXES','16,13')
+    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q4',*([os.environ['EYE_CORNER']] if os.environ.get('EYE_CORNER') else []),os.environ.get('EYE_AXES','10,10')); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
 # ---- stage 5c: the sculpt's inner eye corner re-cut (canthus.py; John 2026-12-08): its lid margins carried on along their
 # own tangents to meet in a point at the normal intercanthal distance, square walls right to the corner
 if FULL and int(os.environ.get('CANTHUS','0')):
