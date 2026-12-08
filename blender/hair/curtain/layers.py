@@ -217,7 +217,13 @@ OUT_PX = 8.0
 A_TAIL = [(500, 545), (512, 590), (518, 640), (516, 700), (505, 760), (480, 815), (440, 852), (392, 872)]
 B_PX = [(366, 196), (420, 200), (480, 215), (530, 255), (565, 310), (590, 370), (605, 440), (612, 520), (608, 590), (604, 650),
         (625, 715), (660, 770), (685, 820), (680, 890), (655, 960), (610, 1030), (550, 1085), (500, 1112), (458, 1123)]
-FRONT_STEP_MM = 4.0     # front roots along the part. EXPERIMENTAL
+FRONT_STEP_MM = 3.0     # front roots along the part (h41, John: "closer together"; was 4). EXPERIMENTAL
+# h41 (John: "fill the gap between the bangs and hair"). Section cuts on h40: at the brow and temple (z 140 to 160 mm)
+# the bang's outer line stands 20 mm and more off the skin (the round brush's lift) while the first long line lay on
+# the long hair's 10 mm shell, 10 to 12 mm from the red: the skin showed between them. The lines next to the bang now
+# take the bang's own lift and hand it down to the long hair's shell over BANG_BLEND_MM of lines (smoothstep), so the
+# two sections meet without a step.
+BANG_BLEND_MM = 25.0    # EXPERIMENTAL
 HANG_R_MM = 150.0       # the fall between head, shoulder and chest spans hollows as a taut line: bridge_depth's radius. EXPERIMENTAL
 BODY_CLEAR_MM = 10.0    # off the skin below the head's shell: inside guides.LAYER_MM (5 to 16)
 
@@ -266,12 +272,15 @@ def front_family(master_px, n, to_hh, sil_z, sil_x):
     return [(1 - u) * A + u * B for u in np.linspace(0, 1, n)]
 
 
-def depth_point(col, x, z):
+def depth_point(col, x, z, w_bang=0.0):
     """The point at front view (x, z) on the hair's surface seen from the front: the first point along the view ray
-    that is at the hair's clearance off the head (its shell) or the body. None where the ray meets neither."""
+    that is at the hair's clearance off the head (its shell) or the body. None where the ray meets neither.
+    w_bang: how much of the bang's own lift (john_lines GAP_MM, the round brush) this line takes (h41)."""
+    import john_lines as JLb
     ys = np.linspace(-0.9, 0.35, 501)
     P = np.stack([np.full_like(ys, x), ys, np.full_like(ys, z)], 1)
-    c = max(shell_mm(z), BODY_CLEAR_MM) * MM
+    base = max(shell_mm(z), BODY_CLEAR_MM)
+    c = (base + w_bang * max(np.interp(z, JLb.GAP_Z, JLb.GAP_MM) - base, 0.0)) * MM
     hit = np.linalg.norm(col.push(P, c) - P, axis=1) > 1e-9
     k = np.argmax(hit)
     return P[k - 1] if hit.any() and k > 0 else None
@@ -280,9 +289,9 @@ def depth_point(col, x, z):
 TURN_MM = (40.0, 110.0)      # where the bang's curve hands over to the photo's fall. EXPERIMENTAL
 
 
-def lay_front(col, P2, r0, n0, red):
+def lay_front(col, P2, r0, n0, red, w_bang=0.0):
     import john_lines as JLb
-    pts = [depth_point(col, x, z) for x, z in P2]
+    pts = [depth_point(col, x, z, w_bang) for x, z in P2]
     ok = np.array([q is not None for q in pts]); i = np.arange(len(pts))
     y = np.interp(i, i[ok], [q[1] for q in pts if q is not None])            # past every outline: carried along the line
     F = np.c_[P2[:, 0], y, P2[:, 1]]
@@ -358,7 +367,8 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         s_ear = float(s_mm[np.argmax((S[:, 1] >= ear_y) & (s_mm > bang_apex_s))])
         sf = np.arange(bang_apex_s + FRONT_STEP_MM, s_ear, FRONT_STEP_MM)
         fam = front_family(master_px, len(sf), to_hh, *sil)
-        for sr, Lpx in zip(sf, fam):
+        for kk, (sr, Lpx) in enumerate(zip(sf, fam)):
+            wb = float(np.clip(1 - kk * FRONT_STEP_MM / BANG_BLEND_MM, 0, 1)); wb = wb * wb * (3 - 2 * wb)
             r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
             P2 = FL.arc(Lpx, 260) * np.array([sd, 1.0])
             # h38: the photo family's top stands up to 33 mm over the head; each line's top is brought down to its own
@@ -367,7 +377,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             zt = (r0 + n0 * shell_mm(r0[2]) * MM)[2]; ze = GD.HC[2]; zm = P2[:, 1].max()
             if zm > zt:
                 up = P2[:, 1] > ze; P2[up, 1] = ze + (P2[up, 1] - ze) * (zt - ze) / (zm - ze)
-            G.append(lay_front(col, P2, r0, n0, red[sd])); R.append(r0); SD.append(sd)
+            G.append(lay_front(col, P2, r0, n0, red[sd], wb)); R.append(r0); SD.append(sd)
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
         Hs, Rs = [], []
         for sr in sb:
