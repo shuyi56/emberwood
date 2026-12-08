@@ -8,7 +8,7 @@ BANGS.npz is nested.py's output (the bangs, part 0); it is copied through and th
 How a line is laid. Natural distribution (Pivot Point Fundamentals, Cosmetology, "distribution": hair combed from a
 part falls away from it at 90 deg and then with gravity): from its root on the part row (x = PART_HALF_MM) it leaves
 the part sideways, its direction the sum of a sideways pull that fades over SIDE_FADE_MM and gravity, projected onto
-the hair's shell (guides.shell_mm, the photo's stand-off over the skull: 6 mm at the temple to 30 mm at the crown, REF).
+the hair's shell (SHELL_LAYER_MM, the bang's root lift; h38).
 Where a straight fall no longer meets the shell the line has left the head: it hangs, bending into gravity, held off
 the body by the long hair's clearance (guides.LAYER_MM). Lines next to each other on the part start the same way and
 meet the same field, so they lie parallel and do not cross. Below the head they are hung as ropes (guides.hang).
@@ -30,6 +30,17 @@ MM = GD.MM
 ROOT_STEP_MM = 6.0      # roots along the part row: the bang triangle's own column spacing (nested.COL_MM)
 SIDE_FADE_MM = 45.0     # the sideways pull from the part fades over this length. EXPERIMENTAL
 STEP_MM = 2.0
+# h38 (John: "Push the hairline in properly", "far too outside compared to the red"). The long hair lay on
+# guides.shell_mm, the photo's volume (24 to 30 mm over the crown, 11 at the hairline), so it stood 30 mm over the red
+# bang lines where they meet at the part. It now lies on the bang's own root lift, 9 mm (guides.BANG_LIFT_MM, the round
+# brush's lift at the part), all over the head: inside the 8.3 mm measured for a lying layer over the back
+# (ranger-foundations.md 5) plus a millimetre. The photo's crown volume is given up for this (John over the photo).
+SHELL_LAYER_MM = 9.0
+HAIRLINE_LOW = 0.55     # HH: below this the head's shell gives way to the body clearance (guides.SHELL_Z[0])
+
+
+def shell_mm(z):
+    return np.full_like(np.asarray(z, float), SHELL_LAYER_MM)
 # the photo's layer ends (photo y px) against where the root sits along the part, from the bang's apex (0) to the
 # nape (1). The y values are REF; their order front to back is EXPERIMENTAL.
 # Front section (read on the photo's front view, from the silhouette inward): the face-frame flick at the cheek (flick_*,
@@ -78,7 +89,7 @@ def lay(col, r0, n0, sd):
     """The line on the head: from the root, sideways off the part and down with gravity on the hair's shell, until a
     straight fall no longer meets the shell (it leaves the head there). Returns the points on the head."""
     lat = np.array([sd, 0.0, 0.0]); down = np.array([0.0, 0.0, -1.0])
-    gap = lambda p: GD.shell_mm(p[2]) * MM
+    gap = lambda p: shell_mm(p[2]) * MM
     d0 = lat - n0 * (lat @ n0); d0 /= np.linalg.norm(d0)
     P = [r0, r0 + n0 * 0.6 * gap(r0) + d0 * 0.4 * gap(r0)]
     s, d = 0.0, d0
@@ -119,7 +130,7 @@ def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
             P[:, :-1] += corr * 2 * fa / tot
             P[:, 1:] -= corr * 2 * fb / tot
         c = clear if flare is None else clear + flare[:, None] * GD.bump(P[..., 2])
-        c = np.maximum(c, GD.shell_mm(P[..., 2]) * MM * (P[..., 2] > GD.SHELL_Z[0]))
+        c = np.maximum(c, shell_mm(P[..., 2]) * MM * (P[..., 2] > HAIRLINE_LOW))
         P = np.where(held[..., None], Pinit, col.push(P, c))
     return P
 
@@ -147,7 +158,7 @@ def ropes(col, heads, roots, zend, kind):
     P = np.stack([np.r_[c, c[-1] + np.outer(np.arange(1, N - len(c) + 1) * GD.SEG, [0, 0, -1])] for c in G])
     Hm = np.zeros(P.shape[:2], bool)
     for i, k in enumerate(held): Hm[i, :k] = True
-    clear = np.full(P.shape[:2], GD.LAYER_MM[1] * MM)             # these are the top (outer) layer: the hair's bulk is under them
+    clear = np.full(P.shape[:2], BODY_CLEAR_MM * MM)             # h38: as the front lines (was LAYER_MM's 16 mm)
     if kind == 'back':
         bias = np.c_[np.zeros(n), np.full(n, 0.04), np.zeros(n)]; flare = None
     else:
@@ -186,15 +197,47 @@ HANG_R_MM = 150.0       # the fall between head, shoulder and chest spans hollow
 BODY_CLEAR_MM = 10.0    # off the skin below the head's shell: inside guides.LAYER_MM (5 to 16)
 
 
-def front_family(master_px, n):
+# h38 (John: "You drew the lines far too outside compared to the red", "Push the hairline in properly"). h36 blended
+# from just outside the bang to the photo's outline, 87 mm outside the bang's edge at eye level, so the lines left the
+# red ones at once. Now they are parallel copies of the bang's outer line, FRONT_GAP_MM apart (nested.STEP_MM, the
+# spacing of the bang's own lines): the family's outer line is that copy STEP * (n - 1) out, squeezed to half the step
+# at the part (the head's top leaves 33 mm between the bang's top and the shell's, against 64 mm for full steps) and to
+# full by TOP_EASE_PX down. Below the jaw the outer line still joins the photo's outline (shoulder flick, hem), so the
+# lines still bend in. This sits inside the photo's outline above the jaw (John's call over the photo; the gap is
+# reported with the build).
+FRONT_GAP_MM, TOP_EASE_PX, PX_PER_MM = 4.0, 150.0, 461.0 / 265.0
+
+
+def offset(A, d):
+    t = np.gradient(A, axis=0); t /= np.linalg.norm(t, axis=1)[:, None]
+    nrm = np.c_[t[:, 1], -t[:, 0]]
+    if nrm[len(A) // 3, 0] < 0: nrm = -nrm
+    from scipy.ndimage import gaussian_filter1d as gf
+    nrm = np.c_[gf(nrm[:, 0], 6, mode='nearest'), gf(nrm[:, 1], 6, mode='nearest')]; nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+    return A + nrm * d[:, None]
+
+
+def front_family(master_px, n, to_hh, sil_z, sil_x):
+    """In HH, the picture's right side (x > 0). Inner line A: just outside the bang's edge, then down and in to tier1.
+    Outer line B (h38): the head's own front outline on the 9 mm shell over the top and down to its widest point,
+    straight down from there (hanging hair does not follow the jaw in), then out to the photo's shoulder flick and in
+    to the hem. Lines between: A and B blended at equal fractions of their length."""
     M = np.array(master_px[:51], float)
     t = np.gradient(M, axis=0); t /= np.linalg.norm(t, axis=1)[:, None]
     nrm = np.c_[t[:, 1], -t[:, 0]]                      # photo y is down: this is to the line's outside (right and up)
     if nrm[len(M) // 2, 0] < 0: nrm = -nrm
     w = np.minimum(np.arange(len(M)) / 6.0, 1)[:, None]
-    A = np.r_[M + nrm * OUT_PX * w, np.array(A_TAIL, float)]
+    A = to_hh(np.r_[M + nrm * OUT_PX * w, np.array(A_TAIL, float)])
     A = FL.arc(GD.catmull(np.c_[A, np.zeros(len(A))], 8)[:, :2], 500)
-    B = FL.arc(GD.catmull(np.c_[np.array(B_PX, float), np.zeros(len(B_PX))], 8)[:, :2], 500)
+    hx = np.maximum.accumulate(sil_x[::-1])[::-1] + SHELL_LAYER_MM * MM     # widest at or above each height
+    ztop = sil_z[np.argmax(sil_x > 0)] if (sil_x > 0).any() else sil_z[-1]
+    zs = np.linspace(sil_z.max() + SHELL_LAYER_MM * MM, GD.HC[2] - 0.45, 40)
+    up = np.c_[np.interp(zs, sil_z, hx, left=hx[0], right=0.0), zs]
+    up[0, 0] = 0.0
+    low = to_hh(np.array([p for p in B_PX if p[1] >= 715], float))
+    low = low[low[:, 1] < up[-1, 1] - 0.05]
+    B = np.r_[up, low]
+    B = FL.arc(GD.catmull(np.c_[B, np.zeros(len(B))], 8)[:, :2], 500)
     return [(1 - u) * A + u * B for u in np.linspace(0, 1, n)]
 
 
@@ -203,7 +246,7 @@ def depth_point(col, x, z):
     that is at the hair's clearance off the head (its shell) or the body. None where the ray meets neither."""
     ys = np.linspace(-0.9, 0.35, 501)
     P = np.stack([np.full_like(ys, x), ys, np.full_like(ys, z)], 1)
-    c = max(GD.shell_mm(z), BODY_CLEAR_MM) * MM
+    c = max(shell_mm(z), BODY_CLEAR_MM) * MM
     hit = np.linalg.norm(col.push(P, c) - P, axis=1) > 1e-9
     k = np.argmax(hit)
     return P[k - 1] if hit.any() and k > 0 else None
@@ -216,7 +259,7 @@ def lay_front(col, P2, r0, n0):
     y = np.interp(i, i[ok], [q[1] for q in pts if q is not None])            # past every outline: carried along the line
     F = np.c_[P2[:, 0], y, P2[:, 1]]
     F = JLb.bridge_depth(F, P2, R_mm=HANG_R_MM)
-    g = GD.shell_mm(r0[2]) * MM
+    g = shell_mm(r0[2]) * MM
     C = GD.resample(np.r_[[r0, r0 + n0 * 0.5 * g], F[2:]], 2 * MM)
     sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
     cl = np.minimum(sC / (15 * MM), 1) * BODY_CLEAR_MM * MM
@@ -239,7 +282,7 @@ def under_guides(col, tr, lines):
     out = []
     for C in lines:
         D = C - GD.HC; Rh, r = col.head_r(D)
-        on = (r - Rh) < (GD.shell_mm(C[:, 2]) + 4.0) * MM
+        on = (r - Rh) < (shell_mm(C[:, 2]) + 4.0) * MM
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))] / MM
         last = -1e9
         for i in range(len(C) - 2):
@@ -254,7 +297,7 @@ def under_guides(col, tr, lines):
     return out
 
 
-def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px):
+def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
     tree = cKDTree(roots)
@@ -266,10 +309,16 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px):
         # Fundamentals): it falls in front of the shoulder, as the photo's hair does; behind it, the back section
         s_ear = float(s_mm[np.argmax((S[:, 1] >= ear_y) & (s_mm > bang_apex_s))])
         sf = np.arange(bang_apex_s + FRONT_STEP_MM, s_ear, FRONT_STEP_MM)
-        fam = front_family(master_px, len(sf))
+        fam = front_family(master_px, len(sf), to_hh, *sil)
         for sr, Lpx in zip(sf, fam):
             r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
-            P2 = to_hh(FL.arc(Lpx, 260)) * np.array([sd, 1.0])
+            P2 = FL.arc(Lpx, 260) * np.array([sd, 1.0])
+            # h38: the photo family's top stands up to 33 mm over the head; each line's top is brought down to its own
+            # root's height on the 9 mm shell (the front view of where it lies over the part), the part above eye
+            # level scaled into that span, so the lines leave the part where their roots are
+            zt = (r0 + n0 * SHELL_LAYER_MM * MM)[2]; ze = GD.HC[2]; zm = P2[:, 1].max()
+            if zm > zt:
+                up = P2[:, 1] > ze; P2[up, 1] = ze + (P2[up, 1] - ze) * (zt - ze) / (zm - ze)
             G.append(lay_front(col, P2, r0, n0)); R.append(r0); SD.append(sd)
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
         Hs, Rs = [], []
@@ -321,10 +370,12 @@ def main():
     H = abs(L[sheet['unit']['b']][1] - L[sheet['unit']['a']][1]); x0 = L['chin'][0]; k = tr / ((ych - yap) / H)
     to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]          # nested.to_hh
     master_px = json.load(open(a.traced))['right']
+    V = parts[0][0]; zb = np.linspace(V[:, 2].min(), V[:, 2].max(), 120)          # the skin's front outline (no ears)
+    sil = (zb, np.array([np.abs(V[np.abs(V[:, 2] - z) < 0.006, 0]).max() if (np.abs(V[:, 2] - z) < 0.006).any() else 0.0 for z in zb]))
     import john_lines as JLb
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
-    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px)],
-                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px))
+    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil)],
+                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil))
     d = dict(np.load(a.bangs))
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
