@@ -816,6 +816,52 @@ def forward_lines(col, G, R, ear_y):
 BANG_UNDER_MM, BANG_NEAR_MM, BANG_FADE_MM = 3.0, 6.0, 12.0
 
 
+# h58 (John, both bang tips circled on h57's front: "Bang still not lying over"; second time, so measured first).
+# Front-view depth buffer of h57's built hair: above z 110 mm the bangs are in front everywhere; from z 60 to 100 the
+# long hair is in front of the bang in 30 to 38% of the overlap, by a median 26 to 31 mm. The top-view cuts show why:
+# the bang tips sweep out and BACK (y -80 to -40 mm) while the face-frame lines rooted just behind them hang plumb
+# from in front of the forehead (y -100) and, where under_bangs' height clamp stopped dead at HC - 0.25, jump 30 mm
+# forward in one step (guide 730: y -67 at z 97, -90 at z 82). Height over the scalp is the wrong measure at the
+# cheek: the crossing is 30 mm off the skin. The rule is the stacking order a cut makes, seen along the view: the
+# fringe is the top layer and the face frame lies under it and carries on its sweep below its ends (Sam Villa's
+# face-frame and fringe sections; the long-layer guide is combed out and back from the face). So every long-hair
+# point whose front-view position lies on the bangs (their guides, each extended BANG_EXT_MM past its tip along
+# its last direction) is held BANG_BEHIND_MM behind the bang along the view (+y), fading at the footprint's edge over
+# BANG_FADE_MM, and the push is carried down the strand, decaying over BANG_CARRY_MM of its length, so it leaves the
+# bang's ends along their sweep and does not snap forward again. SOURCED order; the gap, extension and carry
+# EXPERIMENTAL.
+BANG_ZFADE = 0.12
+BANG_BEHIND_MM, BANG_EXT_MM, BANG_CARRY_MM = 3.0, 25.0, 80.0
+
+
+def behind_bangs(col, G, bangs):
+    from scipy.spatial import cKDTree
+    F = []
+    for b in bangs:
+        t = b[-1] - b[-4]; t /= np.linalg.norm(t) + 1e-12
+        ext = b[-1] + np.outer(np.linspace(0, BANG_EXT_MM * MM, 12)[1:], t)
+        F.append(np.r_[b, ext])
+    F = np.concatenate(F)
+    tree = cKDTree(F[:, [0, 2]])
+    out = []
+    for C in G:
+        dd, j = tree.query(C[:, [0, 2]])
+        dist = dd / MM
+        w = np.clip(1 - (dist - BANG_NEAR_MM) / BANG_FADE_MM, 0, 1); w = w * w * (3 - 2 * w)
+        tgt = F[j, 1] + BANG_BEHIND_MM * MM
+        dy = np.where(C[:, 1] < tgt, w * (tgt - C[:, 1]), 0.0)
+        if not (dy > 1e-6).any():
+            out.append(C); continue
+        seg = np.r_[0, np.linalg.norm(np.diff(C, axis=0), axis=1)]
+        for i in range(1, len(dy)):                      # carried down the strand, decaying
+            dy[i] = max(dy[i], dy[i - 1] * np.exp(-seg[i] / (BANG_CARRY_MM * MM)))
+        for _ in range(6):
+            dy[1:-1] = np.maximum(dy[1:-1], 0.5 * dy[1:-1] + 0.25 * (dy[:-2] + dy[2:]))
+        P = C.copy(); P[:, 1] += dy
+        out.append(col.push(P, 3 * MM))
+    return out
+
+
 def under_bangs(col, G, bangs):
     from scipy.spatial import cKDTree
     B = np.concatenate(bangs)
@@ -827,7 +873,8 @@ def under_bangs(col, G, bangs):
         dd, j = tree.query(u)
         dist = dd * R0 / MM
         w = np.clip(1 - (dist - BANG_NEAR_MM) / BANG_FADE_MM, 0, 1); w = w * w * (3 - 2 * w)
-        w[C[:, 2] < GD.HC[2] - 0.25] = 0.0
+        # h58: faded out over BANG_ZFADE below HC - 0.25 instead of cut off there (the hard cut left a 30 mm step)
+        wz = np.clip((C[:, 2] - (GD.HC[2] - 0.25 - BANG_ZFADE)) / BANG_ZFADE, 0, 1); w = w * wz * wz * (3 - 2 * wz)
         tgt = np.maximum(hb[j] - BANG_UNDER_MM * MM, 2 * MM)
         hn = np.where(h > tgt, h + w * (tgt - h), h)
         if np.allclose(hn, h):
@@ -992,7 +1039,8 @@ def main():
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
     G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
-    G = under_bangs(col, G, [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]])
+    BG = [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]]
+    G = behind_bangs(col, under_bangs(col, G, BG), BG)
     d = dict(np.load(a.bangs))
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
