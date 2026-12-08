@@ -44,6 +44,11 @@ FREE_MM = 60.0
 # lock's centre by up to SPLAY_MM (random direction, growing as the square of the distance into the split), its hairs
 # draw to the wisp's centre (not the lock's), and the wisps end STAGGER_MM apart, each hair up to HAIR_MM more.
 WISPS, WISP_MM, SPLAY_MM, STAGGER_MM, HAIR_MM = (3, 6), 22.0, (2.5, 6.0), 12.0, 5.0
+# h29, John: "the gather is too strong for the lock, should be less like rods". A lock is a flat piece of the sheet,
+# not a round rod: cross-section WIDTH_MM across (in the sheet's plane) by THICK_MM deep, hairs spread evenly over it
+# (not packed to the centre), narrowing only to GATHER of its width at the tip, and each hair wanders off parallel by
+# up to WANDER_MM along its length (two long sine waves, random phase), so the hairs do not run as one bundle.
+WIDTH_MM, THICK_MM, GATHER, WANDER_MM = 8.0, 2.0, 0.45, 0.7
 BACK_MM, CLEAR_MM = 19.0, 3.0
 LOCKS = [dict(rise_mm=0.0, shorter_mm=0.0), dict(rise_mm=7.0, shorter_mm=14.0)]
 HAIRS, R_MM, TAPER, SEED = 120, 3.5, 0.45, 20261225
@@ -120,10 +125,19 @@ def main():
             nw = int(rng.integers(WISPS[0], WISPS[1] + 1))
             wdir = rng.random(nw) * 2 * np.pi; wamp = rng.uniform(*SPLAY_MM, nw); wcut = rng.uniform(0, STAGGER_MM, nw); wcut[0] = 0
             ramp = np.clip((s - (s[-1] - WISP_MM)) / WISP_MM, 0, 1) ** 2
+            # the lock's width lies in the sheet's plane: across the path, square to the head's normal (approx. the
+            # direction from the head's centre), its thickness along that normal
+            nrmh = C - np.array([0, 0, 0.62 * 219]); nrmh /= np.linalg.norm(nrmh, axis=1)[:, None]
+            Wd = np.cross(T, nrmh); Wd /= np.linalg.norm(Wd, axis=1)[:, None] + 1e-9; Th = np.cross(Wd, T)
+            ease = np.minimum(1, 0.4 + s / 20.0)
+            shrink = 1 - (1 - GATHER) * np.clip((u - (1 - TAPER)) / TAPER, 0, 1)
             for _ in range(HAIRS):
-                r = np.sqrt(rng.random()); a = rng.random() * 2 * np.pi; wi = int(rng.integers(nw))
+                wi = int(rng.integers(nw))
+                a, b = rng.uniform(-0.5, 0.5) * WIDTH_MM, rng.uniform(-0.5, 0.5) * THICK_MM
+                f1, f2 = rng.uniform(1.0, 2.5), rng.uniform(2.5, 4.5); p1, p2 = rng.random(2) * 2 * np.pi
+                wan = WANDER_MM * (0.6 * np.sin(2 * np.pi * f1 * u + p1) + 0.4 * np.sin(2 * np.pi * f2 * u + p2))
                 wo = (A * np.cos(wdir[wi]) + B * np.sin(wdir[wi])) * (wamp[wi] * ramp)[:, None]
-                off = (A * np.cos(a) + B * np.sin(a)) * (rad * r)[:, None] + wo
+                off = Wd * ((a * shrink + wan) * ease)[:, None] + Th * (b * shrink * ease)[:, None] + wo
                 cut = wcut[wi] + rng.uniform(0, HAIR_MM)
                 H = C + off; H = H[s <= s[-1] - cut]
                 strands.append(H / 1000); side.append(sd)
