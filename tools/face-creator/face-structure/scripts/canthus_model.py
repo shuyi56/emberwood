@@ -175,13 +175,18 @@ def _loop(F):
 
 
 def join(P, rimL, side, M, old_sign, enforce):
+    M0 = M
     """The patch (Blender's subdivided one if given, else the cage itself) set into the hole whose rim is rimL: the band
     between the rim and the patch's own boundary is zipped in 3D."""
     from scipy.spatial import Delaunay
     from matplotlib.path import Path
-    src = M['cage']
+    import hashlib
+    src = M['cage']; ck = hashlib.sha1(json.dumps(M['cage']).encode()).hexdigest()[:12]; use = False
     if M.get('patch'):
-        src = json.load(open(M['patch']))
+        pj = json.load(open(M['patch'])); use = pj.get('cage_key') == ck
+        if use: src = pj
+        else: print('    side %+d: the Blender patch is for another cage (%s, this one %s): the cage stands in' % (side, pj.get('cage_key'), ck))
+    M = dict(M, patch=M.get('patch') if use else None)
     PV = np.array(src['V'], float); PF = [list(f) for f in src['F']]
     # (Blender's faces come with one consistent winding, recalc_face_normals: kept as they are, so the lid walls, which
     # stand edge-on in the front view, are not turned by a front-view test; the whole patch is turned once at the end)
@@ -219,5 +224,164 @@ def join(P, rimL, side, M, old_sign, enforce):
     Fall = np.vstack(out_)
     print('    side %+d: patch %d points, %d faces (%s); band %d triangles; boundary points outside the rim %d; loop edges missing %d, closed %d; faces edge-on %d'
           % (side, len(PV), len(tris), 'Blender' if M.get('patch') else 'cage only', len(Fb), outside, len(miss), len(add), int((ws == 0).sum())))
-    M.setdefault('npatch', {})[side] = len(tris)
+    M0.setdefault('npatch', {})[side] = len(tris)
     return P2, Fall
+
+
+# ---- the whole opening (John 2026-12-08, "Rebuild the cage on the face's edge"): every join that crossed the lid walls
+# folded in the front view (shelves, hidden walls, a hole at x 24), so the cage now runs right round the opening and the
+# eye piece is cut and joined out on plain, single-valued skin, SKIN_OUT mm beyond the lid margins.
+SKIN = (2.6, 1.8, 1.1, 0.5)   # skin rings, mm out from the margin's front edge (outermost first; the outermost is the join)
+XL_CORNER = (43.0, 45.6)      # the outer corner (sculpt mm): the base lid line's outer corner, x 42.15 where the ball shows
+                              # (eye_opening.py), 0.85 mm on to the skin's own corner; the fissure is then 27.3 mm against
+                              # 26.7 at age 25 (van den Bosch 1999). EXPERIMENTAL
+STEP_X = 1.0                  # stations along the lids, mm
+NFLOOR = 3                    # rows across the floor between the two lids' fornices
+NFAN_L = 4                    # skin rays round the outer corner
+
+
+def lid_lines(G, walls_fn):
+    """the margins' front edges, upper and lower, as functions of x from the inner corner to the outer: the re-cut's own
+    lines up to X0, the sculpt's measured margins past it (steepest drop, smoothed), eased into the outer corner"""
+    from scipy.ndimage import gaussian_filter1d
+    zu_, zl_ = _lines(G); xE, X0 = G['xE'], G['X0']; XLc, ZLc = XL_CORNER
+    xm = np.arange(X0, XLc - 0.99, 0.5); W = np.array([walls_fn(x)[:3:2] for x in xm])
+    zu_m, zl_m = gaussian_filter1d(W[:, 0], 1.5, mode='nearest'), gaussian_filter1d(W[:, 1], 1.5, mode='nearest')
+    zu_m[0], zl_m[0] = zu_(X0), zl_(X0)
+    def U(x):
+        x = np.asarray(x, float); base = np.where(x < X0, zu_(x), np.interp(x, xm, zu_m))
+        w = sm(XLc - 4.0, XLc, x); return base * (1 - w) + (ZLc + (np.interp(XLc - 4.0, xm, zu_m) - ZLc) * (XLc - x) / 4.0) * w
+    def L(x):
+        x = np.asarray(x, float); base = np.where(x < X0, zl_(x), np.interp(x, xm, zl_m))
+        w = sm(XLc - 4.0, XLc, x); return base * (1 - w) + (ZLc + (np.interp(XLc - 4.0, xm, zl_m) - ZLc) * (XLc - x) / 4.0) * w
+    return U, L
+
+
+def cage_full(design, G, look, walls_fn, Hf, globe):
+    """The control cage for the whole opening of one eye (+x), sculpt mm (x, up, forward). Columns at STEP_X along the
+    lids; in each, from the upper skin to the lower: skin rings, the margin's front edge, its back edge (MT behind), the
+    lid's back face on the ball, the fornix (2 mm into the ball), NFLOOR rows of floor, and the same up the lower lid.
+    Both corners close with fans: the margins meet in one point and the inside in one point behind it."""
+    gx, gz, gf, gr = globe; xE, zE, X0 = G['xE'], G['zE'], G['X0']; XLc, ZLc = XL_CORNER
+    U, L = lid_lines(G, walls_fn)
+    ball = lambda x, z: gf + np.sqrt(np.maximum(gr * gr - (x - gx) ** 2 - (z - gz) ** 2, 0))
+    inball = lambda x, z: (x - gx) ** 2 + (z - gz) ** 2 < (gr - 0.8) ** 2
+    def skin(x, z):      # the skin outside the margins, seated
+        x = np.atleast_1d(np.asarray(x, float)); z = np.atleast_1d(np.asarray(z, float))
+        a = design(x, z)[0]; b = look(np.clip(x, 0, 60), z) + Hf(x, z)
+        return float(np.where(x < X0 - 0.5, a, b)[0])
+    def floor_at(x, z):
+        f = float(Hf.floor(np.array([x]), np.array([z]))[0])
+        return min(f, float(ball(x, z)) - 2.5) if inball(x, z) else f
+    def normal(F, x, top):      # the front-view normal out of the opening at x on a lid line
+        e = 0.05; t = np.array([1.0, (F(x + e) - F(x - e)) / (2 * e)]); t /= np.linalg.norm(t); n = np.array([-t[1], t[0]])
+        return n if top else -n
+    nst = int(round((XLc - xE) / STEP_X)); xs_ = xE + (XLc - xE) * np.arange(1, nst) / nst
+    V = []; add = lambda p, f: (V.append((float(p[0]), float(p[1]), float(f))), len(V) - 1)[1]
+    cols = []
+    for x in xs_:
+        col = []
+        lipU = None
+        h = float(U(x) - L(x)); oB, oL, oF = min(0.3, 0.12 * h), min(0.6, 0.24 * h), min(1.4, 0.4 * h)      # (inside offsets, held inside the opening near the corners)
+        for top, F in ((True, U), (False, L)):
+            p = np.array([x, float(F(x))]); n = normal(F, x, top)
+            lip = max(skin(*(p + 0.3 * n)), skin(*(p + 0.15 * n)))
+            ring = [add(p + r * n, skin(*(p + r * n))) for r in SKIN] + [add(p, lip)]
+            q = p - oB * n; back = add(q, lip - MT)
+            q2 = p - oL * n; bq = float(ball(*q2)) + 0.15 if inball(*q2) else floor_at(*q2)
+            lin = add(q2, min(bq, lip - MT - 0.3))
+            q3 = p - oF * n; fq = float(ball(*q3)) - 2.0 if inball(*q3) else floor_at(*q3)
+            frn = add(q3, min(fq, V[lin][2] - 0.3))
+            seg = ring + [back, lin, frn]
+            col += seg if top else seg[::-1]
+            if top: fu = q3
+            else: fl_ = q3
+        # floor rows between the fornices
+        mids = []
+        for k in range(1, NFLOOR + 1):
+            t = k / (NFLOOR + 1); q = fu * (1 - t) + fl_ * t; mids.append(add(q, floor_at(*q)))
+        nU = len(SKIN) + 4; col = col[:nU] + mids + col[nU:]
+        cols.append(col)
+    F_ = []
+    def quad(a, b, c, d):
+        q = [a, b, c, d]; q = [v for j, v in enumerate(q) if v not in q[:j]]
+        if len(q) >= 3: F_.append(q)
+    for c0, c1 in zip(cols[:-1], cols[1:]):
+        for k in range(len(c0) - 1): quad(c0[k], c1[k], c1[k + 1], c0[k + 1])
+    # the corners: the margins meet in one point, everything inside it in one point behind; the skin rings fan round
+    M = len(cols[0]); nS = len(SKIN)
+    for end, (cx_, cz_), sgn in ((0, (xE, zE), -1), (1, (XLc, ZLc), +1)):
+        col = cols[0] if end == 0 else cols[-1]
+        Cp = np.array([cx_, cz_]); lipC = 0.5 * (V[col[nS]][2] + V[col[M - 1 - nS]][2])
+        iC = add(Cp, lipC)
+        inward = np.array([-sgn, 0.0])      # (into the opening)
+        iB = add(Cp + 0.15 * inward, lipC - MT)
+        q = Cp + 0.4 * inward; iD = add(q, min(floor_at(*q), lipC - MT - 0.5))
+        # corner column: rows [skin rings (upper)] C B D ... D B C [skin rings (lower)]: upper skin rings are the column's
+        # own projected to the corner along the upper lid's normal, lower likewise; the fan joins them round the tip
+        nu_ = normal(U, cx_ - sgn * 0.3, True); nl_ = normal(L, cx_ - sgn * 0.3, False)
+        upS = [add(Cp + r * nu_, skin(*(Cp + r * nu_))) for r in SKIN]; loS = [add(Cp + r * nl_, skin(*(Cp + r * nl_))) for r in SKIN]
+        ccol = upS + [iC, iB] + [iD] * (M - 2 * nS - 4) + [iB, iC] + loS[::-1]
+        a, b = (ccol, col) if end == 0 else (col, ccol)
+        for k in range(M - 1): quad(a[k], b[k], b[k + 1], a[k + 1])
+        # the fan round the tip: rays between the two lids' normals, round the outside of the corner
+        a0, a1 = np.arctan2(nu_[1], nu_[0]), np.arctan2(nl_[1], nl_[0])
+        if end == 0:
+            a1 = a1 + 2 * np.pi if a1 < a0 else a1      # (sweeping through the nose side, angle pi)
+        else:
+            a1 = a1 - 2 * np.pi if a1 > a0 else a1      # (through the temple side, angle 0)
+        nf = NFAN if end == 0 else NFAN_L; rays = [upS[::-1]]
+        for ang in np.linspace(a0, a1, nf + 2)[1:-1]:
+            d = np.array([np.cos(ang), np.sin(ang)]); rays.append([add(Cp + r * d, skin(*(Cp + r * d))) for r in SKIN[::-1]])
+        rays.append(loS[::-1])
+        for r0, r1 in zip(rays[:-1], rays[1:]):
+            F_.append([iC, r0[0], r1[0]])
+            for k in range(nS - 1): quad(r0[k], r0[k + 1], r1[k + 1], r1[k])
+    # every face wound the same way in the front view; the crease runs along the margins' front and back edges
+    Va = np.array(V)
+    F2 = orient(F_); crease = []
+    fr = [c[nS] for c in cols]; frl = [c[M - 1 - nS] for c in cols]; bk = [c[nS + 1] for c in cols]; bkl = [c[M - 2 - nS] for c in cols]
+    for line, w in ((fr, CREASE_FRONT), (frl, CREASE_FRONT), (bk, CREASE_BACK), (bkl, CREASE_BACK)):
+        crease += [[a, b, w] for a, b in zip(line[:-1], line[1:])]
+    outer = [c[0] for c in cols]
+    return dict(V=[list(v) for v in V], F=F2, crease=crease, vcrease=[], frame='sculpt mm: x from the midline, z up from the subnasale, forward; +x eye',
+                skin_rings=list(SKIN), stations=[float(x) for x in xs_], corners=[[float(xE), float(zE)], list(XL_CORNER)],
+                front_upper=[[float(x), float(U(x))] for x in xs_],
+                front_lower=[[float(x), float(L(x))] for x in xs_])
+
+
+def footprint(cage, cx, cz):
+    """faces of the eye piece the cage replaces: centroid inside the cage's outer boundary, or within HOLE of it"""
+    from matplotlib.path import Path
+    PV = np.array(cage['V']); Bl = _loop(cage['F']); B = PV[Bl][:, :2]
+    Q = np.stack([cx, cz], 1); ins = Path(B).contains_points(Q)
+    a, b = B, np.roll(B, -1, 0); ab = b - a; L2 = (ab ** 2).sum(1) + 1e-12
+    d = np.full(len(Q), 1e9)
+    for k in range(0, len(Q), 4000):
+        q = Q[k:k + 4000, None, :]; t = np.clip(((q - a) * ab).sum(2) / L2, 0, 1); pr = a + t[..., None] * ab
+        d[k:k + 4000] = np.sqrt(((q - pr) ** 2).sum(2)).min(1)
+    return ins | (d < HOLE)
+
+
+def orient(F):
+    """faces turned to one consistent winding (breadth first over shared edges), as Blender's recalc would; an edge shared
+    by more than two faces is reported"""
+    from collections import defaultdict, deque
+    F = [list(f) for f in F]; E = defaultdict(list)
+    for i, f in enumerate(F):
+        for a, b in zip(f, f[1:] + f[:1]): E[(min(a, b), max(a, b))].append(i)
+    bad = [e for e, v in E.items() if len(v) > 2]
+    if bad: print('    cage: %d edges shared by more than two faces' % len(bad), bad[:5])
+    seen = [False] * len(F)
+    for s0 in range(len(F)):
+        if seen[s0]: continue
+        seen[s0] = True; Q = deque([s0])
+        while Q:
+            i = Q.popleft(); f = F[i]
+            for a, b in zip(f, f[1:] + f[:1]):
+                for j in E[(min(a, b), max(a, b))]:
+                    if seen[j]: continue
+                    g = F[j]; same = any(g[k] == a and g[(k + 1) % len(g)] == b for k in range(len(g)))
+                    if same: F[j] = g[::-1]
+                    seen[j] = True; Q.append(j)
+    return F

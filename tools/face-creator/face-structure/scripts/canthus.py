@@ -70,7 +70,7 @@ def walls(xs, zs, dep, x, zc=45.5, k=10):
 
 def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
     P = np.vstack([PP, flat]); T = np.where(PT < 0, len(PP) + (-1 - PT), PT)
-    xs, zs, dep = _front(P, T, X0 - 12, X0 + (9 if model else 4), 36, 56, 0.05)
+    xs, zs, dep = _front(P, T, X0 - 12, X0 + (25 if model else 4), 34, 58, 0.05)
     zu0, du0, zl0, dl0, F0 = walls(xs, zs, dep, X0)
     xE = X0 - (zu0 - zl0) / (SU + SL); zE = zu0 - SU * (X0 - xE)
     surfE = np.nanmax(dep[np.abs(zs - zE) < 0.3][:, np.abs(xs - xE) < 0.3])
@@ -148,7 +148,7 @@ def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
         design0 = design
         def design(aq, zq):      # noqa: F811 (the re-cut surface, seated)
             sk, fl = design0(aq, zq); h = Hf(aq, zq); return sk + h, np.minimum(fl + h, Hf.floor(aq, zq))
-        cage = CM.cage(design, G)
+        cage = CM.cage_full(design, G, look, lambda x: walls(xs, zs, dep, x, zc=46.3), Hf, globe)
         G['model'] = dict(cage=cage, patch=model.get('patch'))
         extra = dict(dgrid=dgrid, cage=cage, hollow=hinfo, G={k: float(v) for k, v in G.items() if k not in ('front', 'model')})
     out, PTn, nnew, keepT, newside = remesh(out, PT, design, G)
@@ -181,7 +181,7 @@ def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
         reg = own & (cs == side) & (cx > xE - 1.0) & (cx < X0 - 0.3) & (cz < zuc + BAND + 0.2) & (cz > zlc - BAND - 0.2)
         if G.get('model'):      # (the modelled corner's footprint: everything within its outer ring plus a margin of the outline)
             import canthus_model as CM
-            dd = CM.outline_dist(G, cx, cz); reg = own & (cs == side) & (cx < X0 - 0.3) & (dd < CM.RINGS[-1] + CM.HOLE)
+            reg = own & (cs == side) & CM.footprint(G['model']['cage'], cx, cz)
         reg &= G['front'][np.where(T >= 0, T, 0)].all(1)      # (the front sheet only: the skin and the floor, not the lining curled under the lids behind it)
         if not reg.any(): continue
         # the region as one piece with one rim: the largest edge-connected set, holes inside it filled
@@ -209,6 +209,7 @@ def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
                     used.add((k, nk[0])); k = nk[0]; guard += 1
                 loops.append(L)
         loops.sort(key=len, reverse=True); rimL = loops[0]
+        if __import__('os').environ.get('CANTHUS_DEBUG'): np.savez('/tmp/wf/blend/loops_%d.npz' % side, *[P[l] for l in loops])
         poly = Path(np.stack([np.abs(P[rimL, 0]), P[rimL, 1]], 1))
         print('    side %+d: %d faces, rim %d points, %d inner loops (%s)' % (side, len(R), len(rimL), len(loops) - 1, [len(l) for l in loops[1:6]]))
         rimset = set(rimL)
