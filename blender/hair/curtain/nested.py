@@ -70,18 +70,65 @@ def family(O, sd):
 
 
 STRIP_MM, DENSITY, SEED = (1.5, 10.0), 2.0, 20261208
+# h17, John: "This side is correct" (the picture's right, her left, sd +1) and "mirror on the left". Its outer guide is
+# the master: the other side is its front path mirrored, laid on the head by the same code with the same lift.
+MASTER = ('right', 1)
+# h17: the bang is cut from a triangle section, not a strip by the part. Salon sectioning (Curl Centric, "How to cut
+# curtain bangs"): the apex where the head turns forward to the forehead, deeper for a fuller bang (ours: SECTION_MM,
+# 51 mm, salon 1.5 to 2.5 in); the base corners at the outer corners of the eyes and never wider than the brows. This
+# head's eyeballs reach x = 43 mm, but the photo's own bell (the master guide) crosses the hairline at x = 38.6 mm, and
+# a root outside it would show past the photo's outline, so the corner is the bell's x there less BASE_IN_MM (the
+# creator/photo wins over the cited measurement, CLAUDE.md hair rule 4).
+# h17 (John agreed to lower the fin): the 25 mm lift (john_lines GAP_MM, the radius of a 2 in round brush) is the bang's
+# OUTER surface, where the brush rolled it. g16 stacked the layers above it (up to +9 mm, 34 mm off the hairline: the fin
+# in the side view); now the outer (apex) layer lies on the brush surface and the layers under it go inward, 1.5 mm each.
+BASE_IN_MM, COL_MM = 2.0, 6.0          # guide columns every 6 mm across the triangle (about the part row's spacing)
 
 
-def child_roots(V, F, R, SD):
+def tri_weights(x_mm, s_mm, W):
+    """Barycentric weights in (x from the centre, s back from the hairline) of the triangle: apex A on the part at
+    SECTION_MM, part-front P on the part at FRONT_MM, corner K at x W on the front row. Returns (wA, wK, wP)."""
+    p0, s0, s1 = FL.PART_HALF_MM, FL.FRONT_MM, FL.SECTION_MM
+    wA = (s_mm - s0) / (s1 - s0); wK = (x_mm - p0) / (W - p0)
+    return wA, wK, 1 - wA - wK
+
+
+def row_point(col, nrm_pts, nrm, tr, x_mm, s_mm):
+    """The scalp point at x (signed, mm) s_mm back from the hairline along the scalp, as fill_lines.part_roots."""
+    from scipy.spatial import cKDTree
+    th = np.radians(np.linspace(-10, 110, 600))
+    D = np.stack([np.zeros_like(th), -np.cos(th), np.sin(th)], 1); S = col.surface(D)
+    for _ in range(3):
+        D = S - GD.HC; D[:, 0] = x_mm * MM; S = col.surface(D)
+    S[:, 0] = x_mm * MM
+    sa = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
+    s0 = np.interp(tr, S[:, 2], sa)
+    R = np.array([np.interp(s0 + s_mm * MM, sa, S[:, c]) for c in range(3)])
+    _, j = cKDTree(nrm_pts).query(R)
+    return R, nrm[j]
+
+
+def blend(F, c):
+    """Front path at fractional copy index c: the two copies either side, blended at equal fractions of their length."""
+    a = int(np.floor(c)); b = min(a + 1, len(F) - 1); t = c - a
+    A = FL.arc(F[a], 400); B = FL.arc(F[b], 400)
+    return (1 - t) * A + t * B
+
+
+def child_roots(V, F, Wd, row):
+    """The hair's own roots: the head mesh inside each side's triangle section (out to the hairline in front of its
+    base row), seeded, at DENSITY. row: the part row's scalp curve (y, z) with its arc length from the hairline."""
+    from scipy.spatial import cKDTree
     rng = np.random.default_rng(SEED)
-    R = np.array(R); SD = np.array(SD)
     A = V[F[:, 0]]; B = V[F[:, 1]]; C = V[F[:, 2]]
     area = 0.5 * np.linalg.norm(np.cross(B - A, C - A), axis=1) * 219 ** 2          # mm^2
     cen = (A + B + C) / 3
+    YZ, sa = row; _, j = cKDTree(YZ).query(cen[:, 1:]); s_mm = sa[j]
     out, side = [], []
     for sd in (-1, 1):
-        Rs = R[SD == sd]; y0, y1 = Rs[:, 1].min(), Rs[:, 1].max()
-        sel = (sd * cen[:, 0] > STRIP_MM[0] * MM) & (sd * cen[:, 0] < STRIP_MM[1] * MM) & (cen[:, 1] > y0 - 2 * MM) & (cen[:, 1] < y1 + 2 * MM) & (cen[:, 2] > 0.8)
+        x = sd * cen[:, 0] / MM
+        wA, wK, wP = tri_weights(x, np.maximum(s_mm, FL.FRONT_MM), Wd[sd])
+        sel = (x > FL.PART_HALF_MM) & (wP >= 0) & (s_mm >= 0) & (s_mm <= FL.SECTION_MM) & (cen[:, 1] < 0)
         idx = np.where(sel)[0]; n = int(area[idx].sum() * DENSITY)
         f = rng.choice(idx, n, p=area[idx] / area[idx].sum())
         u, v = rng.random(n), rng.random(n); flip = u + v > 1; u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
@@ -118,23 +165,36 @@ def main():
     to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]
     to_px = lambda Q: np.c_[x0 + Q[:, 0] * H / k, yap + (tr - Q[:, 1]) * H / k]
     G, R, SD, fronts, info = [], [], [], {}, {}
+    OM = FL.arc(to_hh(np.array(TL[MASTER[0]], float)), 400)
+    OM, sig = soften(OM, MIN_R_MM * MM)
+    Wd = {}
     for name, sd in (('left', -1), ('right', 1)):
-        O = FL.arc(to_hh(np.array(TL[name], float)), 400)
-        O, sig = soften(O, MIN_R_MM * MM)
+        O = OM * np.array([sd * MASTER[1], 1.0])                     # the master, mirrored onto this side
         F = family(O, sd)
-        info[name] = dict(soften_sigma_pts=sig, min_radius_mm=round(float(radius(O)[5:-5].min() * 219), 1), front_crossings_2d=crossings(F))
+        top = O[:, 1] >= tr - 0.02; xt = np.interp(tr, O[top, 1][::-1], np.abs(O[top, 0])[::-1])
+        W = xt * 219 - BASE_IN_MM; Wd[sd] = W
         PR = FL.part_roots(col, roots, nrm, tr, sd, N)
-        fronts[name] = []
-        for i, P in enumerate(F):
-            r0 = PR[i][0]
-            P = FL.arc(P, max(int(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() / (3 * MM)), 10))
-            C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1.0, lift=FL.LIFT[sd], root=PR[i],
-                                  skip_x=abs(r0[0]) + SKIP_MM * MM, ease_mm=EASE_MM, layer_mm=(N - 1 - i) * LAYER_MM)
-            G.append(C); R.append(r0); SD.append(sd); fronts[name].append(to_px(P).tolist())
-    # the hair's own roots, for Blender's interpolation: the scalp in a strip each side of the part, from the back
-    # guide's root to the front one's, at 2 hairs per mm^2 (scalp density about 200 per cm^2), sampled on the head mesh
-    # with a seeded generator (updo d16: an unseeded sampler moved every rebuild)
-    CR, CS = child_roots(parts[0][0], parts[0][1], R, SD)
+        ss = np.linspace(FL.SECTION_MM, FL.FRONT_MM, N)
+        fronts[name] = []; ng = 0
+        for i in range(N):
+            wA = (ss[i] - FL.FRONT_MM) / (FL.SECTION_MM - FL.FRONT_MM)
+            xmax = FL.PART_HALF_MM + (W - FL.PART_HALF_MM) * (1 - wA)
+            for xm in np.r_[FL.PART_HALF_MM, np.arange(FL.PART_HALF_MM + COL_MM, xmax + 0.5, COL_MM)]:
+                _, wK, wP = tri_weights(xm, ss[i], W)
+                c = (N - 1) * float(np.clip(wP, 0, 1))
+                root = PR[i] if xm == FL.PART_HALF_MM else row_point(col, roots, nrm, tr, sd * xm, ss[i])
+                P = blend(F, c)
+                P = FL.arc(P, max(int(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() / (3 * MM)), 10))
+                C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1.0, lift=FL.LIFT[MASTER[1]], root=root,
+                                      skip_x=xm * MM + SKIP_MM * MM, ease_mm=EASE_MM, layer_mm=(N - 1) * LAYER_MM * (wA - 1))
+                G.append(C); R.append(root[0]); SD.append(sd); fronts[name].append(to_px(P).tolist()); ng += 1
+        info[name] = dict(master=MASTER[0], soften_sigma_pts=sig, min_radius_mm=round(float(radius(OM)[5:-5].min() * 219), 1),
+                          copy_crossings_2d=crossings(F), base_corner_mm=round(W, 1), guides=ng)
+    # the part row's scalp curve, for each mesh point's distance back from the hairline
+    th = np.radians(np.linspace(-10, 110, 600)); D = np.stack([np.zeros_like(th), -np.cos(th), np.sin(th)], 1); S = col.surface(D)
+    sa = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]; sa = (sa - np.interp(tr, S[:, 2], sa)) / MM
+    CR, CS = child_roots(parts[0][0], parts[0][1], Wd, (S[:, 1:], sa))
+    info['child_roots'] = {str(k): int((CS == k).sum()) for k in (-1, 1)}
     m = max(len(c) for c in G); A = np.full((len(G), m, 3), np.nan)
     for i, c in enumerate(G): A[i, :len(c)] = c
     os.makedirs(a.out, exist_ok=True)

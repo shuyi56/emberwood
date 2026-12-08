@@ -19,6 +19,7 @@ sys.modules['__main__'].Collider = GD.Collider
 EASE_MM, EXIT_DEG = 30.0, 60.0
 GAP_Z = [0.30, 0.40, 0.53, 0.63, 0.76, 0.85, 1.00, 1.10]
 GAP_MM = [12.0, 8.0, 12.0, 19.0, 25.0, 27.0, 22.0, 22.0]
+MIN_GAP_MM = 3.0     # h17: a layer laid under the brush surface (negative layer_mm) stays this far off the skin
 
 
 def hair_point(col, x, z, gap):
@@ -37,7 +38,7 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
     root_y: when given, the root is the scalp point beside the part nearest this y (its place along the part)."""
     MM = GD.MM
     up = lambda z: 1 + (lift - 1) * float(np.clip((z - 0.70) / 0.15, 0, 1))
-    gap = lambda z: (max(np.interp(z, GAP_Z, GAP_MM) * gscale * up(z), 7.0) + layer_mm) * MM     # layer_mm: this guide's extra height over the layers under it
+    gap = lambda z: max(max(np.interp(z, GAP_Z, GAP_MM) * gscale * up(z), 7.0) + layer_mm, MIN_GAP_MM) * MM     # layer_mm: this guide's height over (or, negative, under) the brush surface
     z_ap = P2[0, 1]
     # root: on the scalp beside the part (x 4 to 20 mm), the one whose on-base shell point sits under the apex
     ok = (np.sign(roots[:, 0]) == sd) & (np.abs(roots[:, 0]) > 0.003) & (np.abs(roots[:, 0]) < 0.012) & (roots[:, 1] < 0) & (roots[:, 2] > tr)
@@ -64,7 +65,7 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
     C = np.r_[GD.lift_arc(r0, e, F[k], tl, 24), F[k + 1:]]
     C = GD.resample(C, 2 * MM)
     sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-    cl = np.minimum(sC / (15 * MM), 1) * (6 + layer_mm) * MM
+    cl = np.minimum(sC / (15 * MM), 1) * max(6 + layer_mm, MIN_GAP_MM) * MM
     for _ in range(20):                          # clear of skin and body, relaxed in small turns
         C[1:] = col.push(C[1:], cl[1:] + 1.5 * MM * (cl[1:] > 0))
         for _ in range(2):
