@@ -225,7 +225,7 @@ def hair_bangs(bpy, d, P=HAIR):
     mm = 0.001
     hm = material(bpy, 'hairclay', CLAY, 0.5)
     for sd, nm in ((-1, 'bangs_her_right'), (1, 'bangs_her_left')):        # one hair object per side of the part
-        sel = d['side'] == sd
+        sel = (d['side'] == sd) & (d['part'] == 0)              # h37: the bangs' own guides (the long layers are part 1)
         gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         cr = d['child_roots'][d['child_side'] == sd]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
@@ -317,6 +317,76 @@ def hair_bangs(bpy, d, P=HAIR):
         for sd, nm in ((-1, 'front_locks_her_right'), (1, 'front_locks_her_left')):
             fl = curves(bpy, nm, d['front_lock_strands'][d['front_lock_side'] == sd], P['radius_mm'] * mm, hm, taper=(0.25, 0.4))
 
+# h37 (John: "Build the hair now"): the long layers from layers.py's lines (part 1), one hair object per side, the same
+# node chain as the bangs' sharp ends (h32: two clump sizes on an explicit guide index, strays, the thinned cut), so
+# the long hair's ends finish the way John accepted on the bangs. Clumps larger on long hair: EXPERIMENTAL.
+LAYERS = dict(neighbors=4, clump1=dict(mm=14.0, factor=0.8, shape=0.5, tip_mm=1.0), clump2=dict(mm=4.0, factor=0.5, shape=0.6, tip_mm=0.4),
+              cut_frac=0.35, free_mm=90.0, cut_pow=2.0, stray=0.06, noise_mm=0.6, noise_scale=10.0, radius_mm=0.04)
+
+
+def hair_layers(bpy, d, P=LAYERS):
+    want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
+    groups = {g.name: g for g in bpy.data.node_groups if g.name in want}
+    mm = 0.001
+    hm = bpy.data.materials['hairclay']
+    for sd, nm in ((-1, 'layers_her_right'), (1, 'layers_her_left')):
+        sel = (d['side'] == sd) & (d['part'] == 1)
+        if not sel.any():
+            continue
+        gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
+        cr = d['layer_roots'][d['layer_side'] == sd]
+        me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
+        rr = np.random.default_rng(900 + (sd > 0))
+        keep = (rr.random(len(cr)) >= P['stray']).astype(float)
+        cut = P['cut_frac'] * P['free_mm'] * rr.random(len(cr)) ** P['cut_pow'] / 1000
+        c0 = clump_index(cr, P['clump1']['mm'], 910 + (sd > 0)); cut[np.unique(c0)] = 0.0
+        for k, key in enumerate(('clump1', 'clump2')):
+            at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
+            at.data.foreach_set('value', (c0 if k == 0 else clump_index(cr, P[key]['mm'], 920 + (sd > 0))).astype(np.int32))
+        for an, vals in (('cut', cut), ('keep', keep)):
+            at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
+        rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
+        t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
+        t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+        t.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+        N = t.nodes; Lk = t.links
+        gin = N.new('NodeGroupInput'); gout = N.new('NodeGroupOutput')
+        oi = N.new('GeometryNodeObjectInfo'); oi.inputs['Object'].default_value = rob; oi.transform_space = 'RELATIVE'
+        m2p = N.new('GeometryNodeMeshToPoints'); Lk.new(oi.outputs['Geometry'], m2p.inputs['Mesh'])
+        ic = N.new('GeometryNodeInterpolateCurves')
+        Lk.new(gin.outputs[0], ic.inputs['Guide Curves']); Lk.new(m2p.outputs['Points'], ic.inputs['Points'])
+        ic.inputs['Guide Up'].default_value = (0, 0, 1); ic.inputs['Point Up'].default_value = (0, 0, 1)
+        ic.inputs['Max Neighbors'].default_value = P['neighbors']
+        def nattr(name, typ='FLOAT'):
+            na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+        o = ic.outputs['Curves']
+        for k, key in enumerate(('clump1', 'clump2')):
+            c = P[key]
+            cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
+            for kk, v in {'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
+                          'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 930 + k}.items():
+                cn.inputs[kk].default_value = v
+            Lk.new(o, cn.inputs[0])
+            fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = c['factor']; Lk.new(nattr('keep'), fm.inputs[1])
+            Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
+            o = cn.outputs[0]
+        nz = N.new('GeometryNodeGroup'); nz.node_tree = groups['Hair Curves Noise']
+        for kk, v in {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 940, 'Preserve Length': False, 'Cumulative Offset': False}.items():
+            nz.inputs[kk].default_value = v
+        Lk.new(o, nz.inputs[0]); o = nz.outputs[0]
+        sl = N.new('GeometryNodeSplineLength')
+        tl = N.new('ShaderNodeMath'); tl.operation = 'SUBTRACT'; Lk.new(sl.outputs['Length'], tl.inputs[0]); Lk.new(nattr('cut'), tl.inputs[1])
+        tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
+        tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
+        Lk.new(o, tn.inputs[0]); Lk.new(tl.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
+        pr = N.new('GeometryNodeGroup'); pr.node_tree = groups['Set Hair Curve Profile']
+        pr.inputs['Radius'].default_value = P['radius_mm'] * mm; pr.inputs['Shape'].default_value = 0.3
+        Lk.new(o, pr.inputs[0]); o = pr.outputs[0]
+        sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
+        Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
+        mod = gob.modifiers.new('hair', 'NODES'); mod.node_group = t
+
+
 def scene(bpy, d, mode, parts=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -340,6 +410,8 @@ def scene(bpy, d, mode, parts=None):
         mesh(bpy, 'roots', V, F, material(bpy, 'root', (0.03, 0.03, 0.03)))
     if mode == 'hair':
         hair_bangs(bpy, d)
+        if 'layer_roots' in d:
+            hair_layers(bpy, d)
     # light: the mannequin rig (blender/base/views.py look_3d): key, rim, fill, grey world
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
     w.node_tree.nodes['Background'].inputs['Color'].default_value = (0.62, 0.62, 0.62, 1); w.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.3
@@ -386,7 +458,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):

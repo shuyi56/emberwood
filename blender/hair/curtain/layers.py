@@ -227,6 +227,33 @@ def lay_front(col, P2, r0, n0):
     return C
 
 
+# h37: Interpolate Curves gives each hair the shape of its nearest guides, offset to its own root. With every guide
+# rooted on the part, a hair rooted at the temple took the part line's 80 mm sweep out from its own root and stood
+# 60 mm wide of the photo's outline at eye level (h37 first build, front view at the photo's scale). The hair under a
+# line grows from the scalp the line passes over and lies along it from there on (the same comb), so each line gets
+# under-guides: from the scalp point under every UNDER_STEP_MM of its way over the head, up to the line, then along it.
+UNDER_STEP_MM = 12.0
+
+
+def under_guides(col, tr, lines):
+    out = []
+    for C in lines:
+        D = C - GD.HC; Rh, r = col.head_r(D)
+        on = (r - Rh) < (GD.shell_mm(C[:, 2]) + 4.0) * MM
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))] / MM
+        last = -1e9
+        for i in range(len(C) - 2):
+            if not on[i] or s[i] < 10.0 or s[i] - last < UNDER_STEP_MM:
+                continue
+            if not on[i:].any() or C[i, 2] < GD.HC[2] - 0.35:
+                break
+            sp = col.surface(C[i] - GD.HC)
+            if sp[2] < GD.hairline_z(GD.azimuth(sp), tr):
+                continue
+            out.append((np.r_[[sp], C[i:]], sp)); last = s[i]
+    return out
+
+
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
@@ -251,8 +278,31 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px):
             Hs.append(lay(col, r0, n0, sd)); Rs.append(r0)
         Z = np.array([to_z(py) for py in tier_py('back', len(Hs))])
         G += ropes(col, Hs, Rs, Z, 'back'); R += Rs; SD += [sd] * len(Rs)
-        INFO[str(sd)] = dict(front=len(sf), back=len(sb), nape_s_mm=round(float(sn), 1), ear_s_mm=round(s_ear, 1))
+        n_main = sum(1 for v in SD if v == sd)
+        subs = under_guides(col, tr, G[-n_main:])
+        for C, r in subs:
+            G.append(C); R.append(r); SD.append(sd)
+        INFO[str(sd)] = dict(front=len(sf), back=len(sb), under=len(subs), nape_s_mm=round(float(sn), 1), ear_s_mm=round(s_ear, 1))
     return G, R, SD, INFO
+
+
+LAYER_DENSITY = 1.5     # samples asked per mm^2 of skin (the even sampler returns about a third: 0.5 hairs per mm^2 on the scalp, the bangs draw 2). EXPERIMENTAL
+
+
+def layer_roots(parts, tr, bang_roots):
+    import trimesh
+    from scipy.spatial import cKDTree
+    P, F = parts[0]
+    m = trimesh.Trimesh(P, F, process=False)
+    area = m.area * 219 ** 2
+    pts, fi = trimesh.sample.sample_surface_even(m, int(area * LAYER_DENSITY * 0.5), seed=GD.SEED + 37)
+    nrm = m.face_normals[fi]
+    keep = (pts[:, 2] > GD.hairline_z(GD.azimuth(pts), tr)) & (nrm[:, 2] > -0.35)
+    pts = pts[keep]
+    d, _ = cKDTree(bang_roots).query(pts)
+    pts = pts[d > 3 * MM]
+    side = np.where(pts[:, 0] >= 0, 1, -1)
+    return pts, side
 
 
 def main():
@@ -276,6 +326,11 @@ def main():
     G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px)],
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px))
     d = dict(np.load(a.bangs))
+    # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
+    # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
+    lr, ls = SC.cached(a.cache, 'layer_roots', [SC.fn_key(layer_roots), SC.arr_key(parts[0][0], d['child_roots'])],
+                       lambda: layer_roots(parts, tr, d['child_roots'] / GD.M_PER_HH))
+    d['layer_roots'] = lr * GD.M_PER_HH; d['layer_side'] = ls
     gb = d['guides']; nb = len(gb)
     m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
     A[:nb, :gb.shape[1]] = gb
