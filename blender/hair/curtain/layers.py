@@ -1,7 +1,7 @@
 """h35 (John: "Add more parallel lines now to fill the head"): the long layered hair behind the curtain bangs, as guide
 lines parallel to each other from the part to the nape, each cut to its layer from the photo.
 
-    python3 blender/hair/curtain/layers.py HEADMESH BODY.npz REF.measure.json BANGS.npz OUT_DIR --cache DIR
+    python3 blender/hair/curtain/layers.py HEADMESH BODY.npz REF.measure.json TRACED.json BANGS.npz OUT_DIR --cache DIR
 
 BANGS.npz is nested.py's output (the bangs, part 0); it is copied through and the layers are added as part 1.
 
@@ -167,35 +167,97 @@ def ropes(col, heads, roots, zend, kind):
     return out
 
 
-def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y):
+# ---- h36 (John: "Keep following the red lines then change, bend inwards like the reference picture") -----------------
+# The front section is no longer hung: its lines are drawn in the photo's front view and laid on head and body, as the
+# bangs are. Traced on curtain.jpg (photo px, the picture's right side, the bangs' master side; mirrored for the other):
+# A, the line right behind the bang: the bang's own traced edge (traced_lines_g09 'right', to its point 50, before its
+#    flick) moved OUT_PX outside it, then on down past the jaw and turning in to the first layer's tip (tier1, 390 870);
+# B, the hair's outline: over the top from hair_top, out to the cheek (hair_out_r 607 520), in a little at the neck,
+#    out to the shoulder (sflick_r 695 772) and turning in to the hem (hem_r 458 1123).
+# The lines between are A and B blended at equal fractions of their length (nested.blend), so each one follows the
+# bang's sweep at the top and bends in at the bottom, the tips stepping from tier1 through tier2 (440 993) to the hem.
+# Landmarks REF (refmeasure); the points between them are read off the photo by eye: EXPERIMENTAL.
+OUT_PX = 8.0
+A_TAIL = [(500, 545), (512, 590), (518, 640), (516, 700), (505, 760), (480, 815), (440, 852), (392, 872)]
+B_PX = [(366, 196), (420, 200), (480, 215), (530, 255), (565, 310), (590, 370), (605, 440), (612, 520), (608, 590), (604, 650),
+        (625, 715), (660, 770), (685, 820), (680, 890), (655, 960), (610, 1030), (550, 1085), (500, 1112), (458, 1123)]
+FRONT_STEP_MM = 4.0     # front roots along the part. EXPERIMENTAL
+HANG_R_MM = 150.0       # the fall between head, shoulder and chest spans hollows as a taut line: bridge_depth's radius. EXPERIMENTAL
+BODY_CLEAR_MM = 10.0    # off the skin below the head's shell: inside guides.LAYER_MM (5 to 16)
+
+
+def front_family(master_px, n):
+    M = np.array(master_px[:51], float)
+    t = np.gradient(M, axis=0); t /= np.linalg.norm(t, axis=1)[:, None]
+    nrm = np.c_[t[:, 1], -t[:, 0]]                      # photo y is down: this is to the line's outside (right and up)
+    if nrm[len(M) // 2, 0] < 0: nrm = -nrm
+    w = np.minimum(np.arange(len(M)) / 6.0, 1)[:, None]
+    A = np.r_[M + nrm * OUT_PX * w, np.array(A_TAIL, float)]
+    A = FL.arc(GD.catmull(np.c_[A, np.zeros(len(A))], 8)[:, :2], 500)
+    B = FL.arc(GD.catmull(np.c_[np.array(B_PX, float), np.zeros(len(B_PX))], 8)[:, :2], 500)
+    return [(1 - u) * A + u * B for u in np.linspace(0, 1, n)]
+
+
+def depth_point(col, x, z):
+    """The point at front view (x, z) on the hair's surface seen from the front: the first point along the view ray
+    that is at the hair's clearance off the head (its shell) or the body. None where the ray meets neither."""
+    ys = np.linspace(-0.9, 0.35, 501)
+    P = np.stack([np.full_like(ys, x), ys, np.full_like(ys, z)], 1)
+    c = max(GD.shell_mm(z), BODY_CLEAR_MM) * MM
+    hit = np.linalg.norm(col.push(P, c) - P, axis=1) > 1e-9
+    k = np.argmax(hit)
+    return P[k - 1] if hit.any() and k > 0 else None
+
+
+def lay_front(col, P2, r0, n0):
+    import john_lines as JLb
+    pts = [depth_point(col, x, z) for x, z in P2]
+    ok = np.array([q is not None for q in pts]); i = np.arange(len(pts))
+    y = np.interp(i, i[ok], [q[1] for q in pts if q is not None])            # past every outline: carried along the line
+    F = np.c_[P2[:, 0], y, P2[:, 1]]
+    F = JLb.bridge_depth(F, P2, R_mm=HANG_R_MM)
+    g = GD.shell_mm(r0[2]) * MM
+    C = GD.resample(np.r_[[r0, r0 + n0 * 0.5 * g], F[2:]], 2 * MM)
+    sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    cl = np.minimum(sC / (15 * MM), 1) * BODY_CLEAR_MM * MM
+    for _ in range(20):
+        C[1:] = col.push(C[1:], cl[1:])
+        for _ in range(2):
+            C[3:-1] = 0.5 * C[3:-1] + 0.25 * (C[2:-2] + C[4:])
+    return C
+
+
+def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
     tree = cKDTree(roots)
     for sd in (-1, 1):
         S, s_mm = part_row(col, tr, sd)
         sn = nape_s(roots, S, s_mm)
-        ss = np.arange(bang_apex_s + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
-        sets = {'front': ([], [], []), 'back': ([], [], [])}
-        for sr in ss:
-            r0 = np.array([np.interp(sr, s_mm, S[:, c]) for c in range(3)])
-            n0 = nrm[tree.query(r0)[1]]
-            u = (sr - bang_apex_s) / (sn - bang_apex_s)
-            H = lay(col, r0, n0, sd)
-            # the front section is in front of the ear-to-ear parting over the crown (salon sectioning, Pivot Point
-            # Fundamentals): it falls in front of the shoulder, as the photo's hair does; behind it, the back section
-            kind = 'front' if r0[1] < ear_y else 'back'
-            sets[kind][0].append(H); sets[kind][1].append(r0); sets[kind][2].append(u)
-        for kind, (Hs, Rs, U) in sets.items():
-            if not Hs: continue
-            Z = [to_z(py) for py in tier_py(kind, len(Hs))]
-            G += ropes(col, Hs, Rs, np.array(Z), kind); R += Rs; SD += [sd] * len(Rs)
-        INFO[str(sd)] = dict(lines=len(ss), front=len(sets['front'][0]), back=len(sets['back'][0]), nape_s_mm=round(float(sn), 1))
+        root = lambda sr: np.array([np.interp(sr, s_mm, S[:, c]) for c in range(3)])
+        # the front section is in front of the ear-to-ear parting over the crown (salon sectioning, Pivot Point
+        # Fundamentals): it falls in front of the shoulder, as the photo's hair does; behind it, the back section
+        s_ear = float(s_mm[np.argmax((S[:, 1] >= ear_y) & (s_mm > bang_apex_s))])
+        sf = np.arange(bang_apex_s + FRONT_STEP_MM, s_ear, FRONT_STEP_MM)
+        fam = front_family(master_px, len(sf))
+        for sr, Lpx in zip(sf, fam):
+            r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
+            P2 = to_hh(FL.arc(Lpx, 260)) * np.array([sd, 1.0])
+            G.append(lay_front(col, P2, r0, n0)); R.append(r0); SD.append(sd)
+        sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
+        Hs, Rs = [], []
+        for sr in sb:
+            r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
+            Hs.append(lay(col, r0, n0, sd)); Rs.append(r0)
+        Z = np.array([to_z(py) for py in tier_py('back', len(Hs))])
+        G += ropes(col, Hs, Rs, Z, 'back'); R += Rs; SD += [sd] * len(Rs)
+        INFO[str(sd)] = dict(front=len(sf), back=len(sb), nape_s_mm=round(float(sn), 1), ear_s_mm=round(s_ear, 1))
     return G, R, SD, INFO
 
 
 def main():
     import argparse, inspect
-    ap = argparse.ArgumentParser(); [ap.add_argument(n) for n in ('headmesh', 'body', 'ref', 'bangs', 'out')]; ap.add_argument('--cache', required=True)
+    ap = argparse.ArgumentParser(); [ap.add_argument(n) for n in ('headmesh', 'body', 'ref', 'traced', 'bangs', 'out')]; ap.add_argument('--cache', required=True)
     a = ap.parse_args()
     sheet = json.load(open(a.ref))
     parts = SC.cached(a.cache, 'head', ['v1', os.path.getsize(a.headmesh), os.path.getmtime(a.headmesh)], lambda: GD.load_head(a.headmesh))
@@ -206,9 +268,13 @@ def main():
     L = sheet['landmarks']; yap, ych = L['bang_apex'][1], L['chin'][1]
     to_z = lambda py: tr * (1 - (py - yap) / (ych - yap))                      # nested.to_hh's height
     src = inspect.getsource(sys.modules[__name__])
+    H = abs(L[sheet['unit']['b']][1] - L[sheet['unit']['a']][1]); x0 = L['chin'][0]; k = tr / ((ych - yap) / H)
+    to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]          # nested.to_hh
+    master_px = json.load(open(a.traced))['right']
+    import john_lines as JLb
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
-    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), tr, ear_y, SC.arr_key(roots)],
-                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y))
+    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px)],
+                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px))
     d = dict(np.load(a.bangs))
     gb = d['guides']; nb = len(gb)
     m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
