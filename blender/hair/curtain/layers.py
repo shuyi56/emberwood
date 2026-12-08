@@ -39,8 +39,13 @@ SHELL_LAYER_MM = 9.0
 HAIRLINE_LOW = 0.55     # HH: below this the head's shell gives way to the body clearance (guides.SHELL_Z[0])
 
 
+# h39 (John: "More lift"). Root lift as a blow-dry elevation (Pivot Point Fundamentals, as guides.py cites it): flat
+# gives none, on-base full volume (the photo's shell, guides.shell_mm: 11 mm at the hairline to 30 at the crown), half
+# off-base medium. The lift is now the medium one, halfway between the flat 9 mm and the photo's full shell at each
+# height: 10 mm at the hairline, 16.5 at the vertex, 19.5 over the crown. SOURCED rule, halfway STYLE.
 def shell_mm(z):
-    return np.full_like(np.asarray(z, float), SHELL_LAYER_MM)
+    z = np.asarray(z, float)
+    return 0.5 * (SHELL_LAYER_MM + np.maximum(GD.shell_mm(z), SHELL_LAYER_MM))
 # the photo's layer ends (photo y px) against where the root sits along the part, from the bang's apex (0) to the
 # nape (1). The y values are REF; their order front to back is EXPERIMENTAL.
 # Front section (read on the photo's front view, from the silhouette inward): the face-frame flick at the cheek (flick_*,
@@ -229,9 +234,9 @@ def front_family(master_px, n, to_hh, sil_z, sil_x):
     w = np.minimum(np.arange(len(M)) / 6.0, 1)[:, None]
     A = to_hh(np.r_[M + nrm * OUT_PX * w, np.array(A_TAIL, float)])
     A = FL.arc(GD.catmull(np.c_[A, np.zeros(len(A))], 8)[:, :2], 500)
-    hx = np.maximum.accumulate(sil_x[::-1])[::-1] + SHELL_LAYER_MM * MM     # widest at or above each height
+    hx = np.maximum.accumulate(sil_x[::-1])[::-1] + shell_mm(sil_z) * MM     # widest at or above each height
     ztop = sil_z[np.argmax(sil_x > 0)] if (sil_x > 0).any() else sil_z[-1]
-    zs = np.linspace(sil_z.max() + SHELL_LAYER_MM * MM, GD.HC[2] - 0.45, 40)
+    zs = np.linspace(sil_z.max() + shell_mm(sil_z.max()) * MM, GD.HC[2] - 0.45, 40)
     up = np.c_[np.interp(zs, sil_z, hx, left=hx[0], right=0.0), zs]
     up[0, 0] = 0.0
     low = to_hh(np.array([p for p in B_PX if p[1] >= 715], float))
@@ -316,7 +321,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil):
             # h38: the photo family's top stands up to 33 mm over the head; each line's top is brought down to its own
             # root's height on the 9 mm shell (the front view of where it lies over the part), the part above eye
             # level scaled into that span, so the lines leave the part where their roots are
-            zt = (r0 + n0 * SHELL_LAYER_MM * MM)[2]; ze = GD.HC[2]; zm = P2[:, 1].max()
+            zt = (r0 + n0 * shell_mm(r0[2]) * MM)[2]; ze = GD.HC[2]; zm = P2[:, 1].max()
             if zm > zt:
                 up = P2[:, 1] > ze; P2[up, 1] = ze + (P2[up, 1] - ze) * (zt - ze) / (zm - ze)
             G.append(lay_front(col, P2, r0, n0)); R.append(r0); SD.append(sd)
