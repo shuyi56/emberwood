@@ -558,3 +558,39 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Seen:** 4 rejections on the updo strand render (2026-12-07 00:51Z to 08:12Z, all by John). The cap was a dotted grid, 16k strands 1 px wide and 3.5 px apart (00:51Z). Strands were kinked 0.3 mm at every 2 mm point because the Frizz node offsets each point at random, reading as wire wool (05:13Z). Braid-like zigzag strands, lace wisps and square-cut clumps stood at the temple, where the head-fit displacement was point-by-point and rough (05:45Z). A broken, kinked strand stood at the front (08:12Z).
 - **Spot:** The diff adds frizz, jitter or a displacement to every point of a strand, or fits strands to the head point by point.
 - **Fix:** Use long-wavelength noise only, measure the sharpest turn along every strand and bound it by a bend radius before the render, and make head-fit displacement a smooth field. Print the strand count against the reference's and the share of strands over the bend limit.
+
+## R035 Hair outlined from automatically detected edges instead of the silhouette John drew or traced
+
+- **Seen:** 9 rejections on the curtain bangs (2026-12-08 03:26Z to 04:52Z, all by John, one repeat on the bell four times). g03 had no bell: the guides lay flat on the skin, 13 mm falling to 3 mm (03:26Z). g04 followed the bang's inner edge, a diagonal across the eye, instead of the outer sweep (03:35Z). g08 was built straight from John's rough strokes and g09 snapped them to a detected edge, which put the left stroke on the face edge (03:59Z). g11 and g12 still fell too quickly, with no bell (04:13Z, 04:32Z), and g15 crossed in the front view 52 times (04:52Z). The thread's own diagnosis at 03:56Z: it pulled bang edges out of the photo automatically (the hair-to-skin edge is a slash across the face), rooted them in a triangle sized from salon guidance, and then patched lift and corners on the wrong outline.
+- **Spot:** The diff derives a bang or lock outline from a mask, gradient or flow field of the photo, or from a published measurement, where John has drawn or described the shape.
+- **Fix:** Treat John's drawn or hand-traced silhouette as the ground truth and the photo as the check. Show the outline beside the photo before any guide is built, put the roots where his lines start, and report the crossing count in the front view next to the render.
+
+## R036 Lift built as straight lines and corners instead of one curve per root
+
+- **Seen:** 6 rejections on the curtain bangs and long hair (2026-12-07 15:25Z to 2026-12-08 08:04Z, all by John). b27 to b29 were "completely wrong lift": a slab lifted forward only, with a slit at the part (15:25Z). b35 had a lift that was not smooth and bangs not joined to the locks (15:47Z). g10 fell too straight from the roots with no ease-in (04:09Z). h24 hooked the locks up 70° at the bell tip (06:22Z). h39 long lines left the scalp straight (back 56° for 12 to 20 mm, front 90° for 10 mm) and met the hair surface at a corner of 44 to 75° (08:04Z, a repeat).
+- **Spot:** The diff sets the lift as an offset, a slab or a fixed curl length, or lets guides leave the scalp straight and join the line at a corner.
+- **Fix:** Give every root one cubic arc, an exit angle of about 60° leaning toward the line, landing tangent on it. Scale any curl with the hair's own length. Cut section cuts through the roots, and check that no corner over 20° remains where a guide meets the hair surface.
+
+## R037 A seam between two hair layers left bare because the second layer was rooted by distance from the first
+
+- **Seen:** 4 rejections (2026-12-08 07:52Z to 08:25Z, all by John, one repeat). The long hair lay on the photo's 24 to 30 mm crown shell and its front lines blended out to the photo outline, 87 mm outside the bang (07:52Z). Long hair stood 20 mm or more under the bang's outer line, with the first long line 10 to 12 mm away on a 10 mm shell (08:21Z). After the fix a 6 to 8 mm strip outside the bang edge still had 0 hairs per mm cell at z 140 to 180 (08:25Z).
+- **Spot:** The diff roots a second layer beside the first without checking hair density across the seam.
+- **Fix:** Root the first line of the outer layer along the edge of the inner one as copies of its guides, tucked under its edge. Print hairs per mm cell across every seam in the front view before rendering.
+
+## R038 Face outline fitted by one field, then swung between too sharp, too oval and too heavy
+
+- **Seen:** 9 rejections on the face import and the other faces (2026-12-07 15:12Z to 2026-12-08 08:36Z, all by John). Lower face and cheeks too narrow after an inverted mask (15:12Z). Jaw "a tad too sharp" (15:45Z), then the narrowed cheeks read as a long oval (04:44Z), then the jaw 94 mm against 117 mm with no corner (07:59Z), then the face looked fat and sagging at the jaw (08:27Z), then sharp lines from eyes to the mouth corners and a big nose (08:36Z). The cheek rounds (15:18Z, 15:53Z, 16:27Z) came from an even arc with no malar structure, then from a carved hollow that dropped 7 mm over 24 mm.
+- **Spot:** The diff changes the jaw or cheek by one width target and judges it in the front view.
+- **Fix:** Fix the outline by measured widths at three heights (cheekbone, mouth, jaw) against the photo, keep the widths John liked, and report the jaw angle and the depth of the soft-tissue step beside the mouth in section cuts. Make each change small enough that the next one is not a reversal.
+
+## R039 A feature rebuilt in place on the game mesh by local bends, then judged from one view
+
+- **Seen:** 12 rejections on the ears and chin of the standard sculpt (2026-12-07 12:07Z to 15:12Z, all by John). The ear was pointed (12:07Z), flat (12:19Z), still sharp from the front (12:57Z), worse (13:16Z), bent (13:46Z), slanted (13:55Z), with an ugly lobe (14:02Z). The jaw read square in 3/4 four times. The thread's diagnosis at 12:19Z: local vertex bends on a dense game mesh with uneven triangles tear and facet. Reach was gauged from the wrong surface in one round (13:18Z).
+- **Spot:** The diff warps an ear, chin or lip region of the sculpt, and the check is the front view.
+- **Fix:** Model the part from anatomy as its own clean piece, join it to the head, and check it from the front, 3/4 and above with section cuts and its measured angles beside the norms before the first render.
+
+## R040 A renderer fix verified only on a zoomed crop
+
+- **Seen:** 2 rejections on the fibre renderer (2026-12-07 10:12Z and 10:24Z, both by John). The first fix cured pixel aliasing visible at 3x zoom, so at normal size nothing changed, and the hair still read as smooth paint with thick rods.
+- **Spot:** The diff reports a renderer change with zoomed crops only.
+- **Fix:** Show the before and after at the size John views them, next to Blender's render of the same strands, and name the cause that shows at that size first.
