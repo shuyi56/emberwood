@@ -157,7 +157,7 @@ def lay(col, r0, n0, sd, cf=1.0):
     return root_arc(r0, n0, np.array(P[2:]))
 
 
-def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
+def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0):
     """guides.hang (inextensible ropes under gravity, pushed out of head and body, on the lifted shell over the head),
     with the held points given per rope: the line laid on the head stays as laid, only the fall below it hangs.
     2500 passes: at guides.hang's 400 a 90-node rope was still swinging (end 157 mm behind its rest; settled by 2000)."""
@@ -177,8 +177,22 @@ def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
             P[:, 1:] -= corr * 2 * fb / tot
         c = clear if flare is None else clear + flare[:, None] * GD.bump(P[..., 2])
         c = np.maximum(c, shell_mm(P[..., 2]) * MM * (P[..., 2] > HAIRLINE_LOW))
-        P = np.where(held[..., None], Pinit, col.push(P, c))
+        Q = col.push(P, c)
+        if mu > 0:                                       # Coulomb friction at contact, position-based (h62): the
+            dn = Q - P; n = np.linalg.norm(dn, axis=-1)  # slide since the last pass is held while it is under mu
+            hit = n > 1e-9                               # times the push out of the surface
+            if hit.any():
+                nv = dn[hit] / n[hit][:, None]
+                dt = Q[hit] - Pp[hit]; dt = dt - (dt * nv).sum(-1, keepdims=True) * nv
+                k = np.clip(mu * n[hit] / (np.linalg.norm(dt, axis=-1) + 1e-12), 0, 1)
+                Q[hit] -= dt * k[:, None]
+        P = np.where(held[..., None], Pinit, Q)
     return P
+
+
+# Dry hair's static friction is about 0.2 to 0.4 (Robbins, Chemical and Physical Behavior of Human Hair, ch. 9: hair on
+# hair, with and against the cuticle); against skin and cloth taken at the top of that range. EXPERIMENTAL.
+HAIR_MU = 0.4
 
 
 def ropes(col, heads, roots, zend, kind, natural=False):
@@ -192,7 +206,7 @@ def ropes(col, heads, roots, zend, kind, natural=False):
     for i, H in enumerate(heads):
         H = GD.resample(H); lv = H[-1]
         if kind == 'back':
-            xs = np.clip(lv[0] * 1.3, -0.55, 0.55)
+            xs = np.clip(lv[0] * (1.0 if natural else 1.3), -0.55, 0.55)     # h66: a natural fall starts plumb
             cps = [lv, np.array([lv[0] * 1.15, max(lv[1], 0.0) + 0.12, 0.45]), np.array([xs, 0.30, -0.35]), np.array([xs, 0.30, zend[i] - 0.4])]
         else:
             xs = 0.24 + 0.40 * u_init[i]
@@ -211,7 +225,14 @@ def ropes(col, heads, roots, zend, kind, natural=False):
         bias = np.c_[np.zeros(n), np.full(n, -0.06), np.zeros(n)]; flare = np.full(n, GD.FLARE_EXTRA)
     if natural:                                          # h47: gravity and contact only
         bias = None; flare = None
-    P = hang(P, Hm, col, clear, bias=bias, flare=flare)
+    # h66 (John, h65's back view: "Outer most locks are falling out"). The outer back lines (rooted just behind the
+    # ear, above it) ran in a straight line from the head out past the arm (x 160 to 194 mm at z -65 to -170): their
+    # starting lay went out 1.3 times the head's width, through the shoulder, and the push threw them to the arm's
+    # outside; and a frictionless rope that does land on the trapezius slides down its 22 to 28 deg slope (measured on
+    # the collider: top z -84 at x 75 to -124 at x 165) and off the shoulder's edge. So a natural fall starts plumb,
+    # resolves contact the shortest way out of the body (up, on the shoulder's top: guides.Collider.push), and holds
+    # there with hair's friction (HAIR_MU, Robbins ch. 9).
+    P = hang(P, Hm, col, clear, bias=bias, flare=flare, mu=HAIR_MU if natural and kind == 'back' else 0.0)
     out = []
     for i in range(n):
         C = P[i]
@@ -1119,7 +1140,7 @@ def main():
     sil = (zb, np.array([np.abs(V[np.abs(V[:, 2] - z) < 0.006, 0]).max() if (np.abs(V[:, 2] - z) < 0.006).any() else 0.0 for z in zb]))
     import john_lines as JLb
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
-    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
+    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(GD.Collider.push), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
     BG = [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]]
     G = behind_bangs(col, under_bangs(col, G, BG), BG)

@@ -184,6 +184,29 @@ class Collider:
             ins = rr < Rb + c
             s = (Rb + c) / rr
             Q2 = Q.copy(); Q2[ins, 0] = dx[ins] * s[ins]; Q2[ins, 1] = cy[ins] + dy[ins] * s[ins]
+            # h66 (John, h65's back view: "Outer most locks are falling out"). The body is stored as horizontal rings,
+            # so its push was only ever sideways: a strand landing on top of the shoulder was shoved out to the ring's
+            # edge (x 160 mm) and hung off the arm, the stretch above it pulled into a straight line out from the
+            # head. A contact resolves along the shortest way out of the solid (closest-point projection; Bridson,
+            # Fedkiw and Anderson 2002, Mueller et al. 2007 position-based dynamics), which on the shoulder's top is
+            # up. So where rising by less than the sideways push clears the body, the point rises instead.
+            if ins.any():
+                side = (s[ins] - 1) * rr[ins]
+                Qi = Q[ins]; ci = c[ins]; up = np.full(len(Qi), np.inf)
+                for dzs in np.arange(1, 41) * 0.002 / 0.219:         # 2 mm steps up to 80 mm (HH units)
+                    zz = Qi[:, 2] + dzs
+                    kk = np.clip(np.searchsorted(self.bz, zz), 1, len(self.bz) - 1)
+                    tt = np.clip((zz - self.bz[kk - 1]) / (self.bz[kk] - self.bz[kk - 1]), 0, 1)
+                    cyy = self.bc[kk - 1, 1] * (1 - tt) + self.bc[kk, 1] * tt
+                    ddx, ddy = Qi[:, 0], Qi[:, 1] - cyy
+                    aa = np.arctan2(ddx, -ddy); r2 = np.hypot(ddx, ddy)
+                    fj2 = (aa + np.pi) / (2 * np.pi) * nang - 0.5; j0b = np.floor(fj2).astype(int); tjb = fj2 - j0b; j0b %= nang; j1b = (j0b + 1) % nang
+                    Rbb = (self.bR[kk - 1, j0b] * (1 - tjb) + self.bR[kk - 1, j1b] * tjb) * (1 - tt) + (self.bR[kk, j0b] * (1 - tjb) + self.bR[kk, j1b] * tjb) * tt
+                    out = (r2 >= Rbb + ci) | (zz >= self.bz[-1])
+                    up = np.where(np.isinf(up) & out, dzs, up)
+                rise = up < side
+                if rise.any():
+                    Qn = Q2[ins]; Qn[rise] = Qi[rise]; Qn[rise, 2] = Qi[rise, 2] + up[rise]; Q2[ins] = Qn
             P = P.copy(); P[m] = Q2
         return P
 
