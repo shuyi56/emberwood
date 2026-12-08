@@ -70,21 +70,24 @@ def curves(bpy, name, G, radius, mat):
 # smooth lifted layer (b44: 0.35 split it into strings); noise at a long wavelength only and small (b25: noise drifts
 # styled hair); Trim feathers the ends; an 80 um shaft (radius 0.04 mm).
 HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5), clump2=dict(mm=3.0, factor=0.3, shape=0.6, tip_mm=0.6),
-            noise_mm=0.3, noise_scale=18.0, trim_mm=2.0, radius_mm=0.04,
-            # h20: the end of every hair curls as the photo's flick turns (the outer bell John approved, picture's right:
-            # 71 deg, from 16 deg off vertical where nested.fall_only cuts it to 87 deg at its tip, over its last 80 mm of
-            # front-view arc), outward and a little forward
-            curl=dict(deg=71.0, mm=80.0, forward=0.2),
-            # h19: the gather (h18) is gone; the ends are cut (cut.py): each hair trimmed to min(cut, own length) less its
-            # point-cut notch, read from the roots' attributes. trim_mm no longer used.
-)
+            noise_mm=0.3, noise_scale=18.0, trim_mm=10.0, radius_mm=0.04,
+            # h21, John: "you get the sharp finish by a few sharp locks that flick" (after the h18 gather and h19/h20 cut
+            # rounds, reverted to h17). A few locks per side, picked among the outer, longest hair that makes the flick
+            # (nearest guide in the top 40% by length), spaced apart (farthest-point, seeded); each takes the hairs within
+            # r mm of its centre root, drawn into one tapered point toward the tip (clump factor ramped from 'start' of
+            # the length to 'factor' at the tip, tip spread 0). Count from the photo: about four pointed flick tips a side.
+            # h21b: the locks hid in the sheet. A sharp lock is made by deep point cuts between pieces (Free Salon Education:
+            # "a deep point cut into the ends of skinny sections"): the hair outside the locks is cut back up to 'deep'
+            # mm (random, so the edge stays soft) and the lock hairs keep their full length, so they stand out as points;
+            # then each lock's last 'curl_mm' flicks up by 'curl_deg' (the photo's locks turn up at the tip).
+            locks=dict(n=4, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=35.0, curl_mm=30.0))
 HAIR_LIB = 'procedural_hair_node_assets.blend'
 
 
-def curl_ends(N, Lk, geo, sd, c):
+def curl_ends(N, Lk, geo, sd, c, weight=None):
     """Bend the last c['mm'] of every hair by c['deg'] at constant curvature, outward (sd x, a little forward), keeping
     its length: offset = perp (1 - cos kt)/k + tangent (sin kt / k - t), t the arc past the curl's start."""
-    F = c['mm'] / 1000.0; k = math.radians(c['deg']) / F
+    F = c['mm'] / 1000.0; k0 = math.radians(c['deg']) / F
     def math_(op, a, b=None):
         n = N.new('ShaderNodeMath'); n.operation = op
         for i, v in enumerate((a, b)):
@@ -112,7 +115,8 @@ def curl_ends(N, Lk, geo, sd, c):
     Lk.new(geo, sc_.inputs['Curves']); Lk.new(math_('MAXIMUM', math_('SUBTRACT', sl.outputs['Length'], F), 0.0), sc_.inputs['Length'])
     Lk.new(od.outputs[0], sc_.inputs['Curve Index'])
     T = vmath('NORMALIZE', sc_.outputs['Tangent'])
-    out = N.new('FunctionNodeInputVector'); out.vector = (float(sd), -c['forward'], 0.0)
+    k = k0 if weight is None else math_('MAXIMUM', math_('MULTIPLY', weight, k0), 1e-4)     # h21: per-hair bend (locks only)
+    out = N.new('FunctionNodeInputVector'); out.vector = (float(sd) * c.get('out', 1.0), -c['forward'], c.get('up', 0.0))
     perp = vmath('NORMALIZE', vmath('SUBTRACT', out.outputs[0], vmath('SCALE', T, sc=vmath('DOT_PRODUCT', out.outputs[0], T))))
     kt = math_('MULTIPLY', t, k)
     a = math_('DIVIDE', math_('SUBTRACT', 1.0, math_('COSINE', kt)), k)
@@ -120,6 +124,29 @@ def curl_ends(N, Lk, geo, sd, c):
     off = vmath('ADD', vmath('SCALE', perp, sc=a), vmath('SCALE', T, sc=b))
     spn = N.new('GeometryNodeSetPosition'); Lk.new(geo, spn.inputs['Geometry']); Lk.new(off, spn.inputs['Offset'])
     return spn.outputs[0]
+
+
+def lock_weights(d, sd, cr, L):
+    """Per child root: its weight in a lock (1 at the centre, falling to 0 at r mm) and 1 on each lock's centre."""
+    G, S, R = d['guides'], d['side'], d['roots']
+    gi = np.where(S == sd)[0]
+    # h21c: spread the locks by where they END, not where they grow (spread by root, all four ended on the bell's tip):
+    # farthest-point over the guides' tips in the front view, from the outermost; each lock's centre is the child
+    # root nearest its guide's root
+    tips = np.array([G[i][np.isfinite(G[i][:, 0])][-1] for i in gi])[:, [0, 2]]
+    sel = [int(np.argmax(sd * tips[:, 0]))]
+    for _ in range(L['n'] - 1):
+        dd = np.min(np.linalg.norm(tips[:, None] - tips[sel][None], axis=2), axis=1)
+        sel.append(int(np.argmax(dd)))
+    pick = [int(np.argmin(np.linalg.norm(cr - R[gi[j]], axis=1))) for j in sel]
+    dist = np.min(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1) * 1000
+    w = (dist < L['r']).astype(float)      # h21d: whole lock at full weight (a falloff left its edge hairs unclumped and curled less: tips 9 to 15 mm apart)
+    g = np.zeros(len(cr)); g[pick] = 1
+    # h21d: each lock hair's centre as an explicit guide index (the group's own guide map, from the mask, sent the
+    # inner front lock's hairs to an outer centre: tips at x 101 mm beside neighbours ending at 67 mm)
+    gidx = np.array(pick)[np.argmin(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1)]
+    gidx = np.where(w > 0, gidx, np.arange(len(cr)))
+    return w, g, gidx
 
 
 def hair_bangs(bpy, d, P=HAIR):
@@ -138,9 +165,11 @@ def hair_bangs(bpy, d, P=HAIR):
         gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         cr = d['child_roots'][d['child_side'] == sd]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
-        for an in ('cut_len', 'notch'):                     # the haircut, per root (cut.py); no cut: never trims
-            key = {'cut_len': 'child_cut', 'notch': 'child_notch'}[an]
-            vals = d[key][d['child_side'] == sd] if key in d else np.full(len(cr), 10.0 if an == 'cut_len' else 0.0)
+        lw, lg, lgi = lock_weights(d, sd, cr, P['locks'])
+        at = me.attributes.new('lock_gidx', 'INT', 'POINT'); at.data.foreach_set('value', lgi.astype(np.int32))
+        rr = np.random.default_rng(P['locks']['seed'] + 7 + (sd > 0))
+        cut = (1 - lw) * (rr.uniform(0.0, 1.0, len(cr)) * P['locks']['deep'] + rr.uniform(0, P['trim_mm'], len(cr)) * 0) / 1000
+        for an, vals in (('lock_w', lw), ('lock_guide', lg), ('lock_cut', cut)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
@@ -163,17 +192,28 @@ def hair_bangs(bpy, d, P=HAIR):
         for k, c in enumerate((P['clump1'], P['clump2'])):
             o = grp('Clump Hair Curves', o, {'Factor': c['factor'], 'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
                                              'Existing Guide Map': k == 0, 'Preserve Length': False, 'Seed': 610 + k})
-        o = grp('Hair Curves Noise', o, {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 620, 'Preserve Length': False, 'Cumulative Offset': False})
-        # the haircut: Length = min(cut_len, the hair's own length) - notch, per curve
-        def attr(name):
+        # the locks: one more clump, only the lock hairs, onto their centre hair, tightening toward the tip
+        L = P['locks']
+        def nattr(name):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+        spn = N.new('GeometryNodeSplineParameter'); mr = N.new('ShaderNodeMapRange'); mr.interpolation_type = 'SMOOTHSTEP'
+        mr.inputs['From Min'].default_value = L['start']; mr.inputs['From Max'].default_value = 1.0
+        mr.inputs['To Min'].default_value = 0.0; mr.inputs['To Max'].default_value = L['factor']
+        Lk.new(spn.outputs['Factor'], mr.inputs['Value'])
+        fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = L['factor']; Lk.new(nattr('lock_w'), fm.inputs[1])     # Factor is read per curve: the along-length ramp is the group's Shape
+        ln = N.new('GeometryNodeGroup'); ln.node_tree = groups['Clump Hair Curves']
+        for k, v in {'Shape': L['shape'], 'Tip Spread': 0.0, 'Guide Distance': 2 * L['r'] * mm, 'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 650}.items():
+            ln.inputs[k].default_value = v
+        Lk.new(o, ln.inputs[0]); Lk.new(fm.outputs[0], ln.inputs['Factor']); Lk.new(nattr('lock_guide'), ln.inputs['Guide Mask'])
+        gx = N.new('GeometryNodeInputNamedAttribute'); gx.data_type = 'INT'; gx.inputs['Name'].default_value = 'lock_gidx'
+        Lk.new(gx.outputs['Attribute'], ln.inputs['Guide Index']); o = ln.outputs[0]
+        o = grp('Hair Curves Noise', o, {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 620, 'Preserve Length': False, 'Cumulative Offset': False})
         sl = N.new('GeometryNodeSplineLength')
-        mn = N.new('ShaderNodeMath'); mn.operation = 'MINIMUM'; Lk.new(attr('cut_len'), mn.inputs[0]); Lk.new(sl.outputs['Length'], mn.inputs[1])
-        sb = N.new('ShaderNodeMath'); sb.operation = 'SUBTRACT'; Lk.new(mn.outputs[0], sb.inputs[0]); Lk.new(attr('notch'), sb.inputs[1])
+        tl = N.new('ShaderNodeMath'); tl.operation = 'SUBTRACT'; Lk.new(sl.outputs['Length'], tl.inputs[0]); Lk.new(nattr('lock_cut'), tl.inputs[1])
         tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
         tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
-        Lk.new(o, tn.inputs[0]); Lk.new(sb.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
-        o = curl_ends(N, Lk, o, sd, P['curl'])
+        Lk.new(o, tn.inputs[0]); Lk.new(tl.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
+        o = curl_ends(N, Lk, o, sd, dict(deg=L['curl_deg'], mm=L['curl_mm'], forward=0.2, out=0.5, up=1.0), weight=nattr('lock_w'))
         o = grp('Set Hair Curve Profile', o, {'Radius': P['radius_mm'] * mm, 'Shape': 0.3})
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
