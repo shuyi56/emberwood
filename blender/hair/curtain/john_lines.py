@@ -32,7 +32,7 @@ def hair_point(col, x, z, gap):
     return p
 
 
-def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, root=None):
+def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, root=None, skip_x=0.04, ease_mm=None):
     """lift: multiplies the stand-off over the hairline and the scalp (blended in from z 0.70 to 0.85).
     root_y: when given, the root is the scalp point beside the part nearest this y (its place along the part)."""
     MM = GD.MM
@@ -50,7 +50,7 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
         r0, n0 = root
     # the stroke's top is the arch where the two locks meet over the part: each lock takes it from 9 mm out from the
     # part, past its own on-base rise, so the rise does not double back toward the part
-    i0 = int(np.argmax(np.abs(P2[:, 0]) > 0.04))
+    i0 = int(np.argmax(np.abs(P2[:, 0]) > skip_x))
     face = [hair_point(col, x, z, gap(z)) for x, z in P2[i0:]]
     # John on g10: "more smooth ease in from the root, it falls too straight". The root is eased into the line by one
     # cubic (guides.lift_arc, handles 0.45 and 0.40 of the span, G1 at both ends): out of the scalp at EXIT_DEG
@@ -58,7 +58,7 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
     # and onto the line EASE_MM along it, in the line's own direction there.
     F = GD.resample(GD.catmull(face, 6), 2 * MM)
     sF = np.r_[0, np.cumsum(np.linalg.norm(np.diff(F, axis=0), axis=1))]
-    k = int(np.searchsorted(sF, EASE_MM * MM))
+    k = int(np.searchsorted(sF, (ease_mm or EASE_MM) * MM))
     tl = F[k + 1] - F[k - 1]; tl /= np.linalg.norm(tl)
     e = GD.tilt(n0, F[k] - r0, EXIT_DEG)
     C = np.r_[GD.lift_arc(r0, e, F[k], tl, 24), F[k + 1:]]
