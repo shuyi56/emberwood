@@ -470,6 +470,7 @@ LAYER_TOP_PY = 772.0
 LAYER_TOP_PY = 598.0
 TIER_PY = [598.0, 772.0, 870.0, 993.0]            # above the hem; the first OUT_TIERS flick out, the rest turn in
 OUT_TIERS = 2
+FRONT_TIERS = 2
 # h48 (John: "From this current settle build the inward curves now"). The settled (hung) lines stay as they are; only
 # the ends of the three lower tiers turn in, each along one arc tangent to where it hangs. Measured on the photo
 # (1.76 px per mm): tier1's end (A_TAIL 505,760 -> 392,872) turns from 24 to 67 deg off vertical over 74 mm (radius
@@ -584,7 +585,7 @@ def fan_front(G, col):
     return G
 
 
-def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0):
+def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None):
     """Cut every line by the 180 deg rule, to the photo's tiers, and turn its end. L_top: the arc length of the line
     rooted nearest the apex down to z_top."""
     k = int(np.argmin([np.linalg.norm(r - apex) for r in R]))
@@ -599,8 +600,10 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0):
     # the nearest step cut to the cheek tier and the furthest left at the perimeter.
     dist = np.array([np.linalg.norm(c - r) for r in R]); front = np.array([r[1] < ear_y for r in R])
     tier_of = np.zeros(len(R), int); nt = len(levels) + 1
+    fwd = np.zeros(len(R), bool) if fwd is None else fwd
+    # h50: the front quadrants are the face frame only: the two short tiers (cheek, shoulder), in equal steps
     lo, hi = dist[front].min(), dist[front].max()
-    tier_of[front] = np.minimum(((dist[front] - lo) / (hi - lo + 1e-9) * nt).astype(int), nt - 1)
+    tier_of[front] = np.minimum(((dist[front] - lo) / (hi - lo + 1e-9) * FRONT_TIERS).astype(int), FRONT_TIERS - 1)
     # the back is not in the photo, so there the rule alone decides: each line to the tier nearest its 180 deg length,
     # which keeps the bulk at the perimeter (equal steps put 27% of all hair's ends at neck height and left the back's
     # hem stringy: h45b's tips)
@@ -608,6 +611,9 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0):
         C = G[i]; sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
         n = int(np.searchsorted(sC, dist[i])) + 1
         tier_of[i] = int(np.argmin(np.abs(np.array(levels) - C[n - 1, 2]))) if n < len(C) else nt - 1
+    if fwd.any():                                        # the forward (inner back) layer: the long tiers, lowest roots longest
+        lo, hi = dist[fwd].min(), dist[fwd].max()
+        tier_of[fwd] = FRONT_TIERS - 1 + np.minimum(((dist[fwd] - lo) / (hi - lo + 1e-9) * (nt - FRONT_TIERS + 1)).astype(int), nt - FRONT_TIERS)
     out, tips, tiers = [], [], []
     # h47: bridge_front and fan_front (h46) are no longer applied: the hung lines need neither
     for C, r, ti in zip(G, R, tier_of):
@@ -618,6 +624,8 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0):
         if ti == len(levels):                            # h47: hung straight, the drawn lengths overshoot the photo's hem
             b = np.where(C[:, 2] < z_hem)[0]; b = b[b > 8]
             if len(b): C = C[:b[0] + 1]
+        if fwd[len(out)]:                                # its curve is the reference's own: no end arc added
+            out.append(C); tips.append(C[-1, 2]); tiers.append(ti); continue
         tip = C[-1]; sx = np.sign(tip[0]) if abs(tip[0]) > 1e-6 else 1.0
         if ti < OUT_TIERS:
             o = np.array([tip[0], tip[1], 0.0]); o /= np.linalg.norm(o) + 1e-9
@@ -666,6 +674,63 @@ def straighten_front(col, C, z_rel):
     P[:, 1] = y
     C = bridge_front(np.r_[C[:i0], P], z_rel)            # no steps in depth: the forward hull of the side profile
     return GD.resample(C, seg)
+
+
+# h50 (John, with a second reference, ref/layered2.png: "Hair resting on the shoulders comes from the inner layer from
+# the back while the shoulder resting hair are curved; study the layered cut more"; "Remodel the guidelines").
+# The cut, studied again. A long layered cut is sectioned in four by the centre part and the ear-to-ear parting (Sam
+# Villa, "Long layering and face framing"; the texts' "four working areas"): the two FRONT quadrants are cut as the
+# face frame, the shortest hair, starting between cheekbone and jaw; the two BACK quadrants carry the length, cut from
+# short to long away from the face, the centre back the longest. The lower partings of the back quadrants (the
+# "inner" layer: behind the ear and the sides of the nape) are released first and lie underneath; being the longest
+# hair nearest the shoulder, they are what falls forward over it. Until h49 I had the front quadrants supply all the
+# hair in front of the shoulder, which is why it had to be drawn across or stood as a column.
+# layered2.png measured (px; chin y 1255, centre x 600, 3.02 px per mm from the face height; heights below the chin
+# scaled by 0.834 so its hem meets curtain.jpg's -267 mm):
+#   the shoulder hair's INNER edge hugs the neck: 48 mm from the centre from the chin to z -67, 43 at -125, 27 at -180,
+#     20 at the hem; its OUTER edge: 127 mm at z -12, 123 at -67, 149 at -125 (on the shoulder), 144 at -180, 116 at
+#     -233, turning in to the V at the hem. One long curve, out over the shoulder and in to the centre: no straight
+#     run, no corner;
+#   the face frame (front quadrants) ends between z +35 and -15, 125 mm out, and the next front layer at about -75.
+# REF for the edges; which root takes which place across the band (nape side inside, ear side outside) follows from
+# where the root is and is EXPERIMENTAL.
+FWD_INNER = [(120, 60), (40, 52), (0, 48), (-67, 48), (-125, 43), (-180, 27), (-267, 20), (-300, 18)]       # (z mm, |x| mm)
+FWD_OUTER = [(120, 95), (40, 110), (-12, 127), (-67, 123), (-125, 149), (-180, 144), (-233, 116), (-267, 60), (-300, 45)]
+FWD_Y = [(40, 5), (0, -15), (-40, -45), (-80, -60), (-300, -60)]       # depth the fall heads for before contact (z, y mm)
+BACK_GRID_MM = 14.0
+FWD_ROOT = dict(x_min_mm=35.0, z_max_above_hc_mm=15.0)                # the back's inner layer: behind the ear, low, off the centre
+
+
+def forward_lines(col, G, R, ear_y):
+    """The back quadrants' inner layer, re-laid forward over the shoulder on the reference's curve."""
+    fi = lambda T, z: np.interp(z, [t[0] for t in T][::-1], [t[1] for t in T][::-1])
+    idx = [j for j, r in enumerate(R) if r[1] > ear_y and abs(r[0]) > FWD_ROOT['x_min_mm'] * MM
+           and r[2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM]
+    if not idx:
+        return G, np.zeros(len(G), bool)
+    az = np.array([np.arctan2(abs(R[j][0]), R[j][1] - ear_y) for j in idx])       # 0 toward the nape, 90 deg at the ear line
+    u = (az - az.min()) / (az.max() - az.min() + 1e-9)
+    G = list(G); fwd = np.zeros(len(G), bool)
+    for uu, j in zip(u, idx):
+        C = G[j]; Rh, r = col.head_r(C - GD.HC)
+        off = np.where((r - Rh) > (shell_mm(C[:, 2]) + 4.0) * MM)[0]
+        k = int(off[0]) if len(off) else len(C) - 1
+        k = min(max(k, 1), len(C) - 1); p0 = C[k]; sx = np.sign(p0[0]) or 1.0
+        zs = np.arange(p0[2] / MM, -300.0, -2.0)
+        if len(zs) < 10:
+            continue
+        w = np.clip((zs[0] - zs) / max(zs[0] + 10.0, 40.0), 0, 1); w = w * w * (3 - 2 * w)
+        xf = fi(FWD_INNER, zs) + uu * (fi(FWD_OUTER, zs) - fi(FWD_INNER, zs))
+        x = abs(p0[0]) / MM + (xf - abs(p0[0]) / MM) * w
+        y = p0[1] / MM + (fi(FWD_Y, zs) - p0[1] / MM) * w
+        P = np.c_[sx * x, y, zs] * MM
+        sP = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        cl = np.minimum(sP / (15 * MM), 1) * BODY_CLEAR_MM * MM
+        for _ in range(12):                              # rests on neck, shoulder and chest
+            P[1:] = col.push(P[1:], cl[1:])
+            P[2:-1] = 0.5 * P[2:-1] + 0.25 * (P[1:-2] + P[3:])
+        G[j] = GD.resample(np.r_[C[:k], P], 2 * MM); fwd[j] = True
+    return G, fwd
 
 
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
@@ -724,15 +789,38 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         G += ropes(col, Hs, Rs, Z, 'back'); R += Rs; SD += [sd] * len(Rs)
         for C, r in edge:
             G.append(C); R.append(r); SD.append(sd)
+        # h50: since h44 the back lines run down the centre, and no guide was rooted on the back quadrants' sides at all
+        # (roots behind the ear line: 0 beyond |x| 10 mm below z 200). A grid of roots over them, BACK_GRID_MM apart,
+        # each laid from its root with gravity alone; the low, lateral ones are the inner layer (forward_lines), the
+        # rest hang down the back.
+        cand = np.where((roots[:, 1] > ear_y) & (roots[:, 0] * sd > 12 * MM))[0]
+        cand = cand[np.argsort(-roots[cand, 2])]; pick = []
+        for i in cand:
+            if all(np.linalg.norm(roots[i] - roots[j]) >= BACK_GRID_MM * MM for j in pick):
+                pick.append(i)
+        Hg, Rg, Hf, Rf = [], [], [], []
+        for i in pick:
+            try:
+                H = lay(col, roots[i].copy(), nrm[i], sd, 0.0)
+            except Exception:
+                continue
+            if len(H) < 6:
+                continue
+            inner = abs(roots[i][0]) > FWD_ROOT['x_min_mm'] * MM and roots[i][2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM
+            (Hf if inner else Hg).append(H); (Rf if inner else Rg).append(roots[i].copy())
+        if Hg:
+            G += ropes(col, Hg, Rg, np.full(len(Hg), to_z(1127.0)), 'back', natural=True); R += Rg; SD += [sd] * len(Rg)
+        G += Hf; R += Rf; SD += [sd] * len(Rf)
         n_main = sum(1 for v in SD if v == sd)
         subs = under_guides(col, tr, G[-n_main:])
         for C, r in subs:
             G.append(C); R.append(r); SD.append(sd)
         n_side = n_main + len(subs)
         apex = S[np.argmax(S[:, 2])]
-        cut, L_top, tips, tiers = layer_cut(col, G[-n_side:], R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y, to_z(1127.0))
+        Gs, fwd = forward_lines(col, G[-n_side:], R[-n_side:], ear_y)
+        cut, L_top, tips, tiers = layer_cut(col, Gs, R[-n_side:], apex, to_z(LAYER_TOP_PY), [to_z(p) for p in TIER_PY], ear_y, to_z(1127.0), fwd)
         G[-n_side:] = cut
-        INFO[str(sd)] = dict(front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
+        INFO[str(sd)] = dict(forward=int(fwd.sum()), back_grid=len(Rg) + len(Rf), front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
                              tier_lines=[int((tiers == i).sum()) for i in range(len(TIER_PY) + 1)], tier_z_mm=[round(float(to_z(p)) / MM) for p in TIER_PY], ear_s_mm=round(s_ear, 1))
     return G, R, SD, INFO
 
