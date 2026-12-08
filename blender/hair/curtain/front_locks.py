@@ -37,6 +37,13 @@ FLICK = dict(mm=30.0, deg=70.0, out=0.5, forward=0.2, up=1.0)
 # direction where the lock leaves the curtain and turns to 135 deg over FREE_MM, the outer locks' turning length.
 BACK_L = [60, 40, 30, 20, 10, 0]; BACK_DEG = [27, 51, 80, 105, 125, 135]
 FREE_MM = 60.0
+# h28, John: "they need to end on wispy ends like the reference". The reference's flick tips (curtain.jpg, right side
+# around x 600-700, y 540-640 px, about 0.5 mm a px) do not come to one point: each lock thins and breaks into a few
+# separate wisps over its last 15 to 25 mm, the wisps fanning a few mm apart, curling a little differently and ending
+# at different lengths. So each lock splits into WISPS sub-wisps over its last WISP_MM: each wisp's centre leaves the
+# lock's centre by up to SPLAY_MM (random direction, growing as the square of the distance into the split), its hairs
+# draw to the wisp's centre (not the lock's), and the wisps end STAGGER_MM apart, each hair up to HAIR_MM more.
+WISPS, WISP_MM, SPLAY_MM, STAGGER_MM, HAIR_MM = (3, 6), 22.0, (2.5, 6.0), 12.0, 5.0
 BACK_MM, CLEAR_MM = 19.0, 3.0
 LOCKS = [dict(rise_mm=0.0, shorter_mm=0.0), dict(rise_mm=7.0, shorter_mm=14.0)]
 HAIRS, R_MM, TAPER, SEED = 120, 3.5, 0.45, 20261225
@@ -110,10 +117,14 @@ def main():
             T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1)[:, None]
             A = np.cross(T, [0, 0, 1.0]); A /= np.linalg.norm(A, axis=1)[:, None] + 1e-9; B = np.cross(T, A)
             rad = R_MM * np.minimum(1, 0.4 + s / 20.0) * np.clip((1 - u) / TAPER, 0, 1) ** 0.8
+            nw = int(rng.integers(WISPS[0], WISPS[1] + 1))
+            wdir = rng.random(nw) * 2 * np.pi; wamp = rng.uniform(*SPLAY_MM, nw); wcut = rng.uniform(0, STAGGER_MM, nw); wcut[0] = 0
+            ramp = np.clip((s - (s[-1] - WISP_MM)) / WISP_MM, 0, 1) ** 2
             for _ in range(HAIRS):
-                r = np.sqrt(rng.random()) ; a = rng.random() * 2 * np.pi
-                off = (A * np.cos(a) + B * np.sin(a)) * (rad * r)[:, None]
-                cut = rng.uniform(0, 3.0)                       # point-cut ends inside the last 3 mm
+                r = np.sqrt(rng.random()); a = rng.random() * 2 * np.pi; wi = int(rng.integers(nw))
+                wo = (A * np.cos(wdir[wi]) + B * np.sin(wdir[wi])) * (wamp[wi] * ramp)[:, None]
+                off = (A * np.cos(a) + B * np.sin(a)) * (rad * r)[:, None] + wo
+                cut = wcut[wi] + rng.uniform(0, HAIR_MM)
                 H = C + off; H = H[s <= s[-1] - cut]
                 strands.append(H / 1000); side.append(sd)
             info.append(dict(side=sd, rise_mm=L['rise_mm'], length_mm=round(float(s[-1]), 1), tip_mm=np.round(C[-1], 1).tolist(),
