@@ -542,6 +542,16 @@ WISP_KEEP = (0.55, 1.0)         # DRAFT: each wisp's length past the brow, a sha
 WISP_SPLIT_MM = 15.0            # wisps part over this distance either side of the brow; above it the lock is one sheet
 
 
+LOCK_GUIDES = 5                 # guide curves a lock ("a few guides give the flow"; each is one big clump's centre)
+LOCK_GUIDE_GAP_MM = 6.0         # DRAFT: 5 guides, a 24 mm lock at the brow (b49's was 17 to 32 mm; at 4.5 mm the lock was a 10 mm rope, b51 try 1)
+LOCK_GUIDE_TAPER = 0.5          # DRAFT: the guides close to half that spacing at the tip (a lock narrows, it does not fan)
+LOCK_GUIDE_BOW_SD = 0.04        # DRAFT: each guide's own bow, a share of its hanging length: guides differ, so no hair is a copy
+LOCK_GUIDE_KEEP = (0.7, 1.0)    # DRAFT: guides end at different lengths (a graduated lock)
+LOCK_GUIDE_PTS = 64
+SHEET_GUIDES = 6                # guides along the hairline for the sheet above the brow (about one per 8 mm of the 45 mm band)
+LOCK_FLY_SHARE = 0.05           # SOURCED: strays are about 5% of a groom (XGen percent-stray 5, The Rookies groom breakdown)
+
+
 def make_wisps(L, skin, rng, brow_z=GAP_BROW_Z_MM[0] * MM, n=WISPS_PER_LINE):
     """n wisp paths from one lock centre line: (path, across offset, keep share)."""
     sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
@@ -915,5 +925,68 @@ def lift_existing_smooth(H, surf, skin_pts):
     for i, p in enumerate(Lk):
         A[i, :len(p)] = p
     out['locks'] = A
+    # b51 (John on b50, "research how to do locks properly in blender this is worse than previous"): the locks as
+    # GUIDES for Blender's own hair tools, not as finished hairs. b49 placed every hair as a copy of one line (a rope),
+    # b50 fanned twelve wisps 15 deg (all flyaways). Blender's workflow [Blender manual, Hair nodes: Interpolate Curves,
+    # Clump Hair Curves; Blender Studio, "Procedural hair nodes"; XGen groom stacks: clump big, then small, then noise,
+    # strays about 5%]: a few guide curves give the flow, Interpolate Curves shapes each hair from the guides nearest
+    # its root, clump levels gather them, noise and a random trim finish. The hairs keep their own roots (no new hair).
+    from scipy.interpolate import interp1d
+    def resamp(P, n=LOCK_GUIDE_PTS):
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        return interp1d(sl, P, axis=0)(np.linspace(0, sl[-1], n))
+    def sheet_guide(r0, sd, v, down=False):
+        L = frame_locks.centres[(sd, 1)].copy()
+        f = _ss((L[:, 2] - GAP_BROW_Z_MM[0] * MM) / ((GAP_BROW_Z_MM[1] - GAP_BROW_Z_MM[0]) * MM))
+        up = np.maximum(zh(L[:, 0]) - 2 * MM - L[:, 2], 0)
+        if down:
+            up = -GAP_DOWN_MM * MM * (1 - _ss(np.abs(xs - L[:, 0]) / (GAP_DOWN_FADE_MM * MM))) * f
+        L[:, 2] += v * f * up
+        for k in np.where(np.abs(v * f * up) > 0.5 * MM)[0]:
+            fy = front(L[k, 0], L[k, 2])
+            if np.isfinite(fy):
+                L[k, 1] = fy - 1.0 * MM
+        for _ in range(20):
+            L[1:-1] = 0.25 * L[:-2] + 0.5 * L[1:-1] + 0.25 * L[2:]
+        i0 = int(np.argmin(np.linalg.norm(L - r0, axis=1)))
+        P = L[i0:]; sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        return P + (r0 - P[0]) * (1 - _ss(sl / (25 * MM)))[:, None]
+    lr = np.array([p[0] for p in Lk]); lside = np.array([np.sign(p[-1][0]) for p in Lk]).astype(int)
+    grng = np.random.default_rng(51); G_, gs = [], []
+    for sd in (-1, 1):
+        L = frame_locks.centres[(sd, 1)]
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        below = np.where(L[:, 2] < GAP_BROW_Z_MM[0] * MM)[0]; kb = int(below[0])
+        u = np.clip((sl - sl[kb]) / (sl[-1] - sl[kb]), 0, 1)
+        _, B, _ = pt_frame(L, skin.c)
+        rs = lr[lside == sd]; rt = cKDTree(rs)
+        for k in range(LOCK_GUIDES):
+            acr = (k - (LOCK_GUIDES - 1) / 2) * LOCK_GUIDE_GAP_MM * MM
+            Qg = L + B * (acr * (1 - LOCK_GUIDE_TAPER * u))[:, None]
+            Qg = Qg + B * (grng.normal(0, LOCK_GUIDE_BOW_SD) * (sl[-1] - sl[kb]) * np.sin(np.pi * u))[:, None]
+            Qg[kb:] = skin.onto(Qg[kb:], np.full(len(Qg) - kb, FS.LOCK_OFF_MM * MM), push_only=True)
+            for _ in range(10):
+                Qg[1:-1] = 0.25 * Qg[:-2] + 0.5 * Qg[1:-1] + 0.25 * Qg[2:]
+            Qg = Qg[sl <= sl[kb] + grng.uniform(*LOCK_GUIDE_KEEP) * (sl[-1] - sl[kb])]
+            r0 = rs[rt.query(Qg[0])[1]]; s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qg, axis=0), axis=1))]
+            G_.append(resamp(Qg + (r0 - Qg[0]) * (1 - _ss(s2 / (25 * MM)))[:, None])); gs.append(sd)
+        # the sheet above the brow: guides rooted along the hairline where this side's lock hairs are rooted, each
+        # farther from the part lying higher toward the hairline, all running into the lock below the brow
+        far = rs[np.abs(rs[:, 0] - xs) > 8 * MM]
+        if len(far) >= SHEET_GUIDES:
+            o2 = np.argsort(np.abs(far[:, 0] - xs))
+            for q in np.linspace(0.05, 0.95, SHEET_GUIDES):
+                r0 = far[o2[int(q * (len(far) - 1))]]
+                v = float(np.clip(np.abs(r0[0] - xs) / (LEFT_BAND_X_MM * MM), 0, 1))
+                G_.append(resamp(sheet_guide(r0, sd, v))); gs.append(sd)
+        if sd == -1:                                 # the wedge under the part (John on b47): two guides draped below the line
+            near = rs[np.abs(rs[:, 0] - xs) <= 15 * MM]
+            for q in (0.3, 0.7):
+                if len(near) > 4:
+                    r0 = near[np.argsort(near[:, 0])[int(q * (len(near) - 1))]]
+                    G_.append(resamp(sheet_guide(r0, sd, 0.6, down=True))); gs.append(sd)
+    out['lock_guides'] = np.array(G_); out['lock_guide_side'] = np.array(gs)
+    out['lock_roots'] = lr; out['lock_root_side'] = lside
+    out['lock_fly'] = (np.random.default_rng(52).random(len(lr)) < LOCK_FLY_SHARE)
     rep = dict(lifted=len(sel), lock_hairs=len(Lk), cap=len(out['cap']), R_mm_median=float(np.median(Rm[sel])), stray_removed=rep_stray)
     return out, rep

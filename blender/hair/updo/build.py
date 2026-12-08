@@ -132,6 +132,54 @@ def steps_for(P, seed):
     return s
 
 
+# The framing locks from guide curves (guides.py's lock_guides, b51), built with Blender's own hair workflow [Blender
+# manual, Hair nodes; Blender Studio "Procedural hair nodes"]: Interpolate Curves shapes every lock hair from the guides
+# nearest its own root (the hairs keep their roots: no new hair), two Clump Hair Curves levels gather them (big clumps,
+# then the reference's 4 to 5.6 mm wisps), Hair Curves Noise at a long wavelength loosens them, about 5% are strays
+# with more noise and no clump (XGen percent-stray 5), and Trim feathers the ends.
+LOCKS = dict(neighbors=2,          # 4 averaged every hair to the lock's mean line (b51 try 2: a 5 mm strand)
+             clump1=dict(mm=12.0, factor=0.35, shape=0.5, tip_mm=3.0, offset_mm=0.0),     # DRAFT: the two levels together pull in about 0.65 at the tip (sources suggest about 0.8 for one level; 0.6 then 0.5 made one 5 mm strand); shape 0.5 or more keeps roots loose
+             clump2=dict(mm=4.5, factor=0.45, shape=0.6, tip_mm=1.0, offset_mm=1.0),      # MEASURED spacing: refA's wisps are 4 to 5.6 mm apart
+             noise_mm=1.5, noise_scale=18.0,                              # the cap's long wavelength (about 55 mm); Preserve Length off: on, it swung 250 mm locks 33 mm at the tip (b25)
+             fly_noise_mm=6.0, trim_mm=25.0, radius_mm=0.04)              # DRAFT: strays wander 4 mm; ends staggered over 25 mm
+
+
+def locks_tree(bpy, groups, roots_ob, P=LOCKS):
+    mm = 0.001
+    t = bpy.data.node_groups.new('hair_locks', 'GeometryNodeTree')
+    t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+    t.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    N = t.nodes; Lk = t.links
+    gin = N.new('NodeGroupInput'); gout = N.new('NodeGroupOutput')
+    oi = N.new('GeometryNodeObjectInfo'); oi.inputs['Object'].default_value = roots_ob; oi.transform_space = 'RELATIVE'
+    m2p = N.new('GeometryNodeMeshToPoints'); Lk.new(oi.outputs['Geometry'], m2p.inputs['Mesh'])
+    side = N.new('GeometryNodeInputNamedAttribute'); side.data_type = 'INT'; side.inputs['Name'].default_value = 'side'
+    ic = N.new('GeometryNodeInterpolateCurves')
+    Lk.new(gin.outputs[0], ic.inputs['Guide Curves']); Lk.new(m2p.outputs['Points'], ic.inputs['Points'])
+    Lk.new(side.outputs['Attribute'], ic.inputs['Guide Group ID']); Lk.new(side.outputs['Attribute'], ic.inputs['Point Group ID'])
+    ic.inputs['Guide Up'].default_value = (0, 0, 1); ic.inputs['Point Up'].default_value = (0, 0, 1)
+    ic.inputs['Max Neighbors'].default_value = P['neighbors']
+    fly = N.new('GeometryNodeInputNamedAttribute'); fly.data_type = 'BOOLEAN'; fly.inputs['Name'].default_value = 'fly'
+    sep = N.new('GeometryNodeSeparateGeometry'); sep.domain = 'CURVE'
+    Lk.new(ic.outputs['Curves'], sep.inputs['Geometry']); Lk.new(fly.outputs['Attribute'], sep.inputs['Selection'])
+    def grp(name, src, vals):
+        n = N.new('GeometryNodeGroup'); n.node_tree = groups[name]
+        for k, v in vals.items():
+            n.inputs[k].default_value = v
+        Lk.new(src, n.inputs[0]); return n.outputs[0]
+    body = sep.outputs['Inverted']
+    for k, c in enumerate((P['clump1'], P['clump2'])):
+        body = grp('Clump Hair Curves', body, {'Factor': c['factor'], 'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Clump Offset': c['offset_mm'] * mm, 'Guide Distance': c['mm'] * mm,
+                                               'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 510 + k})
+    body = grp('Hair Curves Noise', body, {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 520, 'Preserve Length': False, 'Cumulative Offset': False})
+    stray = grp('Hair Curves Noise', sep.outputs['Selection'], {'Distance': P['fly_noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 521, 'Preserve Length': False, 'Cumulative Offset': False})   # b51 try 1: cumulative noise swung the strays 80 mm off at the tips
+    jn = N.new('GeometryNodeJoinGeometry'); Lk.new(body, jn.inputs[0]); Lk.new(stray, jn.inputs[0])
+    o = grp('Trim Hair Curves', jn.outputs[0], {'Replace Length': False, 'Length Factor': 1.0, 'Random Offset': P['trim_mm'] * mm, 'Seed': 530})
+    o = grp('Set Hair Curve Profile', o, {'Radius': P['radius_mm'] * mm, 'Shape': 0.3})
+    Lk.new(o, gout.inputs[0])
+    return t
+
+
 def mesh_object(bpy, name, V, F):
     me = bpy.data.meshes.new(name)
     me.from_pydata(V.tolist(), [], F.tolist()); me.update()
@@ -191,8 +239,17 @@ def build_scene(bpy, G):
     if 'under' in G:
         parts.append(('under', G['under'], REF['under']))
     for nm in ('capfront', 'bangs', 'locks'):  # the messy bun with bangs (guides.py --front bangs): parts of their own
-        if nm in G:
+        if nm in G and not (nm == 'locks' and 'lock_guides' in G):
             parts.append((nm, G[nm], REF[nm]))
+    if 'lock_guides' in G:
+        me = bpy.data.meshes.new('lock_roots'); me.from_pydata(G['lock_roots'].tolist(), [], []); me.update()
+        at = me.attributes.new('side', 'INT', 'POINT'); at.data.foreach_set('value', G['lock_root_side'].astype(np.int32))
+        at = me.attributes.new('fly', 'BOOLEAN', 'POINT'); at.data.foreach_set('value', G['lock_fly'].astype(bool))
+        rob = bpy.data.objects.new('lock_roots', me); sc.collection.objects.link(rob); rob.hide_render = True
+        ob = curves_object(bpy, 'locks', G['lock_guides'])
+        at = ob.data.attributes.new('side', 'INT', 'CURVE'); at.data.foreach_set('value', G['lock_guide_side'].astype(np.int32))
+        ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
+        ob.modifiers.new('hair', 'NODES').node_group = locks_tree(bpy, groups, rob)
     for k, (name, lines, P) in enumerate(parts):
         ob = curves_object(bpy, name, lines)
         ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
@@ -304,7 +361,7 @@ def main():
     os.makedirs(os.path.join(a.out, 'cache'), exist_ok=True)
     G = dict(np.load(a.guides))
     stages = {}
-    skey = key_of(open(a.guides, 'rb').read(), CAP, BUN, FREE, REF, open(__file__, 'rb').read().split(b'def set_view')[0])
+    skey = key_of(open(a.guides, 'rb').read(), CAP, BUN, FREE, REF, LOCKS, open(__file__, 'rb').read().split(b'def set_view')[0])
     blend = os.path.join(a.out, 'cache', 'scene-%s.blend' % skey)
     t0 = time.time()
     if os.path.exists(blend):

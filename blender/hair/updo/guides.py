@@ -201,6 +201,12 @@ def main():
         for k in ('cap', 'under', 'free', 'locks', 'capfront'):
             if k in Hf:
                 d[k] = Hf[k] * M_PER_HH
+        for k in ('lock_guides', 'lock_roots'):
+            if k in Hf:
+                d[k] = Hf[k] * M_PER_HH
+        for k in ('lock_guide_side', 'lock_root_side', 'lock_fly'):
+            if k in Hf:
+                d[k] = Hf[k]
     if a.head_mesh:
         # the head drawn under the hair is the creator's own skin, ears and eyes, triangle for triangle. The
         # radius-by-direction mesh stops at the jaw and the rest was the export's every-5th points drawn as beads:
