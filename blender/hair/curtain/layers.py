@@ -354,7 +354,67 @@ def under_guides(col, tr, lines):
     return out
 
 
-def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red):
+# h42 (John: "Gaps there", the second gap beside the bangs; diagnosis first, rejection 549). In the built hair a strip
+# 6 to 8 mm wide just outside each bang had no long hair at all from the part to eye level: no long guide was rooted
+# along the bang section's edge (they root on the part), so Interpolate Curves moved each hair rooted beside the bang
+# out by its root's offset from the part, 17 mm at z 170. Lines are now rooted along that edge, EDGE_OUT_MM outside the
+# bang's own roots every EDGE_STEP_MM: each is the first long line (the bang's outer curve) moved to its root, the move
+# fading to EDGE_KEEP of itself over EDGE_FADE_MM, so they leave the scalp beside the bang and lie along its edge.
+EDGE_OUT_MM, EDGE_STEP_MM, EDGE_FADE_MM, EDGE_KEEP = 4.5, 4.0, 60.0, 0.3     # EXPERIMENTAL
+# h43 (h42 measured): the edge lines lay along the first long line, 4-8 mm outside the bang guide at z 180, and the
+# built hair kept a 5-6 mm bare strip between the bang's hair edge (x 41) and the long hair (x 47). Interpolate Curves
+# gives each child its nearest guides' shape moved by its root offset (Blender manual, Interpolate Curves node), so
+# the strip fills only if a guide lies in it. Each edge line now copies the nearest bang guide's own path (the same
+# curve as the bang, as John asked at h40), its root offset shrinking to EDGE_HUG of itself over EDGE_HUG_MM, at the
+# bang's own clearance less EDGE_TUCK_MM so it lies just under the bang's edge (stylists blend curtain bangs into the
+# first face-framing layer, not beside it), and leaves the bang for the long line over the bang's last EDGE_LEAVE.
+EDGE_HUG, EDGE_HUG_MM, EDGE_TUCK_MM, EDGE_LEAVE = 0.15, 20.0, 1.5, 0.4                # EXPERIMENTAL
+
+
+def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=None):
+    from scipy.spatial import cKDTree
+    d, _ = cKDTree(bang_roots).query(roots)
+    cand = np.where((d > EDGE_OUT_MM * MM - 1.5 * MM) & (d < EDGE_OUT_MM * MM + 1.5 * MM) & (roots[:, 1] < -0.1) &
+                    (np.sign(roots[:, 0]) == np.sign(bang_roots[0, 0])) & (np.abs(roots[:, 0]) > 4 * MM))[0]
+    cand = cand[np.argsort(-roots[cand, 2])]
+    pick = []
+    for i in cand:                                       # an even pick along the strip, EDGE_STEP_MM apart
+        if all(np.linalg.norm(roots[i] - roots[j]) >= EDGE_STEP_MM * MM for j in pick):
+            pick.append(i)
+    base = GD.resample(base, 2 * MM)
+    sb = np.r_[0, np.cumsum(np.linalg.norm(np.diff(base, axis=0), axis=1))] / MM
+    w = np.clip(sb / EDGE_FADE_MM, 0, 1); w = 1 - (1 - EDGE_KEEP) * w * w * (3 - 2 * w)
+    out = []
+    btree = cKDTree(bang_r) if bang_g is not None else None
+    for i in pick:
+        e, ne = roots[i], nrm[i]
+        C = base + (e - r_base)[None] * w[:, None]
+        cb = None
+        if btree is not None:                            # h43: the nearest bang guide's own curve
+            gb = GD.resample(bang_g[btree.query(e)[1]], 2 * MM); rb = gb[0]
+            s_b = np.r_[0, np.cumsum(np.linalg.norm(np.diff(gb, axis=0), axis=1))]
+            h = np.clip(s_b / (EDGE_HUG_MM * MM), 0, 1); h = 1 - (1 - EDGE_HUG) * h * h * (3 - 2 * h)
+            Bc = gb + (e - rb)[None] * h[:, None]
+            Rh, r = col.head_r(gb - GD.HC); cb = np.maximum(r - Rh - EDGE_TUCK_MM * MM, 1 * MM)
+            n = min(len(Bc), len(C)); L = s_b[n - 1]
+            t = np.clip((s_b[:n] - (1 - EDGE_LEAVE) * L) / (EDGE_LEAVE * L), 0, 1); wb = 1 - t * t * (3 - 2 * t)
+            C = np.r_[Bc[:n] * wb[:, None] + C[:n] * (1 - wb[:, None]), C[n:]]
+            cb = np.r_[cb[:n] * wb, np.zeros(len(C) - n)]; wb = np.r_[wb, np.zeros(len(C) - n)]
+        C = root_arc(e, ne, C[4:])
+        sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+        cl = np.minimum(sC / (15 * MM), 1) * BODY_CLEAR_MM * MM
+        if cb is not None:                               # the bang's clearance where the line follows the bang
+            k = len(C) - len(cb)
+            wq = np.r_[np.ones(k), wb] if k >= 0 else wb[-k:]; cq = np.r_[np.full(k, cb[0]), cb] if k >= 0 else cb[-k:]
+            cl = np.minimum(cl, wq * cq + (1 - wq) * BODY_CLEAR_MM * MM)
+        for _ in range(10):
+            C[1:] = col.push(C[1:], cl[1:])
+            C[3:-1] = 0.5 * C[3:-1] + 0.25 * (C[2:-2] + C[4:])
+        out.append((C, e))
+    return out
+
+
+def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
     tree = cKDTree(roots)
@@ -378,6 +438,8 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             if zm > zt:
                 up = P2[:, 1] > ze; P2[up, 1] = ze + (P2[up, 1] - ze) * (zt - ze) / (zm - ze)
             G.append(lay_front(col, P2, r0, n0, red[sd], wb)); R.append(r0); SD.append(sd)
+        nf0 = len(G) - len(sf)
+        edge = edge_lines(col, roots, nrm, bang_roots[np.sign(bang_roots[:, 0]) == sd], G[nf0], R[nf0], *bang_gr[sd])
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
         Hs, Rs = [], []
         for sr in sb:
@@ -385,11 +447,13 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             Hs.append(lay(col, r0, n0, sd)); Rs.append(r0)
         Z = np.array([to_z(py) for py in tier_py('back', len(Hs))])
         G += ropes(col, Hs, Rs, Z, 'back'); R += Rs; SD += [sd] * len(Rs)
+        for C, r in edge:
+            G.append(C); R.append(r); SD.append(sd)
         n_main = sum(1 for v in SD if v == sd)
         subs = under_guides(col, tr, G[-n_main:])
         for C, r in subs:
             G.append(C); R.append(r); SD.append(sd)
-        INFO[str(sd)] = dict(front=len(sf), back=len(sb), under=len(subs), nape_s_mm=round(float(sn), 1), ear_s_mm=round(s_ear, 1))
+        INFO[str(sd)] = dict(front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), ear_s_mm=round(s_ear, 1))
     return G, R, SD, INFO
 
 
@@ -428,6 +492,8 @@ def main():
     for sd in (-1, 1):                                   # the bang's outer line: the one rooted furthest back on the part
         ii = np.where((bz['side'] == sd) & (bz['part'] == 0))[0]; i = ii[np.argmax(bz['roots'][ii, 1])]
         g = bz['guides'][i]; red[sd] = g[~np.isnan(g[:, 0])] / GD.M_PER_HH
+    bang_gr = {sd: ([g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][(bz['side'] == sd) & (bz['part'] == 0)]],
+                    bz['roots'][(bz['side'] == sd) & (bz['part'] == 0)] / GD.M_PER_HH) for sd in (-1, 1)}
     src = inspect.getsource(sys.modules[__name__])
     H = abs(L[sheet['unit']['b']][1] - L[sheet['unit']['a']][1]); x0 = L['chin'][0]; k = tr / ((ych - yap) / H)
     to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]          # nested.to_hh
@@ -436,8 +502,8 @@ def main():
     sil = (zb, np.array([np.abs(V[np.abs(V[:, 2] - z) < 0.006, 0]).max() if (np.abs(V[:, 2] - z) < 0.006).any() else 0.0 for z in zb]))
     import john_lines as JLb
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
-    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1])],
-                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red))
+    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
+                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
     d = dict(np.load(a.bangs))
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
