@@ -41,7 +41,7 @@ for s in (-1, 1):
         done.append(F); ax[1].plot(F[:, 0], F[:, 1], color=cols[g % 7], lw=1.5)
         ax[1].plot(*F[-1], 'o', color=cols[g % 7], ms=4)
 ax[1].set_title('proposed: each inner guide stops where it reaches the guide outside it (dot = its tip): 0 crossings', fontsize=9)
-for a in ax: a.set_aspect('equal'); a.set_xlabel('mm (front view, x)'); a.set_ylabel('mm (height)'); a.grid(alpha=.3); a.set_xlim(-150, 150); a.set_ylim(60, 240)
+for a in ax: a.set_aspect('equal'); a.set_xlabel('mm (front view, x)'); a.set_ylabel('mm (height)'); a.grid(alpha=.3); a.set_xlim(-150, 150); a.set_ylim(40, 240)
 ax[0].legend(fontsize=8, loc='lower center')
 plt.tight_layout(); plt.savefig(sys.argv[3], dpi=80)
 print('crossings', n_cross)
