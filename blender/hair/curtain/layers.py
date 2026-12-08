@@ -110,12 +110,33 @@ def nape_s(roots, S, s_mm):
     return s_mm[k[0]] if len(k) else s_mm[-1]
 
 
-def lay(col, r0, n0, sd):
+# h44 (John: "One more seam remains fix it", the back view circled down the centre). Measured on h43's built hair, back
+# view: 0 hairs per 2 mm column across x -17 to +17 mm from z 80 down (the neck and back), 300 piled at x +-20, and 3 to
+# 5 against 100 over the back of the head. Cause: the part ran from the forehead to the nape and every back line was
+# combed sideways off it, so each left the head at least 15 mm off the centre (x 20 at z 0 for all the nape lines).
+# A worn part ends at the crown; behind it the hair falls from the crown with gravity (natural fall: "gravity
+# determines where the hair settles", Pivot Point's 0 deg). The crown is taken where the scalp turns from the top
+# plane to the back plane (the vertex transition point of hair-restoration planning, Beehner: the scalp's normal 45 deg
+# back from vertical; the whorl lies there). The sideways pull now fades to nothing across the crown over
+# CROWN_FAN_MM (the lines fan from sideways to straight down, as hair does round the whorl). Fan width EXPERIMENTAL.
+CROWN_TILT_DEG, CROWN_FAN_MM = 45.0, 50.0
+
+
+def crown_s(S, s_mm):
+    """Arc length (mm) on the part row where the row's tangent dips CROWN_TILT_DEG below horizontal, behind the top."""
+    k = np.arange(5, len(S) - 5)
+    t = S[k + 5] - S[k - 5]; tilt = np.degrees(np.arctan2(-t[:, 2], t[:, 1]))
+    ok = np.where((S[k, 1] > 0) & (tilt >= CROWN_TILT_DEG) & (tilt < 120))[0]
+    return float(s_mm[k[ok[0]]])
+
+
+def lay(col, r0, n0, sd, cf=1.0):
     """The line on the head: from the root, sideways off the part and down with gravity on the hair's shell, until a
-    straight fall no longer meets the shell (it leaves the head there). Returns the points on the head."""
-    lat = np.array([sd, 0.0, 0.0]); down = np.array([0.0, 0.0, -1.0])
+    straight fall no longer meets the shell (it leaves the head there). Returns the points on the head. cf scales the
+    sideways pull (1 on the part, 0 behind the crown)."""
+    lat = np.array([sd, 0.0, 0.0]) * cf; down = np.array([0.0, 0.0, -1.0])
     gap = lambda p: shell_mm(p[2]) * MM
-    d0 = lat - n0 * (lat @ n0); d0 /= np.linalg.norm(d0)
+    d0 = lat + (1 - cf) * np.array([0.0, 0.7, -0.7]); d0 = d0 - n0 * (d0 @ n0); d0 /= np.linalg.norm(d0)
     P = [r0, r0 + n0 * 0.6 * gap(r0) + d0 * 0.4 * gap(r0)]
     s, d = 0.0, d0
     for _ in range(400):
@@ -414,6 +435,37 @@ def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=No
     return out
 
 
+# h44 (John: "start research on a layered cut and begin working on building it"). The long-layered (increase-layered,
+# 180 deg) cut, as the cosmetology texts give it (the four basic haircuts: blunt 0, graduated 45, uniform 90, long
+# layers 180; hairfinder.com "How to layer long hair"; Sam Villa "Long layering and face framing"):
+#   - a STATIONARY guide is cut at the top of the head; every other section is raised to vertical (180 deg) and brought
+#     to it, and cut where the guide ends. Sections further from the guide travel further, so they keep more length:
+#     shortest at the top, longer toward the outside;
+#   - the perimeter (outside) length is kept: the layers show around it.
+# So a hair rooted at r is cut at length |c - r|, c the guide's cut point straight above the apex at the guide's length
+# L_top; and no line is made longer than the photo's perimeter (its present end). L_top is not the fringe's length
+# here (hairfinder: "if your fringe is short you may want the top layers longer than the fringe"; the bangs are 180 to
+# 257 mm, the photo's shortest long layer is far below them): it is read off the photo, the top hair ending at the
+# shoulder flick (sflick, y 772, the photo's shortest layer behind the face frame; LAYER_TOP_PY). SOURCED rule, REF
+# length. This replaces tier_py's by-eye order of which line takes which tier (EXPERIMENTAL until now).
+LAYER_TOP_PY = 772.0
+
+
+def layer_cut(G, R, apex, z_top):
+    """Cut every line by the 180 deg rule. L_top: the arc length of the line rooted nearest the apex down to z_top."""
+    k = int(np.argmin([np.linalg.norm(r - apex) for r in R]))
+    C = G[k]; sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    below = np.where(C[:, 2] < z_top)[0]
+    L_top = float(sC[below[0]] if len(below) else sC[-1])
+    c = apex + np.array([0, 0, L_top])
+    out, tips = [], []
+    for C, r in zip(G, R):
+        sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+        n = int(np.searchsorted(sC, np.linalg.norm(c - r))) + 1
+        C = C[:max(min(n, len(C)), 8)]; out.append(C); tips.append(C[-1, 2])
+    return out, L_top, np.array(tips)
+
+
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
@@ -421,6 +473,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
     for sd in (-1, 1):
         S, s_mm = part_row(col, tr, sd)
         sn = nape_s(roots, S, s_mm)
+        sc = crown_s(S, s_mm)
         root = lambda sr: np.array([np.interp(sr, s_mm, S[:, c]) for c in range(3)])
         # the front section is in front of the ear-to-ear parting over the crown (salon sectioning, Pivot Point
         # Fundamentals): it falls in front of the shoulder, as the photo's hair does; behind it, the back section
@@ -444,7 +497,9 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         Hs, Rs = [], []
         for sr in sb:
             r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
-            Hs.append(lay(col, r0, n0, sd)); Rs.append(r0)
+            cf = float(np.clip((sc + 0.5 * CROWN_FAN_MM - sr) / CROWN_FAN_MM, 0, 1)); cf = cf * cf * (3 - 2 * cf)
+            r0[0] *= cf                                  # behind the crown there is no part: the row closes onto the midline
+            Hs.append(lay(col, r0, n0, sd, cf)); Rs.append(r0)
         Z = np.array([to_z(py) for py in tier_py('back', len(Hs))])
         G += ropes(col, Hs, Rs, Z, 'back'); R += Rs; SD += [sd] * len(Rs)
         for C, r in edge:
@@ -453,26 +508,45 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         subs = under_guides(col, tr, G[-n_main:])
         for C, r in subs:
             G.append(C); R.append(r); SD.append(sd)
-        INFO[str(sd)] = dict(front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), ear_s_mm=round(s_ear, 1))
+        n_side = n_main + len(subs)
+        apex = S[np.argmax(S[:, 2])]
+        cut, L_top, tips = layer_cut(G[-n_side:], R[-n_side:], apex, to_z(LAYER_TOP_PY))
+        G[-n_side:] = cut
+        INFO[str(sd)] = dict(front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
+                             tip_z_mm=[round(float(v) / MM) for v in np.percentile(tips, [0, 10, 25, 50, 75, 90, 100])], ear_s_mm=round(s_ear, 1))
     return G, R, SD, INFO
 
 
 LAYER_DENSITY = 1.5     # samples asked per mm^2 of skin (the even sampler returns about a third: 0.5 hairs per mm^2 on the scalp, the bangs draw 2). EXPERIMENTAL
 
 
-def layer_roots(parts, tr, bang_roots):
+BACK_DENSITY = 2.0      # EXPERIMENTAL
+
+
+MID_ZIG_MM, MID_ZIG_PERIOD_MM = 7.0, 28.0
+
+
+def layer_roots(parts, tr, bang_roots, crown):
     import trimesh
     from scipy.spatial import cKDTree
     P, F = parts[0]
     m = trimesh.Trimesh(P, F, process=False)
     area = m.area * 219 ** 2
-    pts, fi = trimesh.sample.sample_surface_even(m, int(area * LAYER_DENSITY * 0.5), seed=GD.SEED + 37)
+    pts, fi = trimesh.sample.sample_surface_even(m, int(area * LAYER_DENSITY * BACK_DENSITY * 0.5), seed=GD.SEED + 37)
     nrm = m.face_normals[fi]
     keep = (pts[:, 2] > GD.hairline_z(GD.azimuth(pts), tr)) & (nrm[:, 2] > -0.35)
+    # h44 (John: "more hair at the back to fill it"): the back half keeps every sample (1 hair per mm^2; a scalp carries
+    # about 2, Jimenez & Ruifernandez 1999: 124 to 200 follicular-unit hairs per cm^2), the front half one in BACK_DENSITY
+    keep &= (pts[:, 1] > 0) | (np.random.default_rng(GD.SEED + 41).random(len(pts)) < 1.0 / BACK_DENSITY)
     pts = pts[keep]
     d, _ = cKDTree(bang_roots).query(pts)
     pts = pts[d > 3 * MM]
-    side = np.where(pts[:, 0] >= 0, 1, -1)
+    # h44: behind the crown there is no part, but the two sides are built as two hair objects whose clumps (14 mm) never
+    # cross their border, which left a line down the back's centre (35 to 50% fewer hairs in the 2 mm column on x = 0).
+    # The border there zigzags +-MID_ZIG_MM (half a clump; a zigzag parting is the salon way to hide a part line) with
+    # a period of MID_ZIG_PERIOD_MM down the head, so the two sides' clumps interleave. EXPERIMENTAL.
+    zc = crown[2]; amp = np.clip((zc - pts[:, 2]) / (20 * MM), 0, 1) * (pts[:, 1] > 0) * MID_ZIG_MM * MM
+    side = np.where(pts[:, 0] + amp * np.sin(2 * np.pi * pts[:, 2] / (MID_ZIG_PERIOD_MM * MM)) >= 0, 1, -1)
     return pts, side
 
 
@@ -507,8 +581,9 @@ def main():
     d = dict(np.load(a.bangs))
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
-    lr, ls = SC.cached(a.cache, 'layer_roots', [SC.fn_key(layer_roots), SC.arr_key(parts[0][0], d['child_roots'])],
-                       lambda: layer_roots(parts, tr, d['child_roots'] / GD.M_PER_HH))
+    Sp, sp_mm = part_row(col, tr, 1); crown = np.array([np.interp(crown_s(Sp, sp_mm), sp_mm, Sp[:, c]) for c in range(3)])
+    lr, ls = SC.cached(a.cache, 'layer_roots', [SC.fn_key(layer_roots), SC.arr_key(parts[0][0], d['child_roots'], crown), BACK_DENSITY, MID_ZIG_MM, MID_ZIG_PERIOD_MM],
+                       lambda: layer_roots(parts, tr, d['child_roots'] / GD.M_PER_HH, crown))
     d['layer_roots'] = lr * GD.M_PER_HH; d['layer_side'] = ls
     gb = d['guides']; nb = len(gb)
     m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
