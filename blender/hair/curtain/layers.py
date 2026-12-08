@@ -1042,6 +1042,21 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         G[-n_side:] = cut
         INFO[str(sd)] = dict(forward=int(fwd.sum()), back_grid=len(Rg) + len(Rf), front=len(sf), back=len(sb), edge=len(edge), under=len(subs), nape_s_mm=round(float(sn), 1), crown_s_mm=round(sc, 1), layer_top_mm=round(L_top / MM, 1),
                              tier_lines=[int((tiers == i).sum()) for i in range(len(TIER_PY) + 1)], tier_z_mm=[round(float(to_z(p)) / MM) for p in TIER_PY], ear_s_mm=round(s_ear, 1))
+    # h65 (John: "Get the same fullness for the left side like the right"). Mirrored front-view density of h64: her
+    # right 24 to 39% thinner in front of the shoulder from the chin to z -180. Both sides run the same code, but every
+    # per-strand choice (tier by rank of distance to the crown, inner lock by order, the root grid, the zigzag border,
+    # the under guides) is made per side on its own list, so the two sides are cut differently: of the hairs rooted in
+    # her right's band 1,100 end above z -60 against 90 on her left. Mirroring only the forward locks (first try)
+    # left the other guides there unequal (-27 to -37% still). A layered cut is cut to match on both sides (the
+    # stylist cross-checks the two sides' lengths: Sam Villa, Pivot Point), so the long hair is built once, on her
+    # left, and her right is its mirror (x -> -x). The bangs keep their own sides.
+    keep = [i for i in range(len(G)) if SD[i] != -1]
+    src = [i for i in keep if SD[i] == 1]
+    mir = np.array([-1.0, 1.0, 1.0])
+    G = [G[i] for i in keep] + [G[i] * mir for i in src]
+    R = [R[i] for i in keep] + [R[i] * mir for i in src]
+    SD = [SD[i] for i in keep] + [-1] * len(src)
+    INFO['-1'] = dict(INFO['1'], mirrored_from='1')
     return G, R, SD, INFO
 
 
@@ -1114,6 +1129,9 @@ def main():
     Sp, sp_mm = part_row(col, tr, 1); crown = np.array([np.interp(crown_s(Sp, sp_mm), sp_mm, Sp[:, c]) for c in range(3)])
     lr, ls = SC.cached(a.cache, 'layer_roots', [SC.fn_key(layer_roots), SC.arr_key(parts[0][0], d['child_roots'], crown), BACK_DENSITY, MID_ZIG_MM, MID_ZIG_PERIOD_MM],
                        lambda: layer_roots(parts, tr, d['child_roots'] / GD.M_PER_HH, crown))
+    # h65: the child roots mirrored too (her left's onto her right), so Interpolate Curves grows the same hairs from
+    # the same guides on both sides: with the guides alone mirrored her right was still 63% thinner at z -120 to -180.
+    lr = np.r_[lr[ls == 1], lr[ls == 1] * np.array([-1.0, 1.0, 1.0])]; ls = np.r_[ls[ls == 1], -ls[ls == 1]]
     d['layer_roots'] = lr * GD.M_PER_HH; d['layer_side'] = ls
     gb = d['guides']; nb = len(gb)
     m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
