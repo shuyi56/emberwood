@@ -64,6 +64,26 @@ def tier_py(kind, n):
     return list(np.linspace(993.0, 1127.0, n))
 
 
+# h40 (John: "your lifts are not curves they are just lines", "Preserve the same curve as the bangs"). Section cuts on
+# h39: the long lines left the scalp straight (back 56 deg for 12 to 20 mm, front 90 deg for 10 mm) and met the hair's
+# surface at a corner of 44 to 75 deg; the bangs turn 9 deg at most per point. The root is now the bangs' own lift
+# (john_lines.build_line as nested.py calls it): one cubic (guides.lift_arc, G1 at both ends) out of the scalp at
+# EXIT_DEG leaning the way the line goes, over, and onto the line LIFT_EASE_MM along it in the line's direction there.
+EXIT_DEG, LIFT_EASE_MM = 60.0, 18.0          # john_lines.EXIT_DEG, nested.EASE_MM
+
+
+def root_arc(r0, n0, F):
+    """F: the line on the hair's surface (the root not in it). Returns the line with the bangs' lift arc from r0."""
+    F = GD.resample(np.asarray(F), 2 * MM)
+    if len(F) < 6:
+        return np.r_[[r0], F]
+    sF = np.r_[0, np.cumsum(np.linalg.norm(np.diff(F, axis=0), axis=1))]
+    k = int(np.clip(np.searchsorted(sF, LIFT_EASE_MM * MM), 2, len(F) - 2))
+    tl = F[k + 1] - F[k - 1]; tl /= np.linalg.norm(tl)
+    e = GD.tilt(n0, F[k] - r0, EXIT_DEG)
+    return GD.resample(np.r_[GD.lift_arc(r0, e, F[k], tl, 24), F[k + 1:]], 2 * MM)
+
+
 def part_row(col, tr, sd):
     """The scalp along x = sd * PART_HALF_MM from the forehead over the top to the nape, with arc length from the
     hairline (mm)."""
@@ -111,9 +131,9 @@ def lay(col, r0, n0, sd):
             q = GD.HC + (q - GD.HC) / r * (Rh + gap(q))            # rests on the shell
         s += np.linalg.norm(q - p); P.append(q)
         f = q + down * 6 * MM; Rf, rf = col.head_r(f - GD.HC)
-        if rf >= Rf + gap(f) and q[2] < GD.HC[2]:
+        if rf >= Rf + gap(f) and q[2] < GD.HC[2] and s > 1.5 * LIFT_EASE_MM * MM:      # h40: room for the lift arc first
             break                                               # a straight fall from here misses the head: it leaves
-    return np.array(P)
+    return root_arc(r0, n0, np.array(P[2:]))
 
 
 def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
@@ -257,7 +277,10 @@ def depth_point(col, x, z):
     return P[k - 1] if hit.any() and k > 0 else None
 
 
-def lay_front(col, P2, r0, n0):
+TURN_MM = (40.0, 110.0)      # where the bang's curve hands over to the photo's fall. EXPERIMENTAL
+
+
+def lay_front(col, P2, r0, n0, red):
     import john_lines as JLb
     pts = [depth_point(col, x, z) for x, z in P2]
     ok = np.array([q is not None for q in pts]); i = np.arange(len(pts))
@@ -265,7 +288,26 @@ def lay_front(col, P2, r0, n0):
     F = np.c_[P2[:, 0], y, P2[:, 1]]
     F = JLb.bridge_depth(F, P2, R_mm=HANG_R_MM)
     g = shell_mm(r0[2]) * MM
-    C = GD.resample(np.r_[[r0, r0 + n0 * 0.5 * g], F[2:]], 2 * MM)
+    # h40: over the head the line is the bang's own outer line (the red one rooted at the bang's apex), turned back
+    # round the head's side-to-side axis to this root: the same curve, lift and sweep as the bangs, parallel to them in
+    # 3D. (The front-view family cannot say where along the part a line starts: every line began at the part's front,
+    # and a root 60 mm behind swung forward to meet it.) From TURN_MM[0] to TURN_MM[1] along it, it eases onto the
+    # family's line (the photo's fall past the cheek and the turn in to the chest).
+    a0 = np.arctan2(red[0, 2] - GD.HC[2], -(red[0, 1] - GD.HC[1])); a1 = np.arctan2(r0[2] - GD.HC[2], -(r0[1] - GD.HC[1]))
+    da = a1 - a0; c, sn = np.cos(da), np.sin(da)
+    Rr = red - GD.HC; Rr = np.c_[Rr[:, 0], Rr[:, 1] * c + Rr[:, 2] * sn, -Rr[:, 1] * sn + Rr[:, 2] * c] + GD.HC
+    Rr = GD.resample(Rr + (r0 - Rr[0]), 2 * MM)
+    F = GD.resample(F, 2 * MM)
+    k0, k1 = int(TURN_MM[0] / 2), int(TURN_MM[1] / 2)
+    if len(Rr) > k1 + 2:
+        km = (k0 + k1) // 2
+        jf = int(np.argmin(np.linalg.norm(F[:len(F) // 2] - Rr[km], axis=1)))
+        idx = np.arange(k0, k1); w = (idx - k0) / (k1 - k0); w = w * w * (3 - 2 * w)
+        fi = np.clip(jf + (idx - km), 0, len(F) - 1)
+        C = np.r_[Rr[:k0], (1 - w[:, None]) * Rr[idx] + w[:, None] * F[fi], F[fi[-1] + 1:]]
+        C = GD.resample(C, 2 * MM)
+    else:
+        C = root_arc(r0, n0, F)
     sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
     cl = np.minimum(sC / (15 * MM), 1) * BODY_CLEAR_MM * MM
     for _ in range(20):
@@ -298,11 +340,12 @@ def under_guides(col, tr, lines):
             sp = col.surface(C[i] - GD.HC)
             if sp[2] < GD.hairline_z(GD.azimuth(sp), tr):
                 continue
-            out.append((np.r_[[sp], C[i:]], sp)); last = s[i]
+            nr = (sp - GD.HC) / np.linalg.norm(sp - GD.HC)
+            out.append((root_arc(sp, nr, C[i:]), sp)); last = s[i]
     return out
 
 
-def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil):
+def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
     tree = cKDTree(roots)
@@ -324,7 +367,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil):
             zt = (r0 + n0 * shell_mm(r0[2]) * MM)[2]; ze = GD.HC[2]; zm = P2[:, 1].max()
             if zm > zt:
                 up = P2[:, 1] > ze; P2[up, 1] = ze + (P2[up, 1] - ze) * (zt - ze) / (zm - ze)
-            G.append(lay_front(col, P2, r0, n0)); R.append(r0); SD.append(sd)
+            G.append(lay_front(col, P2, r0, n0, red[sd])); R.append(r0); SD.append(sd)
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
         Hs, Rs = [], []
         for sr in sb:
@@ -371,6 +414,10 @@ def main():
     roots, nrm = SC.cached(a.cache, 'scalp', [SC.fn_key(GD.scalp), SC.fn_key(GD.hairline_z), tr, SC.arr_key(parts[0][0])], lambda: GD.scalp(parts, col, tr))
     L = sheet['landmarks']; yap, ych = L['bang_apex'][1], L['chin'][1]
     to_z = lambda py: tr * (1 - (py - yap) / (ych - yap))                      # nested.to_hh's height
+    bz = np.load(a.bangs); red = {}
+    for sd in (-1, 1):                                   # the bang's outer line: the one rooted furthest back on the part
+        ii = np.where((bz['side'] == sd) & (bz['part'] == 0))[0]; i = ii[np.argmax(bz['roots'][ii, 1])]
+        g = bz['guides'][i]; red[sd] = g[~np.isnan(g[:, 0])] / GD.M_PER_HH
     src = inspect.getsource(sys.modules[__name__])
     H = abs(L[sheet['unit']['b']][1] - L[sheet['unit']['a']][1]); x0 = L['chin'][0]; k = tr / ((ych - yap) / H)
     to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]          # nested.to_hh
@@ -379,8 +426,8 @@ def main():
     sil = (zb, np.array([np.abs(V[np.abs(V[:, 2] - z) < 0.006, 0]).max() if (np.abs(V[:, 2] - z) < 0.006).any() else 0.0 for z in zb]))
     import john_lines as JLb
     ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
-    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil)],
-                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil))
+    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1])],
+                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red))
     d = dict(np.load(a.bangs))
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
