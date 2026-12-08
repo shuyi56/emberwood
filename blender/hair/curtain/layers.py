@@ -759,7 +759,9 @@ FWD_Y = [(40, 5), (0, -15), (-40, -45), (-80, -60), (-300, -60)]       # depth t
 # runs from FWD_Y (the band's front roots, in front of the shoulder) to FWD_Y_BACK (its back roots, on top of the
 # shoulder, meeting the back mass) by where its root lies in the band. FWD_Y_BACK EXPERIMENTAL (from h59's cuts: the
 # back mass at y 50 to 60 mm over the shoulder, the shoulder's front at y -30 below z -60).
-CONTACT_R_MM = 40.0     # h63: the fillet where the span meets the shoulder and chest. EXPERIMENTAL
+CONTACT_R_MM = 40.0     # h63: the fillet where a strand meets the chest. EXPERIMENTAL
+SIDE_LAND_Z = -40.0     # h64: where the side section lands on the shoulder (the collarbone line, h59's cuts). EXPERIMENTAL
+SIDE_LEAN = [(60, 12), (0, 12), (-131, 12), (-167, 6), (-300, 6)]   # (z mm, deg forward of vertical), REF side_024b
 # h63 (John, after h59 to h61 and the h62 experiment: "Go back to 58 and fix the sides properly", then chose "comb it
 # by one rule, no solve"). The side section is combed, not solved (CLAUDE.md: styled hair holds its shape only as
 # combed; the h62 rope solve slid off the shoulder). One rule for the whole section: roots only from the band behind
@@ -821,31 +823,35 @@ def forward_lines(col, G, R, ear_y):
         xf = fi(FWD_INNER, zs) + uu * (fi(FWD_OUTER, zs) - fi(FWD_INNER, zs))
         x = abs(p0[0]) / MM + (xf - abs(p0[0]) / MM) * w
         v = np.clip((R[j][1] - (ear_y - FWD_ROOT['y_front_mm'] * MM)) / ((FWD_ROOT['y_front_mm'] + FWD_ROOT['y_back_mm']) * MM), 0, 1)
-        ys = fi(FWD_Y, zs) + v * (fi(FWD_Y_BACK, zs) - fi(FWD_Y, zs))
-        # h63: the support is the real body under the strand, not only the table: h61's straight span ran inside
-        # the breast and the forward-only push then folded it there (21% of strands over 30 deg in 20 mm at z -40
-        # to -100). Front of the body at the strand's x, found by probing depths: the span rests on whichever is
-        # further forward, the table or the body plus BODY_CLEAR_MM.
-        ys = np.minimum(ys, body_front(col, sx * x * MM, zs * MM) / MM - BODY_CLEAR_MM)
-        # h61 (John, the side view's shoulder hair: "Bad bend"). Measured on h60: the band dropped plumb from behind
-        # the ear to the jaw (z 50) and there turned 30 deg forward in the air, held until it met the shoulder at z
-        # -40: easing toward ys steered it forward with nothing under it. A hanging strand spans straight between
-        # what it rests on (the taut-string rule of h46 and bridge_depth: a strand on the convex hull of its
-        # supports). So in the side view the strand runs straight from where it leaves the head to its tangent point
-        # on the support ys below the chin (the shoulder and chest it lies on), and follows ys from there.
-        y0 = p0[1] / MM; z0 = zs[0]; cand = np.where(zs <= min(z0 - 20.0, 0.0))[0]
-        if len(cand):
-            slope = (ys[cand] - y0) / (z0 - zs[cand])          # forward lean per mm of drop toward each support point
-            q = cand[np.argmin(slope)] if (ys[cand] < y0).any() else cand[0]
-            y = ys.copy(); t = (z0 - zs[:q + 1]) / max(z0 - zs[q], 1e-6); y[:q + 1] = y0 + t * (ys[q] - y0)
-            # h63: the span meets the support in a round, not a corner (h61 turned 21% of strands over 30 deg in
-            # 20 mm there): a lock lies on what holds it with its own bend radius, not tighter (bridge_depth's
-            # elastica rule, Audoly and Pomeau ch. 3). Smoothed over CONTACT_R_MM around the contact point.
+        # h64 (John, on h63's side view: "straight rod from the side needs to be fixed"; second time on the rod).
+        # Side cuts of h63: every shoulder strand leaned 19 to 20 deg at every height, the strands near parallel
+        # (+-4 to 6 deg), the band 24 to 26 mm deep below the chin (h60 had 36 to 46): straight spans (h61's taut
+        # string) and the body support of h63, which moved the band's back strands forward onto one line. A lock is
+        # a stiff rod held at two ends: it leaves the head along the skull (straight down) and lands along the body,
+        # and between them it takes the smooth rest curve of an elastica (Audoly and Pomeau ch. 3), here its cubic
+        # Hermite (tangent at both ends). Measured on the side reference (ref/side_024b.jpg, hairfinder lookbook 024,
+        # an AI-generated image: grid, head height 306 px = 219 mm): the front edge of the hair over the shoulder
+        # leans 12 deg forward from the chin to z -131 and eases to 6 deg by z -167 (SIDE_LEAN), and the side is
+        # one hair mass from front to back. So: each strand lands at SIDE_LAND_Z at the depth its root's place in
+        # the band gives (FWD_Y to FWD_Y_BACK, h60), arriving along the reference's lean, and below follows that
+        # lean. The body only stops a strand going inside it (the clearance pass below), it no longer sets depth.
+        yl = lambda zz: fi(FWD_Y, zz) + v * (fi(FWD_Y_BACK, zz) - fi(FWD_Y, zz))
+        y0 = p0[1] / MM; z0 = zs[0]; ZL = min(SIDE_LAND_Z, z0 - 30.0)
+        lean = np.tan(np.radians(fi(SIDE_LEAN, zs)))
+        y = np.empty_like(zs); lo = zs <= ZL
+        yL = float(yl(ZL))
+        y[lo] = yL - np.r_[0, np.cumsum(0.5 * (lean[lo][1:] + lean[lo][:-1]) * -np.diff(zs[lo]))]
+        hi = ~lo; Lz = z0 - ZL; t = (z0 - zs[hi]) / Lz
+        m1 = -float(np.tan(np.radians(fi(SIDE_LEAN, ZL)))) * Lz
+        y[hi] = (2 * t**3 - 3 * t**2 + 1) * y0 + (-2 * t**3 + 3 * t**2) * yL + (t**3 - t**2) * m1
+        # below the landing the strand lies on the chest where it stands further forward than the lean (h64's first
+        # run left that to the forward-only push, which folded 24% of strands over 30 deg in 20 mm at z -40 to
+        # -100), rounded over CONTACT_R_MM (h63's rule)
+        if lo.sum() > 3:
             from scipy.ndimage import gaussian_filter1d
-            wq = np.exp(-0.5 * ((np.arange(len(y)) - q) * 2.0 / CONTACT_R_MM) ** 2)
-            y = y + wq * (gaussian_filter1d(y, CONTACT_R_MM / 2.0 / 2.0, mode='nearest') - y)
-        else:
-            y = y0 + (ys - y0) * w
+            yb = np.minimum(y[lo], body_front(col, sx * x[lo] * MM, zs[lo] * MM) / MM - BODY_CLEAR_MM)
+            yb = gaussian_filter1d(np.minimum.accumulate(yb), CONTACT_R_MM / 4.0, mode='nearest')
+            y[lo] = np.minimum(y[lo], yb)
         P = np.c_[sx * x, y, zs] * MM
         sP = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         cl = np.minimum(sP / (15 * MM), 1) * BODY_CLEAR_MM * MM
