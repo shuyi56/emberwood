@@ -151,6 +151,14 @@ def patch():
     cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); CL,TL=PA.build.labels; return dict(cells=cells,PP=PP,PT=PT,CL=CL,TL=TL)
 if FULL:
     kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q4'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+# ---- stage 5c: the sculpt's inner eye corner re-cut (canthus.py; John 2026-12-08): its lid margins carried on along their
+# own tangents to meet in a point at the normal intercanthal distance, square walls right to the corner
+if FULL and int(os.environ.get('CANTHUS','0')):
+    import canthus as CA
+    def recut():
+        ea=float(os.environ.get('EYE_APEX','-1.5')); PPc,info=CA.canthus(PQ['PP'],PQ['PT'],S.reshape(-1,3),globe=(31.0,47.2,ea-12.0,12.0)); print('  canthus:',info); return dict(PP=PPc,info=json.dumps(info))      # (the globe as below: axis x 31, z 47.2, apex EYE_APEX, radius 12 mm)
+    kc=key(kq,os.path.abspath(CA.__file__),os.environ.get('EYE_APEX','-1.5'),'c3'); CP,hit=cached('canthus',kc,recut); print('canthus', 'cached' if hit else 'built', '|', str(CP['info']))
+    PQ=dict(PQ); PQ['PP']=CP['PP']
 # ---- stage 5b: the eyes' pieces' grid filled, for faces whose sockets the creator carves from their own lids (John 2026-12-08:
 # "Creator's carved sockets"): under each eye piece the grid (rays into the opening and the lids' folds) is replaced by a
 # harmonic fill from the cells round it, the orbit's skin with no opening, which the creator's socket builder then cuts.
