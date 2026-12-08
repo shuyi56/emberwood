@@ -26,6 +26,10 @@ import numpy as np
 STROKE_L = [(435, 1405), (380, 1410), (320, 1428), (270, 1448), (240, 1465)]
 STROKE_R = [(845, 1378), (870, 1405), (900, 1432), (930, 1450), (950, 1455)]
 HOOK_MM, HOOK_DEG = 10.0, 30.0
+# h26, John: "don't follow my lines, just flick those lines properly like the back". The strokes stay as the path's
+# place, and the end flicks up exactly as the outer locks do (build.py HAIR locks: 70 deg over the last 30 mm, toward
+# out 0.5, forward 0.2, up 1), instead of the stroke's small downward hook.
+FLICK = dict(mm=30.0, deg=70.0, out=0.5, forward=0.2, up=1.0)
 BACK_MM, CLEAR_MM = 19.0, 3.0
 LOCKS = [dict(rise_mm=0.0, shorter_mm=0.0), dict(rise_mm=7.0, shorter_mm=14.0)]
 HAIRS, R_MM, TAPER, SEED = 120, 3.5, 0.45, 20261225
@@ -76,12 +80,12 @@ def main():
             C = arc(np.r_[g[:k], tail], 400)
             s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
             C = C[s <= s[-1] - L['shorter_mm']]
-            # small downward hook over the last HOOK_MM
-            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]; h0 = s[-1] - HOOK_MM
+            # the end flicks up like the outer locks (h26; h25 had a small downward hook)
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]; h0 = s[-1] - FLICK['mm']
             j = np.searchsorted(s, h0)
             dirn = C[j] - C[j - 3]; dirn /= np.linalg.norm(dirn)
-            down = np.array([0, 0, -1.0]); down -= dirn * dirn @ down; down /= np.linalg.norm(down)
-            kk = np.radians(HOOK_DEG) / HOOK_MM; tt = np.clip(s - h0, 0, None)
+            down = np.array([sd * FLICK['out'], -FLICK['forward'], FLICK['up']]); down -= dirn * dirn @ down; down /= np.linalg.norm(down)
+            kk = np.radians(FLICK['deg']) / FLICK['mm']; tt = np.clip(s - h0, 0, None)
             C = C + down[None] * ((1 - np.cos(kk * tt)) / kk)[:, None] + dirn[None] * ((np.sin(kk * tt) / kk) - tt)[:, None]
             # keep clear of the skin below the guide's own part (the scalp part is the guide's, already clear)
             low = C[:, 2] < g[k, 2] + 1
