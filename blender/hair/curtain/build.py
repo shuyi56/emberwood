@@ -80,7 +80,8 @@ HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5),
             # "a deep point cut into the ends of skinny sections"): the hair outside the locks is cut back up to 'deep'
             # mm (random, so the edge stays soft) and the lock hairs keep their full length, so they stand out as points;
             # then each lock's last 'curl_mm' flicks up by 'curl_deg' (the photo's locks turn up at the tip).
-            locks=dict(n=8, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=5.0, front_cut=45.0))
+            locks=dict(n=8, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=0.0, front_cut=45.0))
+# h25: the h24 front lock (front_r 5) curled back up inside the curtain; off. The front flicks are front_locks.py.
 # h22, John on h21: "more upwards flick". The locks' end turn doubled, 35 -> 70 deg over the same 30 mm (a quarter turn
 # of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
 # h23, John: "add more locks that flick": 4 -> 8 a side (still spread by their guides' tips, farthest-point).
@@ -146,9 +147,12 @@ def lock_weights(d, sd, cr, L):
     # and flicks over the cheek in front of the face instead of inside the flick with the rest
     fr = gi[np.argmin(np.abs(R[gi, 0]) * 10 + R[gi, 2])]
     front = int(np.argmin(np.linalg.norm(cr - R[fr] - np.array([sd * 0.004, 0, 0]), axis=1)))
-    pick = [front] + [p for p in pick if np.linalg.norm(cr[p] - cr[front]) > 0.006]
+    if L.get('front_r'):
+        pick = [front] + [p for p in pick if np.linalg.norm(cr[p] - cr[front]) > 0.006]
+    else:
+        front = -1                                    # h25: replaced by front_locks.py
     dist = np.min(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1) * 1000
-    near_front = np.argmin(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1) == 0
+    near_front = (np.argmin(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1) == 0) & (front >= 0)
     w = (dist < np.where(near_front, L.get('front_r', L['r']), L['r'])).astype(float)      # h21d: whole lock at full weight (a falloff left its edge hairs unclumped and curled less: tips 9 to 15 mm apart)
     g = np.zeros(len(cr)); g[pick] = 1
     # h21d: each lock hair's centre as an explicit guide index (the group's own guide map, from the mask, sent the
@@ -230,6 +234,10 @@ def hair_bangs(bpy, d, P=HAIR):
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
         mod = gob.modifiers.new('hair', 'NODES'); mod.node_group = t
 
+
+    if 'front_lock_strands' in d:                     # h25: the front flicks, separate locks along John's strokes
+        for sd, nm in ((-1, 'front_locks_her_right'), (1, 'front_locks_her_left')):
+            fl = curves(bpy, nm, d['front_lock_strands'][d['front_lock_side'] == sd], P['radius_mm'] * mm, hm)
 
 def scene(bpy, d, mode, parts=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)

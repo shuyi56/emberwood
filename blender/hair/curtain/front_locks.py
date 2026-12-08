@@ -1,0 +1,119 @@
+"""h25: front flicks as separate locks that run past the sheet along John's strokes.
+
+    python3 blender/hair/curtain/front_locks.py GUIDES.npz OUT.npz
+
+John marked two front flicks on the h24 close-up ("more flicks at the front of the ends") and chose "longer front
+locks on strokes". The h24 diagnosis (h24/flick-diagnosis.png) found his strokes entirely below the sheet: they start
+at the curtain's front edge (x 49 to 56 mm, z 69 to 76 mm) and sweep out and down 17 to 36 deg below horizontal to
+x 82 to 98 mm, z 53 to 56 mm. Every earlier lock was cut out of the sheet's own hair and so could only be shorter.
+
+Each front lock is its own bundle of hairs: it grows from the front of the part with the curtain's innermost guide,
+follows it down to where that guide meets the stroke's start, then follows the stroke (both of John's strokes,
+mirrored and averaged, since John asked for the picture's right side mirrored onto the left), and ends in a sharp tip
+with a small downward hook (his left stroke's end turns down). Depth: from the guide where they meet, easing 19 mm
+back toward the jaw over the stroke (the guide itself goes back 33 mm over its last 15 mm in x as it wraps the jaw),
+then kept CLEAR_MM off the skin.
+
+LOCKS per side: the stroke lock, and a second one STEP_MM higher and SHORTER_MM shorter, so the front reads as a few
+pieces rather than one (John: "more flicks"). Each lock: HAIRS hairs in a disk R_MM across at its widest, narrowing
+to a point over the last TAPER of its length; seeded.
+"""
+import json, sys
+import numpy as np
+
+# John's strokes, phone pixels on the h24 close-up, mapped to head mm (render 4.67 px/mm, centre x 700, top z 150 mm;
+# phone image starts x 36, y 1085, scale 0.843)
+STROKE_L = [(435, 1405), (380, 1410), (320, 1428), (270, 1448), (240, 1465)]
+STROKE_R = [(845, 1378), (870, 1405), (900, 1432), (930, 1450), (950, 1455)]
+HOOK_MM, HOOK_DEG = 10.0, 30.0
+BACK_MM, CLEAR_MM = 19.0, 3.0
+LOCKS = [dict(rise_mm=0.0, shorter_mm=0.0), dict(rise_mm=7.0, shorter_mm=14.0)]
+HAIRS, R_MM, TAPER, SEED = 120, 3.5, 0.45, 20261225
+# h25b: the first build drew each lock as a dark string down the curtain's front edge from the eye (its upper part lay
+# in front of the sheet, apart from it) with a knot where its width eased in. A lock is part of the sheet until it
+# separates near the ends, so its hairs are drawn from EMERGE_Z_MM (the cheekbone) down, starting TUCK_MM behind the
+# guide (inside the sheet) and coming level with it over EASE_MM; the hair above is the sheet's own.
+EMERGE_Z_MM, TUCK_MM, EASE_MM = 110.0, 2.5, 25.0
+
+
+def ph(pts):
+    p = np.array(pts, float)
+    return np.c_[((p[:, 0] - 36) / 0.843 - 700) / 4.67, 150 - ((p[:, 1] - 1085) / 0.843) / 4.67]
+
+
+def arc(P, n):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    q = np.linspace(0, s[-1], n)
+    return np.c_[[np.interp(q, s, P[:, c]) for c in range(P.shape[1])]].T
+
+
+def stroke():
+    """Both strokes on the +x side, from the curtain's edge outward, resampled and averaged (mm, front view)."""
+    L = ph(STROKE_L); L[:, 0] *= -1
+    R = ph(STROKE_R)
+    return 0.5 * (arc(L, 40) + arc(R, 40))
+
+
+def main():
+    import trimesh
+    gpath, out = sys.argv[1], sys.argv[2]
+    d = dict(np.load(gpath))
+    head = trimesh.Trimesh(d['head_v'] * 1000, d['head_f'], process=False)
+    G, S, R = d['guides'] * 1000, d['side'], d['roots'] * 1000
+    ST = stroke()
+    rng = np.random.default_rng(SEED)
+    strands, side, info = [], [], []
+    for sd in (-1, 1):
+        gi = np.where(S == sd)[0]
+        fr = gi[np.argmin(np.abs(R[gi, 0]) * 10 + R[gi, 2])]
+        g = G[fr][np.isfinite(G[fr][:, 0])]
+        for L in LOCKS:
+            st = ST.copy(); st[:, 0] *= sd; st[:, 1] += L['rise_mm']
+            k = int(np.argmin(np.linalg.norm(g[:, [0, 2]] - st[0], axis=1)))
+            y0 = g[k, 1]
+            t = np.linspace(0, 1, len(st))
+            tail = np.c_[st[:, 0], y0 + BACK_MM * t ** 1.5, st[:, 1]]
+            C = arc(np.r_[g[:k], tail], 400)
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+            C = C[s <= s[-1] - L['shorter_mm']]
+            # small downward hook over the last HOOK_MM
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]; h0 = s[-1] - HOOK_MM
+            j = np.searchsorted(s, h0)
+            dirn = C[j] - C[j - 3]; dirn /= np.linalg.norm(dirn)
+            down = np.array([0, 0, -1.0]); down -= dirn * dirn @ down; down /= np.linalg.norm(down)
+            kk = np.radians(HOOK_DEG) / HOOK_MM; tt = np.clip(s - h0, 0, None)
+            C = C + down[None] * ((1 - np.cos(kk * tt)) / kk)[:, None] + dirn[None] * ((np.sin(kk * tt) / kk) - tt)[:, None]
+            # keep clear of the skin below the guide's own part (the scalp part is the guide's, already clear)
+            low = C[:, 2] < g[k, 2] + 1
+            if low.any():
+                q, dist, tri = trimesh.proximity.closest_point(head, C[low])
+                inside = head.contains(C[low]) if head.is_watertight else np.zeros(low.sum(), bool)
+                nrm = head.face_normals[tri]
+                need = inside | (dist < CLEAR_MM)
+                Cl = C[low]; Cl[need] = q[need] + nrm[need] * CLEAR_MM; C[low] = Cl
+            # start where the guide reaches the cheekbone, tucked behind it (toward the skin, +y) and easing out
+            e = int(np.argmax(C[:, 2] < EMERGE_Z_MM)); C = C[e:]
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+            C = C + np.array([0, TUCK_MM, 0])[None] * np.clip(1 - s / EASE_MM, 0, 1)[:, None] ** 2
+            # bundle: a disk of offsets square to the path, easing in from the root and to a point at the tip
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]; u = s / s[-1]
+            T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1)[:, None]
+            A = np.cross(T, [0, 0, 1.0]); A /= np.linalg.norm(A, axis=1)[:, None] + 1e-9; B = np.cross(T, A)
+            rad = R_MM * np.minimum(1, 0.4 + s / 20.0) * np.clip((1 - u) / TAPER, 0, 1) ** 0.8
+            for _ in range(HAIRS):
+                r = np.sqrt(rng.random()) ; a = rng.random() * 2 * np.pi
+                off = (A * np.cos(a) + B * np.sin(a)) * (rad * r)[:, None]
+                cut = rng.uniform(0, 3.0)                       # point-cut ends inside the last 3 mm
+                H = C + off; H = H[s <= s[-1] - cut]
+                strands.append(H / 1000); side.append(sd)
+            info.append(dict(side=sd, rise_mm=L['rise_mm'], length_mm=round(float(s[-1]), 1), tip_mm=np.round(C[-1], 1).tolist(),
+                             joins_guide_at_mm=np.round(g[k], 1).tolist()))
+    m = max(len(h) for h in strands); A_ = np.full((len(strands), m, 3), np.nan)
+    for i, h in enumerate(strands): A_[i, :len(h)] = h
+    d['front_lock_strands'] = A_; d['front_lock_side'] = np.array(side)
+    np.savez_compressed(out, **d)
+    print(json.dumps(info))
+
+
+if __name__ == '__main__':
+    main()
