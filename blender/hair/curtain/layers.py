@@ -974,6 +974,82 @@ def under_bangs(col, G, bangs):
     return out
 
 
+# h68 (John: "How do you break the perfect crown with loose strands"; then "Yes" to the plan). Every long hair lay on
+# one offset shell over the skull with 0.6 mm of fine noise, so the crown's outline traced the skull exactly. A real
+# crown breaks up three ways, each copied here:
+#  1. loose strands: at any time about 10% of scalp hairs are resting or regrowing (telogen 10 to 15%, anagen 85 to
+#     90%: Paus and Cotsarelis, NEJM 1999), so a share of short hairs stand off the mass. FLY_FRAC of the crown's and
+#     the part's roots get a short hair (FLY_LEN_MM) that leaves the scalp FLY_TILT_DEG off the surface, turned up to
+#     FLY_TWIST_DEG off the comb (across the part at the part), and bends down under its weight on a radius of
+#     FLY_R_MM (a lone hair holds its shape over about 45 mm: CLAUDE.md, hair grooms);
+#  2. an uneven surface: each guide over the crown lifted off the shell by its own LOCK_LIFT_MM, plus one broad wave
+#     (WAVE_MM across, WAVE_AMP_MM high) over the top layer, both fading out where the hair leaves the head;
+#  3. the part loosened: the part's flyaways cross it (1, above).
+# Shares, lengths, lifts and wave EXPERIMENTAL; the resting share SOURCED.
+# Round 2: at a 30 to 60 deg lift on a 60 to 150 mm bend the loose hairs stood 50 to 100 mm off the head, a halo
+# filling the background in every view. A flyaway on a real head stands about 5 to 30 mm off the mass: it leaves
+# close to the comb and the skull falls away under it. Now 10 to 25 deg off the surface, bending on 30 to 70 mm.
+FLY_FRAC, FLY_LEN_MM, FLY_TILT_DEG, FLY_TWIST_DEG, FLY_R_MM = 0.02, (40.0, 120.0), (10.0, 25.0), 30.0, (30.0, 70.0)
+LOCK_LIFT_MM, WAVE_MM, WAVE_AMP_MM = (0.0, 4.0), 40.0, 2.0
+PART_BAND_MM = 15.0
+
+
+def crown_breakup(col, G, SD, seed=68):
+    """2: per-guide lift and a broad wave over the top of the head, fading out below the crown and off the head."""
+    rng = np.random.default_rng(seed)
+    K = rng.normal(size=(6, 3)); K /= np.linalg.norm(K, axis=1)[:, None]; ph = rng.uniform(0, 2 * np.pi, 6)
+    out = []
+    for C, sd in zip(G, SD):
+        if sd == 0:
+            out.append(C); continue
+        D = C - GD.HC; Rh, r = col.head_r(D); u = D / r[:, None]
+        on = np.clip(1 - ((r - Rh) / MM - 12.0) / 12.0, 0, 1)            # on the head (within ~12 mm of it), fading off
+        top = np.clip((C[:, 2] - (GD.HC[2] - 0.05)) / 0.15, 0, 1)        # the top layer: from just below the head centre
+        lift = rng.uniform(*LOCK_LIFT_MM)
+        wave = np.mean(np.cos((C / (WAVE_MM * MM)) @ K.T * 2 * np.pi + ph), axis=1) * WAVE_AMP_MM * np.sqrt(2)
+        dh = (lift + wave) * MM * on * top
+        dh = np.maximum(dh, -0.5 * MM)
+        out.append(C + u * dh[:, None])
+    return out
+
+
+def flyaways(col, lr, ls, G, R, SD, seed=681):
+    """1 and 3: short loose hairs from the crown and the part, laid as stiff rods bending down."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(seed)
+    top = lr[:, 2] > GD.HC[2] + 0.2
+    part = (np.abs(lr[:, 0]) < PART_BAND_MM * MM) & (lr[:, 1] < 0.25) & (lr[:, 2] > GD.HC[2])
+    cand = np.where(top | part)[0]
+    pick = cand[rng.random(len(cand)) < FLY_FRAC]
+    gi = [i for i in range(len(G)) if SD[i] != 0]
+    gt = cKDTree(np.array([R[i] for i in gi]))
+    out, side = [], []
+    for k in pick:
+        r0 = lr[k]; D = r0 - GD.HC; n = D / np.linalg.norm(D)
+        C = G[gi[gt.query(r0)[1]]]; j = min(6, len(C) - 1)
+        comb = C[j] - C[0]; comb -= n * (comb @ n); comb /= np.linalg.norm(comb) + 1e-12
+        if part[k]:                                       # at the part: across it
+            comb = np.array([-np.sign(r0[0]) or 1.0, 0, 0]) * 0.7 + comb * 0.3; comb -= n * (comb @ n); comb /= np.linalg.norm(comb)
+        tw = np.radians(rng.uniform(-FLY_TWIST_DEG, FLY_TWIST_DEG))
+        b = np.cross(n, comb); comb = comb * np.cos(tw) + b * np.sin(tw)
+        a = np.radians(rng.uniform(*FLY_TILT_DEG)); d = n * np.sin(a) + comb * np.cos(a)
+        L = rng.uniform(*FLY_LEN_MM) * MM; Rb = rng.uniform(*FLY_R_MM) * MM; st = 2 * MM
+        P = [r0.copy()]; down = np.array([0, 0, -1.0])
+        for _ in range(int(L / st)):
+            ax = np.cross(d, down); na = np.linalg.norm(ax)
+            if na > 1e-6:
+                ax /= na; th = st / Rb
+                d = d * np.cos(th) + np.cross(ax, d) * np.sin(th) + ax * (ax @ d) * (1 - np.cos(th))
+            q = P[-1] + d * st
+            Q = col.push(q[None], np.array([3 * MM]))[0]
+            if np.linalg.norm(Q - q) > 0:                 # touching the head: slide along it, keep going down
+                d = Q - P[-1]; d /= np.linalg.norm(d) + 1e-12; q = Q
+            P.append(q)
+        out.append(np.array(P)); side.append(int(ls[k]))
+    return out, np.array(side)
+
+
+
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
@@ -1154,6 +1230,13 @@ def main():
     # the same guides on both sides: with the guides alone mirrored her right was still 63% thinner at z -120 to -180.
     lr = np.r_[lr[ls == 1], lr[ls == 1] * np.array([-1.0, 1.0, 1.0])]; ls = np.r_[ls[ls == 1], -ls[ls == 1]]
     d['layer_roots'] = lr * GD.M_PER_HH; d['layer_side'] = ls
+    G = crown_breakup(col, G, SD)                         # h68
+    FA, FS = flyaways(col, lr, ls, G, R, SD)
+    if FA:
+        mf = max(len(c) for c in FA); FAa = np.full((len(FA), mf, 3), np.nan)
+        for i, c in enumerate(FA): FAa[i, :len(c)] = c * GD.M_PER_HH
+        d['flyaway_strands'] = FAa; d['flyaway_side'] = FS
+    info['flyaways'] = len(FA)
     gb = d['guides']; nb = len(gb)
     m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
     A[:nb, :gb.shape[1]] = gb

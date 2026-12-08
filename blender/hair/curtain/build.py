@@ -402,6 +402,11 @@ def hair_layers(bpy, d, P=LAYERS):
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
         mod = gob.modifiers.new('hair', 'NODES'); mod.node_group = t
+    if 'flyaway_strands' in d:                         # h68: loose short hairs off the crown and the part (layers.py)
+        for sd, nm in ((-1, 'flyaways_her_right'), (1, 'flyaways_her_left')):
+            sel = d['flyaway_side'] == sd
+            if sel.any():
+                curves(bpy, nm, d['flyaway_strands'][sel], P['radius_mm'] * mm * 0.8, hm, taper=(0.2, 0.5))
 
 
 def scene(bpy, d, mode, parts=None):
