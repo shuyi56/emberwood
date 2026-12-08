@@ -317,10 +317,10 @@ def patch(src, P):
             # across against the photo's 28 (smiling; Farkas al-al for women 31.4), the mouth 47.6 mm against Farkas's ch-ch 50.2
             # and the photo's about 53 at rest. The width sliders move the sculpt under 0.5 mm, so both are scaled here, sideways
             # only, inside a window that fades into the cheek: the wings to 28 mm (x 1.167), the mouth to 51 mm (x 1.07).
-            FT = P.get('FEATURE_FIT', {'nose': 1.167, 'mouth': 1.07})
+            FT = P.get('FEATURE_FIT', {'nose': 1.0, 'mouth': 1.055})
             put("  var idx = new Uint32Array((NR - 1) * NS * 6 + (MOUTH ?",
-                "  %s if (P.sculpt && HEADT.full) { var FM = 219 / HH, fsm = function (a, b, x) { var t = (x - a) / (b - a); return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); }; for (var vf = 0; vf < n; vf++) { var ff = pos[vf * 3 + 2] * FM; if (ff < 40) continue; var xf = Math.abs(pos[vf * 3]) * FM, hf = pos[vf * 3 + 1] * FM - 7.826; "
-                "var wn_ = fsm(27, 15, xf) * fsm(58, 65, hf) * fsm(98, 82, hf) * fsm(55, 70, ff), wm_ = fsm(44, 29, xf) * fsm(28, 37, hf) * fsm(58, 49, hf) * fsm(40, 55, ff); pos[vf * 3] *= 1 + (%s - 1) * wn_ + (%s - 1) * wm_; } }\n" % (MARK, FT['nose'], FT['mouth']), before=True, name='feature fit')
+                "  %s if (P.sculpt && HEADT.full) { var FM = 219 / HH, fsm = function (a, b, x) { var t = (x - a) / (b - a); return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); }; for (var vf = 0; vf < n; vf++) { var ff = pos[vf * 3 + 2] * FM; if (ff < 30) continue; var xf = Math.abs(pos[vf * 3]) * FM, hf = pos[vf * 3 + 1] * FM - 7.826; "
+                "var sx_ = xf < 0.01 ? 0 : (xf <= 25 ? xf : 25 * (1 - fsm(25, 62, xf))) / xf, vm_ = Math.exp(-Math.pow((hf - 43) / 12, 2)) * fsm(30, 55, ff), vn_ = Math.exp(-Math.pow((hf - 70) / 14, 2)) * fsm(40, 65, ff) * (1 - fsm(14, 30, xf)); pos[vf * 3] *= 1 + (%s - 1) * vn_ + (%s - 1) * vm_ * sx_; } }\n" % (MARK, FT['nose'], FT['mouth']), before=True, name='feature fit')
         # 15. the creator's carved sockets on the sculpt (John 2026-12-08, "Creator's carved sockets"): a face whose eye
         # settings differ from the base's has its sockets carved by the creator's own builder from its lids, on the sculpt
         # with the eye holes filled (retopo.py stage 5b). The builder's span (a Coons patch replacing the head inside the
