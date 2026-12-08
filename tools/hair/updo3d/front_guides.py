@@ -524,8 +524,74 @@ def sublock_offset(rng, nrm, bi, s_):
     return nrm * (cu + o[0] * taper) + bi * (cv + o[1] * taper)
 
 
+# Wisps (John on b49: "the lock does not read as hair, it's too stiff and straight", "fix that ugly splitting").
+# d13 found every lock hair a fixed offset of one centre line: below the brow the hairs pointed within 3.7 deg of each
+# other (sd), a rope. The reference's face-framing cards (refA messy_low_bun.glb, measured by refcards.py) are 9 to 18
+# separate wisps a side, each pointing its own way (sd 15.1 to 15.7 deg) and bowing 0.14 to 0.17 of its length, pointed
+# at the tip. A lock is now WISPS_PER_LINE wisps on each of its centre lines: below the brow each wisp turns by its own
+# angle about the head's outward normal and bows by its own amount, and its hairs clump onto it toward the tip, the way
+# wisp-cluster hair models build hair (Kim & Neumann 2002, "Interactive multiresolution hair modeling and editing";
+# Blender's Clump Hair Curves node: hairs pulled onto a clump guide by a factor that rises toward the tip).
+WISPS_PER_LINE = 4              # 3 centre lines x 4 = 12 wisps a lock (the reference: 9 to 18)
+WISP_ANGLE_SD = 15.0            # deg, the reference's spread between wisps
+WISP_BOW_SD = 0.05              # each wisp's own bow, a share of its length, on top of the line's own S (0.19 now; ref 0.14 to 0.17)
+WISP_GAP_MM = 3.0               # wisps' spacing across the lock at the brow (the reference wisps are 4 to 5.6 mm apart at the tips)
+WISP_R_MM = 1.6                 # a wisp's hair spread (sd) at the brow; the reference wisps are 1.1 to 1.9 mm wide at the tips
+WISP_CLUMP = 0.85               # share of the spread pulled in at the wisp's tip: a point, not a blunt end
+WISP_KEEP = (0.55, 1.0)         # DRAFT: each wisp's length past the brow, a share of the line's (staggered wisps, a graduated lock)
+WISP_SPLIT_MM = 15.0            # wisps part over this distance either side of the brow; above it the lock is one sheet
+
+
+def make_wisps(L, skin, rng, brow_z=GAP_BROW_Z_MM[0] * MM, n=WISPS_PER_LINE):
+    """n wisp paths from one lock centre line: (path, across offset, keep share)."""
+    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+    below = np.where(L[:, 2] < brow_z)[0]
+    kb = int(below[0]) if len(below) else len(L) - 1
+    _, B, N = pt_frame(L, skin.c)
+    out = []
+    for w in range(n):
+        th = np.radians(rng.normal(0, WISP_ANGLE_SD))
+        # (turned in the front view's plane, the plane the reference's 15.7 deg was measured in: b50 try 1 turned about
+        # the head's normal, which at the cheek lies sideways, and gave 6.9 to 8.2 deg in the front view)
+        ax = np.array([0.0, -1.0, 0.0])
+        P = L.copy()
+        span = max(sl[-1] - sl[kb], 1e-6)
+        u = np.clip((sl - sl[kb]) / span, 0, 1)
+        ramp = _ss((sl - sl[kb]) / (20 * MM))                   # the turn grows in over 20 mm: no kink at the brow
+        for k in range(kb, len(L)):
+            v = L[k] - L[kb]; a = th * ramp[k]
+            v = v * np.cos(a) + np.cross(ax, v) * np.sin(a) + ax * np.dot(ax, v) * (1 - np.cos(a))   # Rodrigues
+            P[k] = L[kb] + v
+        P = P + B * (rng.normal(0, WISP_BOW_SD) * span * np.sin(np.pi * u))[:, None]
+        P[kb:] = skin.onto(P[kb:], np.full(len(P) - kb, FS.LOCK_OFF_MM * MM), push_only=True)
+        for _ in range(10):
+            P[kb:-1] = 0.25 * P[kb - 1:-2] + 0.5 * P[kb:-1] + 0.25 * P[kb + 1:]
+        out.append((P, (w - (n - 1) / 2) * WISP_GAP_MM * MM, rng.uniform(*WISP_KEEP)))
+    return out
+
+
+def wisp_hair(Wp, across, keep, skin, rng, brow_z=GAP_BROW_Z_MM[0] * MM, sheet_mm=None):
+    """One hair on a wisp: a sheet above the brow (a uniform place across the lock), parting into its wisp over
+    WISP_SPLIT_MM either side of the brow, then clumping onto the wisp toward its tip; ends staggered within the wisp."""
+    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Wp, axis=0), axis=1))]
+    below = np.where(Wp[:, 2] < brow_z)[0]
+    kb = int(below[0]) if len(below) else len(Wp) - 1
+    end = sl[kb] + keep * (sl[-1] - sl[kb]) * rng.uniform(0.85, 1.0)
+    u = np.clip((sl - sl[kb]) / max(end - sl[kb], 1e-6), 0, 1)
+    cl = 1 - WISP_CLUMP * u ** 0.8
+    _, B, N = pt_frame(Wp, skin.c)
+    half = (sheet_mm if sheet_mm is not None else WISPS_PER_LINE * WISP_GAP_MM / 2) * MM
+    o_sheet = rng.uniform(-1, 1) * half
+    o = rng.normal(0, WISP_R_MM, 2) * MM
+    a = _ss((sl - sl[kb] + WISP_SPLIT_MM * MM) / (2 * WISP_SPLIT_MM * MM))
+    cu = (1 - a) * o_sheet + a * (across + o[0] * cl)
+    cv = (0.6 * o[1] * cl)
+    P = Wp + B * cu[:, None] + N * cv[:, None]
+    return P[sl <= end]
+
+
 def frame_locks(cap, roots, hl, skin, seed=22, front=None):
-    frame_locks.centres = {}
+    frame_locks.centres = {}; frame_locks.wisps = {}
     """Locks from the hairline, through where the front hair ends at each temple, down the lock line. Returns
     (strands, indices of the cap hairs they are made of)."""
     from scipy.interpolate import splprep, splev
@@ -598,12 +664,14 @@ def frame_locks(cap, roots, hl, skin, seed=22, front=None):
             bi = np.cross(T, nrm)
             s_ = np.linspace(0, 1, len(L))[:, None]; t_mm = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))] / MM
             w = _ss(1 - t_mm / (25.0 if drawn else 12.0))[:, None]
+            if drawn:
+                frame_locks.wisps[(side, j)] = make_wisps(L, skin, rng)
             for h in idx:
                 if drawn:
-                    _, Bp, Np = pt_frame(L, skin.c)
-                    P = L + sublock_offset(rng, Bp, Np, s_)
-                    P = P + (roots[h] - P[0]) * w
-                    out.append(wisp_cut(P, rng))
+                    Wp, acr, kp = frame_locks.wisps[(side, j)][rng.integers(WISPS_PER_LINE)]
+                    P = wisp_hair(Wp, acr, kp, skin, rng)
+                    w = _ss(1 - np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))] / (25 * MM))[:, None]
+                    out.append(P + (roots[h] - P[0]) * w)
                     continue
                 o = rng.normal(0, 0.5, 2) * FS.LOCK_W_MM * MM * 1.6          # (wider at the top: the lock is the bangs' edge there)
                 P = L + (nrm * o[0] + bi * o[1] * 0.4) * (1 - 0.75 * s_)
@@ -775,13 +843,15 @@ def lift_existing_smooth(H, surf, skin_pts):
     Lcs = {sd: [frame_locks.centres[(sd, j)] for j in range(len(DRAWN_ROOT_MM))] for sd in (-1, 1)}
     joined = []
     zh = Sheet(hl).zh
-    def comb_in(p, r0, sd=-1):
-        Lc = Lcs[sd]
-        L = Lc[rng.integers(len(Lc))].copy()
+    Ws = {sd: [wv for j in range(len(DRAWN_ROOT_MM)) for wv in frame_locks.wisps[(sd, j)]] for sd in (-1, 1)}
+    def comb_in(p, r0, sd=-1, v=None):
+        Wp, acr, kp = Ws[sd][rng.integers(len(Ws[sd]))]
+        L = Wp.copy()
         # the gap between the hairline and the lock (John on b47, "fill that gap with hair"): above the brow each joined
         # hair lies a share v of the way from the lock's line up to the hairline, on the front surface, so the joined
         # hairs make a sheet from the hairline down to the line; below the brow they all run into the lock
-        v = rng.random()
+        if v is None:
+            v = rng.random()
         f = _ss((L[:, 2] - GAP_BROW_Z_MM[0] * MM) / ((GAP_BROW_Z_MM[1] - GAP_BROW_Z_MM[0]) * MM))
         up = np.maximum(zh(L[:, 0]) - 2 * MM - L[:, 2], 0)
         # and the wedge under the part (John's second mark on b47, the hook at the part): the bare forehead between the
@@ -797,17 +867,15 @@ def lift_existing_smooth(H, surf, skin_pts):
                 L[k, 1] = fy - 1.0 * MM
         for _ in range(20):
             L[1:-1] = 0.25 * L[:-2] + 0.5 * L[1:-1] + 0.25 * L[2:]
-        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
-        _, Bp, Np = pt_frame(L, skin.c)
-        P = L + sublock_offset(rng, Bp, Np, np.clip(sl / sl[-1], 0, 1)[:, None])
+        # b50: on a wisp (wisp_hair), and the lock's full length: d13 found her left lock's joined hairs cut to their cap
+        # length (median 71 mm), ending at the cheekbone; the hair goes on into the bun, so a lock drawn out of it is long
+        P = wisp_hair(L, acr, kp, skin, rng)
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         # from its own root onto the lock's line over the first 25 mm
-        i0 = int(np.argmin(np.linalg.norm(L - r0, axis=1)))
+        i0 = int(np.argmin(np.linalg.norm(P - r0, axis=1)))
         P = P[i0:]; sl = sl[i0:] - sl[i0]
         wgt = (1 - _ss(sl / (25 * MM)))[:, None]
-        P = P + (r0 - P[0]) * wgt
-        Lh = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
-        P = P[sl <= max(Lh, 40 * MM)]
-        return wisp_cut(P, rng)
+        return P + (r0 - P[0]) * wgt
     def sort(A, nm):
         hm = hanging(A); keep = np.ones(len(A), bool); n_j = n_r = 0
         for i in np.where(hm)[0]:
@@ -823,7 +891,10 @@ def lift_existing_smooth(H, surf, skin_pts):
     for i in np.where(band)[0]:
         p = cap[i][np.isfinite(cap[i]).all(1)]
         if len(p) >= 3:
-            joined.append(comb_in(p, p[0], 1))
+            # b50 (d13: 45 mm of hairline squeezed onto the lock lines in 25 mm twisted a rope at the part): each band
+            # hair keeps its place in the sheet, rooted farther from the part, higher toward the hairline
+            vv = float(np.clip((p[0, 0] - xs) / (LEFT_BAND_X_MM * MM), 0, 1)) * 0.9 + 0.1 * rng.random()
+            joined.append(comb_in(p, p[0], 1, v=vv))
     used |= band
     rep_band = int(band.sum())
     capk = cap[~used]
