@@ -31,14 +31,19 @@ def hair_point(col, x, z, gap):
     return p
 
 
-def build_line(col, roots, nrm, tr, P2, sd):
+def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None):
+    """lift: multiplies the stand-off over the hairline and the scalp (blended in from z 0.70 to 0.85).
+    root_y: when given, the root is the scalp point beside the part nearest this y (its place along the part)."""
     MM = GD.MM
-    gap = lambda z: np.interp(z, GAP_Z, GAP_MM) * MM
+    up = lambda z: 1 + (lift - 1) * float(np.clip((z - 0.70) / 0.15, 0, 1))
+    gap = lambda z: max(np.interp(z, GAP_Z, GAP_MM) * gscale * up(z), 7.0) * MM
     z_ap = P2[0, 1]
     # root: on the scalp beside the part (x 4 to 20 mm), the one whose on-base shell point sits under the apex
     ok = (np.sign(roots[:, 0]) == sd) & (np.abs(roots[:, 0]) > 0.003) & (np.abs(roots[:, 0]) < 0.012) & (roots[:, 1] < 0) & (roots[:, 2] > tr)
-    tip = roots + nrm * gap(z_ap)
+    tip = roots + nrm * max(np.interp(z_ap, GAP_Z, GAP_MM) * gscale, 7.0) * MM     # the root's place does not move with the lift
     j = np.where(ok)[0][np.argmin(np.abs(tip[ok, 2] - z_ap))]
+    if root_y is not None:
+        j = np.where(ok)[0][np.argmin(np.abs(roots[ok, 1] - root_y))]
     r0, n0 = roots[j], nrm[j]
     # the stroke's top is the arch where the two locks meet over the part: each lock takes it from 9 mm out from the
     # part, past its own on-base rise, so the rise does not double back toward the part
@@ -97,4 +102,5 @@ def main():
     json.dump(info, open(os.path.join(a.out, 'john_lines.json'), 'w'), indent=1); print(json.dumps(info, indent=1))
 
 
-main()
+if __name__ == '__main__':
+    main()
