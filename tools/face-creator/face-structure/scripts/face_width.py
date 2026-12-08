@@ -26,6 +26,7 @@ The field moves only the sides: nothing nearer the midline than 0.62 of the outl
 import sys, json, numpy as np
 MM = 219 / 8.6
 ZY, HZY, GO, HGO, CH, HCH, UP = 65.0, 88.0, 47.25, 30.0, 30.0, 8.0, 7.0
+KEEP_TOP = False      # True: the cheekbones and everything above keep the base's own width (only the jaw line moves)
 
 def outline(P):
     me = P[(np.abs(P[:, 0]) < 3) & (P[:, 2] > 40), 1].min()
@@ -45,6 +46,12 @@ def target(h, w):
 if __name__ == '__main__':
     P = np.fromfile(sys.argv[1], dtype=np.float32).reshape(-1, 3) * MM
     me, hs, w = outline(P)
+    for o in sys.argv[3:]:
+        if o.startswith('--go='): GO = float(o[5:])
+        if o.startswith('--hgo='): HGO = float(o[6:])
+        if o.startswith('--ch='): CH = float(o[5:])
+        if o == '--keep-top': KEEP_TOP = True
+    if KEEP_TOP: ZY = float(w[np.argmin(np.abs(hs - HZY))]); UP = 0.0
     d = np.zeros_like(w)
     for i, h in enumerate(hs):
         if h < 2 or w[i] < 5: continue
@@ -56,7 +63,7 @@ if __name__ == '__main__':
         if h > HZY:
             t = min(1, (h - HZY) / (105 - HZY)); t = t * t * (3 - 2 * t)
             d[i] = (d[izy] + (UP - d[izy]) * t) * min(1, w[i] / wmax)
-    d = np.clip(d, -3, 9); d *= np.clip((hs - 2) / 6, 0, 1)
+    d = np.clip(d, -14, 9); d *= np.clip((hs - 2) / 6, 0, 1)
     out = {'me': round(float(me), 3), 'h0': float(hs[0]), 'dh': 2.0, 'wf': [round(float(v), 2) for v in w], 'd': [round(float(v), 2) for v in d],
            'note': 'mm; h above the base chin; wf the base outline half width (points more than 22 mm forward), d how far the side moves in. face_width.py'}
     json.dump(out, open(sys.argv[2], 'w'))
