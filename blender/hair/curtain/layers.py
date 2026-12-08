@@ -751,6 +751,15 @@ def straighten_front(col, C, z_rel):
 FWD_INNER = [(120, 60), (40, 52), (0, 48), (-67, 48), (-125, 43), (-180, 27), (-267, 20), (-300, 18)]       # (z mm, |x| mm)
 FWD_OUTER = [(120, 95), (40, 110), (-12, 127), (-67, 123), (-125, 149), (-180, 144), (-233, 116), (-267, 60), (-300, 45)]
 FWD_Y = [(40, 5), (0, -15), (-40, -45), (-80, -60), (-300, -60)]       # depth the fall heads for before contact (z, y mm)
+# h60 (John, the side view's shoulder hair circled: "The hair falls like a rod which is wrong"). Cuts of h59: the
+# forward band is a sheet 77 to 100 mm deep at the ear but 30 mm at the jaw and 16 mm in front of the shoulder, with
+# 50 mm of empty air between it and the back mass: FWD_Y is one depth per height, read off a front-view photo that
+# cannot give depth, so every strand landed on one line. A section of hair laid over the shoulder keeps its root order
+# front to back and drapes across the shoulder's top (the trapezius ridge) as a sheet: so each forward strand's depth
+# runs from FWD_Y (the band's front roots, in front of the shoulder) to FWD_Y_BACK (its back roots, on top of the
+# shoulder, meeting the back mass) by where its root lies in the band. FWD_Y_BACK EXPERIMENTAL (from h59's cuts: the
+# back mass at y 50 to 60 mm over the shoulder, the shoulder's front at y -30 below z -60).
+FWD_Y_BACK = [(40, 45), (0, 40), (-40, 25), (-80, -15), (-140, -40), (-300, -50)]
 BACK_GRID_MM = 14.0
 # h51 (John: "Move more hair from the sides to the inner layers and properly curve the fronts"). h50 sent only the low
 # roots behind the ear forward: 5,000 of 32,000 hairs a side. The sides of the head, up to the parietal ridge (the
@@ -796,7 +805,8 @@ def forward_lines(col, G, R, ear_y):
         w = np.clip((zs[0] - zs) / max(zs[0] + 10.0, 40.0), 0, 1); w = w * w * (3 - 2 * w)
         xf = fi(FWD_INNER, zs) + uu * (fi(FWD_OUTER, zs) - fi(FWD_INNER, zs))
         x = abs(p0[0]) / MM + (xf - abs(p0[0]) / MM) * w
-        y = p0[1] / MM + (fi(FWD_Y, zs) - p0[1] / MM) * w
+        v = np.clip((R[j][1] - (ear_y - FWD_ROOT['y_front_mm'] * MM)) / ((FWD_ROOT['y_front_mm'] + FWD_ROOT['y_back_mm']) * MM), 0, 1)
+        y = p0[1] / MM + (fi(FWD_Y, zs) + v * (fi(FWD_Y_BACK, zs) - fi(FWD_Y, zs)) - p0[1] / MM) * w
         P = np.c_[sx * x, y, zs] * MM
         sP = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         cl = np.minimum(sP / (15 * MM), 1) * BODY_CLEAR_MM * MM
