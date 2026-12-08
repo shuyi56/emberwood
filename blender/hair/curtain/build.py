@@ -404,9 +404,13 @@ def hair_layers(bpy, d, P=LAYERS):
         mod = gob.modifiers.new('hair', 'NODES'); mod.node_group = t
     if 'flyaway_strands' in d:                         # h68: loose short hairs off the crown and the part (layers.py)
         for sd, nm in ((-1, 'flyaways_her_right'), (1, 'flyaways_her_left')):
-            sel = d['flyaway_side'] == sd
+            kind = d['flyaway_kind'] if 'flyaway_kind' in d else np.zeros(len(d['flyaway_side']), int)
+            sel = (d['flyaway_side'] == sd) & (kind == 0)
             if sel.any():
                 curves(bpy, nm, d['flyaway_strands'][sel], P['radius_mm'] * mm * 0.8, hm, taper=(0.2, 0.5))
+            sel = (d['flyaway_side'] == sd) & (kind == 1)       # h70: the crown's lifted locks, full shaft width
+            if sel.any():
+                curves(bpy, nm.replace('flyaways', 'crown_locks'), d['flyaway_strands'][sel], P['radius_mm'] * mm, hm, taper=(0.4, 0.3))
 
 
 def scene(bpy, d, mode, parts=None):

@@ -989,7 +989,27 @@ def under_bangs(col, G, bangs):
 # Round 2: at a 30 to 60 deg lift on a 60 to 150 mm bend the loose hairs stood 50 to 100 mm off the head, a halo
 # filling the background in every view. A flyaway on a real head stands about 5 to 30 mm off the mass: it leaves
 # close to the comb and the skull falls away under it. Now 10 to 25 deg off the surface, bending on 30 to 70 mm.
-FLY_FRAC, FLY_LEN_MM, FLY_TILT_DEG, FLY_TWIST_DEG, FLY_R_MM = 0.02, (40.0, 120.0), (10.0, 25.0), 30.0, (30.0, 70.0)
+# h70 (John: "More flyaways like this less fuzzy white", a photo of a shaggy cut with the crown circled). Measured on
+# the photo (head top to chin 660 px = 1 HH, so 0.33 mm a pixel): the circled flyaways are 6 to 10 distinct locks, not
+# lone hairs, rising 12 to 20 mm (median about 17) over the mass and arcing over 50 to 90 mm before they lie back
+# down, the same dark brown as the mass. Lone 64 um fibres are under a pixel wide and show only their highlight, so
+# 617 of them read as a white fuzz. Now LOCKS: LOCK_N lifted locks from the crown, each LOCK_HAIRS hairs (a 3 mm root
+# patch at 200 to 300 hairs per cm2 holds 14 to 21: Robbins, Chemical and Physical Behavior of Human Hair, ch. 1)
+# around one path, spread LOCK_SPREAD_MM at the root and gathered at the tip like the clumps; the path's lift and
+# bend are set so the lock peaks LOCK_RISE_MM off the mass (checked in info['lock_rise_mm']). The lone hairs stay at a
+# quarter of the h68 share. Counts and spreads EXPERIMENTAL; rise and span MEASURED (photo); hairs per lock SOURCED.
+# Round 4: a plot of the strands showed the white fuzz was the lone hairs (40 to 120 mm, arcing 30 to 50 mm off the
+# mass), not the locks, which sat brown on the crown. The lone hairs are dropped (FLY_FRAC 0), and each lock ends where
+# it comes back down onto the mass after its peak, so it reads as a lifted arc and not a hair hanging past the head.
+FLY_FRAC, FLY_LEN_MM, FLY_TILT_DEG, FLY_TWIST_DEG, FLY_R_MM = 0.0, (40.0, 120.0), (10.0, 25.0), 30.0, (30.0, 70.0)
+# Round 2: at 14 to 22 hairs on a 2 mm spread the locks rendered as single bright threads (too sparse to cover their
+# own width) and the ones from the crown's edge flew out sideways past the temples; the photo's are on the top. Now a
+# 4 mm root patch (25 to 40 hairs at 200 to 300 per cm2, Robbins) gathered tighter, from the top of the crown only.
+# Round 3: 25 to 40 hairs on 1.6 mm still covered only about 0.8 of the lock's width, so the light caught each fibre's
+# highlight and 44 to 49% of the loose-hair pixels were lighter than the backdrop (the photo: 6%). A 5 mm root patch
+# holds about 50 hairs (Robbins); gathered to 1.2 mm they cover the lock twice over and show the hair's own colour.
+LOCK_N, LOCK_HAIRS, LOCK_SPREAD_MM, LOCK_LEN_MM = 16, (40, 60), (1.2, 0.4), (70.0, 120.0)
+LOCK_TILT_DEG, LOCK_R_MM, LOCK_TWIST_DEG = (8.0, 16.0), (30.0, 50.0), 25.0
 LOCK_LIFT_MM, WAVE_MM, WAVE_AMP_MM = (0.0, 4.0), 40.0, 2.0
 PART_BAND_MM = 15.0
 
@@ -1047,6 +1067,69 @@ def flyaways(col, lr, ls, G, R, SD, seed=681):
             P.append(q)
         out.append(np.array(P)); side.append(int(ls[k]))
     return out, np.array(side)
+
+
+def grow(col, r0, d, L, Rb, st=2 * MM, clear=3 * MM):
+    """A stiff path from r0 along d, bending down on radius Rb, sliding along the head where it touches it."""
+    P = [r0.copy()]; down = np.array([0, 0, -1.0])
+    for _ in range(int(L / st)):
+        ax = np.cross(d, down); na = np.linalg.norm(ax)
+        if na > 1e-6:
+            ax /= na; th = st / Rb
+            d = d * np.cos(th) + np.cross(ax, d) * np.sin(th) + ax * (ax @ d) * (1 - np.cos(th))
+        q = P[-1] + d * st
+        Q = col.push(q[None], np.array([clear]))[0]
+        if np.linalg.norm(Q - q) > 0:
+            d = Q - P[-1]; d /= np.linalg.norm(d) + 1e-12; q = Q
+        P.append(q)
+    return np.array(P)
+
+
+def crown_locks(col, lr, ls, G, R, SD, seed=701):
+    """h70: a few lifted locks over the crown, each many hairs on one arcing path (see LOCK_N)."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(seed)
+    cand = np.where((lr[:, 2] > GD.HC[2] + 0.27) & (ls == 1))[0]      # her left's crown; mirrored below
+    # spaced apart: farthest-point picks among the crown roots
+    pick = [cand[rng.integers(len(cand))]]
+    for _ in range(LOCK_N // 2 - 1):
+        dd = np.min(np.linalg.norm(lr[cand][:, None] - lr[pick][None], axis=2), axis=1)
+        pick.append(cand[int(np.argmax(dd))])
+    gi = [i for i in range(len(G)) if SD[i] != 0]
+    gt = cKDTree(np.array([R[i] for i in gi]))
+    GP = np.concatenate([G[i] for i in gi]) - GD.HC; mr = np.linalg.norm(GP, axis=1); mt = cKDTree(GP / mr[:, None])
+    out, side, rise = [], [], []
+    for mir in (1.0, -1.0):
+        rng = np.random.default_rng(seed)                                 # same draws both sides: a mirrored pair
+        for k in pick:
+            r0 = lr[k] * np.array([mir, 1, 1]); D = r0 - GD.HC; n = D / np.linalg.norm(D)
+            C = G[gi[gt.query(r0)[1]]]; j = min(6, len(C) - 1)
+            comb = C[j] - C[0]; comb -= n * (comb @ n); comb /= np.linalg.norm(comb) + 1e-12
+            tw = np.radians(rng.uniform(-LOCK_TWIST_DEG, LOCK_TWIST_DEG)) * mir
+            b = np.cross(n, comb); comb = comb * np.cos(tw) + b * np.sin(tw); b = np.cross(n, comb)
+            a = np.radians(rng.uniform(*LOCK_TILT_DEG)); d0 = n * np.sin(a) + comb * np.cos(a)
+            L = rng.uniform(*LOCK_LEN_MM) * MM; Rb = rng.uniform(*LOCK_R_MM) * MM
+            Cn = grow(col, r0, d0, L, Rb)
+            Dc = Cn - GD.HC; rr = np.linalg.norm(Dc, axis=1); top = Cn[:, 2] > GD.HC[2] + 0.1
+            if mir > 0 and top.any():                    # rise over the mass (the guides' outer surface), on the top
+                nb = mt.query_ball_point(Dc[top] / rr[top, None], 0.07)
+                rise.append(float(max((rr[top][i] - mr[j].max()) / MM for i, j in enumerate(nb) if j)))
+            # end the lock where it lands back on the mass after its peak (within 2 mm of the guides' surface)
+            nb = mt.query_ball_point(Dc / rr[:, None], 0.07)
+            hm_ = np.array([(rr[i] - mr[j].max()) / MM if j else 99.0 for i, j in enumerate(nb)])
+            ip = int(np.argmax(hm_)); land = np.where(hm_[ip:] < 2.0)[0]
+            if len(land):
+                Cn = Cn[:max(ip + land[0] + 1, 4)]
+            nh = int(rng.integers(*LOCK_HAIRS))
+            u = np.linspace(0, 1, len(Cn))[:, None]
+            for _h in range(nh):
+                ang = rng.uniform(0, 2 * np.pi); rad = np.sqrt(rng.uniform()) 
+                off = (comb * 0 + b * np.cos(ang) + n * np.sin(ang) * 0.5) * rad
+                spread = (LOCK_SPREAD_MM[0] * (1 - u) + LOCK_SPREAD_MM[1] * u) * MM
+                H = Cn + off[None] * spread + rng.normal(size=3)[None] * 0.3 * MM * u
+                cut = max(3, int(len(H) * rng.uniform(0.75, 1.0)))        # ends feathered, not one blunt cut
+                out.append(H[:cut]); side.append(int(np.sign(mir)))
+    return out, np.array(side), rise
 
 
 
@@ -1209,6 +1292,9 @@ def main():
     bang_gr = {sd: ([g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][(bz['side'] == sd) & (bz['part'] == 0)]],
                     bz['roots'][(bz['side'] == sd) & (bz['part'] == 0)] / GD.M_PER_HH) for sd in (-1, 1)}
     src = inspect.getsource(sys.modules[__name__])
+    # h70: the crown break-up, flyaways and locks run after this stage, so their block is left out of its key (a change
+    # to a lock no longer rebuilds the 140 s layers stage)
+    src = src[:src.index('# h68 (John: "How do you break')] + src[src.index('\ndef build(col, roots'):]
     H = abs(L[sheet['unit']['b']][1] - L[sheet['unit']['a']][1]); x0 = L['chin'][0]; k = tr / ((ych - yap) / H)
     to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]          # nested.to_hh
     master_px = json.load(open(a.traced))['right']
@@ -1232,11 +1318,15 @@ def main():
     d['layer_roots'] = lr * GD.M_PER_HH; d['layer_side'] = ls
     G = crown_breakup(col, G, SD)                         # h68
     FA, FS = flyaways(col, lr, ls, G, R, SD)
+    LK, LS, rise = crown_locks(col, lr, ls, G, R, SD)     # h70
+    FK = np.r_[np.zeros(len(FA), int), np.ones(len(LK), int)]
+    FA = list(FA) + LK; FS = np.r_[FS, LS].astype(int)
     if FA:
         mf = max(len(c) for c in FA); FAa = np.full((len(FA), mf, 3), np.nan)
         for i, c in enumerate(FA): FAa[i, :len(c)] = c * GD.M_PER_HH
-        d['flyaway_strands'] = FAa; d['flyaway_side'] = FS
-    info['flyaways'] = len(FA)
+        d['flyaway_strands'] = FAa; d['flyaway_side'] = FS; d['flyaway_kind'] = FK
+    info['flyaways'] = int((FK == 0).sum()); info['lock_hairs'] = int((FK == 1).sum())
+    info['lock_rise_mm'] = [round(float(np.percentile(rise, q)), 1) for q in (10, 50, 90)]
     gb = d['guides']; nb = len(gb)
     m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
     A[:nb, :gb.shape[1]] = gb
