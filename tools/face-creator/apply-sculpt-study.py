@@ -288,7 +288,7 @@ def patch(src, P):
             #    (the triangle), tight toward the cheek;
             #  - the cheek's edge rolling over the fold, CK_R, 6 mm outside it.
             # No norm for the fold's depth in the young was found (the papers grade it by eye, WSRS): the depths are EXPERIMENTAL.
-            CK = P.get('CHEEK_FORM', {'H': 2.0, 'D': 1.0, 'R': 0})
+            CK = P.get('CHEEK_FORM', {'H': 2.0, 'D': 0.4, 'R': 0})
             put("  var idx = new Uint32Array((NR - 1) * NS * 6 + (MOUTH ?",
                 "  %s if (P.sculpt && HEADT.full) { var CKm = 219 / HH, CKme = 7.826, CKl = [[18, 66], [31, 41], [36, 28]], CKH = %s, CKD = %s, CKR = %s; for (var vc = 0; vc < n; vc++) { var fc = pos[vc * 3 + 2] * CKm; if (fc < 25) continue; var xc_ = Math.abs(pos[vc * 3]) * CKm, hc = pos[vc * 3 + 1] * CKm - CKme; if (hc < 15 || hc > 110 || xc_ > 75) continue; "
                 "var bs = 1e9, bt = 0; for (var sc = 0; sc < 2; sc++) { var ax_ = CKl[sc][0], ah = CKl[sc][1], bx_ = CKl[sc + 1][0] - ax_, bh = CKl[sc + 1][1] - ah, L2 = bx_ * bx_ + bh * bh, tc_ = ((xc_ - ax_) * bx_ + (hc - ah) * bh) / L2; tc_ = tc_ < 0 ? 0 : tc_ > 1 ? 1 : tc_; var qx = xc_ - ax_ - bx_ * tc_, qh = hc - ah - bh * tc_, dc = Math.hypot(qx, qh), sd_ = (bx_ * qh - bh * qx) > 0 ? -dc : dc; if (dc < Math.abs(bs)) { bs = sd_; bt = (sc + tc_) / 2; } } "
@@ -302,8 +302,8 @@ def patch(src, P):
             JW_ = _j.load(open(P.get('JAW_TABLE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face-structure', 'base-jaw.json')))
             put("  var idx = new Uint32Array((NR - 1) * NS * 6 + (MOUTH ?",
                 "  %s if (P.sculpt && HEADT.full) { var JW = %s, JM = 219 / HH, jsm = function (t) { return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); }, jlk = function (T, qh, qf) { var ih = Math.floor(qh), jf = Math.floor(qf); if (ih < 0 || jf < 0 || ih >= JW.nh - 1 || jf >= JW.nf - 1) return 0; var a = qh - ih, b = qf - jf, o = ih * JW.nf + jf; return (T[o] * (1 - b) + T[o + 1] * b) * (1 - a) + (T[o + JW.nf] * (1 - b) + T[o + JW.nf + 1] * b) * a; }; "
-                "for (var vj = 0; vj < n; vj++) { var hj = pos[vj * 3 + 1] * JM - JW.me, fj = pos[vj * 3 + 2] * JM, qh = (hj - JW.h0) / JW.dh, qf = (fj - JW.f0) / JW.df, dj = jlk(JW.d, qh, qf); if (dj > 0.01) { var wj = jlk(JW.wb, qh, qf), xj = pos[vj * 3], rj = wj > 5 ? Math.abs(xj) * JM / wj : 0; pos[vj * 3] = xj + (xj < 0 ? -1 : 1) * dj * jsm((rj - 0.55) / 0.45) / JM; } "
-                "if (hj < JW.hs && fj > 0) pos[vj * 3 + 1] -= JW.drop * jsm((JW.hs - hj) / (JW.hs - 4)) * jsm(fj / 40) * jsm((hj + 45) / 40) / JM; } }\n" % (MARK, _j.dumps({k: JW_[k] for k in ('me', 'drop', 'hs', 'h0', 'dh', 'nh', 'f0', 'df', 'nf', 'wb', 'd')})), before=True, name='jaw form')
+                "for (var vj = 0; vj < n; vj++) { var hj = pos[vj * 3 + 1] * JM - JW.me, fj = pos[vj * 3 + 2] * JM, qh = (hj - JW.h0) / JW.dh, qf = (fj - JW.f0) / JW.df, dj = jlk(JW.d, qh, qf); if (dj > 0.01) { var wj = jlk(JW.wb, qh, qf), xj = pos[vj * 3], rj = wj > 5 ? Math.abs(xj) * JM / wj : 0; pos[vj * 3] = xj + (xj < 0 ? -1 : 1) * dj * jsm((rj - 0.55) / 0.45) / JM; } var ih_ = Math.floor(qh); if (JW.amp && ih_ >= 0 && ih_ < JW.nh - 1 && fj > 15) { var ah_ = qh - ih_, am = JW.amp[ih_] * (1 - ah_) + JW.amp[ih_ + 1] * ah_, wq = JW.wn[ih_] * (1 - ah_) + JW.wn[ih_ + 1] * ah_, tj = (Math.abs(pos[vj * 3]) * JM - 30) / (wq - 30); if (am > 0.05 && tj > 0 && tj < 1) pos[vj * 3 + 2] += am * Math.pow(Math.sin(Math.PI * tj), 2) * jsm((fj - 15) / 25) / JM; } "
+                "if (hj < JW.hs && fj > 0) pos[vj * 3 + 1] -= JW.drop * jsm((JW.hs - hj) / (JW.hs - 4)) * jsm(fj / 40) * jsm((hj + 45) / 40) / JM; } }\n" % (MARK, _j.dumps({k: JW_[k] for k in ('me', 'drop', 'hs', 'h0', 'dh', 'nh', 'f0', 'df', 'nf', 'wb', 'd', 'amp', 'wn') if k in JW_})), before=True, name='jaw form')
         if P.get('FEATURES', 1):
             # step 19: the nose and the mouth sized to the rebuilt face (John 2026-12-08: "you will have to rebuild all the features as
             # well from the new face shape"). Measured on the same grid as the outline, pupils 62 mm apart: the nose's wings 24 mm
@@ -312,8 +312,8 @@ def patch(src, P):
             # only, inside a window that fades into the cheek: the wings to 28 mm (x 1.167), the mouth to 51 mm (x 1.07).
             FT = P.get('FEATURE_FIT', {'nose': 1.167, 'mouth': 1.07})
             put("  var idx = new Uint32Array((NR - 1) * NS * 6 + (MOUTH ?",
-                "  %s if (P.sculpt && HEADT.full) { var FM = 219 / HH, fsm = function (a, b, x) { var t = (x - a) / (b - a); return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); }; for (var vf = 0; vf < n; vf++) { var ff = pos[vf * 3 + 2] * FM; if (ff < 70) continue; var xf = Math.abs(pos[vf * 3]) * FM, hf = pos[vf * 3 + 1] * FM - 7.826; "
-                "var wn_ = fsm(27, 15, xf) * fsm(58, 65, hf) * fsm(98, 82, hf) * fsm(74, 86, ff), wm_ = fsm(44, 29, xf) * fsm(28, 37, hf) * fsm(58, 49, hf) * fsm(72, 82, ff); pos[vf * 3] *= 1 + (%s - 1) * wn_ + (%s - 1) * wm_; } }\n" % (MARK, FT['nose'], FT['mouth']), before=True, name='feature fit')
+                "  %s if (P.sculpt && HEADT.full) { var FM = 219 / HH, fsm = function (a, b, x) { var t = (x - a) / (b - a); return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); }; for (var vf = 0; vf < n; vf++) { var ff = pos[vf * 3 + 2] * FM; if (ff < 40) continue; var xf = Math.abs(pos[vf * 3]) * FM, hf = pos[vf * 3 + 1] * FM - 7.826; "
+                "var wn_ = fsm(27, 15, xf) * fsm(58, 65, hf) * fsm(98, 82, hf) * fsm(55, 70, ff), wm_ = fsm(44, 29, xf) * fsm(28, 37, hf) * fsm(58, 49, hf) * fsm(40, 55, ff); pos[vf * 3] *= 1 + (%s - 1) * wn_ + (%s - 1) * wm_; } }\n" % (MARK, FT['nose'], FT['mouth']), before=True, name='feature fit')
         # 15. the creator's carved sockets on the sculpt (John 2026-12-08, "Creator's carved sockets"): a face whose eye
         # settings differ from the base's has its sockets carved by the creator's own builder from its lids, on the sculpt
         # with the eye holes filled (retopo.py stage 5b). The builder's span (a Coons patch replacing the head inside the

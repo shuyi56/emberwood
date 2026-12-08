@@ -25,6 +25,11 @@ under the ear. So the field works by height AND depth:
     (49, 13), (30, 21), corner (10, 25), then the ramus's back edge rising to the ear. Below it the neck is kept.
   - the chin drops DROP = 2 mm (42 to 44 mm, Farkas's figure; the photo's 47 is a smile's), from under the lower
     lip (L 34) down, at the front of the head only. (A first reading of 36 mm was the render's frame cutting the chin.)
+  - the lower cheek swells forward between the mouth corner (30 mm out) and the new outline, by BULGE of the row's
+    widening at its middle. Without it the widened side was a flat plane from 40 mm out to the jaw that met the front
+    of the face at a crease (John 2026-12-08: "this region is sculpted wrong", circling both lower cheeks): the
+    section's rise over its chord had halved, 10 to 5 mm. A young cheek is one convex sweep from the lid to the jaw
+    (the ogee curve, Little 2000, Plast Reconstr Surg 105:252).
 EXPERIMENTAL: arch()'s exponent and the border's ease (18 mm) are fitted to the photo, not from a table.
 """
 import sys, json, numpy as np
@@ -68,12 +73,15 @@ def field(P, G72):
         D = (D + np.roll(D, 1, 0) + np.roll(D, -1, 0) + np.roll(D, 1, 1) + np.roll(D, -1, 1)) / 5
     return hs, fs, Wb, D
 
+BULGE = 0.25     # the lower cheek's forward swell, as a share of the row's widening (EXPERIMENTAL)
+
 if __name__ == '__main__':
     P = np.fromfile(sys.argv[1], dtype=np.float32).reshape(-1, 3) * MM
     k = (np.abs(P[:, 1] - ME - 72) < 2) & (P[:, 2] > 22)
     G72 = float(np.abs(P[k, 0]).max())
     hs, fs, Wb, D = field(P, G72)
-    out = {'me': ME, 'drop': DROP, 'hs': HS, 'h0': H0, 'dh': DH, 'nh': NH, 'f0': F0, 'df': DF, 'nf': NF,
+    amp = BULGE * D.max(1); wn = (Wb + D).max(1)      # per row: the swell's height, and the new outline's half width
+    out = {'amp': [round(float(v), 2) for v in amp], 'wn': [round(float(v), 1) for v in wn], 'me': ME, 'drop': DROP, 'hs': HS, 'h0': H0, 'dh': DH, 'nh': NH, 'f0': F0, 'df': DF, 'nf': NF,
            'wb': [round(float(v), 1) for v in Wb.ravel()], 'd': [round(float(v), 2) for v in D.ravel()],
            'note': 'mm; rows by height above the base chin, columns by depth (forward); wb the base half width, d how far the side moves out. face_jaw.py'}
     json.dump(out, open(sys.argv[2], 'w'))
