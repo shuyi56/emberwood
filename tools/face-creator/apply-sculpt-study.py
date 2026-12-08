@@ -91,6 +91,14 @@ def patch(src, P):
     src = re.sub(r'      if \(P\.sculpt\) \{ HEADT\.jj = j; HEADT\.ii = i; \} headPoint\(z, THS\[i\]\);.*?/\*sculpt grid\*/', '      headPoint(z, THS[i]);', src)
     src = src.replace(' + (HP ? HP.T.length : 0)), q = 0; /*sculpt hp*/', '), q = 0;')
     src = src.replace('bz0 - (SCULPT_CARVE ? 0 : dzL) /*sculpt carve box*/', 'bz0 - dzL')
+    # the brows ride on the eyes (John 2026-12-08: "eyebrows also need to move with the eyes"). The brow table (BROWT) was
+    # traced on the sculpt with its eyes at lift 0.183 and tilt 0.0975, and the brows were then placed in the head's frame,
+    # so a face's eye height and tilt left them where they were. Now the brow moves with the eye's centre (the change of
+    # lift, as the iris does: icz = P.lift - ...) and turns with the corner line about the eye's centre (the change of tilt
+    # times u RX). Every face keeps the base's brow-to-eye gap (sculpt: 0.75 mm over the rim at the head, 3 mm at the apex)
+    BR0 = "  return [zc - EYE_LIFT - u * RX * P.tilt, r];\n}"
+    BR1 = "  return [zc - EYE_LIFT - u * RX * P.tilt + (P.sculpt ? (P.lift - 0.183) + u * RX * (P.tilt - 0.0975) : 0) /*sculpt brow follow*/, r];\n}"
+    src = src.replace(BR1, BR0)
     # the waterline's paint held to the wet back strip of the lid margin (John 2026-12-08: "the flesh part is too big"). It was
     # laid on any skin more than 0.03 inside the opening line, with no far limit: right on the creator's carved lids, whose
     # skin stops 0.05 in, but on the sculpt the lids' lining shows beside the ball at the inner corner and all of it was
@@ -210,7 +218,7 @@ def patch(src, P):
             put("  // the sockets: each eye's block of the grid re-laid as concentric loops", "  %s P = P_keep;\n" % MARK, before=True, name='sculpt grid base end')
         if P.get('BASE', 1):
             put("var FACE_NOTES = ",
-                "%s (function () { var K = sculptShapeKeys(), W = Object.assign({}, DEFAULTS, FACES.%s), OLD = {}; K.forEach(function (k) { OLD[k] = DEFAULTS[k]; }); Object.keys(FACES).forEach(function (f) { K.forEach(function (k) { if (!(k in FACES[f])) FACES[f][k] = OLD[k]; }); }); K.forEach(function (k) { DEFAULTS[k] = W[k]; P[k] = W[k]; }); DEFAULTS.sculpt = 1; P.sculpt = 1; var FX = %s; Object.keys(FX).forEach(function (k) { FACES.%s[k] = FX[k]; P[k] = FX[k]; }); })();      // (the sculpt is every face's base: the defaults are the base's values, every other face's values written out in full so it keeps its look. FX: what the preset's own face changes on the base, as shape keys like any other face. The Warden's jaw runs in to the chin more than the sculpt's, chinTaper 0 against -0.2: the sculpt held its width 25 mm below the mouth, 82.4 mm wide midway from mouth to chin against the Ranger's 78.3, which made the cheek read long. 0.15 matched the Ranger there but left the chin 61.2 mm wide, sharper than the Ranger's 63.2 (John 2026-12-08: less sharp); at 0 it is 80.3 and 62.8. Since then the taper is off again and the fix is her eye height: lift 0.11, the Ranger's and every other face's, against the sculpt's 0.183, which set her eyes 1.9 mm higher over the same mouth and made the cheek under them read long (John 2026-12-08: the Ranger looks more balanced because the eyes are lower))\n" % (MARK, P['PRESET'], json.dumps(P.get('PRESET_FIX', {'lift': 0.11})), P['PRESET']),
+                "%s (function () { var K = sculptShapeKeys(), W = Object.assign({}, DEFAULTS, FACES.%s), OLD = {}; K.forEach(function (k) { OLD[k] = DEFAULTS[k]; }); Object.keys(FACES).forEach(function (f) { K.forEach(function (k) { if (!(k in FACES[f])) FACES[f][k] = OLD[k]; }); }); K.forEach(function (k) { DEFAULTS[k] = W[k]; P[k] = W[k]; }); DEFAULTS.sculpt = 1; P.sculpt = 1; var FX = %s; Object.keys(FX).forEach(function (k) { FACES.%s[k] = FX[k]; P[k] = FX[k]; }); })();      // (the sculpt is every face's base: the defaults are the base's values, every other face's values written out in full so it keeps its look. FX: what the preset's own face changes on the base, as shape keys like any other face. The Warden's jaw runs in to the chin more than the sculpt's, chinTaper 0 against -0.2: the sculpt held its width 25 mm below the mouth, 82.4 mm wide midway from mouth to chin against the Ranger's 78.3, which made the cheek read long. 0.15 matched the Ranger there but left the chin 61.2 mm wide, sharper than the Ranger's 63.2 (John 2026-12-08: less sharp); at 0 it is 80.3 and 62.8. Since then the taper is off again and the fix is her eye height: lift 0.11, the Ranger's and every other face's, against the sculpt's 0.183, which set her eyes 1.9 mm higher over the same mouth and made the cheek under them read long (John 2026-12-08: the Ranger looks more balanced because the eyes are lower). Then the slant (John 2026-12-08: too slanted, try a different eye shape): tilt 0.08, a corner line of 4.6 degrees, the white mean (Hanada et al., via PMC3482776; it was 5.6), and the creator's drawn lids (lidTab '') in place of the traced Warden table, the Ranger's lid shape at her own opening 0.64)\n" % (MARK, P['PRESET'], json.dumps(P.get('PRESET_FIX', {'lift': 0.11, 'tilt': 0.08, 'lidTab': ''})), P['PRESET']),
                 before=True, name='base defaults')
         if T.get('brow'):
             B = T['brow']
@@ -312,6 +320,9 @@ def patch(src, P):
     put('  if (P.lidTab && LID_TABLES[P.lidTab]) return LID_TABLES[P.lidTab][top ? 0 : 1];\n',
         '  %s if (%s && P.lidTab && LID_TABLES[P.lidTab]) { var kL = top ? %.4f : %.4f; if (kL !== 1) { var cK = P.lidTab + top + kL; if (!LID_CACHE[cK]) LID_CACHE[cK] = LID_TABLES[P.lidTab][top ? 0 : 1].map(function (v) { return v * kL; }); return LID_CACHE[cK]; } }      // (the traced lids opened to the norms\' MRD1 and MRD2)\n'
         % (MARK, SK, P['LID_K'][0], P['LID_K'][1]), before=True, name='lid table')
+    if P.get('BROW_FOLLOW', 1):
+        assert src.count(BR0) == 1, 'brow anchor'
+        src = src.replace(BR0, BR1)
     return src
 
 
