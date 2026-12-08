@@ -63,9 +63,10 @@ def main():
     # held off the skin after the smoothing (it cut the brow ridge to 2 mm): at least 6 mm past the root's rise
     sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
     cl = np.minimum(sC / (15 * MM), 1) * 6 * MM
-    for _ in range(3):
-        C[1:] = col.push(C[1:], cl[1:])
-        C[2:-1] = 0.5 * C[2:-1] + 0.25 * (C[1:-2] + C[3:])
+    for _ in range(30):                     # push and relax in small turns, so the push leaves no dent
+        C[1:] = col.push(C[1:], cl[1:] + 1.5 * MM * (cl[1:] > 0))
+        for _ in range(4):
+            C[3:-1] = 0.5 * C[3:-1] + 0.25 * (C[2:-2] + C[4:])
     Pf = C[:, [0, 2]]; dP = np.diff(Pf, axis=0); turn = dP[:-1, 0] * dP[1:, 1] - dP[:-1, 1] * dP[1:, 0]
     sg = np.sign(GD.ndi_gauss(turn, 6))[8:]; infl = int((np.diff(sg[sg != 0]) != 0).sum())
     from scipy.spatial import cKDTree
