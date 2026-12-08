@@ -70,7 +70,7 @@ def walls(xs, zs, dep, x, zc=45.5, k=10):
 
 def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
     P = np.vstack([PP, flat]); T = np.where(PT < 0, len(PP) + (-1 - PT), PT)
-    xs, zs, dep = _front(P, T, X0 - 12, X0 + (25 if model else 4), 34, 58, 0.05)
+    xs, zs, dep = _front(P, T, X0 - 12, X0 + (25 if model else 4), 30 if model else 34, 66 if model else 58, 0.05)      # (modelled: tall enough for the lids up to the crease and the fold over it)
     zu0, du0, zl0, dl0, F0 = walls(xs, zs, dep, X0)
     xE = X0 - (zu0 - zl0) / (SU + SL); zE = zu0 - SU * (X0 - xE)
     surfE = np.nanmax(dep[np.abs(zs - zE) < 0.3][:, np.abs(xs - xE) < 0.3])
@@ -143,8 +143,8 @@ def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
         # "Model that area properly in blender so it can be warped")
         import canthus_model as CM
         Hf, hinfo = CM.hollow(design, G, look, lambda x: walls(xs, zs, dep, x), model['bed'], model['apex'])
-        out[:, 2] += Hf(np.abs(out[:, 0]), out[:, 1])
-        fr = flat[:, 2] > -25; dgrid = np.zeros(len(flat)); dgrid[fr] = Hf(np.abs(flat[fr, 0]), flat[fr, 1])
+        out[:, 2] += Hf(np.abs(out[:, 0]), out[:, 1], out[:, 2])
+        fr = flat[:, 2] > -25; dgrid = np.zeros(len(flat)); dgrid[fr] = Hf(np.abs(flat[fr, 0]), flat[fr, 1], flat[fr, 2])
         design0 = design
         def design(aq, zq):      # noqa: F811 (the re-cut surface, seated)
             sk, fl = design0(aq, zq); h = Hf(aq, zq); return sk + h, np.minimum(fl + h, Hf.floor(aq, zq))

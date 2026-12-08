@@ -36,6 +36,12 @@ FLOOR_GAP = 0.7     # the opening's floor this far behind the creator's caruncle
 XEND = 1.0          # the cage ends this far short of X0 toward the nose
 HOLE = 0.6          # the hole in the eye piece reaches this far past the cage's outer ring
 NFAN = 5            # spokes round the corner
+LID_SHELL = False   # the lid-shell press below; off: pushing the old mesh 4 to 8 mm tore it (rejection 583). EXPERIMENTAL
+LID_T = 1.6         # the lid's skin over the ball, mm: tarsus ~1.0 + skin and orbicularis 0.62 (UBM, PubMed 26914446)
+CREASE_U = 9.0      # upper crease, mm of arc above the margin: 8 to 10 in women (PMC5587258). Per face later
+FOLD_U = 5.0        # from the crease the skin rises to its own depth over this much height, mm (the fold). EXPERIMENTAL
+TARSUS_L = 4.5      # lower tarsus height, mm (standard anatomy, 4 to 5)
+FOLD_L = 4.0        # the lower lid eases into the cheek over this much, mm. EXPERIMENTAL
 CREASE_FRONT, CREASE_BACK = 0.7, 0.5
 
 
@@ -93,12 +99,45 @@ def hollow(design, G, look, walls_at, bedfile, apex):
     S = np.vstack([np.stack([xd, np.interp(xd, xa, zu)], 1), np.stack([xd, np.interp(xd, xa, zl)], 1)])
     Sv = np.concatenate([np.interp(xd, xa, du), np.interp(xd, xa, dl)]); tree = cKDTree(S)
 
-    def H(ax, z):
+    def H(ax, z, s0=None):
+        # (s0: the surface's own forward depth at the points, where known; the re-cut's raster covers the eye piece only)
         ax = np.asarray(ax, float); z = np.asarray(z, float)
         zuq, zlq = np.interp(ax, xa, zu), np.interp(ax, xa, zl); inside = (ax > xE) & (ax < xa[-1]) & (z < zuq) & (z > zlq)
         t = np.clip((z - zlq) / np.maximum(zuq - zlq, 1e-6), 0, 1); hin = np.interp(ax, xa, dl) * (1 - t) + np.interp(ax, xa, du) * t
         d, i = tree.query(np.stack([ax, z], 1)); hout = Sv[i] * (1 - sm(0, R, d))
-        return np.where(inside, hin, hout)
+        h = np.where(inside, hin, hout)
+        return h + lid_shell(ax, z, h, inside, s0) if LID_SHELL else h
+    # (round 4, John 2026-12-08 "what's wrong with the eyeball and the fleshy part": section cuts showed the upper lid as a
+    # flat shelf, its skin 4 to 8 mm in front of the ball 5 to 7 mm above the pupil, the lower lid a 3 mm ledge. A lid is a
+    # shell on the globe: tarsus about 1 mm plus skin and orbicularis 0.6 mm (UBM, PubMed 26914446) over the ball up to the
+    # crease, 8 to 10 mm above the margin in women (PMC5587258), lower tarsus about 4.5 mm. The skin is pressed back (never
+    # pulled forward) onto that shell, measured as arc length over it from the margin, and eased out above the crease)
+    U_, L_ = lid_lines(G, walls_at); XLc = XL_CORNER[0]; gfc = apex - 12.0
+    def surf0(ax, z):
+        return np.where(ax < X0 - 0.5, design(ax, z)[0], look(np.clip(ax, 0, 60), z))
+    def lid_shell(ax, z, h, inside, s00=None):
+        # (round 4b: blending weights toward the shell made a ceiling at the crease, because the sphere turns back fast
+        # there. Past the crease the target is no longer the shell: it runs from the shell's depth at the crease to the
+        # skin's own depth, so the fold above the crease slopes up to the brow)
+        rho = np.sqrt(np.maximum((12.0 + LID_T) ** 2 - (ax - GX) ** 2, 1.0)); zr = z - GZ
+        e = np.arcsin(np.clip(zr / rho, -1, 1)); eu = np.arcsin(np.clip((U_(ax) - GZ) / rho, -1, 1)); el = np.arcsin(np.clip((L_(ax) - GZ) / rho, -1, 1))
+        su, sl = rho * (e - eu), rho * (el - e)
+        ec = np.minimum(eu + CREASE_U / rho, np.pi / 2); el2 = np.maximum(el - TARSUS_L / rho, -np.pi / 2)
+        sh = gfc + np.sqrt(np.maximum(rho ** 2 - zr ** 2, 0)); shu = gfc + rho * np.cos(ec); shl = gfc + rho * np.cos(el2)
+        # (round 4c: past the crease the fold rises by height in the front view, not by arc, which stops at the shell's top;
+        # and only where the shell's slice is wide enough to carry a tarsus: toward the corners the slice of the sphere
+        # shrinks to nothing, so the press fades out over slice radii 7 to 4 mm, |x - 31| 11.6 to 13 mm)
+        zcu = GZ + rho * np.sin(ec); zcl = GZ + rho * np.sin(el2)
+        up = su >= 0; lo = (sl >= 0) & ~up; inu = up & (su < CREASE_U) & (zr < rho); inl = lo & (sl < TARSUS_L) & (zr > -rho)
+        tu = np.where(inu, 0.0, sm(zcu, zcu + FOLD_U, z)); tl = np.where(inl, 0.0, sm(zcl, zcl - FOLD_L, z))
+        wx = sm(4.0, 7.0, rho) * sm(xE, xE + 3.0, ax) * sm(XLc, XLc - 3.0, ax) * ~inside
+        m = (up & (tu < 1) | lo & (tl < 1)) & (wx > 1e-4); out = np.zeros_like(h)
+        if m.any():
+            s0 = (surf0(ax[m], z[m]) if s00 is None else np.asarray(s00, float)[m]) + h[m]
+            tgt = np.where(up[m], np.where(inu[m], sh[m], shu[m] + (s0 - shu[m]) * tu[m]),
+                           np.where(inl[m], sh[m], shl[m] + (s0 - shl[m]) * tl[m]))
+            out[m] = np.nan_to_num(wx[m] * np.minimum(0.0, tgt - s0))
+        return out
     flf = RGI((bz, bx), np.array(B['floor']).reshape(len(bz), len(bx)), bounds_error=False, fill_value=None)
     H.floor = lambda ax, z: flf(np.stack([np.asarray(z, float) - GZ, np.asarray(ax, float) - GX], 1)) + apex - FLOOR_GAP      # (behind the floor the creator's caruncle lies on)
     info = dict(standoff_pupil=[round(Pu, 2), round(Pl, 2)], standoff_corner_before=[round(float(pu[0]), 2), round(float(pl[0]), 2)],

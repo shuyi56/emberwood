@@ -177,6 +177,7 @@ if FULL and int(os.environ.get('CANTHUS','0')):
         # (the grid goes back with the seat: each point along its own ray, by the forward change over the ray's forward part)
         nf=H_['n'][...,2]; dg=CP['dgrid'].reshape(S.shape[:2]); dD=np.where(nf>0.3,dg/np.maximum(nf,0.3),0.0)
         PL=dict(PL); PL['D']=PL['D']+dD; S=S+H_['n']*dD[...,None]; kq=key(kq,kc)
+        if os.environ.get('CANTHUS_DEBUG'): np.savez('/tmp/wf/lid/dd.npz',S=S,dD=dD,dg=dg,nf=nf,PP=PQ['PP'],cells=PQ['cells'])
         # the corner's surroundings for the Blender script (+x eye): the eye piece without the modelled patch, and the grid round it
         Pa=np.vstack([PQ['PP'],S.reshape(-1,3)]); Ta=np.where(PQ['PT']<0,len(PQ['PP'])+(-1-PQ['PT']),PQ['PT'])[~CP['ispatch']]
         NRg,NSg=S.shape[:2]; gi=np.arange(NRg*NSg).reshape(NRg,NSg)+len(PQ['PP']); cm=~PQ['cells'].astype(bool)
