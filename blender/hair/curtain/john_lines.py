@@ -53,6 +53,7 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
     # part, past its own on-base rise, so the rise does not double back toward the part
     i0 = int(np.argmax(np.abs(P2[:, 0]) > skip_x))
     face = [hair_point(col, x, z, gap(z)) for x, z in P2[i0:]]
+    face = bridge_depth(np.array(face), P2[i0:])
     # John on g10: "more smooth ease in from the root, it falls too straight". The root is eased into the line by one
     # cubic (guides.lift_arc, handles 0.45 and 0.40 of the span, G1 at both ends): out of the scalp at EXIT_DEG
     # (60 deg, the crown's lifted exit: Pivot Point, a base lifted short of on-base) leaning toward where it goes, over,
@@ -71,6 +72,34 @@ def build_line(col, roots, nrm, tr, P2, sd, gscale=1.0, lift=1.0, root_y=None, r
         for _ in range(2):
             C[3:-1] = 0.5 * C[3:-1] + 0.25 * (C[2:-2] + C[4:])
     return C, r0
+
+
+BRIDGE_R_MM = 30.4   # h33: nested.json min_radius_mm, the tightest bend the softened bang line already keeps
+
+
+def bridge_depth(face, P2, R_mm=BRIDGE_R_MM):
+    """h33 (John: "fix the creasing on this bang"). hair_point sets each point's depth from the face under it, so the
+    line copied the face's relief: off the brow it sank 14 mm back into the eye socket over 14 mm of fall and the
+    cheekbone stopped it, a knee of about 10 mm radius at z 117 mm (section cuts, h32) that reads as a step down the
+    bang's inner edge in the 3/4 views (the front view cannot show it: only the depth moved). A lock is a stiff rod:
+    on a rigid surface it touches only where it can follow the surface and lifts off over a hollow tighter than its own
+    bend (elastica contact, Audoly and Pomeau, Elasticity and Geometry, ch. 3), so it lies on the brow and the
+    cheekbone and spans the socket. The depth y (the front view's axis, so John's line in x and z is kept exactly) is
+    taken as a function of the front-view arc length u and brought forward, never back, until it bends away from the
+    viewer nowhere tighter than R_mm: the outer envelope of the stand-off, as a taut lock lies."""
+    MM = GD.MM
+    u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P2, axis=0), axis=1))]
+    y = face[:, 1].copy(); k = 1.0 / (R_mm * MM)
+    h1 = np.maximum(u[1:-1] - u[:-2], 1e-9); h2 = np.maximum(u[2:] - u[1:-1], 1e-9)
+    for _ in range(5000):
+        chord = (y[:-2] * h2 + y[2:] * h1) / (h1 + h2)
+        lim = chord + 0.5 * h1 * h2 * k            # the most a bend of radius R lets a point sit behind the chord
+        yn = np.minimum(y[1:-1], lim)
+        if np.max(y[1:-1] - yn) < 1e-4 * MM:
+            break
+        y[1:-1] = yn
+    face = face.copy(); face[:, 1] = y
+    return face
 
 
 def main():
