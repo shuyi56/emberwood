@@ -25,7 +25,7 @@ import numpy as np
 
 X0 = 24.0          # where both lid walls are crisp (drop over 0.5 mm: upper 4.1, lower 2.7)
 SU, SL = 0.65, 0.20  # the margins' own slopes there, toward the nose (mm per mm): upper falls, lower rises
-TIP_D = 1.5        # floor at the corner, mm behind the skin there
+TIP_D = 3.5        # floor at the corner, mm behind the skin there
 EDGE = 0.35        # the wall's width, mm (about half the sculpt's 0.67 mm edge)
 SNAP = 0.4         # points this near a new margin are moved onto it (the sculpt's edges are 0.67 mm)
 GAP = 3.0          # the floor this far behind the eyeball's front where the ball lies under the opening
@@ -68,7 +68,7 @@ def walls(xs, zs, dep, x, zc=45.5, k=10):
     return zs[ju] - k * res / 2, dn[ju], zs[jl] + k * res / 2, up[jl], np.nanmin(c[(zs > zc - 7) & (zs < zc + 8)])
 
 
-def canthus(PP, PT, flat, globe=None):
+def canthus(PP, PT, flat, globe=None, remeshing=True):
     P = np.vstack([PP, flat]); T = np.where(PT < 0, len(PP) + (-1 - PT), PT)
     xs, zs, dep = _front(P, T, X0 - 12, X0 + 4, 36, 56, 0.05)
     zu0, du0, zl0, dl0, F0 = walls(xs, zs, dep, X0)
@@ -113,8 +113,170 @@ def canthus(PP, PT, flat, globe=None):
         wb = (dist >= 0) * (dist < BAND) * sm(X0 + FADE, X0, ax) * (ax > xE - 0.5) * sm(xE - 0.5, xE + 0.5, ax)
         raise_ = np.maximum(raise_, wb * np.maximum(0, np.nan_to_num(tgt, nan=-1e9) - f))
     out = PP.copy(); out[:, 2] = f - push + raise_; out[:, 1] = z; out[:, 0] = np.sign(PP[:, 0]) * axn
+    front0 = (f > np.nan_to_num(look(np.clip(ax, xs[0], xs[-1]), PP[:, 1]), nan=1e9) - 0.4) | (push > 0) | (raise_ > 0) | snapped      # (the sculpt's front sheet at each point, before the re-cut)
+
+    def design(aq, zq):
+        """the re-cut surface's forward depth at front-view points (|x|, z): the floor inside the outline, the lids'
+        raised margins or the sculpt's own skin outside it"""
+        zuq = zu0 - SU * (X0 - aq); zlq = zl0 + SL * (X0 - aq); tq = np.clip((X0 - aq) / (X0 - xE), 0, 1)
+        sq = np.minimum((zuq - zq) * np.cos(au), (zq - zlq) * np.cos(al))
+        fl = F0 + (FE - F0) * tq
+        if globe is not None:      # (eased in over the ball's edge, not a cliff at its outline)
+            gx, gz, gf, gr = globe; qq = gr * gr - (aq - gx) ** 2 - (zq - gz) ** 2; rq = np.sqrt(np.maximum(qq, 0))
+            fl = fl - sm(0, 2.5, rq) * np.maximum(0, fl - (gf + rq - GAP))
+        org = look(np.clip(aq, xs[0], xs[-1]), zq); sk = org.copy()
+        for lip, dist, zline, nz in ((lipU, (zq - zuq) * np.cos(au), zuq, np.cos(au)), (lipL, (zlq - zq) * np.cos(al), zlq, -np.cos(al))):
+            L = lip + (surfE - lip) * tq; ref = look(np.clip(aq, xs[0], xs[-1]), zline + np.sign(nz) * BAND / abs(nz))
+            tg = L + (ref - L) * sm(0, 1, np.clip(dist / BAND, 0, 1)); wb = (dist >= 0) * (dist < BAND)
+            sk = np.where(wb > 0, np.maximum(sk, np.nan_to_num(tg, nan=-1e9)), sk)
+        return np.where(sq > 0, np.minimum(fl, sk), sk), fl
+
+    # the corner remeshed (John 2026-12-08: "Rebuild corner edges"): the sculpt's triangles run across the new margins, so
+    # even snapped the edge was ragged. Inside the corner region the front sheet is taken out and laid again from points
+    # placed along the margins (a row on the lip and a row 0.04 mm inside it on the floor, 0.3 mm apart, so the wall is one
+    # strip of triangles standing on the line), a 0.45 mm lattice inside and out, and the hole's own rim; triangulated in
+    # the front view (Delaunay) and lifted to the re-cut surface. Each side separately.
+    out, PTn, nnew, keepT, newside = remesh(out, PT, design, dict(front=np.concatenate([front0, np.zeros(0, bool)]), xE=xE, zE=zE, X0=X0, zu0=zu0, zl0=zl0, SU=SU, SL=SL, au=au, al=al))
     info = dict(x_corner=round(float(xE), 2), z_corner=round(float(zE), 2), en_en=round(2 * float(xE), 1),
                 angle=round(float(np.degrees(au + al)), 1), margins_at_X0=[round(float(zu0), 2), round(float(zl0), 2)],
                 wall_drops_at_X0=[round(float(du0), 2), round(float(dl0), 2)], floor_X0=round(float(F0), 2), floor_tip=round(float(FE), 2),
                 moved=int((push > 0.01).sum()), max_push=round(float(push.max()), 2), snapped=int(snapped.sum()), raised=int((raise_ > 0.01).sum()), max_raise=round(float(raise_.max()), 2), lips_X0=[round(float(lipU), 2), round(float(lipL), 2)])
-    return out, info
+    info['remeshed_faces'] = nnew
+    return out, PTn, info, keepT, newside
+
+
+def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
+    from scipy.spatial import Delaunay
+    from collections import Counter
+    from matplotlib.path import Path
+    xE, X0 = G['xE'], G['X0']
+    P = PP.copy(); T = PT.copy(); new_faces = []; sides = []; keepT = np.ones(len(T), bool); added = 0
+    for side in (1, -1):
+        own = (T >= 0).all(1)
+        A = P[np.where(T >= 0, T, 0)]
+        cx = np.abs(A[:, :, 0]).mean(1); cz = A[:, :, 1].mean(1); cs = np.sign(A[:, :, 0].mean(1))
+        zuc = G['zu0'] - G['SU'] * (X0 - cx); zlc = G['zl0'] + G['SL'] * (X0 - cx)
+        _, fl0 = design(np.abs(A[:, :, 0]).ravel(), A[:, :, 1].ravel()); fl0 = fl0.reshape(-1, 3)
+        reg = own & (cs == side) & (cx > xE - 1.0) & (cx < X0 - 0.3) & (cz < zuc + BAND + 0.2) & (cz > zlc - BAND - 0.2)
+        reg &= G['front'][np.where(T >= 0, T, 0)].all(1)      # (the front sheet only: the skin and the floor, not the lining curled under the lids behind it)
+        if not reg.any(): continue
+        # the region as one piece with one rim: the largest edge-connected set, holes inside it filled
+        vs = np.zeros(len(P), bool); vs[T[reg].ravel()] = True
+        reg |= own & (cs == side) & vs[np.where(T >= 0, T, 0)].all(1)      # (a face left out whose corners are all in: a pin hole)
+        R = np.where(reg)[0]
+        ec = Counter(); 
+        for t in R:
+            a, b, c = T[t]
+            for e in ((a, b), (b, c), (c, a)): ec[(min(e), max(e))] += 1
+        rim = [e for e, k in ec.items() if k == 1]
+        nxt = {}
+        for t in R:
+            a, b, c = T[t]
+            for u_, v_ in ((a, b), (b, c), (c, a)):
+                if ec[(min(u_, v_), max(u_, v_))] == 1: nxt.setdefault(u_, []).append(v_)
+        loops = []; used = set()
+        for s0 in list(nxt):
+            for k0 in nxt[s0]:
+                if (s0, k0) in used: continue
+                L = [s0]; used.add((s0, k0)); k = k0; guard = 0
+                while k != s0 and guard < 100000:
+                    L.append(k); nk = [v for v in nxt.get(k, []) if (k, v) not in used]
+                    if not nk: break
+                    used.add((k, nk[0])); k = nk[0]; guard += 1
+                loops.append(L)
+        loops.sort(key=len, reverse=True); rimL = loops[0]
+        poly = Path(np.stack([np.abs(P[rimL, 0]), P[rimL, 1]], 1))
+        print('    side %+d: %d faces, rim %d points, %d inner loops (%s)' % (side, len(R), len(rimL), len(loops) - 1, [len(l) for l in loops[1:6]]))
+        rimset = set(rimL)
+        # interior vertices of the removed faces (not on the rim) are dropped
+        # new points
+        pts = []
+        for line in ('u', 'l'):
+            for ax_ in np.arange(xE + 0.05, X0 - 0.3, STEP):
+                zl_ = G['zu0'] - G['SU'] * (X0 - ax_) if line == 'u' else G['zl0'] + G['SL'] * (X0 - ax_)
+                ang = G['au'] if line == 'u' else G['al']; nz = np.cos(ang) * (1 if line == 'u' else -1); nx = -np.sin(ang)
+                pts.append((ax_ + nx * 0.004, zl_ + nz * 0.004)); pts.append((ax_ - nx * OFF, zl_ - nz * OFF))
+        pts.append((xE, G['zE']))
+        gx_, gz_ = np.meshgrid(np.arange(xE - 1.0, X0, LAT), np.arange(G['zl0'] - 6, G['zu0'] + 6, LAT))
+        Q = np.array(pts); L2 = np.stack([gx_.ravel(), gz_.ravel()], 1)
+        zuq = G['zu0'] - G['SU'] * (X0 - L2[:, 0]); zlq = G['zl0'] + G['SL'] * (X0 - L2[:, 0])
+        dl = np.minimum(np.abs(zuq - L2[:, 1]) * np.cos(G['au']), np.abs(L2[:, 1] - zlq) * np.cos(G['al']))
+        L2 = L2[dl > 0.2]
+        Q = np.vstack([Q, L2]); Q = Q[poly.contains_points(Q)]
+        RP = np.stack([np.abs(P[rimL, 0]), P[rimL, 1]], 1)
+        from scipy.spatial import cKDTree
+        dR = cKDTree(RP).query(Q)[0]; Q = Q[dR > 0.22]
+        # (no new point inside any rim edge's diametral circle, so every rim edge is a Delaunay edge and the new sheet
+        # meets the old one edge to edge, with no crack)
+        ra, rb = RP, np.roll(RP, -1, 0); mid = 0.5 * (ra + rb); rad = 0.5 * np.hypot(*(rb - ra).T) * 1.02
+        dm, im = cKDTree(mid).query(Q, k=6); Q = Q[~(dm < rad[im]).any(1)]
+        # (and none on the outside of the rim's own edges: points closer than 0.15 mm to a rim edge go)
+        allp = np.vstack([RP, Q]); tri = Delaunay(allp)
+        S_ = enforce(tri.simplices.copy(), allp, [(k, (k + 1) % len(RP)) for k in range(len(RP))]); C_ = allp[S_].mean(1)
+        S_ = S_[poly.contains_points(C_)]
+        es = set()
+        for a_, b_, c_ in S_: es.update({(min(a_, b_), max(a_, b_)), (min(b_, c_), max(b_, c_)), (min(c_, a_), max(c_, a_))})
+        miss = [k for k in range(len(RP)) if (min(k, (k + 1) % len(RP)), max(k, (k + 1) % len(RP))) not in es]
+        print('    side %+d: rim edges missing from the new sheet: %d' % (side, len(miss)))
+        # (where the rim climbs a lid's wall it folds over itself in the front view, and the sheet there can miss a rim
+        # edge: closed with the rim's own next point, or with the one point that both ends already share)
+        nR_ = len(RP); add = []; ms = set(miss)
+        for k in miss:
+            k1, k2 = (k + 1) % nR_, (k + 2) % nR_
+            if k1 in ms: add.append([k, k1, k2]); continue
+            na = set(S_[(S_ == k).any(1)].ravel()); nb = set(S_[(S_ == k1).any(1)].ravel()); com = (na & nb) - {k, k1}
+            if com: add.append([k, k1, min(com, key=lambda v: np.hypot(*(allp[v] - 0.5 * (allp[k] + allp[k1]))))])
+        if add: S_ = np.vstack([S_, np.array(add)])
+        print('    side %+d: closed with %d triangles' % (side, len(add)))
+        # drop slivers that bridge across the rim (all three on the rim and outside the polygon interior handled above)
+        nR = len(RP); base = len(P)
+        dq, _ = design(Q[:, 0], Q[:, 1])
+        NP = np.stack([side * Q[:, 0], Q[:, 1], dq], 1)
+        idx = np.concatenate([np.array(rimL), base + np.arange(len(Q))])
+        F = idx[S_]
+        # winding: as the removed faces had, in the front view
+        def w2(Tri, Pt):
+            a, b, c = Pt[Tri[:, 0]], Pt[Tri[:, 1]], Pt[Tri[:, 2]]
+            return np.sign((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]))
+        P = np.vstack([P, NP])
+        old_sign = np.sign(np.median(w2(T[R], P)))
+        ws = w2(F, P); F = np.where((ws != old_sign)[:, None], F[:, [0, 2, 1]], F)
+        keepT[R] = False; new_faces.append(F); sides.append(side); added += len(F)
+    T2 = np.vstack([T[keepT]] + new_faces) if new_faces else T
+    # unused points stay in P (harmless), so the grid indices (negative) and every other index are unchanged
+    return P, T2, int(added), keepT, (np.concatenate([np.full(len(f), sd) for f, sd in zip(new_faces, sides)]) if new_faces else np.zeros(0))
+
+
+def _cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def enforce(S, X, cons, it=4000):
+    """Constrained edges into a Delaunay triangulation by edge flips (Lawson; Sloan 1993): each crossing edge whose two
+    triangles form a convex quad is flipped until the constraint is an edge."""
+    S = [list(t) for t in S]
+    def edges():
+        E = {}
+        for i, t in enumerate(S):
+            for k in range(3):
+                a, b = t[k], t[(k + 1) % 3]; E.setdefault((min(a, b), max(a, b)), []).append(i)
+        return E
+    def crosses(a, b, c, d):
+        A, B, C, D = X[a], X[b], X[c], X[d]
+        if len({a, b, c, d}) < 4: return False
+        return _cross(A, B, C) * _cross(A, B, D) < 0 and _cross(C, D, A) * _cross(C, D, B) < 0
+    for a, b in cons:
+        for _ in range(it):
+            E = edges()
+            if (min(a, b), max(a, b)) in E: break
+            hit = [e for e in E if len(E[e]) == 2 and crosses(a, b, e[0], e[1])]
+            if not hit: break
+            done = False
+            for e in hit:
+                t1, t2 = E[e]; c, d = e
+                p = [v for v in S[t1] if v not in e][0]; q = [v for v in S[t2] if v not in e][0]
+                # convex quad p c q d: the new edge p-q must cross c-d
+                if crosses(p, q, c, d):
+                    S[t1] = [p, c, q]; S[t2] = [p, q, d]; done = True; break
+            if not done: break
+    return np.array(S)

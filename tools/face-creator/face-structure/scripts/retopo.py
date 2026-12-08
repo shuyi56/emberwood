@@ -156,9 +156,9 @@ if FULL:
 if FULL and int(os.environ.get('CANTHUS','0')):
     import canthus as CA
     def recut():
-        ea=float(os.environ.get('EYE_APEX','-1.5')); PPc,info=CA.canthus(PQ['PP'],PQ['PT'],S.reshape(-1,3),globe=(31.0,47.2,ea-12.0,12.0)); print('  canthus:',info); return dict(PP=PPc,info=json.dumps(info))      # (the globe as below: axis x 31, z 47.2, apex EYE_APEX, radius 12 mm)
-    kc=key(kq,os.path.abspath(CA.__file__),os.environ.get('EYE_APEX','-1.5'),'c3'); CP,hit=cached('canthus',kc,recut); print('canthus', 'cached' if hit else 'built', '|', str(CP['info']))
-    PQ=dict(PQ); PQ['PP']=CP['PP']
+        ea=float(os.environ.get('EYE_APEX','-1.5')); PPc,PTc,info,keepT,newside=CA.canthus(PQ['PP'],PQ['PT'],S.reshape(-1,3),globe=(31.0,47.2,ea-12.0,12.0)); print('  canthus:',info); TLc=np.concatenate([PQ['TL'][keepT],np.where(newside>0,2,3).astype(np.uint8)]); return dict(PP=PPc,PT=PTc,TL=TLc,info=json.dumps(info))      # (the globe as below: axis x 31, z 47.2, apex EYE_APEX, radius 12 mm)
+    kc=key(kq,os.path.abspath(CA.__file__),os.environ.get('EYE_APEX','-1.5'),'c4'); CP,hit=cached('canthus',kc,recut); print('canthus', 'cached' if hit else 'built', '|', str(CP['info']))
+    PQ=dict(PQ); PQ['PP']=CP['PP']; PQ['PT']=CP['PT']; PQ['TL']=CP['TL']
 # ---- stage 5b: the eyes' pieces' grid filled, for faces whose sockets the creator carves from their own lids (John 2026-12-08:
 # "Creator's carved sockets"): under each eye piece the grid (rays into the opening and the lids' folds) is replaced by a
 # harmonic fill from the cells round it, the orbit's skin with no opening, which the creator's socket builder then cuts.
