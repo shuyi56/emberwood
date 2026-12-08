@@ -44,6 +44,19 @@ for u in np.linspace(-1, 1, 21):
     c = np.where(opn[:, i])[0]; line = zm + (zl - zm) * (u + 1) / 2
     top.append(max(0, zs[c[-1]] - S['cz'] - line)); bot.append(max(0, line - (zs[c[0]] - S['cz'])))
 top[0] = top[-1] = bot[0] = bot[-1] = 0
-json.dump(dict(xm=round(xm, 5), xl=round(xl, 5), zm=round(zm, 5), zl=round(zl, 5), top=[round(v, 5) for v in top], bot=[round(v, 5) for v in bot],
-               note="The Warden's own lid line on the sculpt, measured on the built head (eye_opening.py): where the globe shows in the front view. Model units (8.6 a head, 219 mm); xm, xl the inner and outer corner from the globe's centre, zm, zl their heights from it; top and bot the lids' heights over and under the corner line at 21 places from the inner corner to the outer."), open(out, 'w'))
+# the outline itself, for the eye warp (apply-sculpt-study.py step 14): each lid from the inner corner to the outer,
+# smoothed over 0.6 mm and laid as 25 points evenly along it
+from scipy.ndimage import gaussian_filter1d
+xo = xs[cols] - S['cx']; to = np.array([zs[np.where(opn[:, i])[0][-1]] for i in cols]) - S['cz']; bo = np.array([zs[np.where(opn[:, i])[0][0]] for i in cols]) - S['cz']
+def resample(Q, n):
+    sl = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]); t = np.linspace(0, sl[-1], n)
+    return np.stack([np.interp(t, sl, Q[:, 0]), np.interp(t, sl, Q[:, 1])], 1)
+ci = np.array([xo[0], 0.5 * (to[0] + bo[0])]); co = np.array([xo[-1], 0.5 * (to[-1] + bo[-1])])
+def lid(v):
+    Q = resample(np.concatenate([[ci], np.stack([xo, v], 1), [co]]), 400)
+    Q[1:-1, 0] = gaussian_filter1d(Q[:, 0], 6)[1:-1]; Q[1:-1, 1] = gaussian_filter1d(Q[:, 1], 6)[1:-1]
+    return resample(Q, 25)
+up = lid(to); lo = lid(bo)
+json.dump(dict(xm=round(xm, 5), xl=round(xl, 5), zm=round(zm, 5), zl=round(zl, 5), top=[round(v, 5) for v in top], bot=[round(v, 5) for v in bot], up=np.round(up, 5).tolist(), lo=np.round(lo, 5).tolist(),
+               note="The Warden's own lid line on the sculpt, measured on the built head (eye_opening.py): where the globe shows in the front view. Model units (8.6 a head, 219 mm); xm, xl the inner and outer corner from the globe's centre, zm, zl their heights from it; top and bot the lids' heights over and under the corner line at 21 places from the inner corner to the outer. up, lo: the outline itself, each lid as 25 points evenly spaced along it from the inner corner to the outer, [x toward the temple, z up] from the globe's centre."), open(out, 'w'))
 print('width %.1f mm, inner %.1f, outer %.1f mm from the globe centre, top %.2f, bottom %.2f mm' % ((xl - xm) * mm, xm * mm, xl * mm, max(top) * mm, max(bot) * mm))
