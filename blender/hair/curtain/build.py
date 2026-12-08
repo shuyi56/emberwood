@@ -468,12 +468,35 @@ def place_camera(sc, yaw, frame):
     co.data.ortho_scale = (top - bottom)
 
 
+# h69 (John: "Show the hair in color"). The colour is read off curtain.jpg, the reference the cut is built from: the
+# median of 84,000 hair pixels on both sides is sRGB #6e5849 (an ash / mushroom brown; 25th percentile #5b4638, 85th
+# #998574 in the highlights). The shader is Blender's Principled Hair BSDF (Chiang, Bitterli, Tappan and Burley 2016,
+# "A practical and controllable hair and fur model"), in its direct-colouring mode, which inverts a wanted colour to
+# the fibre's absorption for the given roughness; cuticle IOR 1.55 (Marschner et al. 2003), roughness 0.3, radial 0.3,
+# coat 0 (human hair). Only the hair's material changes, so the cached scene is reused (no rebuild).
+def apply_hair_color(bpy, hexcol):
+    c = [int(hexcol.lstrip('#')[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+    m = bpy.data.materials['hairclay']; nt = m.node_tree
+    for n in list(nt.nodes):
+        if n.type != 'OUTPUT_MATERIAL':
+            nt.nodes.remove(n)
+    out = [n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'][0]
+    hb = nt.nodes.new('ShaderNodeBsdfHairPrincipled')
+    hb.parametrization = 'COLOR'
+    hb.inputs['Color'].default_value = (*lin, 1)
+    hb.inputs['Roughness'].default_value = 0.3; hb.inputs['Radial Roughness'].default_value = 0.3
+    hb.inputs['Coat'].default_value = 0.0; hb.inputs['IOR'].default_value = 1.55
+    nt.links.new(hb.outputs[0], out.inputs['Surface'])
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('guides'); ap.add_argument('out'); ap.add_argument('--mode', default='guides')
     ap.add_argument('--views', default='front,front34L,sideL,back'); ap.add_argument('--size', type=int, default=640)
     ap.add_argument('--parts', default=None, help='design parts to draw, e.g. 0,1 (bangs and face frame)')
+    ap.add_argument('--hair-color', default=None, help='hex, e.g. 6e5849: Principled Hair, direct colouring (h69)')
     ap.add_argument('--samples', type=int, default=16); ap.add_argument('--frame', default='0.26,-0.33'); ap.add_argument('--aspect', type=float, default=0.62)
     a = ap.parse_args()
     import bpy
@@ -488,10 +511,12 @@ def main():
     else:
         sc = scene(bpy, d, a.mode, parts); bpy.ops.wm.save_as_mainfile(filepath=blend); times['scene'] = 'built %.1f s' % (time.time() - t0)
     frame = tuple(float(v) for v in a.frame.split(','))
+    if a.hair_color:
+        apply_hair_color(bpy, a.hair_color)
     sc.cycles.samples = a.samples
     outs = []
     for v in a.views.split(','):
-        png = os.path.join(cache, 'r-%s.png' % h(skey, v, a.size, a.samples, frame))
+        png = os.path.join(cache, 'r-%s.png' % (h(skey, v, a.size, a.samples, frame) if not a.hair_color else h(skey, v, a.size, a.samples, frame, a.hair_color)))
         if not os.path.exists(png):
             t = time.time()
             place_camera(sc, VIEWS[v], frame)
@@ -511,7 +536,7 @@ def main():
     x = 0
     for v, im in zip(a.views.split(','), ims):
         sheet.paste(im, (x, 28)); ImageDraw.Draw(sheet).text((x + 8, 8), v, fill=(0, 0, 0)); x += im.width
-    sp = os.path.join(a.out, '%s-sheet.png' % a.mode); sheet.save(sp)
+    sp = os.path.join(a.out, '%s%s-sheet.png' % (a.mode, '-color' if a.hair_color else '')); sheet.save(sp)
     json.dump(times, open(os.path.join(a.out, 'build-%s.json' % a.mode), 'w'), indent=1)
     print(json.dumps(times), sp)
 
