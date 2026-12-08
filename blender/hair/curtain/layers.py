@@ -806,7 +806,20 @@ def forward_lines(col, G, R, ear_y):
         xf = fi(FWD_INNER, zs) + uu * (fi(FWD_OUTER, zs) - fi(FWD_INNER, zs))
         x = abs(p0[0]) / MM + (xf - abs(p0[0]) / MM) * w
         v = np.clip((R[j][1] - (ear_y - FWD_ROOT['y_front_mm'] * MM)) / ((FWD_ROOT['y_front_mm'] + FWD_ROOT['y_back_mm']) * MM), 0, 1)
-        y = p0[1] / MM + (fi(FWD_Y, zs) + v * (fi(FWD_Y_BACK, zs) - fi(FWD_Y, zs)) - p0[1] / MM) * w
+        ys = fi(FWD_Y, zs) + v * (fi(FWD_Y_BACK, zs) - fi(FWD_Y, zs))
+        # h61 (John, the side view's shoulder hair: "Bad bend"). Measured on h60: the band dropped plumb from behind
+        # the ear to the jaw (z 50) and there turned 30 deg forward in the air, held until it met the shoulder at z
+        # -40: easing toward ys steered it forward with nothing under it. A hanging strand spans straight between
+        # what it rests on (the taut-string rule of h46 and bridge_depth: a strand on the convex hull of its
+        # supports). So in the side view the strand runs straight from where it leaves the head to its tangent point
+        # on the support ys below the chin (the shoulder and chest it lies on), and follows ys from there.
+        y0 = p0[1] / MM; z0 = zs[0]; cand = np.where(zs <= min(z0 - 20.0, 0.0))[0]
+        if len(cand):
+            slope = (ys[cand] - y0) / (z0 - zs[cand])          # forward lean per mm of drop toward each support point
+            q = cand[np.argmin(slope)] if (ys[cand] < y0).any() else cand[0]
+            y = ys.copy(); t = (z0 - zs[:q + 1]) / max(z0 - zs[q], 1e-6); y[:q + 1] = y0 + t * (ys[q] - y0)
+        else:
+            y = y0 + (ys - y0) * w
         P = np.c_[sx * x, y, zs] * MM
         sP = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         cl = np.minimum(sP / (15 * MM), 1) * BODY_CLEAR_MM * MM
