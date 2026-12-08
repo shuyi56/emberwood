@@ -490,6 +490,82 @@ def end_turn(col, C, u, R_mm, deg):
     return np.r_[C[:i0], P]
 
 
+# h46 (John: "Too much twist here", the hair in front of both shoulders circled). Measured on h45's lines (the 68 that
+# lie in front of the chest at z -100): each runs BACK along the jaw and neck and then forward over the collarbone, y
+# -77 at z 120, -28 at z 0, -72 at z -100 (a 50 mm dip toward the neck), so the sheet turns through 90 deg between the
+# jaw and the collarbone and 99% of the strand pairs swap left/right order in the front view between z 60 and 20: the
+# twist John sees. Cause: below the head the lines were laid on the neck's surface (its clearance), and hair does not
+# follow a hollow under tension or gravity; it spans it (a hanging strand lies on the convex hull of what it rests on,
+# as a draped cloth bridges between support points: Baraff & Witkin 1998 contact, the taut-string rule bridge_depth
+# already uses above). So below the jaw each front line's depth is the front of its convex hull in the side view:
+# y(z) never further back than the straight chord between the points it rests on.
+def bridge_front(C, z0):
+    """Front lines: below z0 (the jaw), replace y by the lower (forward) convex hull of the (z, y) side profile."""
+    k = np.where(C[:, 2] < z0)[0]
+    if len(k) < 6 or C[-1, 1] > 0 or np.any(np.diff(C[k[0]:, 2]) > 0.002):
+        return C
+    i0 = k[0]; Z = C[i0:, 2]; Y = C[i0:, 1]
+    hull = [0]
+    for j in range(1, len(Z)):                           # monotone chain on z descending, keep the forward (min y) side
+        while len(hull) >= 2:
+            a, b = hull[-2], hull[-1]
+            yc = Y[a] + (Y[j] - Y[a]) * (Z[b] - Z[a]) / (Z[j] - Z[a] - 1e-12)     # the chord a-j at b's height
+            if Y[b] >= yc:                                # b lies behind the chord: not on the forward hull
+                hull.pop()
+            else:
+                break
+        hull.append(j)
+    hz, hy = Z[hull][::-1], Y[hull][::-1]
+    Yh = np.minimum(Y, np.interp(Z, hz, hy))
+    for _ in range(6):
+        Yh[1:-1] = 0.5 * Yh[1:-1] + 0.25 * (Yh[:-2] + Yh[2:])
+    C = C.copy(); C[i0:, 1] = np.minimum(Y, Yh)
+    return C
+
+
+# h46, the second half of the twist. Bridged, the lines no longer dip toward the neck, but in the front view every line
+# that ends on the chest still sits in one 8 mm band at the jaw (x 82 to 90 mm at z 60; the lines lie on the head's
+# outline plus shell, h38) and fans out to 69 to 187 mm on the chest 80 mm lower: the sheet turns from edge-on to
+# face-on across the neck, and 99% of the line pairs swap sides between z 60 and z 20 (the face-side lines lie over the
+# cheek, outside the ones from behind the ear, and end inside them). In the photo the hair beside the jaw is already
+# a band 50 mm wide in front view (refmeasure: the inner edge A_TAIL x 518 px, the outline hair_out_r 607 px, 1.76 px
+# per mm), so the fan opens from the ear down, not under the jaw. So each line that ends in front keeps the left-right
+# place it has on the chest (its rank there) all the way up to the ear: at each height x = the band's inner edge plus
+# rank times the band's width, the width opening from FAN_TOP_MM above the jaw to the chest's width (smoothstep). REF
+# for the 50 mm at the jaw; the smoothstep EXPERIMENTAL.
+FAN_Z_MM = (130.0, -60.0)          # the fan opens from ear height (HC is 136) to the chest, where the order is settled
+
+
+def fan_front(G, col):
+    zt, zc = FAN_Z_MM[0] * MM, FAN_Z_MM[1] * MM
+    def x_at(C, z):
+        k = np.where((C[:-1, 2] - z) * (C[1:, 2] - z) <= 0)[0]
+        if not len(k): return None
+        i = k[0]; t = (z - C[i, 2]) / (C[i + 1, 2] - C[i, 2] + 1e-12); return C[i] + t * (C[i + 1] - C[i])
+    idx, xc = [], []
+    for j, C in enumerate(G):
+        p = x_at(C, zc); q = x_at(C, zt)
+        if p is not None and q is not None and p[1] < 0:
+            idx.append(j); xc.append(abs(p[0]))
+    if len(idx) < 3:
+        return G
+    rank = np.argsort(np.argsort(xc)) / (len(idx) - 1.0)
+    zs = np.linspace(zt, zc, 60)
+    X = np.array([[abs(x_at(G[j], z)[0]) if x_at(G[j], z) is not None else np.nan for z in zs] for j in idx])
+    inner = np.nanmin(X, 0); width = np.nanmax(X, 0) - inner
+    t = np.clip((zt - zs) / (zt - zc), 0, 1); W = width[-1] * t * t * (3 - 2 * t)
+    W = np.maximum(W, 0)
+    G = list(G)
+    for r, j in zip(rank, idx):
+        C = G[j].copy(); sx = np.sign(C[np.argmin(np.abs(C[:, 2] - zc)), 0]) or 1.0
+        tgt = np.interp(C[:, 2], zs[::-1], (inner + r * W)[::-1])
+        w = np.clip((zt - C[:, 2]) / (30 * MM), 0, 1) * np.clip((C[:, 2] - (zc - 60 * MM)) / (60 * MM), 0, 1)
+        w = w * w * (3 - 2 * w)
+        C[:, 0] = sx * (np.abs(C[:, 0]) + w * (tgt - np.abs(C[:, 0])))
+        G[j] = C
+    return G
+
+
 def layer_cut(col, G, R, apex, z_top, levels, ear_y):
     """Cut every line by the 180 deg rule, to the photo's tiers, and turn its end. L_top: the arc length of the line
     rooted nearest the apex down to z_top."""
@@ -515,6 +591,8 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y):
         n = int(np.searchsorted(sC, dist[i])) + 1
         tier_of[i] = int(np.argmin(np.abs(np.array(levels) - C[n - 1, 2]))) if n < len(C) else nt - 1
     out, tips, tiers = [], [], []
+    G = fan_front([bridge_front(C, GD.HC[2] - 10 * MM) for C in G], col)
+    G = [np.r_[C[:3], col.push(C[3:], 3 * MM)] for C in G]
     for C, r, ti in zip(G, R, tier_of):
         if ti < len(levels):
             b = np.where(C[:, 2] < levels[ti])[0]; b = b[b > 8]
