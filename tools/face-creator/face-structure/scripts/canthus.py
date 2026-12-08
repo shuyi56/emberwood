@@ -68,9 +68,9 @@ def walls(xs, zs, dep, x, zc=45.5, k=10):
     return zs[ju] - k * res / 2, dn[ju], zs[jl] + k * res / 2, up[jl], np.nanmin(c[(zs > zc - 7) & (zs < zc + 8)])
 
 
-def canthus(PP, PT, flat, globe=None, remeshing=True):
+def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
     P = np.vstack([PP, flat]); T = np.where(PT < 0, len(PP) + (-1 - PT), PT)
-    xs, zs, dep = _front(P, T, X0 - 12, X0 + 4, 36, 56, 0.05)
+    xs, zs, dep = _front(P, T, X0 - 12, X0 + (9 if model else 4), 36, 56, 0.05)
     zu0, du0, zl0, dl0, F0 = walls(xs, zs, dep, X0)
     xE = X0 - (zu0 - zl0) / (SU + SL); zE = zu0 - SU * (X0 - xE)
     surfE = np.nanmax(dep[np.abs(zs - zE) < 0.3][:, np.abs(xs - xE) < 0.3])
@@ -136,12 +136,33 @@ def canthus(PP, PT, flat, globe=None, remeshing=True):
     # placed along the margins (a row on the lip and a row 0.04 mm inside it on the floor, 0.3 mm apart, so the wall is one
     # strip of triangles standing on the line), a 0.45 mm lattice inside and out, and the hole's own rim; triangulated in
     # the front view (Delaunay) and lifted to the re-cut surface. Each side separately.
-    out, PTn, nnew, keepT, newside = remesh(out, PT, design, dict(front=np.concatenate([front0, np.zeros(0, bool)]), xE=xE, zE=zE, X0=X0, zu0=zu0, zl0=zl0, SU=SU, SL=SL, au=au, al=al))
+    G = dict(front=np.concatenate([front0, np.zeros(0, bool)]), xE=xE, zE=zE, X0=X0, zu0=zu0, zl0=zl0, SU=SU, SL=SL, au=au, al=al)
+    extra = None
+    if model:
+        # the corner seated on the creator's own lid bed and modelled as a cage (canthus_model.py; John 2026-12-08:
+        # "Model that area properly in blender so it can be warped")
+        import canthus_model as CM
+        Hf, hinfo = CM.hollow(design, G, look, lambda x: walls(xs, zs, dep, x), model['bed'], model['apex'])
+        out[:, 2] += Hf(np.abs(out[:, 0]), out[:, 1])
+        fr = flat[:, 2] > -25; dgrid = np.zeros(len(flat)); dgrid[fr] = Hf(np.abs(flat[fr, 0]), flat[fr, 1])
+        design0 = design
+        def design(aq, zq):      # noqa: F811 (the re-cut surface, seated)
+            sk, fl = design0(aq, zq); h = Hf(aq, zq); return sk + h, np.minimum(fl + h, Hf.floor(aq, zq))
+        cage = CM.cage(design, G)
+        G['model'] = dict(cage=cage, patch=model.get('patch'))
+        extra = dict(dgrid=dgrid, cage=cage, hollow=hinfo, G={k: float(v) for k, v in G.items() if k not in ('front', 'model')})
+    out, PTn, nnew, keepT, newside = remesh(out, PT, design, G)
     info = dict(x_corner=round(float(xE), 2), z_corner=round(float(zE), 2), en_en=round(2 * float(xE), 1),
                 angle=round(float(np.degrees(au + al)), 1), margins_at_X0=[round(float(zu0), 2), round(float(zl0), 2)],
                 wall_drops_at_X0=[round(float(du0), 2), round(float(dl0), 2)], floor_X0=round(float(F0), 2), floor_tip=round(float(FE), 2),
                 moved=int((push > 0.01).sum()), max_push=round(float(push.max()), 2), snapped=int(snapped.sum()), raised=int((raise_ > 0.01).sum()), max_raise=round(float(raise_.max()), 2), lips_X0=[round(float(lipU), 2), round(float(lipL), 2)])
     info['remeshed_faces'] = nnew
+    if extra is not None:
+        ip = []
+        for sd in (1, -1):      # (which of the new faces are the modelled patch: the last of each side's block)
+            nb = int((newside == sd).sum()); npch = G['model']['npatch'].get(sd, 0); ip += [False] * (nb - npch) + [True] * npch
+        extra['ispatch'] = np.concatenate([np.zeros(int(keepT.sum()), bool), np.array(ip, bool)])
+        info['hollow'] = extra['hollow']; return out, PTn, info, keepT, newside, extra
     return out, PTn, info, keepT, newside
 
 
@@ -158,6 +179,9 @@ def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
         zuc = G['zu0'] - G['SU'] * (X0 - cx); zlc = G['zl0'] + G['SL'] * (X0 - cx)
         _, fl0 = design(np.abs(A[:, :, 0]).ravel(), A[:, :, 1].ravel()); fl0 = fl0.reshape(-1, 3)
         reg = own & (cs == side) & (cx > xE - 1.0) & (cx < X0 - 0.3) & (cz < zuc + BAND + 0.2) & (cz > zlc - BAND - 0.2)
+        if G.get('model'):      # (the modelled corner's footprint: everything within its outer ring plus a margin of the outline)
+            import canthus_model as CM
+            dd = CM.outline_dist(G, cx, cz); reg = own & (cs == side) & (cx < X0 - 0.3) & (dd < CM.RINGS[-1] + CM.HOLE)
         reg &= G['front'][np.where(T >= 0, T, 0)].all(1)      # (the front sheet only: the skin and the floor, not the lining curled under the lids behind it)
         if not reg.any(): continue
         # the region as one piece with one rim: the largest edge-connected set, holes inside it filled
@@ -188,6 +212,14 @@ def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
         poly = Path(np.stack([np.abs(P[rimL, 0]), P[rimL, 1]], 1))
         print('    side %+d: %d faces, rim %d points, %d inner loops (%s)' % (side, len(R), len(rimL), len(loops) - 1, [len(l) for l in loops[1:6]]))
         rimset = set(rimL)
+        if G.get('model'):
+            def w2(Tri, Pt):
+                a, b, c = Pt[Tri[:, 0]], Pt[Tri[:, 1]], Pt[Tri[:, 2]]
+                return np.sign((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]))
+            old_sign = np.sign(np.median(w2(T[R], P)))
+            P, F = CM.join(P, rimL, side, G['model'], old_sign, enforce)
+            keepT[R] = False; new_faces.append(F); sides.append(side); added += len(F)
+            continue
         # interior vertices of the removed faces (not on the rim) are dropped
         # new points
         pts = []

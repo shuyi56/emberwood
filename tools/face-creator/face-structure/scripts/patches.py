@@ -9,6 +9,11 @@ def regions(S,n):
     x,z,y=S[...,0],S[...,1],S[...,2]; ax=np.abs(x); fr=n[...,2]>0.15
     nose=(z>-7)&(z<22)&(ax<np.interp(z,[-7,-2,6,14,22],[17,21,21,15,10]))&fr
     eyes=[(((s*x-30.5)/18.5)**2+((z-46.5)/10.0)**2<1)&fr&(s*x>0) for s in (1,-1)]
+    # (EYE_CORNER "x,z,r": the eye pieces grown by a disc round the inner corner, so that the corner's hollow up to the nose's
+    # wall is cut from the sculpt too; the piece ended 1.3 mm from the corner on the nose side. retopo.py sets it with CANTHUS=2)
+    import os
+    if os.environ.get('EYE_CORNER'):
+        cx_,cz_,cr_=[float(v) for v in os.environ['EYE_CORNER'].split(',')]; eyes=[e|(((s*x-cx_)**2+(z-cz_)**2<cr_*cr_)&fr&(s*x>0)) for s,e in zip((1,-1),eyes)]
     return [('nose',nose)]+[('eye%+d'%s,e) for s,e in zip((1,-1),eyes)]
 def cellmask(vm):
     c=vm[:-1]&vm[1:]; c=c&np.roll(c,-1,1)      # a cell whose four corners are in

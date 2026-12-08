@@ -150,15 +150,40 @@ def patch():
     def grad(Q): return np.stack([(fs(Q+np.eye(3)[k]*e)-fs(Q-np.eye(3)[k]*e)) for k in range(3)],-1)
     cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); CL,TL=PA.build.labels; return dict(cells=cells,PP=PP,PT=PT,CL=CL,TL=TL)
 if FULL:
-    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q4'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+    if int(os.environ.get('CANTHUS','0'))>=2: os.environ.setdefault('EYE_CORNER','16,44.5,7.5')
+    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q4',*([os.environ['EYE_CORNER']] if os.environ.get('EYE_CORNER') else [])); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
 # ---- stage 5c: the sculpt's inner eye corner re-cut (canthus.py; John 2026-12-08): its lid margins carried on along their
 # own tangents to meet in a point at the normal intercanthal distance, square walls right to the corner
 if FULL and int(os.environ.get('CANTHUS','0')):
     import canthus as CA
     def recut():
         ea=float(os.environ.get('EYE_APEX','-1.5')); PPc,PTc,info,keepT,newside=CA.canthus(PQ['PP'],PQ['PT'],S.reshape(-1,3),globe=(31.0,47.2,ea-12.0,12.0)); print('  canthus:',info); TLc=np.concatenate([PQ['TL'][keepT],np.where(newside>0,2,3).astype(np.uint8)]); return dict(PP=PPc,PT=PTc,TL=TLc,info=json.dumps(info))      # (the globe as below: axis x 31, z 47.2, apex EYE_APEX, radius 12 mm)
-    kc=key(kq,os.path.abspath(CA.__file__),os.environ.get('EYE_APEX','-1.5'),'c4'); CP,hit=cached('canthus',kc,recut); print('canthus', 'cached' if hit else 'built', '|', str(CP['info']))
+    kc=key(kq,os.path.abspath(CA.__file__),os.environ.get('EYE_APEX','-1.5'),'c4')
+    if int(os.environ.get('CANTHUS','0'))>=2:
+        # CANTHUS=2: the corner seated on the creator's lid bed and modelled as a cage (canthus_model.py), which Blender
+        # subdivides (blender/face/canthus_model.py through the render queue); its patch, once back in
+        # face-structure/canthus/patch.json, is set into the eye piece here. Without it the cage itself stands in.
+        import canthus_model as CM
+        CD=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','canthus'); os.makedirs(CD,exist_ok=True); BEDF=os.path.join(CD,'..','warden-lid-bed.json'); PATCHF=os.path.join(CD,'patch.json')
+        def recut():
+            ea=float(os.environ.get('EYE_APEX','-1.5')); flat=S.reshape(-1,3)
+            PPc,PTc,info,keepT,newside,ex=CA.canthus(PQ['PP'],PQ['PT'],flat,globe=(31.0,47.2,ea-12.0,12.0),model=dict(bed=BEDF,apex=ea,patch=PATCHF if os.path.exists(PATCHF) else None)); print('  canthus:',info)
+            TLc=np.concatenate([PQ['TL'][keepT],np.where(newside>0,2,3).astype(np.uint8)])
+            return dict(PP=PPc,PT=PTc,TL=TLc,info=json.dumps(info),dgrid=ex['dgrid'],cage=json.dumps(ex['cage']),G=json.dumps(ex['G']),ispatch=ex['ispatch'])
+        kc=key(kc,os.path.abspath(CM.__file__),BEDF,PATCHF if os.path.exists(PATCHF) else 'nopatch','m1')
+    CP,hit=cached('canthus',kc,recut); print('canthus', 'cached' if hit else 'built', '|', str(CP['info']))
     PQ=dict(PQ); PQ['PP']=CP['PP']; PQ['PT']=CP['PT']; PQ['TL']=CP['TL']
+    if 'dgrid' in CP:
+        # (the grid goes back with the seat: each point along its own ray, by the forward change over the ray's forward part)
+        nf=H_['n'][...,2]; dg=CP['dgrid'].reshape(S.shape[:2]); dD=np.where(nf>0.3,dg/np.maximum(nf,0.3),0.0)
+        PL=dict(PL); PL['D']=PL['D']+dD; S=S+H_['n']*dD[...,None]; kq=key(kq,kc)
+        # the corner's surroundings for the Blender script (+x eye): the eye piece without the modelled patch, and the grid round it
+        Pa=np.vstack([PQ['PP'],S.reshape(-1,3)]); Ta=np.where(PQ['PT']<0,len(PQ['PP'])+(-1-PQ['PT']),PQ['PT'])[~CP['ispatch']]
+        NRg,NSg=S.shape[:2]; gi=np.arange(NRg*NSg).reshape(NRg,NSg)+len(PQ['PP']); cm=~PQ['cells'].astype(bool)
+        qa,qb,qc,qd=gi[:-1],np.roll(gi,-1,1)[:-1],gi[1:],np.roll(gi,-1,1)[1:]; Tg=np.concatenate([np.stack([qa[cm],qb[cm],qd[cm]],1),np.stack([qa[cm],qd[cm],qc[cm]],1)])
+        Tr=np.vstack([Ta,Tg]); Cn=Pa[Tr].mean(1); Tr=Tr[(Cn[:,0]>2)&(Cn[:,0]<44)&(Cn[:,1]>30)&(Cn[:,1]<64)&(Cn[:,2]>-22)]
+        uq,inv=np.unique(Tr,return_inverse=True); np.savez_compressed(os.path.join(CD,'surround.npz'),V=Pa[uq].astype(np.float32),F=inv.reshape(-1,3).astype(np.int32),globe=np.array([31.0,47.2,float(os.environ.get('EYE_APEX','-1.5'))-12.0,12.0]))
+        open(os.path.join(CD,'cage.json'),'w').write(str(CP['cage'])); print('  grid points seated',int((np.abs(dD)>0.01).sum()),'| cage written to face-structure/canthus/cage.json')
 # ---- stage 5b: the eyes' pieces' grid filled, for faces whose sockets the creator carves from their own lids (John 2026-12-08:
 # "Creator's carved sockets"): under each eye piece the grid (rays into the opening and the lids' folds) is replaced by a
 # harmonic fill from the cells round it, the orbit's skin with no opening, which the creator's socket builder then cuts.
