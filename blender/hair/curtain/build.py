@@ -49,8 +49,9 @@ def material(bpy, name, col, rough=0.6):
     return m
 
 
-def curves(bpy, name, G, radius, mat):
-    """A Curves object from a (g, n, 3) NaN-padded array."""
+def curves(bpy, name, G, radius, mat, taper=None):
+    """A Curves object from a (g, n, 3) NaN-padded array. taper (tip factor, over fraction): each curve's radius falls
+    to radius * tip factor over that last fraction of its points."""
     lens = [int((~np.isnan(g[:, 0])).sum()) for g in G]
     cv = bpy.data.hair_curves.new(name) if hasattr(bpy.data, 'hair_curves') else bpy.data.curves_new(name)
     cv.add_curves(lens)
@@ -58,7 +59,11 @@ def curves(bpy, name, G, radius, mat):
     cv.position_data.foreach_set('vector', P.ravel())
     if 'radius' not in cv.attributes:
         cv.attributes.new('radius', 'FLOAT', 'POINT')
-    cv.attributes['radius'].data.foreach_set('value', np.full(len(P), radius))
+    rad = np.full(len(P), radius)
+    if taper:
+        u = np.concatenate([np.linspace(0, 1, n) for n in lens])
+        rad = rad * (1 - (1 - taper[0]) * np.clip((u - (1 - taper[1])) / taper[1], 0, 1))
+    cv.attributes['radius'].data.foreach_set('value', rad)
     ob = bpy.data.objects.new(name, cv); bpy.context.collection.objects.link(ob)
     cv.materials.append(mat)
     return ob
@@ -80,10 +85,15 @@ HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5),
             # "a deep point cut into the ends of skinny sections"): the hair outside the locks is cut back up to 'deep'
             # mm (random, so the edge stays soft) and the lock hairs keep their full length, so they stand out as points;
             # then each lock's last 'curl_mm' flicks up by 'curl_deg' (the photo's locks turn up at the tip).
-            locks=dict(n=8, r=3.5, factor=0.6, shape=0.6, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=0.0, front_cut=45.0))
+            locks=dict(n=8, r=3.5, factor=0.95, shape=0.85, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=0.0, front_cut=45.0))
 # h28 (John: wispy ends like the reference): the side locks' tips no longer meet in one point: tip spread 3 mm and
 # each lock hair cut back up to 10 mm (random), so the point breaks into staggered wisps.
 LOCK_WISP = dict(tip_mm=3.0, cut_mm=10.0)
+# h30 (sharp-ends research, front_locks.py's notes): the outer locks thin out instead of being squeezed evenly. Clump
+# factor back to 0.95 but shape 0.85, so it bites only near the tip; tip spread 1 mm; each lock hair cut back
+# 0.35 * 60 mm * r^2 (the same experimental fraction, on the 60 mm the locks turn over); 8% of lock hairs stray
+# (stay in the sheet).
+LOCK_WISP = dict(tip_mm=1.0, cut_frac=0.35, free_mm=60.0, cut_pow=2.0, stray=0.08)
 # h29, John: "the gather is too strong, less like rods": the side locks' clump factor 1.0 -> 0.6 and shape 0.9 -> 0.6
 # (the group's own default is 0.5), so a lock draws its hairs together only partly and mostly near the end.
 # h25: the h24 front lock (front_r 5) curled back up inside the curtain; off. The front flicks are front_locks.py.
@@ -189,7 +199,9 @@ def hair_bangs(bpy, d, P=HAIR):
         rr = np.random.default_rng(P['locks']['seed'] + 7 + (sd > 0))
         cut = (1 - lw) * (rr.uniform(0.0, 1.0, len(cr)) * P['locks']['deep'] + rr.uniform(0, P['trim_mm'], len(cr)) * 0) / 1000
         cut = np.where(lfw, P['locks']['front_cut'] / 1000, cut)
-        cut = cut + lw * rr.uniform(0, LOCK_WISP['cut_mm'], len(cr)) / 1000
+        lw = lw * (rr.random(len(cr)) >= LOCK_WISP['stray']) + (lg > 0)      # strays leave the lock (its centre never does)
+        lw = np.clip(lw, 0, 1)
+        cut = cut + lw * (1 - lg) * LOCK_WISP['cut_frac'] * LOCK_WISP['free_mm'] * rr.random(len(cr)) ** LOCK_WISP['cut_pow'] / 1000
         for an, vals in (('lock_w', lw), ('lock_guide', lg), ('lock_cut', cut)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
@@ -243,7 +255,7 @@ def hair_bangs(bpy, d, P=HAIR):
 
     if 'front_lock_strands' in d:                     # h25: the front flicks, separate locks along John's strokes
         for sd, nm in ((-1, 'front_locks_her_right'), (1, 'front_locks_her_left')):
-            fl = curves(bpy, nm, d['front_lock_strands'][d['front_lock_side'] == sd], P['radius_mm'] * mm, hm)
+            fl = curves(bpy, nm, d['front_lock_strands'][d['front_lock_side'] == sd], P['radius_mm'] * mm, hm, taper=(0.25, 0.4))
 
 def scene(bpy, d, mode, parts=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)

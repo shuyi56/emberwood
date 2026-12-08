@@ -49,6 +49,17 @@ WISPS, WISP_MM, SPLAY_MM, STAGGER_MM, HAIR_MM = (3, 6), 22.0, (2.5, 6.0), 12.0, 
 # (not packed to the centre), narrowing only to GATHER of its width at the tip, and each hair wanders off parallel by
 # up to WANDER_MM along its length (two long sine waves, random phase), so the hairs do not run as one bundle.
 WIDTH_MM, THICK_MM, GATHER, WANDER_MM = 8.0, 2.0, 0.45, 0.7
+# h30, after the sharp-ends research (John: "try it"). A sharp end is a lock that thins out, not one that is squeezed:
+#  * staggered lengths: each hair is cut back CUT_FRAC * r^CUT_POW of the lock's free length (XGen Cut modifier, a
+#    fraction of the length; Houdini length random between min and max). No source gives the fraction within a lock:
+#    0.35 is EXPERIMENTAL; the power 2 keeps most hairs long so the count falls fastest at the tip.
+#  * clumping grows along the hair (XGen Clump Scale ramp, Blender Clump Shape): full width where it leaves the curtain,
+#    drawn to TIGHT of nothing at the sub-point's tip, as progress^TIGHT_POW.
+#  * clumps in clumps (Houdini fractal clumping): SUBS sub-points per lock, SUB_SPLAY_MM apart at the tip, each up to
+#    SUB_CUT of the free length shorter.
+#  * strays (Houdini stray rate; "not all hair strands should clump"): STRAY of the hairs keep their place.
+#  * tapered strands (Blender Set Hair Curve Profile): in build.py, radius down to 25% over the last 40% of each hair.
+CUT_FRAC, CUT_POW, TIGHT, TIGHT_POW, SUBS, SUB_SPLAY_MM, SUB_CUT, STRAY = 0.35, 2.0, 0.95, 1.6, (2, 3), (1.0, 3.0), 0.2, 0.08
 BACK_MM, CLEAR_MM = 19.0, 3.0
 LOCKS = [dict(rise_mm=0.0, shorter_mm=0.0), dict(rise_mm=7.0, shorter_mm=14.0)]
 HAIRS, R_MM, TAPER, SEED = 120, 3.5, 0.45, 20261225
@@ -122,23 +133,23 @@ def main():
             T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1)[:, None]
             A = np.cross(T, [0, 0, 1.0]); A /= np.linalg.norm(A, axis=1)[:, None] + 1e-9; B = np.cross(T, A)
             rad = R_MM * np.minimum(1, 0.4 + s / 20.0) * np.clip((1 - u) / TAPER, 0, 1) ** 0.8
-            nw = int(rng.integers(WISPS[0], WISPS[1] + 1))
-            wdir = rng.random(nw) * 2 * np.pi; wamp = rng.uniform(*SPLAY_MM, nw); wcut = rng.uniform(0, STAGGER_MM, nw); wcut[0] = 0
-            ramp = np.clip((s - (s[-1] - WISP_MM)) / WISP_MM, 0, 1) ** 2
-            # the lock's width lies in the sheet's plane: across the path, square to the head's normal (approx. the
-            # direction from the head's centre), its thickness along that normal
             nrmh = C - np.array([0, 0, 0.62 * 219]); nrmh /= np.linalg.norm(nrmh, axis=1)[:, None]
             Wd = np.cross(T, nrmh); Wd /= np.linalg.norm(Wd, axis=1)[:, None] + 1e-9; Th = np.cross(Wd, T)
             ease = np.minimum(1, 0.4 + s / 20.0)
-            shrink = 1 - (1 - GATHER) * np.clip((u - (1 - TAPER)) / TAPER, 0, 1)
+            s_free = s[-1] - free                                   # where the lock leaves the curtain
+            nw = int(rng.integers(SUBS[0], SUBS[1] + 1))
+            wdir = rng.random(nw) * 2 * np.pi; wamp = rng.uniform(*SUB_SPLAY_MM, nw); wcut = rng.uniform(0, SUB_CUT, nw) * free; wcut[0] = 0
             for _ in range(HAIRS):
-                wi = int(rng.integers(nw))
+                wi = int(rng.integers(nw)); stray = rng.random() < STRAY
+                end = s[-1] - wcut[wi]                              # this sub-point's tip
+                pr = np.clip((s - s_free) / max(end - s_free, 1e-6), 0, 1)
+                shrink = np.ones(len(s)) if stray else 1 - TIGHT * pr ** TIGHT_POW
                 a, b = rng.uniform(-0.5, 0.5) * WIDTH_MM, rng.uniform(-0.5, 0.5) * THICK_MM
                 f1, f2 = rng.uniform(1.0, 2.5), rng.uniform(2.5, 4.5); p1, p2 = rng.random(2) * 2 * np.pi
-                wan = WANDER_MM * (0.6 * np.sin(2 * np.pi * f1 * u + p1) + 0.4 * np.sin(2 * np.pi * f2 * u + p2))
-                wo = (A * np.cos(wdir[wi]) + B * np.sin(wdir[wi])) * (wamp[wi] * ramp)[:, None]
-                off = Wd * ((a * shrink + wan) * ease)[:, None] + Th * (b * shrink * ease)[:, None] + wo
-                cut = wcut[wi] + rng.uniform(0, HAIR_MM)
+                wan = WANDER_MM * (2.0 if stray else 1.0) * (0.6 * np.sin(2 * np.pi * f1 * u + p1) + 0.4 * np.sin(2 * np.pi * f2 * u + p2))
+                wo = (Wd * np.cos(wdir[wi]) + Th * 0.4 * np.sin(wdir[wi])) * (wamp[wi] * pr ** 2)[:, None]
+                off = Wd * ((a * shrink + wan * (shrink if not stray else 1)) * ease)[:, None] + Th * (b * shrink * ease)[:, None] + wo
+                cut = wcut[wi] + CUT_FRAC * free * rng.random() ** CUT_POW
                 H = C + off; H = H[s <= s[-1] - cut]
                 strands.append(H / 1000); side.append(sd)
             info.append(dict(side=sd, rise_mm=L['rise_mm'], length_mm=round(float(s[-1]), 1), tip_mm=np.round(C[-1], 1).tolist(),
