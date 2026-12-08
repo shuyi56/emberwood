@@ -1057,9 +1057,18 @@ def lift_existing_smooth(H, surf, skin_pts):
         u = np.clip((sl - sl[kb]) / (sl[-1] - sl[kb]), 0, 1)
         _, B, _ = pt_frame(L, skin.c)
         rs = lr[lside == sd]; rt = cKDTree(rs)
-        ro = rs[np.argsort(np.abs(rs[:, 0] - xs))]     # this side's roots, from the part outward
+        # b56 (d17, John on b55: "bad twist"): roots in order ACROSS the lock, along the binormal B the guides are
+        # spread on (read at the line's point nearest each root), so guide k, the k-th offset, takes the k-th root and
+        # no two guides cross. Ordered by distance from the part, the highest root at the part took the innermost line
+        # and the four guides there crossed in their first 20 mm; Interpolate Curves then blended across them (a twist).
+        jn = cKDTree(L).query(rs)[1]
+        across = np.einsum('ij,ij->i', rs - L[jn], B[jn]); oa = np.argsort(across)
+        ro = rs[oa]; ra = across[oa]
         for k in range(LOCK_GUIDES):
-            acr = (k - (LOCK_GUIDES - 1) / 2) * LOCK_GUIDE_GAP_MM * MM
+            # and each guide is the line moved across by its own root's place across the lock (within the old 24 mm
+            # spread), so it starts beside its root instead of reaching over the others to a fixed offset
+            kq = int((k + 0.5) / LOCK_GUIDES * (len(ro) - 1))
+            acr = float(np.clip(ra[kq], -0.5 * (LOCK_GUIDES - 1) * LOCK_GUIDE_GAP_MM * MM, 0.5 * (LOCK_GUIDES - 1) * LOCK_GUIDE_GAP_MM * MM))
             Qg = L + B * (acr * (1 - LOCK_GUIDE_TAPER * u))[:, None]
             Qg = Qg + B * (grng.normal(0, LOCK_GUIDE_BOW_SD) * (sl[-1] - sl[kb]) * np.sin(np.pi * u))[:, None]
             Qg[kb:] = skin.onto(Qg[kb:], np.full(len(Qg) - kb, FS.LOCK_OFF_MM * MM), push_only=True)
@@ -1068,7 +1077,7 @@ def lift_existing_smooth(H, surf, skin_pts):
             Qg = Qg[sl <= sl[kb] + grng.uniform(*LOCK_GUIDE_KEEP) * (sl[-1] - sl[kb])]
             # b53 (d15): each guide from a root of its own across this side's roots, joining the line at its nearest
             # point BELOW the root: a guide that joined above its root climbed and folded back (her left's hairpin)
-            r0 = ro[int((k + 0.5) / LOCK_GUIDES * (len(ro) - 1))]
+            r0 = ro[kq]
             below = np.where(Qg[:, 2] <= r0[2] - 3 * MM)[0]
             i0 = int(below[np.argmin(np.linalg.norm(Qg[below] - r0, axis=1))]) if len(below) else 0
             Qg = Qg[i0:]; s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qg, axis=0), axis=1))]
