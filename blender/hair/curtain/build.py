@@ -70,7 +70,13 @@ def curves(bpy, name, G, radius, mat):
 # smooth lifted layer (b44: 0.35 split it into strings); noise at a long wavelength only and small (b25: noise drifts
 # styled hair); Trim feathers the ends; an 80 um shaft (radius 0.04 mm).
 HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5), clump2=dict(mm=3.0, factor=0.3, shape=0.6, tip_mm=0.6),
-            noise_mm=0.3, noise_scale=18.0, trim_mm=10.0, radius_mm=0.04)
+            noise_mm=0.3, noise_scale=18.0, trim_mm=2.0, radius_mm=0.04,
+            # h18, John: "style the sharp finish", "gather together the ends". The photo's bangs end in a few tapered
+            # points per side (each flick's ends converge, a round-brush finish). A third clump gathers the hairs into
+            # one point per GATHER mm of width, its factor ramped along the hair (0 to 'from', full at the tip) so the
+            # fall stays as it was and only the ends draw together; tip spread 0; the trim's random offset cut from
+            # 10 mm to 2 mm so the points are not frayed.
+            gather=dict(mm=28.0, factor=0.9, shape=0.7, start=0.5))
 HAIR_LIB = 'procedural_hair_node_assets.blend'
 
 
@@ -111,6 +117,15 @@ def hair_bangs(bpy, d, P=HAIR):
         for k, c in enumerate((P['clump1'], P['clump2'])):
             o = grp('Clump Hair Curves', o, {'Factor': c['factor'], 'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
                                              'Existing Guide Map': k == 0, 'Preserve Length': False, 'Seed': 610 + k})
+        g = P['gather']
+        sp = N.new('GeometryNodeSplineParameter'); mr = N.new('ShaderNodeMapRange'); mr.interpolation_type = 'SMOOTHSTEP'
+        mr.inputs['From Min'].default_value = g['start']; mr.inputs['From Max'].default_value = 1.0
+        mr.inputs['To Min'].default_value = 0.0; mr.inputs['To Max'].default_value = g['factor']
+        Lk.new(sp.outputs['Factor'], mr.inputs['Value'])
+        n = N.new('GeometryNodeGroup'); n.node_tree = groups['Clump Hair Curves']
+        for k, v in {'Shape': g['shape'], 'Tip Spread': 0.0, 'Guide Distance': g['mm'] * mm, 'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 640}.items():
+            n.inputs[k].default_value = v
+        Lk.new(o, n.inputs[0]); Lk.new(mr.outputs['Result'], n.inputs['Factor']); o = n.outputs[0]
         o = grp('Hair Curves Noise', o, {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 620, 'Preserve Length': False, 'Cumulative Offset': False})
         o = grp('Trim Hair Curves', o, {'Replace Length': False, 'Length Factor': 1.0, 'Random Offset': P['trim_mm'] * mm, 'Seed': 630})
         o = grp('Set Hair Curve Profile', o, {'Radius': P['radius_mm'] * mm, 'Shape': 0.3})
