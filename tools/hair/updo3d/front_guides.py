@@ -466,7 +466,11 @@ FRAME_WIN = (35.0, 90.0)             # the temple window (|x| mm) where b35's si
 # John's line on b41 (2026-12-07, "left lock should fall from there", "this line"): her right lock starts at the part,
 # runs along the front edge of the swept hair across the top of the forehead and falls at the outer end of the brow.
 # Read off his front-view drawing with the pupils as the scale (61.4 mm apart, 145 px; pupil z 116.5 mm): (x, z) mm.
-DRAWN_LOCK = {-1: ((20.0, 201.0), (-22.0, 186.0), (-56.0, 148.0), (-73.0, 110.0))}
+DRAWN_LOCK = {-1: ((20.0, 201.0), (-22.0, 186.0), (-56.0, 148.0), (-73.0, 110.0)),
+              # her left, mirrored (John 2026-12-08 on b48, "still wrong", his outline on the 3/4 view; d12: the old
+              # temple lock started 150 mm up and hung behind the temple): from the part over the temple, the face
+              # points mirrored about the face's centre (x 0), panel 10's locks being symmetric (0.40 W out at 0.55 W)
+              1: ((24.0, 201.0), (40.0, 184.0), (56.0, 148.0), (73.0, 110.0))}
 DRAWN_ROOT_MM = (4.0, 9.0, 14.0)     # the drawn lock's three locks: roots this far from the part along the hairline
 
 
@@ -490,6 +494,8 @@ def pt_frame(L, c):
 
 
 GAP_BROW_Z_MM = (135.0, 160.0)  # the joined hairs spread to the hairline above 160 mm (the brow is at about 135)
+LEFT_BAND_MM = 6.0              # matched to her right: 12 mm took 1,269 hairs, twice the 653 joined on her right
+LEFT_BAND_X_MM = 45.0           # DRAFT: the gap fill's fade length, the same reach as on her right
 GAP_DOWN_MM = 22.0              # DRAFT: read off John's mark (the hook reaches about 22 mm under the part's root)
 GAP_DOWN_FADE_MM = 45.0
 WISP_KEEP = (0.45, 1.0)         # DRAFT: each lock hair keeps this share of its length past the brow (staggered ends: a wisp)
@@ -766,10 +772,11 @@ def lift_existing_smooth(H, surf, skin_pts):
             m[i] = k.sum() > 3
         return m
     rng = np.random.default_rng(7)
-    Lc = [frame_locks.centres[(-1, j)] for j in range(len(DRAWN_ROOT_MM))]
+    Lcs = {sd: [frame_locks.centres[(sd, j)] for j in range(len(DRAWN_ROOT_MM))] for sd in (-1, 1)}
     joined = []
     zh = Sheet(hl).zh
-    def comb_in(p, r0):
+    def comb_in(p, r0, sd=-1):
+        Lc = Lcs[sd]
         L = Lc[rng.integers(len(Lc))].copy()
         # the gap between the hairline and the lock (John on b47, "fill that gap with hair"): above the brow each joined
         # hair lies a share v of the way from the lock's line up to the hairline, on the front surface, so the joined
@@ -781,7 +788,7 @@ def lift_existing_smooth(H, surf, skin_pts):
         # lock leaving the part and the hair on her left of it. Half the joined hairs drape below the lock's line there,
         # down to GAP_DOWN_MM under it at the part, fading out GAP_DOWN_FADE_MM along toward her temple.
         if rng.random() < 0.5:
-            dn = GAP_DOWN_MM * MM * (1 - _ss((xs - L[:, 0]) / (GAP_DOWN_FADE_MM * MM))) * f
+            dn = GAP_DOWN_MM * MM * (1 - _ss(np.abs(xs - L[:, 0]) / (GAP_DOWN_FADE_MM * MM))) * f
             up = -dn
         L[:, 2] += v * f * up
         for k in np.where(np.abs(v * f * up) > 0.5 * MM)[0]:
@@ -809,6 +816,16 @@ def lift_existing_smooth(H, surf, skin_pts):
                 joined.append(comb_in(p, p[0])); n_j += 1
             keep[i] = False; n_r += 1
         return A[keep], n_j, n_r - n_j
+    # her left framing section's hair: the front band of her left of the part (roots within LEFT_BAND_MM of the
+    # hairline, out to LEFT_BAND_X_MM from the part), which ran straight back to the bun, combed into her left lock
+    band = (~used & (roots[:, 1] < 0) & (roots[:, 0] > xs + 2 * MM) & (roots[:, 0] < xs + LEFT_BAND_X_MM * MM)
+            & (depth <= LEFT_BAND_MM * MM))
+    for i in np.where(band)[0]:
+        p = cap[i][np.isfinite(cap[i]).all(1)]
+        if len(p) >= 3:
+            joined.append(comb_in(p, p[0], 1))
+    used |= band
+    rep_band = int(band.sum())
     capk = cap[~used]
     capk, j1, r1 = sort(capk, 'cap')
     # the lifted front hairs as a part of their own, so the render can clump them less (build.py REF['capfront'])
@@ -818,7 +835,7 @@ def lift_existing_smooth(H, surf, skin_pts):
     fr_keep = fr_keep[~hm_]
     out = dict(cap=capk[~fr_keep], capfront=capk[fr_keep], under=H['under'], free=H['free'])
     out['free'], j2, r2 = sort(H['free'], 'free')
-    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2)
+    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2, left_band=rep_band)
     Lk = list(Lk) + joined
     r_under = H['under'][:, 0]
     ku = cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM
