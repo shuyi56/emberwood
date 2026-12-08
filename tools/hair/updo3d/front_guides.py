@@ -936,7 +936,21 @@ def lift_existing_smooth(H, surf, skin_pts):
         return m.sum() > 3
     kf = np.array([not by_cheek(p) for p in out['free']], bool)
     out['free'] = out['free'][kf]; r2 += int((~kf).sum())
-    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2, left_band=rep_band)
+    # b54 (John on b53: "the right screen side has those wispy strands behind the lock while the left only has
+    # fuzz"): behind her left lock the face-side hair is the reference's loose cards (part free, clumped into 5 mm
+    # wisps); behind her right it was cap hair (8 mm clumps at 0.35 over a dense layer), which read as fuzz. Her
+    # right cheek's cap hairs go, and her left's loose wisps are mirrored across the face's centre (x = 0) in their
+    # place: panel 10's face framing is symmetric (measure.json, the lock line at 0.40 W either side)
+    kc = np.array([not by_cheek(p) for p in out['cap']], bool)
+    mir = np.array([p for p in out['free'] if by_cheek(p, 1)])
+    if len(mir):
+        mir = mir * np.array([-1.0, 1.0, 1.0])
+        n = max(out['free'].shape[1], mir.shape[1])
+        padf = lambda A: np.concatenate([A, np.full((len(A), n - A.shape[1], 3), np.nan)], 1) if A.shape[1] < n else A
+        out['free'] = np.concatenate([padf(out['free']), padf(mir)])
+    out['cap'] = out['cap'][kc]
+    rep_cheek = dict(cap_cheek_removed=int((~kc).sum()), wisps_mirrored=len(mir))
+    rep_stray = dict(joined_lock=j1, removed_cap=r1, removed_free=r2, left_band=rep_band, **rep_cheek)
     Lk = list(Lk) + joined
     r_under = H['under'][:, 0]
     ku = cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM
