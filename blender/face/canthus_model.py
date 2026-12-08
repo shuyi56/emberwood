@@ -131,7 +131,7 @@ def material(name, rgb, rough=0.75, emit=False):
 
 VIEWS = {      # azimuth toward the nose side (degrees), elevation, the point looked at (sculpt mm), width in mm
     'front': dict(az=0, el=0, at=(19.5, 45.5, -4.0), w=22),
-    'three_quarter_nose': dict(az=-40, el=0, at=(19.5, 45.5, -4.0), w=22),
+    'three_quarter_nose': dict(az=-25, el=0, at=(19.5, 45.5, -4.0), w=22),
     'three_quarter_temple': dict(az=40, el=0, at=(19.5, 45.5, -4.0), w=22),
     'from_below': dict(az=-15, el=-35, at=(19.5, 45.5, -4.0), w=22),
     'from_above': dict(az=-15, el=35, at=(19.5, 45.5, -4.0), w=22),

@@ -11,10 +11,12 @@ margin is about 2 mm wide). It is also what the creator's eye warp keeps each po
 globe, caruncle and floor are built on, so a corner seated on it is carried correctly onto every face. No published
 figure for the medial canthus's depth behind the corneal apex was found (searched 2026-12-08: Farkas, Stephan and
 Davidson 2008, 3D stereophotogrammetry papers), so the seat below is derived from the creator's geometry and is
-EXPERIMENTAL: the margins keep the stand-off they have over the pupil, the two lids' stand-offs meeting at their mean
-at the corner, which puts the corner's skin 4.4 mm behind the apex and the caruncle at the margin's back edge.
+EXPERIMENTAL: the margins keep the stand-off they have over the pupil from x 27 outward and ease onto the bed itself
+at the corner (CORNER_STANDOFF 0), which puts the corner's skin 6.1 mm behind the apex with the caruncle at the margin's
+back edge. (Round 1 kept the pupil's stand-off to the corner, 4.4 mm behind the apex: section cuts of the built head still
+showed the margins 5 to 7 mm in front of the ball at x 20.)
 
-    hollow(...)  -> the seat as a depth change over the front view (0 over the pupil, about -5.5 mm at the corner,
+    hollow(...)  -> the seat as a depth change over the front view (0 over the pupil, about -7.6 mm at the corner,
                     easing out over R mm of skin round the outline), applied to the eye piece, the grid and the cage
     cage(...)    -> the control cage: rings round the outline (floor, the margin's back edge, the margin's front edge,
                     three rings of skin), spokes along each lid and a fan round the corner, creased margin edges
@@ -24,7 +26,8 @@ import json
 import numpy as np
 
 MT = 2.0            # the lid margin's thickness, mm (the creator's margin_t)
-R = 7.0             # the seat eases out over this much skin round the outline, mm
+R = 8.5             # the seat eases out over this much skin round the outline, mm
+CORNER_STANDOFF = 0.0   # the margins' height over the bed plus a margin's thickness at the corner, mm: on the bed
 XR = (27.0, 31.0)   # and along the lids from x 27 to nothing at the globe's axis, x 31
 CS = 0.9            # cage spacing along the lids, mm (one subdivision level halves it)
 RINGS = (0.0, 0.4, 0.8, 1.2)    # skin rings, mm out from the outline; the first is the margin's front edge (the eye piece ends 1.9 mm from the corner on the nose side, so the cage stays inside that)
@@ -78,7 +81,10 @@ def hollow(design, G, look, walls_at, bedfile, apex):
     bed_u = bedf(np.stack([zu - GZ, xa - GX], 1)) + apex; bed_l = bedf(np.stack([zl - GZ, xa - GX], 1)) + apex
     pu, pl = lu - bed_u - MT, ll - bed_l - MT      # (each margin's stand-off over the bed)
     ctr = xa >= XR[1] - 1.0; Pu, Pl = float(np.median(pu[ctr])), float(np.median(pl[ctr])); Pm = 0.5 * (Pu + Pl)
-    w = sm(xE, X0 + 2.0, xa); fade = sm(XR[1], XR[0], xa)
+    # (round 2, from the section cuts of the built head: with the pupil's stand-off kept to the corner the lid margins still
+    # stood 5 to 7 mm in front of the ball at x 20 and the gap showed from the nose side. The lids lie ON the bed, so the
+    # stand-off now eases from the pupil's own, at x 27, to CORNER_STANDOFF at the corner)
+    w = sm(xE, XR[0], xa); fade = sm(XR[1], XR[0], xa); Pm = CORNER_STANDOFF
     du = -np.maximum(0, pu - (Pm + (Pu - Pm) * w)) * fade; dl = -np.maximum(0, pl - (Pm + (Pl - Pm) * w)) * fade
     du[0] = dl[0] = 0.5 * (du[0] + dl[0])
     du = gaussian_filter1d(du, 3, mode='nearest'); dl = gaussian_filter1d(dl, 3, mode='nearest'); du[0] = dl[0] = 0.5 * (du[0] + dl[0])
