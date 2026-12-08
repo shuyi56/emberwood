@@ -69,6 +69,26 @@ def family(O, sd):
     return F
 
 
+STRIP_MM, DENSITY, SEED = (1.5, 10.0), 2.0, 20261208
+
+
+def child_roots(V, F, R, SD):
+    rng = np.random.default_rng(SEED)
+    R = np.array(R); SD = np.array(SD)
+    A = V[F[:, 0]]; B = V[F[:, 1]]; C = V[F[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(B - A, C - A), axis=1) * 219 ** 2          # mm^2
+    cen = (A + B + C) / 3
+    out, side = [], []
+    for sd in (-1, 1):
+        Rs = R[SD == sd]; y0, y1 = Rs[:, 1].min(), Rs[:, 1].max()
+        sel = (sd * cen[:, 0] > STRIP_MM[0] * MM) & (sd * cen[:, 0] < STRIP_MM[1] * MM) & (cen[:, 1] > y0 - 2 * MM) & (cen[:, 1] < y1 + 2 * MM) & (cen[:, 2] > 0.8)
+        idx = np.where(sel)[0]; n = int(area[idx].sum() * DENSITY)
+        f = rng.choice(idx, n, p=area[idx] / area[idx].sum())
+        u, v = rng.random(n), rng.random(n); flip = u + v > 1; u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
+        out.append(A[f] + (B[f] - A[f]) * u[:, None] + (C[f] - A[f]) * v[:, None]); side += [sd] * n
+    return np.concatenate(out), np.array(side)
+
+
 def crossings(F):
     n = 0
     for i in range(len(F)):
@@ -111,13 +131,18 @@ def main():
             C, _ = JLb.build_line(col, roots, nrm, tr, P, sd, gscale=1.0, lift=FL.LIFT[sd], root=PR[i],
                                   skip_x=abs(r0[0]) + SKIP_MM * MM, ease_mm=EASE_MM, layer_mm=(N - 1 - i) * LAYER_MM)
             G.append(C); R.append(r0); SD.append(sd); fronts[name].append(to_px(P).tolist())
+    # the hair's own roots, for Blender's interpolation: the scalp in a strip each side of the part, from the back
+    # guide's root to the front one's, at 2 hairs per mm^2 (scalp density about 200 per cm^2), sampled on the head mesh
+    # with a seeded generator (updo d16: an unseeded sampler moved every rebuild)
+    CR, CS = child_roots(parts[0][0], parts[0][1], R, SD)
     m = max(len(c) for c in G); A = np.full((len(G), m, 3), np.nan)
     for i, c in enumerate(G): A[i, :len(c)] = c
     os.makedirs(a.out, exist_ok=True)
     np.savez_compressed(os.path.join(a.out, 'guides.npz'), guides=A * GD.M_PER_HH, part=np.zeros(len(G), int), side=np.array(SD), roots=np.array(R) * GD.M_PER_HH,
                         head_v=parts[0][0] * GD.M_PER_HH, head_f=parts[0][1], ear_v=np.concatenate([parts[3][0], parts[4][0]]) * GD.M_PER_HH,
                         ear_f=np.concatenate([parts[3][1], parts[4][1] + len(parts[3][0])]), eye_v=np.concatenate([parts[1][0], parts[2][0]]) * GD.M_PER_HH,
-                        eye_f=np.concatenate([parts[1][1], parts[2][1] + len(parts[1][0])]), body_v=bv * GD.M_PER_HH, body_f=B['body_f'])
+                        eye_f=np.concatenate([parts[1][1], parts[2][1] + len(parts[1][0])]), body_v=bv * GD.M_PER_HH, body_f=B['body_f'],
+                        child_roots=CR * GD.M_PER_HH, child_side=CS)
     json.dump(fronts, open(os.path.join(a.out, 'fronts.json'), 'w')); json.dump(info, open(os.path.join(a.out, 'nested.json'), 'w'), indent=1)
     print(json.dumps(info))
 
