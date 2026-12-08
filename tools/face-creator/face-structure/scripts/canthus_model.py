@@ -44,6 +44,8 @@ CREASE_U = 9.0      # upper crease, mm of arc above the margin: 8 to 10 in women
 PLATFORM_U = 3.9    # the upper lid that shows on the ball, margin to fold, mm at the centre: tarsal platform show 3.9 in women
                     # (Wisconsin 2021); the fold hides the rest of the 10.6 mm tarsus. Per face later
 PLATFORM_TAPER = (0.58, 0.74)   # the band at the inner and outer ends, of its centre: the tarsus 6.2 and 7.8 against 10.6 mm (Springer 2018, 50 lids)
+PUNCTUM = (6.5, 6.0)   # the puncta from the inner corner, upper and lower, mm: no tarsus medial of them (EyeWiki, canalicular laceration)
+PUNCTUM_EASE = 4.0     # the band comes in over this much lid lateral of the punctum, mm. EXPERIMENTAL
 FOLD_GEOM = 2.0     # the fold rises from the band's top to the skin's own depth over this much height, mm. EXPERIMENTAL
 FOLD_U = 5.0        # from the crease the skin rises to its own depth over this much height, mm (the fold). EXPERIMENTAL
 TARSUS_L = 4.5      # lower tarsus height, mm (standard anatomy, 4 to 5)
@@ -346,6 +348,10 @@ def cage_full(design, G, look, walls_fn, Hf, globe):
         zrc = np.clip(zc - gz, -rho, rho)
         sh = gf + np.sqrt(max(rho * rho - zr * zr, 0)) if t == 0.0 and abs(zr) < rho else gf + np.sqrt(rho * rho - zrc * zrc)
         tgt = sh + (s0 - sh) * t; w = float(sm(4.0, 7.0, rho))
+        # (round 6, John 2026-12-08 "what's wrong there": carried to the inner corner the band dug a 2 mm trench beside the
+        # nose, the shell being far behind the skin where the ball turns away. The tarsus ends at the punctum, PUNCTUM mm
+        # from the corner; medial of it the lid leaves the ball and runs to the corner, so the band starts there)
+        pun = PUNCTUM[0] if top else PUNCTUM[1]; w *= float(sm(xE + pun, xE + pun + PUNCTUM_EASE, q[0]))
         return s0 + w * min(0.0, tgt - s0)
     def normal(F, x, top):      # the front-view normal out of the opening at x on a lid line
         e = 0.05; t = np.array([1.0, (F(x + e) - F(x - e)) / (2 * e)]); t /= np.linalg.norm(t); n = np.array([-t[1], t[0]])
