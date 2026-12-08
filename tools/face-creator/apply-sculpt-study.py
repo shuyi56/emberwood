@@ -275,6 +275,24 @@ def patch(src, P):
             FW_ = _j.load(open(P.get('WIDTH_TABLE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face-structure', 'base-width.json')))
             put("  var idx = new Uint32Array((NR - 1) * NS * 6 + (MOUTH ?",
                 "  %s if (P.sculpt && HEADT.full) { var FW = %s, MW = 219 / HH; for (var vw = 0; vw < n; vw++) { var hw = pos[vw * 3 + 1] * MW - FW.me, qw = (hw - FW.h0) / FW.dh, iw = Math.floor(qw); if (iw < 0 || iw >= FW.d.length - 1) continue; var fw = qw - iw, wfw = FW.wf[iw] + (FW.wf[iw + 1] - FW.wf[iw]) * fw, dw = FW.d[iw] + (FW.d[iw + 1] - FW.d[iw]) * fw; if (wfw < 5 || dw === 0) continue; var xw = pos[vw * 3], tw = (Math.abs(xw) * MW / wfw - 0.62) / 0.38; if (tw <= 0) continue; tw = tw >= 1 ? 1 : tw * tw * (3 - 2 * tw); var bw = hw >= 95 ? 1 : hw <= 75 ? 0 : (hw - 75) / 20, gw = (pos[vw * 3 + 2] * MW + 45) / 30; gw = gw <= 0 ? 0 : gw >= 1 ? 1 : gw * gw * (3 - 2 * gw); pos[vw * 3] = xw - (xw < 0 ? -1 : 1) * dw * tw * (gw + (1 - gw) * bw) / MW; } }\n" % (MARK, _j.dumps(dict(me=FW_['me'], h0=FW_['h0'], dh=FW_['dh'], wf=FW_['wf'], d=FW_['d']))), before=True, name='face width')
+        if P.get('CHEEK', 1):
+            # step 17: the cheek's mass and the fold that bounds it (John 2026-12-08, lines drawn from the nose wings down past the
+            # mouth corners: "model the proper cheek bones that create the triangle recesses"). Measured first (sections from
+            # above at 62, 52 and 42 mm over the chin): from lip to cheek the base was one convex sweep, 0 to 0.9 mm under the
+            # chord, so the mouth's triangle and the cheek were one surface. Three forms, forward only, in the base's frame:
+            #  - the cheekbone's prominence, where Wilkinson puts it: on the plumb line from the outer eye corner (44 mm out),
+            #    a third of the way down to the jaw's edge, a little lateral (plasticsurgerykey.com/malar): 46 mm out, 76 mm
+            #    over the chin, raised CK_H;
+            #  - the fold: from beside the nose wing (18, 66) past the mouth corner (corner at 23; the fold 8 mm outside it:
+            #    31, 41) to beside the chin (36, 28), where it fades; a soft valley CK_D deep, wide toward the mouth
+            #    (the triangle), tight toward the cheek;
+            #  - the cheek's edge rolling over the fold, CK_R, 6 mm outside it.
+            # No norm for the fold's depth in the young was found (the papers grade it by eye, WSRS): the depths are EXPERIMENTAL.
+            CK = P.get('CHEEK_FORM', {'H': 2.0, 'D': 1.5, 'R': 1.5})
+            put("  var idx = new Uint32Array((NR - 1) * NS * 6 + (MOUTH ?",
+                "  %s if (P.sculpt && HEADT.full) { var CKm = 219 / HH, CKme = 7.826, CKl = [[18, 66], [31, 41], [36, 28]], CKH = %s, CKD = %s, CKR = %s; for (var vc = 0; vc < n; vc++) { var fc = pos[vc * 3 + 2] * CKm; if (fc < 25) continue; var xc_ = Math.abs(pos[vc * 3]) * CKm, hc = pos[vc * 3 + 1] * CKm - CKme; if (hc < 15 || hc > 110 || xc_ > 75) continue; "
+                "var bs = 1e9, bt = 0; for (var sc = 0; sc < 2; sc++) { var ax_ = CKl[sc][0], ah = CKl[sc][1], bx_ = CKl[sc + 1][0] - ax_, bh = CKl[sc + 1][1] - ah, L2 = bx_ * bx_ + bh * bh, tc_ = ((xc_ - ax_) * bx_ + (hc - ah) * bh) / L2; tc_ = tc_ < 0 ? 0 : tc_ > 1 ? 1 : tc_; var qx = xc_ - ax_ - bx_ * tc_, qh = hc - ah - bh * tc_, dc = Math.hypot(qx, qh), sd_ = (bx_ * qh - bh * qx) > 0 ? -dc : dc; if (dc < Math.abs(bs)) { bs = sd_; bt = (sc + tc_) / 2; } } "
+                "var wt_ = (bt < 0.12 ? bt / 0.12 : 1) * (bt > 0.5 ? 1 - (bt - 0.5) / 0.5 : 1); wt_ = wt_ * wt_ * (3 - 2 * wt_); var wv = bs < 0 ? 6 : 3, dfc = -CKD * wt_ * Math.exp(-bs * bs / (wv * wv)) + CKR * wt_ * Math.exp(-(bs - 6) * (bs - 6) / 25) * (bs > -2 ? 1 : 0) + CKH * Math.exp(-(xc_ - 46) * (xc_ - 46) / 169 - (hc - 76) * (hc - 76) / 121); var gf = (fc - 25) / 15; gf = gf >= 1 ? 1 : gf * gf * (3 - 2 * gf); pos[vc * 3 + 2] += dfc * gf / CKm; } }\n" % (MARK, CK['H'], CK['D'], CK['R']), before=True, name='cheek form')
         # 15. the creator's carved sockets on the sculpt (John 2026-12-08, "Creator's carved sockets"): a face whose eye
         # settings differ from the base's has its sockets carved by the creator's own builder from its lids, on the sculpt
         # with the eye holes filled (retopo.py stage 5b). The builder's span (a Coons patch replacing the head inside the
