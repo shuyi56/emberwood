@@ -176,36 +176,29 @@ def _loop(F):
 
 def join(P, rimL, side, M, old_sign, enforce):
     """The patch (Blender's subdivided one if given, else the cage itself) set into the hole whose rim is rimL: the band
-    between the rim and the patch's own boundary is triangulated in the front view (Delaunay, both loops constrained)."""
+    between the rim and the patch's own boundary is zipped in 3D."""
     from scipy.spatial import Delaunay
     from matplotlib.path import Path
     src = M['cage']
     if M.get('patch'):
         src = json.load(open(M['patch']))
     PV = np.array(src['V'], float); PF = [list(f) for f in src['F']]
-    # consistent winding in the front view (x, z)
+    # (Blender's faces come with one consistent winding, recalc_face_normals: kept as they are, so the lid walls, which
+    # stand edge-on in the front view, are not turned by a front-view test; the whole patch is turned once at the end)
     def area(f): p = PV[f][:, :2]; return 0.5 * np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
-    PF = [f if area(f) > 0 else f[::-1] for f in PF]
+    if not M.get('patch'): PF = [f if area(f) > 0 else f[::-1] for f in PF]
     Bl = _loop(PF); BP = PV[Bl][:, :2]; RP = np.stack([np.abs(P[rimL, 0]), P[rimL, 1]], 1)
-    rim = Path(RP); pat = Path(BP); outside = int((~rim.contains_points(BP)).sum())
-    allp = np.vstack([RP, BP]); nR, nB = len(RP), len(BP)
-    cons = [(k, (k + 1) % nR) for k in range(nR)] + [(nR + k, nR + (k + 1) % nB) for k in range(nB)]
-    S = enforce(Delaunay(allp).simplices.copy(), allp, cons); C = allp[S].mean(1)
-    S = S[rim.contains_points(C) & ~pat.contains_points(C)]
-    es = set()
-    for a, b, c in S: es.update({(min(a, b), max(a, b)), (min(b, c), max(b, c)), (min(c, a), max(c, a))})
-    miss = [c for c in cons if (min(c), max(c)) not in es]
-    # (where the rim climbs a lid's wall it folds over itself in the front view and the band can miss a rim edge: closed
-    # with the rim's own next point, or with the one point both ends already share, as remesh does)
-    ms = set(c[0] for c in miss if c[0] < nR); add = []
-    for k in sorted(ms):
-        k1, k2 = (k + 1) % nR, (k + 2) % nR
-        if k1 in ms: add.append([k, k1, k2]); continue
-        na = set(S[(S == k).any(1)].ravel()); nb = set(S[(S == k1).any(1)].ravel()); com = (na & nb) - {k, k1}
-        if com: add.append([k, k1, min(com, key=lambda v: np.hypot(*(allp[v] - 0.5 * (allp[k] + allp[k1]))))])
-    if add: S = np.vstack([S, np.array(add)])
-    left = len(miss) - len(add)
-    if __import__('os').environ.get('CANTHUS_DEBUG'): np.savez('/tmp/wf/blend/join_%d.npz' % side, RP=RP, BP=BP, allp=allp, S=S, miss=np.array(miss).reshape(-1, 2), PV=PV)
+    rim = Path(RP); outside = int((~rim.contains_points(BP)).sum())
+    # the band between the hole's rim and the patch's boundary: zipped in 3D (patches.zipper, the shorter diagonal each
+    # step), not triangulated in the front view, where the lid walls fold over themselves and the band made shelves
+    sa = lambda Q: 0.5 * np.sum(Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1])
+    rimL = list(rimL)
+    if np.sign(sa(RP)) != np.sign(sa(BP)): rimL = rimL[::-1]; RP = RP[::-1]
+    nR, nB = len(rimL), len(Bl); miss = []; add = []
+    R3 = np.stack([np.abs(P[rimL, 0]), P[rimL, 1], P[rimL, 2]], 1); B3 = PV[Bl]
+    import patches as PA_
+    Z = PA_.zipper(list(range(nR)), list(range(nR, nR + nB)), R3, B3)
+    S = np.array(Z)
     base = len(P); NP = PV[:, [0, 1, 2]].copy(); NP[:, 0] *= side      # (cage: x, z up, forward, as the piece's own points)
     idx = np.concatenate([np.array(rimL), base + np.array(Bl)]); Fb = idx[S]
     tris = []
@@ -218,7 +211,12 @@ def join(P, rimL, side, M, old_sign, enforce):
     Fp = base + np.array(tris); Fall = np.vstack([Fb, Fp]); P2 = np.vstack([P, NP])
     a, b, c = P2[Fall[:, 0]], P2[Fall[:, 1]], P2[Fall[:, 2]]
     ws = np.sign((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]))
-    Fall = np.where((ws != old_sign)[:, None], Fall[:, [0, 2, 1]], Fall)
+    # (each block, band and patch, keeps its own consistent winding and is turned as a whole to match the piece's faces,
+    # by the sign most of its faces show in the front view)
+    nb_ = len(Fb); out_ = []
+    for blk, w_ in ((Fall[:nb_], ws[:nb_]), (Fall[nb_:], ws[nb_:])):
+        out_.append(blk[:, [0, 2, 1]] if np.sign(np.sum(np.sign(w_))) != old_sign else blk)
+    Fall = np.vstack(out_)
     print('    side %+d: patch %d points, %d faces (%s); band %d triangles; boundary points outside the rim %d; loop edges missing %d, closed %d; faces edge-on %d'
           % (side, len(PV), len(tris), 'Blender' if M.get('patch') else 'cage only', len(Fb), outside, len(miss), len(add), int((ws == 0).sum())))
     M.setdefault('npatch', {})[side] = len(tris)
