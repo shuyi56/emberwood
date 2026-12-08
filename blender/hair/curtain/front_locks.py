@@ -30,6 +30,13 @@ HOOK_MM, HOOK_DEG = 10.0, 30.0
 # place, and the end flicks up exactly as the outer locks do (build.py HAIR locks: 70 deg over the last 30 mm, toward
 # out 0.5, forward 0.2, up 1), instead of the stroke's small downward hook.
 FLICK = dict(mm=30.0, deg=70.0, out=0.5, forward=0.2, up=1.0)
+# h27, John: "more natural curves like the back". h26 was a straight stroke with a constant-radius hook stuck on the end.
+# The front lock's whole free part is now one curve whose direction follows the outer ("back") locks' own measured turn
+# (h26 render, her left, the four outer locks averaged): angle from straight down at 60, 40, 30, 20, 10, 0 mm before the
+# tip = 27, 51, 80, 105, 125, 135 deg, so it bends slowly and curls most at the end. It starts from the guide's own
+# direction where the lock leaves the curtain and turns to 135 deg over FREE_MM, the outer locks' turning length.
+BACK_L = [60, 40, 30, 20, 10, 0]; BACK_DEG = [27, 51, 80, 105, 125, 135]
+FREE_MM = 60.0
 BACK_MM, CLEAR_MM = 19.0, 3.0
 LOCKS = [dict(rise_mm=0.0, shorter_mm=0.0), dict(rise_mm=7.0, shorter_mm=14.0)]
 HAIRS, R_MM, TAPER, SEED = 120, 3.5, 0.45, 20261225
@@ -73,20 +80,19 @@ def main():
         g = G[fr][np.isfinite(G[fr][:, 0])]
         for L in LOCKS:
             st = ST.copy(); st[:, 0] *= sd; st[:, 1] += L['rise_mm']
-            k = int(np.argmin(np.linalg.norm(g[:, [0, 2]] - st[0], axis=1)))
+            k = int(np.argmin(np.linalg.norm(g[:, [0, 2]] - st[0], axis=1)))     # where it leaves the curtain (the stroke's start)
             y0 = g[k, 1]
-            t = np.linspace(0, 1, len(st))
-            tail = np.c_[st[:, 0], y0 + BACK_MM * t ** 1.5, st[:, 1]]
+            tg = g[k, [0, 2]] - g[k - 3, [0, 2]]; th0 = np.degrees(np.arctan2(sd * tg[0], -tg[1]))
+            free = FREE_MM - L['shorter_mm']
+            ss = np.linspace(0, free, 120)
+            Lb = (free - ss) * FREE_MM / free                                   # the outer locks' profile, by distance to the tip
+            prof = (np.interp(Lb, BACK_L[::-1], BACK_DEG[::-1]) - BACK_DEG[0]) / (BACK_DEG[-1] - BACK_DEG[0])
+            th = np.radians(th0 + (BACK_DEG[-1] - th0) * prof)
+            dxz = np.c_[sd * np.sin(th), -np.cos(th)] * np.gradient(ss)[:, None]
+            xz = g[k, [0, 2]] + np.cumsum(dxz, 0) - dxz[0]
+            t = ss / free
+            tail = np.c_[xz[:, 0], y0 + BACK_MM * t ** 1.5, xz[:, 1]]
             C = arc(np.r_[g[:k], tail], 400)
-            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-            C = C[s <= s[-1] - L['shorter_mm']]
-            # the end flicks up like the outer locks (h26; h25 had a small downward hook)
-            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]; h0 = s[-1] - FLICK['mm']
-            j = np.searchsorted(s, h0)
-            dirn = C[j] - C[j - 3]; dirn /= np.linalg.norm(dirn)
-            down = np.array([sd * FLICK['out'], -FLICK['forward'], FLICK['up']]); down -= dirn * dirn @ down; down /= np.linalg.norm(down)
-            kk = np.radians(FLICK['deg']) / FLICK['mm']; tt = np.clip(s - h0, 0, None)
-            C = C + down[None] * ((1 - np.cos(kk * tt)) / kk)[:, None] + dirn[None] * ((np.sin(kk * tt) / kk) - tt)[:, None]
             # keep clear of the skin below the guide's own part (the scalp part is the guide's, already clear)
             low = C[:, 2] < g[k, 2] + 1
             if low.any():
