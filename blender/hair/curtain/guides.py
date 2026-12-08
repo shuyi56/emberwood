@@ -714,6 +714,67 @@ def traced_guides(kind, lines, sheet, head, col, roots_set):
     return G, S, R
 
 
+SHAPE_V = 80                  # points along a bang guide's run, from the hairline to the tip
+
+
+def shape_guides(shape, sheet, head, col, roots_set):
+    """The bangs as the photo's SHAPE projected on to the head (John on g02: "project the shape, not the lines").
+    shape: bang_shape.py's outline per side (inner edge = the bell against the face, outer edge = the strand from the
+    section's corner). Both curves go to the head's frame (hairline-to-chin map; the inner one through bell_warp so it
+    clears the eyes) and are resampled by length to SHAPE_V points. The guides fill the region between them: guide u
+    runs along (1 - u) inner + u outer, so the hair follows the shape's own sweep and the guides lie evenly across it.
+    Projected from the front camera at the hair's height off the skin (BANG_CREST_MM at the hairline to
+    BANG_TIP_GAP_MM at the tip, the back row of roots 2.5 mm higher: it lies on top), depth smoothed. Each guide's
+    root is a root of the section matched in order across it (angle round the apex, part to corner), joined by the
+    lift arc (BANG_EXIT_DEG). Blends of two curves that do not cross cannot cross each other."""
+    L = sheet['landmarks']; uu = sheet['unit']; H = abs(L[uu['b']][1] - L[uu['a']][1])
+    yap, ych = L['bang_apex'][1], L['chin'][1]
+    k = head['trichion'] / ((ych - yap) / H); x0 = L['chin'][0]; tr = head['trichion']
+    to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]
+    hh = lambda nm: to_hh(np.array([L[nm]]))[0]
+    avg = lambda a, b: ((abs(hh(a)[0]) + abs(hh(b)[0])) / 2, (hh(a)[1] + hh(b)[1]) / 2)
+    photo_edge = [(0.012, tr), avg('bang_l_420', 'bang_r_420'), avg('bang_l_492', 'bang_r_492'), avg('bang_tip_l', 'bang_tip_r'), (0.31, 0.0)]
+    def by_len(P, n):
+        s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        q = np.linspace(0, s_[-1], n)
+        return np.c_[np.interp(q, s_, P[:, 0]), np.interp(q, s_, P[:, 1])]
+    R0, S0 = np.asarray(roots_set[0]), np.asarray(roots_set[1])
+    G, S, R = [], [], []
+    for sd in (-1, 1):
+        d = shape[str(sd)] if str(sd) in shape else shape[sd]
+        I = np.array(d['inner']); O = np.array(d['outer'])
+        I = np.r_[[[L['bang_apex'][0] + sd * 2, yap]], I]          # the bell starts at the part's front
+        # the inner edge: the photo's bell on this side mapped through bell_warp with this side's own edge as the
+        # reference, which puts it on BELL_EDGE down to this side's tip height (the photo's right bang hangs 0.07 H
+        # more closed than its left, a styling accident; both sides take the same bell)
+        zt = to_hh(I)[-1, 1]
+        Bd = catmull(np.c_[[e[0] for e in BELL_EDGE], np.zeros(len(BELL_EDGE)), [e[1] for e in BELL_EDGE]], 20)  # a smooth bell, no corner at the brow
+        bz = Bd[:, 2]; bx = Bd[:, 0]
+        zz = np.linspace(tr, max(zt, bz.min()), 60)
+        I2 = np.c_[sd * np.interp(zz, bz[::-1], bx[::-1]), zz]
+        O2 = to_hh(O)
+        I2, O2 = by_len(I2, SHAPE_V), by_len(O2, SHAPE_V)
+        ri = np.where(S0 == sd)[0]
+        apex = R0[ri][np.argmin(np.abs(R0[ri, 0]) - 0.5 * R0[ri, 1])]
+        ang = np.arctan2(np.abs(R0[ri, 0]), np.abs(R0[ri, 1] - (R0[ri, 1].max() + 0.02)))
+        ri = ri[np.argsort(ang)]
+        back = R0[ri, 2] > np.median(R0[ri, 2])
+        for j, r_i in enumerate(ri):
+            u = j / max(len(ri) - 1, 1)
+            P2 = (1 - u) * I2 + u * O2
+            s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P2, axis=0), axis=1))]
+            lift = 2.5 * MM * back[j]
+            g = BANG_CREST_MM * MM + lift + ((BANG_TIP_GAP_MM - BANG_CREST_MM) * MM - lift) * s2 / s2[-1]
+            C = np.array([front_point(col, xx, zz, gg) for (xx, zz), gg in zip(P2, g)])
+            C = smooth_depth(C, col, g)
+            r0 = R0[r_i]
+            t_e = C[min(4, len(C) - 1)] - C[0]; t_e /= np.linalg.norm(t_e)
+            n0 = (r0 - HC) / np.linalg.norm(r0 - HC)
+            arc = lift_arc(r0, tilt(n0, C[0] - r0, BANG_EXIT_DEG), C[0], t_e, n=16)
+            G.append(resample(np.r_[arc[:-1], C], 2 * MM)); S.append(float(sd)); R.append(r0)
+    return G, S, R
+
+
 def build(headmesh, bodynpz, sheet, out, cache, ref_image=None):
     parts = SC.cached(cache, 'head', [SC.file_key(__file__) if False else 'v1', os.path.getsize(headmesh), os.path.getmtime(headmesh)], lambda: load_head(headmesh))
     head = measure_head(parts[0])
@@ -740,7 +801,13 @@ def build(headmesh, bodynpz, sheet, out, cache, ref_image=None):
         tkey = [SC.fn_key(traced_guides), SC.fn_key(front_point), SC.fn_key(smooth_depth), SC.arr_key(np.concatenate(lines)),
                 json.dumps(sheet['landmarks'], sort_keys=True), head]
         gb0 = gb
-        gb = SC.cached(cache, 'traced_bang', tkey + [SC.arr_key(np.array(gb0[2]))], lambda: traced_guides('bang', lines, sheet, head, col, (gb0[2], gb0[1])))
+        import bang_shape as BS
+        from PIL import Image
+        shp = SC.cached(cache, 'bang_shape', [SC.file_key(os.path.join(HERE, 'bang_shape.py')), SC.file_key(os.path.join(HERE, 'trace_ref.py')), os.path.getsize(ref_image), k],
+                        lambda: BS.shape(Image.open(ref_image), sheet, k))
+        gb = SC.cached(cache, 'shape_bang', [SC.fn_key(shape_guides), SC.fn_key(front_point), SC.fn_key(smooth_depth), SC.fn_key(bell_warp), SC.fn_key(lift_arc),
+                                             json.dumps(shp, sort_keys=True), SC.arr_key(np.array(gb0[2])), head],
+                       lambda: shape_guides(shp, sheet, head, col, (gb0[2], gb0[1])))
     sets = {'bang': gb}
     for kind in ('frame', 'front', 'back'):
         sets[kind] = SC.cached(cache, 'g_' + kind, [SC.fn_key(long_guides), SC.fn_key(hang), SC.arr_key(roots, used), json.dumps(sheet['landmarks'], sort_keys=True), head, kind],
