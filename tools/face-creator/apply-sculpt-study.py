@@ -114,12 +114,16 @@ def patch(src, P):
     # lower dips only 0.063, lowest just medial of centre (u -0.05), so it lies close to the corner line and sweeps up to
     # the outer corner. The creator's fixed split was 0.62 to 0.32 of the opening, lowest at u 0.30 (temporal).
     for o_, n_ in (("var key = [top, P.open, P.peakPos, P.innerAngle, P.innerRun, P.archFull, P.outerAngle].join(',');",
-                    "var key = [top, P.open, P.peakPos, P.innerAngle, P.innerRun, P.archFull, P.outerAngle, P.lidTop, P.lidLow, P.lowShift, P.lowFull].join(','); /*sculpt lid split*/"),
+                    "var key = [top, P.open, P.peakPos, P.innerAngle, P.innerRun, P.archFull, P.outerAngle, P.lidTop, P.lidLow, P.lowShift, P.lowFull, P.lowInner].join(','); /*sculpt lid split*/"),
+                   ("var ai = (top ? P.innerAngle : P.innerAngle * 0.26) * Math.PI / 180;",
+                    "var ai = (top ? P.innerAngle : (P.lowInner || P.innerAngle * 0.26)) * Math.PI / 180; /*sculpt lid split*/"),
                    ("var pf = top ? P.archFull : P.archFull * 0.96,",
                     "var pf = top ? P.archFull : (P.lowFull || P.archFull * 0.96), /*sculpt lid split*/"),
                    ("var pu = top ? P.peakPos : -P.peakPos * 1.67, ph = (top ? 0.62 : 0.32) * P.open;",
                     "var pu = top ? P.peakPos : -P.peakPos * 1.67 + (P.lowShift || 0), ph = (top ? (P.lidTop || 0.62) : (P.lidLow || 0.32)) * P.open; /*sculpt lid split*/")):
         src = src.replace(n_, o_)
+        # an older bake of this line (fewer settings) is put back to the creator's own first
+        src = re.sub(re.escape(o_.split(' = ')[0] + ' = ') + r'[^\n]*?/\*sculpt lid split\*/', lambda m_: o_, src)
         assert src.count(o_) == 1, 'lid split anchor'
         src = src.replace(o_, n_)
     src = re.sub(r'sm\([0-9.]+, 0\.375, z\)\) / dens; /\*sculpt grade\*/', 'sm(0.39, 0.375, z)) / dens;', src)
@@ -132,15 +136,15 @@ def patch(src, P):
     # the switch: a mesh setting, 0 by default, 1 in the preset
     put("var P = JSON.parse(JSON.stringify(DEFAULTS));\n", "%s Object.assign(DEFAULTS, { sculpt: 0 });      // (the sculpt study's nose and eyes: apply-sculpt-study.py; 1 in the %s preset)\n" % (MARK, P['PRESET']), before=True, name='defaults')
     put("function gauss(x, z, x0, z0, sx, sz, amp)", "%s MESH_KEYS.push('sculpt');\n" % MARK, before=True, name='mesh keys')
-    put("var P = JSON.parse(JSON.stringify(DEFAULTS));\n", "%s Object.assign(DEFAULTS, { lidTop: 0.62, lidLow: 0.32, lowShift: 0, lowFull: 0 });      // (the lids' split of the opening, the lower lid's low point and its fullness: 0.62 0.32 0 0 is the creator's own)\n" % MARK, before=True, name='lid split defaults')
-    put("function gauss(x, z, x0, z0, sx, sz, amp)", "%s MESH_KEYS.push('lidTop', 'lidLow', 'lowShift', 'lowFull');\n" % MARK, before=True, name='lid split keys')
+    put("var P = JSON.parse(JSON.stringify(DEFAULTS));\n", "%s Object.assign(DEFAULTS, { lidTop: 0.62, lidLow: 0.32, lowShift: 0, lowFull: 0, lowInner: 0 });      // (the lids' split of the opening, the lower lid's low point and its fullness: 0.62 0.32 0 0 is the creator's own)\n" % MARK, before=True, name='lid split defaults')
+    put("function gauss(x, z, x0, z0, sx, sz, amp)", "%s MESH_KEYS.push('lidTop', 'lidLow', 'lowShift', 'lowFull', 'lowInner');\n" % MARK, before=True, name='lid split keys')
     put("function applyFace(nm) {\n", "%s FACE_KEYS.push('sculpt');      // (back to 0 in a face that leaves it out)\n" % MARK, before=True, name='face keys')
     # a new face built from John's second reference photo (2026-12-08: "build a new face from this reference, begin with
     # the eyes"). Starts as the Warden's head; the eyes from the photo's ratios, pupils as the unit: eye height over length
     # 0.38 (ours 0.28 at open 0.64), corner tilt 7.8 degrees after the head's 2.1 degree roll is taken out (Hanada's white
     # mean is 4.6, so hers are upturned; Sorceress's tilt 0.13 measures 7.4), pupil spacing over face width 0.48 (ours
     # 0.50). EXPERIMENTAL: open, tilt and spacing are set from the ratios and checked on the render, not from a table.
-    REF = P.get('REFERENCE_FACE', {'eyeSpacing': 0.139, 'tilt': 0.135, 'open': 0.95, 'lidTop': 0.62, 'lidLow': 0.36, 'lowShift': -0.2, 'lowFull': 0.55, 'lift': 0.11, 'lidTab': '', 'ramp': 'reference', 'irisSize': 0.35,
+    REF = P.get('REFERENCE_FACE', {'eyeSpacing': 0.139, 'tilt': 0.135, 'open': 0.95, 'lowInner': 30, 'innerRun': 0.02, 'lift': 0.11, 'lidTab': '', 'ramp': 'reference', 'irisSize': 0.35,
                                    'shadow': '#c46f7c', 'lower': 0.8, 'lashLen': 1.2,
                                    'lipUpper': 1.0, 'lipLower': 1.0, 'lipstickAmt': 0, 'shadowStrength': 0.5, 'liner': 0.8, 'wing': 0.3, 'contour': 0, 'blush': 0.15,
                                    'freckles': 1.4, 'browThick': 0.9, 'browArch': 0.8, 'browHeight': -0.05, 'browLen': 1.1})
@@ -230,7 +234,7 @@ def patch(src, P):
         EO_ = _j.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face-structure', 'warden-eye-opening.json')))
         if P.get('BASE', 1):
             put("function headPoint(z, th) {\n",
-                "%s var SCULPT_SD = null, SCULPT_CARVE = false, SCULPT_EYEK = ['eyeSpacing', 'lidTop', 'lidLow', 'lowShift', 'lowFull', 'open', 'tilt', 'peakPos', 'innerAngle', 'innerRun', 'archFull', 'outerAngle', 'lidTab', 'lift', 'sockets', 'browRidge'], SCULPT_PG = {}, SCULPT_SKIP = ['sculpt', 'socket', 'mouthLoops', 'noseMesh', 'jawShade0', 'jawShadeRange', 'jawShadeAmt'];\n"
+                "%s var SCULPT_SD = null, SCULPT_CARVE = false, SCULPT_EYEK = ['eyeSpacing', 'lidTop', 'lidLow', 'lowShift', 'lowFull', 'lowInner', 'open', 'tilt', 'peakPos', 'innerAngle', 'innerRun', 'archFull', 'outerAngle', 'lidTab', 'lift', 'sockets', 'browRidge'], SCULPT_PG = {}, SCULPT_SKIP = ['sculpt', 'socket', 'mouthLoops', 'noseMesh', 'jawShade0', 'jawShadeRange', 'jawShadeAmt'];\n"
                 "%s var SCULPT_EO = %s;      // (the base's own lid line on the sculpt: face-structure/warden-eye-opening.json, scripts/eye_opening.py)\n"
                 "%s function sculptEyeFrame() { var Pk = P, Q = Object.assign({}, P), f0 = function () { return 0; }, sp = function () { var px = P.eyeSpacing * HH; return orbitSpec(HH, 2 * px, 0.525 * HH + EYE_LIFT + P.lift, f0, lidCurve(true).slice(), lidCurve(false).slice(), { tilt: P.tilt, almond: { liftRatio: P.lift / RX } }); }; sculptShapeKeys().forEach(function (k) { Q[k] = DEFAULTS[k]; }); var S0, S1; try { P = Q; S0 = sp(); P = Pk; S1 = sp(); } finally { P = Pk; } var EO = SCULPT_EO, F = { S0: S0, S1: S1, EO: EO }; F.MA0 = (EO.xl - EO.xm) / 2; F.MC0 = (EO.xl + EO.xm) / 2; F.MZ0 = (EO.zl + EO.zm) / 2; F.MT0 = (EO.zl - EO.zm) / (2 * F.MA0); F.MK = F.MA0 / S0.a; F.MA1 = F.MA0 * S1.a / S0.a; F.MC1 = F.MC0 + F.MK * (S1.xc - S0.xc); F.MZ1 = F.MZ0 + F.MK * ((S1.tilt * S1.xc - S1.lift) - (S0.tilt * S0.xc - S0.lift)); F.MT1 = F.MT0 + S1.tilt - S0.tilt; return F; }      // (the eye's opening as a blend shape of the base's: the base's measured lid line (half-width MA0, centre MC0 and height MZ0 from the globe's centre, tilt MT0) and this face's, the creator's change of width as a ratio, its changes of centre, corner line and lid heights scaled to the base's size (MK, the measured half-width over the creator's) and its change of tilt added)\n"
                 "%s function sculptShapeKeys() { return MESH_KEYS.filter(function (k) { return SCULPT_SKIP.indexOf(k) < 0; }); }\n"
