@@ -613,7 +613,8 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None):
         tier_of[i] = int(np.argmin(np.abs(np.array(levels) - C[n - 1, 2]))) if n < len(C) else nt - 1
     if fwd.any():                                        # the forward (inner back) layer: the long tiers, lowest roots longest
         lo, hi = dist[fwd].min(), dist[fwd].max()
-        tier_of[fwd] = FRONT_TIERS - 1 + np.minimum(((dist[fwd] - lo) / (hi - lo + 1e-9) * (nt - FRONT_TIERS + 1)).astype(int), nt - FRONT_TIERS)
+        q = np.argsort(np.argsort(dist[fwd])) / max(fwd.sum() - 1.0, 1.0)
+        tier_of[fwd] = np.where(q < FWD_SHARE[0], nt - 3, np.where(q < FWD_SHARE[1], nt - 2, nt - 1))
     out, tips, tiers = [], [], []
     # h47: bridge_front and fan_front (h46) are no longer applied: the hung lines need neither
     for C, r, ti in zip(G, R, tier_of):
@@ -659,7 +660,11 @@ def straighten_front(col, C, z_rel):
     x0, y0 = C[i0, 0], min(C[i0, 1], 0.0)
     seg = float(np.median(np.linalg.norm(np.diff(C, axis=0), axis=1)))
     P = np.stack([np.full(len(s), x0), np.full(len(s), y0), C[i0, 2] - np.arange(len(s)) * seg], 1)   # a plumb line
-    P[:, 0] = C[i0:, 0] + w * (x0 - C[i0:, 0]); P[:, 1] = C[i0:, 1] + w * (y0 - C[i0:, 1])
+    # h51: not plumb (h49) but out round the cheek on the reference's outline (FRONT_OUT), one curve from the release
+    zo = [t[0] for t in FRONT_OUT][::-1]; xo = [t[1] for t in FRONT_OUT][::-1]
+    zq = P[:, 2] / MM; wo = np.clip((C[i0, 2] / MM - zq) / max(C[i0, 2] / MM - 0.0, 40.0), 0, 1); wo = wo * wo * (3 - 2 * wo)
+    xt = np.sign(x0) * (abs(x0) / MM + wo * np.maximum(np.interp(zq, zo, xo) - abs(x0) / MM, 0.0)) * MM
+    P[:, 0] = C[i0:, 0] + w * (xt - C[i0:, 0]); P[:, 1] = C[i0:, 1] + w * (y0 - C[i0:, 1])
     P[:, 2] = C[i0:, 2] + w * (P[:, 2] - C[i0:, 2])
     cl = BODY_CLEAR_MM * MM
     for _ in range(80):                                  # forward only, until clear of head and body
@@ -698,13 +703,21 @@ FWD_INNER = [(120, 60), (40, 52), (0, 48), (-67, 48), (-125, 43), (-180, 27), (-
 FWD_OUTER = [(120, 95), (40, 110), (-12, 127), (-67, 123), (-125, 149), (-180, 144), (-233, 116), (-267, 60), (-300, 45)]
 FWD_Y = [(40, 5), (0, -15), (-40, -45), (-80, -60), (-300, -60)]       # depth the fall heads for before contact (z, y mm)
 BACK_GRID_MM = 14.0
-FWD_ROOT = dict(x_min_mm=35.0, z_max_above_hc_mm=15.0)                # the back's inner layer: behind the ear, low, off the centre
+# h51 (John: "Move more hair from the sides to the inner layers and properly curve the fronts"). h50 sent only the low
+# roots behind the ear forward: 5,000 of 32,000 hairs a side. The sides of the head, up to the parietal ridge (the
+# widest line of the head, where the cut's side sections end: Pivot Point's "crest area") and from FWD_Y_MM in front
+# of the ear line back, now go forward too. Ridge height and the front limit EXPERIMENTAL.
+FWD_ROOT = dict(x_min_mm=35.0, z_max_above_hc_mm=55.0, y_front_mm=45.0)
+FWD_SHARE = (0.2, 0.5)         # of the forward layer by its distance from the top guide: 20% end at tier1, 30% at tier2, half at the hem (layered2.png: most of the shoulder hair runs to the V). EXPERIMENTAL
+# the fronts (the face frame), layered2.png: from the part the pieces run out round the cheek and end flicked at the
+# jaw on the outline, 95 mm out at ear height, 120 at z 35, 127 at the jaw, 123 at z -66. REF.
+FRONT_OUT = [(120, 95), (35, 120), (0, 127), (-66, 123), (-300, 123)]                # the back's inner layer: behind the ear, low, off the centre
 
 
 def forward_lines(col, G, R, ear_y):
     """The back quadrants' inner layer, re-laid forward over the shoulder on the reference's curve."""
     fi = lambda T, z: np.interp(z, [t[0] for t in T][::-1], [t[1] for t in T][::-1])
-    idx = [j for j, r in enumerate(R) if r[1] > ear_y and abs(r[0]) > FWD_ROOT['x_min_mm'] * MM
+    idx = [j for j, r in enumerate(R) if r[1] > ear_y - FWD_ROOT['y_front_mm'] * MM and abs(r[0]) > FWD_ROOT['x_min_mm'] * MM
            and r[2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM]
     if not idx:
         return G, np.zeros(len(G), bool)
@@ -726,10 +739,21 @@ def forward_lines(col, G, R, ear_y):
         P = np.c_[sx * x, y, zs] * MM
         sP = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         cl = np.minimum(sP / (15 * MM), 1) * BODY_CLEAR_MM * MM
-        for _ in range(12):                              # rests on neck, shoulder and chest
-            P[1:] = col.push(P[1:], cl[1:])
-            P[2:-1] = 0.5 * P[2:-1] + 0.25 * (P[1:-2] + P[3:])
-        G[j] = GD.resample(np.r_[C[:k], P], 2 * MM); fwd[j] = True
+        lowm = P[:, 2] < -40 * MM                        # on the chest the body is cleared forward only, so the line
+        for _ in range(12):                              # keeps its place across the band (a radial push moved the
+            Q = col.push(P, cl)                          # inner lines 50 mm out over the breast)
+            P[~lowm] = Q[~lowm]; bad = lowm & (np.linalg.norm(Q - P, axis=1) > 1e-5)
+            for _ in range(40):
+                if not bad.any(): break
+                P[bad, 1] -= 2 * MM
+                Q = col.push(P, cl); bad = lowm & (np.linalg.norm(Q - P, axis=1) > 1e-5)
+            y = P[:, 1].copy(); P[2:-1] = 0.5 * P[2:-1] + 0.25 * (P[1:-2] + P[3:]); P[lowm, 1] = np.minimum(P[lowm, 1], y[lowm])
+        P[1:-1, 0] = 0.5 * P[1:-1, 0] + 0.25 * (P[:-2, 0] + P[2:, 0])
+        Cn = GD.resample(np.r_[C[:k], P], 2 * MM)
+        m = min(k + 25, len(Cn) - 1)                     # h51: the join between the run on the head and the fall, and the
+        for _ in range(8):                               # root's lift, eased (corners of 30 to 87 deg 10 to 21 mm from the root)
+            Cn[2:m] = 0.5 * Cn[2:m] + 0.25 * (Cn[1:m - 1] + Cn[3:m + 1])
+        G[j] = Cn; fwd[j] = True
     return G, fwd
 
 
