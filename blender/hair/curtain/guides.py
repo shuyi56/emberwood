@@ -838,7 +838,7 @@ def build(headmesh, bodynpz, sheet, out, cache, ref_image=None):
     return A, part
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('headmesh'); ap.add_argument('body'); ap.add_argument('ref'); ap.add_argument('out'); ap.add_argument('--cache', default=None)
