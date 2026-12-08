@@ -80,7 +80,9 @@ HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5),
             # "a deep point cut into the ends of skinny sections"): the hair outside the locks is cut back up to 'deep'
             # mm (random, so the edge stays soft) and the lock hairs keep their full length, so they stand out as points;
             # then each lock's last 'curl_mm' flicks up by 'curl_deg' (the photo's locks turn up at the tip).
-            locks=dict(n=4, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=35.0, curl_mm=30.0))
+            locks=dict(n=4, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0))
+# h22, John on h21: "more upwards flick". The locks' end turn doubled, 35 -> 70 deg over the same 30 mm (a quarter turn
+# of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
 HAIR_LIB = 'procedural_hair_node_assets.blend'
 
 
