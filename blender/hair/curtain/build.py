@@ -98,6 +98,22 @@ LOCK_WISP = dict(tip_mm=1.0, cut_frac=0.35, free_mm=60.0, cut_pow=2.0, stray=0.0
 # (the group's own default is 0.5), so a lock draws its hairs together only partly and mostly near the end.
 # h31, John: "get rid of the spiky ends". The outer locks' thin upward horns are off (n 8 -> 0); the sheet goes back
 # to its h17 10 mm random trim; the front locks (front_locks.py) stay.
+# h32, John: "go back to the old baseline without any flicks then do the sharp ends properly". The baseline is h17: the
+# sheet alone (outer locks n 0, no front locks: build from g17's guides.npz). Its ends are made sharp on the sheet's own
+# hair, by the research's recipe (front_locks.py h30 notes), with no added locks and no curl:
+#  * clumping that bites only near the tip (XGen Clump Scale ramp; Blender Clump Shape 0.85), so the fall stays a
+#    smooth sheet and the ends break into pieces: pieces every 9 mm, and smaller ones every 3 mm inside them (Houdini
+#    fractal clumping);
+#  * staggered lengths (XGen Cut): each hair cut back cut_frac * free_mm * r^2, 0.35 EXPERIMENTAL as before, so each
+#    piece thins to a few hairs at its tip;
+#  * strays (Houdini stray rate): 8% of hairs join no clump;
+#  * strands taper to the tip (Set Hair Curve Profile, already on).
+# Measured (h32 tests, median distance from a hair to its piece's centre hair, at 120 / 60 / 20 / 0 mm before its own
+# tip; unclumped 2.7 mm): shape 0.85 -> 2.7 / 2.5 / 2.0 / 1.4 (too late, most of it is cut off by the stagger);
+# shape 0.6 -> 2.6 / 1.9 / 1.2 / 0.8 (loose in the fall, tight at the end): used. Preserve Length must stay off: on, the
+# hairs are pushed back out (2.1 to 3.5 mm at the tip). The clump goes before the cut, so hairs end along the piece.
+SHARP = dict(clump1=dict(mm=9.0, factor=1.0, shape=0.6, tip_mm=0.5), clump2=dict(mm=3.0, factor=0.5, shape=0.6, tip_mm=0.3),
+             cut_frac=0.35, free_mm=60.0, cut_pow=2.0, stray=0.08)
 # h25: the h24 front lock (front_r 5) curled back up inside the curtain; off. The front flicks are front_locks.py.
 # h22, John on h21: "more upwards flick". The locks' end turn doubled, 35 -> 70 deg over the same 30 mm (a quarter turn
 # of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
@@ -145,6 +161,20 @@ def curl_ends(N, Lk, geo, sd, c, weight=None):
     off = vmath('ADD', vmath('SCALE', perp, sc=a), vmath('SCALE', T, sc=b))
     spn = N.new('GeometryNodeSetPosition'); Lk.new(geo, spn.inputs['Geometry']); Lk.new(off, spn.inputs['Offset'])
     return spn.outputs[0]
+
+
+def clump_index(cr, spacing_mm, seed):
+    """Each root's clump centre (an index into cr): centres picked greedily at least spacing_mm apart (seeded order),
+    every root joined to its nearest. Explicit, because the hair group's own guide map (from Guide Distance) clumped
+    weakly here: at factor 1 the hairs' spacing near the tip only halved (h32 test), while an explicit Guide Index
+    brought a lock's tips within 0.7 mm (h21d)."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(seed); order = rng.permutation(len(cr)); pick = []
+    for i in order:
+        if not pick or np.min(np.linalg.norm(cr[pick] - cr[i], axis=1)) >= spacing_mm / 1000:
+            pick.append(int(i))
+    _, j = cKDTree(cr[pick]).query(cr)
+    return np.array(pick)[j]
 
 
 def lock_weights(d, sd, cr, L):
@@ -208,7 +238,16 @@ def hair_bangs(bpy, d, P=HAIR):
         lw = lw * (rr.random(len(cr)) >= LOCK_WISP['stray']) + (lg > 0)      # strays leave the lock (its centre never does)
         lw = np.clip(lw, 0, 1)
         cut = cut + lw * (1 - lg) * LOCK_WISP['cut_frac'] * LOCK_WISP['free_mm'] * rr.random(len(cr)) ** LOCK_WISP['cut_pow'] / 1000
-        for an, vals in (('lock_w', lw), ('lock_guide', lg), ('lock_cut', cut)):
+        keep = np.ones(len(cr))
+        if SHARP:
+            for k, key in enumerate(('clump1', 'clump2')):
+                at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
+                at.data.foreach_set('value', clump_index(cr, SHARP[key]['mm'], 700 + k + (sd > 0)).astype(np.int32))
+        if SHARP and not P['locks']['n']:
+            keep = (rr.random(len(cr)) >= SHARP['stray']).astype(float)
+            cut = SHARP['cut_frac'] * SHARP['free_mm'] * rr.random(len(cr)) ** SHARP['cut_pow'] / 1000
+            c0 = clump_index(cr, SHARP['clump1']['mm'], 700 + (sd > 0)); cut[np.unique(c0)] = 0.0      # centre hairs keep their length
+        for an, vals in (('lock_w', lw), ('lock_guide', lg), ('lock_cut', cut), ('keep', keep)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
@@ -228,9 +267,24 @@ def hair_bangs(bpy, d, P=HAIR):
                 n.inputs[k].default_value = v
             Lk.new(src, n.inputs[0]); return n.outputs[0]
         o = ic.outputs['Curves']
-        for k, c in enumerate((P['clump1'], P['clump2'])):
-            o = grp('Clump Hair Curves', o, {'Factor': c['factor'], 'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
-                                             'Existing Guide Map': k == 0, 'Preserve Length': False, 'Seed': 610 + k})
+        SH = SHARP
+        def nattr0(name):
+            na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+        for k, c in enumerate((SH['clump1'], SH['clump2']) if SH else (P['clump1'], P['clump2'])):
+            cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
+            for kk, v in {'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
+                          'Existing Guide Map': (k == 0 and not SH), 'Preserve Length': False, 'Seed': 610 + k}.items():
+                cn.inputs[kk].default_value = v
+            Lk.new(o, cn.inputs[0])
+            if SH:                                         # strays take no part in the clumps
+                na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = 'keep'
+                fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = c['factor']; Lk.new(na.outputs['Attribute'], fm.inputs[1])
+                Lk.new(fm.outputs[0], cn.inputs['Factor'])
+                gx = N.new('GeometryNodeInputNamedAttribute'); gx.data_type = 'INT'; gx.inputs['Name'].default_value = 'cidx%d' % k
+                Lk.new(gx.outputs['Attribute'], cn.inputs['Guide Index'])
+            else:
+                cn.inputs['Factor'].default_value = c['factor']
+            o = cn.outputs[0]
         # the locks: one more clump, only the lock hairs, onto their centre hair, tightening toward the tip
         L = P['locks']
         def nattr(name):
@@ -332,7 +386,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR)
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
