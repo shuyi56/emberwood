@@ -1,0 +1,229 @@
+"""h35 (John: "Add more parallel lines now to fill the head"): the long layered hair behind the curtain bangs, as guide
+lines parallel to each other from the part to the nape, each cut to its layer from the photo.
+
+    python3 blender/hair/curtain/layers.py HEADMESH BODY.npz REF.measure.json BANGS.npz OUT_DIR --cache DIR
+
+BANGS.npz is nested.py's output (the bangs, part 0); it is copied through and the layers are added as part 1.
+
+How a line is laid. Natural distribution (Pivot Point Fundamentals, Cosmetology, "distribution": hair combed from a
+part falls away from it at 90 deg and then with gravity): from its root on the part row (x = PART_HALF_MM) it leaves
+the part sideways, its direction the sum of a sideways pull that fades over SIDE_FADE_MM and gravity, projected onto
+the hair's shell (guides.shell_mm, the photo's stand-off over the skull: 6 mm at the temple to 30 mm at the crown, REF).
+Where a straight fall no longer meets the shell the line has left the head: it hangs, bending into gravity, held off
+the body by the long hair's clearance (guides.LAYER_MM). Lines next to each other on the part start the same way and
+meet the same field, so they lie parallel and do not cross. Below the head they are hung as ropes (guides.hang).
+
+Lengths: the photo's layers (ref-curtain.measure.json, refmeasure, in photo pixels on the chin-to-apex scale nested.py
+uses): the face-frame flick (flick_l/flick_r, y 572 to 624), the shoulder flick (sflick, 772), tier1 (870), tier2
+(993) and the hem (hem_l/hem_r, 1127); see tier_py for which line takes which.
+"""
+import json, os, sys
+import numpy as np
+from scipy.ndimage import gaussian_filter1d
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+import guides as GD
+import fill_lines as FL
+SC = GD.SC
+sys.modules['__main__'].Collider = GD.Collider
+MM = GD.MM
+
+ROOT_STEP_MM = 6.0      # roots along the part row: the bang triangle's own column spacing (nested.COL_MM)
+SIDE_FADE_MM = 45.0     # the sideways pull from the part fades over this length. EXPERIMENTAL
+STEP_MM = 2.0
+# the photo's layer ends (photo y px) against where the root sits along the part, from the bang's apex (0) to the
+# nape (1). The y values are REF; their order front to back is EXPERIMENTAL.
+# Front section (read on the photo's front view, from the silhouette inward): the face-frame flick at the cheek (flick_*,
+# y 572 to 624) right behind the bang, then the hair in front of the shoulders, shortest at the outside (the shoulder
+# flick, sflick 772, the widest) and longest inside by the neck (hem 1127), tiers 870 and 993 between. guides.long_guides
+# lays the face-side roots inside by the neck and the crown-side ones out to the shoulder's edge, so the lengths run
+# from the hem behind the face frame to the shoulder flick at the ear line. Back section (not in the photo): the crown
+# at tier2, the nape at the hem, longest at the back (long layers). Positions REF; the order EXPERIMENTAL.
+FRAME_LINES, FRAME_PY = 2, 598.0
+
+
+def tier_py(kind, n):
+    if kind == 'front':
+        rest = np.interp(np.linspace(0, 1, max(n - FRAME_LINES, 1)), [0, 0.35, 0.7, 1], [1127.0, 993.0, 870.0, 772.0])
+        return list(np.r_[np.full(min(FRAME_LINES, n), FRAME_PY), rest][:n])
+    return list(np.linspace(993.0, 1127.0, n))
+
+
+def part_row(col, tr, sd):
+    """The scalp along x = sd * PART_HALF_MM from the forehead over the top to the nape, with arc length from the
+    hairline (mm)."""
+    th = np.radians(np.linspace(-10, 250, 1400))
+    D = np.stack([np.zeros_like(th), -np.cos(th), np.sin(th)], 1); S = col.surface(D)
+    for _ in range(3):
+        D = S - GD.HC; D[:, 0] = sd * FL.PART_HALF_MM * MM; S = col.surface(D)
+    S[:, 0] = sd * FL.PART_HALF_MM * MM
+    # drop the radius map's dropouts at the pole (points that fall back to the head's centre)
+    r = np.linalg.norm(S - GD.HC, axis=1); S = S[r > 0.7 * np.median(r)]
+    for _ in range(3):
+        mid = np.r_[S[:1], 0.5 * (S[:-2] + S[2:]), S[-1:]]
+        S = S[np.linalg.norm(S - mid, axis=1) < 5 * MM]
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
+    s0 = np.interp(tr, S[:300, 2], s[:300])
+    return S, (s - s0) / MM
+
+
+def nape_s(roots, S, s_mm):
+    """Arc length of the nape hairline on the part row: the lowest scalp root near the midline at the back."""
+    back = roots[(np.abs(roots[:, 0]) < 0.03) & (roots[:, 1] > 0.05)]
+    zn = back[:, 2].min()
+    k = np.where((S[:, 1] > 0) & (S[:, 2] <= zn))[0]
+    return s_mm[k[0]] if len(k) else s_mm[-1]
+
+
+def lay(col, r0, n0, sd):
+    """The line on the head: from the root, sideways off the part and down with gravity on the hair's shell, until a
+    straight fall no longer meets the shell (it leaves the head there). Returns the points on the head."""
+    lat = np.array([sd, 0.0, 0.0]); down = np.array([0.0, 0.0, -1.0])
+    gap = lambda p: GD.shell_mm(p[2]) * MM
+    d0 = lat - n0 * (lat @ n0); d0 /= np.linalg.norm(d0)
+    P = [r0, r0 + n0 * 0.6 * gap(r0) + d0 * 0.4 * gap(r0)]
+    s, d = 0.0, d0
+    for _ in range(400):
+        p = P[-1]; D = p - GD.HC; nr = D / np.linalg.norm(D)
+        w = np.exp(-s / (SIDE_FADE_MM * MM))
+        g = w * lat + down
+        g -= nr * (g @ nr)
+        if np.linalg.norm(g) < 1e-6: g = d
+        d = 0.6 * d + 0.4 * g / np.linalg.norm(g); d /= np.linalg.norm(d)
+        q = p + d * STEP_MM * MM
+        Rh, r = col.head_r(q - GD.HC)
+        if r < Rh + gap(q):
+            q = GD.HC + (q - GD.HC) / r * (Rh + gap(q))            # rests on the shell
+        s += np.linalg.norm(q - p); P.append(q)
+        f = q + down * 6 * MM; Rf, rf = col.head_r(f - GD.HC)
+        if rf >= Rf + gap(f) and q[2] < GD.HC[2]:
+            break                                               # a straight fall from here misses the head: it leaves
+    return np.array(P)
+
+
+def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
+    """guides.hang (inextensible ropes under gravity, pushed out of head and body, on the lifted shell over the head),
+    with the held points given per rope: the line laid on the head stays as laid, only the fall below it hangs.
+    2500 passes: at guides.hang's 400 a 90-node rope was still swinging (end 157 mm behind its rest; settled by 2000)."""
+    P = Pinit.copy(); Pp = P.copy()
+    g = np.array([0, 0, -1.0]) * 2e-4
+    L = np.linalg.norm(np.diff(Pinit, axis=1), axis=2)
+    free = (~held).astype(float)[..., None]
+    for _ in range(it):
+        V = (P - Pp) * 0.96; Pp = P.copy()
+        acc = g[None, None] + (bias[:, None] * 2e-4 if bias is not None else 0)
+        P += (V + acc) * free
+        for _ in range(4):
+            d = P[:, 1:] - P[:, :-1]; l = np.linalg.norm(d, axis=2) + 1e-12
+            corr = d * (0.5 * (l - L) / l)[..., None]
+            fa = free[:, :-1]; fb = free[:, 1:]; tot = np.maximum(fa + fb, 1e-9)
+            P[:, :-1] += corr * 2 * fa / tot
+            P[:, 1:] -= corr * 2 * fb / tot
+        c = clear if flare is None else clear + flare[:, None] * GD.bump(P[..., 2])
+        c = np.maximum(c, GD.shell_mm(P[..., 2]) * MM * (P[..., 2] > GD.SHELL_Z[0]))
+        P = np.where(held[..., None], Pinit, col.push(P, c))
+    return P
+
+
+def ropes(col, heads, roots, zend, kind):
+    """guides.long_guides' start ropes from where each line leaves the head: the front hair in front of the shoulder,
+    spread from the neck (face side) to the shoulder's edge (crown side) (REF: the photo's front hair lies from hem x
+    0.20 H by the neck out to sflick 0.71 H), the back hair down the back; then hung, cut to its layer and flicked."""
+    n = len(heads)
+    sd = np.sign([h[-1][0] for h in heads])
+    u_init = np.linspace(0, 1, n) if n > 1 else np.zeros(1)
+    G, held = [], []
+    for i, H in enumerate(heads):
+        H = GD.resample(H); lv = H[-1]
+        if kind == 'back':
+            xs = np.clip(lv[0] * 1.3, -0.55, 0.55)
+            cps = [lv, np.array([lv[0] * 1.15, max(lv[1], 0.0) + 0.12, 0.45]), np.array([xs, 0.30, -0.35]), np.array([xs, 0.30, zend[i] - 0.4])]
+        else:
+            xs = 0.24 + 0.40 * u_init[i]
+            cps = [lv, np.array([sd[i] * max(abs(lv[0]) + 0.06, 0.43), min(lv[1], 0.0) - 0.05, 0.40]), np.array([sd[i] * xs, -0.36, -0.30]),
+                   np.array([sd[i] * xs, -0.46, zend[i] - 0.4])]
+        T = GD.resample(GD.catmull(cps, 16))
+        C = np.r_[H, T[1:]]; G.append(C); held.append(len(H))
+    N = max(len(c) for c in G)
+    P = np.stack([np.r_[c, c[-1] + np.outer(np.arange(1, N - len(c) + 1) * GD.SEG, [0, 0, -1])] for c in G])
+    Hm = np.zeros(P.shape[:2], bool)
+    for i, k in enumerate(held): Hm[i, :k] = True
+    clear = np.full(P.shape[:2], GD.LAYER_MM[1] * MM)             # these are the top (outer) layer: the hair's bulk is under them
+    if kind == 'back':
+        bias = np.c_[np.zeros(n), np.full(n, 0.04), np.zeros(n)]; flare = None
+    else:
+        bias = np.c_[np.zeros(n), np.full(n, -0.06), np.zeros(n)]; flare = np.full(n, GD.FLARE_EXTRA)
+    P = hang(P, Hm, col, clear, bias=bias, flare=flare)
+    out = []
+    for i in range(n):
+        C = P[i]
+        below = np.where(C[:, 2] < zend[i])[0]; below = below[below > held[i]]
+        C = C[:below[0] + 1] if len(below) else C
+        nf = max(int(GD.TIP_LEN / GD.SEG), 3)          # guides.long_guides' flick: the end out and up (round brush). STYLE
+        if len(C) > nf + 4:
+            o = np.array([C[-1, 0], C[-1, 1] - (0.05 if kind == 'back' else 0.0), 0.0]); o /= np.linalg.norm(o) + 1e-9
+            w = np.linspace(0, 1, nf) ** 2
+            C = C.copy(); C[-nf:] += (w[:, None] * (o[None] * 0.9 + np.array([0, 0, 0.5]))) * GD.TIP_LEN * 0.55
+        out.append(C)
+    return out
+
+
+def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y):
+    from scipy.spatial import cKDTree
+    G, R, SD, INFO = [], [], [], {}
+    tree = cKDTree(roots)
+    for sd in (-1, 1):
+        S, s_mm = part_row(col, tr, sd)
+        sn = nape_s(roots, S, s_mm)
+        ss = np.arange(bang_apex_s + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
+        sets = {'front': ([], [], []), 'back': ([], [], [])}
+        for sr in ss:
+            r0 = np.array([np.interp(sr, s_mm, S[:, c]) for c in range(3)])
+            n0 = nrm[tree.query(r0)[1]]
+            u = (sr - bang_apex_s) / (sn - bang_apex_s)
+            H = lay(col, r0, n0, sd)
+            # the front section is in front of the ear-to-ear parting over the crown (salon sectioning, Pivot Point
+            # Fundamentals): it falls in front of the shoulder, as the photo's hair does; behind it, the back section
+            kind = 'front' if r0[1] < ear_y else 'back'
+            sets[kind][0].append(H); sets[kind][1].append(r0); sets[kind][2].append(u)
+        for kind, (Hs, Rs, U) in sets.items():
+            if not Hs: continue
+            Z = [to_z(py) for py in tier_py(kind, len(Hs))]
+            G += ropes(col, Hs, Rs, np.array(Z), kind); R += Rs; SD += [sd] * len(Rs)
+        INFO[str(sd)] = dict(lines=len(ss), front=len(sets['front'][0]), back=len(sets['back'][0]), nape_s_mm=round(float(sn), 1))
+    return G, R, SD, INFO
+
+
+def main():
+    import argparse, inspect
+    ap = argparse.ArgumentParser(); [ap.add_argument(n) for n in ('headmesh', 'body', 'ref', 'bangs', 'out')]; ap.add_argument('--cache', required=True)
+    a = ap.parse_args()
+    sheet = json.load(open(a.ref))
+    parts = SC.cached(a.cache, 'head', ['v1', os.path.getsize(a.headmesh), os.path.getmtime(a.headmesh)], lambda: GD.load_head(a.headmesh))
+    head = GD.measure_head(parts[0]); tr = head['trichion']
+    B = np.load(a.body); bv = B['body_v'] / GD.M_PER_HH
+    col = SC.cached(a.cache, 'collider', [SC.fn_key(GD.head_map), SC.fn_key(GD.body_map), SC.arr_key(parts[0][0], bv)], lambda: GD.Collider(GD.head_map(parts), GD.body_map(bv)))
+    roots, nrm = SC.cached(a.cache, 'scalp', [SC.fn_key(GD.scalp), SC.fn_key(GD.hairline_z), tr, SC.arr_key(parts[0][0])], lambda: GD.scalp(parts, col, tr))
+    L = sheet['landmarks']; yap, ych = L['bang_apex'][1], L['chin'][1]
+    to_z = lambda py: tr * (1 - (py - yap) / (ych - yap))                      # nested.to_hh's height
+    src = inspect.getsource(sys.modules[__name__])
+    ear_y = float(np.r_[parts[3][0][:, 1], parts[4][0][:, 1]].mean())          # the ears' centre, front to back
+    G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), tr, ear_y, SC.arr_key(roots)],
+                               lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y))
+    d = dict(np.load(a.bangs))
+    gb = d['guides']; nb = len(gb)
+    m = max(gb.shape[1], max(len(c) for c in G)); A = np.full((nb + len(G), m, 3), np.nan)
+    A[:nb, :gb.shape[1]] = gb
+    for i, c in enumerate(G): A[nb + i, :len(c)] = c * GD.M_PER_HH
+    d['guides'] = A
+    d['part'] = np.r_[d['part'], np.ones(len(G), int)]
+    d['side'] = np.r_[d['side'], SD]
+    d['roots'] = np.r_[d['roots'], np.array(R) * GD.M_PER_HH]
+    os.makedirs(a.out, exist_ok=True)
+    np.savez_compressed(os.path.join(a.out, 'guides.npz'), **d)
+    info['times'] = SC.report() if hasattr(SC, 'report') else None
+    json.dump(info, open(os.path.join(a.out, 'layers.json'), 'w'), indent=1)
+    print(json.dumps(info))
+
+
+if __name__ == '__main__':
+    main()
