@@ -1,0 +1,123 @@
+# The Warden's messy low bun, grown from a 3D reference model's hair cards ("Messy Low Bun Female Hairstyle",
+# CliffUnderside, CC BY 4.0; build thread "Build updo from fresh 3D reference", PR #111). Every value is the tools'
+# value at b17 (2026-12-07), the render John asked to reproduce, so this file reproduces b17's strands exactly.
+schema: emberwood-hair-style/1
+style: warden-messy-low-bun
+family: ref3d
+title: Messy low bun, centre part, wisps at the face and nape
+
+inputs:
+  model: hair-rebuild/updo-3dref/refA/model/messy_low_bun.glb              # the reference model (cards and its head)
+  head: hair-rebuild/ponytail-roots/cache/warden-head.json.gz               # the creator's Warden head (scalp field)
+  skin: hair-rebuild/updo-3dref/head/warden-head-bodyneck.json.gz           # her skin as a mesh with her Blender body's neck
+  reference: tools/hair/updo3d/refA_ratios.json                             # measure_ref.py's sheet of the reference's ratios
+  refviews: hair-rebuild/updo-3dref/refA/views                              # the reference's own renders, for the sheets
+  anchor: hair-rebuild/updo-3dref/refA/anchor-s07                           # the registration renders the sheets crop by
+
+reference:
+  tolerance: {v: 0.005, flag: TOOL, src: "the measure stage's tolerance, as the other families"}
+  ratios:
+    _flag: MEASURED
+    _src: "refA renders, measure_ref.py (tools/hair/updo3d/refA_ratios.json), unit chin to crown"
+    hair_width_front: 0.7143
+    part_offset_from_centre: 0.102
+    bun_width_back: 0.3724
+    bun_height_back: 0.3775
+    bun_depth_side: 0.3439
+    bun_centre_above_chin: 0.2099
+    bun_centre_behind_ear: 0.4462
+    bun_bottom_above_chin: 0.0053
+
+cards:
+  spacing_mm: {v: 2.5, flag: MEASURED, src: "refguides: the guide spacing across a card (the cards' strand width in the atlas)"}
+  alpha_min: {v: 0.35, flag: MEASURED, src: "refguides: the atlas alpha where a strand's edge is"}
+  loose_cover: {v: 0.45, flag: MEASURED, src: "refguides: an atlas island under this full is wispy (loose)"}
+  solid_cover: {v: 0.6, flag: MEASURED, src: "refguides: an island at least this full is a solid lock"}
+  along_mm: {v: 2.0, flag: TOOL, src: "refguides: the step along a card"}
+  min_run_mm: {v: 12.0, flag: TOOL, src: "refguides: shorter runs are not strands"}
+  bun_wisp_min_mm: {v: 80.0, flag: MEASURED, src: "nape baby-hair cards run 24-45 mm, the bun's own wisp cards 119-276 mm (b08)"}
+  wisp:
+    ridge: {v: 0.3, flag: MEASURED, src: "refguides: a column at least this full along the card is a strand's ridge"}
+    sep_mm: {v: 1.2, flag: MEASURED, src: "refguides: ridges nearer than this are one strand"}
+    reach_mm: {v: 1.2, flag: MEASURED, src: "refguides: a ridge's track moves at most this far per 2 mm row"}
+    gap_mm: {v: 14.0, flag: MEASURED, src: "refguides: breaks in a strand's alpha bridged up to this"}
+    smooth_mm: {v: 16.0, flag: SOURCED, src: "refguides: under half the 4.5 cm a lone hair holds a shape over (ponytail recipe)"}
+
+fit:
+  model_chin_y: {v: 1.567, flag: MEASURED, src: "the reference model's chin height in its own units (refA.json)"}
+  icp_iters: {v: 50, flag: TOOL, src: "refguides skin_fit"}
+  skin_sigma_mm: {v: 12.0, flag: SOURCED, src: "a hair on skin follows the skin's shape, not its triangles (refguides)"}
+  skin_reach_mm: {v: 15.0, flag: DRAFT, src: "a hair point takes the skin field within about this"}
+  skin_max_mm: {v: 40.0, flag: DRAFT, src: "the skin field's clamp"}
+  warp_sigma_rad: {v: 0.14, flag: DRAFT, src: "the skull-only fit's field width (unused with the skin fit)"}
+  warp_max_mm: {v: 12.0, flag: DRAFT, src: "the skull-only fit's clamp (unused with the skin fit)"}
+
+inner:
+  roots: {v: 16000, flag: DRAFT, src: "UPDO_ROOTS: the inner layer's scalp roots (each drawn 6 times in Blender)"}
+  step_mm: {v: 3.0, flag: TOOL, src: "reflayers: the step a hair grows by"}
+  max_mm: {v: 420.0, flag: MEASURED, src: "reflayers: the longest strand of the reference's cards"}
+  flow_k: {v: 16, flag: TOOL, src: "reflayers: card points the flow is averaged over"}
+  far_mm: {v: 28.0, flag: DRAFT, src: "reflayers: no card within this, no flow"}
+  rise_mm: {v: 15.0, flag: SOURCED, src: "hair is laid flat within 1-2 cm of its follicle (ranger-foundations)"}
+  layer_min: {v: 0.12, flag: DRAFT, src: "reflayers"}
+  smooth_mm: {v: 24.0, flag: SOURCED, src: "a lone hair holds a shape over about 45 mm (ponytail recipe)"}
+  bun_stop: {v: 0.8, flag: MEASURED, src: "a hair from outside the bun ends in its outer turns (reference bun sections)"}
+  bun_stop_under: {v: 0.55, flag: MEASURED, src: "a hair rooted under the bun ends under its base"}
+  to_bun_reach: {v: 2.5, flag: DRAFT, src: "with no card near, a hair this many bun radii away heads for the bun"}
+  nape:
+    line_z: {v: 0.236, flag: MEASURED, src: "the reference's nape hairline (b09 root map)"}
+    line: {v: [[1.85, 0.28], [2.30, 0.236], [3.15, 0.236]], flag: MEASURED, src: "the nape hairline by angle round the head"}
+    from_th: {v: 1.78, flag: MEASURED, src: "the nape roots start behind the ear"}
+    full_th: {v: 1.92, flag: MEASURED, src: "and are full from here"}
+    lift_mm: {v: 4.0, flag: MEASURED, src: "the reference's nape cards lie within 4 mm of the skin"}
+
+hairs:
+  drawn_mm: {v: 0.18, flag: CALIBRATED, src: "the card ink's hair count at this width (b10)"}
+  shaft_mm: {v: 0.08, flag: SOURCED, src: "a human shaft is 80 um [LS20]"}
+  cap_cover: {v: 3.3, flag: CALIBRATED, src: "outer layer 4 hairs deep (exp(-4) = 2% open) against 1.2 from the ink: b14 layer render"}
+  end_stagger_mm: {v: 40.0, flag: MEASURED, src: "neighbouring card strands start 18.5 and end 23.2 mm apart"}
+  end_max_share: {v: 0.35, flag: DRAFT, src: "reflayers"}
+  root_on_skin_mm: {v: 2.0, flag: TOOL, src: "a strand starting this near the skin grows from it"}
+
+bun:
+  shells: {v: [0.86, 0.72, 0.58], flag: MEASURED, src: "the reference bun's inner wraps (bun sections)"}
+  settle_clear_mm: {v: 2.0, flag: DRAFT, src: "the bun rests a few hairs' depth off the skin"}
+  settle_max_deg: {v: 25.0, flag: DRAFT, src: "the most the bun may swing down"}
+
+finish:
+  brush:
+    clear_mm: {v: 0.5, flag: JOHN, src: "John 2026-12-07 'push in the inner layer more' (about six 80 um shafts)"}
+    reach_mm: {v: 30.0, flag: DRAFT, src: "a wisp nearer the neck than this falls onto it"}
+    top_z: {v: 0.30, flag: MEASURED, src: "the earlobe's height (EAR_BOTTOM 0.365) less a margin"}
+    ramp_mm: {v: 20.0, flag: DRAFT, src: "a rooted hair keeps its root"}
+    bun_fade: {v: 0.15, flag: DRAFT, src: "the pull fades out where hair enters the bun"}
+  min_bend_mm: {v: 5.0, flag: SOURCED, src: "a tight curl is about 10 mm across; sharper is a broken strand (John b15)"}
+  eye_margin_mm: {v: 2.0, flag: JOHN, src: "John 2026-12-07 'remove the strands crossing the eye'; margin over the 0.8 mm noise"}
+
+render:
+  layers:
+    _src: "build.REF: how Blender draws each layer (clump, noise, profile)"
+    cap: {v: {dup: 0, dup_mm: 2.0, trim_mm: 0.0, clump_mm: 8.0, clump: 0.35, clump_shape: 0.5, noise_mm: 0.5, noise_scale: 18.0, frizz_mm: 0.0, radius_mm: 0.04}, flag: SOURCED, src: "radius 0.04 mm: an 80 um shaft [LS20]; clumping DRAFT"}
+    bun: {v: {dup: 0, dup_mm: 2.2, trim_mm: 0.0, clump_mm: 7.0, clump: 0.35, clump_shape: 0.5, noise_mm: 0.6, noise_scale: 18.0, frizz_mm: 0.0, radius_mm: 0.09}, flag: CALIBRATED, src: "the card ink's count at 0.18 mm"}
+    under: {v: {dup: 5, dup_mm: 1.2, clump_mm: 8.0, clump: 0.4, clump_shape: 0.5, noise_mm: 0.5, noise_scale: 18.0, frizz_mm: 0.0, radius_mm: 0.04}, flag: SOURCED, src: "an 80 um shaft [LS20]"}
+    free: {v: {dup: 0, dup_mm: 0.8, trim_mm: 0.0, clump_mm: 0.0, clump: 0.0, clump_shape: 0.5, noise_mm: 0.8, noise_scale: 18.0, frizz_mm: 0.0, radius_mm: 0.09}, flag: CALIBRATED, src: "the card ink's count at 0.18 mm"}
+
+look:
+  views: sideL,back34L,back
+  size: {v: 600, flag: TOOL, src: "the sheets' tile"}
+  samples: {v: 64, flag: TOOL, src: "clay draft"}
+
+gauges:
+  fit:
+    icp_median_mm: {v: 5.0, flag: DRAFT, src: "b11 fit 3.5 mm"}
+    pitch_abs_deg: {v: 10.0, flag: DRAFT, src: "b11 pitch -6.7 deg"}
+    bun_centre_tol_hh: {v: 0.02, flag: DRAFT, src: "4 mm of the reference's bun height"}
+  hair:
+    worst_turn_deg: {v: 35.0, flag: DERIVED, src: "a 5 mm bend over a 2 mm step turns 26.5 deg, plus the resampling"}
+    nape_p90_mm: {v: 3.0, flag: JOHN, src: "John 'not brushing the neck': b15 reads 2.2"}
+    inner_under_share: {v: 0.95, flag: JOHN, src: "John 'lying over not under': b14 reads 0.99"}
+  look:
+    inner_front_max: {v: 0.40, flag: JOHN, src: "John 'lying over not under': 55-70% before, 27-36% after (b14)"}
+  allow_fail: {}
+
+approved: {}
