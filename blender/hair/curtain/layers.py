@@ -493,7 +493,18 @@ def end_turn(col, C, u, R_mm, deg):
             ax /= na
             t = t * np.cos(dth) + np.cross(ax, t) * np.sin(dth) + ax * (ax @ t) * (1 - np.cos(dth))
         P.append(P[-1] + t * seg)
-    P = col.push(np.array(P), 3 * MM)
+    P = np.array(P)
+    if P[-1, 1] < 0 and C[i0, 1] < 0:                    # h49: in front, clear the body forward only (a radial push
+        for _ in range(60):                              # threw some turned ends outward, 78 deg corners)
+            Q = col.push(P, 3 * MM); bad = np.linalg.norm(Q - P, axis=1) > 1e-5
+            if not bad.any(): break
+            P[bad, 1] -= 2 * MM
+        y = P[:, 1]
+        for _ in range(30):
+            ys = y.copy(); ys[1:-1] = 0.5 * y[1:-1] + 0.25 * (y[:-2] + y[2:]); y = np.minimum(y, ys)
+        y = y + np.linspace(1, 0, len(y)) ** 2 * (C[i0, 1] - y[0]); P[:, 1] = np.minimum(P[:, 1], y)
+    else:
+        P = col.push(P, 3 * MM)
     return np.r_[C[:i0], P]
 
 
@@ -619,6 +630,44 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0):
     return out, L_top, np.array(tips), np.array(tiers)
 
 
+# h49 (John, strokes on h48's front view over the hair from the cheek to the collarbone, both sides: "straighten and
+# bend this part"). Measured on h48's built hair: settled, the front hair slants out over the shoulder, its inner edge
+# from x 72 mm at z 60 to 87 at z -60 and 125 at z -100 (the shoulder's slope pushes it out), where the photo's inner
+# edge runs straight down at 80 to 88 mm from z 10 to z -58 and only then bends in (A_TAIL). So below where it leaves
+# the head each front line now keeps the x it has there (straight down in the front view, eased in over
+# STRAIGHT_EASE_MM), and is brought forward, in front of the shoulder and chest, only as far as the body's clearance
+# needs (hair combed in front of the shoulder). The inward bend is the tier's end arc (h48). John's stroke; REF check
+# against the photo's inner edge.
+STRAIGHT_EASE_MM = 30.0
+
+
+def straighten_front(col, C, z_rel):
+    k = np.where(C[:, 2] < z_rel)[0]
+    if len(k) < 6:
+        return C
+    i0 = int(k[0]); C = C.copy()
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C[i0:], axis=0), axis=1))]
+    w = np.clip(s / (STRAIGHT_EASE_MM * MM), 0, 1); w = w * w * (3 - 2 * w)
+    x0, y0 = C[i0, 0], min(C[i0, 1], 0.0)
+    seg = float(np.median(np.linalg.norm(np.diff(C, axis=0), axis=1)))
+    P = np.stack([np.full(len(s), x0), np.full(len(s), y0), C[i0, 2] - np.arange(len(s)) * seg], 1)   # a plumb line
+    P[:, 0] = C[i0:, 0] + w * (x0 - C[i0:, 0]); P[:, 1] = C[i0:, 1] + w * (y0 - C[i0:, 1])
+    P[:, 2] = C[i0:, 2] + w * (P[:, 2] - C[i0:, 2])
+    cl = BODY_CLEAR_MM * MM
+    for _ in range(80):                                  # forward only, until clear of head and body
+        Q = col.push(P, cl); bad = np.linalg.norm(Q - P, axis=1) > 1e-5
+        if not bad.any(): break
+        P[bad, 1] -= 2 * MM
+    y = P[:, 1].copy()
+    for _ in range(40):                                  # the forward envelope, smoothed (never back into the body)
+        ys = y.copy(); ys[1:-1] = 0.5 * y[1:-1] + 0.25 * (y[:-2] + y[2:]); y = np.minimum(y, ys)
+    for _ in range(10):
+        y[1:-1] = np.minimum(y[1:-1], 0.5 * y[1:-1] + 0.25 * (y[:-2] + y[2:]) + 0.0)
+    P[:, 1] = y
+    C = bridge_front(np.r_[C[:i0], P], z_rel)            # no steps in depth: the forward hull of the side profile
+    return GD.resample(C, seg)
+
+
 def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, red, bang_roots, bang_gr):
     from scipy.spatial import cKDTree
     G, R, SD, INFO = [], [], [], {}
@@ -660,6 +709,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         heads = [g[0] for g in G[nf0:]]; lens = [g[1] for g in G[nf0:]]
         hung = ropes(col, heads, R[nf0:], np.full(len(heads), to_z(1127.0) - 0.3), 'front', natural=True)
         for j, (C, L) in enumerate(zip(hung, lens)):
+            C = straighten_front(col, C, heads[j][-1, 2])
             sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
             G[nf0 + j] = C[:max(int(np.searchsorted(sC, L)) + 1, 8)]
         edge = edge_lines(col, roots, nrm, bang_roots[np.sign(bang_roots[:, 0]) == sd], G[nf0], R[nf0], *bang_gr[sd])
