@@ -327,6 +327,9 @@ LAYERS = dict(neighbors=4, clump1=dict(mm=24.0, factor=1.0, shape=0.6, tip_mm=0.
               cut_frac=0.35, free_mm=90.0, cut_pow=2.0, stray=0.06, noise_mm=0.6, noise_scale=10.0, radius_mm=0.04)
 
 
+BACK_LOCK = 0.3
+
+
 def hair_layers(bpy, d, P=LAYERS):
     want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
     groups = {g.name: g for g in bpy.data.node_groups if g.name in want}
@@ -339,14 +342,23 @@ def hair_layers(bpy, d, P=LAYERS):
         gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         cr = d['layer_roots'][d['layer_side'] == sd]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
-        rr = np.random.default_rng(900 + (sd > 0))
+        # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
+        # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
+        # right 41% thinner at x 40 to 70 mm in front of the shoulder (z -60 to -180) with mirrored guides.
+        rr = np.random.default_rng(901)          # her left's draws (John's good side)
         keep = (rr.random(len(cr)) >= P['stray']).astype(float)
         cut = P['cut_frac'] * P['free_mm'] * rr.random(len(cr)) ** P['cut_pow'] / 1000
-        c0 = clump_index(cr, P['clump1']['mm'], 910 + (sd > 0)); cut[np.unique(c0)] = 0.0
+        c0 = clump_index(cr, P['clump1']['mm'], 911); cut[np.unique(c0)] = 0.0
         for k, key in enumerate(('clump1', 'clump2')):
             at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
-            at.data.foreach_set('value', (c0 if k == 0 else clump_index(cr, P[key]['mm'], 920 + (sd > 0))).astype(np.int32))
-        for an, vals in (('cut', cut), ('keep', keep)):
+            at.data.foreach_set('value', (c0 if k == 0 else clump_index(cr, P[key]['mm'], 921)).astype(np.int32))
+        # h67 (John: "fix the spiky back"). On the back the lock clump (24 mm gathered fully to a point, h52's front locks
+        # from layered2.png) turned every layer's end into a spike. The back of a long layered cut is point-cut to soft
+        # ends and keeps its weight at the perimeter (Sam Villa's long layering; hairfinder "How to layer long hair"),
+        # so behind the shoulder section the lock gathers only BACK_LOCK of the way (fading in from y 40 to 70 mm,
+        # just behind h59's band). The front's locks are unchanged. BACK_LOCK EXPERIMENTAL.
+        lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
+        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
@@ -371,6 +383,8 @@ def hair_layers(bpy, d, P=LAYERS):
                 cn.inputs[kk].default_value = v
             Lk.new(o, cn.inputs[0])
             fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = c['factor']; Lk.new(nattr('keep'), fm.inputs[1])
+            if k == 0:
+                fw = N.new('ShaderNodeMath'); fw.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fw.inputs[0]); Lk.new(nattr('lockw'), fw.inputs[1]); fm = fw
             Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
         nz = N.new('GeometryNodeGroup'); nz.node_tree = groups['Hair Curves Noise']
