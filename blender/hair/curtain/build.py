@@ -320,7 +320,10 @@ def hair_bangs(bpy, d, P=HAIR):
 # h37 (John: "Build the hair now"): the long layers from layers.py's lines (part 1), one hair object per side, the same
 # node chain as the bangs' sharp ends (h32: two clump sizes on an explicit guide index, strays, the thinned cut), so
 # the long hair's ends finish the way John accepted on the bangs. Clumps larger on long hair: EXPERIMENTAL.
-LAYERS = dict(neighbors=4, clump1=dict(mm=14.0, factor=0.8, shape=0.5, tip_mm=1.0), clump2=dict(mm=4.0, factor=0.5, shape=0.6, tip_mm=0.4),
+# h52 (John: "Add the inward curving locks now"): the reference's layer ends are separate locks 20 to 30 mm wide where
+# they start, each tapering to a point. clump1 is that lock: roots within 24 mm gathered fully onto their centre hair
+# toward the tip (was 14 mm at 0.8, which read as a soft feathered edge). Width REF (layered2.png); shape EXPERIMENTAL.
+LAYERS = dict(neighbors=4, clump1=dict(mm=24.0, factor=1.0, shape=0.6, tip_mm=0.8), clump2=dict(mm=4.0, factor=0.5, shape=0.6, tip_mm=0.4),
               cut_frac=0.35, free_mm=90.0, cut_pow=2.0, stray=0.06, noise_mm=0.6, noise_scale=10.0, radius_mm=0.04)
 
 

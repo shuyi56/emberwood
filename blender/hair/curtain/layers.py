@@ -625,7 +625,15 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None):
         if ti == len(levels):                            # h47: hung straight, the drawn lengths overshoot the photo's hem
             b = np.where(C[:, 2] < z_hem)[0]; b = b[b > 8]
             if len(b): C = C[:b[0] + 1]
-        if fwd[len(out)]:                                # its curve is the reference's own: no end arc added
+        if fwd[len(out)]:
+            # h52 (John: "Add the inward curving locks now from the front"). layered2.png: in front of the shoulder
+            # the layers above the hem end in separate locks hooked in toward the neck and chest (at z -75, -140 and
+            # -210 mm), each 20 to 30 mm wide where it leaves the mass and tapering to a point, its last 50 to 95 mm
+            # turning in 50 to 60 deg: the same arc as curtain.jpg's in-turned tiers (TURN_R_MM, TURN_DEG, h48). The
+            # hem keeps the long sweep to the V. The lock itself (width, point) is build.py's LAYERS clump.
+            if ti < len(levels):
+                sx = np.sign(C[-1, 0]) if abs(C[-1, 0]) > 1e-6 else 1.0
+                C = end_turn(col, C, np.array([-sx, 0.15, -0.35]), TURN_R_MM, TURN_DEG)
             out.append(C); tips.append(C[-1, 2]); tiers.append(ti); continue
         tip = C[-1]; sx = np.sign(tip[0]) if abs(tip[0]) > 1e-6 else 1.0
         if ti < OUT_TIERS:
