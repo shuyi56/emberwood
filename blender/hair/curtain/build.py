@@ -85,7 +85,7 @@ HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5),
             # "a deep point cut into the ends of skinny sections"): the hair outside the locks is cut back up to 'deep'
             # mm (random, so the edge stays soft) and the lock hairs keep their full length, so they stand out as points;
             # then each lock's last 'curl_mm' flicks up by 'curl_deg' (the photo's locks turn up at the tip).
-            locks=dict(n=8, r=3.5, factor=0.95, shape=0.85, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=0.0, front_cut=45.0))
+            locks=dict(n=0, r=3.5, factor=0.95, shape=0.85, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=0.0, front_cut=45.0))
 # h28 (John: wispy ends like the reference): the side locks' tips no longer meet in one point: tip spread 3 mm and
 # each lock hair cut back up to 10 mm (random), so the point breaks into staggered wisps.
 LOCK_WISP = dict(tip_mm=3.0, cut_mm=10.0)
@@ -96,6 +96,8 @@ LOCK_WISP = dict(tip_mm=3.0, cut_mm=10.0)
 LOCK_WISP = dict(tip_mm=1.0, cut_frac=0.35, free_mm=60.0, cut_pow=2.0, stray=0.08)
 # h29, John: "the gather is too strong, less like rods": the side locks' clump factor 1.0 -> 0.6 and shape 0.9 -> 0.6
 # (the group's own default is 0.5), so a lock draws its hairs together only partly and mostly near the end.
+# h31, John: "get rid of the spiky ends". The outer locks' thin upward horns are off (n 8 -> 0); the sheet goes back
+# to its h17 10 mm random trim; the front locks (front_locks.py) stay.
 # h25: the h24 front lock (front_r 5) curled back up inside the curtain; off. The front flicks are front_locks.py.
 # h22, John on h21: "more upwards flick". The locks' end turn doubled, 35 -> 70 deg over the same 30 mm (a quarter turn
 # of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
@@ -149,6 +151,9 @@ def lock_weights(d, sd, cr, L):
     """Per child root: its weight in a lock (1 at the centre, falling to 0 at r mm) and 1 on each lock's centre."""
     G, S, R = d['guides'], d['side'], d['roots']
     gi = np.where(S == sd)[0]
+    if L['n'] == 0:                                   # h31: no outer locks
+        z = np.zeros(len(cr))
+        return z, z, np.arange(len(cr)), z.astype(bool)
     # h21c: spread the locks by where they END, not where they grow (spread by root, all four ended on the bell's tip):
     # farthest-point over the guides' tips in the front view, from the outermost; each lock's centre is the child
     # root nearest its guide's root
@@ -197,7 +202,8 @@ def hair_bangs(bpy, d, P=HAIR):
         lw, lg, lgi, lfw = lock_weights(d, sd, cr, P['locks'])
         at = me.attributes.new('lock_gidx', 'INT', 'POINT'); at.data.foreach_set('value', lgi.astype(np.int32))
         rr = np.random.default_rng(P['locks']['seed'] + 7 + (sd > 0))
-        cut = (1 - lw) * (rr.uniform(0.0, 1.0, len(cr)) * P['locks']['deep'] + rr.uniform(0, P['trim_mm'], len(cr)) * 0) / 1000
+        deep = P['locks']['deep'] if P['locks']['n'] else P['trim_mm']     # h31: no locks, the sheet's h17 10 mm random trim
+        cut = (1 - lw) * (rr.uniform(0.0, 1.0, len(cr)) * deep + rr.uniform(0, P['trim_mm'], len(cr)) * 0) / 1000
         cut = np.where(lfw, P['locks']['front_cut'] / 1000, cut)
         lw = lw * (rr.random(len(cr)) >= LOCK_WISP['stray']) + (lg > 0)      # strays leave the lock (its centre never does)
         lw = np.clip(lw, 0, 1)
