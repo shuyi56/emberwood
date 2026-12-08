@@ -257,6 +257,81 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 ## Hair
 
+### Growth follows the flow: `hair/growth_follow.py`
+
+Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what
+angle, at 2 to 95% of their length, per fall. Run it after any change to the growth (`photo_render.strands`,
+`render.grow_children`) or to the stages laid on it. Target: under 1 mm and under 10 degrees (median) everywhere.
+Round 52 it read 57 degrees at the fringe's roots; with the fringe grown along its own flow line it reads 2 to 8.
+
+```
+python3 tools/gauges/hair/growth_follow.py HEAD.json.gz CACHE [layers,noise]
+```
+
+### Join cover: `hair/join_cover.py`
+
+**What it is for.** The interface between two sets of hair combed opposite ways (a fringe and the hair swept back from
+it). Both sets leave the line between them, so cover is thinnest there, and hair that lies under the scalp cap is not
+seen at all. A ridge or dark band across the head at a join is usually one of these, not the shading.
+
+**In and out.** A head and a Face Creator strand asset (`bangs_creator_asset.py`). Rows across the join in three slabs,
+each with `cover` (layers of hair over the scalp), `outer` (the surface's height, mm) and `buried` (the share of hair
+under the cap), then the worst cover and the buried share within `--band-mm` of the join.
+```
+python3 tools/gauges/hair/join_cover.py HEAD.json.gz ASSET.json [--cap-mm 0.4] [--band-mm 12]
+```
+
+**Trouble.** Cover under 1 over more than a few mm; buried over 0.1; a step in `outer` over 2 mm between rows. On the
+Warden's swept ponytail: cover 0.30 and buried 0.36 before the join work, 1.10 and 0.001 after.
+
+**Misses.** What the join looks like lit: a covered join can still read as a line if the two directions catch the
+light differently. Check the render from above as well.
+
+**Grounded in.** Counting: cover is root density x distance from a line the hair leaves x a hair's width, so it must
+fall to nothing at an unblended join. The thresholds are DRAFT.
+
+### Face edge: `hair/face_edge.py`
+
+**What it is for.** Hair that seems to cut the face or change its shape. An under layer of the strand asset (the
+coverage layer, the mid layer) is drawn "in" from its strand; beside the face "in" is onto the cheek, so the layer
+lies past the top hair as a dark line down each side and the face reads narrower.
+
+**In and out.** Two close-ups of the face from the same camera, the creator's own hair and the groom
+(`creator_shots.cjs PAGE PREFIX STYLE FACE creator|strands face=0/4/22/0.42`). The groom's face width against the
+creator's, each edge's offset, and the tone of the hair right at the skin against the hair farther out.
+```
+python3 tools/gauges/hair/face_edge.py CREATOR-face.png GROOM-face.png
+```
+
+**Trouble.** Face width more than 1 mm under the creator's; the edge band's ratio well under the creator's. On the
+Warden's wavy hair: -2.9 mm before, -0.6 mm after the hair beside the face lost its coverage and mid layers.
+
+**Misses.** Which layer it is: render the layers in false colour for that (swap the strand shader's output per
+layer). The skin test is by colour and assumes the creator's lighting. The mm scale is rough.
+
+### Flow smoothness: `hair/flow_smooth.py`
+
+**What it is for.** A hair flow that turns in corners. A flow built from separate eases (back behind the cheek, then
+forward to the chest, then onto the body) can join them sharply and read as a zigzag; rank, turning-back and flux
+gauges do not see it (John 2026-11-28 on the photo style's front fall).
+
+**In and out.** The field's lines before any wave or curl is laid on them, and for each the node where it leaves the
+head. Out: the bend radius read over 10 mm (minimum, 1st percentile, median), the share of nodes under the bound, the
+worst lines with their heights, and the count of lines whose course round the body reverses more than once.
+```
+from flow_smooth import gauge;  gauge(lines, release, 'free')   # or 'set' for a fringe dried on a brush
+```
+
+**Trouble.** `ok` False. Free hair: over 1% of nodes under 45 mm (a hair's bending length: Goldstein, Warren, Ball
+2012, "about 5 cm"; 45.4 mm from Robbins' modulus in `tail_lock_rods.py`), any node under 25 mm, or a line with more
+than one reversal. Set hair: over 1% under 17.5 mm (a 35 mm round brush, ghd). The photo style's field v4: minimum
+7 mm, 3.4% under the bound; after fairing: minimum 59 mm, none under.
+
+**Misses.** Bends held by a contact (over an ear, at a tie) are real and will fail the free bound: pass only the free
+part. It reads single lines, not whether neighbours stay parallel (that is the rank gauge).
+
+**Grounded in.** The creator's own outline as ground truth (the project's hair rule). Thresholds DRAFT.
+
 ### Hair surface check: `hair/hair_check.py`
 
 **What it is for.** Catching creases, seams and ledges in the fused hair, and clothes coming through it, before a
@@ -291,6 +366,140 @@ which also reads painted strand textures and runs inside `smoke.py`); take that 
 ---
 
 ## Faces, heads, measuring
+
+### Face flow: `face/face_flow.py`, `face/render_clay.cjs`
+
+**What it is for.** The brow-to-mouth lines a sculptor reads, traced on a reference photo and on a Face Creator head
+from the same front orthographic camera, in one unit (the pupils' distance), with every gap listed: the brow-tip line
+(the lit front plane's edge from the brow's underside down the bridge's side to the tip-defining point), the outer line
+(the lid crease, the nasofacial groove, the wing's crease), the philtrum's columns and the upper lip's line; and the
+landmarks between them (inner and outer eye corners, wings, tip-defining points, bow peaks, mouth corners).
+
+**In and out.** `ref <photo> <refmeasure sheet>`: the photo's yellow strokes traced automatically (John marks his
+references in yellow) and levelled on the pupils. `model <dump.json>`: a head dumped by `tools/face-check/dump-heads.cjs`
+(PR #75). `compare <ref.flow.json> <model.flow.json>...`: `flow-gaps.md`, `flow-gaps.json` and `flow-sheet.png` (the
+photo with both sets of lines, and each head's clay front with ours in cyan and the photo's in yellow).
+`render_clay.cjs <creator.html> <out> [faces]` renders the cheap clay and raking-key matcap views (front, 3/4, side,
+back, and close-ups of the brow-to-mouth region from the front and 3/4) with the hair hidden.
+
+**Run.**
+```
+python3 tools/gauges/face/face_flow.py ref ref.png ref.measure.json --out flow
+node tools/face-check/dump-heads.cjs face-creator.html dump Ranger,Rogue      (PR #75)
+python3 tools/gauges/face/face_flow.py model dump/Ranger.json --out flow
+python3 tools/gauges/face/face_flow.py compare flow/ref.flow.json flow/Ranger.flow.json --out flow
+node tools/gauges/face/render_clay.cjs face-creator.html clay Ranger
+```
+
+**Trouble looks like.** The brow-tip line's waist far narrower than the tip-defining points (a fin of a bridge); the
+outer line close in at mid-bridge (the side walls do not run out into the cheek); a large brow-to-nose join gap (the
+brow's line and the nose's do not meet); many polygon sides at 1 mm or a sharp turn on a line (a step, not a flow);
+the mouth's corners off the medial limbus, the wings off the inner corners.
+
+**Use it when.** Any change between the brow and the mouth, before and after, with `face_lines.py` for the profile
+angles a front view cannot see.
+
+### Plane breaks: `face/plane_breaks.py`
+
+**What it is for.** It reads the chisel from the tone, the way a draughtsman does, on a reference photo and on Face
+Creator heads. Across the shadow trace's line at eight heights it measures where the front of the nose turns into its
+side, how wide that turn is (sharp, firm or soft), how far the side turns, and how wide the climb from the shade back
+onto the cheek is. Sources: Prokopenko and Hampton on edges (Proko), Horn on image intensities.
+
+**In and out.** `ref <photo> <refmeasure sheet>`, `model <dump.json>` and `compare <ref.breaks.json> <model.breaks.json>...`.
+It writes `plane-breaks.md`. Per height: `x_break` (pupil distances), `width`, `rise` and `radius` (mm, pupil distance
+63 mm), `core` (the side's tone over the front's) and `turn` (degrees). On a head it adds `turn_geo` and `radius_geo`
+from the true normals, a check on the tone reading.
+
+**Run.**
+```
+python3 tools/gauges/face/plane_breaks.py ref ref.png ref.measure.json --out pb
+python3 tools/gauges/face/plane_breaks.py model dump/Rogue.json --out pb
+python3 tools/gauges/face/plane_breaks.py compare pb/ref.breaks.json pb/Rogue.breaks.json --out pb
+```
+
+**Limits.** The photo's light has more fill than the heads' key, so the photo's `turn` reads low; compare positions and
+widths, which do not depend on it. Above the inner corners the brows' hair and the socket's tilt make `turn` unreliable.
+
+### Shadow trace: `face/shadow_trace.py`
+
+**What it is for.** It finds the shade's darkest line from under the brow's head, past the inner corner of the eye,
+down the side of the nose and round its wing. It traces this on a reference photo and on Face Creator heads lit the
+same way, from the same front camera, in the same unit as `face_flow.py`. It shows whether our shade runs where the
+photo's does, as one smooth wave.
+
+How each side is made:
+
+- **The photo:** John's yellow marks are painted out (biharmonic inpainting), the image is levelled on the pupils,
+  and its luminance is taken.
+- **The heads:** a z-buffer of the head and eyes, with normals from it, lit by a soft frontal key from a little above
+  (Lambert's law with a wrap).
+- **On both:** the same opening is masked round each eye. The line is the darkest smooth path on each side: dynamic
+  programming over rows 0.01 apart, with a penalty for bending.
+
+**In and out.** `ref <photo> <refmeasure sheet>`, `model <dump.json>` and `compare <ref.shadow.json> <model.shadow.json>...`.
+They write `shadow-gaps.md` and `shadow-sheet.png`. The sheet shows the photo's line in red, ours in blue, and the photo's
+laid over ours in yellow. The measures are the line's x out from the midline at four heights:
+
+- the brow's head (y -0.25);
+- the inner corner (0);
+- the bridge's side (0.25);
+- round the wing (0.5).
+
+From those come the wave (inset and outset against its narrowest point), its curvature's sign changes and its
+sharpest turn.
+
+**Run.**
+```
+python3 tools/gauges/face/shadow_trace.py ref ref.png ref.measure.json --out sh
+python3 tools/gauges/face/shadow_trace.py model dump/Ranger.json --out sh
+python3 tools/gauges/face/shadow_trace.py compare sh/ref.shadow.json sh/Ranger.shadow.json --out sh
+```
+
+**Trouble looks like.**
+
+- The line out at 0.3-0.4 at the brow's head: the shade sits in the socket under the brow, not beside the bridge.
+- The line out past 0.2 at the inner corner: the side of the bridge is lit down to the eyes.
+- A sharp turn per 0.05 well above the photo's 27 degrees: a kink where one shade hands over to another.
+
+**Use it when.** Any change to the nose's side, the socket's inner corner or the brow's head. Use it together with
+`face_flow.py`.
+
+**Grounded in.** Park 2011 (doi 10.3342/ceo.2011.4.2.55); Brito, Avashia and Rohrich 2020 (PMC7159929); Cangello and
+Hilinski nasal analysis; plasticsurgerykey, Nasal analysis and anatomy; Bridgman, Constructive Anatomy; Proko, Planes
+and forms of the head; Anatomy for Sculptors, Forming the head. The 35 degree edge of the lit plane is this gauge's own
+choice (EXPERIMENTAL), between face_lines' 30 (tip-defining points) and 45 (dorsal lines). The numbers and the first
+use: `docs/faces/face-flow.md`.
+
+### Eye shape: `face/eye_measure.cjs`, `face/eye_views.cjs`
+
+**Purpose.** Measures a creator head's eye openings in millimetres (from the head's own scale, 219 mm chin to crown)
+and compares each with published adult female norms: the opening's outline (fissure width and height, MRD1 and MRD2,
+intercanthal and outer canthal distances, canthal rise and tilt, the upper lid's peak and the lower lid's low point
+across the pupil, the corner angles) and the lids' fit on the ball in 3D (the margin's thickness from the lash line to
+the wet line, its width as the front view shows it, the lash line's depth and the canthi's depth behind the corneal
+apex). `eye_views.cjs` draws one eye close in clay and a raking key from five fixed cameras (front, 3/4, profile,
+from below, from above), centred on the eyeball, so before and after line up pixel for pixel.
+
+**Run.**
+
+```bash
+node tools/gauges/face/eye_measure.cjs face-creator.html out.json Ranger,Warden,Sorceress
+node tools/gauges/face/eye_views.cjs face-creator.html outdir Ranger - 0.2     # "-": no settings; 0.2: half-size in IPDs
+```
+
+**Trouble looks like.** A row flagged more than 1 sd off its norm. A margin width far from 2 mm (a wall or a knife
+edge), a front-view margin width of 0 (the margin running straight back along the view axis: a beak in profile), a
+canthus in front of the lash line's depth.
+
+**Use it when.** Any change to the lids, the canthi, the crease, the socket or the eyeball, and any new face preset.
+
+**Grounded in.** Rana et al. 2023 (PMC10371930); van den Bosch et al. 1999 (Br J Ophthalmol 83:347); Vaca et al. 2021
+(PMC8830303); Jayaratne et al. 2013 (PMC3730197); PMC3482776; PMC5586704 (crease 7.98 mm in women); Entokey, Anatomy of
+the Eyelids (margin about 2 mm; fissure 30-31 by 8-10 mm); StatPearls, Blepharoplasty (MRD1 4 mm). The norms and the
+first use: `docs/faces/eye-shape.md`.
+
+### On open PRs
 
 All on open PRs; they land here under `gauges/face/` and `gauges/measuring/`.
 
@@ -329,3 +538,18 @@ All on open PRs; they land here under `gauges/face/` and `gauges/measuring/`.
   differ.
 - `rq_flags.py` (PR #57): post-render artifact flags on every finished job.
 - `rq_reject.py`: log every rejection before fixing it (project rule).
+
+### Part cleft and bang seam: `hair/part_profile.py`, `hair/crown_step.py`
+
+**Measures.** `part_profile.py`: the 95th percentile of the hair's height over the skull (mm) in 4 mm bands of distance
+from the centre part, on top of the head and behind it. A cleft shows as a low first band. `crown_step.py`: where a
+bang hair and a hair of the falls lie within 4 mm of each other on top of the head, the difference in their heights
+over the skull (median, 10th and 90th percentile, mm). A seam shows as a step.
+
+**Run.** `python3 tools/gauges/hair/part_profile.py HEAD.json.gz CACHE_DIR` and
+`python3 tools/gauges/hair/crown_step.py HEAD.json.gz CACHE_DIR` (the photo field, `photo_waves.field2`, 16,000 lines).
+
+**Read.** 2026-11-29, wavy photo hair: the cleft was 8 mm at the part against 25 mm 24 mm away (17 mm deep, two humps
+in the front and back outlines); with the roots stood up at the part (`photo_waves._stand_at_part`) 17.7 against 24 mm.
+The bang seam: 9.5 mm median once the bang's root lift used the falls' arc and envelope. Look at the crown as well
+(`photo_render.py --crown`): the numbers do not show a ragged edge.

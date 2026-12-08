@@ -173,6 +173,9 @@ function faceRelief(x, z) {
     // (the brow ridge falls away toward the middle and eases down into the sockets: a ridge that ran on across the
     // bridge as a shelf threw a band of shade between the eyes)
     d += gauss(x, z, s * 0.15 * es, 0.62, x * s < 0.15 * es ? 0.075 : 0.12, 0.052, 0.03 * P.browRidge);
+    /* brow arc (apply-brow-arc.py): ridge */ d += browRidgeArc(x * s, z, es);      // (the ridge curves with the brow: apply-brow-arc.py)
+    /* brow arc (apply-brow-arc.py): groove */ if (x * s > 0) { var gy = (0.525 - z) * 219 / 63, gx = (8.5 - 15.8 * gy + 42.4 * gy * gy + 1.6) / 219; d -= 1 / 219 * Math.exp(-Math.pow((x * s - gx) / (1.6 / 219), 2)) * sm(-0.05, 0.05, gy) * sm(0.58, 0.48, gy); }      // (the nasofacial groove along the photo's line: apply-brow-arc.py)
+    /* brow arc (apply-brow-arc.py): paranasal */ if (x * s > 0) d -= -1.5 / 219 * sm(24 / 219, 11 / 219, x * s) * sm(4 / 219, 8 / 219, x * s) * sm(0.37, 0.40, z) * sm(0.47, 0.44, z);      // (the cheek beside the nose, toward it (+) or brought forward (-): apply-brow-arc.py)
     d += gauss(x, z, s * 0.14 * es, 0.525, 0.08, 0.05, -0.06 * P.sockets);
     d += gauss(x, z, s * 0.23, 0.415 + cb, 0.09, 0.06, 0.028 * P.cheekbones);
     d += gauss(x, z, s * 0.145, 0.375 + 0.5 * cb, 0.07, 0.06, 0.04 * P.apples);
@@ -362,7 +365,7 @@ function eyeReliefAt(xm, zm, eyes) {
    5. orbitCaruncle the caruncle in the inner corner
    ====================================================================================================== */
 var ORBIT_LIFE = {
-  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 1.8, lid_t: 1.4,
+  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, tarsus_up: 8.0, tarsus_lo: 4.0, crease_w: 3.5, crease_cap: 3.0, canthus_r_med: 1.0, canthus_r_lat: 0.4,
   cover_up: 1.5, cover_lo: 0.3, lift: 1.3, lateral: 1.1, medial: 0.25, crease: 8.0, crease_d: 0.5, lower_fold: 9.0,
   brow_ahead: 10.0, cheek_behind: 2.0, caruncle_w: 5.0
 };
@@ -404,8 +407,8 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
     mm: mm, e: e, H: H, ipd: ipd, scale: scale, cx: px, cy: apexY + apex, cz: pupilZ,
     r: r, cornea_R: Rc, cornea_c: cc, apex: apex, limbus: lim, limbus_z: zl, iris_r: lim, iris_back: L.iris_back * e,
     film: L.film * e, margin_t: L.margin_t * e, lid_t: L.lid_t * e, med: med, lat: lat, a: a, xc: xc, lift: lift,
-    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, lower_fold: L.lower_fold * e,
-    caruncle_w: L.caruncle_w * e, tabTop: tabTop, tabBot: tabBot,
+    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, tarsus_up: L.tarsus_up * e, tarsus_lo: L.tarsus_lo * e, crease_w: L.crease_w * e, crease_cap: L.crease_cap * e, lower_fold: L.lower_fold * e,
+    caruncle_w: L.caruncle_w * e, canthus_r_med: L.canthus_r_med * e, canthus_r_lat: L.canthus_r_lat * e, tabTop: tabTop, tabBot: tabBot,
     measured: { brow_y: brow, cheek_y: cheek, apex_y: apexY, pupil_z: pupilZ, fissure_mm: 2 * a / mm }
   };
   S.measured.aperture_mm = (orbitMarginZ(S, 0, true) - orbitMarginZ(S, 0, false)) / mm;
@@ -415,6 +418,77 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
 function orbitMarginZ(S, xl, top) {
   var u = Math.min(1, Math.max(-1, (xl - S.xc) / S.a)), zline = S.cz - S.lift + S.tilt * xl;
   return top ? zline + S.kt * S.a * otab(S.tabTop, u) : zline - S.kb * S.a * otab(S.tabBot, u);
+}
+
+/* the wet line with its corners (the canthi): the medial a soft U round the caruncle and the lacus lacrimalis
+   ("slightly rounded", tip radius S.canthus_r_med), the lateral a sharp peak ("more acute", S.canthus_r_lat, the floor
+   the margin allows). Each corner is a quintic blend that leaves each lid in its own direction with no curvature (G2),
+   its setback solved so its tightest radius is the asked one; the lids are stretched across (heights kept) until the
+   rounded tips sit on the measured corners. Returns { up: lateral -> medial, lo: medial -> lateral } as [x, z] with
+   x absolute (cx + xl). docs/faces/eye-shape.md section 7, tools/face-creator/eye-curves/cusp.py. */
+function oArc(C) { var s = [0]; for (var i = 1; i < C.length; i++) s.push(s[i - 1] + Math.hypot(C[i][0] - C[i - 1][0], C[i][1] - C[i - 1][1])); return s; }
+function oAtArc(C, S_, s) {
+  var i = Math.min(C.length - 2, Math.max(0, oSearch(S_, s, false) - 1)), f = (s - S_[i]) / Math.max(1e-12, S_[i + 1] - S_[i]);
+  var p = [C[i][0] + (C[i + 1][0] - C[i][0]) * f, C[i][1] + (C[i + 1][1] - C[i][1]) * f];
+  var a = C[Math.max(0, i - 1)], b = C[Math.min(C.length - 1, i + 2)], tl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return { p: p, t: [(b[0] - a[0]) / tl, (b[1] - a[1]) / tl], i: i + 1 };
+}
+function oCuspBlend(A, SA, B, SB, t) {
+  var qa = oAtArc(A, SA, t), qb = oAtArc(B, SB, t), m = 1.2 * Math.hypot(qb.p[0] - qa.p[0], qb.p[1] - qa.p[1]), Q = [];
+  for (var k = 0; k <= 120; k++) {
+    var s = k / 120, s3 = s * s * s, s4 = s3 * s, s5 = s4 * s;
+    var H0 = 1 - 10 * s3 + 15 * s4 - 6 * s5, H1 = s - 6 * s3 + 8 * s4 - 3 * s5, H4 = -4 * s3 + 7 * s4 - 3 * s5, H5 = 10 * s3 - 15 * s4 + 6 * s5;
+    Q.push([H0 * qa.p[0] - H1 * qa.t[0] * m + H4 * qb.t[0] * m + H5 * qb.p[0], H0 * qa.p[1] - H1 * qa.t[1] * m + H4 * qb.t[1] * m + H5 * qb.p[1]]);
+  }
+  return { Q: Q, ia: qa.i, ib: qb.i };
+}
+function oCurvAbs(Q) {
+  var k = [];
+  for (var i = 0; i < Q.length; i++) {
+    var a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)], h = (i === 0 || i === Q.length - 1) ? 1 : 2;
+    k.push([(b[0] - a[0]) / h, (b[1] - a[1]) / h]);
+  }
+  var out = [];
+  for (i = 0; i < Q.length; i++) {
+    var d1 = k[i], c = k[Math.max(0, i - 1)], e = k[Math.min(Q.length - 1, i + 1)], h2 = (i === 0 || i === Q.length - 1) ? 1 : 2;
+    var d2 = [(e[0] - c[0]) / h2, (e[1] - c[1]) / h2];
+    out.push(Math.abs(d1[0] * d2[1] - d1[1] * d2[0]) / Math.max(1e-30, Math.pow(Math.hypot(d1[0], d1[1]), 3)));
+  }
+  return out;
+}
+function oRoundCorner(A, B, r) {      // A, B: the two lids from their shared corner outward
+  var SA = oArc(A), SB = oArc(B), lo = 1e-6, hi = 0.45 * Math.min(SA[SA.length - 1], SB[SB.length - 1]), it, bl, km, k;
+  for (it = 0; it < 40; it++) {
+    var t = 0.5 * (lo + hi); bl = oCuspBlend(A, SA, B, SB, t); km = oCurvAbs(bl.Q);
+    var mx = 0; for (k = 3; k < km.length - 3; k++) mx = Math.max(mx, km[k]);
+    if (1 / Math.max(1e-30, mx) < r) lo = t; else hi = t;
+  }
+  bl = oCuspBlend(A, SA, B, SB, hi); km = oCurvAbs(bl.Q);
+  var j = 3; for (k = 3; k < km.length - 3; k++) if (km[k] > km[j]) j = k;
+  return { A: bl.Q.slice(0, j + 1).reverse().concat(A.slice(bl.ia)), B: bl.Q.slice(j).concat(B.slice(bl.ib)), tip: bl.Q[j] };
+}
+function orbitWetLine(S, n) {
+  n = n || 800;
+  var a2 = S.a, xc2 = S.xc, out, it, k;
+  for (it = 0; it < 6; it++) {
+    var up = [], lo = [];
+    for (k = 0; k < n; k++) {
+      var xl = xc2 + a2 - 2 * a2 * k / (n - 1), u = (xl - xc2) / a2, zl = S.cz - S.lift + S.tilt * xl;
+      up.push([S.cx + xl, zl + S.kt * S.a * otab(S.tabTop, u)]);
+    }
+    for (k = 0; k < n; k++) {
+      var xl2 = xc2 - a2 + 2 * a2 * k / (n - 1), u2 = (xl2 - xc2) / a2, zl2 = S.cz - S.lift + S.tilt * xl2;
+      lo.push([S.cx + xl2, zl2 - S.kb * S.a * otab(S.tabBot, u2)]);
+    }
+    if (!(S.canthus_r_lat > 0 && S.canthus_r_med > 0)) return { up: up, lo: lo };
+    var L1 = oRoundCorner(up, lo.slice().reverse(), S.canthus_r_lat);
+    var L2 = oRoundCorner(L1.A.slice().reverse(), L1.B.slice().reverse(), S.canthus_r_med);
+    out = { up: L2.A.slice().reverse(), lo: L2.B, tipLat: L1.tip, tipMed: L2.tip };
+    var dl = S.cx + S.lat - L1.tip[0], dm = L2.tip[0] - (S.cx - S.med);
+    if (Math.max(Math.abs(dl), Math.abs(dm)) < 0.005 * S.mm) break;
+    a2 += 0.5 * (dl + dm); xc2 += 0.5 * (dl - dm);
+  }
+  return out;
 }
 
 /* 2. the bed */
@@ -539,6 +613,7 @@ function orbitSkinField(S, headY, box, M, nh) {
   var nb25 = Math.max(2, Math.round(2.5 * e / h));
   span = oBlur(span, ny, nx, nb25);
   for (k = 0; k < N; k++) Hh[k] = Hh[k] + (span[k] - Hh[k]) * osm(0, 6 * e, edge[k]) + (Hn ? Hn[k] : 0);
+  /* brow arc (apply-brow-arc.py): carve */ if (S.carve) for (k = 0; k < N; k++) Hh[k] += S.carve(X[k] - S.cx, Z[k] - S.cz) * osm(0, 6 * e, edge[k]);      // (the socket under the brow's arc, the nose's side running into it: apply-brow-arc.py)
   var wu = oBlur(nearUp, ny, nx, Math.max(2, Math.round(2.0 * e / h)));
   var reach = new Float64Array(N), fixed = new Uint8Array(N), core = new Uint8Array(N), Dl = new Float64Array(N), Dm = new Float64Array(N);
   for (k = 0; k < N; k++) {
@@ -609,9 +684,8 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   var nb = cyc.length, nh = nb >> 1, cx = S.cx, cy = S.cy, cz = S.cz;
   var B = cyc.map(function (c) { var p = gridAt(c[1], c[0]); return [side * p[0], p[2]]; });
   // the wet line in the front view, each half resampled to the border's half so each spoke runs border -> lid
-  var up = [], lo = [];
-  for (k = 0; k < 800; k++) { var xl = S.lat + (-S.med - S.lat) * k / 799; up.push([cx + xl, orbitMarginZ(S, xl, true)]); }
-  for (k = 0; k < 800; k++) { var xl2 = -S.med + (S.lat + S.med) * k / 799; lo.push([cx + xl2, orbitMarginZ(S, xl2, false)]); }
+  // (the corners rounded as the canthi are, in the curve itself: orbitWetLine, apply-canthus-cusps.py)
+  var WL = orbitWetLine(S, 800), up = WL.up, lo = WL.lo;
   function byBorder(Lc, Bh) {
     var sb = [0], sl = [0], m;
     for (m = 1; m < Bh.length; m++) sb.push(sb[m - 1] + Math.hypot(Bh[m][0] - Bh[m - 1][0], Bh[m][1] - Bh[m - 1][1]));
@@ -628,25 +702,48 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   }
   var Mu = byBorder(up, B.slice(0, nh + 1)), Ml = byBorder(lo, B.slice(nh).concat([B[0]]));
   var M = Mu.slice(0, -1).concat(Ml.slice(0, -1));
-  var wr = [];
-  for (t = 0; t < nb; t++) { var fr = Math.min(t % nh, nh - t % nh); wr.push(Math.exp(-Math.pow(fr / 4, 2))); }
-  for (var it = 0; it < 40; it++) {
-    M = M.map(function (p, t2) {
-      var a = M[(t2 - 1 + nb) % nb], b = M[(t2 + 1) % nb];
-      return [p[0] + 0.5 * wr[t2] * (0.5 * (a[0] + b[0]) - p[0]), p[1] + 0.5 * wr[t2] * (0.5 * (a[1] + b[1]) - p[1])];
-    });
-  }
+  // (no smoothing of the corners here any more: it rounded both alike to about 0.6 mm and cut each end of the opening
+  // short; the corners now come rounded, each as its canthus is, from orbitWetLine)
   // the skin, from the lash line out to the border: rings eased from the lid's shape to the block's
   var bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
   B.forEach(function (p) { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); bz0 = Math.min(bz0, p[1]); bz1 = Math.max(bz1, p[1]); });
   var hy = function (x, z) { return headY(side * x, z); };
   if (headY.base) hy.base = function (x, z) { return headY.base(side * x, z); };
   var field = orbitSkinField(S, hy, [bx0, bx1, bz0, bz1], M, nh);
+  // (the lash line: the wet line pushed out along the ball's normal by the margin's thickness, so the margin is a strip
+  // square to the ball and not a step along the view axis: apply-lid-margin.py. Tapered to a fifth at the corners, where the two margins meet in the commissure against the ball)
+  // (the normal from the soft bed over 1 mm, then averaged along the margin over about 2 mm each way: where the ball
+  // meets the socket's tissue the bed's slope turns sharply, and a raw normal there threw the lash line out in a notch)
+  var fr0 = [], Wy0 = [], NB0 = [], NB = [], LA = [], hq = 1.0 * S.e, q;
+  for (t = 0; t < nb; t++) fr0.push(Math.min(t % nh, nh - t % nh) / nh);
+  for (t = 0; t < nb; t++) {
+    var mx = M[t][0], mz = M[t][1];
+    var gx = (orbitBed(S, mx + hq, mz, true) - orbitBed(S, mx - hq, mz, true)) / (2 * hq), gz = (orbitBed(S, mx, mz + hq, true) - orbitBed(S, mx, mz - hq, true)) / (2 * hq);
+    var gl = Math.sqrt(1 + gx * gx + gz * gz);
+    Wy0.push(orbitBed(S, mx, mz) - S.film); NB0.push([gx / gl, -1 / gl, gz / gl]);
+  }
+  var nsm = Math.max(2, Math.round(nb / 40));
+  for (t = 0; t < nb; t++) {
+    var sx = 0, sy = 0, sz = 0;
+    for (q = -2 * nsm; q <= 2 * nsm; q++) { var wq = Math.exp(-Math.pow(q / nsm, 2)), nq = NB0[(t + q + nb) % nb]; sx += wq * nq[0]; sy += wq * nq[1]; sz += wq * nq[2]; }
+    var sl = Math.hypot(sx, sy, sz), T0 = S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t]));
+    NB.push([sx / sl, sy / sl, sz / sl]); LA.push([M[t][0] + T0 * sx / sl, Wy0[t] + T0 * sy / sl, M[t][1] + T0 * sz / sl]);
+  }
+  var LAd = LA.map(function (q) { return q[1] - field(q[0], q[2]); });
   var skin = [];
   for (k = 0; k < outRings; k++) {
     var rk = k / outRings, fk = Math.pow(rk, 1.35), wb = osm(0.94, 1.0, rk), ring = [];
     for (t = 0; t < nb; t++) {
-      var x = M[t][0] + (B[t][0] - M[t][0]) * fk, z = M[t][1] + (B[t][1] - M[t][1]) * fk, y = field(x, z);
+      var x = LA[t][0] + (B[t][0] - LA[t][0]) * fk, z = LA[t][2] + (B[t][1] - LA[t][2]) * fk, y = field(x, z);
+      y += LAd[t] * (1 - osm(0, 2.5 * S.e, Math.hypot(x - LA[t][0], z - LA[t][2])));      // (the skin meets the lash line exactly, eased into the field over 2.5 mm)
+      // (the lid on the ball over its tarsal plate, a lid's thickness out, leaving it at the crease: apply-tarsal-apposition.py)
+      if (S.tarsus_up > 0) {
+        var sT = Math.hypot(x - LA[t][0], z - LA[t][2]), fT = (t % nh) / nh, uT = 2 * fT - 1, upT = t > 0 && t < nh;
+        var HT = (upT ? S.tarsus_up : S.tarsus_lo) * Math.sqrt(Math.max(0, 1 - uT * uT));
+        var thT = S.lid_t + (S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t])) - S.lid_t) * (1 - osm(0, 2 * S.e, sT));
+        var yA = Math.min(orbitBed(S, x, z) - S.film - thT, y + S.crease_cap), wT = (1 - osm(HT, HT + S.crease_w, sT)) * osm(0.02, 0.2, fr0[t]);      // (at most crease_cap behind the face's own surface, and none at the canthi, which the tendons tie to the bone)
+        y = y + (yA - y) * wT * osm(0, 1.0 * S.e, sT);      // (the lash line itself kept: the margin strip is built from it)
+      }
       if (wb > 0) y = y + (headY(side * x, z) - y) * wb;
       ring.push([side * x, y, z]);
     }
@@ -664,13 +761,17 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
     ix = ix * (1 - wc) + ccx / cl * wc; iz = iz * (1 - wc) + ccz / cl * wc; il = Math.max(1e-9, Math.hypot(ix, iz));
     inward.push([ix / il, iz / il]); frac.push(f2);
   }
-  var PROF = [[0.88, 0.10], [0.65, 0.16], [0.45, 0.17], [0.25, 0.14], [0.08, 0.07]], mt = S.margin_t, rim = [], wet = [];
-  var Ay = M.map(function (p) { return field(p[0], p[1]); }), Wy = M.map(function (p) { return orbitBed(S, p[0], p[1]) - S.film; });
-  PROF.forEach(function (pr) {
-    var ring = [];
+  // the margin: a strip from the lash line in along the ball's normal to the wet line, its anterior lip rounded (a bulge
+  // of 0.3 of its thickness, heaviest a third of the way in), its posterior edge sharp on the ball (apply-lid-margin.py)
+  var PROF = [0.12, 0.3, 0.5, 0.7, 0.88], mt = S.margin_t, rim = [], wet = [], Wy = Wy0;
+  PROF.forEach(function (s) {
+    var ring = [], bump = 6.75 * s * (1 - s) * (1 - s) * 0.3;
     for (t = 0; t < nb; t++) {
-      var tp = 0.5 + 0.5 * osm(0, 0.18, frac[t]), xx = M[t][0] + pr[1] * mt * tp * inward[t][0], zz = M[t][1] + pr[1] * mt * tp * inward[t][1];
-      var yy = Math.min(Wy[t] + (Ay[t] - Wy[t]) * pr[0], orbitBed(S, xx, zz) - 2 * S.film);
+      var tp = 0.2 + 0.8 * osm(0, 0.22, frac[t]), T1 = mt * tp, n3 = NB[t], iw = inward[t], dn = iw[0] * n3[0] + iw[1] * n3[2];
+      var ex = iw[0] - dn * n3[0], ey = -dn * n3[1], ez = iw[1] - dn * n3[2], el = Math.max(1e-9, Math.hypot(ex, ey, ez));      // (the bulge's direction: into the opening, square to the strip)
+      ex /= el; ey /= el; ez /= el;
+      var xx = LA[t][0] + (M[t][0] - LA[t][0]) * s + ex * bump * T1, zz = LA[t][2] + (M[t][1] - LA[t][2]) * s + ez * bump * T1;
+      var yy = Math.min(LA[t][1] + (Wy[t] - LA[t][1]) * s + ey * bump * T1, orbitBed(S, xx, zz) - 2 * S.film);
       ring.push([side * xx, yy, zz]);
     }
     rim.push(ring);
@@ -791,7 +892,8 @@ var NOSE_LIFE = {
   nostril: [1.75, 5.0, 3.4]            // the nostril's opening and its depth up into the nose, half-axes, mm
 };
 Object.assign(NOSE_LIFE, {"ridge": [3.2, 3.0, 4.4], "side": [2.0, 2.1, 1.6], "ala": [3.6, 9.5, 4.6]});
-Object.assign(NOSE_LIFE, {"scale": 0.9, "nostril": [1.75, 5.0, 3.4]});
+Object.assign(NOSE_LIFE, {"scale": 0.8, "nostril": [1.75, 5.0, 3.4]});
+/* face flow (apply-face-flow.py) */ Object.assign(NOSE_LIFE, {"ridge": [4.2, 3.4, NOSE_LIFE.ridge[2]], "side": [1.2, 1.28, NOSE_LIFE.side[2]]});      // (the bridge an hourglass on a pyramid: face flow, apply-face-flow.py)
 function warpInv(w) { var lo = -0.2, hi = 1.2; for (var k = 0; k < 50; k++) { var m = (lo + hi) / 2; if (FACE_WARP(m) < w) lo = m; else hi = m; } return (lo + hi) / 2; }
 function nSmin(a, b, k) { var h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
 function nEll(x, y, z, rx, ry, rz) {
@@ -845,6 +947,7 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
   zPrn = nSmin(zPrn, zSn + rT + 2.0 * mm + 0.11 * aH0 * (Tp - rT) / clamp(Tp - rEnv, 0.55 * Tp, 0.75 * Tp), 1.0 * mm);
   // the bridge's line in profile, the radix to the supratip (his with a hump over the rhinion)
   var zRad = zN, yRad = yN - NL.radix * np * mm, zSup = zPrn + 0.14 * L, ySup = yPrn + 1.3 * mm;
+  /* brow arc (apply-brow-arc.py): head */ var uHB = -0.6 * 1.1 / RX, aHB = browArcMM(uHB), xHB = P.eyeSpacing * HH + uHB * RX, zHB = 0.525 * HH + EYE_LIFT + (aHB[0] - aHB[1]) * mm + P.browHeight - 0.06 * sx;      // (the brow's head: its lower inner corner, where the dorsal line runs into it)
   var hump = (1.4 * sx - 0.25) * mm * (0.7 + 0.3 * np);
   // the base, from below: the lobule and the wings' floor, wide at the wings, narrowing to the tip, its floor rising forward
   var alarHalf = 0.5 * NL.alar * P.eyeSpacing * HH * nw;
@@ -862,9 +965,10 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
   // has one outline, a half-width W(v, s): the lobule's (rounded at its front) plus the wing's bulge, which rises and falls along v
   // and fades up into the side wall with no slope at either end, so the wing's grooves are drawn into the outline instead of
   // being the crease of two solids joined
-  var CT = {"wallr": 0.28, "rf0": 0.1, "rf1": 0.8, "dwall": 0.6, "uf": 0.78, "u1": 0.62, "up": 0.5, "hsh": 0.23, "dw": 0.2, "wfoot": 0.28, "wwaist": 0.2, "vwaist": 0.45, "clang": 35, "nback": 0.14, "vtop": 0.85, "cshow": 3.0, "show": 2.0, "hwr": 0.97, "wr": 0.52, "wm": 0.9, "ncol": 0.3, "wall": 3.0, "nlen": 0.25, "nmid": 0.37, "ang": 8, "off": 1.0, "sm": 0.25, "und": 0.6, "n": 2.0, "Hw": 0.3, "Hs": 0.42, "pz": 0.5, "pv": 0.35, "va": 0.44, "lean": 0.146, "la": 0.63, "lb": 1.0, "t0": 5.0, "t1": 6.5, "ts": 5.0, "vf": 0.97, "rec": 0.8, "s0": 0.2, "cap": 0.35, "aw": 1.12, "kfl": 3.0}, cPh = Math.min(90 * Math.PI / 180, Math.atan2(Math.max(0, zPrn - rT - CT.show * mm - zSn), Tp0 - rT) + 3 * Math.PI / 180),      // (the floor runs from the wings' base to the tip's underside, less the columella's show, so the line under the nose follows where this nose's tip sits)
+  var CT = {"wallr": 0.28, "rf0": 0.1, "rf1": 0.8, "dwall": 0.6, "uf": 0.78, "u1": 0.62, "up": 0.5, "hsh": 0.23, "dw": 0.2, "wfoot": 0.28, "wwaist": 0.2, "vwaist": 0.45, "clang": 35, "nback": 0.14, "vtop": 0.85, "cshow": 3.0, "show": 2.0, "hwr": 0.97, "wr": 0.52, "wm": 1, "ncol": 0.3, "wall": 3.0, "nlen": 0.25, "nmid": 0.37, "ang": 8, "off": 1.0, "sm": 0.25, "und": 0.6, "n": 2.0, "Hw": 0.3, "Hs": 0.42, "pz": 0.5, "pv": 0.35, "va": 0.44, "lean": 0.146, "la": 0.63, "lb": 1.0, "t0": 5.0, "t1": 6.5, "ts": 5.0, "vf": 0.97, "rec": 0.8, "s0": 0.2, "cap": 0.35, "aw": 1.12, "kfl": 3.0}, cPh = Math.min(90 * Math.PI / 180, Math.atan2(Math.max(0, zPrn - rT - CT.show * mm - zSn), Tp0 - rT) + 3 * Math.PI / 180),      // (the floor runs from the wings' base to the tip's underside, less the columella's show, so the line under the nose follows where this nose's tip sits)
        cC = Math.cos(cPh), cS = Math.sin(cPh), cHw = CT.hwr * alarHalf,      // (the wing's height and its length along the floor are shares of its own width: one oval, scaled with the nose)
        cHs = CT.Hs * L;
+  /* brow arc (apply-brow-arc.py): lowbridge */ CT.wr = 0.65; CT.wm = 1;
   function lobW(v, s) {
     var sM = CT.sm * cHw, q = clamp(s / cHw, 0, 1), qq = s < sM ? CT.und * (sM - s) / sM : Math.min(1, (s - sM) / (cHw - sM)), gA = Math.pow(Math.max(0, 1 - Math.pow(qq, CT.n)), CT.pz);
     var va = (CT.va - CT.lean * q) * alarHalf, e = clamp(v < va ? (v - va) / (CT.lb * alarHalf) : (v - va) / (CT.la * alarHalf), -1, 1);
@@ -898,6 +1002,7 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
     return Math.max(d, v - (CT.vf * Tp - CT.rec * Math.max(0, s - CT.s0 * L)), s - cHs);
   }
   var W4 = {"off": 1.0, "tilt": 3.0, "show": 0.17, "colw": 0.2, "wback": 0.68, "wfront": 1.1, "lean": 0.4, "pf": 1.8, "kball": 0.9, "kbase": 3.0, "top": 0.5, "kjoin": 5.0, "wc": 0.32, "wl": 0.5, "wh": 0.5, "wp": 0.5, "arch": 0.06, "kw": 2.0, "wall": 0.32, "ncol": 0.5, "nb": 0.12, "nh": 1.3, "kwb": 3.0, "nf": 1.0, "goode": 0.55, "showmm": 3.0, "knos": 2.2, "archf": 1, "tear": 0.5, "tback": 1.15, "kcr": 4.2, "wasw": 1, "kflo": 3.2, "tipb": 0, "cbox": 1, "blg": 2.0, "blc": 0.3, "blw": 0.35, "cres": 1, "cf0": 0.0, "cf1": 0.75, "ctp": 0.5, "cwp": 1.2, "chb": 1.8, "chf": 0.6, "cgr": 0.3};
+  /* brow arc (apply-brow-arc.py): tip */ Object.assign(W4, {"kball": 0.5, "kjoin": 3.5, "kbase": 3.0, "lean": 0.4, "blg": 5.0, "blc": 0.45, "blw": 0.6, "ctp": 0.3, "chf": 0.9, "chb": 1.4});      // (the tip in planes, carrying on the bridge's chisel: apply-brow-arc.py)
   var hP = zPrn - zSn, tanB = Math.tan(Math.atan2(Math.max(0, hP - rT - 2.0 * mm - W4.off * mm), Tp0 - rT) + W4.tilt * Math.PI / 180);
   var fBr = vBr, uBr = W4.off * mm + fBr * tanB;
   var wC = W4.wc * alarHalf, wRf = W4.wl * alarHalf, wRu = W4.wh * alarHalf, wT = alarHalf - lerp(W4.wback * alarHalf, W4.wfront * rEnv, sm(0, Tp, wC));
@@ -911,10 +1016,11 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
     // bridge running into it, and the middle of the bridge is never wider than that)
     var wLo = CT.wr * (0.433 ? 0.433 * alarHalf : rEnv), wMid = Math.min(NL.ridge[1] * nw * mm, CT.wm * wLo);
     w = lerp(lerp(wLo, wMid, sm(0, 0.5, tc)), NL.ridge[0] * nw * mm, sm(0.5, 1, tc));
-    var sl = lerp(lerp(NL.side[2], NL.side[1], sm(0, 0.5, tc)), NL.side[0], sm(0.5, 1, tc)) / (0.85 + 0.15 * nw);
+    /* brow arc (apply-brow-arc.py): flare */ w *= 1 * (1 - 0.15 * sx); var qF = clamp((z - zRad) / Math.max(1e-6, zHB - zRad), 0, 1), wF = 0 * Math.max(0, xHB - w) * (1 - Math.sqrt(Math.max(0, 1 - qF * qF))); w += wF;      // (above the radix the dorsal lines part and curve out into the brows' heads, a quarter ellipse: upright at the radix, level at the brow)
+    var sl = lerp(lerp(NL.side[2], NL.side[1], sm(0, 0.5, tc)), NL.side[0], sm(0.5, 1, tc)) / (0.85 + 0.15 * nw) * lerp(0.75, 1, sm(0, 0.6, tc));
     // (past the wings' inner edge the side wall turns back faster, so it meets the cheek instead of running on across it)
-    var bk = Math.max(0, ax - lerp(0.6 * alarHalf, 5.5 * mm, sm(0.2, 0.9, tc)));
-    var dD = (yl + sl * (Math.sqrt(w * w + ax * ax) - w) + 0.09 * bk * bk / mm - y) / Math.sqrt(1 + sl * sl);
+    var bk = Math.max(0, ax - lerp(0.6 * alarHalf, 8 * mm, sm(0.2, 0.9, tc)));
+    var dD = (yl + browChisel(ax, w, sl, mm) + 0.09 * Math.pow(Math.max(0, bk - wF), 2) / mm - y) / Math.sqrt(1 + sl * sl);      /* brow arc (apply-brow-arc.py): the chisel */
     dD = -nSmin(-dD, -((zPrn - 0.5 * mm) - z), 5.5 * mm);      // (the bridge ends in the tip)
     // ---- the lower nose as a sculptor blocks it: one wedge (its bottom plane tilted up toward the tip, its sides leaning in
     // as they rise, its front the lobule falling from the tip to the columella's break), the ball as the wedge's rounded end,
@@ -922,6 +1028,7 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
     // (f forward of the subnasale, u up from it) ----
     var f = ySn - y, u = z - zSn;
     var uB = W4.off * mm + f * tanB;
+    /* brow arc (apply-brow-arc.py): gull */ var gC = W4.colw * alarHalf, gT = clamp((ax - gC) / (alarHalf - gC), 0, 1); uB += (3 * Math.sin(Math.PI * Math.pow(gT, 0.6)) - 0 * sm(0.55, 1, gT)) * mm;
     var colW = W4.colw * alarHalf;
     var hang = (W4.showmm ? W4.showmm * mm : W4.show * alarHalf) * sm(-0.05 * Tp, 0.25 * Tp, f) * (1 - sm(fBr, fBr + 0.4 * (Tp - fBr), f)) * sm(colW + 1.2 * mm, colW - 0.6 * mm, ax);
     var ub = uB - hang;
@@ -948,8 +1055,8 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
       Tt = (alarHalf - Wbc0) * Math.pow(1 - tc, W4.ctp) * sm(cf0 - 0.4 * alarHalf, cf0, f);
       Tt += W4.blg * mm * Math.exp(-Math.pow((tc - W4.blc) / W4.blw, 2)) * sm(cf0 - 0.4 * alarHalf, cf0, f);   // (the alar lobule: the widest point, al)
       var Hc = wRu * lerp(W4.chb, W4.chf, tc), vc = Math.max(0, u - uBw) / Hc;
-      var gv = Math.pow(Math.max(0, 1 - vc * vc), W4.cwp);
-      var gr = W4.cgr * mm * Math.exp(-Math.pow((vc - 1) / 0.22, 2)) * (1 - sm(0.6, 1.0, tc)) * sm(cf0 - 0.4 * alarHalf, cf0, f);
+      var gv = Math.pow(Math.max(0, 1 - vc * vc), W4.cwp) * lerp(0.65, 1, sm(0, 0.5, vc));
+      var gr = W4.cgr * lerp(3, 1, sm(0, 0.7, tc)) * mm * Math.exp(-Math.pow((vc - 1) / 0.22, 2)) * (1 - sm(0.6, 1.0, tc)) * sm(cf0 - 0.4 * alarHalf, cf0, f);
       X = W + Tt * gv - gr;
       dW = -nSmin(-(ax - X) * 0.7, -(W - 0.5 * mm - ax), 1.0 * mm);   // (only the shell outside the wedge's side)
       if (W4.cbox) {      // (and only where the wing is: below its top and behind its front, so where the wedge's sides meet high up
@@ -957,6 +1064,7 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
         dW = -nSmin(-dW, -(u - uBw - Hc), 1.0 * mm); dW = -nSmin(-dW, -(f - cf1 - 1.0 * mm), 1.0 * mm); }
     }
     dW = -nSmin(-dW, -(uBw - u), W4.kbase * mm);
+    /* brow arc (apply-brow-arc.py): lobule */ { var aRx = 4.5 * mm, aRf = 8 * mm, aRu = 5 * mm, aF0 = 0.35 * alarHalf, aU0 = W4.off * mm + aF0 * tanB - -2 * mm + aRu, aC = Math.cos(20 * Math.PI / 180), aS = Math.sin(20 * Math.PI / 180), aDf = f - aF0, aDu = u - aU0, aL = aDf * aC + aDu * aS, aH = -aDf * aS + aDu * aC, aX = ax - (alarHalf - aRx - 0.4 * Math.max(-aRf, aL)), aE = Math.sqrt(aX * aX / (aRx * aRx) + aL * aL / (aRf * aRf) + aH * aH / (aRu * aRu)); dW = (aE - 1) * Math.min(aRx, aRf, aRu) * 0.9; }      // (the wing as a solid lobule: apply-brow-arc.py)
     o[0] = dN; o[1] = dW;
     // the nostril: a bean in the bottom plane between the columella and the wing's wall, domed up into the nose
     var fN0 = W4.nb * Tp, fN1 = W4.nf * fBr, hl = 0.5 * (fN1 - fN0), fNc = 0.5 * (fN0 + fN1);
@@ -994,11 +1102,12 @@ function noseSolid(zSn, zN, ySn, yN, faceY) {
     var fy = faceY(x, z), dF = fy === null ? 1 : fy - y;
     if (Math.abs(x) > 26 * mm || z < zSn - 12 * mm || z > zN + 12 * mm) return dF;
     partsS(x, y, z, PT);
+    /* face flow (apply-face-flow.py): fade */ var upF = Math.max(0, z - (zN + 3 * mm)); PT[0] += 0.35 * upF * upF / mm;      // (the bridge sinks into the glabella: apply-face-flow.py)
     var dN = nSmin(PT[0], PT[1], 3.0 * mm);
     // (onto the face: softly over the bridge, softer still where the columella and the floor meet the lip, crisply in the
     // wing's crease above and behind it)
     var wa = sm(2.5 * mm, -0.5 * mm, PT[1] - PT[0]) * sm(zSn + 0.5 * mm, zSn + 3.0 * mm, z) * 1;
-    var kf = lerp(lerp(3.2 * mm, 5.0 * mm, sm(zSn + 4 * mm, zSn + 12 * mm, z)) * lerp(1, 0.5, sm(zSn + 0.5 * L, zSn + 0.85 * L, z)), 4.2 * mm, wa);      // (and tighter up between the eyes, clear of the inner corners)
+    var kf = lerp(lerp(3.2 * mm, 4 * mm, sm(zSn + 4 * mm, zSn + 12 * mm, z)) * lerp(1, 0.4, sm(zSn + 0.5 * L, zSn + 0.85 * L, z)), 4.2 * mm, wa);      // (and tighter up between the eyes, clear of the inner corners)
     var d = nSmin(dF, dN, kf);
     return -nSmin(-d, PT[2], kNos);
   }
@@ -1172,6 +1281,7 @@ function buildSockets(pos, eyes, plain) {
   if (R0) headY.base = function (x, z) { return lookup(R0, x, z); };
   // the eye from the head's measure; the opening's shape from the creator's lids (the almond drawn in 2D)
   var px = P.eyeSpacing * HH, S = orbitSpec(HH, 2 * px, 0.525 * HH + EYE_LIFT + P.lift, headY, lidCurve(true), lidCurve(false), { tilt: P.tilt, almond: { liftRatio: P.lift / RX } });
+  /* brow arc (apply-brow-arc.py): spec */ S.carve = socketCarve(S);
   // the block of the grid round the eye at x > 0: its middle row on the corner line, an odd number of rows
   var mid = NS >> 1, jc = 0, best = Infinity, dzs = [];
   var rowsOf = plain || pos;
@@ -2079,11 +2189,67 @@ function lipFamily() {
 }
 
 /* ---- the brows (brow_image): Poisson-disk roots, hairs that follow the brow's growth, a powder under them ---- */
+/* brow arc (apply-brow-arc.py) */
+var BROW_ARC = { t: [0, 0.03, 0.25, 0.47, 0.63, 0.8, 1], top: [25.8, 26.9, 29.6, 30.9, 29.4, 26.4, 21.8], thick: [8.4, 9.6, 0.5, 1.4] };      // (mm over the inner corners' line: the upper margin Park 2017's; the height eased out along the brow, apply-brow-arc.py)
+/* the brow's height (mm) along it: full through the head and body, then easing out on a cosine to a fine tail with no
+   slope left at the end, so it thins softly instead of ending in a blunt rod (John: "soft easeout in thickness") */
+function browThickMM(t) { var T = BROW_ARC.thick; return (T[2] + (T[1] - T[2]) * (0.5 + 0.5 * Math.cos(Math.PI * Math.pow(t, T[3])))) * lerp(T[0] / T[1], 1, sm(0, 0.08, t)); }      // (T: the head's height, the body's, the tail's, the ease's power)
+function browTab(tab, t) {      // (a cubic through the table's points)
+  var T = BROW_ARC.t, n = T.length, i = 0; t = clamp(t, 0, 1);
+  while (i < n - 2 && t > T[i + 1]) i++;
+  function m(j) { return j <= 0 ? (tab[1] - tab[0]) / (T[1] - T[0]) : j >= n - 1 ? (tab[n - 1] - tab[n - 2]) / (T[n - 1] - T[n - 2]) : (tab[j + 1] - tab[j - 1]) / (T[j + 1] - T[j - 1]); }
+  var h = T[i + 1] - T[i], s = (t - T[i]) / h, s2 = s * s, s3 = s2 * s;
+  return (2 * s3 - 3 * s2 + 1) * tab[i] + (s3 - 2 * s2 + s) * h * m(i) + (-2 * s3 + 3 * s2) * tab[i + 1] + (s3 - s2) * h * m(i + 1);
+}
+/* the brow's middle line and half-height at u (the eye's units out from the pupil), in mm over the corner line, the arch
+   applied, before browHeight and browThick */
+function browArcMM(u) {
+  var Kb = RX / 1.1, us0 = -0.6, us1 = 1.1 * P.browLen, t = (clamp(u * Kb, us0, us1) - us0) / (us1 - us0), sxb = P.sex || 0;
+  var top = browTab(BROW_ARC.top, t), bot = top - browThickMM(t), c0 = BROW_ARC.top[0] - 0.5 * browThickMM(0);
+  return [c0 + P.browArch * (1 - 0.6 * sxb) * (0.5 * (top + bot) - c0), 0.5 * (top - bot)];
+}
 function browCentre(u) {
-  var Kb = RX / 1.1, us0 = -0.6, us1 = 1.1 * P.browLen, ub = clamp(u * Kb, us0, us1), t = (ub - us0) / (us1 - us0);
-  var sxb = P.sex || 0, zc = 1.0 + 0.24 * P.browArch * (1 - 0.6 * sxb) * Math.sin(Math.PI * Math.pow(t, 1.6)) - 0.08 * t + P.browHeight - 0.06 * sxb;      // (sex: his brows sit lower on the ridge, flatter, heavier)
-  var rise = Math.sin(0.5 * Math.PI * Math.min(1, t / 0.28)), r = (0.016 + 0.17 * Math.pow(1 - t, 0.65) * (0.62 + 0.38 * rise)) * P.browThick * (1 + 0.35 * sxb);
-  return [zc - EYE_LIFT - u * RX * P.tilt, r];
+  var sxb = P.sex || 0, mmu = HH / 219, a = browArcMM(u);
+  var zc = a[0] * mmu + P.browHeight - 0.06 * sxb, r = a[1] * mmu * P.browThick * (1 + 0.15 * sxb);      // (sex: his brows sit lower on the ridge, flatter, heavier)
+  return [zc - u * RX * P.tilt, r];
+}
+/* the brow ridge's crest raised and lowered with the brow's middle line (head heights; the eye's side, x > 0) */
+function browRidgeArc(x, z, es) {
+  var u = (x - P.eyeSpacing) * HH / RX, dz = 0.8 * (browArcMM(u)[0] - 22.0) / 219;
+  return gauss(x, z, 0.15 * es, 0.62 + dz, x < 0.15 * es ? 0.075 : 0.12, 0.052, 0.03 * P.browRidge) - gauss(x, z, 0.15 * es, 0.62, x < 0.15 * es ? 0.075 : 0.12, 0.052, 0.03 * P.browRidge);
+}
+/* the bridge chiselled (apply-brow-arc.py): a front plane, barely rounded (radius 4 crest half-widths), turning into the
+   side wall over a 0.7 mm shoulder, instead of one hyperbola from the middle to the wall. The shoulder is the dorsal
+   line, the light's edge on the nose. Depth back from the crest at ax out (model units) */
+function browChisel(ax, w, sl, mm) {
+  var Rf = 4 * w, k = 0.7 * mm, v = ax - w, fs = w / Rf, front = ax <= w ? ax * ax / (2 * Rf) : w * w / (2 * Rf) + fs * v;
+  var sr = 0.5 * (v + Math.sqrt(v * v + k * k)) - 0.5 * k, fa = 0, fv = 2 * mm, fj = 6 * mm;
+  // (the side wall in a concave flare when fa > 0: steeper just after the dorsal line, flatter out toward the cheek, at
+  // the same depth fj out, so its base stays put. plane_breaks.py: the photo's side is darkest just past the corner)
+  if (fa > 0) sr = (1 - fa * fv * (1 - Math.exp(-fj / fv)) / fj) * sr + fa * fv * (1 - Math.exp(-sr / fv));
+  // (the roof: the nasal bones meet at 105-112 degrees (pyramidal angle, CT: Alharethy 2017, Moon 2013), so the wall first
+  // falls at about 36 degrees for the bones' width, then steepens down the maxilla's frontal process)
+  var rs = 0, rw = 6 * mm, rk = 3 * mm;
+  if (rs > 0 && sl > rs) { var v2 = v - rw; return front + Math.max(0, rs - fs) * sr + (sl - rs) * (0.5 * (v2 + Math.sqrt(v2 * v2 + rk * rk)) - 0.5 * (-rw + Math.sqrt(rw * rw + rk * rk))); }
+  return front + Math.max(0, sl - fs) * sr;
+}
+/* the socket carved under the brow's arc (S.carve, the skin field's span): a hollow inside the orbit's rim, deepest in its
+   upper inner quarter where the socket's wall runs into the nose's side. xl, zl from the pupil (model units, x lateral);
+   returns depth (y back) */
+function socketCarve(S) {
+  var mm = S.mm, sx = P.sex || 0, aMed = (S.cx - 8 * mm) / 1.05, aLat = 20 * mm, bLo = 15 * mm, gap = 2.5 * (1 - sx) * mm;
+  return function (xl, zl) {
+    var u = xl / RX, a = browArcMM(u), bUp = Math.max(8 * mm, (a[0] - a[1]) * mm + (P.browHeight - 0.06 * sx) - gap - (S.cz - (0.525 * HH + EYE_LIFT)));
+    var ax = xl < 0 ? aMed : aLat, bz = zl > 0 ? bUp : bLo, pw = xl < 0 && zl > 0 ? 2 : 2, rho = Math.pow(Math.pow(Math.abs(xl / ax), pw) + Math.pow(Math.abs(zl / bz), pw), 1 / pw);      // (squarer in the upper inner quarter: the rim runs on under the brow's head, then turns down the nose's side)
+    // (the valley beside the bridge, from under the brow's head down to the inner corner, where the nose's side takes
+    // the shade on: the photo's shade line runs there, 10.9 mm out at the brow's head, 8.3 at the eyes; ours ran out
+    // into the socket instead: shadow_trace.py)
+    var xm = S.cx + xl, zm = zl / mm, xc = (8.3 + 0.087 * zm + 0.003 * zm * zm) * mm;
+    var vl = 2 * mm * Math.exp(-Math.pow((xm - xc) / (3.5 * mm), 2)) * osm(26, 26 - 6, zm) * osm(-16, -8, zm);
+    if (rho > 1.12) return vl;
+    var th = Math.atan2(zl / bz, -xl / ax) * 180 / Math.PI, w = Math.max(0.25 + 0.75 * Math.exp(-Math.pow((th - 45) / 50, 2)), 0.7 * Math.exp(-Math.pow((th + 35) / 35, 2)));      // (and in its lower inner quarter, down the nose's side past the inner corner)
+    return 3.6 * mm * P.sockets * w * osm(1.1, 0.75, rho) + vl;
+  };
 }
 function paintBrows(eyes) {
   var c2 = browLayer.getContext('2d'); c2.clearTabs = 0; c2.clearRect(0, 0, TW, TH);
@@ -2099,20 +2265,20 @@ function paintBrows(eyes) {
     for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
       var xm = (xx + 0.5) / PXU - HH / 2, zm = (TPX - (yy + 0.5)) / PXU, u = (xm - E.x) * s / RX, dz = zm - E.ez - u * RX * P.tilt;
       var cr = browCentre(u), sd = (dz - cr[0]) / Math.max(cr[1], 1e-3), ub = u * Kb;
-      var shape = sm(-1.15, -0.8, sd) * sm(1.2, 0.6, sd) * sm(-0.68, -0.35, ub) * sm(1.1 * P.browLen + 0.05, 1.1 * P.browLen - 0.25, ub);
+      var eT = 0.3 * fbm2(u * 4.5, 3 + s, 131, 3), eB = 0.13 * fbm2(u * 6, 9 + s, 137, 2), shape = sm(-1.3, -0.65, sd - eB) * sm(1.3, 0.25, sd + eT) * sm(-0.68, -0.35, ub - 0.18 * sd * sd) * sm(1.1 * P.browLen + 0.05, 1.1 * P.browLen - 0.25, ub);
       if (shape <= 0) continue;
-      var powder = shape * (0.5 + 0.15 * warpedFbm(u * 3, dz * 3, 111, 2)) * sm(-0.85, -0.55, ub - 0.12 * Math.pow(Math.max(0, sd), 2)) * (0.6 + 0.4 * sm(-0.75, -0.3, ub));
+      var powder = shape * lerp(1, 0.3, sm(-0.3, 1.0, sd)) * (0.42 + 0.28 * warpedFbm(u * 7, dz * 7, 113, 2)) * sm(-0.85, -0.55, ub - 0.12 * Math.pow(Math.max(0, sd), 2)) * (0.6 + 0.4 * sm(-0.75, -0.3, ub));
       var o = ((yy - y0) * Wd + (xx - x0)) * 4;
-      d[o] = POWDER[0]; d[o + 1] = POWDER[1]; d[o + 2] = POWDER[2]; d[o + 3] = clamp(powder * 255 * 0.9, 0, 255);
+      d[o] = POWDER[0]; d[o + 1] = POWDER[1]; d[o + 2] = POWDER[2]; d[o + 3] = clamp(powder * 255 * 0.8, 0, 255);
     }
     c2.putImageData(im, x0, y0);
     // the hairs
     var r = rng(17 + (s > 0 ? 1 : 0)), dmin = 0.022 / Math.sqrt(P.browDensity), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;
-    while (tries < 60000 && roots.length < 1400 * P.browDensity) {
+    while (tries < 60000 && roots.length < 2000 * P.browDensity) {
       tries++;
-      var u = UIN - 0.05 + (UOUT - UIN + 0.05) * r(), cr = browCentre(u), dz = cr[0] + (r() * 2 - 1) * cr[1] * 1.05, ub = u * Kb, side0 = (dz - cr[0]) / Math.max(cr[1], 1e-3);
+      var u = UIN - 0.05 + (UOUT - UIN + 0.05) * r(), cr = browCentre(u), dz = cr[0] + (r() * 2 - 1) * cr[1] * 1.4, ub = u * Kb, side0 = (dz - cr[0]) / Math.max(cr[1], 1e-3) + 0.3 * fbm2(u * 4.5, 3 + s, 131, 3);
       var keep = (0.3 + 0.7 * sm(-0.72, -0.3, ub)) * sm(-0.74, -0.55, ub - 0.12 * Math.pow(Math.max(0, side0), 2));
-      keep *= 1 - 0.5 * sm(0.75 * P.browLen, 1.08 * P.browLen, ub);
+      keep *= 1 - 0.5 * sm(0.75 * P.browLen, 1.08 * P.browLen, ub); keep *= side0 > 0 ? 1 - 0.93 * sm(0.35, 1.4, side0) : 1 - 0.85 * sm(-0.55, -1.4, side0);
       if (r() > keep) continue;
       var gi = Math.floor(u / cell), gj = Math.floor(dz / cell), ok = true;
       for (var di = -2; di <= 2 && ok; di++) for (var dj = -2; dj <= 2; dj++) { var q = grid[(gi + di) + ',' + (gj + dj)]; if (q && (q[0] - u) * (q[0] - u) + (q[1] - dz) * (q[1] - dz) < dmin * dmin) { ok = false; break; } }
@@ -2130,10 +2296,10 @@ function paintBrows(eyes) {
     roots.forEach(function (rt) {
       var u0 = rt[0], z0 = rt[1], cr = browCentre(u0), ub = u0 * Kb, side = (z0 - cr[0]) / Math.max(cr[1], 1e-3);
       var lenN = fbm2(u0 * 4, z0 * 4, 71, 3), angN = fbm2(u0 * 3, z0 * 3 + 7, 81, 3), tone = 0.5 + 0.5 * noise2(u0 * 11, z0 * 11, 91);
-      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1);
+      var length = (0.14 + 0.05 * sm(-0.6, 0.3, ub) - 0.06 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.35 * sm(0, 1, side)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1);
       var wid = 0.0078 * (1 - 0.35 * sm(0.65, 1.08, ub / P.browLen)) * RX * PXU * 1.25;
       var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.75, -0.35, ub));
-      var steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5);
+      var steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.24 * (r() - 0.5);
       for (var k = 0; k < steps; k++) {
         var t = (k + 1) / steps, a = flow(u, z) + jit, e = 0.01;
         var pu = (noise2(u * 6, (z + e) * 6, 101) - noise2(u * 6, (z - e) * 6, 101)) / (2 * e), pz = -(noise2((u + e) * 6, z * 6, 101) - noise2((u - e) * 6, z * 6, 101)) / (2 * e);

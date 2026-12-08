@@ -176,6 +176,10 @@ class Canvas:
 
 SKIN_SRGB = None                   # the character's skinTone in the creator (--skin), for the head in the full render
 SCALP_F = None                     # the scalp field (set in main): where hair grows, the skin is drawn in the root colour
+SCALP_FROM = None                  # optional: SCALP_FROM(points) -> (hairy, part) per head point. Without it the scalp and the
+                                   # part come from SCALP_F, the wavy groom's field, whose part is a centre part: on another
+                                   # groom (the updo, parted 10 to 20 mm to her left) it drew a bare strip where no part is
+                                   # (John 2026-12-07, "fix the parting"). A driver sets it from its groom's roots.
 SCALP_SHADE = 0.35                 # the root colour against the hair's fill: the scalp under the hair is in its shade
 
 
@@ -194,15 +198,21 @@ def clay_backdrop(cv, surf, body, mode='clay'):
         hairy = F['mask'][cKDTree(F['P']).query(Ph)[1]] > 0.5
         tr = F['landmarks']['trichion']
         part = (np.abs(Ph[:, 0]) < PART_HALF_HH) & (Ph[:, 1] < 0.25) & (Ph[:, 2] > tr[2] - 0.01)
+        if SCALP_FROM is not None:          # the groom's own scalp and part (see SCALP_FROM)
+            hairy, part = SCALP_FROM(Ph)
         hairy &= ~part
+    else:
+        part = np.zeros(len(Ph), bool)
     # the neck and the jaw's underside from the export itself (the radius-by-direction surface only covers the head)
     if HEAD_CLOUD is not None:
         q = HEAD_CLOUD[HEAD_CLOUD[:, 2] <= 0.2]
         nq = unit(np.c_[q[:, 0] - SF.AXIS[0], q[:, 1] - SF.AXIS[1], np.zeros(len(q))])
         Ph = np.r_[Ph, q]; Nh = np.r_[Nh, nq]
     n_head = len(Ph)
+    part = np.r_[part, np.zeros(len(Ph) - len(part), bool)]
     Pb, Nb = body_points(body)
     hairy = np.r_[hairy, np.zeros(len(Ph) - len(hairy) + len(Pb), bool)]
+    part = np.r_[part, np.zeros(len(Pb), bool)]
     P = np.r_[Ph, Pb]; N = np.r_[Nh, Nb]
     i, j, z, ok = cv.project(P)
     L = unit(LIGHT)
@@ -221,14 +231,19 @@ def clay_backdrop(cv, surf, body, mode='clay'):
             if mode == 'full' and SKIN_SRGB is not None:      # the character's skin on the head and neck
                 sw = win & (np.arange(len(P)) < n_head)
                 col[jj[sw], ii[sw]] = (np.array(SKIN_SRGB) / 255.0) ** 2.2 * sh[sw, None]
+            pw = win & part
+            col[jj[pw], ii[pw]] *= PART_SHADE
             hw = win & hairy
             root = (np.array(FILL_SRGB) / 255.0) ** 2.2 * SCALP_SHADE if mode == 'full' else np.array([0.3, 0.29, 0.28])
             col[jj[hw], ii[hw]] = root * sh[hw, None]
     return col, zb
 
 
-def hair_samples(paths, px):
-    """Points along every child, one per pixel of length, with their tangent and their place along the hair."""
+def hair_samples(paths, px, with_len=False):
+    """Points along every child, one per pixel of length, with their tangent and their place along the hair.
+    Each child's samples start at its own phase (SPLAT_PHASE): with one phase for all, neighbouring parallel children
+    put their samples in the same pixel rows and the mass aliased into a woven checker (John 2026-12-07 "handle strands
+    better"). with_len: also each sample's length in pixels (its share of its segment)."""
     A = paths[:, :-1]; B = paths[:, 1:]
     ok = ~(np.isnan(A[..., 0]) | np.isnan(B[..., 0]))
     A, B = A[ok], B[ok]
@@ -237,15 +252,85 @@ def hair_samples(paths, px):
     k = np.maximum(1, np.ceil(seg / px).astype(int))
     rep = np.repeat(np.arange(len(A)), k)
     first = np.cumsum(k) - k
-    f = (np.arange(len(rep)) - first[rep] + 0.5) / k[rep]
+    cid = np.nonzero(ok)[0]
+    ph = ((cid * 0.6180339887 + 0.37) % 1.0) if SPLAT_PHASE else np.full(len(cid), 0.5)
+    f = (np.arange(len(rep)) - first[rep] + ph[rep]) / k[rep]
     P = A[rep] * (1 - f)[:, None] + B[rep] * f[:, None]
     T = unit(B - A)[rep]
     along = np.nonzero(ok)[1][rep] + f
-    child = np.nonzero(ok)[0][rep]
+    child = cid[rep]
+    if with_len:
+        return P, T, along, child, (seg / k / px)[rep]
     return P, T, along, child
 
 
-def shade(P, T, along, view, mode, shadow):
+SPLAT = True                       # John 2026-12-07 "improve our renderer to handle strands better". A strand is far thinner
+                                   # than a pixel, so its pixel coverage is its width times its length in the pixel, spread
+                                   # over the pixels its centre line passes by its distance to their centres, not snapped to
+                                   # one pixel (Tafuri 2019, "Strand-based hair rendering in Frostbite", SIGGRAPH Advances:
+                                   # analytic coverage of sub-pixel strands; LeBlanc, Turner & Thalmann 1991, "Rendering hair
+                                   # using pixel blending and shadow buffers": hair as anti-aliased segments blended by
+                                   # coverage). Here a tent (bilinear) footprint one pixel wide on each side: the sum of tents
+                                   # at the sample spacing is flat along the line, so a strand reads as an even soft line.
+                                   # Snapped (False), every sample hit one pixel and lone strands stair-stepped.
+OIT_DEPTH_MM = 4.4                 # the depth over which the blend's weight falls by e (it was 0.02 HH, the same 4.4 mm). Checked
+                                   # 2026-12-07 against front-to-back compositing, as Cycles draws it: on the b17 updo's Blender
+                                   # hairs the 5th hair from the front of a 0.58 mm pixel lies a median 2.6 mm deep (p25 1.0,
+                                   # p75 5.7), so a hair layer is about 0.6 mm; each 80 um hair takes about 14% of what is left,
+                                   # a fall of e every 0.6 / 0.15 = 4 mm. 0.3 mm (the d01 plan) would have shown only the front
+                                   # hair, which real compositing does not (McGuire & Bavoil 2013, JCGT 2(2): the weight's depth
+                                   # scale follows the scene's layer spacing).
+SPLAT_PHASE = True                 # each child's samples at its own phase along its segments (see hair_samples)
+
+
+ROOT_SHADE = (0.42, 11.0)           # John 2026-11-29: "shade properly so hair looks like it's rising from the roots". The root's
+                                   # brightness against the length's, and the nodes over which it lifts (about 28 mm): the hair
+                                   # comes up out of its own shadow. Was (0.75, 6)
+SKY_OCC = (0.55, 0.35)             # the share of the fill that comes from above and is cut by the hair over it (the part's cleft
+                                   # and the underside of the lift go dark, the crest of the lift stays lit), and its softness
+STRAND_VAR = 0.14                  # each child's brightness varies by this share, so strands read as strands from root to tip
+AO_DIRS = ((0.0, -0.15, 1.0), (0.7, -0.1, 0.7), (-0.7, -0.1, 0.7), (0.0, -0.7, 0.7), (0.0, 0.7, 0.7))
+                                   # John 2026-11-30: "shading root line", "make the hair look like it's rising". The sky term is
+                                   # the mean over these directions (an ambient-occlusion estimate), so the part's cleft is shaded
+                                   # by the hair on both sides of it, not only by hair straight above it. Was one direction
+AO_TEXEL = 5                       # the occlusion's texel in image pixels: wide enough to read the mass, not each lock
+SHADOW_TEXEL = 4                   # the key light's shadow texel in image pixels. John 2026-11-30: "dark shading on some locks
+                                   # make them too tubular": at 2 the shadow map resolved each lock as a lit rod with dark flanks.
+                                   # Was 2
+SHADOW_AREA = False                # True: a sample's shadow cover is its projected area over the texel's (deep_shadow). The updo
+                                   # driver sets it (John 2026-12-07, "black lock"); the wavy renders keep the old count until
+                                   # John has seen them with it
+SHADOW_SOFT = 0.5                  # the key light's transmittance is raised to this power (an extinction of 0.3 per covered texel,
+                                   # not 0.6): light hair scatters most light forward through a lock, so its far side is not black
+CLEFT = (0.4, 0.03, 1.5)           # the roots beside the part: how much darker at the part, the half-width of that band (HH,
+                                   # about 6.5 mm) and how far along the hair it reaches (in ROOT_SHADE lengths). The roots stand up
+                                   # out of the part and shade each other; the solved roots lie flat, so the deep shadow misses it
+SPEC_GAIN = 1.7                    # the fibre highlights' gain against the fill. John 2026-11-30 "keep iterating": the photo's
+                                   # waves read by a bright band on each crest and a dark trough; ours were flat. Tested 1.0,
+                                   # 2.0 and 1.8 against the photo's front locks (contrast.py); was 1.0
+DIFF_FLOOR = 0.16                  # the fill's share that does not turn with the hair against the light (was 0.3: the troughs
+                                   # stayed as light as the crests)
+TOP_LAYER = None                   # per path: True for a layer that lies over the rest (the bangs); set by the driver
+TOP_SHADE = (0.65, 1.10, 2)        # John 2026-11-30: "change the shading so the lifted bangs read as layered on top". The
+                                   # bangs stand off the side hair but shaded with it as one mass, so nothing told them apart.
+                                   # The top layer now casts its own shadow on the hair under it at full strength (the general
+                                   # shadow is softened by SHADOW_SOFT and blurred over 4 px, which washed out this one), on a
+                                   # fine texel (px), and is itself lifted by the second share: (shadow strength, lift, texel)
+DYE = None                         # optional: DYE(child, along) -> (sigma_a per sample (N, 3), fill per sample (N, 3), linear):
+                                   # a dyed groom's colour per point (hair_blonde.py, blonde_render.py), in place of CE, CP and
+                                   # FILL_SRGB
+LAYER_TINT = None                  # optional: per path, an RGB multiplier in 'clay' mode (the colour-coded layer pass:
+                                   # top, inner, bangs each one flat colour, blonde_render.py --mode layers)
+COLOUR_SHADOW = False              # light that reaches a point through other hairs has been filtered by them: each crossing
+                                   # passes the fibre's own colour, so the shadowed light is tinted by the hair, not grey
+                                   # (dual scattering's forward transmittance, Zinke et al. 2008, sect. 4; the colour per
+                                   # crossing is the fibre's albedo, Chiang et al. 2016). As a power per channel of the
+                                   # grey shadow: s_c = s ** (ln a_c / ln Y(a)), the same luminance, the hair's hue. Off by
+                                   # default (the approved brunette renders); blonde_render.py turns it on
+PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
+
+
+def shade(P, T, along, view, mode, shadow, sky=None, child=None):
     """mode 'clay': Kajiya diffuse in grey, to judge the form; 'full': the fibre model with melanin colour."""
     L = unit(LIGHT)
     V = -view
@@ -272,23 +357,49 @@ def shade(P, T, along, view, mode, shadow):
     N_TT = np.exp(-0.5 * ((np.pi - phi) / 0.35) ** 2) * 0.6
     N_TRT = 0.15 + 0.1 * np.cos(phi)
     sig = CE * EU_SIG + CP * PHEO_SIG
+    dye = DYE(child, along) if (DYE is not None and child is not None) else None     # (per sample: absorption, fill)
+    if dye is not None:
+        sig = dye[0]
     A_R = F0
     A_TT = (1 - F0) ** 2 * np.exp(-2 * sig)
     A_TRT = (1 - F0) ** 2 * F0 * np.exp(-4 * sig) * 6       # (the TRT glints' energy: caustic boost, DRAFT)
     spec = (M_R * N_R * A_R)[:, None] * np.ones(3) + (M_TT * N_TT)[:, None] * A_TT + (M_TRT * N_TRT)[:, None] * A_TRT
-    fill = (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
+    fill = dye[1] if dye is not None else (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
                                                                # tone, lifted so the lit side reaches it (DRAFT)
     ms = shadow ** MS_SOFT
-    root_dark = 0.75 + 0.25 * np.clip(along / 6.0, 0, 1)         # roots darkest (hair-part-roots-research.md)
-    c = (spec * (5.0 / np.maximum(np.cos(th_i), 0.2) * np.cos(th_i))[:, None] * shadow[:, None] + fill * (0.3 + 0.7 * diff * ms)[:, None]) * root_dark[:, None]
+    if COLOUR_SHADOW:
+        # the colour per crossing is the fibre's forward scattering (Zinke's a_f), not its apparent colour: forward,
+        # light leaves by the TT lobe, (1 - F0)^2 exp(-2 sigma), and the forward half of R, F0 / 2 (MJC03). Round 3 used
+        # the apparent colour (Chiang's c) and over-tinted the hair in shadow (chroma 24 against 14-18 in the photo,
+        # John 2026-12-03 "rose pink"; render_swatch.py)
+        sg = np.maximum(np.broadcast_to(sig, (len(diff), 3)), 0)
+        alb = np.clip(F0 / 2 + (1 - F0) ** 2 * np.exp(-2 * sg), 1e-4, 0.999)
+        Ya = np.clip(alb @ np.array([0.2126, 0.7152, 0.0722]), 1e-4, 0.999)
+        gam = np.log(alb) / np.log(Ya)[:, None]
+        ms = np.maximum(ms, 1e-6)[:, None] ** gam
+    else:
+        ms = ms[:, None]
+    t_ = np.clip(along / ROOT_SHADE[1], 0, 1)
+    root_dark = ROOT_SHADE[0] + (1 - ROOT_SHADE[0]) * t_ * t_ * (3 - 2 * t_)   # roots darkest (hair-part-roots-research.md), eased
+    skyc = None
+    if sky is not None:
+        so = 1 - SKY_OCC[0] + SKY_OCC[0] * sky ** SKY_OCC[1]
+        if COLOUR_SHADOW:
+            skyc = np.maximum(so, 1e-6)[:, None] ** gam / so[:, None]     # (the same tint on the ambient's occlusion)
+        root_dark = root_dark * so
+    if child is not None:
+        root_dark = root_dark * (1 + STRAND_VAR * (((child * 0.6180339887) % 1.0) * 2 - 1))
+    c = (SPEC_GAIN * spec * (5.0 / np.maximum(np.cos(th_i), 0.2) * np.cos(th_i))[:, None] * shadow[:, None]
+         + fill * (DIFF_FLOOR + (1 - DIFF_FLOOR) * diff[:, None] * ms) * (1 if skyc is None else skyc)) * root_dark[:, None]
     return np.clip(c, 0, 4)
 
 
-def deep_shadow(P, cv_light_px, hairs_per_child):
-    """How much hair lies between each point and the light: points binned in the light's view, ranked by depth; the
-    light reaching a point falls by the coverage of each hair in front of it."""
-    L = unit(LIGHT)
-    up = np.array([0, 0, 1.0]); r = unit(np.cross(up, L)); u2 = np.cross(L, r)
+def deep_shadow_ranked(P, cv_light_px, hairs_per_child, light=None):
+    """The old shadow (DOM False): points binned in the light's view, ranked by depth; the light reaching a point falls by
+    the coverage of each sample in front of it in the same texel. A strand's samples fall in and out of texels, and every
+    neighbour's sample in the bin counts as in front by rank, so it shaded a woven checker into the mass."""
+    L = unit(LIGHT if light is None else light)
+    up = np.array([0, 0, 1.0]) if abs(L[2]) < 0.95 else np.array([0, 1.0, 0]); r = unit(np.cross(up, L)); u2 = np.cross(L, r)
     i = np.floor((P @ r) / cv_light_px).astype(np.int64)
     j = np.floor((P @ u2) / cv_light_px).astype(np.int64)
     z = -(P @ L)                                   # smaller: nearer the light
@@ -306,26 +417,108 @@ def deep_shadow(P, cv_light_px, hairs_per_child):
     return np.exp(-acc * 0.6)
 
 
+DOM = True                         # John 2026-12-07 "handle strands better": the zoomed mass showed a woven checker, and with
+                                   # the key light's shadow off it went (tested on a crop: STRAND_VAR off did nothing). The cause
+                                   # was the ranked shadow above. Deep opacity maps (Yuksel & Keyser 2008, "Deep Opacity Maps",
+                                   # Computer Graphics Forum 27(2)) fix it: each light texel starts its layers at the first hair
+                                   # it meets, the hair's opacity is summed into depth layers, and a point reads the summed
+                                   # opacity in front of it interpolated across the texels (bilinear) and within its layer
+                                   # (linear), so the shadow is smooth across the strands and along them.
+DOM_LAYERS_MM = (0.0, 1.0, 2.5, 5.0, 10.0, 20.0, 40.0, 80.0)   # layer edges from the first hair (DRAFT; the paper uses a few
+                                   # layers growing in size; 1 mm at the front so a strand does not shadow its own neighbours)
+
+
+def deep_shadow(P, cv_light_px, hairs_per_child, light=None, seg=None):
+    """How much hair lies between each point and the light, as a deep opacity map (DOM) or the old ranked bins.
+    seg (with SHADOW_AREA): each sample's segment as a vector in HH, so that its cover is its projected area."""
+    if not DOM:
+        return deep_shadow_ranked(P, cv_light_px, hairs_per_child, light)
+    L = unit(LIGHT if light is None else light)
+    up = np.array([0, 0, 1.0]) if abs(L[2]) < 0.95 else np.array([0, 1.0, 0]); r = unit(np.cross(up, L)); u2 = np.cross(L, r)
+    u = (P @ r) / cv_light_px - 0.5; v = (P @ u2) / cv_light_px - 0.5
+    i0 = np.floor(u).astype(np.int64); j0 = np.floor(v).astype(np.int64); fu = u - i0; fv = v - j0
+    i0 -= i0.min(); j0 -= j0.min(); nj = int(j0.max()) + 2
+    z = -(P @ L)                                   # smaller: nearer the light
+    cover = np.asarray(hairs_per_child, float) * np.ones(len(P)) * 80e-6 / (cv_light_px * SF.HH_MM / 1000)
+    if SHADOW_AREA and seg is not None:
+        # Beer-Lambert in a deep opacity map [YUKSEL08]: a sample's optical depth in a texel is the area its fibres cover
+        # there, fibre width x the segment's length across the light, over the texel's area. The line above counts every
+        # sample as one texel long, but samples come one per image pixel and a texel is SHADOW_TEXEL (AO_TEXEL) pixels:
+        # it counted each fibre 4 to 5 times over, and a few loose hairs over a lock cast a near-black shadow on it.
+        sl = np.linalg.norm(seg - np.outer(seg @ L, L), axis=1)
+        cover = cover * sl / cv_light_px
+    corners = ((0, 0, (1 - fu) * (1 - fv)), (1, 0, fu * (1 - fv)), (0, 1, (1 - fu) * fv), (1, 1, fu * fv))
+    keys = [(i0 + di) * nj + (j0 + dj) for di, dj, _ in corners]
+    allk = np.concatenate(keys); uk, inv = np.unique(allk, return_inverse=True)
+    z0 = np.full(len(uk), np.inf); np.minimum.at(z0, inv, np.tile(z, 4))
+    edges = np.asarray(DOM_LAYERS_MM) / SF.HH_MM; nl = len(edges)
+    lay = np.zeros((len(uk), nl + 1))             # opacity in each layer (the last: past the deepest edge)
+    for c, (di, dj, w) in enumerate(corners):
+        t = inv[c * len(P):(c + 1) * len(P)]
+        k = np.searchsorted(edges, z - z0[t], side='right')          # 1..nl: between edges k-1 and k (nl: past the last)
+        np.add.at(lay, (t, k), cover * w)
+    cum = np.cumsum(lay, axis=1)                  # cum[:, k]: opacity up to the end of layer k
+    acc = np.zeros(len(P))
+    for c, (di, dj, w) in enumerate(corners):
+        t = inv[c * len(P):(c + 1) * len(P)]
+        d = z - z0[t]
+        k = np.clip(np.searchsorted(edges, d, side='right'), 1, nl)
+        lo = edges[k - 1]; hi = np.where(k < nl, edges[np.minimum(k, nl - 1)], lo + edges[-1])
+        f = np.clip((d - lo) / np.maximum(hi - lo, 1e-9), 0, 1)
+        before = cum[t, k - 1]; inside = lay[t, k]
+        acc += w * (before + f * inside)
+    return np.exp(-acc * 0.6)
+
+
 def render_hair(cv, paths, mode, backdrop, zb, hairs_per_child, return_cov=False):
-    P, T, along, child = hair_samples(paths, cv.px)
+    P, T, along, child, slen = hair_samples(paths, cv.px, with_len=True)
     hairs_per_child = np.asarray(hairs_per_child, float) * np.ones(len(paths))
     i, j, z, ok = cv.project(P)
     vis = ok.copy()
     vis[ok] = z[ok] < zb[j[ok], i[ok]] + 0.004
-    P, T, along, i, j, z, child = P[vis], T[vis], along[vis], i[vis], j[vis], z[vis], child[vis]
+    P, T, along, i, j, z, child, slen = P[vis], T[vis], along[vis], i[vis], j[vis], z[vis], child[vis], slen[vis]
     hpc = hairs_per_child[child]
-    sh = deep_shadow(P, cv.px * 2, hpc)
-    c = shade(P, T, along, cv.fwd, mode, sh)
+    seg = T * (slen * cv.px)[:, None] if SHADOW_AREA else None
+    sh = deep_shadow(P, cv.px * SHADOW_TEXEL, hpc, seg=seg) ** SHADOW_SOFT
+    sky = np.mean([deep_shadow(P, cv.px * AO_TEXEL, hpc, light=np.array(d), seg=seg) for d in AO_DIRS], axis=0)
+    c = shade(P, T, along, cv.fwd, mode, sh, sky=sky, child=child)
+    if mode == 'clay' and LAYER_TINT is not None:
+        c = c * np.asarray(LAYER_TINT, float)[child]
+    if TOP_LAYER is not None and mode == 'full' and TOP_SHADE[0] > 0:
+        top = np.asarray(TOP_LAYER, bool)[child]
+        if top.any():
+            cast = deep_shadow(P, cv.px * TOP_SHADE[2], hpc * top)            # (only the top layer covers: its shadow alone)
+            c = c * np.where(top, TOP_SHADE[1], 1.0 - TOP_SHADE[0] * (1.0 - cast))[:, None]
+    if SCALP_F is not None and CLEFT[0] > 0:
+        tz = SCALP_F['landmarks']['trichion'][2]
+        u = np.clip(along / (ROOT_SHADE[1] * CLEFT[2]), 0, 1)
+        near = (P[:, 2] > tz - 0.01) & (P[:, 1] < 0.25)
+        c = c * (1 - CLEFT[0] * near * np.exp(-(P[:, 0] / CLEFT[1]) ** 2) * (1 - u * u * (3 - 2 * u)))[:, None]
     # coverage of a pixel by one child's sample: hairs_per_child fibres 80 um wide over a pixel's width
     a1 = 1 - (1 - min(1.0, 80e-6 / (cv.px * SF.HH_MM / 1000))) ** hpc
+    if SPLAT:
+        # the sample's footprint: its centre's place in the image, spread over the 2 x 2 pixels round it by a tent; its
+        # optical depth is its own length in pixels times the coverage of a pixel-long piece (Beer: depths add)
+        u = (P @ cv.right - cv.box[0]) / cv.px - 0.5; v = (cv.box[3] - P @ cv.up) / cv.px - 0.5
+        i0 = np.floor(u).astype(int); j0 = np.floor(v).astype(int); fu = u - i0; fv = v - j0
+        I = np.concatenate([i0, i0 + 1, i0, i0 + 1]); J = np.concatenate([j0, j0, j0 + 1, j0 + 1])
+        bw = np.concatenate([(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv])
+        n = len(P); src = np.tile(np.arange(n), 4)
+        keep = (I >= 0) & (I < cv.W) & (J >= 0) & (J < cv.H) & (bw > 1e-4)
+        I, J, bw, src = I[keep], J[keep], bw[keep], src[keep]
+        tau = -np.log(np.maximum(1 - a1[src], 1e-6)) * slen[src] * bw         # this sample's optical depth in this pixel
+        zz = z[src]
+    else:
+        I, J, src, zz = i, j, np.arange(len(P)), z
+        tau = -np.log(np.maximum(1 - a1, 1e-6)) * np.ones(len(P))
     zmin = np.full((cv.H, cv.W), np.inf)
-    np.minimum.at(zmin, (j, i), z)
-    w = np.exp(-(z - zmin[j, i]) / 0.02) * a1            # weighted blended OIT: front hair dominates (McGuire 2013)
+    np.minimum.at(zmin, (J, I), zz)
+    w = np.exp(-(zz - zmin[J, I]) / (OIT_DEPTH_MM / SF.HH_MM)) * (1 - np.exp(-tau))   # weighted blended OIT (McGuire 2013)
     acc = np.zeros((cv.H, cv.W, 3)); wsum = np.zeros((cv.H, cv.W)); logT = np.zeros((cv.H, cv.W))
     for k in range(3):
-        np.add.at(acc[..., k], (j, i), c[:, k] * w)
-    np.add.at(wsum, (j, i), w)
-    np.add.at(logT, (j, i), np.log(1 - a1) * np.ones_like(w))      # (a1 per sample)
+        np.add.at(acc[..., k], (J, I), c[src, k] * w)
+    np.add.at(wsum, (J, I), w)
+    np.add.at(logT, (J, I), -tau)
     Tr = np.exp(logT)[..., None]
     avg = acc / np.maximum(wsum, 1e-12)[..., None]
     img = backdrop * Tr + avg * (1 - Tr)

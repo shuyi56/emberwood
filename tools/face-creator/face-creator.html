@@ -205,7 +205,13 @@ function fbm1(x, seed, oct) { var t = 0, a = 1, n = 0; for (var o = 0; o < oct; 
    of centre, the lower lid is lowest temporal of centre; the lids leave the inner corner at a steep angle and
    close into the outer corner at a shallower one. Same construction as _lid_curve in ranger.py. */
 var LID_CACHE = {};
+var LID_TABLES = {      // (lid tables by name, 401 heights over the corner line from the inner corner (u -1) to the outer
+  // (u 1): the Warden's from a traced photo, MRD1 3.3 mm, MRD2 5.0 mm: apply-warden-lids.py)
+  Warden: [new Float32Array([0.0, 0.00326, 0.00648, 0.00966, 0.01278, 0.01586, 0.0189, 0.02189, 0.02483, 0.02774, 0.03061, 0.03344, 0.03622, 0.03896, 0.04167, 0.04433, 0.04696, 0.04956, 0.05212, 0.05464, 0.05714, 0.05959, 0.06202, 0.06442, 0.06678, 0.06913, 0.07144, 0.07373, 0.07599, 0.07822, 0.08042, 0.08261, 0.08477, 0.08692, 0.08904, 0.09115, 0.09323, 0.0953, 0.09735, 0.0994, 0.10141, 0.10343, 0.10542, 0.10741, 0.10939, 0.11136, 0.11332, 0.11527, 0.11722, 0.11916, 0.1211, 0.12303, 0.12497, 0.12689, 0.12883, 0.13077, 0.1327, 0.13463, 0.13657, 0.13851, 0.14045, 0.14239, 0.14433, 0.14628, 0.14822, 0.15017, 0.15213, 0.15409, 0.15605, 0.15801, 0.15998, 0.16195, 0.16394, 0.16591, 0.1679, 0.16989, 0.17189, 0.17389, 0.1759, 0.17792, 0.17993, 0.18196, 0.18399, 0.18603, 0.18808, 0.19014, 0.1922, 0.19427, 0.19634, 0.19843, 0.20052, 0.20263, 0.20474, 0.20687, 0.209, 0.21113, 0.21328, 0.21544, 0.21761, 0.21979, 0.22198, 0.22418, 0.2264, 0.22861, 0.23085, 0.23309, 0.23535, 0.23762, 0.23991, 0.2422, 0.2445, 0.24681, 0.24913, 0.25146, 0.2538, 0.25614, 0.25849, 0.26084, 0.26321, 0.26557, 0.26795, 0.27032, 0.2727, 0.27508, 0.27747, 0.27986, 0.28224, 0.28463, 0.28702, 0.2894, 0.29179, 0.29418, 0.29657, 0.29894, 0.30132, 0.30369, 0.30607, 0.30843, 0.31079, 0.31314, 0.31549, 0.31783, 0.32016, 0.32249, 0.3248, 0.3271, 0.3294, 0.33169, 0.33396, 0.33622, 0.33847, 0.34072, 0.34294, 0.34516, 0.34735, 0.34953, 0.3517, 0.35386, 0.35599, 0.35811, 0.36021, 0.36229, 0.36435, 0.36639, 0.36841, 0.37042, 0.37241, 0.37437, 0.37631, 0.37823, 0.38013, 0.382, 0.38386, 0.3857, 0.3875, 0.38929, 0.39105, 0.39279, 0.39449, 0.39618, 0.39784, 0.39947, 0.40107, 0.40265, 0.4042, 0.40572, 0.40722, 0.40868, 0.41011, 0.41152, 0.41289, 0.41423, 0.41555, 0.41683, 0.41807, 0.41928, 0.42046, 0.42161, 0.42272, 0.4238, 0.42484, 0.42584, 0.42681, 0.42774, 0.42864, 0.42949, 0.43031, 0.4311, 0.43184, 0.43253, 0.4332, 0.43381, 0.43439, 0.43492, 0.43542, 0.43587, 0.43629, 0.43666, 0.437, 0.43729, 0.43755, 0.43776, 0.43794, 0.43808, 0.43819, 0.43825, 0.43827, 0.43827, 0.43823, 0.43815, 0.43802, 0.43787, 0.43768, 0.43746, 0.43721, 0.43691, 0.43659, 0.43623, 0.43584, 0.43542, 0.43495, 0.43447, 0.43395, 0.4334, 0.43282, 0.4322, 0.43156, 0.43089, 0.43018, 0.42945, 0.42869, 0.4279, 0.42709, 0.42624, 0.42537, 0.42447, 0.42355, 0.4226, 0.42163, 0.42062, 0.4196, 0.41856, 0.41748, 0.41639, 0.41527, 0.41413, 0.41296, 0.41177, 0.41056, 0.40932, 0.40806, 0.40677, 0.40547, 0.40414, 0.40279, 0.40141, 0.40001, 0.39859, 0.39714, 0.39568, 0.39419, 0.39268, 0.39115, 0.38959, 0.38801, 0.38641, 0.38479, 0.38315, 0.38148, 0.37979, 0.37808, 0.37636, 0.3746, 0.37283, 0.37104, 0.36922, 0.36738, 0.36553, 0.36365, 0.36175, 0.35983, 0.35789, 0.35593, 0.35395, 0.35195, 0.34994, 0.3479, 0.34583, 0.34376, 0.34165, 0.33954, 0.33739, 0.33523, 0.33305, 0.33084, 0.32862, 0.32637, 0.3241, 0.3218, 0.31949, 0.31715, 0.31478, 0.31239, 0.30997, 0.30753, 0.30506, 0.30257, 0.30005, 0.2975, 0.29491, 0.2923, 0.28967, 0.28701, 0.28431, 0.28159, 0.27883, 0.27604, 0.27322, 0.27037, 0.26749, 0.26457, 0.26162, 0.25863, 0.25562, 0.25256, 0.24947, 0.24635, 0.24318, 0.23998, 0.23674, 0.23347, 0.23015, 0.22679, 0.2234, 0.21996, 0.2165, 0.21298, 0.20942, 0.20581, 0.20217, 0.19847, 0.19474, 0.19095, 0.18712, 0.18324, 0.1793, 0.17532, 0.17127, 0.16718, 0.16304, 0.15882, 0.15456, 0.15024, 0.14586, 0.14142, 0.13691, 0.13234, 0.12771, 0.12301, 0.11824, 0.1134, 0.10849, 0.10351, 0.09846, 0.09334, 0.08814, 0.08285, 0.07749, 0.07205, 0.06653, 0.06093, 0.05524, 0.04947, 0.04362, 0.03767, 0.03161, 0.02548, 0.01925, 0.01293, 0.00651, 0.0]), new Float32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.00021, 0.00065, 0.0011, 0.00156, 0.00203, 0.00252, 0.00302, 0.00353, 0.00405, 0.00458, 0.00513, 0.00568, 0.00625, 0.00683, 0.00742, 0.00803, 0.00865, 0.00928, 0.00992, 0.01058, 0.01124, 0.01193, 0.01262, 0.01332, 0.01404, 0.01478, 0.01552, 0.01628, 0.01705, 0.01783, 0.01863, 0.01944, 0.02027, 0.02111, 0.02196, 0.02283, 0.0237, 0.0246, 0.0255, 0.02642, 0.02736, 0.0283, 0.02927, 0.03024, 0.03124, 0.03224, 0.03326, 0.03429, 0.03534, 0.0364, 0.03748, 0.03857, 0.03966, 0.04077, 0.04189, 0.04302, 0.04416, 0.04531, 0.04646, 0.04761, 0.04877, 0.04994, 0.05111, 0.05229, 0.05346, 0.05464, 0.05581, 0.05699, 0.05817, 0.05934, 0.06052, 0.06168, 0.06285, 0.06401, 0.06516, 0.06631, 0.06745, 0.06858, 0.0697, 0.07082, 0.07192, 0.07302, 0.0741, 0.07517, 0.07622, 0.07726, 0.07829, 0.0793, 0.08029, 0.08127, 0.08223, 0.08317, 0.08409, 0.085, 0.08587, 0.08673, 0.08757, 0.08839, 0.08918, 0.08995, 0.0907, 0.09143, 0.09215, 0.09283, 0.09349, 0.09413, 0.09475, 0.09536, 0.09593, 0.09649, 0.09703, 0.09754, 0.09803, 0.0985, 0.09895, 0.09938, 0.09979, 0.10017, 0.10054, 0.10088, 0.10121, 0.10151, 0.10179, 0.10205, 0.10229, 0.10251, 0.1027, 0.10288, 0.10304, 0.10317, 0.10328, 0.10338, 0.10345, 0.10351, 0.10354, 0.10355, 0.10354, 0.10351, 0.10347, 0.10339, 0.10331, 0.1032, 0.10307, 0.10291, 0.10274, 0.10256, 0.10234, 0.10211, 0.10187, 0.1016, 0.10131, 0.10101, 0.10068, 0.10034, 0.09998, 0.09961, 0.09922, 0.09881, 0.09839, 0.09795, 0.09749, 0.09703, 0.09655, 0.09605, 0.09554, 0.09501, 0.09447, 0.09392, 0.09336, 0.09278, 0.0922, 0.09159, 0.09098, 0.09036, 0.08972, 0.08908, 0.08843, 0.08776, 0.08709, 0.0864, 0.08571, 0.08501, 0.08431, 0.08359, 0.08286, 0.08212, 0.08138, 0.08064, 0.07988, 0.07912, 0.07836, 0.07758, 0.0768, 0.07602, 0.07523, 0.07443, 0.07364, 0.07283, 0.07203, 0.07122, 0.0704, 0.06958, 0.06876, 0.06793, 0.0671, 0.06627, 0.06543, 0.06459, 0.06375, 0.0629, 0.06205, 0.0612, 0.06034, 0.05949, 0.05863, 0.05776, 0.05689, 0.05603, 0.05516, 0.05429, 0.05341, 0.05254, 0.05166, 0.05078, 0.0499, 0.04902, 0.04813, 0.04725, 0.04636, 0.04547, 0.04458, 0.04369, 0.04281, 0.04191, 0.04102, 0.04013, 0.03924, 0.03835, 0.03745, 0.03656, 0.03567, 0.03478, 0.03388, 0.03299, 0.0321, 0.03121, 0.03032, 0.02943, 0.02854, 0.02765, 0.02676, 0.02588, 0.02501, 0.02413, 0.02326, 0.02239, 0.02153, 0.02068, 0.01984, 0.019, 0.01817, 0.01735, 0.01655, 0.01575, 0.01496, 0.01419, 0.01342, 0.01267, 0.01194, 0.01122, 0.01051, 0.00982, 0.00916, 0.0085, 0.00786, 0.00725, 0.00665, 0.00607, 0.00552, 0.00498, 0.00447, 0.00398, 0.00352, 0.00308, 0.00266, 0.00228, 0.00192, 0.00158, 0.00128, 0.001, 0.00076, 0.00055, 0.00037, 0.00022, 0.0001, 2e-05, 0.0, 0.0, 0.0])]
+};
 function lidCurve(top) {
+  if (window.__LIDTAB) return window.__LIDTAB[top ? 0 : 1];      // (a preview of curves drawn outside the creator)
+  if (P.lidTab && LID_TABLES[P.lidTab]) return LID_TABLES[P.lidTab][top ? 0 : 1];
   var key = [top, P.open, P.peakPos, P.innerAngle, P.innerRun, P.archFull, P.outerAngle].join(',');
   if (LID_CACHE[key]) return LID_CACHE[key];
   var pu = top ? P.peakPos : -P.peakPos * 1.67, ph = (top ? 0.62 : 0.32) * P.open;
@@ -310,11 +316,11 @@ function makeIris(P) {
 }
 
 /* ===== the white: base painting plus the grown vessel network ===== */
-var SW = 512, SH = Math.round(512 * RZ * K / RX);
+var SW = 2048, SH = Math.round(2048 * RZ * K / RX), SPXMM = 17.6 * SW / 512;      // /* @@SCLERA_ALBEDO@@ */ (px per mm of the eye, measured on Ranger's iris)
 function makeSclera(P) {
   var W = SW, H = SH, base = new Float32Array(W * H * 3), sd = P.seed * 53;
   /* @@SCLERA_MILK@@ */
-  var tint = P.tint, milk = P.milk == null ? 1 : P.milk, c0 = [lerp(246, 240, tint), lerp(240, 226, tint), lerp(228, 186, tint)];      // (a cream white, not a grey one)
+  var tint = P.tint, milk = P.milk == null ? 1 : P.milk, c0 = [lerp(207, 201, tint), lerp(199, 178, tint), lerp(193, 158, tint)];      // (albedo: young Lab 81,1.5,4 (Hammer 1995 reflectance 0.53-0.59) to older Lab 74,5,13 (Russell 2014))
   function field(nx, ny, seed) { return function (u, v) { return noise2(u * nx, v * ny, seed + sd); }; }
   var f1 = field(9, 4, 11), f2 = field(23, 9, 12), f3 = field(90, 30, 13), f4 = field(200, 70, 14);
   function blend(c, col, k) { c[0] += (col[0] - c[0]) * k; c[1] += (col[1] - c[1]) * k; c[2] += (col[2] - c[2]) * k; }
@@ -324,16 +330,15 @@ function makeSclera(P) {
     var c = [c0[0], c0[1], c0[2]];
     var px = uu / R, pz = (ww * RZ * K / RX) / R, ny = Math.sqrt(clamp(1 - px * px - pz * pz, 0, 1));
     var lam = clamp(px * Lx + pz * Ly + ny * Lz, 0, 1);
-    blend(c, [218, 176, 154], 1.0 * Math.pow(1 - lam, 1.0)); blend(c, [180, 132, 112], 0.4 * Math.pow(1 - lam, 2.2));      // (the turn of the ball: ivory and pink-tan, the light scattered under the surface; never grey)
-    blend(c, [206, 172, 158], 0.5 * sm(0.75, 1.0, ru));
-    blend(c, [214, 150, 138], 0.85 * sm(0.8, 0.97, -uu));
+    // (no turn of the ball and no corner shade painted in: the globe in its socket is lit for real)
     var m = f1(tu, tv) * 0.6 + f2(tu, tv) * 0.4;
-    blend(c, [234, 212, 178], 0.2 * clamp(m, 0, 1)); blend(c, [222, 214, 204], 0.18 * clamp(-m, 0, 1));
+    blend(c, [206, 194, 181], 0.2 * clamp(m, 0, 1)); blend(c, [199, 198, 196], 0.18 * clamp(-m, 0, 1));
     // the broad patches: cream (the exposed zone toward the corners, where the conjunctiva is thicker and yellower) and a
     // cool, bluish white over the middle, on a warped field a few cells wide
     var wu = tu + 0.12 * f1(tu, tv), wv = tv + 0.12 * f2(tu, tv), bm = noise2(wu * 2.8, wv * 1.5, 15 + sd) * 0.7 + noise2(wu * 6.5, wv * 3.2, 16 + sd) * 0.3;
-    blend(c, [248, 226, 178], 0.55 * milk * clamp(bm * 1.8 + 0.2, 0, 1) * (0.25 + 0.75 * sm(0.3, 0.9, ru)));
-    blend(c, [226, 235, 248], 0.55 * milk * clamp(-bm * 1.8, 0, 1) * (1 - sm(0.3, 0.85, ru)));
+    var nas = uu < 0 ? 1.5 : 1, open = sm(0.86, 0.74, ru);      // (pinguecula: nasal more than temporal, in the open fissure)
+    blend(c, [206, 191, 173], Math.min(1, 0.275 * nas * milk * clamp(bm * 1.8 + 0.2, 0, 1) * (0.25 + 0.75 * sm(0.3, 0.9, ru)) * open));
+    blend(c, [196, 199, 202], 0.275 * milk * clamp(-bm * 1.8, 0, 1) * (1 - sm(0.3, 0.85, ru)));
     var gr = 1 + 0.04 * f3(tu, tv) + 0.02 * f4(tu, tv), o = (y * W + x) * 3;
     base[o] = c[0] * gr; base[o + 1] = c[1] * gr; base[o + 2] = c[2] * gr;
   }
@@ -402,16 +407,19 @@ function makeSclera(P) {
     if (cube[i] > 0) rad[i] = Math.cbrt(cube[i]);
     if (parent[i] >= 0) cube[parent[i]] += Math.pow(rad[i], 3);
   }
-  for (i = 0; i < nN; i++) rad[i] = Math.min(rad[i], 2.6);      // (Murray's law as it grows; no longer flattened at 1.5)
+  for (i = 0; i < nN; i++) rad[i] = Math.min(rad[i], 2.6);
+  // (widths in mm: a tip (rad 0.3) is a 16 um venule, sigma 8 um; Murray's law thickens toward the roots, capped at a
+  // 100 um trunk. Under 0.7 px a vessel keeps its integrated darkness, spread over 0.7 px)
+  function vsig(rr) { return Math.min(0.008 * rr / 0.3, 0.05) * SPXMM; }      // (Murray's law as it grows; no longer flattened at 1.5)
   function wob(x, y, s2) { return 0.006 * (Math.sin(x * 37 + s2) + Math.sin(y * 53 - s2 * 1.7) + Math.sin((x + y) * 91 + s2 * 0.3)); }
   var pts = nodes.map(function (q) { return [(q[0] + wob(q[0], q[1], 1) + 1) / 2 * W, (1 - (q[1] + wob(q[0], q[1], 4)) / (RZ * K)) / 2 * H]; });
   var mask = new Float32Array(W * H);
   for (i = 0; i < nN; i++) {
     var p = parent[i]; if (p < 0) continue;
     var A = pts[p], B = pts[i], rr = 0.5 * (rad[i] + rad[p]);
-    var x0 = Math.max(0, Math.floor(Math.min(A[0], B[0]) - 4)), x1 = Math.min(W, Math.floor(Math.max(A[0], B[0]) + 5));
-    var y0 = Math.max(0, Math.floor(Math.min(A[1], B[1]) - 4)), y1 = Math.min(H, Math.floor(Math.max(A[1], B[1]) + 5));
-    var abx = B[0] - A[0], aby = B[1] - A[1], ab2 = Math.max(1e-9, abx * abx + aby * aby), sig = Math.max(0.55, Math.min(rr, 1.2)), amp = 0.75 * (0.3 + 0.7 * Math.min(1, rr / 1.4));
+    var x0 = Math.max(0, Math.floor(Math.min(A[0], B[0]) - 12)), x1 = Math.min(W, Math.floor(Math.max(A[0], B[0]) + 13));
+    var y0 = Math.max(0, Math.floor(Math.min(A[1], B[1]) - 12)), y1 = Math.min(H, Math.floor(Math.max(A[1], B[1]) + 13));
+    var abx = B[0] - A[0], aby = B[1] - A[1], ab2 = Math.max(1e-9, abx * abx + aby * aby), sp = vsig(rr), sig = Math.max(0.7, sp), amp = 0.55 * Math.min(1, sp / 0.7);
     for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
       var t = clamp(((xx - A[0]) * abx + (yy - A[1]) * aby) / ab2, 0, 1), dist = Math.hypot(xx - (A[0] + t * abx), yy - (A[1] + t * aby));
       var kv = amp * Math.exp(-(dist / sig) * (dist / sig)), idx = yy * W + xx; if (kv > mask[idx]) mask[idx] = kv;
@@ -421,7 +429,7 @@ function makeSclera(P) {
     var uab = Math.abs(((x2 + 0.5) / W) * 2 - 1); mask[y2 * W + x2] *= sm(0.22, 0.55, uab) * (0.75 + 0.25 * sm(0.6, 0.9, uab));
   }
   var soft = Float32Array.from(mask), tmp = new Float32Array(W * H);
-  for (var pass = 0; pass < 3; pass++) {
+  for (var pass = 0; pass < 3 * SW / 512; pass++) {
     for (var y3 = 0; y3 < H; y3++) for (var x3 = 0; x3 < W; x3++) {
       var ii = y3 * W + x3, s5 = soft[ii] + soft[y3 > 0 ? ii - W : ii] + soft[y3 < H - 1 ? ii + W : ii] + soft[x3 > 0 ? ii - 1 : ii] + soft[x3 < W - 1 ? ii + 1 : ii];
       tmp[ii] = s5 / 5;
@@ -497,9 +505,9 @@ var DEFAULTS = {
   browRidge: 1, sockets: 1, eyeSpacing: 0.14,
   mouthWidth: 1, lipUpper: 1, lipLower: 1, smile: 1,
   // eyes (the eye generator's names and the ranger's values)
-  ramp: 'green', custom: '#48703a', irisSize: 0.31, pupil: 0.33, fibre: 0.30, crypts: 38, collarette: 0.14, limbal: 0.5, warm: 0.45, glint: 0.15,
+  ramp: 'green', custom: '#48703a', irisSize: 0.31, pupil: 0.33, fibre: 0.30, crypts: 38, collarette: 0.14, limbal: 0.1, warm: 0.45, glint: 0.15,
   vessels: 1400, redness: 0.8, flush: 0.18, tint: 0, milk: 1,
-  open: 0.72, tilt: 0.092, peakPos: -0.18, innerAngle: 50, innerRun: 0.05, archFull: 1.25, outerAngle: 44, gazeX: 0, lift: 0.11, seed: 7,
+  lidTab: '', open: 0.72, tilt: 0.092, peakPos: -0.18, innerAngle: 50, innerRun: 0.05, archFull: 1.25, outerAngle: 44, gazeX: 0, lift: 0.11, seed: 7,
   // brows
   browColor: '#744224', browThick: 1, browArch: 1, browHeight: 0, browLen: 1, browDensity: 1,
   // lips
@@ -526,7 +534,7 @@ var MESH_KEYS = ['jawWidth', 'jawDef', 'jawSharp', 'jawAngle', 'jawUnder', 'jawS
   'noseProj', 'noseWidth', 'noseLen', 'tipBall', 'nostrils', 'browRidge', 'sockets', 'eyeSpacing', 'mouthWidth', 'lipUpper', 'lipLower', 'smile',
   'open', 'tilt', 'peakPos', 'innerAngle', 'innerRun', 'archFull', 'outerAngle'];
 MESH_KEYS.push('sex');
-MESH_KEYS.push('socket', 'lift', 'mouthLoops');
+MESH_KEYS.push('socket', 'lift', 'mouthLoops', 'lidTab');
 MESH_KEYS.push('noseMesh');      // (the corner line's drop below the pupil shapes the carved opening)
 function gauss(x, z, x0, z0, sx, sz, amp) { var a = (x - x0) / sx, b = (z - z0) / sz; return amp * Math.exp(-a * a - b * b); }
 function hexRgb(h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
@@ -803,9 +811,9 @@ function eyeReliefAt(xm, zm, eyes) {
    5. orbitCaruncle the caruncle in the inner corner
    ====================================================================================================== */
 var ORBIT_LIFE = {
-  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 1.8, lid_t: 1.4,
+  head_h: 219.0, globe_r: 12.0, cornea_r: 7.8, limbus_r: 5.85, iris_back: 0.5, film: 0.06, margin_t: 2.0, lid_t: 1.4, canthus_med_fwd: 2.5, lid_show: 3.9, fold_over: 2.5, fold_r: 1.2, fold_k: 0.6, fold_w: 6.0, fold_r_lo: 1.5, fold_k_lo: 0.8, rim_w: 40.0, rim_h: 35.0, tarsus_up: 8.0, tarsus_lo: 4.0, crease_w: 3.5, crease_cap: 3.0, canthus_r_med: 1.0, canthus_r_lat: 0.4,
   cover_up: 1.5, cover_lo: 0.3, lift: 1.3, lateral: 1.1, medial: 0.25, crease: 8.0, crease_d: 0.5, lower_fold: 9.0,
-  brow_ahead: 10.0, cheek_behind: 2.0, caruncle_w: 5.0
+  brow_ahead: 10.0, cheek_behind: 2.0, caruncle_w: 4.0
 };
 function osm(e0, e1, x) { var t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
 function osmax(a, b, k) { var h = 0.5 + 0.5 * (a - b) / k; h = h < 0 ? 0 : h > 1 ? 1 : h; return b + (a - b) * h + k * h * (1 - h); }
@@ -845,8 +853,8 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
     mm: mm, e: e, H: H, ipd: ipd, scale: scale, cx: px, cy: apexY + apex, cz: pupilZ,
     r: r, cornea_R: Rc, cornea_c: cc, apex: apex, limbus: lim, limbus_z: zl, iris_r: lim, iris_back: L.iris_back * e,
     film: L.film * e, margin_t: L.margin_t * e, lid_t: L.lid_t * e, med: med, lat: lat, a: a, xc: xc, lift: lift,
-    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, lower_fold: L.lower_fold * e,
-    caruncle_w: L.caruncle_w * e, tabTop: tabTop, tabBot: tabBot,
+    tilt: tilt, kt: kt, kb: kb, crease: L.crease * e, crease_d: L.crease_d * e, tarsus_up: L.tarsus_up * e, canthus_med_fwd: L.canthus_med_fwd * e, lid_show: L.lid_show * e, fold_over: L.fold_over * e, fold_r: L.fold_r * e, fold_k: L.fold_k, fold_w: L.fold_w * e, fold_r_lo: L.fold_r_lo * e, fold_k_lo: L.fold_k_lo, rim_w: L.rim_w * e, rim_h: L.rim_h * e, tarsus_lo: L.tarsus_lo * e, crease_w: L.crease_w * e, crease_cap: L.crease_cap * e, lower_fold: L.lower_fold * e,
+    caruncle_w: L.caruncle_w * e, canthus_r_med: L.canthus_r_med * e, canthus_r_lat: L.canthus_r_lat * e, tabTop: tabTop, tabBot: tabBot,
     measured: { brow_y: brow, cheek_y: cheek, apex_y: apexY, pupil_z: pupilZ, fissure_mm: 2 * a / mm }
   };
   S.measured.aperture_mm = (orbitMarginZ(S, 0, true) - orbitMarginZ(S, 0, false)) / mm;
@@ -856,6 +864,133 @@ function orbitSpec(H, ipd, pupilZ, frontY, tabTop, tabBot, o) {
 function orbitMarginZ(S, xl, top) {
   var u = Math.min(1, Math.max(-1, (xl - S.xc) / S.a)), zline = S.cz - S.lift + S.tilt * xl;
   return top ? zline + S.kt * S.a * otab(S.tabTop, u) : zline - S.kb * S.a * otab(S.tabBot, u);
+}
+
+/* the wet line with its corners (the canthi): the medial a soft U round the caruncle and the lacus lacrimalis
+   ("slightly rounded", tip radius S.canthus_r_med), the lateral a sharp peak ("more acute", S.canthus_r_lat, the floor
+   the margin allows). Each corner is a quintic blend that leaves each lid in its own direction with no curvature (G2),
+   its setback solved so its tightest radius is the asked one; the lids are stretched across (heights kept) until the
+   rounded tips sit on the measured corners. Returns { up: lateral -> medial, lo: medial -> lateral } as [x, z] with
+   x absolute (cx + xl). docs/faces/eye-shape.md section 7, tools/face-creator/eye-curves/cusp.py. */
+function oArc(C) { var s = [0]; for (var i = 1; i < C.length; i++) s.push(s[i - 1] + Math.hypot(C[i][0] - C[i - 1][0], C[i][1] - C[i - 1][1])); return s; }
+function oAtArc(C, S_, s) {
+  var i = Math.min(C.length - 2, Math.max(0, oSearch(S_, s, false) - 1)), f = (s - S_[i]) / Math.max(1e-12, S_[i + 1] - S_[i]);
+  var p = [C[i][0] + (C[i + 1][0] - C[i][0]) * f, C[i][1] + (C[i + 1][1] - C[i][1]) * f];
+  var a = C[Math.max(0, i - 1)], b = C[Math.min(C.length - 1, i + 2)], tl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return { p: p, t: [(b[0] - a[0]) / tl, (b[1] - a[1]) / tl], i: i + 1 };
+}
+function oCuspBlend(A, SA, B, SB, t) {
+  var qa = oAtArc(A, SA, t), qb = oAtArc(B, SB, t), m = 1.2 * Math.hypot(qb.p[0] - qa.p[0], qb.p[1] - qa.p[1]), Q = [];
+  for (var k = 0; k <= 120; k++) {
+    var s = k / 120, s3 = s * s * s, s4 = s3 * s, s5 = s4 * s;
+    var H0 = 1 - 10 * s3 + 15 * s4 - 6 * s5, H1 = s - 6 * s3 + 8 * s4 - 3 * s5, H4 = -4 * s3 + 7 * s4 - 3 * s5, H5 = 10 * s3 - 15 * s4 + 6 * s5;
+    Q.push([H0 * qa.p[0] - H1 * qa.t[0] * m + H4 * qb.t[0] * m + H5 * qb.p[0], H0 * qa.p[1] - H1 * qa.t[1] * m + H4 * qb.t[1] * m + H5 * qb.p[1]]);
+  }
+  return { Q: Q, ia: qa.i, ib: qb.i };
+}
+function oCurvAbs(Q) {
+  var k = [];
+  for (var i = 0; i < Q.length; i++) {
+    var a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)], h = (i === 0 || i === Q.length - 1) ? 1 : 2;
+    k.push([(b[0] - a[0]) / h, (b[1] - a[1]) / h]);
+  }
+  var out = [];
+  for (i = 0; i < Q.length; i++) {
+    var d1 = k[i], c = k[Math.max(0, i - 1)], e = k[Math.min(Q.length - 1, i + 1)], h2 = (i === 0 || i === Q.length - 1) ? 1 : 2;
+    var d2 = [(e[0] - c[0]) / h2, (e[1] - c[1]) / h2];
+    out.push(Math.abs(d1[0] * d2[1] - d1[1] * d2[0]) / Math.max(1e-30, Math.pow(Math.hypot(d1[0], d1[1]), 3)));
+  }
+  return out;
+}
+function oRoundCorner(A, B, r) {      // A, B: the two lids from their shared corner outward
+  var SA = oArc(A), SB = oArc(B), lo = 1e-6, hi = 0.45 * Math.min(SA[SA.length - 1], SB[SB.length - 1]), it, bl, km, k;
+  for (it = 0; it < 40; it++) {
+    var t = 0.5 * (lo + hi); bl = oCuspBlend(A, SA, B, SB, t); km = oCurvAbs(bl.Q);
+    var mx = 0; for (k = 3; k < km.length - 3; k++) mx = Math.max(mx, km[k]);
+    if (1 / Math.max(1e-30, mx) < r) lo = t; else hi = t;
+  }
+  bl = oCuspBlend(A, SA, B, SB, hi); km = oCurvAbs(bl.Q);
+  var j = 3; for (k = 3; k < km.length - 3; k++) if (km[k] > km[j]) j = k;
+  return { A: bl.Q.slice(0, j + 1).reverse().concat(A.slice(bl.ia)), B: bl.Q.slice(j).concat(B.slice(bl.ib)), tip: bl.Q[j] };
+}
+function oFillet(A, B, r) {      // A, B: the two lids from their shared corner outward. A circle of radius r tangent to both (apply-canthus-fillet.py)
+  var SA = oArc(A), SB = oArc(B), reach = Math.min(SA[SA.length - 1], SB[SB.length - 1]) * 0.45;
+  function cut(C, S_) { var o = []; for (var i = 0; i < C.length && S_[i] <= reach; i++) o.push(C[i]); return o; }
+  var a = cut(A, SA), b = cut(B, SB);
+  function offs(C, O) {      // the curve moved r toward the other lid
+    var mo = [0, 0]; O.forEach(function (p) { mo[0] += p[0] / O.length; mo[1] += p[1] / O.length; });
+    return C.map(function (p, i) {
+      var q0 = C[Math.max(0, i - 1)], q1 = C[Math.min(C.length - 1, i + 1)], tx = q1[0] - q0[0], tz = q1[1] - q0[1], tl = Math.hypot(tx, tz) || 1, nx = -tz / tl, nz = tx / tl;
+      if (nx * (mo[0] - p[0]) + nz * (mo[1] - p[1]) < 0) { nx = -nx; nz = -nz; }
+      return [p[0] + r * nx, p[1] + r * nz];
+    });
+  }
+  var oa = offs(a, b), ob = offs(b, a), c = null, i, j;
+  for (i = 0; i < oa.length - 1 && !c; i++) for (j = 0; j < ob.length - 1; j++) {
+    var p = oa[i], p2 = oa[i + 1], q = ob[j], q2 = ob[j + 1], d1x = p2[0] - p[0], d1z = p2[1] - p[1], d2x = q2[0] - q[0], d2z = q2[1] - q[1], den = d1x * d2z - d1z * d2x;
+    if (Math.abs(den) < 1e-18) continue;
+    var s = ((q[0] - p[0]) * d2z - (q[1] - p[1]) * d2x) / den, u = ((q[0] - p[0]) * d1z - (q[1] - p[1]) * d1x) / den;
+    if (s >= 0 && s <= 1 && u >= 0 && u <= 1) { c = [p[0] + s * d1x, p[1] + s * d1z]; break; }
+  }
+  if (!c) return oRoundCorner(A, B, r);
+  function near(C) { var bi = 0, bd = Infinity; for (var k = 0; k < C.length; k++) { var dd = Math.hypot(C[k][0] - c[0], C[k][1] - c[1]); if (dd < bd) { bd = dd; bi = k; } } return bi; }
+  var ia = near(a), ib = near(b), ap = A[0], ta = Math.atan2(A[ia][1] - c[1], A[ia][0] - c[0]), tb = Math.atan2(B[ib][1] - c[1], B[ib][0] - c[0]), tm = Math.atan2(ap[1] - c[1], ap[0] - c[0]);
+  var db = Math.atan2(Math.sin(tb - ta), Math.cos(tb - ta)), dm = Math.atan2(Math.sin(tm - ta), Math.cos(tm - ta));
+  if (dm * db < 0 || Math.abs(dm) > Math.abs(db)) db = db > 0 ? db - 2 * Math.PI : db + 2 * Math.PI;      // (the arc on the corner's side)
+  var Q = [], n = 40, jt = 0, best = Infinity;
+  for (var k = 0; k <= n; k++) {
+    var th = ta + db * k / n, pt = [c[0] + r * Math.cos(th), c[1] + r * Math.sin(th)]; Q.push(pt);
+    var dd = Math.hypot(pt[0] - ap[0], pt[1] - ap[1]); if (dd < best) { best = dd; jt = k; }
+  }
+  return { A: Q.slice(0, jt + 1).reverse().concat(A.slice(ia + 1)), B: Q.slice(jt).concat(B.slice(ib + 1)), tip: Q[jt] };
+}
+// (the corners faired: the loft is built spoke by spoke, so nothing in it keeps the skin smooth ACROSS the spokes, and at
+// each canthus the lid's plate and the corner's own sheet meet side by side: a crease round the tip. Here the skin's depth
+// is faired over the (ring, spoke) net by Laplacian smoothing (the umbrella operator, Taubin 1995, A signal processing
+// approach to fair surface design), neighbours weighted by 1 / distance, only near the canthi, from the outer half of the
+// plate to short of the rim. The lash line, the lids' middles, the rim and the head stay put: apply-corner-fair.py)
+function orbitFairCorners(skin, fr0, KP, KRIM, N) {
+  var nk = skin.length, nb = skin[0].length, W = [], k, t, it, pass;
+  for (k = 0; k < nk; k++) { W.push([]); for (t = 0; t < nb; t++) W[k].push(k === 0 || k >= nk - 1 ? 0 : (1 - osm(0.2, 0.5, fr0[t])) * osm(3, KP, k) * (1 - osm(KP + 4, KRIM, k))); }
+  function dist(a, b) { return Math.max(1e-9, Math.hypot(a[0] - b[0], a[2] - b[2])); }
+  var NBR = [];
+  for (k = 0; k < nk; k++) { NBR.push([]); for (t = 0; t < nb; t++) {
+    var q = [], p = skin[k][t];
+    if (W[k][t] > 0) [[k - 1, t], [k + 1, t], [k, (t + 1) % nb], [k, (t - 1 + nb) % nb]].forEach(function (c) { q.push([c[0], c[1], 1 / dist(p, skin[c[0]][c[1]])]); });
+    NBR[k].push(q);
+  } }
+  for (it = 0; it < N; it++) for (pass = 0; pass < 2; pass++) {
+    var f = pass === 0 ? 0.5 : 0, dy = [];
+    for (k = 0; k < nk; k++) { dy.push(new Float64Array(nb)); for (t = 0; t < nb; t++) {
+      var q2 = NBR[k][t]; if (!q2.length) continue;
+      var sw = 0, sy = 0; for (var i = 0; i < q2.length; i++) { sw += q2[i][2]; sy += q2[i][2] * skin[q2[i][0]][q2[i][1]][1]; }
+      dy[k][t] = f * W[k][t] * (sy / sw - skin[k][t][1]);
+    } }
+    for (k = 0; k < nk; k++) for (t = 0; t < nb; t++) skin[k][t][1] += dy[k][t];
+  }
+}
+function orbitWetLine(S, n) {
+  n = n || 800;
+  var a2 = S.a, xc2 = S.xc, out, it, k;
+  for (it = 0; it < 1; it++) {      // (no stretch: apply-traced-lids.py)
+    var up = [], lo = [];
+    for (k = 0; k < n; k++) {
+      var xl = xc2 + a2 - 2 * a2 * k / (n - 1), u = (xl - xc2) / a2, zl = S.cz - S.lift + S.tilt * xl;
+      up.push([S.cx + xl, zl + S.kt * S.a * otab(S.tabTop, u)]);
+    }
+    for (k = 0; k < n; k++) {
+      var xl2 = xc2 - a2 + 2 * a2 * k / (n - 1), u2 = (xl2 - xc2) / a2, zl2 = S.cz - S.lift + S.tilt * xl2;
+      lo.push([S.cx + xl2, zl2 - S.kb * S.a * otab(S.tabBot, u2)]);
+    }
+    if (!(S.canthus_r_lat > 0 && S.canthus_r_med > 0)) return { up: up, lo: lo };
+    var L1 = oFillet(up, lo.slice().reverse(), S.canthus_r_lat);
+    var L2 = oFillet(L1.A.slice().reverse(), L1.B.slice().reverse(), S.canthus_r_med);
+    out = { up: L2.A.slice().reverse(), lo: L2.B, tipLat: L1.tip, tipMed: L2.tip };
+    var dl = S.cx + S.lat - L1.tip[0], dm = L2.tip[0] - (S.cx - S.med);
+    if (Math.max(Math.abs(dl), Math.abs(dm)) < 0.005 * S.mm) break;
+    a2 += 0.5 * (dl + dm); xc2 += 0.5 * (dl - dm);
+  }
+  return out;
 }
 
 /* 2. the bed */
@@ -883,7 +1018,22 @@ function orbitProfile(S, soft) {
 }
 function orbitBed(S, x, z, soft) {
   var p = orbitProfile(S, soft), d = Math.hypot(x - S.cx, z - S.cz), Dl = p.D[p.D.length - 1];
-  return S.cy + ointerp(d, p.D, p.Y) + (d > Dl ? p.G[p.G.length - 1] * (d - Dl) : 0);
+  // (the lids are slung from the ball to a ring of anchors, the corners' tendons among them: apply-canthal-anchors.py)
+  var base = ointerp(d, p.D, p.Y) + (d > Dl ? p.G[p.G.length - 1] * (d - Dl) : 0);
+  if (S.canthus_med_fwd >= 0 && d > 1e-9) {
+    var ux = (x - S.cx) / d, uz = (z - S.cz) / d, wN = osm(0.35, 0.9, -ux);
+    if (soft === 'floor') base -= wN * S.canthus_med_fwd * osm(S.r - 0.5 * S.e, S.med, d);      // (the floor the caruncle lies on, raised from the ball's edge to the corner)
+    else {
+      // (the anchor ring: as far out as each corner on the corners' line, the ball's radius above and below; as far
+      // forward as the tissue was there, and further toward the nose. The lid leaves the ball where the straight line
+      // from the anchor touches it, so ball and sling share a tangent and the lid's line has no corner in it)
+      var Dx = S.lat + (S.med - S.lat) * (0.5 - 0.5 * ux), Dn = 1 / Math.sqrt(ux * ux / (Dx * Dx) + uz * uz / (S.r * S.r));
+      var Fn = 0.55 * S.r - 0.22 * Dn * Dn / S.r + S.canthus_med_fwd * wN;
+      var thT = Math.atan2(Dn, Fn) - Math.acos(Math.min(1, S.r / Math.hypot(Dn, Fn))), dT = S.r * Math.sin(thT);
+      if (d > dT) base = ointerp(dT, p.D, p.Y) + Math.tan(thT) * (d - dT);
+    }
+  }
+  return S.cy + base;
 }
 function orbitBedSlope(S, x, z) { var p = orbitProfile(S, false); return ointerp(Math.hypot(x - S.cx, z - S.cz), p.D, p.G); }
 
@@ -1010,7 +1160,7 @@ function orbitSkinField(S, headY, box, M, nh) {
   for (k = 0; k < N; k++) {
     Y[k] = Y[k] + (Yb[k] - Y[k]) * (1 - out0[k]) * osm(1.5 * e, 3.5 * e, dist[k]);
     var xl2 = X[k] - S.cx, corner = osm(0, 0.3, Math.min(1, Math.max(0, 1 - Math.abs((xl2 - S.xc) / S.a)))), tb = osm(0, 4 * e, edge[k]);
-    var cr = wu[k] * S.crease_d * Math.exp(-Math.pow((dist[k] - S.crease) / (1.1 * e), 2)) * corner;
+    var cr = (S.lid_show > 0 ? 0 : 1) * wu[k] * S.crease_d * Math.exp(-Math.pow((dist[k] - S.crease) / (1.1 * e), 2)) * corner;
     var fo = (1 - wu[k]) * 0.35 * S.crease_d * Math.exp(-Math.pow((dist[k] - S.lower_fold) / (1.8 * e), 2)) * corner;
     Y[k] += (cr + fo) * tb;
     var dc = Math.hypot(X[k] - S.cx, Z[k] - S.cz), mc = Math.min(dc, r);
@@ -1040,6 +1190,136 @@ function oCycle(i0, i1, j0, j1, jc) {
   for (j = j0; j < jc; j++) c.push([i1, j]);
   return c;
 }
+
+/* the skin from the upper and lower folds' crests to the bony rim as one stretched surface (apply-lid-membrane.py, EXPERIMENTAL;
+   John 2026-12-03: "Fill the skin between fold and rim with one stretched surface"). The preseptal skin lies stretched over
+   the orbital septum, which runs from the tarsus and fold to the arcus marginalis on the rim (Plastic Surgery Key, Applied
+   Anatomy 2; Turvey and Golden 2012, Orbital Anatomy for the Surgeon). Laid as a cubic along each spoke it took each spoke's
+   own rim crossing and slope, and where the spokes fan (the outer corner) neighbouring cubics disagreed and drew lines.
+   Here it is one surface: the depth solves Laplace's equation (a membrane under even tension, the least-area surface for
+   small slopes) with the fold's crest ring fixed inside and the skin field fixed outside the rim, then eased into the rim
+   so the slope carries on. crest: [x, z, y] in the loft's frame; field(x, z) outside. */
+function orbitMembrane(S, crest, field, cx, cz, B) {
+  var e = S.e, h = 0.4 * e, x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, i, j, k;
+  B.forEach(function (p) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); });
+  var nx = Math.ceil((x1 - x0) / h) + 1, nz = Math.ceil((z1 - z0) / h) + 1, N = nx * nz, Y = new Float64Array(N), fix = new Uint8Array(N), rd = new Float64Array(N);
+  var ra = 0.5 * S.rim_w, rb = 0.5 * S.rim_h, rm = Math.min(ra, rb), nc = crest.length;
+  function inside(x, z) { var c = false; for (var a = 0, b = nc - 1; a < nc; b = a++) { var pa = crest[a], pb = crest[b]; if ((pa[1] > z) !== (pb[1] > z) && x < (pb[0] - pa[0]) * (z - pa[1]) / (pb[1] - pa[1]) + pa[0]) c = !c; } return c; }
+  for (j = 0; j < nz; j++) for (i = 0; i < nx; i++) {
+    var x = x0 + i * h, z = z0 + j * h, eq = Math.sqrt(Math.pow((x - cx) / ra, 2) + Math.pow((z - cz) / rb, 2)); k = j * nx + i; rd[k] = (eq - 1) * rm;
+    var ed = Math.min(x - x0, x1 - x, z - z0, z1 - z); rd[k] = Math.max(rd[k], -ed);      // (the block's edge counts as rim where the rim's ellipse runs past it)
+    if (rd[k] >= 0) { Y[k] = field(x, z); fix[k] = 1; }
+    else if (inside(x, z)) { var bd = Infinity, by = 0; for (var q = 0; q < nc; q++) { var d2 = Math.pow(x - crest[q][0], 2) + Math.pow(z - crest[q][1], 2); if (d2 < bd) { bd = d2; by = crest[q][2]; } } Y[k] = by; fix[k] = 2; }
+    else Y[k] = field(x, z);
+  }
+  var fx1 = new Uint8Array(N); for (k = 0; k < N; k++) fx1[k] = fix[k] ? 1 : 0;
+  Y = oHarmonic(Y, fx1, nz, nx);
+  // (eased across the rim: the membrane meets the field at an angle, so a blur over 2.5 mm either side of the rim, outside
+  // the crest, carries the slope through instead of leaving a line along the rim)
+  // (eased into the rim: the membrane's offset from the field falls linearly to nothing at the rim, so it meets the field at
+  // an angle and draws the rim's outline; times a ramp that also falls to nothing there, the offset leaves the rim flat, so the
+  // slope carries on)
+  for (k = 0; k < N; k++) if (fix[k] === 0) { var fq = field(x0 + (k % nx) * h, z0 + Math.floor(k / nx) * h); Y[k] = fq + (Y[k] - fq) * osm(0, 4 * e, -rd[k]); }
+  function at(x, z) {
+    var fx = (x - x0) / h, fz = (z - z0) / h;
+    if (fx < 0 || fz < 0 || fx > nx - 1.001 || fz > nz - 1.001) return field(x, z);
+    var ii = Math.floor(fx), jj = Math.floor(fz), tx = fx - ii, tz = fz - jj, o = jj * nx + ii;
+    return Y[o] * (1 - tx) * (1 - tz) + Y[o + 1] * tx * (1 - tz) + Y[o + nx] * (1 - tx) * tz + Y[o + nx + 1] * tx * tz;
+  }
+  return at;
+}
+
+/* the skin's spokes on a harmonic field (apply-lid-harmonic.py, EXPERIMENTAL; John 2026-12-03: "Rebuild the lid skin
+   properly"). The skin between the wet line and the block's border was laid on straight spokes, border point to lid
+   point: the border is the head grid's rectangle, so its corners swung the spokes, and the canthi, each a 0.5 mm tip,
+   held only a few spokes that all ran one way, so every ring kept the tip's point. Here phi solves Laplace's equation in
+   the front view, 0 on the wet line and 1 on the border (elliptic grid generation: Thompson, Warsi and Mastin 1985,
+   Numerical Grid Generation, ch. 6; Winslow 1967), and each spoke is the field line traced from its border point down to
+   the lid. Field lines of a harmonic field never cross, crowd onto convex tips, and leave each curve square to it, so the
+   rings (the level sets they cross) round every corner and smooth out the border's corners on the way in. */
+// (apply-lid-harmonic.py, EXPERIMENTAL: the lid skin's spokes as field lines of a harmonic function, laplace(phi) = 0 with
+// phi = 0 on the lid opening and 1 on the patch's border (elliptic grid generation: Winslow 1967; Thompson, Warsi and Mastin
+// 1985, Numerical Grid Generation). Field lines of a harmonic function never cross and fan out smoothly round a corner, so the
+// rings laid on them have no hook below the inner corner. Solved by SOR on a 0.3 mm grid, gradient blurred and read bilinearly,
+// each line traced from its lash-line point, smoothed, and near the border blended onto the neighbouring traced lines that
+// bracket its border point, so it ends where its spoke did without a straight pull across the field)
+function orbitHarmonicSpokes(S, up, lo, B, nh, Min) {
+  var e = S.e, h = 0.3 * e, nb = B.length, inner = up.concat(lo.slice(1, lo.length - 1)), i, j, k, q;
+  var x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  B.forEach(function (p) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); });
+  x0 -= 3 * h; x1 += 3 * h; z0 -= 3 * h; z1 += 3 * h;
+  var nx = Math.ceil((x1 - x0) / h) + 1, nz = Math.ceil((z1 - z0) / h) + 1, N = nx * nz;
+  var phi = new Float64Array(N), fix = new Uint8Array(N);
+  function inPoly(P, x, z) { var c = false; for (var a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a][1] > z) !== (P[b][1] > z) && x < (P[b][0] - P[a][0]) * (z - P[a][1]) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; } return c; }
+  var ix0 = Infinity, ix1 = -Infinity, iz0 = Infinity, iz1 = -Infinity;
+  inner.forEach(function (p) { ix0 = Math.min(ix0, p[0]); ix1 = Math.max(ix1, p[0]); iz0 = Math.min(iz0, p[1]); iz1 = Math.max(iz1, p[1]); });
+  for (j = 0; j < nz; j++) for (i = 0; i < nx; i++) {
+    var x = x0 + i * h, z = z0 + j * h; k = j * nx + i;
+    if (!inPoly(B, x, z)) { phi[k] = 1; fix[k] = 1; }
+    else if (x > ix0 && x < ix1 && z > iz0 && z < iz1 && inPoly(inner, x, z)) { phi[k] = 0; fix[k] = 1; }
+    else phi[k] = 0.5;
+  }
+  for (var it = 0; it < 2500; it++) {      // (SOR, omega 1.9)
+    for (j = 1; j < nz - 1; j++) for (i = 1; i < nx - 1; i++) { k = j * nx + i; if (fix[k]) continue; phi[k] += 1.9 * (0.25 * (phi[k - 1] + phi[k + 1] + phi[k - nx] + phi[k + nx]) - phi[k]); }
+  }
+  function at(x, z) { var fx = Math.min(nx - 1.001, Math.max(0, (x - x0) / h)), fz = Math.min(nz - 1.001, Math.max(0, (z - z0) / h)), a = Math.floor(fx), b = Math.floor(fz), u = fx - a, v = fz - b, k0 = b * nx + a; return (phi[k0] * (1 - u) + phi[k0 + 1] * u) * (1 - v) + (phi[k0 + nx] * (1 - u) + phi[k0 + nx + 1] * u) * v; }
+  // (the gradient taken on the grid, blurred twice over 3 x 3 and read bilinearly, so it is continuous: read off the bilinear
+  // phi it turned at every cell's edge, and neighbouring field lines wobbled apart into fine stripes across the skin)
+  var GX = new Float64Array(N), GZ = new Float64Array(N);
+  for (j = 1; j < nz - 1; j++) for (i = 1; i < nx - 1; i++) { k = j * nx + i; GX[k] = (phi[k + 1] - phi[k - 1]) / (2 * h); GZ[k] = (phi[k + nx] - phi[k - nx]) / (2 * h); }
+  for (var pass = 0; pass < 3; pass++) {
+    var TX = Float64Array.from(GX), TZ = Float64Array.from(GZ);
+    for (j = 1; j < nz - 1; j++) for (i = 1; i < nx - 1; i++) { k = j * nx + i; var ax = 0, az = 0; for (var dj = -1; dj <= 1; dj++) for (var di = -1; di <= 1; di++) { ax += TX[k + dj * nx + di]; az += TZ[k + dj * nx + di]; } GX[k] = ax / 9; GZ[k] = az / 9; }
+  }
+  function bil(Ar, x, z) { var fx = Math.min(nx - 1.001, Math.max(0, (x - x0) / h)), fz = Math.min(nz - 1.001, Math.max(0, (z - z0) / h)), a = Math.floor(fx), b = Math.floor(fz), u = fx - a, v = fz - b, k0 = b * nx + a; return (Ar[k0] * (1 - u) + Ar[k0 + 1] * u) * (1 - v) + (Ar[k0 + nx] * (1 - u) + Ar[k0 + nx + 1] * u) * v; }
+  function grad(x, z) { return [bil(GX, x, z), bil(GZ, x, z)]; }
+  // each spoke leaves its lid point (spaced by arc length, as before) along the field line, smoothed over about 1 mm,
+  // and is drawn onto its own border point over the outer part of its length
+  var PP = [], PL = [], TR = [], q;
+  for (q = 0; q < nb; q++) {
+    var p = Min[q].slice(), P = [p.slice()], st = 0.25 * h, g0 = grad(p[0], p[1]);
+    if (Math.hypot(g0[0], g0[1]) < 1e-12) { var ox = B[q][0] - p[0], oz = B[q][1] - p[1], ol = Math.hypot(ox, oz) || 1; p = [p[0] + 0.5 * h * ox / ol, p[1] + 0.5 * h * oz / ol]; P.push(p.slice()); }
+    for (var n = 0; n < 6000; n++) {
+      var g = grad(p[0], p[1]), gl = Math.hypot(g[0], g[1]); if (gl < 1e-12) break;
+      var pm = [p[0] + 0.5 * st * g[0] / gl, p[1] + 0.5 * st * g[1] / gl], g2 = grad(pm[0], pm[1]), l2 = Math.hypot(g2[0], g2[1]) || 1;      // (midpoint step)
+      p = [p[0] + st * g2[0] / l2, p[1] + st * g2[1] / l2]; P.push(p.slice());
+      if (at(p[0], p[1]) > 0.995 || !inPoly(B, p[0], p[1])) break;
+    }
+    var S2 = P.map(function (r) { return r.slice(); }), W = 40;      // (smoothed over about 3 mm: bilinear gradients turn at every cell's edge)
+    for (var r = 1; r < P.length - 1; r++) { var sx = 0, sz = 0, sw = 0; for (var o = -W; o <= W; o++) { var rr = Math.max(0, Math.min(P.length - 1, r + o)), w = Math.exp(-o * o / (0.5 * W * W)); sx += w * P[rr][0]; sz += w * P[rr][1]; sw += w; } S2[r] = [sx / sw, sz / sw]; }
+    TR.push(S2);
+  }
+  // (each traced line resampled to 200 steps of its own length, and where it meets the border as a position along the border)
+  var NS = 200, RS = [], EB = [];
+  var bA = [0]; for (q = 1; q <= nb; q++) bA.push(bA[q - 1] + Math.hypot(B[q % nb][0] - B[q - 1][0], B[q % nb][1] - B[q - 1][1]));
+  var Lb = bA[nb];
+  function onB(p) { var best = Infinity, bs = 0; for (var m = 0; m < nb; m++) { var a0 = B[m], a1 = B[(m + 1) % nb], bx = a1[0] - a0[0], bz = a1[1] - a0[1], ll = bx * bx + bz * bz || 1e-18, w = Math.max(0, Math.min(1, ((p[0] - a0[0]) * bx + (p[1] - a0[1]) * bz) / ll)), dx = a0[0] + w * bx - p[0], dz = a0[1] + w * bz - p[1], d2 = dx * dx + dz * dz; if (d2 < best) { best = d2; bs = bA[m] + w * (bA[m + 1] - bA[m]); } } return bs; }
+  for (q = 0; q < nb; q++) {
+    var T = TR[q], A = [0], r; for (r = 1; r < T.length; r++) A.push(A[r - 1] + Math.hypot(T[r][0] - T[r - 1][0], T[r][1] - T[r - 1][1]));
+    var Lq = A[A.length - 1], R2 = [], c = 0;
+    for (var m = 0; m <= NS; m++) { var sv = Lq * m / NS; while (c < A.length - 2 && A[c + 1] < sv) c++; var w = (sv - A[c]) / Math.max(1e-12, A[c + 1] - A[c]); R2.push([T[c][0] + (T[c + 1][0] - T[c][0]) * w, T[c][1] + (T[c + 1][1] - T[c][1]) * w]); }
+    RS.push(R2); EB.push(onB(R2[NS]));
+  }
+  // (unwrapped in the border's own order)
+  var EU = [EB[0]]; for (q = 1; q < nb; q++) { var v = EB[q]; while (v < EU[q - 1] - 0.5 * Lb) v += Lb; while (v > EU[q - 1] + 0.5 * Lb) v -= Lb; EU.push(v); }
+  // each spoke: its own traced line near the lid, handing over to the line through its border point, drawn between the two
+  // traced lines that reach the border either side of it (lines of one field never cross, so neither do these)
+  for (q = 0; q < nb; q++) {
+    var bt = bA[q]; while (bt < EU[0]) bt += Lb; while (bt >= EU[0] + Lb) bt -= Lb;
+    var qa = nb - 1; for (var u = 0; u < nb - 1; u++) if (EU[u] <= bt && bt < EU[u + 1]) { qa = u; break; }
+    var qb = (qa + 1) % nb, e1 = qa === nb - 1 ? EU[0] + Lb : EU[qa + 1], wq = Math.max(0, Math.min(1, (bt - EU[qa]) / Math.max(1e-12, e1 - EU[qa])));
+    var Ia = RS[qa], Ib = RS[qb], Iend = [Ia[NS][0] + (Ib[NS][0] - Ia[NS][0]) * wq, Ia[NS][1] + (Ib[NS][1] - Ia[NS][1]) * wq], ex = B[q][0] - Iend[0], ez = B[q][1] - Iend[1];
+    var F = [];
+    for (m = 0; m <= NS; m++) {
+      var f = m / NS, ix = Ia[m][0] + (Ib[m][0] - Ia[m][0]) * wq + ex * osm(0.5, 1, f), iz = Ia[m][1] + (Ib[m][1] - Ia[m][1]) * wq + ez * osm(0.5, 1, f), hw = osm(0.05, 0.6, f);
+      F.push([RS[q][m][0] + (ix - RS[q][m][0]) * hw, RS[q][m][1] + (iz - RS[q][m][1]) * hw]);
+    }
+    var A2 = [0]; for (r = 1; r < F.length; r++) A2.push(A2[r - 1] + Math.hypot(F[r][0] - F[r - 1][0], F[r][1] - F[r - 1][1]));
+    PP.push(F); PL.push(A2);
+  }
+  var M = Min;
+  return { M: M, P: PP, L: PL };
+}
 function oUnwrap(a) { var o = [a[0]], off = 0; for (var i = 1; i < a.length; i++) { var d = a[i] - a[i - 1]; if (d > Math.PI) off -= 2 * Math.PI; else if (d < -Math.PI) off += 2 * Math.PI; o.push(a[i] + off); } return o; }
 function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   outRings = outRings || 26; inRings = inRings || 9;
@@ -1050,9 +1330,8 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
   var nb = cyc.length, nh = nb >> 1, cx = S.cx, cy = S.cy, cz = S.cz;
   var B = cyc.map(function (c) { var p = gridAt(c[1], c[0]); return [side * p[0], p[2]]; });
   // the wet line in the front view, each half resampled to the border's half so each spoke runs border -> lid
-  var up = [], lo = [];
-  for (k = 0; k < 800; k++) { var xl = S.lat + (-S.med - S.lat) * k / 799; up.push([cx + xl, orbitMarginZ(S, xl, true)]); }
-  for (k = 0; k < 800; k++) { var xl2 = -S.med + (S.lat + S.med) * k / 799; lo.push([cx + xl2, orbitMarginZ(S, xl2, false)]); }
+  // (the corners rounded as the canthi are, in the curve itself: orbitWetLine, apply-canthus-cusps.py)
+  var WL = orbitWetLine(S, 800), up = WL.up, lo = WL.lo;
   function byBorder(Lc, Bh) {
     var sb = [0], sl = [0], m;
     for (m = 1; m < Bh.length; m++) sb.push(sb[m - 1] + Math.hypot(Bh[m][0] - Bh[m - 1][0], Bh[m][1] - Bh[m - 1][1]));
@@ -1063,36 +1342,138 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
     var fl = angL.map(function (v) { return (v - angL[0]) / (angL[angL.length - 1] - angL[0]); });
     var lx = Lc.map(function (p) { return p[0]; }), lz = Lc.map(function (p) { return p[1]; });
     return Bh.map(function (p, m2) {
-      var fa = (angB[m2] - angB[0]) / (angB[angB.length - 1] - angB[0]), f = 0.5 * sb[m2] + 0.5 * ointerp(fa, fl, sl);
+      var fa = (angB[m2] - angB[0]) / (angB[angB.length - 1] - angB[0]), f = sb[m2];      // (by arc length: apply-traced-lids.py)
       return [ointerp(f, sl, lx), ointerp(f, sl, lz)];
     });
   }
   var Mu = byBorder(up, B.slice(0, nh + 1)), Ml = byBorder(lo, B.slice(nh).concat([B[0]]));
-  var M = Mu.slice(0, -1).concat(Ml.slice(0, -1));
-  var wr = [];
-  for (t = 0; t < nb; t++) { var fr = Math.min(t % nh, nh - t % nh); wr.push(Math.exp(-Math.pow(fr / 4, 2))); }
-  for (var it = 0; it < 40; it++) {
-    M = M.map(function (p, t2) {
-      var a = M[(t2 - 1 + nb) % nb], b = M[(t2 + 1) % nb];
-      return [p[0] + 0.5 * wr[t2] * (0.5 * (a[0] + b[0]) - p[0]), p[1] + 0.5 * wr[t2] * (0.5 * (a[1] + b[1]) - p[1])];
-    });
-  }
+  var HS = orbitHarmonicSpokes(S, up, lo, B, nh, Mu.slice(0, -1).concat(Ml.slice(0, -1))), M = HS.M;      // (apply-lid-harmonic.py: the lid points as before, the spokes along the harmonic field)
+  // (no smoothing of the corners here any more: it rounded both alike to about 0.6 mm and cut each end of the opening
+  // short; the corners now come rounded, each as its canthus is, from orbitWetLine)
   // the skin, from the lash line out to the border: rings eased from the lid's shape to the block's
   var bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
   B.forEach(function (p) { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); bz0 = Math.min(bz0, p[1]); bz1 = Math.max(bz1, p[1]); });
   var hy = function (x, z) { return headY(side * x, z); };
   if (headY.base) hy.base = function (x, z) { return headY.base(side * x, z); };
-  var field = orbitSkinField(S, hy, [bx0, bx1, bz0, bz1], M, nh);
+  var dzL = S.a > 0 ? S.lift / S.a : 0, field = orbitSkinField(S, hy, [bx0, bx1, bz0 - dzL, bz1], M, nh);      // (the span's box pinned to the head: the iris lift raises the ball, not the face around it)
+  // (the lash line: the wet line pushed out along the ball's normal by the margin's thickness, so the margin is a strip
+  // square to the ball and not a step along the view axis: apply-lid-margin.py. Tapered to a fifth at the corners, where the two margins meet in the commissure against the ball)
+  // (the normal from the soft bed over 1 mm, then averaged along the margin over about 2 mm each way: where the ball
+  // meets the socket's tissue the bed's slope turns sharply, and a raw normal there threw the lash line out in a notch)
+  var fr0 = [], Wy0 = [], NB0 = [], NB = [], LA = [], hq = 1.0 * S.e, q;
+  for (t = 0; t < nb; t++) fr0.push(Math.min(t % nh, nh - t % nh) / nh);
+  for (t = 0; t < nb; t++) {
+    var mx = M[t][0], mz = M[t][1];
+    var gx = (orbitBed(S, mx + hq, mz) - orbitBed(S, mx - hq, mz)) / (2 * hq), gz = (orbitBed(S, mx, mz + hq) - orbitBed(S, mx, mz - hq)) / (2 * hq);      // (apply-canthal-anchors.py)
+    var gl = Math.sqrt(1 + gx * gx + gz * gz);
+    Wy0.push(orbitBed(S, mx, mz) - S.film); NB0.push([gx / gl, -1 / gl, gz / gl]);
+  }
+  var nsm = Math.max(2, Math.round(nb / 40));
+  for (t = 0; t < nb; t++) {
+    var sx = 0, sy = 0, sz = 0;
+    for (q = -2 * nsm; q <= 2 * nsm; q++) { var wq = Math.exp(-Math.pow(q / nsm, 2)), nq = NB0[(t + q + nb) % nb]; sx += wq * nq[0]; sy += wq * nq[1]; sz += wq * nq[2]; }
+    var sl = Math.hypot(sx, sy, sz), T0 = S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t]));
+    NB.push([sx / sl, sy / sl, sz / sl]); LA.push([M[t][0] + T0 * sx / sl, Wy0[t] + T0 * sy / sl, M[t][1] + T0 * sz / sl]);
+  }
+  var LAd = LA.map(function (q) { return q[1] - field(q[0], q[2]); });
+  function hPos(t, D) {      // (a point D along spoke t's field line, the lash line's offset from the wet line faded over its first 2.5 mm)
+    var A = HS.L[t], P = HS.P[t], Dm = Math.max(0, Math.min(A[A.length - 1], D)), a = 0, b = A.length - 1;
+    while (b - a > 1) { var c = (a + b) >> 1; if (A[c] <= Dm) a = c; else b = c; }
+    var w = (Dm - A[a]) / Math.max(1e-12, A[b] - A[a]), x = P[a][0] + (P[b][0] - P[a][0]) * w, z = P[a][1] + (P[b][1] - P[a][1]) * w, f = 1 - osm(0, 2.5 * S.e, D);
+    return [x + (LA[t][0] - HS.M[t][0]) * f, z + (LA[t][2] - HS.M[t][1]) * f];
+  }
+  function hDir(t, D) { var a = hPos(t, D - 0.5 * S.e), b = hPos(t, D + 0.5 * S.e), l = Math.max(1e-12, Math.hypot(b[0] - a[0], b[1] - a[1])); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; }
   var skin = [];
+  // the lids as curves on the ball (apply-lid-loft.py, EXPERIMENTAL): per spoke, the plate's reach in the front view
+  // (dC: lid_show from the lash line, or the lower plate's height), the fold
+  // line's depth there (yC) and how far the corner's tie fades it (wC)
+  var KP = 9, KF = 4, KR = 8, dRim = [], yBd = [], mB = [], Lsp = [], Ux = [], Uz = [], dC = [], yC = [], wC = [], off0 = [];
+  function plateY(t, x, z, sT) {
+    var thT = S.lid_t + (S.margin_t * (0.2 + 0.8 * osm(0, 0.22, fr0[t])) - S.lid_t) * (1 - osm(0, 2 * S.e, sT));
+    return orbitBed(S, x, z) - S.film - thT;
+  }
+  for (t = 0; t < nb; t++) {
+    var Lt0 = Math.max(1e-9, HS.L[t][HS.L[t].length - 1]), ux0 = 0, uz0 = 0;
+    var uT0 = 2 * ((t % nh) / nh) - 1, up0 = t > 0 && t < nh;
+    var cT = up0 ? (S.lid_show - S.fold_r) * (0.55 + 0.45 * osm(0, 0.3, fr0[t])) : S.tarsus_lo * Math.sqrt(Math.max(0, 1 - uT0 * uT0));
+    cT = up0 ? 1.0 * S.e + (cT - 1.0 * S.e) * osm(0, 0.2, fr0[t]) : Math.max(1.0 * S.e, cT);      // (both lids' plates run down to the same 1 mm at the canthi, so the rings do not collapse or jump there)
+    // (the band's height is taken in the front view along the spoke, as it was measured on the reference)
+    var o0 = LA[t][1] - plateY(t, LA[t][0], LA[t][2], 0), d0 = Math.min(cT, 0.6 * Lt0);
+    var pd0 = hPos(t, d0), yp = plateY(t, pd0[0], pd0[1], d0) + o0 * (1 - osm(0, 2.5 * S.e, d0));
+    // (the bony rim: an ellipse rim_w by rim_h about the ball's centre, at the head's own depth there. The septum's
+    // sheet runs from the plate's edge to it; outside it the head's surface is left as it is)
+    // (where the field line crosses the rim's ellipse)
+    var dR0 = 0.96 * Lt0;
+    for (var sR0 = 0; sR0 < Lt0; sR0 += 0.25 * S.e) { var pq = hPos(t, sR0), eq = Math.pow((pq[0] - cx) / (0.5 * S.rim_w), 2) + Math.pow((pq[1] - cz) / (0.5 * S.rim_h), 2); if (eq >= 1) { var lo_ = Math.max(0, sR0 - 0.25 * S.e), hi_ = sR0; for (var bi = 0; bi < 24; bi++) { var mi = 0.5 * (lo_ + hi_), pm_ = hPos(t, mi); if (Math.pow((pm_[0] - cx) / (0.5 * S.rim_w), 2) + Math.pow((pm_[1] - cz) / (0.5 * S.rim_h), 2) >= 1) hi_ = mi; else lo_ = mi; } dR0 = Math.min(dR0, hi_); break; } }      // (the crossing found to a few microns: stepped to 0.25 mm it jumped from spoke to spoke and striped the skin)
+    dR0 = Math.max(dR0, d0 + 2 * S.e);
+    var hB = 1.0 * S.e, prr = hPos(t, dR0), urr = hDir(t, dR0), xr = prr[0], zr = prr[1], yb0 = field(xr, zr); ux0 = urr[0]; uz0 = urr[1]; yBd.push(yb0); mB.push((field(xr + ux0 * hB, zr + uz0 * hB) - field(xr - ux0 * hB, zr - uz0 * hB)) / (2 * hB)); dRim.push(dR0);
+    var wc0 = osm(0.02, 0.2, fr0[t]), yf0 = field(pd0[0], pd0[1]) + (LA[t][1] - field(LA[t][0], LA[t][2])) * (1 - osm(0, 2.5 * S.e, d0));       // (at the canthi the plate fades to the corner's own skin, and the sheet starts from that)
+    Lsp.push(Lt0); Ux.push(ux0); Uz.push(uz0); dC.push(d0); yC.push(yp); wC.push(!up0 && LA[t][0] < cx ? osm(0.05, 0.45, fr0[t]) : osm(0.02, 0.2, fr0[t])); off0.push(o0);
+  }
+  var MEM = null;
+  for (var pass = 0; pass < 2; pass++) {
+  skin = [];
   for (k = 0; k < outRings; k++) {
-    var rk = k / outRings, fk = Math.pow(rk, 1.35), wb = osm(0.94, 1.0, rk), ring = [];
+    var rk = k / outRings, wb = osm(0.94, 1.0, rk), ring = [];
     for (t = 0; t < nb; t++) {
-      var x = M[t][0] + (B[t][0] - M[t][0]) * fk, z = M[t][1] + (B[t][1] - M[t][1]) * fk, y = field(x, z);
+      // (the rings: KP on the plate, the fold line on ring KP, KF round the fold's roll, the rest eased to the border)
+      var upT = t > 0 && t < nh, wS = osm(0, 0.2, fr0[t]), fR = 0.5 * (S.fold_r + S.fold_r_lo) + ((upT ? S.fold_r : S.fold_r_lo) - 0.5 * (S.fold_r + S.fold_r_lo)) * wS, fK = 0.5 * (S.fold_k + S.fold_k_lo) + ((upT ? S.fold_k : S.fold_k_lo) - 0.5 * (S.fold_k + S.fold_k_lo)) * wS, dF = Math.min(2 * fR, 0.4 * (dRim[t] - dC[t])), D;
+      if (k <= KP) D = dC[t] * k / KP;
+      else if (k <= KP + KF) D = dC[t] + dF * (k - KP) / KF;
+      else if (k <= KP + KF + KR) D = dC[t] + dF + (dRim[t] - dC[t] - dF) * (k - KP - KF) / KR;      // (the rim on its own ring)
+      else D = dRim[t] + (Lsp[t] - dRim[t]) * (k - KP - KF - KR) / (outRings - KP - KF - KR);
+      var pD = hPos(t, D), x = pD[0], z = pD[1], y = field(x, z) + LAd[t] * (1 - osm(0, 2.5 * S.e, D)), nw;
+      if (D <= dC[t]) nw = plateY(t, x, z, D) + off0[t] * (1 - osm(0, 2.5 * S.e, D));
+      else {
+        // (above the fold line the skin is the septum's sheet: a cubic from the plate's edge, leaving it fold_k forward
+        // per unit, to the rim at the head's depth and slope there. The old span was a Coons patch over the block's box,
+        // the same whatever the lid did. Outside the rim: the head's own surface)
+        var Lr = Math.max(1e-6, dRim[t] - dC[t]), uF = (D - dC[t]) / Lr, u2 = uF * uF, u3 = u2 * uF;
+        nw = D >= dRim[t] ? field(x, z) : (2 * u3 - 3 * u2 + 1) * yC[t] + (u3 - 2 * u2 + uF) * Lr * (-fK * wC[t]) + (-2 * u3 + 3 * u2) * yBd[t] + (u3 - u2) * Lr * mB[t];
+        if (upT && D < dRim[t]) {
+          // (the upper fold as its own roll, apply-lid-fold.py, EXPERIMENTAL: the skin turns forward off the plate's edge by
+          // fold_over, half the pretarsal skin hidden under the fold (crease 8 to 10 mm, Kashkouli 2017, less the 3.9 mm
+          // tarsal show, Evans 2021), over a quarter ellipse dF across; from the crest the preseptal skin runs to the rim)
+          var hF = S.fold_over * wC[t] * osm(-S.med, 0, LA[t][0] - cx), yCr = yC[t] - hF;      // (and tapered to nothing at the medial canthus: the fold rises from nasal to lateral and peaks at the midpupil, Vaca et al. 2021)
+          // (toward each canthus the roll gives way to the lower lid's own sheet by wC, so the two lids' rings agree where they meet and
+          // no line runs out of the corner)
+          var nwU;
+          if (k <= KP + KF) { var sR = (k - KP) / KF; D = D + (dC[t] + dF * (1 - Math.cos(0.5 * Math.PI * sR)) - D) * wC[t]; pD = hPos(t, D); x = pD[0]; z = pD[1]; nwU = yC[t] - hF * Math.sin(0.5 * Math.PI * sR); }
+          else { var L2 = Math.max(1e-6, dRim[t] - dC[t] - dF), v = (D - dC[t] - dF) / L2, v2 = v * v, v3 = v2 * v; nwU = (2 * v3 - 3 * v2 + 1) * yCr + (-2 * v3 + 3 * v2) * yBd[t] + (v3 - v2) * L2 * mB[t]; }
+          uF = (D - dC[t]) / Lr; u2 = uF * uF; u3 = u2 * uF;
+          var nwL = (2 * u3 - 3 * u2 + 1) * yC[t] + (u3 - 2 * u2 + uF) * Lr * (-fK * wC[t]) + (-2 * u3 + 3 * u2) * yBd[t] + (u3 - u2) * Lr * mB[t];
+          nw = nwL + (nwU - nwL) * wC[t];
+        }
+      }
+      // (the inner corner, apply-lid-fold.py, EXPERIMENTAL: within a quarter of the lid of the medial canthus the skin is one
+      // sheet from the lash line up the nose's side wall to the rim, a monotone cubic (Fritsch and Carlson 1980), not the lid's
+      // plate, fold and septum: there is no tarsus or fold at the medial canthus, only the medial canthal tendon running to
+      // the nasal wall, so the skin there climbs straight from the corner's pocket to the nose)
+      var wMd = LA[t][0] < cx ? 1 - osm(0, 0.25, fr0[t]) : 0;
+      if (wMd > 0 && D > 0) {
+        var Lm = Math.max(1e-6, dRim[t]), y0m = LA[t][1], y1m = D >= dRim[t] ? null : yBd[t];
+        if (y1m !== null) {
+          var dYm = y1m - y0m, m1 = mB[t] * Lm, m0 = dYm; m1 = m1 * dYm <= 0 ? 0 : Math.sign(dYm) * Math.min(Math.abs(m1), 3 * Math.abs(dYm));
+          var w = D / Lm, w2 = w * w, w3 = w2 * w, nwM = (2 * w3 - 3 * w2 + 1) * y0m + (w3 - 2 * w2 + w) * m0 + (-2 * w3 + 3 * w2) * y1m + (w3 - w2) * m1;
+          nw = nw + (nwM - nw) * wMd;
+        }
+      }
+      // (the outer corner, EXPERIMENTAL: the upper lid is longer than the lower and overhangs it at the lateral corner, sweeping
+      // down toward the cheek (Searle, Drawing the eye; Lifedrawing Academy; Richmond; Novedge: "the upper lid commonly overlaps
+      // the lower lid near the outer corner"). The fold's roll tapered to nothing at both canthi, so the two lids met at a point
+      // and nothing joined them. Here the roll carries on round the outer corner at half its height (fold_over / 2) and fades
+      // along the lower lid's outer fifth, so the upper fold hoods the corner and the lower lid tucks behind it)
+      var latw = LA[t][0] > cx ? 1 - osm(0, 0.2, fr0[t]) : 0;
+      if (MEM && k > KP + KF) nw = nw + (MEM(x, z) - nw) * osm(0, S.crease_w, D - dC[t] - dF);      // (past the fold's crest: the stretched surface, orbitMembrane)
+      y = nw;      // (the plate all the way to the corners: mixing in the old skin field there put a 43 to 65 degree turn in the rings 2 mm inside each corner)
       if (wb > 0) y = y + (headY(side * x, z) - y) * wb;
       ring.push([side * x, y, z]);
     }
     skin.push(ring);
   }
+  if (pass === 0) MEM = orbitMembrane(S, skin[KP + KF].map(function (p) { return [side * p[0], p[2], p[1]]; }), field, cx, cz, B);
+  }
+  orbitFairCorners(skin, fr0, KP, KP + KF + KR, 100);
   skin.reverse();
   // the margin: lash line (the skin's last ring), a rounded margin, the wet line on the ball
   var inward = [], frac = [], cen = [cx + S.xc, cz - S.lift + S.tilt * S.xc];
@@ -1105,13 +1486,17 @@ function orbitCarve(gridAt, block, S, headY, side, outRings, inRings) {
     ix = ix * (1 - wc) + ccx / cl * wc; iz = iz * (1 - wc) + ccz / cl * wc; il = Math.max(1e-9, Math.hypot(ix, iz));
     inward.push([ix / il, iz / il]); frac.push(f2);
   }
-  var PROF = [[0.88, 0.10], [0.65, 0.16], [0.45, 0.17], [0.25, 0.14], [0.08, 0.07]], mt = S.margin_t, rim = [], wet = [];
-  var Ay = M.map(function (p) { return field(p[0], p[1]); }), Wy = M.map(function (p) { return orbitBed(S, p[0], p[1]) - S.film; });
-  PROF.forEach(function (pr) {
-    var ring = [];
+  // the margin: a strip from the lash line in along the ball's normal to the wet line, its anterior lip rounded (a bulge
+  // of 0.3 of its thickness, heaviest a third of the way in), its posterior edge sharp on the ball (apply-lid-margin.py)
+  var PROF = [0.12, 0.3, 0.5, 0.7, 0.88], mt = S.margin_t, rim = [], wet = [], Wy = Wy0;
+  PROF.forEach(function (s) {
+    var ring = [], bump = 6.75 * s * (1 - s) * (1 - s) * 0.3;
     for (t = 0; t < nb; t++) {
-      var tp = 0.5 + 0.5 * osm(0, 0.18, frac[t]), xx = M[t][0] + pr[1] * mt * tp * inward[t][0], zz = M[t][1] + pr[1] * mt * tp * inward[t][1];
-      var yy = Math.min(Wy[t] + (Ay[t] - Wy[t]) * pr[0], orbitBed(S, xx, zz) - 2 * S.film);
+      var tp = 0.2 + 0.8 * osm(0, 0.22, frac[t]), T1 = mt * tp, n3 = NB[t], iw = inward[t], dn = iw[0] * n3[0] + iw[1] * n3[2];
+      var ex = iw[0] - dn * n3[0], ey = -dn * n3[1], ez = iw[1] - dn * n3[2], el = Math.max(1e-9, Math.hypot(ex, ey, ez));      // (the bulge's direction: into the opening, square to the strip)
+      ex /= el; ey /= el; ez /= el;
+      var xx = LA[t][0] + (M[t][0] - LA[t][0]) * s + ex * bump * T1, zz = LA[t][2] + (M[t][1] - LA[t][2]) * s + ez * bump * T1;
+      var yy = Math.min(LA[t][1] + (Wy[t] - LA[t][1]) * s + ey * bump * T1, orbitBed(S, xx, zz) - 2 * S.film);
       ring.push([side * xx, yy, zz]);
     }
     rim.push(ring);
@@ -1188,17 +1573,28 @@ function oFacing(P, F, ref) {
 }
 /* 5. the caruncle in the inner corner: a soft mound, its outer edge (the plica) a crescent laid on the ball */
 function orbitCaruncle(S, side, n, m) {
-  n = n || 14; m = m || 8;
-  var w = S.caruncle_w, P = [], F = [], i, j;
+  n = n || 28; m = m || 16;      // /* @@CARUNCLE_JOIN@@ */ (twice the grid: the mound showed facets)
+  var w = S.caruncle_w, P = [], F = [], U = [], V = [], i, j;
+  // /* @@CARUNCLE_WETLINE@@ */ (seated on the rounded wet line when there is one: from its inner tip, between its two lids)
+  var WLc = (typeof orbitWetLine === 'function' && S.canthus_r_med > 0) ? orbitWetLine(S, 800) : null, x0c = WLc ? WLc.tipMed[0] - S.cx : -S.med, LZ = null;
+  if (WLc) LZ = [WLc.up.slice().reverse(), WLc.lo].map(function (L) { return { x: L.map(function (p) { return p[0] - S.cx; }), z: L.map(function (p) { return p[1]; }) }; });
+  function cZ(xl, top) { if (!LZ) return orbitMarginZ(S, xl, top); var L = LZ[top ? 0 : 1]; return ointerp(xl, L.x, L.z); }
   for (i = 0; i <= n; i++) for (j = 0; j <= m; j++) {
-    var u = i / n, v = j / m, xl = -S.med + w * u * (0.8 + 0.4 * Math.pow(Math.sin(Math.PI * v), 0.8));
-    var zt = orbitMarginZ(S, xl, true), zb = orbitMarginZ(S, xl, false), z = zt + (zb - zt) * v;
-    var swell = Math.sin(Math.PI * v) * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + 0.8 * u)), 0.8) * (1 - u * u * u);
-    var y = orbitBed(S, S.cx + xl, z, true) - S.film - Math.min(0.3 * w, 0.6 * S.margin_t) * swell;
-    P.push([side * (S.cx + xl), y, z]);
+    var u = i / n, v = j / m, we = w * (0.8 + 0.4 * Math.pow(Math.sin(Math.PI * v), 0.8));
+    var xe = x0c + we, ze = cZ(xe, true) + (cZ(xe, false) - cZ(xe, true)) * v, dzE = ze - S.cz;      // (the plica's edge onto the ball at every height: apply-caruncle-reach.py)
+    we = Math.max(we, -Math.sqrt(Math.max(0, S.r * S.r - dzE * dzE)) + 0.5 * S.e - x0c);
+    var xl = x0c + we * u;
+    var zt = cZ(xl, true), zb = cZ(xl, false), z = zt + (zb - zt) * v;
+    var swell = Math.sin(Math.PI * v) * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + 0.8 * u)), 0.8) * (1 - u) * (1 - u) * (1 + 2 * u);      // /* @@CARUNCLE@@ */ (the plica laid flat onto the ball: no slope at its edge)
+    var y = orbitBed(S, S.cx + xl, z, 'floor') - S.film - Math.min(0.3 * w, 0.6 * S.margin_t) * swell;
+    // /* @@CARUNCLE_JOIN@@ */ (the plica's band, whose normals turn to the ball's: held off within a quarter of the height of each lid)
+    var bJ = osm(0.6, 1, u) * osm(0, 0.25, Math.min(v, 1 - v));
+    P.push([side * (S.cx + xl), y, z]); U.push(u); V.push(bJ);
   }
   for (i = 0; i < n; i++) for (j = 0; j < m; j++) { var a = i * (m + 1) + j; F.push([a, a + m + 1, a + m + 2]); F.push([a, a + m + 2, a + 1]); }
-  return { P: P, F: oFacing(P, F, [side * S.cx, S.cy, S.cz]) };
+  var Fo = oFacing(P, F, [side * S.cx, S.cy, S.cz]), nFl = 0;      // (one winding for the whole sheet: apply-canthal-anchors.py)
+  Fo.forEach(function (f, q) { if (f !== F[q]) nFl++; });
+  return { P: P, F: 2 * nFl > F.length ? F.map(function (f) { return [f[0], f[2], f[1]]; }) : F, U: U, J: V };
 }
 
 
@@ -1452,7 +1848,7 @@ function buildNose(pos) {
   var NL = NOSE_LIFE, mm = HH / NL.head_h, sx = P.sex || 0, mid = NS >> 1, i, j, k;
   // 1. measure the plain face (the head without a nose) along the middle: the subnasale where the face's philtrum starts,
   // the nasion as the deepest point between the eyes
-  var zSn = warpInv(0.345) * HH, zEye = 0.525 * HH + EYE_LIFT + (P.socket ? P.lift : 0), prof = [];
+  var zSn = warpInv(0.345) * HH, zEye = 0.525 * HH + EYE_LIFT, prof = [];
   for (j = 0; j < NR; j++) { var q = gp(j * NS + mid); if (q[1] < 0) prof.push(q); }
   function profY(z) { for (var a = 1; a < prof.length; a++) if (prof[a][2] >= z) { var p0 = prof[a - 1], p1 = prof[a], t = (z - p0[2]) / Math.max(1e-9, p1[2] - p0[2]); return lerp(p0[1], p1[1], t); } return prof[prof.length - 1][1]; }
   var zN = zEye + 8 * mm, yDeep = -Infinity;
@@ -1630,6 +2026,9 @@ function buildSockets(pos, eyes, plain) {
     return { side: side, i0: blk[0], i1: blk[1], j0: j0, j1: j1, C: orbitCarve(function (jj, ii) { return gp(jj * NS + ii); }, blk, S, headY, side) };
   });
   eyes.forEach(function (E) { E.S = S; E.k = S.a / RX; E.ox = E.s * (S.cx + S.xc); E.oz = S.cz - S.lift + S.tilt * S.xc; });
+  // (the carved medial corner's tip in the opening's u: the fillet round the caruncle stops short of u = -1, and the
+  // margin paint stops with it, or it shows as a pink wedge on the closed skin past the tip: apply-canthus-round.py)
+  OPEN_UMED = S.canthus_r_med > 0 ? clamp((orbitWetLine(S, 800).tipMed[0] - S.cx - S.xc) / S.a, -1, -0.5) : -1; window.__OPEN_UMED = OPEN_UMED;
   return { S: S, parts: parts };
 }
 
@@ -1988,7 +2387,8 @@ function buildHeadGeometry() {
     function nbr(r, t) { return pt.vi(r < 0 ? -1 - ((t % nb + nb) % nb) : Math.min(inf.rings - 1, r) * nb + (t % nb + nb) % nb); }
     for (var v = 0; v < m; v++) {
       var kk = pt.vi(v), occ = 1;
-      if (v < inf.cap) {
+      if (v < inf.rim) occ = clamp(CAV[kk], 0, 1);      // (the skin and the lash line: the head's world-space shade, apply-socket-shade.py)
+      else if (v < inf.cap) {
         var r = Math.floor(v / nb), t = v % nb; occ = 0;
         [[2, 70], [7, 22]].forEach(function (st) {
           var s = st[0], ax = 0, ay = 0, az = 0;
@@ -2045,16 +2445,27 @@ function buildGlobeGeometry(E) {
     var uu = (p[0] - E.ox) * s / (RX * E.k), dz = (p[2] - E.oz) / E.k - uu * RX * P.tilt;
     uv[o * 2] = clamp((uu + 1) / 2, 0, 1); uv[o * 2 + 1] = clamp((dz / (RZ * K) + 1) / 2, 0, 1);
   });
+  // /* @@CARUNCLE@@ */ (the caruncle's flesh: a tint on its vertices only, pink in the mound easing to the white over the plica: apply-caruncle.py)
+  var col = new Float32Array(n * 3).fill(1);
+  C.U.forEach(function (cu, ci) { var cw = 1 - osm(0.5, 0.7, cu), pw = 1 - osm(0.85, 1.0, cu), k = (nG + ci) * 3; col[k] = 1 - 0.05 * pw - 0.15 * cw; col[k + 1] = 1 - 0.2 * pw - 0.42 * cw; col[k + 2] = 1 - 0.2 * pw - 0.40 * cw; });
   G.F.forEach(function (f) { idx.push(f[0], f[1], f[2]); });
   C.F.forEach(function (f) { idx.push(nG + f[0], nG + f[1], nG + f[2]); });
   var geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setIndex(idx); geo.computeVertexNormals();
   // (orbit's frame to three's mirrors one axis, so the faces wound outward there face inward here: turned back)
   var nr = geo.attributes.normal.array, out = 0;
   for (var q = 0; q < nG * 3; q += 3) out += nr[q] * (pos[q] - s * S.cx) + nr[q + 1] * (pos[q + 1] - S.cz) + nr[q + 2] * (pos[q + 2] + S.cy);
   if (out < 0) { var ia = geo.index.array; for (q = 0; q < ia.length; q += 3) { var t = ia[q + 1]; ia[q + 1] = ia[q + 2]; ia[q + 2] = t; } geo.computeVertexNormals(); }
+  // /* @@CARUNCLE_JOIN@@ */ (the plica's normals turned to the ball's radial normal over the band drawn onto it, so the seam shades alike)
+  var cn = geo.attributes.normal.array;
+  C.J.forEach(function (b, ci) {
+    if (!(b > 0)) return;
+    var k = (nG + ci) * 3, rx = pos[k] - s * S.cx, ry = pos[k + 1] - S.cz, rz = pos[k + 2] + S.cy, rl = Math.hypot(rx, ry, rz) || 1;
+    var nx = cn[k] + (rx / rl - cn[k]) * b, ny = cn[k + 1] + (ry / rl - cn[k + 1]) * b, nz = cn[k + 2] + (rz / rl - cn[k + 2]) * b, nl = Math.hypot(nx, ny, nz) || 1;
+    cn[k] = nx / nl; cn[k + 1] = ny / nl; cn[k + 2] = nz / nl;
+  });
   return geo;
 }
 /* ---- the eyes: build_eye's almond ball, bent round the face, tucked under the lids at the corners ---- */
@@ -2087,7 +2498,7 @@ function buildEyeGeometry(E) {
   }
   var geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
   geo.setIndex(idx); geo.computeVertexNormals();
   // keep the normals pointing out of the front
   var nr = geo.attributes.normal.array, mid = (Math.floor(RINGS / 2) * (SEG + 1) + Math.floor(SEG * 0.75)) * 3;
@@ -2098,34 +2509,51 @@ function buildEyeGeometry(E) {
 /* the painted white and iris for one eye (sclera_image and iris_colours, from the eye generator) */
 function paintEye(s, canvas, E) {
   var T = cache.sclera, I = cache.iris, c2 = canvas.getContext('2d'), im = c2.createImageData(EW, EH), d = im.data;
+  var ck = typeof eyeCanvases !== 'undefined' ? eyeCanvases.indexOf(canvas) : -1, ccv = ck >= 0 ? eyeCcCanvases[ck] : null, cim = ccv ? ccv.getContext('2d').createImageData(EW, EH) : null, cd = cim ? cim.data : null;
+  var aim = ccv ? eyeAoCanvases[ck].getContext('2d').createImageData(EW, EH) : null, ad = aim ? aim.data : null, ao = 1;
   var IR = P.irisSize, icx = P.gazeX, icz = P.lift, gl = P.glint; if (E && E.S) { IR = E.S.iris_r / E.k * (P.irisSize / DEFAULTS.irisSize); icx = P.gazeX - E.S.xc / E.k; icz = P.lift - P.tilt * E.S.xc / E.k; }      // (in a socket the iris is the eyeball's own, centred on its cornea; the slider scales it about that)
   var glx = icx - 0.38 * IR, glz = icz + 0.42 * IR, glr = 0.13 * IR;
   for (var y = 0; y < EH; y++) for (var x = 0; x < EW; x++) {
     var i = y * EW + x, u = (x + 0.5) / EW * 2 - 1, dz = (1 - (y + 0.5) / EH * 2) * RZ * K, uc = clamp(u, -1, 1), Tp = lidTop(uc), Bt = lidBot(uc);
     var sc = [T.base[i * 3], T.base[i * 3 + 1], T.base[i * 3 + 2]];
     var e = dz > 0 ? dz / Math.max(Tp, 0.02) : -dz / Math.max(Bt, 0.02), up = dz > 0 ? e : 0, lo = dz < 0 ? e : 0, ru = Math.abs(u);
+    var SOCK = !!(E && E.S); ao = 1;      // /* @@SCLERA_ALBEDO@@ */ (a globe in a socket: no light painted in, the renderer shades it)
+    if (!SOCK) {
     blendTo(sc, [226, 184, 160], 0.75 * sm(0.0, 0.75, up)); blendTo(sc, [168, 114, 94], 0.5 * sm(0.7, 1.0, up));      // (warm shade under the upper lid, not grey: /* @@SCLERA_MILK@@ */)
     blendTo(sc, [222, 196, 180], 0.35 * sm(0.45, 0.85, lo)); blendTo(sc, [196, 128, 120], 0.6 * sm(0.82, 1.0, lo));
     blendTo(sc, [96, 58, 46], 0.45 * sm(0.78, 1.0, up));      // (the upper lid's contact shadow on the eyeball, deepest against the margin)
     blendTo(sc, [250, 236, 230], 0.5 * Math.exp(-Math.pow((lo - 0.93) / 0.025, 2)) * sm(0.97, 0.7, ru));      // (the tear meniscus: a wet bright line along the lower lid)
+    }
     var cs = E && E.S ? 0.4 : 1;      // (in a socket the ball really turns back under the lids and is shaded there by the lids themselves: the painted corner shade is eased off)
-    blendTo(sc, [212, 146, 134], cs * Math.pow(sm(0.42, 0.88, ru), 0.8)); blendTo(sc, [214, 126, 120], cs * 0.5 * sm(0.75, 0.97, ru) * Math.max(sm(0.5, 1, up), sm(0.5, 1, lo), sm(0.88, 0.97, ru)));      // (pinker into the corners, reddest where the lids meet the eye)
+    if (SOCK) blendTo(sc, [197, 156, 148], 0.6 * sm(0.68, 0.84, ru));      // (pink only in the last tenth of the open white, by the caruncle and the canthus)
+    else blendTo(sc, [212, 146, 134], cs * Math.pow(sm(0.42, 0.88, ru), 0.8)), blendTo(sc, [214, 126, 120], cs * 0.5 * sm(0.75, 0.97, ru) * Math.max(sm(0.5, 1, up), sm(0.5, 1, lo), sm(0.88, 0.97, ru)));      // (pinker into the corners, reddest where the lids meet the eye)
     // the ball turns back into the socket at the corners and the lids close over it: the white falls into a red shade
     // that deepens to the corner. (After the corner tint, which would otherwise paint over it; the visible white ends
     // near 0.82 of the way out, so the shade starts early. It goes on after the vessels, so they fall into shade too.)
     blendTo(sc, [214, 140, 128], P.flush * clamp(T.soft[i] * 2, 0, 1)); blendTo(sc, [180, 62, 60], 0.68 * P.redness * T.mask[i]);
-    blendTo(sc, [140, 70, 64], cs * 0.55 * sm(0.42, 0.76, ru)); blendTo(sc, [44, 18, 17], cs * 0.8 * sm(0.6, 0.87, ru));
+    if (!SOCK) { blendTo(sc, [140, 70, 64], cs * 0.55 * sm(0.42, 0.76, ru)); blendTo(sc, [44, 18, 17], cs * 0.8 * sm(0.6, 0.87, ru)); }
     var wx = s * u * RX, wz = dz + u * RX * P.tilt, rr = Math.hypot(wx - icx * s, wz - icz), ai = clamp((IR - rr) * 520 + 0.5, 0, 1);
+    if (SOCK) {      // (the limbus: the iris ends crisply at the cornea's edge; a grey-blue rim outside it fades into the white over
+      // 0.15 R at the sides and 0.25 R top and bottom, so the whole rise spans about 0.15 R as in the photos)
+      var s2 = rr > 1e-6 ? Math.pow((wz - icz) / rr, 2) : 0, lw = 0.15 + 0.1 * s2, lq = rr / IR;
+      blendTo(sc, [150, 155, 162], 0.8 * (1 - sm(0.99, 1.0 + lw, lq)));
+      ai = 1 - sm(0.965, 1.025, lq);
+      if (ad) ao = (1 - 0.4 * sm(0.5, 1.0, up)) * (1 - 0.2 * sm(0.7, 1.0, lo)) * (1 - 0.3 * sm(0.62, 0.84, ru));      // (occlusion by the lids and the corners, for ambient light only)
+    }
     if (ai > 0) {
       var X = (wx - icx * s) / IR * s, Z = (wz - icz) / IR;
-      var ic = bilinear(I.rgb, I.N, I.N, 3, (X + 1) / 2 * I.N - 0.5, (1 - Z) / 2 * I.N - 0.5), sh = 1 - 0.22 * sm(0.55, 1.0, up) - 0.08 * sm(0.7, 1.0, lo);
+      var ic = bilinear(I.rgb, I.N, I.N, 3, (X + 1) / 2 * I.N - 0.5, (1 - Z) / 2 * I.N - 0.5), sh = SOCK ? 1 : 1 - 0.22 * sm(0.55, 1.0, up) - 0.08 * sm(0.7, 1.0, lo);
       ic = [ic[0] * sh, ic[1] * sh, ic[2] * sh];
       var gd = Math.hypot(wx - glx * s, wz - glz); if (gl > 0) blendTo(ic, [255, 255, 255], gl * 0.95 * sm(glr, glr * 0.45, gd));
       blendTo(sc, ic, ai);
     }
     var o = i * 4; d[o] = sc[0]; d[o + 1] = sc[1]; d[o + 2] = sc[2]; d[o + 3] = 255;
+    if (cd) { cd[o] = 255 * lerp(0.55, 0.62, ai); cd[o + 1] = 255 * lerp(0.07, 0.03, ai); cd[o + 2] = 0; cd[o + 3] = 255; }      // (coat: strength in R, roughness in G)
+    if (ad) { ad[o] = ad[o + 1] = ad[o + 2] = 255 * ao; ad[o + 3] = 255; }
   }
   c2.putImageData(im, 0, 0);
+  if (cd) { ccv.getContext('2d').putImageData(cim, 0, 0); eyeCcTexs[ck].needsUpdate = true; }
+  if (ad) { eyeAoCanvases[ck].getContext('2d').putImageData(aim, 0, 0); eyeAoTexs[ck].needsUpdate = true; }
 }
 
 /* ======================================================================================================
@@ -2385,15 +2813,16 @@ function washAt(u, dz, base, dark, low) {
   WASH.c = col; WASH.a = clamp(a, 0, 0.97);
   // the soft lid margin just outside the opening, a little rosier
   var sd = Math.abs(u) < 1 ? Math.min(T - dz, dz + B) : -1;
-  WASH.m = (sd < 0 && sd > -0.05) ? 0.3 * sm(-0.05, -0.004, sd) * sm(0.9, 0.5, Math.abs(u)) : 0; WASH.up = dz > 0;
+  WASH.m = (sd < 0 && sd > -0.05) ? 0.3 * sm(-0.05, -0.004, sd) * sm(0.9, 0.5, Math.abs(u)) * sm(OPEN_UMED - 0.02, OPEN_UMED + 0.12, u) : 0; WASH.up = dz > 0;
   // the lid margin itself, as it is: its inner face turns in toward the eyeball (shaded, the upper lid's most, as it
   // faces down and is shut in by the lashes), and its back edge is the waterline, moist and pinker, meeting the eye
   // in a wet line. Graded across the margin, so lid and eyeball meet softly instead of at a pale, evenly lit band.
-  WASH.sd2 = sd; var cf = Math.abs(u) < 1 ? sm(1.04, 0.9, Math.abs(u)) : 0; WASH.cr = sm(0.55, 0.95, Math.abs(u));      // (cr: toward the corners, where the inner lid shows most and is reddest)
+  WASH.sd2 = sd; var cf = Math.abs(u) < 1 ? sm(1.04, 0.9, Math.abs(u)) * sm(OPEN_UMED - 0.02, OPEN_UMED + 0.12, u) : 0; WASH.cr = sm(0.55, 0.95, Math.abs(u));      // (cr: toward the corners, where the inner lid shows most and is reddest)
   // (sd > 0 is inside the opening line: the margin's visible skin runs about 0.05 in before the eyeball takes over)
   WASH.wl = sd > 0 ? sm(WASH.up ? 0.022 : 0.014, WASH.up ? 0.04 : 0.03, sd) * cf : 0;
   WASH.sh = sd > -0.012 ? sm(-0.012, 0.03, sd) * cf : 0;
 }
+var OPEN_UMED = -1;
 var WASH = { c: null, a: 0, m: 0, up: true, wl: 0, sh: 0, cr: 0, sd2: 0 };
 
 /* @@LIP_LAYERS@@ */
@@ -2611,7 +3040,7 @@ function paintLashes(eyes) {
     [[true, P.lashUp], [false, P.lashLow]].forEach(function (pair) {
       var top = pair[0];
       for (var n = 0; n < pair[1]; n++) {
-        var f = r(), u0 = top ? -0.88 + 1.95 * f : -0.3 + 1.35 * f, edge = top ? lidTop(clamp(u0, -1, 1)) : -lidBot(clamp(u0, -1, 1));
+        var f = r(), u0 = top ? -0.57 + 1.57 * f : -0.3 + 1.3 * f, edge = top ? lidTop(clamp(u0, -1, 1)) : -lidBot(clamp(u0, -1, 1));
         var outer = sm(-0.9, 1.0, u0), lenN = fbm1(u0 * 1.6 + 5, sd + 21, 4), leanN = fbm1(u0 * 1.2 + 9, sd + 31, 4), clump = noise2(u0 * 3.3, 0.5, clumpSeed);
         var length = (0.07 + 0.12 * Math.pow(outer, 1.2) - 0.05 * sm(0.95, 1.1, u0)) * (1 + 0.3 * lenN) * (0.8 + 0.4 * r()) * (top ? 1 : 0.45) * P.lashLen;
         var lean = (-0.05 + 0.85 * Math.pow(outer, 1.3) * P.lashLean + 0.28 * leanN + 0.22 * clump) + 0.12 * (r() - 0.5);
@@ -2619,7 +3048,7 @@ function paintLashes(eyes) {
       }
     });
     for (var j = 0; j < P.lashFuzz; j++) {
-      var top2 = j < P.lashFuzz * 0.7, u1 = top2 ? -0.9 + 2.0 * r() : -0.35 + 1.45 * r(), ed = top2 ? lidTop(clamp(u1, -1, 1)) : -lidBot(clamp(u1, -1, 1));
+      var top2 = j < P.lashFuzz * 0.7, u1 = top2 ? -0.57 + 1.57 * r() : -0.35 + 1.35 * r(), ed = top2 ? lidTop(clamp(u1, -1, 1)) : -lidBot(clamp(u1, -1, 1));
       stroke(clamp(u1, -1, 1), ed + (r() - 0.3) * 0.02 * (top2 ? 1 : -1), 0.35 * sm(-0.9, 1.0, u1) + 0.55 * normal(r), (0.02 + 0.05 * r()) * (top2 ? 1 : 0.6) * P.lashLen, 0.5, 0.003 * P.lashThick, top2, 0.18 + 0.12 * r(), 5);
     }
     // the smoky liner along the upper lid, and an optional wing past the outer corner
@@ -2628,10 +3057,10 @@ function paintLashes(eyes) {
     if (P.liner > 0) {
       var lt = hex(P.linerTone || '#140d0e'), la = clamp(0.45 + 0.6 * P.liner, 0, 0.92);
       tc.fillStyle = 'rgba(' + lt[0] + ',' + lt[1] + ',' + lt[2] + ',' + la.toFixed(3) + ')';
-      var lw = function (uu) { return Math.max(0.006, P.liner * (0.04 + 0.08 * sm(-0.3, 1.0, uu)) * sm(-1.0, -0.7, uu)); };
+      var lw = function (uu) { return Math.max(0.006, P.liner * (0.04 + 0.08 * sm(-0.3, 1.0, uu)) * sm(-0.62, -0.3, uu)); };
       tc.beginPath();
-      for (var k2 = 0; k2 <= 80; k2++) { var uu = -0.97 + 1.97 * k2 / 80, p2 = pt(uu, lidTop(uu) - 0.004); if (k2 === 0) tc.moveTo(p2[0], p2[1]); else tc.lineTo(p2[0], p2[1]); }
-      for (k2 = 80; k2 >= 0; k2--) { var uq = -0.97 + 1.97 * k2 / 80, p3 = pt(uq, lidTop(uq) + lw(uq)); tc.lineTo(p3[0], p3[1]); }
+      for (var k2 = 0; k2 <= 80; k2++) { var uu = -0.62 + 1.62 * k2 / 80, p2 = pt(uu, lidTop(uu) - 0.004); if (k2 === 0) tc.moveTo(p2[0], p2[1]); else tc.lineTo(p2[0], p2[1]); }
+      for (k2 = 80; k2 >= 0; k2--) { var uq = -0.62 + 1.62 * k2 / 80, p3 = pt(uq, lidTop(uq) + lw(uq)); tc.lineTo(p3[0], p3[1]); }
       tc.closePath(); tc.fill();
     }
     if (P.wing > 0) {
@@ -3194,14 +3623,24 @@ skinMat.onBeforeCompile = function (sh) {
 (function () { var obc = skinMat.onBeforeCompile; skinMat.onBeforeCompile = function (sh) { obc(sh); skinLayersShader(sh); }; })();      // (the layered skin over this creator's own skin shader)
 var eyeCanvases = [document.createElement('canvas'), document.createElement('canvas')];
 var eyeTexs = eyeCanvases.map(function (c) { c.width = EW; c.height = EH; var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; });
-var eyeMats = eyeTexs.map(function (t) { return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.04, ior: 1.38, specularIntensity: 0.6, envMapIntensity: 1.0 }); });
+/* @@SCLERA_ALBEDO@@ the wet coat: strength and roughness from a per-eye map (cornea 0.62 and 0.03, white 0.55 and 0.07), base specular
+   near zero (tear film on epithelium), see apply-sclera-albedo.py */
+var eyeCcCanvases = [document.createElement('canvas'), document.createElement('canvas')];
+var eyeCcTexs = eyeCcCanvases.map(function (c) { c.width = EW; c.height = EH; var t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t; });
+var eyeAoCanvases = [document.createElement('canvas'), document.createElement('canvas')];
+var eyeAoTexs = eyeAoCanvases.map(function (c) { c.width = EW; c.height = EH; return new THREE.CanvasTexture(c); });
+var eyeMats = eyeTexs.map(function (t, k) { return new THREE.MeshPhysicalMaterial({ map: t, vertexColors: true, roughness: 0.22, clearcoat: 1, clearcoatMap: eyeCcTexs[k], clearcoatRoughness: 1, clearcoatRoughnessMap: eyeCcTexs[k], aoMap: eyeAoTexs[k], aoMapIntensity: 1, ior: 1.38, specularIntensity: 0.005, envMapIntensity: 1.0 }); });
 /* the white's milky glow: light scattered inside the sclera comes back out warm, which three.js has no scatter for. A warm
    self-glow of the paint's own colour, only where the paint is light (the white, not the iris or the lids' shade) */
 var eyeGlow = { value: 1 };
 eyeMats.forEach(function (m) {
   m.onBeforeCompile = function (sh) {
     sh.uniforms.eyeGlow = eyeGlow;
-    sh.fragmentShader = 'uniform float eyeGlow;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  float egl = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));\n  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.2, 0.15, 0.1) * smoothstep(0.22, 0.6, egl) * eyeGlow;');
+    // (no emissive glow: wrap lighting on the white only (Green 2004), so the scatter follows the light and its shadows)
+    var lp = THREE.ShaderChunk.lights_physical_pars_fragment, la = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );\n}\nvoid RE_IndirectDiffuse_Physical';
+    if (lp.indexOf(la) < 0) return;
+    lp = lp.replace(la, 'float eL = dot(material.diffuseColor, vec3(0.2126, 0.7152, 0.0722)), eW = eyeWrap * smoothstep(0.2, 0.4, eL);\n  reflectedLight.directDiffuse += saturate((dot(geometryNormal, directLight.direction) + eW) / (1.0 + eW)) * directLight.color * BRDF_Lambert( material.diffuseColor );\n}\nvoid RE_IndirectDiffuse_Physical');
+    sh.fragmentShader = 'uniform float eyeGlow;\nconst float eyeWrap = 0.25;\n' + sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', lp);
   };
 });
 var head = new THREE.Mesh(new THREE.BufferGeometry(), skinMat); head.castShadow = true; head.receiveShadow = true; scene.add(head);
@@ -4378,7 +4817,7 @@ window.__drapeBody = function (on) {
   }
   // every hair piece wears the shell's own material (strand texture and bump, from the hair tone); the leather is its own
   function mesh(geo, mat) {
-    if (mat !== LEATHER && typeof hairShellMat !== 'undefined') mat = hairShellMat;
+    if (mat !== LEATHER && !(mat && mat.userData && mat.userData.accessory) && typeof hairShellMat !== 'undefined') mat = hairShellMat;      // (a hair pin or a ribbon wears its own)
     var m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m;
   }
   // resample a path evenly, with its 'out' directions and a width at each point
@@ -4769,8 +5208,32 @@ window.__drapeBody = function (on) {
   }
   // a clump of fine strands along a guide path: together at the root, parting toward the end (spread, across the
   // path), stopping at staggered lengths. pth: the guide; O: its out-of-plane axis; wAt(u): the clump's half-width.
+  /* Wavy and curly hair, for the updos (the bun and the French twist). Hair is wavy or curly in the strand itself, so a
+     clump's centre line is given the wave: an S down it (kind 'wave'), or a helix wound round it (kind 'curl', as the
+     half-up princess's ringlets: a ribbon wound round a barrel). Both start straight at the root, where the strand lies
+     on the cap, and tighten toward the end, as a wave does when the weight of the hair stops pulling it straight; each
+     clump has its own phase, so neighbours are out of step. CURLY is set while a curly style builds (a wavy or curly
+     bun, twist); a clump can take its own with opts.curl, or turn it off with opts.curl = false. */
+  var CURLY = null, WAVE_SPEC = { kind: 'wave', amp: 0.016, wl: 0.11 }, CURL_SPEC = { kind: 'curl', amp: 0.02, wl: 0.055 };
+  function curlPath(P, O, cu, seed) {
+    var acc = [0], q, i;
+    for (q = 1; q < P.length; q++) acc.push(acc[q - 1] + Math.hypot(P[q][0] - P[q - 1][0], P[q][1] - P[q - 1][1], P[q][2] - P[q - 1][2]));
+    var L = acc[acc.length - 1], N = Math.max(P.length, Math.ceil(L / 0.006) + 1), Q = resampleEven(P, N), O2 = [], k = 0;
+    for (i = 0; i < N; i++) { var s = L * i / (N - 1); while (k < acc.length - 2 && acc[k + 1] < s) k++; O2.push(norm(mixv(O[k], O[k + 1], clamp((s - acc[k]) / ((acc[k + 1] - acc[k]) || 1), 0, 1)))); }
+    var r = Math.sin(seed * 12.9898 + 1.3) * 43758.5453, ph = TAU * (r - Math.floor(r)), NP = [], NO = [];
+    for (i = 0; i < N; i++) {
+      var u = i / (N - 1), T = norm(sub(Q[Math.min(N - 1, i + 1)], Q[Math.max(0, i - 1)])), o = norm(sub(O2[i], scl(T, dot(O2[i], T)))), side = norm(cross(T, o));
+      if (i) ph += TAU * (L / (N - 1)) / (cu.wl * (1 - 0.3 * u));
+      var a = cu.amp * sm(0, 0.2, u) * (1 + 0.25 * sm(0.5, 1, u)), p;
+      if (cu.kind === 'curl') p = add(add(Q[i], scl(o, a)), scl(add(scl(o, -Math.cos(ph)), scl(side, Math.sin(ph))), a));
+      else p = add(add(Q[i], scl(side, a * Math.sin(ph))), scl(o, 0.35 * a * (1 - Math.cos(ph))));
+      NP.push(p); NO.push(o);
+    }
+    return { P: NP, O: NO };
+  }
   function hairClump(pth, O, wAt, NS, seed, tone, mat, list, opts) {
     opts = opts || {}; var n0 = pth.length;
+    var cu = opts.curl === false ? null : (opts.curl || CURLY); if (cu) { var cp = curlPath(pth, O, cu, seed); pth = cp.P; O = cp.O; n0 = pth.length; }
     if (window.__hairLog) window.__hairLog.push({ seed: seed, pth: pth });      // (for hairCheck, the check that runs before a render)
     for (var si = 0; si < NS; si++) {
       var c = (si + 0.5) / NS - 0.5, rnd = Math.sin(si * 12.9898 + seed * 78.233) * 43758.5453, r1 = rnd - Math.floor(rnd);
@@ -5338,8 +5801,8 @@ window.__drapeBody = function (on) {
      loops pulled out of the mass and pancaked (pinched at the legs, wide at the apex) with a dark hollow inside;
      ends tucked under a band (narrowing and darkening as they go under), one end and a few short pieces escaping and
      falling, and fine flyaways last. A dark core under it all, so every gap shows shade, not scalp. */
-  function knotBun(sh, mat) {
-    var list = [], zk = 0.86, K = sh.at(Math.PI, zk), n = sh.normal(Math.PI, zk), i, j, k;
+  function knotBun(sh, mat, opt) {
+    var TW = opt && opt.twist, list = [], zk = 0.86, K = sh.at(Math.PI, zk), n = sh.normal(Math.PI, zk), i, j, k;
     function rnd(q) { var r = Math.sin(q * 12.9898 + 4.1) * 43758.5453; return r - Math.floor(r); }
     var e1 = norm(sub([1, 0, 0], scl(n, n[0]))), e2 = cross(n, e1), DOWN = [0, 0, -1];
     // the knot's body: an ellipsoid round CD (RA across, RB along the head's up-down, RC out from it), the bands lie on it
@@ -5358,7 +5821,7 @@ window.__drapeBody = function (on) {
     }
 
     // 1. the core: a dark, low dome under the knot
-    (function () {
+    if (!TW) (function () {
       var B = [], BO = [], rx = [], ry = [];
       for (i = 0; i <= 28; i++) { var t = i / 28, pr = Math.sqrt(Math.max(0, 1 - Math.pow(2 * t - 1, 2))) + 0.02; B.push(add(CD, scl(n, lerp(-RC, RC, t) * 0.96))); BO.push(e2); rx.push(RA * 0.97 * pr); ry.push(RB * 0.97 * pr); }
       var g = tint(tube(B, BO, rx, ry, 51, 24), 0.62); g.userData.tipLen = 0.01; list.push(mesh(g, mat));
@@ -5391,7 +5854,7 @@ window.__drapeBody = function (on) {
       var bow = (rnd(j * 7 + 1) - 0.5) * 0.02;
       for (k = 0; k <= 40; k++) { var tt = k / 40, T = norm(sub(P[Math.min(40, k + 1)], P[Math.max(0, k - 1)])), ax = norm(cross(T, O[k])); P[k] = add(P[k], scl(ax, bow * Math.sin(Math.PI * tt))); }
       var tone = 0.9 + 0.12 * rnd(j * 3 + 2);
-      hairClump(P, O, function (u) { return lerp(0.026, 0.02, u); }, 7, 1100 + j, tone, mat, list, { tipLen: 0.02, stagger: 0.05, spread: 0.7, rootLen: 0.06 });
+      hairClump(P, O, function (u) { return lerp(0.026, 0.02, u); }, 7, 1100 + j, tone, mat, list, { tipLen: 0.02, stagger: 0.05, spread: 0.7, rootLen: 0.06, curl: CURLY ? { kind: 'wave', amp: 0.006, wl: 0.12 } : false });      // (pulled to the tie: only a slight wave)
     }
 
     // 2b. the front: combed sections either side of a centre part, from the hairline up over the top to the knot's
@@ -5583,6 +6046,7 @@ window.__drapeBody = function (on) {
       });
     })();
 
+    if (TW) return list;      // (the French twist is this much: the cap, the gather and the combed sections, then its own roll)
     // 3. the bands: [axis tilt, axis azimuth, latitude, turns, way round, start angle, half-width, tone, end, rope]
     // (few and broad: a collar round the foot and two wide bands crossing once over the top. More bands than this
     // tangle into a mess instead of reading as a knot.)
@@ -5712,12 +6176,52 @@ window.__drapeBody = function (on) {
       var EP = catmull(KN, 24), EO = EP.map(function (p) { return norm(sub(p, CD)); });
       hairClump(EP, EO, function (u) { return 0.02 * (1 - 0.6 * u); }, 4, 1400 + ei, 1.08, mat, list, { tipLen: 0.03, stagger: 0.3, spread: 0.5, rootLen: 0.015 });
     });
-    for (j = 0; j < 5; j++) {
+    for (j = 0; j < (CURLY ? 12 : 5); j++) {
       var ps = TAU * rnd(j * 5 + 11), el = lerp(0.3, 0.9, rnd(j * 5 + 12)), bd2 = norm(add(scl(around(ps), Math.sqrt(1 - el * el)), scl(n, el)));
-      var base = onKnot(bd2, 0.006), tq2 = norm(add(scl(cross(n, bd2), rnd(j + 40) < 0.5 ? 1 : -1), scl(bd2, 0.3))), len = lerp(0.06, 0.14, rnd(j * 5 + 13)), FP = [], FO = [];
+      var base = onKnot(bd2, 0.006), tq2 = norm(add(scl(cross(n, bd2), rnd(j + 40) < 0.5 ? 1 : -1), scl(bd2, 0.3))), len = lerp(0.06, 0.14, rnd(j * 5 + 13)) * (CURLY ? 1.7 : 1), FP = [], FO = [];
       for (k = 0; k <= 16; k++) { var u2 = k / 16; FP.push(add(add(add(base, scl(tq2, len * u2)), scl(bd2, len * 0.15 * Math.sin(Math.PI * u2 * 0.9))), scl(DOWN, len * 0.3 * u2 * u2))); FO.push(bd2); }
       hairClump(FP, FO, function () { return 0.0035; }, 2, 1500 + j, 1.15, mat, list, { tipLen: 0.05, stagger: 0.3, spread: 0.6, rootLen: 0.01 });
     }
+    // 6. what holds it (tools/render-queue/rq_bun.py, HELD: the tie and the U-pins the hold test anchors the knot with).
+    // A ribbon is wound over the tie with two short tails, and four U-pins are driven in round the rim toward the centre
+    // of the coil, each showing its crown (Bloch ballet bun: "3-4 hairpins around the bun", prongs pushed into the
+    // centre of the coil; makeup.com, Babes in Hairland: tuck the ends under, pin). They are not hair: each wears its
+    // own material, and the Blender export (strands only) leaves them out. HAIR_STYLES.bun.hold is the count and
+    // latitude the test reads. DBG.noHold leaves them off.
+    if (!(window.DBG && DBG.noHold)) (function () {
+      var HOLD = HAIR_STYLES.bun.hold = { pins: 4, lat: 0.25, phase: 0.6 };
+      var ACC = (window.__bunAcc = window.__bunAcc || {});
+      function accMat(key, color, rough, metal) {
+        if (!ACC[key]) { ACC[key] = new THREE.MeshStandardMaterial({ color: color, roughness: rough, metalness: metal, vertexColors: true, envMapIntensity: 0.5 }); ACC[key].userData.accessory = true; }
+        return ACC[key];
+      }
+      var RIBBON = accMat('ribbon', 0x6a2f62, 0.55, 0.0), PIN = accMat('pin', 0xb08a46, 0.42, 0.5), a, k2;
+      // the ribbon: one and a bit turns round the knot's foot, over the cord, its broad face outward
+      var NR = 84, RP = [], RO = [], RX = [], RY = [];
+      for (k2 = 0; k2 <= NR; k2++) {
+        var sR = k2 / NR, psR = HOLD.phase + 0.5 + TAU * 1.06 * sR, dR = norm(add(scl(around(psR), Math.cos(-0.22)), scl(n, Math.sin(-0.22))));
+        RP.push(onKnot(add(scl(around(psR), Math.cos(-0.38)), scl(n, Math.sin(-0.38))), 0.028 + 0.006 * sm(0.9, 1, sR))); RO.push(around(psR)); RX.push(0.02); RY.push(0.0035);
+      }
+      var gR = tint(tube(RP, RO, RX, RY, 601, 10), 1.0); gR.userData.tipLen = 0.01; list.push(mesh(gR, RIBBON));
+      // two tails off the join, falling over the cap (hair must fall: they hang)
+      var psT = HOLD.phase + 0.5 + TAU * 1.06, dT = norm(add(scl(around(psT), Math.cos(-0.22)), scl(n, Math.sin(-0.22)))), tT = norm(cross(n, dT));
+      [[0.13, 1], [0.09, -1]].forEach(function (T, ti) {
+        var p0 = onKnot(add(scl(around(psT), Math.cos(-0.38)), scl(n, Math.sin(-0.38))), 0.032), KN = [p0, add(p0, add(scl(dT, 0.012), scl(DOWN, 0.02))), add(p0, add(add(scl(dT, 0.02), scl(DOWN, T[0] * 0.55)), scl(tT, T[1] * 0.012))), add(p0, add(add(scl(dT, 0.018), scl(DOWN, T[0])), scl(tT, T[1] * 0.03)))];
+        var TP = catmull(KN, 30), TO = TP.map(function () { return dT; }), tx = [], ty = [];
+        for (var q = 0; q < TP.length; q++) { var u = q / (TP.length - 1); tx.push(0.017 * (1 - 0.15 * u)); ty.push(0.003); }
+        var gT = tint(tube(TP, TO, tx, ty, 610 + ti, 10), 0.96 - 0.06 * ti); gT.userData.tipLen = 0.01; list.push(mesh(gT, RIBBON));
+      });
+      // the U-pins: two legs a pin's width apart driven in along the line to the coil's centre, the crown outside
+      for (k2 = 0; k2 < HOLD.pins; k2++) {
+        var psi = HOLD.phase + TAU * k2 / HOLD.pins + 0.08 * (rnd(k2 + 61) - 0.5), dd = norm(add(scl(around(psi), Math.cos(HOLD.lat)), scl(n, Math.sin(HOLD.lat))));
+        var q0 = onKnot(dd, 0.07), tg2 = norm(cross(n, dd)), vin = norm(sub(CD, q0)), gp = 0.011, Lg = 0.13, pp = [], f;
+        for (a = 0; a <= 10; a++) { f = a / 10; pp.push(add(add(q0, scl(tg2, gp)), scl(vin, Lg * (1 - f)))); }
+        for (a = 1; a < 12; a++) { var an = Math.PI * a / 12; pp.push(add(q0, add(scl(tg2, gp * Math.cos(an)), scl(vin, -gp * Math.sin(an))))); }
+        for (a = 0; a <= 10; a++) { f = a / 10; pp.push(add(add(q0, scl(tg2, -gp)), scl(vin, Lg * f))); }
+        var po = norm(cross(vin, tg2)), pr = pp.map(function () { return 0.0034; });
+        var gP = tint(tube(pp, pp.map(function () { return po; }), pr, pr, 620 + k2, 8), 1.0); gP.userData.tipLen = 0.01; list.push(mesh(gP, PIN));
+      }
+    })();
     return list;
   }
   // the bun's pull: where a point of the head lies round the knot (az, its angle round the knot's axis, the seam
@@ -5766,6 +6270,94 @@ window.__drapeBody = function (on) {
     tipLen: function (th) { return 0.035 - 0.015 * sm(1.7, 2.4, Math.abs(th)); },
     // the knot, and on each side of the face a section left out of it: two thin locks of the half-up princess's wavy, curled face frame
     extras: function (mat) { return knotBun(Shell(HAIR_STYLES.bun), mat); } };
+
+  /* French twist: the hair swept back off the face and gathered to a seam up the middle of the back of the head, twisted
+     upward into a vertical roll, the ends tucked into the roll, pinned along the seam (L'Oreal Paris, classic French
+     twist: brush the hair to one side, twist it up "an elongated cone shape", tuck the ends into the tunnel; Marie
+     Claire: pins nearly vertical, one every 1-2 inches). The cap, the gather and the combed sections are the bun's
+     (knotBun with opt.twist: no knot), the sections ending at the top of the roll; the roll itself is a tube along the
+     back of the head, widest in its lower middle, rounded at both ends, with diagonal clumps of strands across it (the
+     twist), a dark fold along its seam and U-pins driven across the seam. HAIR_STYLES.twist.hold is what the hold test
+     reads (tools/render-queue/rq_bun.py). DBG.noHold leaves the pins off. */
+  function frenchTwist(sh, mat) {
+    var list = knotBun(sh, mat, { twist: true }), i, k, Z0 = 0.25, Z1 = 0.93, NP = 60;
+    var HOLD = HAIR_STYLES.twist.hold = { pins: 5, z0: Z0, z1: Z1, seamA: 0.16 * Math.PI };
+    var C = [], Nn = [], Tt = [], Bb = [], Ax = [], Ay = [];
+    function prof(t) { return lerp(0.8, 1.15, sm(0, 0.55, t)) * (1 - 0.18 * sm(0.85, 1, t)); }
+    for (k = 0; k <= NP; k++) {
+      var t = k / NP, z = lerp(Z0, Z1, t), s = sh.at(Math.PI, z), nrm = sh.normal(Math.PI, z), p = prof(t);
+      Ay.push(0.095 * p); Ax.push(0.125 * p);
+      C.push(add(s, scl(nrm, 0.095 * p * 0.7))); Bb.push(nrm);
+    }
+    for (k = 0; k <= NP; k++) {
+      var T0 = norm(sub(C[Math.min(NP, k + 1)], C[Math.max(0, k - 1)])), B0 = norm(sub(Bb[k], scl(T0, dot(Bb[k], T0))));
+      Tt.push(T0); Bb[k] = B0; Nn.push(cross(T0, B0));
+    }
+    // a point on the roll at t (0..1 up it), angle a round its section (pi/2 straight out, 0 and pi its sides), lifted by lift
+    function rollPt(t, a, lift) {
+      var f = clamp(t, 0, 1) * NP, k0 = Math.min(NP - 1, Math.floor(f)), u = f - k0;
+      function at(arr) { return mixv(arr[k0], arr[k0 + 1], u); }
+      var c = at(C), N = norm(at(Nn)), B = norm(at(Bb)), rx = lerp(Ax[k0], Ax[k0 + 1], u) + lift, ry = lerp(Ay[k0], Ay[k0 + 1], u) + lift;
+      return add(c, add(scl(N, Math.cos(a) * rx), scl(B, Math.sin(a) * ry)));
+    }
+    function rollOut(t, a) {
+      var f = clamp(t, 0, 1) * NP, k0 = Math.min(NP - 1, Math.floor(f)), u = f - k0, N = norm(mixv(Nn[k0], Nn[k0 + 1], u)), B = norm(mixv(Bb[k0], Bb[k0 + 1], u));
+      var rx = lerp(Ax[k0], Ax[k0 + 1], u), ry = lerp(Ay[k0], Ay[k0 + 1], u);
+      return norm(add(scl(N, Math.cos(a) / rx), scl(B, Math.sin(a) / ry)));
+    }
+    // the body of the roll, under its strands
+    var body = tint(tube(C, Bb, Ax, Ay, 701, 24), 0.8); body.userData.tipLen = 0.01; list.push(mesh(body, mat));
+    // the twist: clumps of strands running up it on a slant, round the front of the roll
+    var NC = 9;
+    for (i = 0; i < NC; i++) {
+      var a0 = lerp(0.1, 0.9, i / (NC - 1)) * Math.PI, P = [], O = [];
+      for (k = 0; k <= 44; k++) {
+        var tq = 0.015 + 0.97 * k / 44, aq = clamp(a0 + 1.25 * (tq - 0.5) * (1 + 0.2 * Math.sin(i * 2.3)), 0.07 * Math.PI, 0.93 * Math.PI);
+        P.push(rollPt(tq, aq, 0.004)); O.push(rollOut(tq, aq));
+      }
+      var tone = 0.8 + 0.3 * (i % 2) + 0.08 * Math.sin(i * 12.9898);
+      hairClump(P, O, function (u) { return 0.027 * (1 - 0.25 * sm(0.7, 1, u)); }, 6, 1900 + i, tone, mat, list, { tipLen: 0.02, stagger: 0.04, spread: 0.45, rootLen: 0.04, curl: CURLY ? { kind: 'wave', amp: 0.013, wl: 0.085 } : false });      // (curly or wavy, the roll's strands only wave: the coils spring from its top)
+    }
+    // (curly: the ends are not all tucked; ringlets spring from the top of the roll and fall down over it and the cap)
+    if (CURLY) for (i = 0; i < 9; i++) {
+      var ta = lerp(0.2, 0.8, i / 8) * Math.PI, base = rollPt(0.97, ta, 0.004), ou = rollOut(0.97, ta), P = [], O = [], ln = lerp(0.14, 0.26, (Math.sin(i * 7.7) + 1) / 2);
+      var sd = norm(cross(Tt[NP], ou)), dirn = norm(add(add(scl(Tt[NP], 0.5), scl(ou, 0.5)), scl(sd, (i - 4) * 0.12)));
+      for (k = 0; k <= 16; k++) { var uu = k / 16; P.push(add(add(add(base, scl(dirn, ln * uu * 0.55)), scl(ou, 0.03 * Math.sin(Math.PI * uu * 0.8))), scl([0, 0, -1], ln * uu * uu * 0.9))); O.push(ou); }
+      hairClump(P, O, function (u) { return 0.011 * (1 - 0.5 * u); }, 4, 2000 + i, 1.0 + 0.06 * (i % 3), mat, list, { tipLen: 0.08, stagger: 0.25, spread: 0.4, rootLen: 0.02, curl: CURL_SPEC });
+    }
+    // the seam: the fold where the swept hair meets itself, a dark groove down the roll's left edge, and a lip on its far side
+    (function () {
+      var P = [], O = [], rx = [], ry = [];
+      for (k = 0; k <= 40; k++) { var tq = 0.03 + 0.94 * k / 40; P.push(rollPt(tq, HOLD.seamA, 0.0)); O.push(rollOut(tq, HOLD.seamA)); rx.push(0.008); ry.push(0.004); }
+      var g = tint(tube(P, O, rx, ry, 710, 8), 0.4); g.userData.tipLen = 0.01; list.push(mesh(g, mat));
+    })();
+    // what holds it: five U-pins driven across the seam toward the roll's axis, one every 1-2 inches of its length
+    if (!(window.DBG && DBG.noHold)) (function () {
+      var ACC = (window.__bunAcc = window.__bunAcc || {});
+      if (!ACC.pin) { ACC.pin = new THREE.MeshStandardMaterial({ color: 0xb08a46, roughness: 0.42, metalness: 0.5, vertexColors: true, envMapIntensity: 0.5 }); ACC.pin.userData.accessory = true; }
+      for (k = 0; k < HOLD.pins; k++) {
+        var tq = lerp(0.12, 0.88, k / (HOLD.pins - 1)), q0 = rollPt(tq, HOLD.seamA - 0.02, 0.03), f0 = clamp(tq, 0, 1) * NP, kk = Math.min(NP, Math.round(f0));
+        var vin = norm(sub(C[kk], q0)), tg2 = Tt[kk], gp = 0.011, Lg = 0.11, pp = [], a, f;
+        for (a = 0; a <= 10; a++) { f = a / 10; pp.push(add(add(q0, scl(tg2, gp)), scl(vin, Lg * (1 - f)))); }
+        for (a = 1; a < 12; a++) { var an = Math.PI * a / 12; pp.push(add(q0, add(scl(tg2, gp * Math.cos(an)), scl(vin, -gp * Math.sin(an))))); }
+        for (a = 0; a <= 10; a++) { f = a / 10; pp.push(add(add(q0, scl(tg2, -gp)), scl(vin, Lg * f))); }
+        var po = norm(cross(vin, tg2)), pr = pp.map(function () { return 0.0034; });
+        var gP = tint(tube(pp, pp.map(function () { return po; }), pr, pr, 720 + k, 8), 1.0); gP.userData.tipLen = 0.01; list.push(mesh(gP, ACC.pin));
+      }
+    })();
+    return list;
+  }
+  HAIR_STYLES.twist = Object.assign({}, HAIR_STYLES.bun, { name: 'French twist (swept up, pinned)',
+    extras: function (mat) { return frenchTwist(Shell(HAIR_STYLES.twist), mat); } });
+  /* The wavy and curly updos: the same bun and twist, built with CURLY set so the strands are waved or coiled (see
+     curlPath). The cap and the combed sections stay smooth (pulled back, they are); the ropes, the roll's strands and
+     the ends carry the wave, and a curly one lets ringlets spring free. */
+  [['bunWavy', 'bun', WAVE_SPEC, 'Bun (wavy)'], ['bunCurly', 'bun', CURL_SPEC, 'Bun (curly, ringlets)'],
+   ['twistWavy', 'twist', WAVE_SPEC, 'French twist (wavy)'], ['twistCurly', 'twist', CURL_SPEC, 'French twist (curly, ringlets)']].forEach(function (d) {
+    HAIR_STYLES[d[0]] = Object.assign({}, HAIR_STYLES[d[1]], { name: d[3], extras: function (mat) {
+      CURLY = d[2]; try { return d[1] === 'bun' ? knotBun(Shell(HAIR_STYLES[d[0]]), mat) : frenchTwist(Shell(HAIR_STYLES[d[0]]), mat); } finally { CURLY = null; } } });
+    HAIR_STYLES[d[0]].hold = HAIR_STYLES[d[1]].hold;
+  });
 
   /* Braid: one plait down the back from the nape, a little fuller at the top, with wispy bangs; the hair pulled back
      over the ears into it. The plait starts inside the hair at the nape, so it runs out of the hair with no seam. */
@@ -6912,7 +7504,7 @@ function rampFor() {
   var b = hexRgb(P.custom); return [0.3, 0.55, 0.8, 1.1, 1.45].map(function (f) { return b.map(function (v) { return clamp(v * f, 0, 255); }); });
 }
 function update() {
-  var t0 = performance.now(), mk = keyFor(MESH_KEYS);
+  var t0 = performance.now(), mk = keyFor(MESH_KEYS) + (window.__LIDTAB ? '|lt' + (window.__LIDTAB_ID || 0) : '');
   if (mk !== state.meshKey) {
     var M = builtGet('mesh', mk);
     if (!M) {
@@ -7090,7 +7682,7 @@ var FACES = {
   // (Warden: long and strong, a firm squarish jaw, a tall forward chin, a heavy brow over deep sockets, a high straight nose, a wide firm mouth)
   'Warden': { jawWidth: 0.03, jawDef: 1.6, jawSharp: 0.95, jawAngle: 0.6, chinProj: 1.3, chinWidth: 1.1, chinHeight: 1.15, chinTaper: -0.2, cheekWidth: -0.02,
     cheekbones: 1.5, cbHeight: -0.004, apples: 0.65, cheekFull: 0.55, noseProj: 1.25, noseWidth: 1.04, noseLen: -0.006, tipBall: 0.75, nostrils: 1.1,
-    browRidge: 1.6, sockets: 1.35, eyeSpacing: 0.145, mouthWidth: 1.06, lipUpper: 0.75, lipLower: 0.88, smile: 0.3, open: 0.64, tilt: 0.06,
+    browRidge: 1.6, sockets: 1.35, eyeSpacing: 0.145, mouthWidth: 1.06, lipUpper: 0.75, lipLower: 0.88, smile: 0.3, open: 0.64, tilt: 0.0975, lift: 0.183, lidTab: 'Warden',
     ramp: 'warden', hairStyle: 'wavyFull', hairTone: '#36251c',
     // (her skin: fair and cool, almost no freckles, a matte finish)
     skinTone: '#efcfb9', freckles: 0.15, blotch: 0.9, oil: 0.8, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',

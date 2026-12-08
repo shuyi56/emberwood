@@ -135,8 +135,247 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Fix:** Find the numbers on the swatch bench first (a strip of the cloth, rendered in seconds), cite the bending
   length it shows, and only then render the garment.
 
+## R004 Foot and toe meshes with inward normals or a melted forefoot
+
+- **Seen:** 3 rejections on the foot thread (2026-11-21, 06:56 to 07:47Z): toes flat and melted into a plate, a dark
+  notch at the toes' base in profile and 3/4, and a sheet of skin between the shins with inward normals on folded
+  forefoot sections.
+- **Spot:** The diff rebuilds or smooths the forefoot, toes or heel (SDF fillet, section lofts) and no normals or
+  toe-separation check is in the build output.
+- **Fix:** Check that every section loft has outward normals and no folded sections before the fillet, and render
+  the profile and 3/4 crop of the toes (the notch and the plate show there first).
+
+## R005 Render framing that does not match the request
+
+- **Seen:** 3 rejections in the day: `--zoom` read as closeness when it is the view's width (the lips came out about
+  100 px across), a body left unparented so every angle showed one side, and a figure rebuilt with the wrong parts
+  because a module-level set was lost when the worker reused the module.
+- **Spot:** A view or crop request that sets `--zoom`, takes a part off the rig, or relies on a module-level setting
+  made at import.
+- **Fix:** State the visible width in the request and check the first frame's size; keep the body parented to the
+  rig; set per-figure parts inside the build, not at import.
+
+## R006 Free lace ends longer than the reference line
+
+- **Seen:** 2 rejections on the boot thread (2026-11-21, 02:25 and 02:38Z): free ends of 22/17 cm ran past the sole
+  and hung in the air, and after the first fix 15/12 cm still ran below the mid-shin line John drew on the front view.
+- **Spot:** The diff sets a free end length (bow tails, tie ends) as a fixed number, or sets it without a line to
+  compare against on the garment.
+- **Fix:** Derive the length from a landmark on the garment (mid-shin, hem, knee), put that line on the clay view,
+  and check the ends against it in the first round, not after John's circle.
+
+## R007 Lapels and collars laid on, not cut from the front
+
+- **Seen:** 2 rejections from John on the redingote (2026-11-20, 14:37 and 15:47Z): lapels added as ready-shaped
+  triangles laid on the chest, and a bodice front fold that came out as a flat striped flap with ragged cut edges.
+- **Spot:** The diff adds a lapel, collar or revers as its own flat piece placed over the chest instead of
+  drafting it as part of the front panel with a fold line.
+- **Fix:** Draft the lapel as the folded-back part of the front panel (roll line, break point, return), solve the
+  fold, and check the 3/4 view for a flap standing off the chest before sending it.
+
 ## P015 Colours that touch but do not separate
 
 - **Seen:** 2026-11-20: a near-black lace darkened the tongue; a first linen replacement matched the brass eyelets' hue
 - **Spot:** Run tools/render-review/colorcheck.py FIGURE before a render that changes a material colour: it flags touching parts with a small lightness gap and the same hue, and a cord darker than the shadow of what it lies on
 - **Fix:** Pick the colour from the check's table, not by eye: keep dL 12+ or dE 25+, and 20 degrees of hue when the values are close; a lace over a dark opening must be lighter than the surface's shadow tone
+
+## R008 Hair guides placed or combed without a check against the scalp and the face
+
+- **Seen:** 11 of the day's 17 hair rejections, all on one thread (2026-11-21, 18:38 to 20:21Z, logged by the thread
+  itself): guides rooted behind the crown that flipped forward over the face, bang guides planted on bare skin in front
+  of it, sideburn guides whose first segment ended 5 mm inside the head, and four bang rounds (hung straight like a
+  sheet, then swept out like antennae, then the inner tips still over the pupil, then dipped 15 mm into the eye socket).
+- **Spot:** The diff plants, combs or sets hair guides (a bang section, a part, a sideburn, a framing lock) and the
+  first render of the round is the first time anyone looks at where they ended up.
+- **Fix:** Before the render, check each guide numerically: its root lies inside the hair-bearing scalp mask, its first
+  segment clears the skin, and no node lies inside the eye socket; for bangs compare the inner tip's |x| with the pupil's
+  and the bang's outward angle with the head's width at that height, and fix the set in one pass from a styled target
+  shape instead of one parameter per round.
+
+## R009 Hair face-frame ends cut square, rolled, or hooked
+
+- **Seen:** 3 rejections on the Ranger hair (2026-11-22, 11:26Z, logged by the thread itself): the face frame cut
+  straight across read as a shelf at the cheek, ends rolled outward flicked into wings at the jaw, and cut ends hooked
+  out where the push-back had bent them.
+- **Spot:** The diff cuts or styles the ends of the face-framing locks (a cut height, a roll, a push-back) and the
+  first render of the round is the first look at the ends in front, 3/4 and profile.
+- **Fix:** Point cut the ends with a 2 cm stagger instead of a straight line, leave the ends unrolled, let a cut end hang
+  toward plumb, and check the ends at the jaw in the 3/4 and profile views before the front view.
+
+## R010 A collar's end or a lapel's gorge patched after the cloth is laid
+
+- **Seen:** 5 rejections on the lapel and collar solver (2026-11-24, 00:08 to 03:35Z, logged by the thread itself): dragging
+  the laid collar's end onto the lapel's top edge gave a 90 degree tip fold, moving the seam inside the build left the
+  outline gap at 0.081 and 0.068 against 0.055, moving part of the end after it was laid tore it, a gorge laid flush point
+  by point tore into a knot (91 degrees), and a gorge drafted to each point's own lapel normal zigzagged (176 degrees).
+  Four parameter searches around the collar on 2026-11-23 never moved the crease or the knot either.
+- **Spot:** The diff moves, drags, flushes or relaxes part of a collar's end, stand or the gorge after the fall is laid, or
+  adds one more collar parameter to a search while the same crease or fold persists.
+- **Fix:** Build the collar's end and the lapel's gorge as one surface from the draft, with the seam crossing the roll line
+  and running on under the fold; check tip fold and outline gap after each change, and stop after two rounds without gain.
+
+## R011 Side and temple hair built from separate locks or one slope
+
+- **Seen:** 7 rejections on the Warden hair (2026-11-24, 10:20 to 22:38Z, 5 logged by the thread itself, 2 by John), plus
+  3 on the ponytail's temple lock (23:24 to 23:39Z): the hair behind a draped side left a bare V over the shoulder, a side
+  swept back at one slope streamed out behind the back, combing only toward the hair behind the ear moved nothing, curtain
+  bangs gathered into three separate locks left the cheek and ear bare, the hairline left 10 to 15 mm of scalp at both
+  temples, the hair behind the ear hooked back along the neck, and the temple lock hung plumb instead of following the
+  fringe.
+- **Spot:** The diff builds or combs the side hair, a curtain, a temple lock or the hair behind the ear, and the first
+  render of the round is the first look at the side in profile and 3/4.
+- **Fix:** Define the side as one solid shape in front of the ear and feed the temple and sideburn hair into it; turn the
+  drape from forward to back over a range of roots, not at one slope; sweep back only to below the shoulder's top, then
+  plumb; cap the backward fall per unit of drop; and run the hairline-gap gauge before the render (bare scalp at the
+  hairline's edge, a bare wedge between the front lock and the back hair).
+
+## R012 Hair strand noise, glints or coverage set in one large step
+
+- **Seen:** 3 rejections on the hair rebuild (2026-11-25, 21:02 to 22:48Z, logged by the thread itself): lock noise of 3 mm
+  with a third harmonic and per-hair noise turned straight hair into frizzy curl, glints at 9 mm cycles and strength 1.1
+  read as glitter or dandruff specks over the whole head, and a coverage layer 1.2 mm under the strands, 3 times wide at
+  tone 0.42, buried the detail strands so the hair read near black. Each was fixed in the next round by going the other
+  way (longer quieter noise, 24 mm glints at strength 0.5, a deeper narrower lighter coverage).
+- **Spot:** The diff adds or retunes strand noise, glints or a coverage and darkening layer, and the first render of the
+  round is the first look at the whole head at full strength.
+- **Fix:** Start each of these at the quiet end (no short harmonic, per-hair noise near zero, glints as short streaks
+  inside the highlight band, coverage deeper, narrower and lighter than the detail layer), render one close-up from the side
+  and the back, and raise one parameter at a time.
+
+## R013 A hair section drawn through hand-set points instead of solved from its roots and its neighbours
+
+- **Seen:** 14 rejections on the wavy hair rebuild (2026-11-28 17:29Z to 2026-11-29 03:42Z, logged by the thread itself)
+  across the fringe and the back-hair-brought-forward section. A fringe traced as a sheet from its own roots, or with a
+  heading set by height, turned a corner at the brow or drew one arc with no S and no bend in depth; fringe hairs solved one
+  line at a time left no shared surface; the forward back section was pushed out node by node through hold points
+  (cheek, neck, collarbone), dropped behind the jaw, swooped 30 to 50 mm off the neck, or ran edge-on over the shoulder to a
+  point. Each round fixed the one symptom John named and the next round showed another, until he said to scrap the
+  hand-built paths and research a proper solver.
+- **Spot:** The diff places hold points, heights or headings for a section's path by hand, or solves each strand alone,
+  and the section's roots are not the creator's own blue lines.
+- **Fix:** Solve the section as one surface from its true roots to its end points, with the neighbouring sections and the
+  neck and shoulder as the surfaces it must lie on, then check one side view and one three-quarter view before the render
+  goes in. Judge the path by how far it stands off the neck and by its depth order against the sections beside it.
+
+## R013 A hair section built as its own solve beside the flow field
+
+- **Seen:** about 25 rejections on the wavy Warden hair (2026-11-28 13:38Z to 2026-11-29 05:04Z, 21 by John), each one a
+  section built apart from the rest: 36 sections each solved as its own free rod (13:38Z, "falling all over the place"),
+  the fringe as a trapezoid, a traced sheet, then a separate `bang_sheet` solve laid over the flow (17:13Z to 20:00Z), a
+  fringe heading authored by height that turned a corner at the brow and a two-end cubic that cannot make an S (20:07Z,
+  20:11Z), the back section dropped behind the jaw or swung 30 to 50 mm off the neck (00:21Z to 01:54Z), then drawn by hand
+  through hold points (03:42Z, "scrap everything"), a 30 mm rope of ruled straight strands (04:45Z), and sides that stopped at
+  the jaw with a gap above the chest pieces (05:04Z).
+- **Spot:** The diff builds, solves or hand-places a fringe, a back fall, inner locks or a side section on its own (own roots,
+  own path, own length) instead of growing it from the same roots and flow field as the hair beside it, or sets a path
+  through hold points.
+- **Fix:** Grow every section from the one root set and the one flow field, solved in 3D (bend in more than one axis,
+  an S where the photo has one), with the layering order by depth (back section over the sides at the shoulder) and the end
+  tapering to a tip. Check each section's join with its neighbour (roots shared, no crease, no gap) before the render,
+  and stop hand-placing hold points after the first rejection.
+
+## R014 Root lift and crown shape set by patches or by height
+
+- **Seen:** 10 rejections on the wavy Warden hair (2026-11-28 14:38Z to 19:44Z, 2026-11-29 05:13Z and 05:19Z, 9 by John): hair too
+  flat at the roots (14:38Z), a flat-steep-flat ramp at the crown that read as spikes (14:44Z), only the back lifted (14:48Z),
+  a lift of base plus front and back patches that left the section over the ear lower than the front (14:53Z), two humps
+  with a cleft at the part (18:03Z, twice), a top outline 8 to 12 mm above the photo with a cleft (19:36Z), every root laid
+  along the skin in its comb direction (19:44Z), and a wave from 15 mm off the root that wiggled the whole scalp and bared the
+  part (05:19Z, worse than the straight roots it replaced).
+- **Spot:** The diff changes the root lift, the part or the crown (a lift curve, a patch per region, a root-rise in mm, the
+  point where the wave starts) and the first look at the result is the first time the top outline is compared with the photo.
+- **Fix:** Define the lift as one smooth field over the whole scalp (a dome with the part's valley as one term, not a base
+  plus patches), start the wave a few inches off the root where the photo's roots turn from straight to S, and compare the
+  top outline and the part with the photo in the front and side views before the render.
+
+## R015 Root solve that draws one arch, one level line or an averaged depth
+
+- **Seen:** 4 rejections on the wavy Warden hair (2026-11-30, 3 by John and one by the thread): every root made one identical arch
+  so the top read as a moulded cap (neighbours 2 degrees and under 1 mm apart), recesses at both temples because the averaged
+  depth share sank the outer face from 15-22 mm to 5-13 mm off the skin (the roots were also rebuilt on every hang change), a
+  hard level rim at the brow because every combed line ran straight down to one height and turned back with a square corner,
+  and bangs built as a separate sheet that ended as a flat blade at each outer brow.
+- **Spot:** The diff changes the root solve (the turn over the root, the depth or contact share, the height where lines turn
+  back) and applies one number to every root, or averages a quantity across the scalp or across a region's roots.
+- **Fix:** Let each root take its own turn, depth and exit angle from the field at its place, with a little variation between
+  neighbours. Never average a depth or contact share over a region. Spread the point where lines turn back so no level line
+  runs round the head. Cache the root stage on its inputs so a hang change does not rebuild it, and check the temples and the
+  brow in the side view before the render.
+
+## R016 Shadow terms that shade each lock separately or leave a bright part
+
+- **Seen:** 2 rejections on the wavy Warden hair (2026-11-30, both by John): the part line drawn as bright clay with the hair
+  equally bright right up to it, so the hair did not look like it rises from the roots, and dark flanks on each lock that made
+  the locks read as tubes. The tubes came from the key light's self-shadow at a 2 px texel, found by testing each shadow term
+  alone, not from the sky occlusion.
+- **Spot:** The diff adds or strengthens a shadow or occlusion term (key-light self-shadow, sky directions, a darker root band)
+  and the first look is the full render, or the part skin is left in the clay colour.
+- **Fix:** Test each shadow term alone on a close-up of the part and the temples, soften the key-light self-shadow before
+  adding more terms, draw the part skin in shadow, and darken the hair toward the roots in a band beside the part. Judge the
+  locks against the photo for flanks and separation before the full render.
+
+## R017 Lock ends tuned one knob at a time between choppy, ropy, ringlet and stranded
+
+- **Seen:** 7 rejections on the wavy Warden hair (2026-11-30 09:57Z to 15:29Z, 3 by John): the front falls ended as one flat sheet
+  (11:17Z), then as a choppy edge when one level of thin locks switched on over the last 30% (12:21Z), then as ringlets in the
+  side view because each piece swung a quarter-turn in depth behind its side swing and END_LOCKS gathered them into ropes
+  (13:30Z), then as separate thin strands with gaps over the last third because the pieces gathered too weakly (14:36Z), then
+  as a tight twisted rope beside the jaw because the two face-frame layers waved half a wave apart (15:29Z).
+- **Spot:** The diff changes how lock ends clump or end (END_LOCKS gather, a clump level, the tip taper, curl or end turn, the
+  phase between layers) and the next look is the side view or the front alone.
+- **Fix:** Set the end behaviour as one ramp from the photo's measured clump sizes (primary pieces, thin locks, tip taper)
+  with the layers' phases tied, then check the front, the side and the three-quarter views together and the jaw lock up close
+  before the render. A change that fixes the front and was not looked at in the side view goes back.
+
+## R018 Creator look judged from the render, not from the Face Creator
+
+- **Seen:** 3 rejections by John (2026-11-30 22:34Z, 23:03Z, 2026-12-01 03:08Z): the photo groom in the creator "looks a lot
+  worse" than the render (fairing at 8 degrees moved 46% of points up to 37 mm, and per-strand tone and twist under a flat
+  baked light made streaks over a dark fall), black blotches on the outer waves where the baked light flipped point to point
+  with single-pixel glint flecks, and a painted face-frame strip that read as one flat smear.
+- **Spot:** The diff changes a baked look (tone, twist, light, glint, strip share) for the creator and the only check was a
+  render of the Blender hair.
+- **Fix:** Open the creator export itself in the front and side views at the creator's own camera before reporting. Bake the
+  light smoothed along each strand and over voxels, keep the glint at 0 until the flecks are gone, and vary a painted strip per
+  strand instead of per piece.
+
+## R019 Bangs shaped after the root solve by a sweep, a gather or a cut
+
+- **Seen:** 9 rejections on the wavy Warden hair (2026-12-01 15:57Z to 2026-12-02 08:29Z, 8 by John): the right fringe's
+  sweep fought the solved roots (roots leave out and up, the sweep turned 47 degrees down in the first 30 mm, a hook; 15:57Z),
+  the gravity solve's front hair rose 39 degrees off the part, ran flat and turned down at 40 mm and the bangs bent against it
+  (a shelf; 00:25Z), bangs cut from the fallen front strands came out as stubs at the temples with a tuft at the part (00:43Z),
+  hooked scalloped ends from a sweep plus a gather to a mean path (01:01Z), thin strands because the gather squeezed pieces to
+  2-5 mm ropes (02:26Z), tangled clumps at the part where children blended two guides from the root (03:02Z), and a bend that was
+  not smooth and not following the arch of the roots, with only the ends bent and the inner hairs curving inwards (08:17Z,
+  08:17Z, 08:29Z).
+- **Spot:** The diff shapes the bangs or fringe with a step that runs after the root solve (a sweep, a gather to a mean path, a
+  cut from fallen strands, a bend over the last part of the length) and gives that step its own direction instead of the roots'.
+- **Fix:** Let the root solve own the bangs' direction from the root out: the twist and bend start in the roots, follow the
+  arch of the roots over the first 30 to 40 mm, and the sweep only continues that line. Gather by clump (pieces of the measured
+  width), not to one mean path. Compare the first 40 mm against the solved roots in the side and front views and check that the
+  inner hairs curve outward before the render.
+
+## R020 Parting line set by a cap tone or a straight strip
+
+- **Seen:** 3 rejections on the wavy Warden hair (2026-12-01 10:29Z to 12:24Z, 2 by John): raised roots reused from the natural
+  part so the part read as a stitched seam (10:29Z), the cap's root tone (0.4 of the hair) showing between the raised roots as a
+  dark furrow (11:40Z), and a 1.6 mm even, straight line of scalp that read as a bald strip (12:24Z).
+- **Spot:** The diff changes the part (root reuse, the cap's tone, the width or the straightness of the scalp line) and the part
+  is checked only from the front.
+- **Fix:** Give the part a width that varies along its length with the roots on each side of it taking their own solved shape,
+  shade the scalp at the hair's own tone (not a darker cap), and break the line where the photo's part wanders. Check it from
+  above and at an angle, not only from the front.
+
+## R021 A join between eye parts made by projection or by matching tone
+
+- **Seen:** 3 rejections on the eye (2026-12-01 16:29Z to 17:15Z, 1 by John): the caruncle's outer edge (plica) drew as a hard white
+  outline with facets against the eye white (16:29Z), pulling the plica band onto the eyeball's sphere crumpled the edge into a
+  zigzag because the caruncle lies beyond 11.4 mm from the axis where the sphere is steep (16:29Z), and toning the band down to the
+  white's level darkened the groove at the edge and left the vertical line, which is the eyeball's own side turning away
+  (17:15Z).
+- **Spot:** The diff joins two eye parts (caruncle, plica, eyeball, lid margin) by projecting one onto the other's surface or by
+  matching their tones, and the check is a single close-up.
+- **Fix:** Build the join as one surface (a shared edge loop or a blend that follows the sphere's own turn) rather than a
+  projection beyond the sphere's steep zone, check the groove value on both sides of the edge, and look at the inner corner from
+  the front, the three-quarter and the side before the next round.

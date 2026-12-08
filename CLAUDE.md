@@ -13,6 +13,9 @@ it names, and read their entries (`tools/solvers/README.md`, `tools/gauges/READM
 and gauges go in `tools/solvers/<domain>/` or `tools/gauges/<domain>/`, documented in the same shape, with a row in
 the index. Edit the real files under `tools/`; the files left at old paths are shims.
 
+Every new solver or render driver caches its stages on disk from its first version (the rule and the helpers to copy
+are at the top of `tools/solvers/README.md`): a change to one stage must not rebuild the stages before it.
+
 ## Shoulders: how to blend them into the arms
 
 The neck-to-arm line has to read as one continuous curve. The usual ways it breaks are a square
@@ -110,6 +113,12 @@ corner (it looks like shoulder pads), a step, or a notch. Rules:
   which checks caught or missed problems, and what to do differently.
 - Add to the existing files where a lesson fits. Create a new file for a new topic. Commit it to the thread's branch.
 
+## A new hairstyle is a parameter file
+
+Build a new hairstyle as a style file in `tools/hair/pipeline/styles/` and run it with `tools/hair/pipeline/run.py`
+(README there). Put the style's numbers in its file with a flag and a source, never in a tool's constants: the tools
+keep their defaults, so one style's change cannot move another's.
+
 ## Hair grooms: the Face Creator's lines are the ground truth
 
 Build and check every groom (`tools/hair/`) against the creator's own hairstyle, not against a look
@@ -133,6 +142,9 @@ or a measurement alone.
    threshold.
 6. Then render (`render.py`, `--size 750` keeps it inside memory), bake the cards (`cards.py`), and log each
    rejected look with `rq_reject.py`.
+
+For a ponytail, or any style gathered to a tie, follow `docs/hair/ponytail-recipe.md`: the photo measured, the flow
+field shown to John before any hair, then bangs, the creator asset and the tail's locks.
 
 ## Boots: lessons from the zip ankle boot
 

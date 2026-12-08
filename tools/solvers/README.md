@@ -4,6 +4,30 @@ A solver finds a shape from forces, constraints or a cost: the fold a lapel take
 fall, a heel's height. Read [`../INDEX.md`](../INDEX.md) first for which ones your project needs. Every solver run is
 followed by its contour inspection ([`../gauges/README.md`](../gauges/README.md#contours)) before any render.
 
+**Every solver and render driver caches its stages.** A stage whose inputs did not change is read from disk, not
+rebuilt: key each stage on its input files' hashes and on the code and constants it depends on (`folds.cache_key`,
+`ponytail_flow`'s `OUT/../cache`, `photo_waves._cached` with `_code_key`), keep the stages apart so that a change late
+in the chain (a cut, the locks, a camera) does not redo the early ones (the scalp field, the comb, the backdrops), give
+the driver a `--quick` look for iteration, and write the seconds per stage into its report. A driver that starts from
+zero on every run is a fault: the photo hair's first driver did, and every change cost 10 minutes (2026-11-28).
+
+Three ways a cached solve still gets rebuilt for nothing, all found on the photo hair's root solve (2026-11-30), and
+what to do instead:
+
+- **Key a solve on what it is given, not on its whole settings table.** `repr(ROOT_SOLVE)` in the key rebuilt the
+  5 minute solve for a change to the depth share and the fade, which are read after it. Hash the arrays and the
+  scalars passed to the solver (`photo_waves._arr_key`).
+- **Key the code without its comments.** The whole text of `hang_rods.py` in the key rebuilt both solves for every
+  note added to the file. `photo_waves._src_key` keys the syntax tree, with comments, docstrings and layout left out.
+- **Take a stage's input from before the next stage touches it.** The root solve read each line after the hang had
+  been faired into it (`_join` moves the last 14 nodes on the head by up to 1.4 mm) and used the hung fall as its
+  overhang, so every hang change rebuilt the roots. It now starts from the path on the head as it was before the
+  fairing, with a straight overhang. Test the separation: change a constant of the later stage and check that the
+  earlier one is read from disk.
+
+Keep several versions of a slow stage (`_cached(..., keep=8)` for the two hair solves), so that going between a coarse
+test (`every=16`) and the final settings, or back to an earlier constant, rebuilds nothing.
+
 Each entry: **what it is for**, **in and out**, **run**, **trouble looks like**, **use it when**, **grounded in**.
 Known limits and their fixes for the cloth solvers are kept in
 [`docs/clothing-solvers/solver-issues.md`](../../docs/clothing-solvers/solver-issues.md); read it before calling a
@@ -202,6 +226,71 @@ The Ranger's hair rebuild, foundations 1 to 8 (read `/mnt/project-files/hair-reb
 - Always paired with the tracer, `creator_truth.py` (see gauges): the creator's own outline is the ground truth
   (John's hair rule).
 
+### Wavy hair as wave locks: `tools/hair/wavy_flow.py`
+
+**Purpose.** The Warden's long wavy hair (the creator's `wavyFull`) rebuilt with the ponytail's generation: fibres
+grown from the approved groom on the head, then below z 0.3 each of about 120 wave locks solved as a Kirchhoff rod
+with the creator's own wave as its rest shape, the hairs riding their lock (drawn in, then opening into sub-locks),
+finished with the mid layer, the noising round, fairing, light through the hair, strand isolation and the 0.4 mm
+scalp cap. Writes the Face Creator asset (`asset-wavyFull.json`), the fibres (`fibres.npz`) and every gauge
+(`wavy.json`: wave height against the creator, rod report, kinks, light, hairline, join cover).
+
+**Run.** `python3 tools/hair/wavy_flow.py HEAD.json.gz GROOM_DIR wavyFull.json.gz OUT --noise 1.0 --rest-gain 1.4`
+(about 10 minutes, most of it the rods), then `apply-hair-fidelity.py ... wavyFull=OUT/asset-wavyFull.json` and
+`node tools/hair/creator_shots.cjs PAGE OUT_PREFIX wavyFull Warden` for the five views.
+
+**Trouble looks like.** `wave_groom_after_mm` off the creator's `wave_creator_mm` by more than 1.5 mm in a band (the
+rest gain is calibrated: re-calibrate when the body, the cut or the lock count changes); rods `residual_mm` over 0.5;
+`kinks.faired` over 20 deg; hairline bare cells; join cover under 1; `sides.hair` left and right front tips apart
+by more than 0.03 HH where the creator's are level (front locks take the creator's strands of both sides, mirrored,
+and are cut as well as grown); `locks.hairs_min` far under the median (a thin lock on its own rod dangles alone:
+locks under a quarter of the median join a neighbour). The asset's `look` tints its highlight and glints toward
+the hair's hue (white ones read ashy on a wavy fall), and a lock's far half has its "out" mirrored outward (lit
+by its own lock normal it showed as a black inner layer). `curtain` (empty 4 mm cells round the body inside the
+hair's span, by height, and the hem's step): high when the hair hangs as separate ropes. The locks are sections of
+a brushed-out set, not ropes: each hair takes the smooth lines of its nearest locks (`--blend`, default 0.8) and
+its own lock's wave.
+
+**Grounded in.** The creator's wave (main.js `wavyMass`: 0.034 / 0.040 HH axes, wavelength 0.5 + 0.08 x section HH,
+grown in from z 0.3 to -0.05) as ground truth; the settled wave under its own hanging weight A0 / (1 + h / (Lb^3 k^2))
+(small-amplitude Kirchhoff rod), so the rest curvature is preloaded by that factor (gravity preloading, as in film
+long-hair rigs); the last inch left straight (stylists); rod constants from Robbins ch. 9. CALIBRATED: the rest gain
+(the cape and back flatten the wave's outward half, so the linear preload alone settles low). DRAFT: lock split 30 mm,
+packing 0.1, the clump and opening amounts.
+
+---
+
+### Wavy hair from a reference photo: `tools/hair/photo_waves.py`, `tools/hair/photo_render.py` (PR #99)
+
+**Purpose.** Long layered waves with a curtain fringe built from a photo, in the ponytail recipe's order: measure,
+flow field, gauges, look, then hair. `build` combs every root over the scalp (gravity, a push off the part, the
+sides directed diagonally back) and lifts it onto one outer surface (`ENV_MM`) on an arc that leaves the root at an
+angle; `field2` hangs the hair below the head as a front fall and a back fall per side (rank kept, faired, one S wave
+a side by height) and builds each side's bang as one smooth S sheet (`bang_sheet`); `lock_fall` groups the falls'
+lines into locks (about 120 lines each) that gather, take their own share of the wave and open into 3 sub-locks;
+`photo_render.py` draws the lines as fibres with `render.py` and saves the front close-up beside the photo.
+
+**Run.** `python3 tools/hair/photo_render.py HEAD.json.gz OUT --lines 16000 --per-root 2 --size 750 --photo PHOTO`
+(about 10 minutes, nearly all of it shading: six shadow maps a view over tens of millions of samples). The finished
+hair (field, locks) is cached as the `hair` stage, keyed on every upper-case setting of the loaded tools modules and the
+code of every `.py` under `tools/` except `render.py`, so a shading-only change starts rendering in 5 s, not 60. The field alone, drawn as lines: `field2` then `draw2` (driver in the project files,
+`hair-rebuild/wavy-photo/field/field2_driver.py`; about 2 minutes at 8,000 lines).
+
+**Trouble looks like.** `smooth_falls` or `smooth_fringe` not ok (`gauges/hair/flow_smooth.py`; it reads the course
+before the S wave, so a waved line under 45 mm is the wave, not a fault); rank moves over 3% above about 2% of a
+fall; `lines_turning_up` over 0; half widths off the photo's (0.45 / 0.54 / 0.63 at z 0.52 / 0.2 / -0.15). On the
+head: a node turning over 20 degrees (the comb steps along the skin and then lifts: `_fair_head` pins the root only).
+A step in height between sections means the lift is not one surface. A bare middle of the forehead: the bang's
+inner end (`BANG_END`) is too far out.
+
+**Grounded in.** Sectioning and direction: NY cosmetology study guide 8.5, Sam Villa, Red Seal 6.4. Lift as an angle
+at the root: SideFX Houdini Lift Guides ("applies a rotation"), Behind the Chair ("overdirect each section to a
+90-degree angle"), Yuksel et al. 2009 Hair Meshes (strands traced through an outer volume, C1 joined). Bend bounds: a
+hair's bending length about 45 mm (Goldstein, Warren, Ball 2012), a fringe dried on a 35 mm brush (ghd). Locks: the
+ponytail recipe's step 6. MEASURED off the photo: widths, the fringe's ends, the front fall's band. Overridden by John
+(2026-11-28): the lift height (32 then 27 mm against the photo's 9), the fringe's depth (66 mm). DRAFT: lock size,
+lock wave depth, copy offset.
+
 ---
 
 ## Accessories
@@ -211,3 +300,146 @@ The Ranger's hair rebuild, foundations 1 to 8 (read `/mnt/project-files/hair-reb
 A necklace is a closed chain of a given length dropped over the head and let fall (a small Verlet simulation against
 the body and the clothes built so far): it comes to rest on the trapezius at the back and falls into a U (a V with a
 pendant) in front. The pendant hangs from the chain's lowest point and turns about its bail only as far as it must.
+
+## Hair
+
+### Endpoint flow: `hair/endpoint_flow.py` (PR #99)
+
+**What it is for.** A hair line from a set start to a set end: the smoothest line between a root (a point and the way
+it leaves the skin) and an end (a point and the way it arrives), kept off the head. It was written for the photo hair's
+fringe, which had been a sheet solved apart from the rest of the flow and then a heading authored by height; with the
+two ends set, nothing in between is authored.
+
+**In and out.** `solve(P0, T0, P1, T1, floor, m0, m1, N)`: start and end points `[n, 3]`, unit directions there, how
+far the line keeps each direction (`m0`, `m1`, lengths), and `floor(X)`, which returns points pushed out to the body
+plus its clearance. Out: lines `[n, N, 3]` and a report (`passes`, `pushed`, `worst_inside`, `bend_radius_min`,
+`bend_radius_p1`, `bend_radius_median`, in the caller's units). The line minimises the summed squared second
+differences with two nodes held at each end; nodes inside the floor are held softly to the floor under them and the
+line solved again, the targets sliding along the body from pass to pass.
+
+**Run.** `photo_waves.fringe_flow(root, layer, surf, side)` sets the ends (`FRINGE_ENDS`, `FRINGE_END_DIR`, `FRINGE_M`)
+and calls it; `field2` caches each side's result (`fringe+1`, `fringe-1`). Look at it with
+`python3 tools/hair/overlays/head_flow.py HEAD CACHE OUT.png`.
+
+**Trouble looks like.** `bend_radius_min` far under the median with a sampled (voxel) body: the hold is too hard and the
+line is copying the body's bumps (a hard snap gave 0.03 mm); `worst_inside` larger than the clearance can spare; lines
+crossing the middle: `m1` too large (2.2 x the chord closed the curtain; 1.0 is right).
+
+**Use it when.** A styled piece has a known resting place: a fringe, a face-framing piece, a tucked lock. Not for hair
+that hangs free: that is the falls' flow field.
+
+**Grounded in.** The minimiser of the bending energy with both ends' points and directions fixed is the cubic Hermite
+curve; contact is an active set on top of it. John 2026-11-29: "set the start and end points then set a solver to build
+the smooth flow".
+
+### Sheet flow: `hair/sheet_flow.py` (PR #99)
+
+**What it is for.** A styled piece of hair solved as ONE SURFACE in 3D, with its hairs drawn as lines on it. A fringe
+is a sheet: its hairs lie side by side and move together. Solved one at a time (endpoint flow, above) each line found
+its own way round the head, so neighbours wobbled apart and a shape that bends two ways needed every line told so.
+
+**In and out.** `solve(P0, T0, P1, T1, gap, Nv, across, via)`: the sheet's root edge and end edge as points and unit
+directions per column `[Nu, 3]`; `gap(X)`, which returns how far each point stands above the body plus its clearance
+(negative: inside) and the outward normal there; `across`, the weight of bending across the hairs against bending
+along them; `via`, set curves on the way `(share along, points [Nu, 3], weight)`. Out: the sheet `[Nu, Nv, 3]` and a
+report (`passes`, `pushed`, `on_body`, `worst_inside`, `along_radius_min`, `along_radius_p1`, `along_radius_median`,
+`across_radius_median`). `lines(sheet, t)` reads a hair off the sheet at its place `t` across it. All three
+coordinates of every node are in one system. The body holds a node along its normal only and lets it go when it
+lifts; along the skin the node stays free. The step pinned at each edge is the column's own node spacing.
+
+**Run.** `photo_waves.fringe_flow(root, layer, surf, side)` builds the edges (`FRINGE_ENDS`, `FRINGE_WAIST`,
+`FRINGE_SHEET`) and calls it; `field2` caches each side (`fringe+1`, `fringe-1`), keyed on this file's text too. Look
+at it with `python3 tools/hair/overlays/head_flow.py HEAD CACHE OUT.png`.
+
+**Trouble looks like.** A corner where the lines pass a `via`: the body is holding nodes in all three coordinates, or
+the via's weight is acting as a hard point (weight 1.0 gave a 56 degree turn at one node; 0.03 gives a bow). A kink at
+the root or the end: the pinned step differs from the column's spacing (1.9 mm beside 4.9 mm gave a 53 degree turn).
+`along_radius_min` was 0.9 mm with both faults and is 2.7 mm without them.
+
+**Use it when.** The piece is a section whose hairs lie together: a fringe, a curtain, a swept side. Use endpoint flow
+for a single lock.
+
+**Grounded in.** The thin-plate energy (squared second differences both ways) with clamped edges; contact as an active
+set on the normal component. John 2026-11-29: "you need a 3d solver, treat bangs as surfaces".
+
+
+Also used for the back section that comes forward over the shoulder (`photo_waves.ON_TOP`, 2026-11-29): one sheet a side from where the hair leaves the head to its ends on the chest, kept outside the body and the front fall's outer face (smoothed table by angle and height, applied below `in_z[0]`). Cached per side (`ontop+1`, `ontop-1`). Round 61: no node inside, tightest bend 15 mm.
+
+### Hang rods: `hair/hang_rods.py` (PR #99)
+
+**What it is for.** Where hair comes to rest. Every strand is a rod hung from its root under gravity, on the body,
+among the other hair. Use it instead of drawing a section's way over the body: which hair ends in front of the
+shoulder, how it lies on the neck, how wide it lies on the chest are results of the rest state, never inputs. The
+photo hair's forward back section was first a sheet drawn through set points on the cheek, the neck and the collarbone
+(sheet flow with `via` curves); John rejected it four times in a row and it was scrapped for this.
+
+**In and out.** `sdf = body_field(inside, lo, hi, voxel)` makes the body's signed distance field from an inside test.
+`X, rep = solve(X0, n, sdf, seg, hairs=, rest=, under=, hold=, comb=, ...)`: `X0 [S, N, 3]` the start (nodes 0 and 1
+are the root and its leaving direction, pinned), `n` nodes per strand, `hairs` per strand (the fill's weight), `rest`
+a rest shape (none: straight; give the styled shape to keep a style under gravity), `under` hair already at rest as a
+fixed fill to lie on, `comb` the stylist's comb (the strand's end drawn one way for some passes, then let go). `styled`
+(target, weight per node) draws each node to its styled place: the SET, weighted over the first 45 mm from the root.
+`floor` (height per node, weight) keeps each node at least that far off the skin: the groom's volume on the head. Both
+are how Iben et al. hold a groom (Pixar, "Holding the Shape in Hair Simulation", SIGGRAPH 2019 Talks). The roots of
+the photo hair are solved with them (`photo_waves.ROOT_SOLVE`, stage `rootsolve`): solved bare, 600 passes pressed
+every root flat onto the skin, since the fill's grid cannot hold a layer that is 0.65 mm of solid hair. Do not name
+an argument after a local (`shape` was the grid's shape inside `solve`, and every solve blew up in its first pass). Out: the
+strands at rest and a report (`moved_mm`, `inside`, `on_body`, `fill_max`, `stretch_worst`, bend radius).
+
+**Run.** `import hang_rods as HR` with `tools/solvers/hair` on the path; `photo_waves.field2` calls it for the forward
+back section and, with `sides`, the face frame and front fall in the same solve (`ON_TOP_HANG`), caching the field (`bodysdf`) and the rest state (`hang`) as stages.
+
+**Trouble looks like.** `moved_mm` over 0.5: not at rest, raise the passes. `inside` over 0: under the skin. A section
+that lies as a rope: `fill` too high. A draped section sliding back off the shoulder: the tension is not carried along
+the strand (it was, twice: restoring lengths from the root down only, then with a few local sweeps; `_lengths` now
+solves each strand's tensions together as one tridiagonal system). A section hung with no comb falls straight behind
+the shoulder: that is the physics, bringing it forward is the styling. Combed forward from a start hanging behind, every
+strand ran into the back of the shoulder and none came over: start the section CARRIED, a straight run from where it
+leaves the head to the point in front of the chest where the hand lets go (`ON_TOP_HANG['hand']`). A draped strand
+with its front hanging free rests as a straight taut run from the head to the shoulder; gentler combs, more length and
+more friction (`stick`) did not change that, it is the rest state. Width on the chest comes from `fill` (0.03 lay as a
+26 mm rope, 0.016 as 65 mm). `fill` is the hair's share of space and depends on how much hair is hung: set for the forward
+section alone (0.016) and then given the whole side (`ON_TOP_HANG['sides']`, 25,000 hairs a side), the side spread to a
+half width of 0.77 head heights on the chest against the photo's 0.62 and ran down the shoulder; 0.05 gives 0.61.
+Hang everything that lies together in ONE solve, so the layers stack by their own thickness. Hair that leaves the head at the forehead hangs plumb in front of the face and stands 35 to 50 mm off
+the chest: that is the rest state of unstyled hair, and it reads as far too full. What takes it off the face is the SET,
+which a hair holds over about 45 mm: lay that much as a curve on the head to beside the cheekbone and hang from there
+(`ON_TOP_HANG['sweep']`). Layers are cut by length from the root after the solve (`layers`).
+
+**Use it when.** Long hair must lie on the neck, shoulders or chest, or one layer on another.
+
+**Grounded in.** Takahashi and Batty, "Rest Shape Optimization for Sag-Free Discrete Elastic Rods" (arXiv 2409.12362)
+and "Optimizing Parameters for Static Equilibrium of Discrete Elastic Rods with Active-Set Cholesky" (arXiv
+2412.16461): rods with stretch and bend, gravity, banded per-strand solves, the rest shape holding a style. Stuyck et
+al., "Quaffure" (arXiv 2412.10061): body contact as a penalty below a clearance on the signed distance, hair on hair as
+a penalty on density over the rest density, quasi-static rest by damped position-based relaxation. Friction, the fill
+and the stiffnesses are DRAFT.
+
+### Tail lock rods: `hair/tail_lock_rods.py` (PR #97)
+
+**Purpose.** The locks of a ponytail in 3D: each lock is one Kirchhoff rod clamped at the tie and free at the tip,
+with natural curl, bent by its weight and pushed off the other locks and the head. Locks part as they fall because
+nothing below the tie holds them together.
+
+**Inputs.** Per lock: root (mm), frame at the tie (d1, d2, tangent), length, hairs, radius; optionally a head
+function (points, radii) -> (depth inside, outward normal). **Outputs.** Node positions, frames, arc lengths, radii
+and a report.
+
+**Run.** `import tail_lock_rods as TR; out = TR.solve(roots, frames, lengths, n_hairs, radius, head=head)`. The
+creator asset drives it: `tools/hair/bangs_creator_asset.py ... --tail-locks` (hairs ride their lock's rod as a flat
+ribbon that rolls). About 30 s for 33 locks of 75 segments.
+
+**Trouble looks like.** `residual_mm` over 0.5 or `imbalance_rad_max` over 0.5 (not settled: raise ITERS);
+`gap_under_half_share` over 0.01 (locks inside each other: raise CONTACT_K, which needs a smaller RELAX);
+`rank_swaps_outer` above 0 (outer locks crossed round the axis); a plain fixed-point iteration (RELAX near 1) never
+settles, since a 300 mm lock is far past its 45 mm bending length.
+
+**When.** Any tail, braid end or loose hank below a tie. Not for hair lying on the head (that is the flow field).
+Also the hang of loose long hair: `wavy_flow.py` (below) clamps one rod per wave lock where the hair leaves the head
+and passes each lock its own natural wave through `solve(..., rest=f)`, where `f(s)` returns the rest curvature per
+node, the signed turn rate and the phase per lock (the tail's fixed helix is the default).
+
+**Grounded in.** Kirchhoff rod statics; Bertails et al. 2006, Super-Helices (hair as an inextensible rod with
+natural curvature under gravity); Bergou et al. 2008, Discrete Elastic Rods (the Bishop frame). E 3.9 GPa, density
+1.3 g/cm3, 70 um (Robbins ch. 9). DRAFT: GJ/EI 0.7, the curl (radius 12 mm, pitch 100 mm, off the reference photo),
+contact stiffness, lock packing 0.1.

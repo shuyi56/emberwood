@@ -1,0 +1,66 @@
+{
+ "source": "Messy Low Bun Female Hairstyle by CliffUnderside, Sketchfab db7a61ea9f2c45ddb0b7571972f9738f, CC BY 4.0",
+ "capture": "Sketchfab embed viewer, headless Chromium, 900 px; orbit 0.96 deg per px of drag (15 drags of 25 px = 360 deg, exact repeat); 8 views 45 deg apart, front found by left-right symmetry (+-3 deg). Perspective viewer camera, slight elevation, not orthographic.",
+ "views": {
+  "front": 2,
+  "front34L": 3,
+  "sideL": 4,
+  "back34L": 5,
+  "back": 6,
+  "back34R": 7,
+  "sideR": 0,
+  "front34R": 1
+ },
+ "px": {
+  "front": {
+   "hair_top": 95,
+   "chin": 683,
+   "hair_l": 105,
+   "hair_r": 525,
+   "part_x": 375,
+   "part_y0": 140,
+   "part_y1": 230,
+   "eye_y": 410,
+   "lock_bottom": 650
+  },
+  "side": {
+   "hair_top": 88,
+   "chin": 655,
+   "nose_x": 765,
+   "ear_canal": [
+    485,
+    435
+   ],
+   "hair_back_x": 240,
+   "hair_back_y": 320,
+   "bun_back_x": 135,
+   "bun_attach_x": 330,
+   "bun_top": 420,
+   "bun_bottom": 652,
+   "bun_centre": [
+    232,
+    536
+   ],
+   "ear_canal_note": "hidden by hair: placed 0.05 H below the eye line (tragion between eye and nose base), EXPERIMENTAL",
+   "eye_y": 400
+  },
+  "back": {
+   "hair_top": 118,
+   "hair_l": 383,
+   "hair_r": 805,
+   "bun_l": 555,
+   "bun_r": 775,
+   "bun_top": 427,
+   "bun_bottom": 650,
+   "bun_centre": [
+    665,
+    538
+   ],
+   "coil_centre": [
+    660,
+    545
+   ]
+  }
+ },
+ "notes": "Back view image-right is the character's right. Hair top includes hair over the crown (estimate 7 mm)."
+}
