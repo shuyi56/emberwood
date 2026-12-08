@@ -556,6 +556,7 @@ LOCK_GUIDE_BOW_SD = 0.04        # DRAFT: each guide's own bow, a share of its ha
 LOCK_GUIDE_KEEP = (0.7, 1.0)    # DRAFT: guides end at different lengths (a graduated lock)
 LOCK_GUIDE_PTS = 64
 SHEET_GUIDES = 6                # guides along the hairline for the sheet above the brow (about one per 8 mm of the 45 mm band)
+UNDER_HANG_Z_MM = 120.0         # below the ear's top
 FACE_LOOSE_Y_MM = -5.0          # in front of the ear (her ear's front edge is about y 0)
 LOCK_FLY_SHARE = 0.0            # John on b52, "get rid of the loose strands": overrides the 5% strays of an XGen groom (The Rookies breakdown)
 
@@ -941,7 +942,7 @@ def lift_existing_smooth(H, surf, skin_pts):
     # wisps); behind her right it was cap hair (8 mm clumps at 0.35 over a dense layer), which read as fuzz. Her
     # right cheek's cap hairs go, and her left's loose wisps are mirrored across the face's centre (x = 0) in their
     # place: panel 10's face framing is symmetric (measure.json, the lock line at 0.40 W either side)
-    kc = np.array([not by_cheek(p) for p in out['cap']], bool)
+    kc = np.ones(len(out['cap']), bool)              # b55: the cap hair by her right cheek stays (d16: it was not the fuzz)
     mir = np.array([p for p in out['free'] if by_cheek(p, 1)])
     if len(mir):
         mir = mir * np.array([-1.0, 1.0, 1.0])
@@ -955,6 +956,29 @@ def lift_existing_smooth(H, surf, skin_pts):
     r_under = H['under'][:, 0]
     ku = cKDTree(roots[used]).query(r_under)[0] >= 2.5 * MM
     out['under'] = H['under'][ku]
+    # b55 (d16, John: the fuzz behind her right lock, raised three times): 128 hairs of the rooted inner layer, rooted
+    # at her right sideburn, followed the reference's hanging card down past the jaw (tips at z 13 mm), a 12 x 25 mm
+    # slab of fine hair at the cheek; on her left the same roots all run back to the bun. A sideburn hair that ends in
+    # front of the ear, below UNDER_HANG_Z_MM and away from the bun, takes the line of the nearest-rooted hair of the
+    # other side that does reach the bun, mirrored about x = 0 and eased from its own root over 25 mm.
+    U = out['under'].copy(); ur = U[:, 0]
+    ut = np.array([p[np.isfinite(p).all(1)][-1] for p in U])
+    bun_c = np.median(ut[np.abs(ur[:, 0]) < 30 * MM], 0)          # where the layer's hair ends: at the bun
+    hang = (ut[:, 1] < 20 * MM) & (ut[:, 2] < UNDER_HANG_Z_MM * MM) & (np.linalg.norm(ut - bun_c, axis=1) > 80 * MM) & (np.abs(ur[:, 0]) > 50 * MM)
+    n_back = 0
+    for sd in (-1, 1):
+        hs = np.where(hang & (sd * ur[:, 0] > 0))[0]
+        don = np.where(~hang & (sd * ur[:, 0] < 0))[0]
+        if not len(hs) or not len(don):
+            continue
+        dt = cKDTree(ur[don] * np.array([-1.0, 1.0, 1.0]))
+        for i in hs:
+            q = U[don[dt.query(ur[i])[1]]]; q = q[np.isfinite(q).all(1)] * np.array([-1.0, 1.0, 1.0])
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+            q = q + (ur[i] - q[0]) * (1 - _ss(sl / (25 * MM)))[:, None]
+            q = skin.onto(q, np.full(len(q), 0.5 * MM), push_only=True); q[0] = ur[i]
+            m = min(len(q), U.shape[1]); U[i] = np.nan; U[i, :m] = q[:m]; n_back += 1
+    out['under'] = U; rep_stray['under_sideburn_to_bun'] = n_back
     n = max(len(p) for p in Lk); A = np.full((len(Lk), n, 3), np.nan)
     for i, p in enumerate(Lk):
         A[i, :len(p)] = p
