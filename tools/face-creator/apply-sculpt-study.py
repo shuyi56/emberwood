@@ -120,6 +120,17 @@ def patch(src, P):
     put("var P = JSON.parse(JSON.stringify(DEFAULTS));\n", "%s Object.assign(DEFAULTS, { sculpt: 0 });      // (the sculpt study's nose and eyes: apply-sculpt-study.py; 1 in the %s preset)\n" % (MARK, P['PRESET']), before=True, name='defaults')
     put("function gauss(x, z, x0, z0, sx, sz, amp)", "%s MESH_KEYS.push('sculpt');\n" % MARK, before=True, name='mesh keys')
     put("function applyFace(nm) {\n", "%s FACE_KEYS.push('sculpt');      // (back to 0 in a face that leaves it out)\n" % MARK, before=True, name='face keys')
+    # a new face built from John's second reference photo (2026-12-08: "build a new face from this reference, begin with
+    # the eyes"). Starts as the Warden's head; the eyes from the photo's ratios, pupils as the unit: eye height over length
+    # 0.38 (ours 0.28 at open 0.64), corner tilt 7.8 degrees after the head's 2.1 degree roll is taken out (Hanada's white
+    # mean is 4.6, so hers are upturned; Sorceress's tilt 0.13 measures 7.4), pupil spacing over face width 0.48 (ours
+    # 0.50). EXPERIMENTAL: open, tilt and spacing are set from the ratios and checked on the render, not from a table.
+    REF = P.get('REFERENCE_FACE', {'eyeSpacing': 0.139, 'tilt': 0.135, 'open': 0.95, 'lift': 0.11, 'lidTab': '', 'ramp': 'reference', 'irisSize': 0.35,
+                                   'shadow': '#c46f7c', 'lower': 0.8, 'lashLen': 1.2,
+                                   'lipUpper': 1.0, 'lipLower': 1.0, 'lipstickAmt': 0, 'shadowStrength': 0.5, 'liner': 0.8, 'wing': 0.3, 'contour': 0, 'blush': 0.15,
+                                   'freckles': 1.4, 'browThick': 0.9, 'browArch': 0.8, 'browHeight': -0.05, 'browLen': 1.1})
+    if REF:
+        put("var FACE_KEYS = MESH_KEYS.concat(", "%s FACES.Reference = Object.assign({}, FACES.Warden, %s);      // (a face from John's reference photo)\n" % (MARK, json.dumps(REF)) + "%s IRIS_RAMPS.reference = [[40, 36, 24], [70, 66, 40], [100, 94, 56], [134, 120, 72], [168, 148, 94]];      // (hazel: an olive rim, amber toward the pupil)\n" % MARK, before=True, name="reference face")
     tab = "lidTab: '%s'," % P['PRESET']
     put(tab, " sculpt: 1 /*sculpt*/,", name='preset')
     # 7. the mesh's ring spacing graded over the cheek (every face: the mesh is shared)
