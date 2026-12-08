@@ -22,6 +22,28 @@ N, T_MAX = 7, 0.85
 # than her left; 1.35x over the hairline and the scalp (27 -> 36 mm at the hairline: the radius of a 3 in round brush,
 # the largest common size, hair dried up and over it for maximum volume). EXPERIMENTAL until John judges it.
 LIFT = {-1: 1.35, 1: 1.0}
+# John on g10: "the two sides don't meet at a point, there is a parting line". The roots sit ON the part, a line from the
+# hairline back over the top, one row each side of it: PART_HALF_MM 1.5 (the photo's part is a light streak about 5 px,
+# 3 mm, wide), the outer guide SECTION_MM back (the bang section's depth, salon practice 1.5 to 2.5 in: 51 mm, the
+# figure the section apex already used), the innermost FRONT_MM behind the hairline, the rest evenly between.
+PART_HALF_MM, SECTION_MM, FRONT_MM = 1.5, 51.0, 4.0
+
+
+def part_roots(col, nrm_pts, nrm, tr, sd, n):
+    """n roots on the part's side row, by arc length along the scalp from the hairline: SECTION_MM to FRONT_MM."""
+    from scipy.spatial import cKDTree
+    th = np.radians(np.linspace(-10, 110, 600))           # from the forehead up over the top
+    D = np.stack([np.zeros_like(th), -np.cos(th), np.sin(th)], 1)
+    S = col.surface(D)
+    for _ in range(3):                                    # the row at x = sd * PART_HALF_MM
+        D = S - GD.HC; D[:, 0] = sd * PART_HALF_MM * GD.MM; S = col.surface(D)
+    S[:, 0] = sd * PART_HALF_MM * GD.MM
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
+    s0 = np.interp(tr, S[:, 2], s)                        # the hairline on this row (z rises with th over the forehead)
+    want = s0 + np.linspace(SECTION_MM, FRONT_MM, n) * GD.MM
+    R = np.c_[[np.interp(want, s, S[:, c]) for c in range(3)]].T
+    _, j = cKDTree(nrm_pts).query(R)
+    return [(R[i], nrm[j[i]]) for i in range(n)]
 
 
 def arc(P, n):
@@ -51,16 +73,11 @@ def main():
         I = np.c_[GD.ndi_gauss(I[:, 0], 3), GD.ndi_gauss(I[:, 1], 3)]
         n = 120; Oa, Ia = arc(O, n), arc(I, n)
         fronts[name] = []
-        ry = None
-        mid = roots[(np.abs(roots[:, 0]) < 0.012) & (roots[:, 1] < 0)]
-        front_y = np.interp(tr, *zip(*sorted((p[2], p[1]) for p in mid)))
+        PR = part_roots(col, roots, nrm, tr, sd, N)
         for i, t in enumerate(np.linspace(0, T_MAX, N)):
             P = (1 - t) * Oa + t * Ia
             P = arc(P, max(int(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() / 6), 10))
-            C, r0 = JLb.build_line(col, roots, nrm, tr, to_hh(P), sd, gscale=1 - 0.4 * t, lift=LIFT[sd], root_y=ry)
-            if i == 0:      # the outer guide sets the back of the section; the rest step forward to 6 mm behind the hairline
-                yb = r0[1]; ys = np.linspace(yb, front_y + 6 * GD.MM, N)
-            if i + 1 < N: ry = ys[i + 1]
+            C, r0 = JLb.build_line(col, roots, nrm, tr, to_hh(P), sd, gscale=1 - 0.4 * t, lift=LIFT[sd], root=PR[i])
             G.append(C); R.append(r0); SD.append(sd); fronts[name].append(P.tolist())
             info['%s_%d' % (name, i)] = dict(t=round(float(t), 3), root=r0.round(3).tolist(), length_mm=round(float(np.linalg.norm(np.diff(C, axis=0), axis=1).sum() * 219), 1))
     # crossing check in 3D: closest approach between neighbouring guides of a side
