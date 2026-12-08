@@ -6807,7 +6807,9 @@ var FACES = {
     // liner tapering out to a short wing past the outer corner, as for a round, open eye: apply-eye-makeup.py)
     shadow: '#6e4652', shadowStrength: 1.15, liner: 0.75, linerTone: '#3a2228', wing: 0.15 },
   // (Rogue: a narrow fox face, a slim jaw, a neat tapered chin, high cheekbones, a long fine nose, tilted narrow eyes)
-  'Rogue': { jawWidth: -0.1, jawDef: 1.6, jawSharp: 1.0, jawAngle: 0.2, jawUnder: 0.1, chinProj: 1.3, chinWidth: 0.82, chinHeight: 1.06, chinTaper: 0.3, cheekWidth: -0.01,
+  // (jaw blunted 2026-12-08, John: too sharp. jawWidth -0.1 -> -0.06 and chinTaper 0.3 -> 0.05: the chin 56 -> 61 mm wide 8 mm above its
+  // base, the Ranger's is 63)
+  'Rogue': { jawWidth: -0.06, jawDef: 1.6, jawSharp: 1.0, jawAngle: 0.2, jawUnder: 0.1, chinProj: 1.3, chinWidth: 0.82, chinHeight: 1.06, chinTaper: 0.05, cheekWidth: -0.01,
     cheekbones: 1.8, cbHeight: 0.014, apples: 0.9, cheekFull: 0.8, noseProj: 1.15, noseWidth: 0.88, noseLen: 0.005, tipBall: 0.65, nostrils: 0.8,
     browRidge: 1.1, sockets: 1.08, eyeSpacing: 0.137, mouthWidth: 0.95, lipUpper: 0.82, lipLower: 1.0, smile: 1.6, open: 0.66, tilt: 0.13,
     jawShade0: 0.0, jawShadeRange: 1.6, jawShadeAmt: 0.75, ramp: 'rogue', hairStyle: 'ponytail', hairTone: '#46312b',
@@ -6848,7 +6850,8 @@ FACES.Knight = { sex: 1, jawAngle: 0.3, chinWidth: 1.1, chinTaper: -0.3, nosePro
    over slightly deep sockets, a fuller lower lip with the corners lifted a touch, long eyes tilted up and a little
    hooded; pale cool skin, violet eyes, near-black hair with a plum cast; smoky violet-black shadow with a long wing,
    dark plum lips, and dark, fine, high-arched brows.) */
-FACES.Sorceress = { jawWidth: -0.08, jawDef: 1.3, jawSharp: 1.25, jawAngle: 0.2, chinProj: 1.05, chinWidth: 0.82, chinHeight: 1.08, chinTaper: 0.3,
+// (jaw blunted 2026-12-08, John: too sharp. jawWidth -0.08 -> -0.05 and chinTaper 0.3 -> 0.05: the chin 53 -> 57 mm wide)
+FACES.Sorceress = { jawWidth: -0.05, jawDef: 1.3, jawSharp: 1.25, jawAngle: 0.2, chinProj: 1.05, chinWidth: 0.82, chinHeight: 1.08, chinTaper: 0.05,
   cheekWidth: -0.01, cheekbones: 1.6, cbHeight: 0.008, apples: 0.6, cheekFull: 0.3, noseProj: 1.0, noseWidth: 0.88, noseLen: 0.01, tipBall: 0.75, nostrils: 0.85,
   browRidge: 1.2, sockets: 1.25, mouthWidth: 0.96, lipUpper: 0.95, lipLower: 1.2, smile: 0.65, open: 0.6, tilt: 0.13,
   ramp: 'sorceress', hairStyle: 'wavyFull', hairTone: '#22161f',
