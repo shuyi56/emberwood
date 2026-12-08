@@ -80,9 +80,10 @@ HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5),
             # "a deep point cut into the ends of skinny sections"): the hair outside the locks is cut back up to 'deep'
             # mm (random, so the edge stays soft) and the lock hairs keep their full length, so they stand out as points;
             # then each lock's last 'curl_mm' flicks up by 'curl_deg' (the photo's locks turn up at the tip).
-            locks=dict(n=4, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0))
+            locks=dict(n=8, r=3.5, factor=1.0, shape=0.9, start=0.55, seed=20261221, deep=18.0, curl_deg=70.0, curl_mm=30.0, front_r=5.0, front_cut=45.0))
 # h22, John on h21: "more upwards flick". The locks' end turn doubled, 35 -> 70 deg over the same 30 mm (a quarter turn
 # of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
+# h23, John: "add more locks that flick": 4 -> 8 a side (still spread by their guides' tips, farthest-point).
 HAIR_LIB = 'procedural_hair_node_assets.blend'
 
 
@@ -141,14 +142,21 @@ def lock_weights(d, sd, cr, L):
         dd = np.min(np.linalg.norm(tips[:, None] - tips[sel][None], axis=2), axis=1)
         sel.append(int(np.argmax(dd)))
     pick = [int(np.argmin(np.linalg.norm(cr - R[gi[j]], axis=1))) for j in sel]
+    # h24, John: "one on the front". A lock at the curtain's front edge (the front of the part), cut shorter so it ends
+    # and flicks over the cheek in front of the face instead of inside the flick with the rest
+    fr = gi[np.argmin(np.abs(R[gi, 0]) * 10 + R[gi, 2])]
+    front = int(np.argmin(np.linalg.norm(cr - R[fr] - np.array([sd * 0.004, 0, 0]), axis=1)))
+    pick = [front] + [p for p in pick if np.linalg.norm(cr[p] - cr[front]) > 0.006]
     dist = np.min(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1) * 1000
-    w = (dist < L['r']).astype(float)      # h21d: whole lock at full weight (a falloff left its edge hairs unclumped and curled less: tips 9 to 15 mm apart)
+    near_front = np.argmin(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1) == 0
+    w = (dist < np.where(near_front, L.get('front_r', L['r']), L['r'])).astype(float)      # h21d: whole lock at full weight (a falloff left its edge hairs unclumped and curled less: tips 9 to 15 mm apart)
     g = np.zeros(len(cr)); g[pick] = 1
     # h21d: each lock hair's centre as an explicit guide index (the group's own guide map, from the mask, sent the
     # inner front lock's hairs to an outer centre: tips at x 101 mm beside neighbours ending at 67 mm)
     gidx = np.array(pick)[np.argmin(np.linalg.norm(cr[:, None, :] - cr[pick][None], axis=2), axis=1)]
     gidx = np.where(w > 0, gidx, np.arange(len(cr)))
-    return w, g, gidx
+    fw = (gidx == front) & (w > 0)
+    return w, g, gidx, fw
 
 
 def hair_bangs(bpy, d, P=HAIR):
@@ -167,10 +175,11 @@ def hair_bangs(bpy, d, P=HAIR):
         gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         cr = d['child_roots'][d['child_side'] == sd]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
-        lw, lg, lgi = lock_weights(d, sd, cr, P['locks'])
+        lw, lg, lgi, lfw = lock_weights(d, sd, cr, P['locks'])
         at = me.attributes.new('lock_gidx', 'INT', 'POINT'); at.data.foreach_set('value', lgi.astype(np.int32))
         rr = np.random.default_rng(P['locks']['seed'] + 7 + (sd > 0))
         cut = (1 - lw) * (rr.uniform(0.0, 1.0, len(cr)) * P['locks']['deep'] + rr.uniform(0, P['trim_mm'], len(cr)) * 0) / 1000
+        cut = np.where(lfw, P['locks']['front_cut'] / 1000, cut)
         for an, vals in (('lock_w', lw), ('lock_guide', lg), ('lock_cut', cut)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
