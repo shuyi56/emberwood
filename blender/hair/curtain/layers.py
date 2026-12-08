@@ -471,8 +471,14 @@ LAYER_TOP_PY = 598.0
 TIER_PY = [598.0, 772.0, 870.0, 993.0]            # above the hem; the first OUT_TIERS flick out, the rest turn in
 OUT_TIERS = 2
 FRONT_TIERS = 2
-INNER_U, INNER_LOCK_Z_MM, INNER_R_MM, INNER_DEG = 0.35, [-64.0, -114.0, -155.0], 60.0, 70.0
-INNER_DROP_MM = 25.0
+INNER_U, INNER_LOCK_Z_MM, INNER_R_MM, INNER_DEG = 0.35, [-64.0, -114.0, -155.0], 110.0, 40.0
+# h54 (John: "The locks need to drape down more, too horizontal"). h53's hooks turned toward 74 deg off vertical
+# (nearly flat) and crossed the neck as a band. A lock hanging from the mass under its own weight stays steep: the
+# reference's locks end 35 to 45 deg off vertical (layered2.png, the three inner locks each side, measured on their
+# last 30 mm). Now each turns toward INNER_END_DEG off vertical on a wider arc (drop R sin a = 70 mm, reach
+# R (1 - cos a) = 26 mm), so it hangs in rather than across. REF angle; radius EXPERIMENTAL.
+INNER_END_DEG = 40.0
+INNER_DROP_MM = 55.0
 # h48 (John: "From this current settle build the inward curves now"). The settled (hung) lines stay as they are; only
 # the ends of the three lower tiers turn in, each along one arc tangent to where it hangs. Measured on the photo
 # (1.76 px per mm): tier1's end (A_TAIL 505,760 -> 392,872) turns from 24 to 67 deg off vertical over 74 mm (radius
@@ -644,7 +650,7 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=N
             b = np.where(C[:, 2] < inner_z[len(out)] + INNER_DROP_MM * MM)[0]; b = b[b > 8]      # the hook drops about 25 mm (measured on the built lines)
             if len(b): C = C[:b[0] + 1]
             sx = np.sign(C[-1, 0]) if abs(C[-1, 0]) > 1e-6 else 1.0
-            C = end_turn(col, C, np.array([-sx, -0.2, -0.3]), INNER_R_MM, INNER_DEG)
+            C = end_turn(col, C, np.array([-sx * np.sin(np.radians(INNER_END_DEG)), -0.1, -np.cos(np.radians(INNER_END_DEG))]), INNER_R_MM, INNER_DEG)
             out.append(C); tips.append(C[-1, 2]); tiers.append(1); continue
         if fwd[len(out)]:
             # h52 (John: "Add the inward curving locks now from the front"). layered2.png: in front of the shoulder
