@@ -31,7 +31,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-sys.path.insert(0, os.path.join(ROOT, 'tools', 'hair'))
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'hair')); sys.path.insert(0, HERE)
 import stage_cache as SC      # noqa: E402
 
 M_PER_HH = 0.219              # SOURCED: the creator's NOSE_LIFE.head_h, 219 mm (scalp_field.HH_MM)
@@ -66,6 +66,21 @@ BANG_LIFT_MM = 9.0            # root lift off the scalp: the round brush's lift 
                               # a lifted updo front; curtain bangs are blow-dried flatter, 10 to 15 mm). EXPERIMENTAL
 BANG_GAP_MM = (7.0, 3.0)      # clearance off the forehead at the hairline and at the tip. EXPERIMENTAL
 FLICK_MM = 18.0               # the end turned away from the face over its last 18 mm (round-brush flick). EXPERIMENTAL
+
+# ---- the lift (John on g01, "draw the curves properly with the lift") --------------------------------------------------
+# The hair's outer shell over the skull, by height: REF. On the photo (hairline-to-chin matched) the hair's top stands
+# 0.16 HH (35 mm) over the sculpt's vertex and 11 mm off the skull's side at the hairline's height; less a wig cap's
+# 3 to 5 mm, the shell is 30 mm at the vertex. Below the temple the long hair's own layer clearance takes over.
+SHELL_Z = [0.55, 0.85, 1.00, 1.06]
+SHELL_MM = [6.0, 11.0, 24.0, 30.0]
+# Root lift as a blow-dry elevation: on-base (90 deg) gives full volume, half off-base (45) medium (Pivot Point
+# Fundamentals, blow-dry and roller placement; the same elevations are taught for round-brush root lift). SOURCED.
+# Curtain bangs are dried up off the base and then forward: 70 deg. The crown's 30 mm needs on-base drying: 60 deg
+# over the top (z > 0.95), the natural exit angle (exit_dir) elsewhere. Values inside the sourced range: STYLE.
+BANG_EXIT_DEG = 70.0
+CROWN_EXIT_DEG = 60.0
+BANG_CREST_MM = 13.0          # the bang's crest over the hairline: the shell's 11 mm there plus the bang's own lift
+ARC_N = 12                    # points on a root arc
 
 FRAME_N = 7                   # face-frame layer guides per side. EXPERIMENTAL
 FRONT_N = 26                  # long front hair per side (falls in front of the shoulder). EXPERIMENTAL
@@ -259,6 +274,10 @@ def front_point(col, x, z, gap):
                 if b[1] > -0.15:           # the ear or the head's side behind the face: not the face's outline
                     continue
                 best = b; best[0] = x; break
+        if best is None:                   # beside the head: its widest point at that height, moved out to x
+            ang = np.radians(np.linspace(0, 180, 361))
+            D = np.stack([np.sign(x) * np.sin(ang), -np.cos(ang), np.full_like(ang, z - HC[2])], 1)
+            S = col.surface(D); best = S[np.argmax(np.abs(S[:, 0]))].copy(); best[0] = x
     D = best - HC; D[2] *= 0.3; D[0] *= 0.5
     return best + D / np.linalg.norm(D) * gap
 
@@ -273,6 +292,39 @@ def exit_dir(r0, n0, toward, tr):
     above = np.clip((r0[2] - hairline_z(phi, tr)) / 0.15, 0, 1)
     a = math.radians(a_edge + (35.0 - a_edge) * above)
     return n0 * math.sin(a) + t * math.cos(a)
+
+
+def shell_mm(z):
+    return np.interp(z, SHELL_Z, SHELL_MM)
+
+
+def tilt(n0, toward, deg):
+    t = toward - n0 * np.dot(toward, n0); t /= np.linalg.norm(t) + 1e-12
+    a = math.radians(deg)
+    return n0 * math.sin(a) + t * math.cos(a)
+
+
+def lift_arc(r0, e, land, t_land, n=ARC_N):
+    """The root's lift drawn as one cubic: out of the follicle along e (the lifted exit), over, and down on to the
+    shell at `land` along t_land. The handles are a third of the span each, so the arc is round and has no corner at
+    either end (G1 at the root and at the landing)."""
+    span = np.linalg.norm(land - r0)
+    P1 = r0 + e * span * 0.45; P2 = land - t_land * span * 0.40
+    t = np.linspace(0, 1, n)[:, None]
+    return (1 - t) ** 3 * r0 + 3 * (1 - t) ** 2 * t * P1 + 3 * (1 - t) * t ** 2 * P2 + t ** 3 * land
+
+
+def shell_landing(col, r0, comb, dist, T=None):
+    """Where a lifted root comes down on the hair's shell: `dist` along the combing direction, at the shell's
+    height there (or T), and the shell's tangent along the comb at that point."""
+    t = comb - np.dot(comb, r0 - HC) / np.linalg.norm(r0 - HC) ** 2 * (r0 - HC); t /= np.linalg.norm(t) + 1e-12
+    D = r0 + t * dist - HC
+    S = col.surface(D)
+    nL = D / np.linalg.norm(D)
+    th = (shell_mm(S[2]) if T is None else T) * MM
+    L = S + nL * th
+    tL = comb - nL * np.dot(comb, nL); tL /= np.linalg.norm(tL) + 1e-12
+    return L, tL
 
 
 # ---- the reference --------------------------------------------------------------------------------------------------
@@ -343,29 +395,27 @@ def bang_guides(roots, nrm, col, head, to):
             # from its root, updo b51-b52), so the front row's guides go straight over and down
             zo = min(pts2[0][1] + 0.03, r0[2] - 0.012)
             over = front_point(col, side * max(pts2[0][0], abs(r0[0])), zo, gap0 + 4 * MM)
-            if r0[2] - over[2] > 0.06:     # back row: the lift, then forward
-                e = exit_dir(r0, n0, over - r0, tr)
-                cps = [r0, r0 + e * 4 * MM, r0 + n0 * BANG_LIFT_MM * MM + (over - r0) * 0.5, over]
-            else:
-                e = exit_dir(r0, n0, over - r0, tr)
-                cps = [r0, r0 + e * 4 * MM, over]
-            for k, (x, z) in enumerate(pts2[1:]):
-                g = gap0 + (gap1 - gap0) * (k + 1) / 3
-                cps.append(front_point(col, side * x, z, g))
-            C = catmull(cps, 10)
-            C = resample(C, 1 * MM * 2)
+            over = front_point(col, side * max(pts2[0][0], abs(r0[0])), min(pts2[0][1] + 0.02, r0[2] - 0.008), BANG_CREST_MM * MM)
+            rest = [over] + [front_point(col, side * x, z, gap0 + (gap1 - gap0) * (k + 1) / 3) for k, (x, z) in enumerate(pts2[1:])]
+            tail = catmull(rest, 10)
+            tO = tail[3] - tail[0]; tO /= np.linalg.norm(tO)
+            e = tilt(n0, over - r0, BANG_EXIT_DEG)
+            arc = lift_arc(r0, e, over, tO)
+            cps = None
+            C = resample(np.r_[arc[:-1], tail], 1 * MM * 2)
             # flick: the last FLICK_MM turned away from the face, outward and forward
             nf = int(FLICK_MM / 2)
             out = np.array([side * 1.0, -0.4, 0.25]); out /= np.linalg.norm(out)
             w = np.linspace(0, 1, nf) ** 2
             C[-nf:] += (w[:, None] * out[None]) * (FLICK_MM * MM * 0.6)
-            clear = np.r_[np.zeros(2), np.linspace(gap0, gap1, len(C) - 2)] * ramp(C)
-            C = smooth_push(C, col, clear, it=10)
+            na = int(np.linalg.norm(np.diff(arc, axis=0), axis=1).sum() / (2 * MM)) + 1    # the arc is held as drawn
+            clear = np.r_[np.zeros(na), np.linspace(BANG_CREST_MM * MM, gap1, len(C) - na)]
+            C = smooth_push(C, col, clear, it=10, fix=na)
             G.append(C); S.append(side); Rt.append(r0)
     return G, S, Rt
 
 
-def hang(Pinit, col, clear, fix=2, it=400, bias=None, flare=None):
+def hang(Pinit, col, clear, fix=2, it=400, bias=None, flare=None, shell=False):
     """Ropes (G, N, 3) under gravity, inextensible, pushed out of head and body; the first `fix` points held.
     bias: (G, 3) a weak pull per rope (combing direction), added to gravity."""
     P = Pinit.copy(); Pp = P.copy()
@@ -384,6 +434,8 @@ def hang(Pinit, col, clear, fix=2, it=400, bias=None, flare=None):
             P[:, :-1] += corr * fa[None, :, None]
             P[:, 1:] -= corr * fb[None, :, None]
         c = clear if flare is None else clear + flare[:, None] * bump(P[..., 2])
+        if shell:                          # on the head the hair lies on its lifted shell (SHELL_MM), not on the skin
+            c = np.maximum(c, shell_mm(P[..., 2]) * MM * (P[..., 2] > SHELL_Z[0]))
         P = col.push(P, c)
         P[:, :fix] = Pinit[:, :fix]
     return P
@@ -458,28 +510,37 @@ def long_guides(roots, nrm, col, head, to, used, kind):
             # to the flick's width; below the chin it sits further back, over the collarbone
             yc = -0.28 if ze > 0.1 else -0.16
             xm = 0.60
-            e = exit_dir(r0, n0, np.array([sd * 0.3, -0.5, -1.0]), tr)
-            cps = [r0, r0 + e * 4 * MM,
+            comb = np.array([sd * 0.3, -0.5, -1.0])
+            land, tL = shell_landing(col, r0, comb, 0.10)
+            arc = lift_arc(r0, exit_dir(r0, n0, comb, tr), land, tL)
+            cps = [land,
                    col.push(np.array([sd * (0.38 + 0.04 * uf), -0.26 + 0.10 * uf, 0.68 - 0.04 * uf]), 0.07 + 0.02 * uf),
                    np.array([sd * (0.50 + 0.04 * uf), -0.27 + 0.10 * uf, 0.48]),
                    np.array([sd * (xm + 0.4 * (xe - xm)), yc + 0.08 * uf, ze + 0.16]), np.array([sd * (xe - 0.03), yc - 0.02 + 0.08 * uf, ze + 0.03])]
-            C = resample(catmull(cps, 12))
+            tail = catmull(cps, 12)
+            C = resample(np.r_[arc[:-1], tail])
             nf = max(int(TIP_LEN / SEG), 3)
             w = np.linspace(0, 1, nf) ** 2
             C[-nf:] += (w[:, None] * np.array([sd * 0.6, -0.15, 0.8])) * TIP_LEN * 0.4
-            cl = np.r_[np.zeros(2), np.full(len(C) - 2, LAYER_MM[1] * MM)] * ramp(C)
-            G.append(smooth_push(C, col, cl, it=8))
+            na = int(np.linalg.norm(np.diff(arc, axis=0), axis=1).sum() / SEG) + 1
+            cl = np.r_[np.zeros(na), np.full(len(C) - na, LAYER_MM[1] * MM)]
+            G.append(smooth_push(C, col, cl, it=8, fix=na))
         return G, list(side), list(R)
     # initial ropes: out along the normal, over the head's side, then in front of the shoulder (front and face frame)
     # or down the back; the hang settles them on the head and body
     side = np.where(side == 0, np.where(np.arange(len(R)) % 2 == 0, 1.0, -1.0), side)
     u_init = np.clip((phi[pick] - 20) / 80, 0, 1) if kind != 'back' else np.zeros(len(R))
-    G = []
+    G, arcs = [], []
     for i in range(len(R)):
         r0, n0 = R[i], Nn[i]
         sd = side[i]
-        e = exit_dir(r0, n0, np.array([0.0, 0.25 if kind == 'back' else -0.15, -1.0]), tr)
-        cps = [r0, r0 + e * SEG, r0 + e * 0.04 + n0 * 0.02]
+        comb = np.array([r0[0] * 0.6, 0.35, -1.0]) if kind == 'back' else np.array([sd * 0.35, -0.25, -1.0])
+        top = r0[2] > 0.95
+        T = shell_mm(r0[2])
+        land, tL = shell_landing(col, r0, comb, max(3.0 * T * MM, 0.06))
+        e = tilt(n0, comb, CROWN_EXIT_DEG) if top else exit_dir(r0, n0, comb, tr)
+        arcs.append(lift_arc(r0, e, land, tL))
+        cps = [land, land + tL * 0.03]
         if kind == 'back':
             xs = np.clip(r0[0] * 1.3, -0.55, 0.55)
             cps += [np.array([r0[0] * 1.15, max(r0[1], 0.0) + 0.12, 0.45]), np.array([xs, 0.30, -0.35]), np.array([xs, 0.30, zend[i] - 0.4])]
@@ -489,26 +550,26 @@ def long_guides(roots, nrm, col, head, to, used, kind):
             xs = 0.24 + 0.40 * u_init[i]
             cps += [np.array([sd * max(abs(r0[0]) + 0.06, 0.43), min(r0[1], 0.0) - 0.05, 0.40]), np.array([sd * xs, -0.36, -0.30]),
                     np.array([sd * xs, -0.46, zend[i] - 0.4])]
-        G.append(resample(catmull(cps, 16)))
+        G.append(np.r_[arcs[-1][:-1], resample(catmull(cps, 16))])       # ARC_N points of the arc, then SEG steps
     N = max(len(c) for c in G)
     P = np.stack([np.r_[c, c[-1] + np.outer(np.arange(1, N - len(c) + 1) * SEG, [0, 0, -1])] for c in G])
     # clearance: the hair's own bulk below it; inner (low) roots close, crown roots far
     u_layer = np.clip((R[:, 2] - hairline_z(phi[pick], tr)) / 0.25, 0, 1)
     clear = (LAYER_MM[0] + (LAYER_MM[1] - LAYER_MM[0]) * u_layer) * MM
-    clear = np.broadcast_to(clear[:, None], P.shape[:2]).copy() * np.clip(np.arange(P.shape[1]) * SEG / (25 * MM), 0, 1)[None] ** 2
+    clear = np.broadcast_to(clear[:, None], P.shape[:2]).copy()
     # combing bias: front hair forward over the shoulder and out to the photo's flare; the back hair back
     if kind == 'back':
         bias = np.c_[np.zeros(len(R)), np.full(len(R), 0.04), np.zeros(len(R))]
     else:
         bias = np.c_[np.zeros(len(R)), np.full(len(R), -0.06), np.zeros(len(R))]     # combed forward, weak
     flare = None if kind == 'back' else FLARE_EXTRA * (0.4 + 0.6 * u_layer)
-    P = hang(P, col, clear, bias=bias, flare=flare)
+    P = hang(P, col, clear, fix=ARC_N, bias=bias, flare=flare, shell=True)
     # cut at zend (the first point below it), then the flick
     out = []
     for i in range(len(P)):
         C = P[i]
         below = np.where(C[:, 2] < zend[i])[0]
-        below = below[below > 3]
+        below = below[below > ARC_N]
         C = C[:below[0] + 1] if len(below) else C
         # flick: the last TIP_LEN bent outward (away from the body's axis) and up, 60 deg (round-brush ends). STYLE
         nf = max(int(TIP_LEN / SEG), 3)
@@ -523,7 +584,137 @@ def long_guides(roots, nrm, col, head, to, used, kind):
     return out, list(side), list(R)
 
 
-def build(headmesh, bodynpz, sheet, out, cache):
+# ---- traced from the photo (John on g01: "trace the lines and then project"; "a bell shape on the forehead") ---------
+TRACE_STEP_PX = 2.0
+BANG_TIP_GAP_MM = 3.0
+
+
+def smooth_depth(C, col, g, sig=6):
+    """Low-pass the depth (y) along a projected line, then push it back to its height off the skin: the front
+    projection's depth jumps where a line crosses the head's outline; the hair's surface does not."""
+    C = C.copy()
+    C[:, 1] = ndi_gauss(C[:, 1], sig)
+    C[1:] = col.push(C[1:], g[1:])
+    return C
+
+
+def ndi_gauss(v, sig):
+    from scipy import ndimage as ndi
+    return ndi.gaussian_filter1d(v, sig, mode='nearest')
+
+
+def traced_lines(img_path, dsep=8.0):
+    """The photo's strands as evenly spaced streamlines (trace_ref.py), each split at its highest point into halves
+    that run downward from there (a line over the bell's top is two strands, one each side of the part)."""
+    import trace_ref as TR
+    from PIL import Image
+    img = Image.open(img_path)
+    th, coh = TR.field(img); mask = TR.hair_mask(img)
+    box = (20, 150, img.width - 20, 820)
+    out = []
+    for pts in TR.streamlines(th, coh, mask, box, dsep=dsep):
+        P = np.array(pts)
+        k = int(np.argmin(P[:, 1]))
+        for half in (P[:k + 1][::-1], P[k:]):
+            if len(half) * TR.STEP >= 40:
+                out.append(half)
+    return out
+
+
+# The bell: the bangs' opening on the forehead, narrow at the part and flaring to the cheekbones (John on g01: "it should
+# have a bell shape on the forehead"). The photo's opening is measured on a mannequin with no eyes, so mapped straight
+# on to the sculpt it runs across her eyes (decision card: open to the outer eye corner). The traced strands are warped
+# sideways so the photo's inner edge (REF bang_apex, bang_*_420, bang_*_492, bang_tip_*) lands on this edge, which keeps
+# the photo's shape above the brow and its tip at the face's side and clears the outer canthus (sculpt: x 0.196 at
+# z 0.53) by 4 mm. (|x|, z) in HH. REF above the brow, sculpt landmarks below.
+BELL_EDGE = [(0.012, 0.85), (0.04, 0.72), (0.064, 0.626), (0.15, 0.575), (0.215, 0.53), (0.27, 0.45), (0.30, 0.35), (0.31, 0.25)]
+BELL_OUT = 0.40               # strands past this |x| (beside the face) are not moved
+
+
+def bell_warp(P2, photo_edge):
+    """Warp |x| at each height so the photo's inner edge maps on to BELL_EDGE, linearly out to BELL_OUT."""
+    ez_t = np.array([e[1] for e in BELL_EDGE])[::-1]; ex_t = np.array([e[0] for e in BELL_EDGE])[::-1]
+    ez_p = np.array([e[1] for e in photo_edge])[::-1]; ex_p = np.array([e[0] for e in photo_edge])[::-1]
+    out = P2.copy()
+    for i, (x, z) in enumerate(P2):
+        ep = np.interp(z, ez_p, ex_p); et = np.interp(z, ez_t, ex_t)
+        ax = abs(x)
+        if ax < BELL_OUT:
+            ax2 = et * ax / max(ep, 1e-6) if ax <= ep else et + (ax - ep) * (BELL_OUT - et) / max(BELL_OUT - ep, 1e-6)
+            out[i, 0] = np.sign(x) * min(ax2, BELL_OUT)
+    return out
+
+
+def traced_guides(kind, lines, sheet, head, col, roots_set):
+    """Guides whose visible run IS a traced photo strand, projected on to the head from the front camera
+    (hairline-to-chin map), and whose root run is the lift arc. The photo shows the bangs and the face frame where
+    they lie over the forehead and face; it cannot show where on the scalp each strand grows. So each strand is cut
+    where it crosses the hairline (bangs) or the temple (frame), projected at the hair's height off the skin
+    (BANG_CREST_MM at the hairline down to BANG_TIP_GAP_MM at a bang's tip; the frame at the layer clearance), and
+    joined to a root of the section by the lift arc (BANG_EXIT_DEG / exit_dir), roots and strands matched in order
+    across the section (part to corner). Streamlines of one field never cross, so neither do the guides.
+    roots_set: (roots, sides) of the section, from the parametric stage."""
+    L = sheet['landmarks']; u = sheet['unit']; H = abs(L[u['b']][1] - L[u['a']][1])
+    yap, ych = L['bang_apex'][1], L['chin'][1]
+    k = head['trichion'] / ((ych - yap) / H); x0 = L['chin'][0]; tr = head['trichion']
+    to_hh = lambda P: np.c_[(P[:, 0] - x0) / H * k, tr - (P[:, 1] - yap) / H * k]
+    pph = H / k                                        # photo px per HH
+    hh = lambda nm: to_hh(np.array([L[nm]]))[0]
+    avg = lambda a, b: ((abs(hh(a)[0]) + abs(hh(b)[0])) / 2, (hh(a)[1] + hh(b)[1]) / 2)
+    photo_edge = [(0.012, tr), avg('bang_l_420', 'bang_r_420'), avg('bang_l_492', 'bang_r_492'), avg('bang_tip_l', 'bang_tip_r'), (0.31, 0.0)]
+    ycut = yap - 6 if kind == 'bang' else yap + 0.05 * pph
+    picked = []
+    for P in lines:
+        Q = P[P[:, 1] >= ycut]
+        if len(Q) < 20 or np.any(np.diff(Q[:, 1]) < -1.5):       # only the downward run below the cut
+            continue
+        e, bot = Q[0], Q[-1]
+        dxe, dxb = e[0] - x0, bot[0] - x0
+        if abs(dxe) < 2 or np.sign(dxe) != np.sign(dxb):
+            continue
+        drop = (bot[1] - e[1]) / pph
+        if kind == 'bang':
+            ok = abs(dxe) <= (BANG_CORNER_X + 0.03) * pph and e[1] <= yap + 0.10 * pph and drop > 0.25 and abs(dxb) >= abs(dxe) - 4
+        else:
+            ok = (BANG_CORNER_X + 0.03) * pph < abs(dxe) <= 0.50 * pph and e[1] <= yap + 0.35 * pph and drop > 0.35
+        if ok:
+            picked.append((np.sign(dxe), abs(dxe), Q))
+    R0, S0 = np.asarray(roots_set[0]), np.asarray(roots_set[1])
+    G, S, R = [], [], []
+    for sd in (-1.0, 1.0):
+        mine = sorted([t for t in picked if t[0] == sd], key=lambda t: t[1])
+        ri = np.where(S0 == sd)[0]
+        if not len(mine) or not len(ri):
+            continue
+        ri = ri[np.argsort(np.abs(R0[ri, 0]) + 0.5 * np.abs(R0[ri, 1] - R0[ri, 1].min()))]
+        for j, (_, _, Q) in enumerate(mine):
+            r0 = R0[ri[int(round(j / max(len(mine) - 1, 1) * (len(ri) - 1)))]]
+            P2 = to_hh(Q)
+            # the traced line's pixel-scale wobble off (the orientation field is read at 6 px; a hair holds its shape
+            # over 45 mm, ponytail recipe): Gaussian along the line, sigma 5 steps (10 px, 5 mm)
+            P2 = np.c_[ndi_gauss(P2[:, 0], 5), ndi_gauss(P2[:, 1], 5)]
+            if kind == 'bang':
+                P2 = bell_warp(P2, photo_edge)
+            s2 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P2, axis=0), axis=1))]
+            if kind == 'bang':
+                g = BANG_CREST_MM * MM + (BANG_TIP_GAP_MM - BANG_CREST_MM) * MM * s2 / s2[-1]
+            else:
+                g = np.full(len(s2), LAYER_MM[1] * MM)
+            if kind == 'bang':
+                C = np.array([front_point(col, xx, zz, gg) for (xx, zz), gg in zip(P2, g)])
+            else:                          # the frame lies beside the face, in front of the ear: depth -0.15, pushed out
+                C = col.push(np.c_[P2[:, 0], np.full(len(P2), -0.15), P2[:, 1]], g)
+            C = smooth_depth(C, col, np.r_[g[0], g[1:]])
+            C[0] = col.push(C[0:1], g[0:1])[0]
+            t_e = C[min(4, len(C) - 1)] - C[0]; t_e /= np.linalg.norm(t_e)
+            n0 = (r0 - HC) / np.linalg.norm(r0 - HC)
+            e = tilt(n0, C[0] - r0, BANG_EXIT_DEG) if kind == 'bang' else exit_dir(r0, n0, C[0] - r0, tr)
+            arc = lift_arc(r0, e, C[0], t_e, n=16)
+            G.append(resample(np.r_[arc[:-1], C], 2 * MM)); S.append(sd); R.append(r0)
+    return G, S, R
+
+
+def build(headmesh, bodynpz, sheet, out, cache, ref_image=None):
     parts = SC.cached(cache, 'head', [SC.file_key(__file__) if False else 'v1', os.path.getsize(headmesh), os.path.getmtime(headmesh)], lambda: load_head(headmesh))
     head = measure_head(parts[0])
     B = np.load(bodynpz); bv = B['body_v'] / M_PER_HH; bf = B['body_f']
@@ -543,10 +734,20 @@ def build(headmesh, bodynpz, sheet, out, cache):
     front_y = np.interp(tr, *zip(*sorted((p[2], p[1]) for p in roots[(np.abs(roots[:, 0]) < 0.01) & (roots[:, 1] < 0)])))
     apex_y = front_y + BANG_APEX_MM * MM * 0.85
     used |= (roots[:, 1] < apex_y - (apex_y - front_y) * np.abs(roots[:, 0]) / BANG_CORNER_X) & (np.abs(roots[:, 0]) < BANG_CORNER_X)
+    if ref_image:
+        lines = SC.cached(cache, 'traced_lines', [SC.fn_key(traced_lines), SC.file_key(os.path.join(HERE, 'trace_ref.py')), os.path.getsize(ref_image)],
+                          lambda: traced_lines(ref_image))
+        tkey = [SC.fn_key(traced_guides), SC.fn_key(front_point), SC.fn_key(smooth_depth), SC.arr_key(np.concatenate(lines)),
+                json.dumps(sheet['landmarks'], sort_keys=True), head]
+        gb0 = gb
+        gb = SC.cached(cache, 'traced_bang', tkey + [SC.arr_key(np.array(gb0[2]))], lambda: traced_guides('bang', lines, sheet, head, col, (gb0[2], gb0[1])))
     sets = {'bang': gb}
     for kind in ('frame', 'front', 'back'):
         sets[kind] = SC.cached(cache, 'g_' + kind, [SC.fn_key(long_guides), SC.fn_key(hang), SC.arr_key(roots, used), json.dumps(sheet['landmarks'], sort_keys=True), head, kind],
                                lambda kind=kind: long_guides(roots, nrm, col, head, to, used, kind))
+        if kind == 'frame' and ref_image:
+            gf0 = sets['frame']
+            sets['frame'] = SC.cached(cache, 'traced_frame', tkey + [SC.arr_key(np.array(gf0[2]))], lambda: traced_guides('frame', lines, sheet, head, col, (gf0[2], gf0[1])))
         if kind == 'frame':
             # the face-frame band is not the front's
             phi = azimuth(roots)
@@ -574,5 +775,6 @@ if __name__ == '__main__':
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('headmesh'); ap.add_argument('body'); ap.add_argument('ref'); ap.add_argument('out'); ap.add_argument('--cache', default=None)
+    ap.add_argument('--trace', default=None, help='the reference photo: bangs and face frame combed along its traced strands')
     a = ap.parse_args()
-    build(a.headmesh, a.body, json.load(open(a.ref)), a.out, a.cache or os.path.join(a.out, 'cache'))
+    build(a.headmesh, a.body, json.load(open(a.ref)), a.out, a.cache or os.path.join(a.out, 'cache'), ref_image=a.trace)

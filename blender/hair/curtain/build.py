@@ -64,7 +64,7 @@ def curves(bpy, name, G, radius, mat):
     return ob
 
 
-def scene(bpy, d, mode):
+def scene(bpy, d, mode, parts=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     clay = material(bpy, 'clay', CLAY)
@@ -77,10 +77,12 @@ def scene(bpy, d, mode):
     if mode == 'guides':
         for pi, col in enumerate(PART_COL):
             sel = d['part'] == pi
+            if parts is not None and pi not in parts:
+                continue
             if sel.any():
                 curves(bpy, 'guides_%d' % pi, d['guides'][sel], 0.0008, material(bpy, 'part%d' % pi, col, 0.5))
         # roots: tiny dark spheres as one mesh
-        R = d['roots']; ico = icosphere(0.0011)
+        R = d['roots'] if parts is None else d['roots'][np.isin(d['part'], parts)]; ico = icosphere(0.0011)
         V = np.concatenate([ico[0] + r for r in R]); F = np.concatenate([ico[1] + k * len(ico[0]) for k in range(len(R))])
         mesh(bpy, 'roots', V, F, material(bpy, 'root', (0.03, 0.03, 0.03)))
     # light: the mannequin rig (blender/base/views.py look_3d): key, rim, fill, grey world
@@ -122,18 +124,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('guides'); ap.add_argument('out'); ap.add_argument('--mode', default='guides')
     ap.add_argument('--views', default='front,front34L,sideL,back'); ap.add_argument('--size', type=int, default=640)
-    ap.add_argument('--samples', type=int, default=16); ap.add_argument('--frame', default='0.26,-0.33')
+    ap.add_argument('--parts', default=None, help='design parts to draw, e.g. 0,1 (bangs and face frame)')
+    ap.add_argument('--samples', type=int, default=16); ap.add_argument('--frame', default='0.26,-0.33'); ap.add_argument('--aspect', type=float, default=0.62)
     a = ap.parse_args()
     import bpy
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode)
+    parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts)
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
         bpy.ops.wm.open_mainfile(filepath=blend); sc = bpy.context.scene; times['scene'] = 'cached'
     else:
-        sc = scene(bpy, d, a.mode); bpy.ops.wm.save_as_mainfile(filepath=blend); times['scene'] = 'built %.1f s' % (time.time() - t0)
+        sc = scene(bpy, d, a.mode, parts); bpy.ops.wm.save_as_mainfile(filepath=blend); times['scene'] = 'built %.1f s' % (time.time() - t0)
     frame = tuple(float(v) for v in a.frame.split(','))
     sc.cycles.samples = a.samples
     outs = []
@@ -142,7 +146,7 @@ def main():
         if not os.path.exists(png):
             t = time.time()
             place_camera(sc, VIEWS[v], frame)
-            asp = 0.62
+            asp = a.aspect
             sc.render.resolution_x = int(a.size * asp); sc.render.resolution_y = a.size
             sc.camera.data.sensor_fit = 'VERTICAL'
             sc.render.filepath = png
