@@ -43,6 +43,7 @@ import sys, json, numpy as np
 MM = 219 / 8.6
 ME = 7.826
 DROP, HS = 2.0, 34.0
+MID = 3.4       # mm a side taken off at mouth level (John 2026-12-08: the cheeks look too full from the front)
 GO30 = 59.5      # the outline's half width at L 30 (see the correction in the notes above)
 H0, DH, NH = -14.0, 3.0, 34
 F0, DF, NF = -50.0, 5.0, 30
@@ -72,6 +73,7 @@ def field(P, G72):
     Hh, Ff = np.meshgrid(hs, fs, indexing='ij')
     L = Hh - drop(Hh, Ff)
     G = np.where(L >= 72, 0, G72 + (L - 72) * (G72 - GO30) / (72 - 30.0))
+    G = G - MID * np.exp(-((L - 44.0) / 9.0) ** 2)      # eased at mouth level, the corner kept
     Wt = G * arch(Ff)
     D = np.clip(Wt - Wb, 0, 24) * (Wb > 5)
     D *= sm((L - border(Ff) + 3) / 8.0)          # nothing under the jaw's edge
