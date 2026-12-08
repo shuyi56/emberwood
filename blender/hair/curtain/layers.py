@@ -593,6 +593,58 @@ def fan_front(G, col):
     return G
 
 
+# h55 (John: "Inner locks are not smooth curves", strokes: each lock one clean sweep, straight down from beside the jaw
+# and bending in steadily at the end, or one straight slant in). Measured on h54's 63 inner-lock guides: an S, not a
+# sweep: the front-view heading runs 0, then OUT to -23 deg where the line comes over the shoulder (the radial
+# shoulder push), then back IN to +40 at the hook; single 2 mm steps turn up to 48 deg (90% under 19). The out-swing
+# and the hook were two separate pieces. Now below the jaw (LOCK_Z0_MM) each lock is rebuilt as one curve in the
+# front view whose heading only grows, 0 at the jaw to INNER_END_DEG inward at the tip, as t^LOCK_POW (t the drop),
+# so it falls straight and bends in steadily; its depth is its own, smoothed, cleared of the body forward only and
+# kept on the forward hull (no steps). The heading law's power is EXPERIMENTAL; the end angle REF (h54).
+LOCK_Z0_MM, LOCK_POW = 40.0, 1.6
+LOCK_SMOOTH_FROM_MM = 60.0
+
+
+def smooth_lock(col, C, z_tip):
+    """One cubic Hermite curve from where the lock passes the jaw (its own position and direction there) to its tip
+    (the heading law's end point, INNER_END_DEG inward), C1 by construction; then cleared of the body forward only and
+    smoothed forward only, so a clearance shows as a gentle swell, never a step."""
+    z0 = min(LOCK_Z0_MM * MM, C[0, 2] - 10 * MM)
+    k = np.where(C[:, 2] < z0)[0]
+    if len(k) < 4:
+        return C
+    i0 = int(k[0]); sx = np.sign(C[i0, 0]) or 1.0
+    zs = np.arange(C[i0, 2], z_tip, -2 * MM)
+    if len(zs) < 6:
+        return C
+    t = (C[i0, 2] - zs) / (C[i0, 2] - z_tip)
+    th = np.radians(INNER_END_DEG) * t ** LOCK_POW
+    x = C[i0, 0] - sx * np.r_[0, np.cumsum(np.tan(th[1:]) * 2 * MM)]
+    tip = np.array([x[-1], C[i0, 1], z_tip])
+    for _ in range(80):                                  # the tip rests in front of the body
+        q = col.push(tip[None], BODY_CLEAR_MM * MM)[0]
+        if np.linalg.norm(q - tip) < 1e-5: break
+        tip[1] -= 2 * MM
+    A = C[i0]; TA = C[i0] - C[max(i0 - 3, 0)]; TA /= np.linalg.norm(TA) + 1e-12
+    TB = np.array([-sx * np.sin(np.radians(INNER_END_DEG)), 0.0, -np.cos(np.radians(INNER_END_DEG))])
+    L = np.linalg.norm(tip - A); n = max(int(L / (2 * MM)) * 2, 8); u = np.linspace(0, 1, n)[:, None]
+    h00 = 2 * u ** 3 - 3 * u ** 2 + 1; h10 = u ** 3 - 2 * u ** 2 + u; h01 = -2 * u ** 3 + 3 * u ** 2; h11 = u ** 3 - u ** 2
+    P = h00 * A + h10 * L * TA + h01 * tip + h11 * L * TB
+    for _ in range(40):                                  # clear forward only, then relax: repeated, the start held
+        for _ in range(30):
+            Q = col.push(P, BODY_CLEAR_MM * MM); bad = np.linalg.norm(Q - P, axis=1) > 1e-5
+            bad[0] = False
+            if not bad.any(): break
+            P[bad, 1] -= 0.5 * MM
+        for _ in range(3):
+            P[1:-1] = 0.5 * P[1:-1] + 0.25 * (P[:-2] + P[2:])
+    for _ in range(30):
+        Q = col.push(P, BODY_CLEAR_MM * MM); bad = np.linalg.norm(Q - P, axis=1) > 1e-5; bad[0] = False
+        if not bad.any(): break
+        P[bad, 1] -= 0.5 * MM
+    return GD.resample(np.r_[C[:i0], P[1:]], 2 * MM)
+
+
 def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=None):
     """Cut every line by the 180 deg rule, to the photo's tiers, and turn its end. L_top: the arc length of the line
     rooted nearest the apex down to z_top."""
@@ -647,10 +699,7 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=N
             b = np.where(C[:, 2] < z_hem)[0]; b = b[b > 8]
             if len(b): C = C[:b[0] + 1]
         if not np.isnan(inner_z[len(out)]):
-            b = np.where(C[:, 2] < inner_z[len(out)] + INNER_DROP_MM * MM)[0]; b = b[b > 8]      # the hook drops about 25 mm (measured on the built lines)
-            if len(b): C = C[:b[0] + 1]
-            sx = np.sign(C[-1, 0]) if abs(C[-1, 0]) > 1e-6 else 1.0
-            C = end_turn(col, C, np.array([-sx * np.sin(np.radians(INNER_END_DEG)), -0.1, -np.cos(np.radians(INNER_END_DEG))]), INNER_R_MM, INNER_DEG)
+            C = smooth_lock(col, C, inner_z[len(out)])
             out.append(C); tips.append(C[-1, 2]); tiers.append(1); continue
         if fwd[len(out)]:
             # h52 (John: "Add the inward curving locks now from the front"). layered2.png: in front of the shoulder
