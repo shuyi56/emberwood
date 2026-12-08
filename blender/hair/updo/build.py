@@ -31,6 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 HAIR_LIB = 'datafiles/assets/nodes/procedural_hair_node_assets.blend'
 VIEWS = {'front': 0, 'front34L': 315, 'sideL': 270, 'back34L': 225, 'back': 180, 'back34R': 135, 'sideR': 90, 'front34R': 45}
 M_PER_HH = 0.219
+PART_X_M = 0.0215             # the groom's part (front_style.PART_X_MM, measured from its flow, b37)
 
 # b13: the inner layer is drawn at a real hair's width: shaft 80 um [LS20] (scalp_field SHAFT_UM), radius 0.04 mm. At
 # 0.09 its 80k hairs covered the side of the head 2.25 times over what real hair does (John on b12, "inner hair too thick").
@@ -141,10 +142,22 @@ LOCKS = dict(neighbors=2,          # 4 averaged every hair to the lock's mean li
              clump1=dict(mm=12.0, factor=0.35, shape=0.5, tip_mm=3.0, offset_mm=0.0),     # DRAFT: the two levels together pull in about 0.65 at the tip (sources suggest about 0.8 for one level; 0.6 then 0.5 made one 5 mm strand); shape 0.5 or more keeps roots loose
              clump2=dict(mm=4.5, factor=0.45, shape=0.6, tip_mm=1.0, offset_mm=1.0),      # MEASURED spacing: refA's wisps are 4 to 5.6 mm apart
              noise_mm=1.5, noise_scale=18.0,                              # the cap's long wavelength (about 55 mm); Preserve Length off: on, it swung 250 mm locks 33 mm at the tip (b25)
-             fly_noise_mm=6.0, trim_mm=25.0, radius_mm=0.04)              # DRAFT: strays wander 4 mm; ends staggered over 25 mm
+             fly_noise_mm=6.0, trim_mm=25.0, radius_mm=0.04,              # DRAFT: strays wander 4 mm; ends staggered over 25 mm
+             # b52 (John on b51, "get the added locks to agree with the rest of the hair", "take the lifted hair,
+             # interpolate forward, then build the locks from it", "using blender tools"): d14 measured the lock guides
+             # leaving their roots 30 to 100 deg off the lifted hair beside them and standing 10 to 20 mm away from
+             # it. Now Interpolate Curves runs twice from the same lock roots: once with the LIFTED FRONT HAIR
+             # (capfront, as evaluated) as its guides, so every lock hair starts as a lifted hair carried forward to
+             # its own root [Blender manual, Interpolate Curves: a child is its nearest guides' shape moved to its
+             # point], and once with the lock guides. Each hair is the lifted shape at the root and passes to the
+             # lock's line along its length.
+             lift_neighbors=4,                       # the lifted sheet is smooth: averaging 4 neighbours keeps it so
+             lift_keep_mm=27.5,                      # DERIVED: the root's quarter circle on the 35 mm brush, pi/2 x 17.5 mm, stays wholly lifted hair
+             lift_blend_mm=75.0,                     # DRAFT: by this length a hair has left the sheet and is on the lock's line
+             lift_min_guide_mm=110.0, pts=96)        # guides shorter than this (ends cut by the cards) cannot carry a lock hair through the blend
 
 
-def locks_tree(bpy, groups, roots_ob, P=LOCKS):
+def locks_tree(bpy, groups, roots_ob, lifted_ob=None, P=LOCKS):
     mm = 0.001
     t = bpy.data.node_groups.new('hair_locks', 'GeometryNodeTree')
     t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -159,9 +172,35 @@ def locks_tree(bpy, groups, roots_ob, P=LOCKS):
     Lk.new(side.outputs['Attribute'], ic.inputs['Guide Group ID']); Lk.new(side.outputs['Attribute'], ic.inputs['Point Group ID'])
     ic.inputs['Guide Up'].default_value = (0, 0, 1); ic.inputs['Point Up'].default_value = (0, 0, 1)
     ic.inputs['Max Neighbors'].default_value = P['neighbors']
+    locks = ic.outputs['Curves']
+    if lifted_ob is not None:
+        mm_ = 0.001
+        li = N.new('GeometryNodeObjectInfo'); li.inputs['Object'].default_value = lifted_ob; li.transform_space = 'RELATIVE'
+        cl = N.new('GeometryNodeSplineLength'); cmp_ = N.new('FunctionNodeCompare'); cmp_.data_type = 'FLOAT'; cmp_.operation = 'GREATER_THAN'
+        Lk.new(cl.outputs['Length'], cmp_.inputs[0]); cmp_.inputs[1].default_value = P['lift_min_guide_mm'] * mm_
+        lsep = N.new('GeometryNodeSeparateGeometry'); lsep.domain = 'CURVE'
+        Lk.new(li.outputs['Geometry'], lsep.inputs['Geometry']); Lk.new(cmp_.outputs['Result'], lsep.inputs['Selection'])
+        ia = N.new('GeometryNodeInterpolateCurves')
+        Lk.new(lsep.outputs['Selection'], ia.inputs['Guide Curves']); Lk.new(m2p.outputs['Points'], ia.inputs['Points'])
+        Lk.new(side.outputs['Attribute'], ia.inputs['Guide Group ID']); Lk.new(side.outputs['Attribute'], ia.inputs['Point Group ID'])
+        ia.inputs['Guide Up'].default_value = (0, 0, 1); ia.inputs['Point Up'].default_value = (0, 0, 1)
+        ia.inputs['Max Neighbors'].default_value = P['lift_neighbors']
+        rs = N.new('GeometryNodeResampleCurve'); rs.inputs['Count'].default_value = P['pts']
+        Lk.new(ic.outputs['Curves'], rs.inputs['Curve'])
+        sp = N.new('GeometryNodeSplineParameter')
+        idx = N.new('GeometryNodeInputIndex'); cidx = N.new('GeometryNodeFieldOnDomain'); cidx.data_type = 'INT'; cidx.domain = 'CURVE'
+        Lk.new(idx.outputs['Index'], cidx.inputs[0])
+        sc_ = N.new('GeometryNodeSampleCurve'); sc_.mode = 'LENGTH'; sc_.use_all_curves = False
+        Lk.new(ia.outputs['Curves'], sc_.inputs['Curves']); Lk.new(sp.outputs['Length'], sc_.inputs['Length']); Lk.new(cidx.outputs[0], sc_.inputs['Curve Index'])
+        mr = N.new('ShaderNodeMapRange'); mr.interpolation_type = 'SMOOTHSTEP'
+        Lk.new(sp.outputs['Length'], mr.inputs['Value']); mr.inputs['From Min'].default_value = P['lift_keep_mm'] * mm_; mr.inputs['From Max'].default_value = P['lift_blend_mm'] * mm_
+        pos = N.new('GeometryNodeInputPosition'); mix = N.new('ShaderNodeMix'); mix.data_type = 'VECTOR'
+        Lk.new(mr.outputs['Result'], mix.inputs['Factor']); Lk.new(sc_.outputs['Position'], mix.inputs['A']); Lk.new(pos.outputs['Position'], mix.inputs['B'])
+        st = N.new('GeometryNodeSetPosition'); Lk.new(rs.outputs['Curve'], st.inputs['Geometry']); Lk.new(mix.outputs['Result'], st.inputs['Position'])
+        locks = st.outputs['Geometry']
     fly = N.new('GeometryNodeInputNamedAttribute'); fly.data_type = 'BOOLEAN'; fly.inputs['Name'].default_value = 'fly'
     sep = N.new('GeometryNodeSeparateGeometry'); sep.domain = 'CURVE'
-    Lk.new(ic.outputs['Curves'], sep.inputs['Geometry']); Lk.new(fly.outputs['Attribute'], sep.inputs['Selection'])
+    Lk.new(locks, sep.inputs['Geometry']); Lk.new(fly.outputs['Attribute'], sep.inputs['Selection'])
     def grp(name, src, vals):
         n = N.new('GeometryNodeGroup'); n.node_tree = groups[name]
         for k, v in vals.items():
@@ -249,11 +288,16 @@ def build_scene(bpy, G):
         ob = curves_object(bpy, 'locks', G['lock_guides'])
         at = ob.data.attributes.new('side', 'INT', 'CURVE'); at.data.foreach_set('value', G['lock_guide_side'].astype(np.int32))
         ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
-        ob.modifiers.new('hair', 'NODES').node_group = locks_tree(bpy, groups, rob)
+        lock_ob = ob
     for k, (name, lines, P) in enumerate(parts):
         ob = curves_object(bpy, name, lines)
+        if name == 'capfront':                       # which side of the part a lifted hair grows on: no lock hair takes a guide from across it
+            at = ob.data.attributes.new('side', 'INT', 'CURVE'); at.data.foreach_set('value', np.where(lines[:, 0, 0] >= PART_X_M, 1, -1).astype(np.int32))
         ob.data.materials.append(clay_hair); ob.data.materials.append(hair)
         md = ob.modifiers.new('hair', 'NODES'); md.node_group = hair_tree(bpy, 'hair_' + name, groups, steps_for(P, 10 * k))
+    if 'lock_guides' in G:
+        lifted = bpy.data.objects.get('capfront') if LOCKS.get('lift_blend_mm') else None
+        lock_ob.modifiers.new('hair', 'NODES').node_group = locks_tree(bpy, groups, rob, lifted)
     if 'front_guides' in G:
         # the front from guide curves (guides.py --front guides): the scalp patch, four islands split at the part and
         # round the fringe, is the curves' surface; Interpolate Hair Curves spreads the front's hair count over it and
