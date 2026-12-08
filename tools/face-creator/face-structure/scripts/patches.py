@@ -53,7 +53,7 @@ def boundary_loops(F):
         loops.append(L)
     return loops
 def build(S,n,V,F,grad,inset=0.45):
-    ZS=set(); NR,NS,_=S.shape; flat=S.reshape(-1,3); cells=np.zeros((NR-1,NS),bool); P_all=[]; T_all=[]; info={}
+    ZS=set(); NR,NS,_=S.shape; flat=S.reshape(-1,3); cells=np.zeros((NR-1,NS),bool); P_all=[]; T_all=[]; info={}; CL=np.zeros((NR-1,NS),np.uint8); TL=[]; PIDS={'nose':1,'eye+1':2,'eye-1':3}
     C=V[F].mean(1)
     # the grid's own winding, against outward (grad): its triangles are (j,i),(j,i+1),(j+1,i)
     a,b,c=flat[100*NS+NS//2],flat[100*NS+NS//2+1],flat[101*NS+NS//2]; sg=np.sign(np.dot(np.cross(b-a,c-a),grad(((a+b+c)/3)[None])[0]))
@@ -105,6 +105,7 @@ def build(S,n,V,F,grad,inset=0.45):
         for hole in loops[1:]:      # an inner cut: closed with a fan
             hl=[remap[int(k)] for k in hole]; cp=np.mean([P_all[k] for k in hl],0); P_all.append(cp.tolist()); ci=len(P_all)-1
             T+=[[hl[q],hl[(q+1)%len(hl)],ci] for q in range(len(hl))]
+        TL.extend([PIDS.get(name,4)]*len(T)); CL[cm]=PIDS.get(name,4)
         T_all.extend(T); cells|=cm; info[name]=dict(cells=int(cm.sum()),border=len(L),faces=len(Fi),inner_holes=len(loops)-1)
     P_all=np.array(P_all); T=np.array(T_all,int)
     # winding: the sculpt's faces (consistent among themselves) all flipped or none, by the majority against outward; then every
@@ -127,4 +128,5 @@ def build(S,n,V,F,grad,inset=0.45):
         f=T[t]; e=((f[0],f[1]),(f[1],f[2]),(f[2],f[0]))
         if any(x in de for x in e): T[t]=f[[0,2,1]]; nfix+=1      # an edge running the same way as its neighbour's: turned round
     info['joins_turned']=nfix
+    build.labels=(CL,np.array(TL,np.uint8))      # (the piece of each replaced cell and each triangle: 1 nose, 2 and 3 the eyes)
     return cells,P_all,T,info

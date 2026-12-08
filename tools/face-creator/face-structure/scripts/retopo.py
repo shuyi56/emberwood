@@ -148,9 +148,24 @@ import patches as PA
 def patch():
     d=np.load('/tmp/wf/ff/v8.npz'); fs=vol_sampler('/tmp/wf/ff/vol_v8.npz'); e=0.3
     def grad(Q): return np.stack([(fs(Q+np.eye(3)[k]*e)-fs(Q-np.eye(3)[k]*e)) for k in range(3)],-1)
-    cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); return dict(cells=cells,PP=PP,PT=PT)
+    cells,PP,PT,info=PA.build(S,H_['n'],d['V'],d['F'],grad); print('  patches:',info); CL,TL=PA.build.labels; return dict(cells=cells,PP=PP,PT=PT,CL=CL,TL=TL)
 if FULL:
-    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q3'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+    kq=key(kp,'/tmp/wf/rt/patches.py','/tmp/wf/ff/v8.npz','q4'); PQ,hit=cached('patch',kq,patch); print('patches', 'cached' if hit else 'built', '| points', len(PQ['PP']), 'triangles', len(PQ['PT']), 'cells replaced', int(PQ['cells'].sum()))
+# ---- stage 5b: the eyes' pieces' grid filled, for faces whose sockets the creator carves from their own lids (John 2026-12-08:
+# "Creator's carved sockets"): under each eye piece the grid (rays into the opening and the lids' folds) is replaced by a
+# harmonic fill from the cells round it, the orbit's skin with no opening, which the creator's socket builder then cuts.
+def eyefill():
+    CL=PQ['CL']; R_,C_=PL['D'].shape; e=(CL==2)|(CL==3)
+    # interior vertices only: every cell round the vertex is an eye cell (the border ring stays the grid's own)
+    q=np.zeros((R_,C_),int); ee=e.astype(int)
+    q[:-1]+=ee; q[1:]+=ee; q[:-1]+=np.roll(ee,1,1); q[1:]+=np.roll(ee,1,1)
+    hole=q==4
+    A=PL['D'].copy()
+    for _ in range(4000):
+        Pd=np.pad(A,((1,1),(0,0)),mode='edge'); B=0.25*(Pd[:-2]+Pd[2:]+np.roll(A,1,1)+np.roll(A,-1,1)); A[hole]=B[hole]
+    idx=np.where(hole.ravel())[0]
+    return dict(i=idx.astype(np.int32),v=A.ravel()[idx])
+kef=key(kq,'ef1'); EF,hit=cached('eyefill',kef,eyefill); print('eye fill', 'cached' if hit else 'built', '| vertices filled', len(EF['i']))
 np.savez(f'{OUT}/retopo_mesh.npz',head=S,ear=EA['S'],D=PL['D'],lipw=PL['lipw'],**({'cells':PQ['cells'],'PP':PQ['PP'],'PT':PQ['PT']} if FULL else {}))
 zs=b['zs']; ths=b['ths']; thw=np.concatenate([ths,[ths[0]+2*np.pi]])
 Dw=np.concatenate([PL['D'],PL['D'][:,:1]],1)/HU; Lw=np.concatenate([PL['lipw'],PL['lipw'][:,:1]],1)
@@ -176,7 +191,7 @@ if FULL:
     from scipy.spatial import cKDTree
     gl=S.reshape(-1,3); thg=np.tile(b['ths'],S.shape[0]); keep=~np.repeat(np.concatenate([PQ['cells'],np.zeros((1,S.shape[1]),bool)]).ravel()[:,None],1,1)[:,0]
     dq,iq=cKDTree(gl).query(PQ['PP'],k=6); wq=1/(dq+0.3); THP=(thg[iq]*wq).sum(1)/wq.sum(1)
-PATCH=dict(th=b64(THP.astype(np.float32)),cells=b64(PQ['cells'].astype(np.uint8).ravel()),P=b64(to_c(PQ['PP']).astype(np.float32).ravel()),T=b64(PQ['PT'].astype(np.int32).ravel())) if FULL else None
+PATCH=dict(th=b64(THP.astype(np.float32)),cells=b64(PQ['CL'].astype(np.uint8).ravel()),tl=b64(PQ['TL'].astype(np.uint8)),P=b64(to_c(PQ['PP']).astype(np.float32).ravel()),T=b64(PQ['PT'].astype(np.int32).ravel())) if FULL else None
 # the brows laid on the sculpt's brow ridge (John: the brows must follow the ridge; the creator paints them a fixed 25 mm over its
 # own eye centre). The ridge per x: the most forward skin above the eye (z 54 to 100). The brow's lower edge, after the PMC5587258
 # review: 0.5 to 1 mm over the rim (0.75 here) at the head, the apex about 3 mm over it between the lateral limbus and the lateral
@@ -202,6 +217,7 @@ def brow_table():
     return dict(ub0=float(ubs[0]),ub1=float(ubs[-1]),zc=[round(float(q)*8.6,5) for q in zc],lower_mm=[round(float(q),2) for q in L],x_mm=[round(float(q),2) for q in xb],rim_mm=[round(float(R(q)),2) for q in xb])
 BROW=brow_table(); print('brow: lower edge z', BROW['lower_mm'][0], max(BROW['lower_mm']), BROW['lower_mm'][-1], '| rim', BROW['rim_mm'][0], BROW['rim_mm'][-1])
 Mi=np.where(H_['M'].ravel())[0]; Vs=H_['V'].reshape(-1,3)[Mi]
-T=dict(sv=dict(i=b64(Mi.astype(np.int32)),v=b64(np.round(np.stack([Vs[:,0],-Vs[:,2],Vs[:,1]],-1)/0.05).astype(np.int16).ravel())),dg=b64(np.round(PL['D']/0.05).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=0.05,d=b64(np.round(Du*HU/0.05).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
+DQ=0.002      # mm a step of the int16 tables: at 0.05 mm the grid's depth came in steps that shaded as a mottle (a step over a 1.3 mm cell tilts the normal 2 degrees); 0.002 mm keeps +-65 mm, past the largest move (30 mm)
+T=dict(dge=dict(i=b64(EF['i'].astype(np.int32)),v=b64(np.round(EF['v']/DQ).astype(np.int16))),sv=dict(i=b64(Mi.astype(np.int32)),v=b64(np.round(np.stack([Vs[:,0],-Vs[:,2],Vs[:,1]],-1)/DQ).astype(np.int16).ravel())),dg=b64(np.round(PL['D']/DQ).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=DQ,d=b64(np.round(Du*HU/DQ).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
        note='The standard sculpt (version 8) retopologized onto the Face Creator: d = each head point\'s move along the plain head\'s normal (int16, dq mm a step, rows z from z0 to z1, columns th from -pi), lw = the lips\' weight (uint8 /255), ears = the creator ear layout (float32 head heights, rows round the outline, columns bowl to rim and back). Built by face-structure/scripts/retopo.py.')
 json.dump(T,open(f'{OUT}/warden-head.json','w'),separators=(',',':')); print('table written', os.path.getsize(f'{OUT}/warden-head.json')//1024,'KB')
