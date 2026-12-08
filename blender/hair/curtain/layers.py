@@ -756,7 +756,20 @@ BACK_GRID_MM = 14.0
 # roots behind the ear forward: 5,000 of 32,000 hairs a side. The sides of the head, up to the parietal ridge (the
 # widest line of the head, where the cut's side sections end: Pivot Point's "crest area") and from FWD_Y_MM in front
 # of the ear line back, now go forward too. Ridge height and the front limit EXPERIMENTAL.
-FWD_ROOT = dict(x_min_mm=35.0, z_max_above_hc_mm=55.0, y_front_mm=45.0)
+FWD_ROOT = dict(x_min_mm=35.0, z_max_above_hc_mm=55.0, y_front_mm=45.0, y_back_mm=40.0)
+# h59 (John, the hair from the jaw to the shoulder circled in h58's 3/4 view: "Fix this bad twist", "it's always been
+# there"). Cuts of h58's built hair coloured by root: of the 12,600 hairs that land in front of the shoulder, half
+# were rooted 40 to 100 mm behind the ear, nearly at the occiput, and ran diagonally forward round the side of the
+# neck while the face frame fell outward over the shoulder: the two groups swapped places in front of the shoulder
+# (13% neighbour swaps from z 120 to 60). In a long layered cut the hair that falls in front of the shoulder is the
+# side-back section just behind the ear; the back section behind it falls down the back (Pivot Point's sectioning:
+# the side sections end at the line from the crest down behind the ear). So only roots from y_front_mm in front of
+# the ear line to y_back_mm behind it go forward; the rest are hung down the back. Band depth EXPERIMENTAL.
+
+
+def fwd_root(r, ear_y):
+    return (ear_y - FWD_ROOT['y_front_mm'] * MM < r[1] < ear_y + FWD_ROOT['y_back_mm'] * MM
+            and abs(r[0]) > FWD_ROOT['x_min_mm'] * MM and r[2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM)
 FWD_SHARE = (0.2, 0.5)         # of the forward layer by its distance from the top guide: 20% end at tier1, 30% at tier2, half at the hem (layered2.png: most of the shoulder hair runs to the V). EXPERIMENTAL
 # the fronts (the face frame), layered2.png: from the part the pieces run out round the cheek and end flicked at the
 # jaw on the outline, 95 mm out at ear height, 120 at z 35, 127 at the jaw, 123 at z -66. REF.
@@ -766,8 +779,7 @@ FRONT_OUT = [(120, 95), (35, 120), (0, 127), (-66, 123), (-300, 123)]           
 def forward_lines(col, G, R, ear_y):
     """The back quadrants' inner layer, re-laid forward over the shoulder on the reference's curve."""
     fi = lambda T, z: np.interp(z, [t[0] for t in T][::-1], [t[1] for t in T][::-1])
-    idx = [j for j, r in enumerate(R) if r[1] > ear_y - FWD_ROOT['y_front_mm'] * MM and abs(r[0]) > FWD_ROOT['x_min_mm'] * MM
-           and r[2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM]
+    idx = [j for j, r in enumerate(R) if fwd_root(r, ear_y)]
     if not idx:
         return G, np.zeros(len(G), bool), np.ones(len(G))
     az = np.array([np.arctan2(abs(R[j][0]), R[j][1] - ear_y) for j in idx])       # 0 toward the nape, 90 deg at the ear line
@@ -959,7 +971,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
                 continue
             if len(H) < 6:
                 continue
-            inner = abs(roots[i][0]) > FWD_ROOT['x_min_mm'] * MM and roots[i][2] < GD.HC[2] + FWD_ROOT['z_max_above_hc_mm'] * MM
+            inner = fwd_root(roots[i], ear_y)
             (Hf if inner else Hg).append(H); (Rf if inner else Rg).append(roots[i].copy())
         if Hg:
             G += ropes(col, Hg, Rg, np.full(len(Hg), to_z(1127.0)), 'back', natural=True); R += Rg; SD += [sd] * len(Rg)
