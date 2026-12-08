@@ -157,7 +157,7 @@ def lay(col, r0, n0, sd, cf=1.0):
     return root_arc(r0, n0, np.array(P[2:]))
 
 
-def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0):
+def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None):
     """guides.hang (inextensible ropes under gravity, pushed out of head and body, on the lifted shell over the head),
     with the held points given per rope: the line laid on the head stays as laid, only the fall below it hangs.
     2500 passes: at guides.hang's 400 a 90-node rope was still swinging (end 157 mm behind its rest; settled by 2000)."""
@@ -177,17 +177,7 @@ def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0):
             P[:, 1:] -= corr * 2 * fb / tot
         c = clear if flare is None else clear + flare[:, None] * GD.bump(P[..., 2])
         c = np.maximum(c, shell_mm(P[..., 2]) * MM * (P[..., 2] > HAIRLINE_LOW))
-        Q = col.push(P, c)
-        if mu > 0:                                       # h62: Coulomb friction at contact (position-based: the
-            dn = Q - P; n = np.linalg.norm(dn, axis=-1)  # slide since the last pass is held while it is under mu
-            hit = n > 1e-9                               # times the push out of the surface)
-            if hit.any():
-                nv = dn[hit] / n[hit][:, None]
-                dt = Q[hit] - Pp[hit]; dt = dt - (dt * nv).sum(-1, keepdims=True) * nv
-                lt = np.linalg.norm(dt, axis=-1) + 1e-12
-                k = np.clip(mu * n[hit] / lt, 0, 1)
-                Q[hit] -= dt * k[:, None]
-        P = np.where(held[..., None], Pinit, Q)
+        P = np.where(held[..., None], Pinit, col.push(P, c))
     return P
 
 
@@ -761,6 +751,21 @@ def straighten_front(col, C, z_rel):
 FWD_INNER = [(120, 60), (40, 52), (0, 48), (-67, 48), (-125, 43), (-180, 27), (-267, 20), (-300, 18)]       # (z mm, |x| mm)
 FWD_OUTER = [(120, 95), (40, 110), (-12, 127), (-67, 123), (-125, 149), (-180, 144), (-233, 116), (-267, 60), (-300, 45)]
 FWD_Y = [(40, 5), (0, -15), (-40, -45), (-80, -60), (-300, -60)]       # depth the fall heads for before contact (z, y mm)
+# h60 (John, the side view's shoulder hair circled: "The hair falls like a rod which is wrong"). Cuts of h59: the
+# forward band is a sheet 77 to 100 mm deep at the ear but 30 mm at the jaw and 16 mm in front of the shoulder, with
+# 50 mm of empty air between it and the back mass: FWD_Y is one depth per height, read off a front-view photo that
+# cannot give depth, so every strand landed on one line. A section of hair laid over the shoulder keeps its root order
+# front to back and drapes across the shoulder's top (the trapezius ridge) as a sheet: so each forward strand's depth
+# runs from FWD_Y (the band's front roots, in front of the shoulder) to FWD_Y_BACK (its back roots, on top of the
+# shoulder, meeting the back mass) by where its root lies in the band. FWD_Y_BACK EXPERIMENTAL (from h59's cuts: the
+# back mass at y 50 to 60 mm over the shoulder, the shoulder's front at y -30 below z -60).
+CONTACT_R_MM = 40.0     # h63: the fillet where the span meets the shoulder and chest. EXPERIMENTAL
+# h63 (John, after h59 to h61 and the h62 experiment: "Go back to 58 and fix the sides properly", then chose "comb it
+# by one rule, no solve"). The side section is combed, not solved (CLAUDE.md: styled hair holds its shape only as
+# combed; the h62 rope solve slid off the shoulder). One rule for the whole section: roots only from the band behind
+# the ear (h59), each strand's depth by its root's place front to back (h60), a straight span from where it leaves
+# the head to its contact on the shoulder and chest (h61), and a round contact, not a corner (h63).
+FWD_Y_BACK = [(40, 45), (0, 40), (-40, 25), (-80, -15), (-140, -40), (-300, -50)]
 BACK_GRID_MM = 14.0
 # h51 (John: "Move more hair from the sides to the inner layers and properly curve the fronts"). h50 sent only the low
 # roots behind the ear forward: 5,000 of 32,000 hairs a side. The sides of the head, up to the parietal ridge (the
@@ -786,11 +791,13 @@ FWD_SHARE = (0.2, 0.5)         # of the forward layer by its distance from the t
 FRONT_OUT = [(120, 95), (35, 120), (0, 127), (-66, 123), (-300, 123)]                # the back's inner layer: behind the ear, low, off the centre
 
 
-# Contact friction for the combed side section. Without it (h62 first run) the frictionless ropes slid off the
-# shoulder's slope and down the back: 339 hairs left in front of the chest of 5,900. Dry hair's static friction is
-# about 0.2 to 0.4 (Robbins, Chemical and Physical Behavior of Human Hair, ch. 9: hair on hair, with and against the
-# cuticle); against skin and cloth taken at the top of that range. EXPERIMENTAL.
-HAIR_MU = 0.4
+def body_front(col, X, Z, y_lo=-0.9, y_hi=0.5, n=141):
+    """Front-most y (HH) inside the head or body at each (x, z), probing depths from y_lo to y_hi; y_hi where none."""
+    Y = np.linspace(y_lo, y_hi, n)
+    Pq = np.stack([np.broadcast_to(X[:, None], (len(Z), n)), np.broadcast_to(Y[None], (len(Z), n)), np.broadcast_to(Z[:, None], (len(Z), n))], -1).reshape(-1, 3)
+    inside = (np.linalg.norm(col.push(Pq, 0.0) - Pq, axis=1) > 1e-7).reshape(len(Z), n)
+    first = np.where(inside.any(1), inside.argmax(1), n - 1)
+    return Y[first]
 
 
 def forward_lines(col, G, R, ear_y):
@@ -801,7 +808,7 @@ def forward_lines(col, G, R, ear_y):
         return G, np.zeros(len(G), bool), np.ones(len(G))
     az = np.array([np.arctan2(abs(R[j][0]), R[j][1] - ear_y) for j in idx])       # 0 toward the nape, 90 deg at the ear line
     u = (az - az.min()) / (az.max() - az.min() + 1e-9)
-    G = list(G); fwd = np.zeros(len(G), bool); uu_all = np.ones(len(G)); held = []
+    G = list(G); fwd = np.zeros(len(G), bool); uu_all = np.ones(len(G))
     for uu, j in zip(u, idx):
         C = G[j]; Rh, r = col.head_r(C - GD.HC)
         off = np.where((r - Rh) > (shell_mm(C[:, 2]) + 4.0) * MM)[0]
@@ -813,7 +820,32 @@ def forward_lines(col, G, R, ear_y):
         w = np.clip((zs[0] - zs) / max(zs[0] + 10.0, 40.0), 0, 1); w = w * w * (3 - 2 * w)
         xf = fi(FWD_INNER, zs) + uu * (fi(FWD_OUTER, zs) - fi(FWD_INNER, zs))
         x = abs(p0[0]) / MM + (xf - abs(p0[0]) / MM) * w
-        y = p0[1] / MM + (fi(FWD_Y, zs) - p0[1] / MM) * w
+        v = np.clip((R[j][1] - (ear_y - FWD_ROOT['y_front_mm'] * MM)) / ((FWD_ROOT['y_front_mm'] + FWD_ROOT['y_back_mm']) * MM), 0, 1)
+        ys = fi(FWD_Y, zs) + v * (fi(FWD_Y_BACK, zs) - fi(FWD_Y, zs))
+        # h63: the support is the real body under the strand, not only the table: h61's straight span ran inside
+        # the breast and the forward-only push then folded it there (21% of strands over 30 deg in 20 mm at z -40
+        # to -100). Front of the body at the strand's x, found by probing depths: the span rests on whichever is
+        # further forward, the table or the body plus BODY_CLEAR_MM.
+        ys = np.minimum(ys, body_front(col, sx * x * MM, zs * MM) / MM - BODY_CLEAR_MM)
+        # h61 (John, the side view's shoulder hair: "Bad bend"). Measured on h60: the band dropped plumb from behind
+        # the ear to the jaw (z 50) and there turned 30 deg forward in the air, held until it met the shoulder at z
+        # -40: easing toward ys steered it forward with nothing under it. A hanging strand spans straight between
+        # what it rests on (the taut-string rule of h46 and bridge_depth: a strand on the convex hull of its
+        # supports). So in the side view the strand runs straight from where it leaves the head to its tangent point
+        # on the support ys below the chin (the shoulder and chest it lies on), and follows ys from there.
+        y0 = p0[1] / MM; z0 = zs[0]; cand = np.where(zs <= min(z0 - 20.0, 0.0))[0]
+        if len(cand):
+            slope = (ys[cand] - y0) / (z0 - zs[cand])          # forward lean per mm of drop toward each support point
+            q = cand[np.argmin(slope)] if (ys[cand] < y0).any() else cand[0]
+            y = ys.copy(); t = (z0 - zs[:q + 1]) / max(z0 - zs[q], 1e-6); y[:q + 1] = y0 + t * (ys[q] - y0)
+            # h63: the span meets the support in a round, not a corner (h61 turned 21% of strands over 30 deg in
+            # 20 mm there): a lock lies on what holds it with its own bend radius, not tighter (bridge_depth's
+            # elastica rule, Audoly and Pomeau ch. 3). Smoothed over CONTACT_R_MM around the contact point.
+            from scipy.ndimage import gaussian_filter1d
+            wq = np.exp(-0.5 * ((np.arange(len(y)) - q) * 2.0 / CONTACT_R_MM) ** 2)
+            y = y + wq * (gaussian_filter1d(y, CONTACT_R_MM / 2.0 / 2.0, mode='nearest') - y)
+        else:
+            y = y0 + (ys - y0) * w
         P = np.c_[sx * x, y, zs] * MM
         sP = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         cl = np.minimum(sP / (15 * MM), 1) * BODY_CLEAR_MM * MM
@@ -832,22 +864,6 @@ def forward_lines(col, G, R, ear_y):
         for _ in range(8):                               # root's lift, eased (corners of 30 to 87 deg 10 to 21 mm from the root)
             Cn[2:m] = 0.5 * Cn[2:m] + 0.25 * (Cn[1:m - 1] + Cn[3:m + 1])
         G[j] = Cn; fwd[j] = True; uu_all[j] = uu
-        held.append((j, max(int(np.sum(np.linalg.norm(np.diff(C[:k + 1], axis=0), axis=1)) / (2 * MM)) - 2, 2), len(Cn)))
-    # h62 (John, after h59 to h61 patched the side hair three times: twist, rod, bend; "Go back to 58 and fix the
-    # sides properly from there"). All three came from one cause: below the head the forward lines were PLACED on
-    # paths read off a front photo (FWD_INNER/OUTER/Y), so nothing made them obey gravity or rest on the body: they
-    # bent in the air at the jaw, collapsed to one depth (the rod), and crossed where the table sent neighbours to
-    # swapped places. Hair is combed, then it falls: the photo path is now only the combed starting lay (the comb puts
-    # the section in front of the shoulder, in root order), and the fall below the head is hung under gravity with
-    # head and body contact (hang: inextensible ropes, Verlet, the same solver as the back and the h47 front lines),
-    # so every span is straight between what holds it and it drapes on the shoulder. The roots stay the h59 band.
-    if held:
-        N = max(h[2] for h in held) + 40
-        P = np.stack([np.r_[G[j], G[j][-1] + np.outer(np.arange(1, N - n + 1) * 2 * MM, [0, 0, -1])] for j, _, n in held])
-        Hm = np.zeros(P.shape[:2], bool)
-        for i, (_, hk, _) in enumerate(held): Hm[i, :hk] = True
-        P = hang(P, Hm, col, np.full(P.shape[:2], BODY_CLEAR_MM * MM), mu=HAIR_MU)
-        for i, (j, _, n) in enumerate(held): G[j] = P[i, :n]
     return G, fwd, uu_all
 
 
