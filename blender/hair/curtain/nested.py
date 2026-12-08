@@ -20,7 +20,9 @@ import fill_lines as FL
 SC = GD.SC
 sys.modules['__main__'].Collider = GD.Collider
 MM = GD.MM
-N, STEP_MM, SHORTEN_MM, LAYER_MM, EASE_MM, SKIP_MM = 7, 4.0, 8.0, 1.5, 18.0, 2.0
+N, STEP_MM, SHORTEN_MM, LAYER_MM, EASE_MM, SKIP_MM = 7, 4.0, 0.0, 1.5, 18.0, 2.0
+# h19: SHORTEN_MM 8 -> 0. The guides now run full length and the haircut (cut.py) sets every hair's length, so a guide
+# must reach past the longest cut near it (h19 first run: with the 8 mm-a-layer shortening only 31% reached the cut).
 MIN_R_MM = STEP_MM * (N - 1) + 6.0
 
 

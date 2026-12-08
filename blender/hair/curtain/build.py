@@ -71,12 +71,9 @@ def curves(bpy, name, G, radius, mat):
 # styled hair); Trim feathers the ends; an 80 um shaft (radius 0.04 mm).
 HAIR = dict(neighbors=4, clump1=dict(mm=8.0, factor=0.2, shape=0.5, tip_mm=1.5), clump2=dict(mm=3.0, factor=0.3, shape=0.6, tip_mm=0.6),
             noise_mm=0.3, noise_scale=18.0, trim_mm=2.0, radius_mm=0.04,
-            # h18, John: "style the sharp finish", "gather together the ends". The photo's bangs end in a few tapered
-            # points per side (each flick's ends converge, a round-brush finish). A third clump gathers the hairs into
-            # one point per GATHER mm of width, its factor ramped along the hair (0 to 'from', full at the tip) so the
-            # fall stays as it was and only the ends draw together; tip spread 0; the trim's random offset cut from
-            # 10 mm to 2 mm so the points are not frayed.
-            gather=dict(mm=28.0, factor=0.9, shape=0.7, start=0.5))
+            # h19: the gather (h18) is gone; the ends are cut (cut.py): each hair trimmed to min(cut, own length) less its
+            # point-cut notch, read from the roots' attributes. trim_mm no longer used.
+)
 HAIR_LIB = 'procedural_hair_node_assets.blend'
 
 
@@ -96,6 +93,10 @@ def hair_bangs(bpy, d, P=HAIR):
         gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         cr = d['child_roots'][d['child_side'] == sd]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
+        for an in ('cut_len', 'notch'):                     # the haircut, per root (cut.py); no cut: never trims
+            key = {'cut_len': 'child_cut', 'notch': 'child_notch'}[an]
+            vals = d[key][d['child_side'] == sd] if key in d else np.full(len(cr), 10.0 if an == 'cut_len' else 0.0)
+            at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
         t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -117,17 +118,16 @@ def hair_bangs(bpy, d, P=HAIR):
         for k, c in enumerate((P['clump1'], P['clump2'])):
             o = grp('Clump Hair Curves', o, {'Factor': c['factor'], 'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
                                              'Existing Guide Map': k == 0, 'Preserve Length': False, 'Seed': 610 + k})
-        g = P['gather']
-        sp = N.new('GeometryNodeSplineParameter'); mr = N.new('ShaderNodeMapRange'); mr.interpolation_type = 'SMOOTHSTEP'
-        mr.inputs['From Min'].default_value = g['start']; mr.inputs['From Max'].default_value = 1.0
-        mr.inputs['To Min'].default_value = 0.0; mr.inputs['To Max'].default_value = g['factor']
-        Lk.new(sp.outputs['Factor'], mr.inputs['Value'])
-        n = N.new('GeometryNodeGroup'); n.node_tree = groups['Clump Hair Curves']
-        for k, v in {'Shape': g['shape'], 'Tip Spread': 0.0, 'Guide Distance': g['mm'] * mm, 'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 640}.items():
-            n.inputs[k].default_value = v
-        Lk.new(o, n.inputs[0]); Lk.new(mr.outputs['Result'], n.inputs['Factor']); o = n.outputs[0]
         o = grp('Hair Curves Noise', o, {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 620, 'Preserve Length': False, 'Cumulative Offset': False})
-        o = grp('Trim Hair Curves', o, {'Replace Length': False, 'Length Factor': 1.0, 'Random Offset': P['trim_mm'] * mm, 'Seed': 630})
+        # the haircut: Length = min(cut_len, the hair's own length) - notch, per curve
+        def attr(name):
+            na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+        sl = N.new('GeometryNodeSplineLength')
+        mn = N.new('ShaderNodeMath'); mn.operation = 'MINIMUM'; Lk.new(attr('cut_len'), mn.inputs[0]); Lk.new(sl.outputs['Length'], mn.inputs[1])
+        sb = N.new('ShaderNodeMath'); sb.operation = 'SUBTRACT'; Lk.new(mn.outputs[0], sb.inputs[0]); Lk.new(attr('notch'), sb.inputs[1])
+        tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
+        tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
+        Lk.new(o, tn.inputs[0]); Lk.new(sb.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
         o = grp('Set Hair Curve Profile', o, {'Radius': P['radius_mm'] * mm, 'Shape': 0.3})
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
