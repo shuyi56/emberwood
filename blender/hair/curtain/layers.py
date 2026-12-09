@@ -1155,6 +1155,7 @@ PART_BAND_MM = 15.0
 # cut where they first come down to that height (so the inner ones lose the flick, which only the outer ends show in
 # the photo). MEASURED spread; the ranking by tip position is the cut's rule.
 BANG_END_SPREAD_MM = 43.0
+BANG_STAGGER = False   # h76 (John: "Fix it properly so you can get the old bang shape"): the stagger is off
 
 
 def stagger_bangs(bz):
@@ -1470,7 +1471,8 @@ def main():
     roots, nrm = SC.cached(a.cache, 'scalp', [SC.fn_key(GD.scalp), SC.fn_key(GD.hairline_z), tr, SC.arr_key(parts[0][0])], lambda: GD.scalp(parts, col, tr))
     L = sheet['landmarks']; yap, ych = L['bang_apex'][1], L['chin'][1]
     to_z = lambda py: tr * (1 - (py - yap) / (ych - yap))                      # nested.to_hh's height
-    bz = dict(np.load(a.bangs)); bz['guides'] = stagger_bangs(bz); red = {}
+    bz = dict(np.load(a.bangs)); red = {}
+    if BANG_STAGGER: bz['guides'] = stagger_bangs(bz)
     for sd in (-1, 1):                                   # the bang's outer line: the one rooted furthest back on the part
         ii = np.where((bz['side'] == sd) & (bz['part'] == 0))[0]; i = ii[np.argmax(bz['roots'][ii, 1])]
         g = bz['guides'][i]; red[sd] = g[~np.isnan(g[:, 0])] / GD.M_PER_HH

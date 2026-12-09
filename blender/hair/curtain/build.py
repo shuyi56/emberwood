@@ -333,6 +333,8 @@ BACK_LOCK = 0.3
 
 
 SHARE_MM = 8.0
+FRAME_END_Z, FRAME_PIECE_MM = 0.020, 4.75      # h76: the jaw's height (m); a face-frame piece (mm), MEASURED
+FRAME_PIECES = False   # h76 tried: the tuft fanned out wider with 4.75 mm pieces; off
 # h74 (John on h73's front view, her left cheek circled: "Fill is too thin and get rid of the clumps here"). Front-of-ear
 # hair at the cheek (x 45 to 85, z 60 to 110 mm, y < 0): long hairs per 2 mm cell 49 in h71, 25 in h73 (her right 120 to
 # 62). Interpolate Curves averages its guides' lengths too, so every long hair that took a shared bang guide was cut to
@@ -402,7 +404,21 @@ def hair_layers(bpy, d, P=LAYERS):
         rr = np.random.default_rng(901)          # her left's draws (John's good side)
         keep = (rr.random(len(cr)) >= P['stray']).astype(float)
         cut = P['cut_frac'] * P['free_mm'] * rr.random(len(cr)) ** P['cut_pow'] / 1000
-        c0 = clump_index(cr, P['clump1']['mm'], 911); cut[np.unique(c0)] = 0.0
+        c0 = clump_index(cr, P['clump1']['mm'], 911)
+        # h76 (John: "Fix it properly so you can get the old bang shape"; the pale tuft at her cheek). The tuft was the
+        # face-frame layer's end, its hairs gathered into 24 mm locks (h52's lock size, measured on the long locks at
+        # the hem of layered2.png) and drawn to one point at the cheek: a few big tufts with gaps between them, so the
+        # fill read thin. On curtain.jpg the face frame's ends at the cheek break into pieces of one 4.75 mm grid tick
+        # or less (curtain.jpg 80..300 x 470..640 at 0.475 mm/px) over an unbroken mass. Hairs whose nearest guide
+        # ends above FRAME_END_Z (the jaw) are the face frame: their pieces are FRAME_PIECE_MM. MEASURED piece size.
+        from scipy.spatial import cKDTree
+        gl = [g[~np.isnan(g[:, 0])] for g in G]
+        _, gi = cKDTree(np.array([g[0] for g in gl])).query(cr)
+        frame = np.array([gl[k][-1, 2] for k in gi]) > FRAME_END_Z
+        if frame.any() and FRAME_PIECES:
+            fidx = np.where(frame)[0]
+            c0[fidx] = fidx[clump_index(cr[frame], FRAME_PIECE_MM, 912)]     # indices back into cr
+        cut[np.unique(c0)] = 0.0
         for k, key in enumerate(('clump1', 'clump2')):
             at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
             at.data.foreach_set('value', (c0 if k == 0 else clump_index(cr, P[key]['mm'], 921)).astype(np.int32))
