@@ -594,3 +594,15 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Seen:** 2 rejections on the fibre renderer (2026-12-07 10:12Z and 10:24Z, both by John). The first fix cured pixel aliasing visible at 3x zoom, so at normal size nothing changed, and the hair still read as smooth paint with thick rods.
 - **Spot:** The diff reports a renderer change with zoomed crops only.
 - **Fix:** Show the before and after at the size John views them, next to Blender's render of the same strands, and name the cause that shows at that size first.
+
+## R041 A hair change measured on the guides, then rebuilt rigid or in one cut and reverted
+
+- **Seen:** 10 rejections on the curtain bangs (2026-12-08 09:37Z to 2026-12-09 08:05Z, 7 by John). The twist fix (h46) measured only guide pairs and missed the built hair, where the front was one 3 to 9 mm sheet (09:48Z). A comb under the bang dragged the long hair wide and stringy (h77, 07:26Z), and a one-cut face frame drew the outer lines 30 to 45 mm outside the mass, rigid, with straight horizontal ends (h78, 08:05Z); both went back to h76. All 1956 bang hairs ending in one 10 mm band read as pale clumps (02:04Z).
+- **Spot:** The diff claims a hair fix from guide numbers, or changes how the whole front is cut or combed in one step.
+- **Fix:** Measure on the built hair with section cuts in the view John reported, keep the face frame hung under gravity, and change one stage at a time (lengths, then where the fall starts). Stagger the ends of a group so no 10 mm band holds them all.
+
+## R042 Eye parts carried from Blender into the creator, joined by displacing the old mesh
+
+- **Seen:** 14 rejections on the Warden's eyes (2026-12-08 10:05Z to 2026-12-09 08:25Z, 8 by John). Pressing the sculpt's lid skin back onto a globe shell tore it into ragged shelves and left lashes floating (14:42Z). A caruncle right in Blender was faceted in the creator, with lining wedges of 3.8 to 5.9 mm2 against 6.0 (01:08Z, 18:53Z), a loose strip of old lining ended at the outer corner (01:44Z), a crack stood between the plica and the white (02:19Z), and bigger eyeballs broke the join (08:25Z).
+- **Spot:** The diff moves or scales one eye part, or bends old lid vertices, without carrying the parts it joins.
+- **Fix:** Build lids as new shell geometry, drop old faces no longer joined to the head, scale the whole eye as one from the iris, and read the lining area off the built head in the creator before any render.
