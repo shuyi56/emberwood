@@ -1,0 +1,75 @@
+# Curtain bangs: the lifted hair rebuilt from one volume field (v01, v02)
+
+John, 2026-12-09: "Start a new rebuild for the hair redo foundations of how we draw the curves for the lifted hair,
+read extensively sources on how you get a full groom in hair nodes." Branch `claude/project-thread-clgtrp`, from h83
+(9eef819). Files for the runs: `/mnt/project-files/hair-rebuild/curtain-bangs/foundations-v/`.
+
+## What the groomers and the papers do
+
+| Source | What it says | What we take |
+| --- | --- | --- |
+| Blender Studio, "Procedural hair nodes" (studio.blender.org/blog/procedural-hair-nodes) | Edit the guides by hand; children, noise and clumps are node operations stacked on them, the guides kept intact. Several clump layers, each with its own guide map. | The guides carry all the styling; nodes only grow and break it up (as `docs/hair/blender-hair-tools.md`). |
+| Blender manual, Interpolate Hair Curves | `Follow Surface Normal` aligns the interpolated curves to the surface normal at their own root. | Our core Interpolate Curves node gets Guide Up and Point Up as (0, 0, 1), so children are pure translations. Measured: the angle between a child's scalp normal and its nearest guide's is 2 deg median, 5.4 deg at the 90th percentile, so with this guide density it is not what breaks the hair. Kept as is. |
+| Houdini, Hair Generate (`Blend in Skin Space`, `Influence Radius`, `Max Guide Angle`) | At 1, generated curves are rotated relative to the skin normal at their root. | Same conclusion as above. |
+| SideFX, "Crash course in character grooming" | Guides in three levels: tentpole guides for the flow, the outline of each element, then guides planted at even density inside it. Three clump layers: big with crossover, middle with strays, small. | The guide set must cover the whole scalp evenly, and every guide must be drawn by the same rule. |
+| SideFX, groom workflow and Guide Process | `Lift Guides` lifts curves off the skin or flattens them: lift is one operation on all guides, not drawn per guide. | The lift becomes one field. |
+| Epic, MetaHuman Groom Builder | Primary, secondary and tertiary clumps; flyaways, frizz and `Lift Spread` as separate guide processes. | Flyaways stay a process on the finished groom (h83's), lifted from the outer surface of the mass. |
+| Yuksel, Schaefer and Keyser 2009, "Hair Meshes" (SIGGRAPH Asia) | The hair is a volume of layers extruded from the scalp; every strand is traced through the layers by its root's coordinates, so strands never cross between layers. Flyaways are a separate strand group from the same volume. | The volume and its layer order come first; a guide is a path through it. |
+| Lee and Ko 2001, "Natural hairstyle modeling and animation" | Head-hull layers: hair from higher roots lies on the outer hulls, so the strands stack without crossing. | The stack order rule below. |
+| Choe and Ko 2005, statistical wisp model (US 7418371) | Volume from a density field: a joint that would overfill the field is bent out along its gradient; lower threshold, bigger volume. | The same idea, solved directly for the combed-from-a-part case. |
+| Cosmetology base control (state board study guides) | On-base 135 deg (most volume), half-base 90 deg (medium), off-base 45 deg below perpendicular (least). | The cap on how steeply a root may be lifted. |
+
+## The diagnosis of h83 (section cuts and gauges, `diag_lift.py`, `stack_order.py`)
+
+1. **The stack order is broken.** Wherever two long guides pass within 5 mm on the head, the one rooted nearer the
+   part should lie over the other. In h83, 18% of those pairs are the wrong way round (16% long against long, 43%
+   with a bang), 22% between z 150 and 230 mm. Interpolated children between two such guides are blends of a high
+   and a low line. That is the blown-up, layered look and why the seam patches (h72 to h77) kept moving the flaw.
+2. **No common lift.** Each guide family drew its own root arc: exit angles 0 to 62 deg (median 43), the peak
+   height anywhere from 16 to 59 mm along the guide, and the height wanders up and down over the first 90 mm
+   (`diag_h83.png`, third panel). Turn rates reach 58 deg per mm at the 90th percentile: kinks.
+3. **10% of the long guides start 10 mm or more off the skin**, away from their recorded root.
+4. The front outline sits 8 to 17 mm inside curtain.jpg's hair outline from the temple to the top (John chose the
+   medium lift at h38 and h39, so that gap is partly intended).
+
+## The new foundation: one lift field for every guide (`lift_field.py`)
+
+Each long guide keeps its root, its path over the scalp and everything below the head. Its height over the scalp
+while it lies on the head is redrawn by one rule:
+
+- **Stack order:** a hair rooted d0 from the part (geodesic over the skin), at a point d from the part, lies at the
+  fraction (d - d0) / d of the mass's thickness: `h_t = T(z) (1 - d0 / d)`. The part's own hair is the outer
+  surface; a hair rooted 60 mm out rises gently. DRAFT: the flow lines' spread over the dome is left out.
+- **Thickness T(z):** the medium lift John chose at h39 (`layers.shell_mm`), unchanged.
+- **Root exit:** the follicle's angle off the skin, 15 deg at the front hairline, 12.5 at the sides, 35 mid-scalp
+  (ranger-foundations.md 2). SOURCED.
+- **Base control caps the lift:** at most 90 deg off the skin (half-base, medium volume); within 12 mm of the part at
+  most 45 deg (off-base: hair at a part is directed away from it). Endpoints SOURCED, the 12 mm ramp EXPERIMENTAL.
+- **Brush radius:** the turn from the rise onto the layer is never tighter than a 1.5 in round brush (19 mm).
+  SOURCED. The height is steered along the guide with curvature bounded by 1/19 mm, so every guide is one smooth curve.
+- The guide hands back to its old line over its last 25 mm on the head, and is trimmed to its old length (the
+  layered cut is unchanged). EXPERIMENTAL lengths.
+
+Stages cached: head, collider, `part_dist` (the geodesic distance from the part, built once), `field`. Cold 12 s,
+the field alone 9 s. Gauges: `stack_order.py` (pairs the wrong way round), `diag_lift.py` (outline against the photo,
+vertex cut, lift profiles).
+
+## Rounds
+
+| Round | Change | Inverted pairs (long/long) | Exit deg p10/50/90 | Turn deg/mm p50/p90 | Seen on the renders |
+| --- | --- | --- | --- | --- | --- |
+| h83 | (baseline) | 18.0% (16.4%) | 0 / 43 / 62 | 9.4 / 58.4 | layered, puffed top |
+| v01 | lift field, half-base cap everywhere | 11.4% (9.5%) | 15 / 32 / 56 | 3.9 / 8.8 | a crest along the part and a tuft at the crown (rejection 598) |
+| v02 | part roots off-base, 45 deg | 11.4% (9.5%) | 15 / 32 / 55 | 3.9 / 8.8 | a round dome with a V groove at the part; a step at the crown in the side view (rejection 599) |
+
+Stopped after two rounds (stopping rule): the crown step is not a tuning fault. The field covers the top of the head;
+behind the crown and below the ear the guides are still h83's hang, a vertical column from the crown, so the redrawn
+top sits on it with a step. The 39% of inverted pairs that involve a bang are the bang guides, which v01 and v02 leave
+as they were.
+
+## Next
+
+1. The outer surface over the occiput from side_024b.jpg (refmeasure), and the back guides redrawn through the same
+   field, so the side view is one curve from brow over crown to nape.
+2. The bangs as the top layer of the front in the same field (the seam beside the bang).
+3. Flyaways lifted off the field's outer surface (`h_t` at d0 = 0) instead of each hair's own path.
