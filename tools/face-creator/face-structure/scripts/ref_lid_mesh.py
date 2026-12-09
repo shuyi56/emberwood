@@ -18,7 +18,8 @@ sl=np.r_[0,np.cumsum(np.hypot(*np.diff(np.r_[poly,poly[:1]],axis=0).T))]; N=240
 t=np.linspace(0,sl[-1],N,endpoint=False); P0=np.c_[np.interp(t,sl,np.r_[poly[:,0],poly[0,0]]),np.interp(t,sl,np.r_[poly[:,1],poly[0,1]])]
 if np.sum(P0[:,0]*np.roll(P0[:,1],-1)-np.roll(P0[:,0],-1)*P0[:,1])<0: P0=P0[::-1]
 tg=np.roll(P0,-1,0)-np.roll(P0,1,0); tg/=np.linalg.norm(tg,axis=1)[:,None]; nrm=np.c_[tg[:,1],-tg[:,0]]      # outward for counter-clockwise
-nrm=gaussian_filter1d(nrm,4,axis=0,mode='wrap'); nrm/=np.linalg.norm(nrm,axis=1)[:,None]      # (smoothed so the rings fan round the corners)
+cO=P0.mean(0); rad=P0-cO; rad/=np.linalg.norm(rad,axis=1)[:,None]
+nrm=gaussian_filter1d(rad,3,axis=0,mode='wrap'); nrm/=np.linalg.norm(nrm,axis=1)[:,None]      # (rings spread along rays from the opening's centre: the outline's own normals crossed at its sharp corners and the rings folded into gashes)
 im,io=np.argmin(P0[:,0]),np.argmax(P0[:,0]); xi,xo=P0[im,0],P0[io,0]; zi,zo=P0[im,1],P0[io,1]
 u=np.clip((P0[:,0]-xi)/(xo-xi),0,1); up=P0[:,1]>zi+(zo-zi)*u
 # ---- sections, mm (creator ORBIT_LIFE: margin_t 2.0, crease_d 0.5, fold_r 1.2, fold_k 0.6, fold_k_lo 0.8, tarsus_lo 4.0;
@@ -26,13 +27,15 @@ u=np.clip((P0[:,0]-xi)/(xo-xi),0,1); up=P0[:,1]>zi+(zo-zi)*u
 MT=2.0; FILM=0.06; SHOW=M['pretarsal_show']*IRIS; LOC=M['lower_crease_below_margin']*IRIS; CD=0.5; FR=1.2; FK=0.6
 taper=np.where(up, ss(0.0,0.35,u)*(0.5+0.5*ss(1.0,0.7,u)), 0.4+0.6*ss(0.0,0.2,u)*ss(1.0,0.8,u))
 lin=np.array([-3.0,-2.0,-1.2,-0.6,-0.25])      # lining rows, mm out behind the lid (negative: the lining side)
-skn=np.r_[0.0,0.25,0.5,0.8,np.arange(1.2,4.0,0.4),np.arange(4.0,10.0,0.6),np.arange(10.0,16.01,1.0)]
+skn=np.r_[0.0,0.25,0.5,0.8,np.arange(1.2,4.0,0.4),np.arange(4.0,9.0,0.6),np.arange(9.0,12.01,0.75)]
 def ballfront(x,z,r): q=r*r-x*x-z*z; return np.where(q>0,C[2]+np.sqrt(np.maximum(q,0)),np.nan)
 # the head's large forms: its skin's depth outside the opening, smoothed over 3 mm
 bs=np.full((H,W),-1e9); Ls=np.zeros((H,W),np.int8); raster(V,F,x0,x1,z0,z1,res,bs,1,Ls)
 mk=((Ls==1)&~O).astype(float); Tm=gaussian_filter(np.where(mk>0,bs,0),30)/np.maximum(gaussian_filter(mk,30),1e-6)
 Bm=np.where(Ls==1,bs,np.nan)
-def samp(A,x,z): return map_coordinates(np.nan_to_num(A,nan=-50),[(z1-z)/res-0.5,(x-x0)/res-0.5],order=1,mode='nearest')
+def samp(A,x,z):
+    a=map_coordinates(np.nan_to_num(A,nan=-1e3),[(z1-z)/res-0.5,(x-x0)/res-0.5],order=1,mode='nearest')
+    t=map_coordinates(Tm,[(z1-z)/res-0.5,(x-x0)/res-0.5],order=1,mode='nearest'); return np.where(a<-100,t,a)
 rows=[]
 for v in lin:      # the lining: on the ball, running back toward the fornix behind the lid
     p=P0+nrm*(-v)*0.5; rows.append(np.c_[p, np.nan_to_num(ballfront(p[:,0],p[:,1],R+FILM),nan=C[2]+0.0)-(-v)*0.3])
@@ -63,7 +66,8 @@ def sections(UP):
 # stood as a step at each corner)
 PS,YU,YO=sections(np.ones(N,bool)); _,YL,_=sections(np.zeros(N,bool))
 wu=ss(-1.5,1.5,P0[:,1]-(zi+(zo-zi)*u)); YN=wu*YU+(1-wu)*YL
-wo=ss(12.0,16.0,skn)[:,None]; YN=(1-wo)*YN+wo*YO
+js=np.searchsorted(skn,SHOW+FR+0.3); YN[js:]=gaussian_filter1d(YN[js-2:],1.2,axis=0,mode='nearest')[2:]      # (past the fold's roll, the rings' depths eased into each other: kinks between rings showed as terraces)
+wo=ss(8.5,12.0,skn)[:,None]; YN=(1-wo)*YN+wo*YO
 for j in range(len(skn)): rows.append(np.c_[PS[j],YN[j]])
 G=np.stack(rows)      # (rows, N, 3): x, up, forward
 nr=G.shape[0]; NV=G.reshape(-1,3); idx=np.arange(nr*N).reshape(nr,N)
@@ -72,7 +76,7 @@ NF=np.r_[np.c_[a.ravel(),bb.ravel(),e.ravel()],np.c_[a.ravel(),e.ravel(),c.ravel
 # ---- take the old lids out: the head's triangles whose centre lies within 15.5 mm of the outline (or inside it)
 from matplotlib import path as mpath
 cen=V[F].mean(1); pth=mpath.Path(P0); from scipy.spatial import cKDTree
-dn,_=cKDTree(P0).query(cen[:,:2]); inside=pth.contains_points(cen[:,:2]); keep=~(inside|(dn<15.5))
+outer=mpath.Path(G[-1,:,:2]); inside=outer.contains_points(cen[:,:2]); keep=~inside      # (the old skin inside the new mesh's outer ring taken out)
 F2=F[keep]
 d['skinV']=np.r_[V,NV].astype(np.float32); d['skinF']=np.r_[F2,NF+len(V)].astype(np.int32)
 np.savez_compressed(sys.argv[2],**d); np.save(sys.argv[2].replace('.npz','_grid.npy'),G)
