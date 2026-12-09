@@ -28,7 +28,7 @@ EV = E - o; EB = TE[(TE < nb).all(1)]; EB = EB[(EV[EB][:, :, 2] > a.ball_front).
 # iris and pupil: angle off the axis from the globe's centre through the apex
 ax = (apx - C) / np.linalg.norm(apx - C); rv = ball - C; rv /= np.linalg.norm(rv, axis=1, keepdims=True)
 ang = np.degrees(np.arccos(np.clip(rv @ ax, -1, 1)))      # (limbus 5.85 mm on a 12 mm ball: 29.2 degrees)
-limb = np.degrees(np.arcsin(min(5.85 / R, 1.0))); pup = np.degrees(np.arcsin(1.9 / R))      # (pupil 3.8 mm across, ordinary room light)
+limb = np.degrees(np.arcsin(5.85 / 12.0)); pup = np.degrees(np.arcsin(1.9 / 12.0))      # (as angles: the iris and pupil scale with the ball, as the creator's eyeScale scales them)      # (pupil 3.8 mm across, ordinary room light)
 carU = {}
 if a.car_table:
     import base64
