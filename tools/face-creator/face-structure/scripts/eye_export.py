@@ -12,7 +12,7 @@ import json
 import numpy as np
 ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('out')
 ap.add_argument('--w', type=float, default=46.0); ap.add_argument('--h', type=float, default=38.0); ap.add_argument('--back', type=float, default=30.0)
-ap.add_argument('--ball-front', type=float, default=-8.0, help='keep the ball forward of this, mm from the apex: the socket hides the rest')
+ap.add_argument('--ball-front', type=float, default=-16.0, help='keep the ball forward of this, mm from the apex: the socket hides the rest. (-8 cut the ball where it shows at the outer corner, John 2026-12-09)')
 ap.add_argument('--caruncle', type=int, default=493)
 a = ap.parse_args(); MM = 219 / 8.6
 D = json.load(open(a.dump)); H = D[0]; P = np.array(H['pos']).reshape(-1, 3) * MM; T = np.array(H['idx']).reshape(-1, 3)
