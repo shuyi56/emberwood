@@ -92,6 +92,12 @@ def build(E):
     col = eye_colours(E['ballAng'], float(E['limbus']), float(E['pupil']))
     ca = ball.data.color_attributes.new('eye', 'FLOAT_COLOR', 'POINT'); ca.data.foreach_set('color', np.c_[col, np.ones(len(col))].astype(np.float32).ravel())
     car = mesh_object('caruncle', to_b(E['carV']), E['carF'])
+    # (the caruncle pink, the plica paler: a translucent fold of the conjunctiva over the white, so in a photo only the
+    # caruncle reads pink. Blend by the cage's tint U, 0.5 to 0.9. Plica colour EXPERIMENTAL, between the caruncle and the sclera)
+    u = np.asarray(E['carU'], float) if 'carU' in E else np.zeros(len(E['carV']))
+    t = np.clip((u - 0.5) / 0.4, 0, 1); t = t * t * (3 - 2 * t)
+    cc = np.array([0.78, 0.40, 0.38])[None] * (1 - t[:, None]) + np.array([0.80, 0.64, 0.60])[None] * t[:, None]
+    cca = car.data.color_attributes.new('car', 'FLOAT_COLOR', 'POINT'); cca.data.foreach_set('color', np.c_[cc, np.ones(len(cc))].astype(np.float32).ravel())
     return dict(skin=skin, ball=ball, car=car)
 
 
@@ -115,7 +121,7 @@ def scene(E):
     O = build(E)
     M = dict(clay=dict(skin=material('clay skin', (0.62, 0.62, 0.60), 0.75), ball=material('clay ball', (0.70, 0.70, 0.68), 0.75), car=material('clay caruncle', (0.62, 0.62, 0.60), 0.75)),
              colour=dict(skin=material('skin', (0.72, 0.52, 0.42), 0.55, sss=0.15), ball=material('eye', None, 0.08, vcol='eye', coat=1.0),
-                         car=material('caruncle', (0.78, 0.40, 0.38), 0.25, sss=0.2)))
+                         car=material('caruncle', None, 0.25, vcol='car', sss=0.2)))
     sun = bpy.data.lights.new('key', 'SUN'); sun.energy = 3.2; sun.angle = math.radians(10); so = bpy.data.objects.new('key', sun); sc.collection.objects.link(so)
     so.rotation_euler = (math.radians(50), 0, math.radians(-25))      # (from above, the viewer's left: the brow shades the lid)
     fl = bpy.data.lights.new('fill', 'SUN'); fl.energy = 0.8; fo = bpy.data.objects.new('fill', fl); sc.collection.objects.link(fo); fo.rotation_euler = (math.radians(75), 0, math.radians(40))
