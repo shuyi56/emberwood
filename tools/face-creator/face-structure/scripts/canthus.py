@@ -175,6 +175,19 @@ def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
     return out, PTn, info, keepT, newside
 
 
+def _detached(T, keepT, NF):
+    """old faces (T[keepT]) in pieces that no longer touch the head's grid (negative indices) through the kept and new
+    faces: True per face of T"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    A = np.vstack([T[keepT], NF]); off = -A.min() + 1 if A.min() < 0 else 0; B = A + off      # (grid points first, then the piece's own)
+    n = int(B.max()) + 1; E = np.r_[B[:, [0, 1]], B[:, [1, 2]], B[:, [2, 0]]]
+    _, lab = connected_components(coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)), directed=False)
+    joined = np.zeros(lab.max() + 1, bool); joined[np.unique(lab[B[A < 0]])] = True
+    out = np.zeros(len(T), bool); k = np.where(keepT)[0]; out[k] = ~joined[lab[B[:len(k), 0]]]
+    return out
+
+
 def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
     from scipy.spatial import Delaunay
     from collections import Counter
@@ -284,6 +297,12 @@ def remesh(PP, PT, design, G, STEP=0.3, LAT=0.45, OFF=0.04):
         old_sign = np.sign(np.median(w2(T[R], P)))
         ws = w2(F, P); F = np.where((ws != old_sign)[:, None], F[:, [0, 2, 1]], F)
         keepT[R] = False; new_faces.append(F); sides.append(side); added += len(F)
+    if G.get('model') and new_faces:
+        # (John 2026-12-09, "top lid ends in a weird spot": the old lid's lining, kept above because it is not on the front
+        # sheet, was left as loose strips once the old lids round it went: one 18 mm long along the upper lid, standing up
+        # to 2 mm in front of the cornea's apex and ending at the outer corner, one 9 mm under the lower lid. The modelled
+        # corner brings its own lining, so any old piece no longer joined to the head is dropped)
+        dt = _detached(T, keepT, np.vstack(new_faces)); keepT &= ~dt; print('    loose pieces of the old lids dropped: %d faces' % int(dt.sum()))
     T2 = np.vstack([T[keepT]] + new_faces) if new_faces else T
     # unused points stay in P (harmless), so the grid indices (negative) and every other index are unchanged
     return P, T2, int(added), keepT, (np.concatenate([np.full(len(f), sd) for f, sd in zip(new_faces, sides)]) if new_faces else np.zeros(0))
