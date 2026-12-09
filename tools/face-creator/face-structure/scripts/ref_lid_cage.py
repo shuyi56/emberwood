@@ -4,7 +4,7 @@
 # (Catmull and Clark 1978), so the limit surface is evaluated directly; a crease is a ring repeated three times (the spline
 # then passes through it as a sharp line). python3 lidcage.py IN.npz OUT.npz
 import sys, json, numpy as np
-sys.path.insert(0,'/tmp/wf/cusp'); from zbuf import raster
+sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__))); from zbuf import raster
 from scipy.ndimage import binary_fill_holes, label, gaussian_filter, map_coordinates, gaussian_filter1d
 from matplotlib import path as mpath
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
@@ -140,7 +140,7 @@ for j,(ru,rl) in enumerate(zip(U,Lo)):
     if ru[0] in ('lin','skin'): net[j]=net[j].copy(); net[j][:,2]=g1(net[j][:,2],1.5,mode='wrap')
 # ---- Catmull-Clark on the cage (3 levels), with the margin's two rings creased and the two canthi as corner vertices, so
 # the corners come to points while everything else smooths (DeRose, Kass and Truong 1998; Blender's edge and vertex creases)
-sys.path.insert(0,'/tmp/wf/sc'); from ccsub import subdivide
+from ccsub import subdivide
 NG=np.array(net); nrg=NG.shape[0]; Vc=NG.reshape(-1,3); vid=lambda r,k: r*K+(k%K)
 Qc=np.array([[vid(r,k),vid(r,k+1),vid(r+1,k+1),vid(r+1,k)] for r in range(nrg-1) for k in range(K)])
 sharp=set()
