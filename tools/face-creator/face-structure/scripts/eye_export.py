@@ -11,7 +11,8 @@ import argparse
 import json
 import numpy as np
 ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('out')
-ap.add_argument('--w', type=float, default=30.0); ap.add_argument('--h', type=float, default=26.0); ap.add_argument('--back', type=float, default=22.0)
+ap.add_argument('--w', type=float, default=46.0); ap.add_argument('--h', type=float, default=38.0); ap.add_argument('--back', type=float, default=30.0)
+ap.add_argument('--ball-front', type=float, default=-8.0, help='keep the ball forward of this, mm from the apex: the socket hides the rest')
 ap.add_argument('--caruncle', type=int, default=493)
 a = ap.parse_args(); MM = 219 / 8.6
 D = json.load(open(a.dump)); H = D[0]; P = np.array(H['pos']).reshape(-1, 3) * MM; T = np.array(H['idx']).reshape(-1, 3)
@@ -20,9 +21,9 @@ nb = len(E) - a.caruncle; ball = E[:nb]
 apx = ball[np.argmax(ball[:, 2])]
 Q = ball[ball[:, 2] < apx[2] - 3]; A = np.c_[2 * Q, np.ones(len(Q))]; c = np.linalg.lstsq(A, (Q ** 2).sum(1), rcond=None)[0]; C = c[:3]; R = float(np.sqrt(c[3] + C @ C))
 o = apx.copy()
-Cn = P[T].mean(1) - o; keep = (np.abs(Cn[:, 0]) < a.w / 2) & (np.abs(Cn[:, 1] - 1.0) < a.h / 2) & (Cn[:, 2] > -a.back)
+Cn = P[T].mean(1) - o; keep = ((Cn[:, 0] / (a.w / 2)) ** 2 + ((Cn[:, 1] - 1.0) / (a.h / 2)) ** 2 < 1) & (Cn[:, 2] > -a.back)      # (an oval, so the cut edge is smooth)
 Tk = T[keep]; u, inv = np.unique(Tk, return_inverse=True); SV = P[u] - o; SF = inv.reshape(-1, 3)
-EV = E - o; EB = TE[(TE < nb).all(1)]; EC = TE[(TE >= nb).all(1)] - nb
+EV = E - o; EB = TE[(TE < nb).all(1)]; EB = EB[(EV[EB][:, :, 2] > a.ball_front).any(1)]; EC = TE[(TE >= nb).all(1)] - nb
 # iris and pupil: angle off the axis from the globe's centre through the apex
 ax = (apx - C) / np.linalg.norm(apx - C); rv = ball - C; rv /= np.linalg.norm(rv, axis=1, keepdims=True)
 ang = np.degrees(np.arccos(np.clip(rv @ ax, -1, 1)))      # (limbus 5.85 mm on a 12 mm ball: 29.2 degrees)

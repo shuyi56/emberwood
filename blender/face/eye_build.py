@@ -97,12 +97,13 @@ def build(E):
 
 VIEWS = {      # azimuth (degrees, + toward the temple), elevation, the point looked at (mm from the apex), width in mm
     'front': dict(az=0, el=0, at=(0.0, 1.0, -4.0), w=34),
+    'wide': dict(az=20, el=5, at=(2.0, 2.0, -8.0), w=50),
     'three_quarter_temple': dict(az=40, el=0, at=(1.0, 1.0, -5.0), w=34),
     'three_quarter_nose': dict(az=-30, el=0, at=(-1.0, 1.0, -5.0), w=34),
-    'profile': dict(az=88, el=0, at=(2.0, 1.0, -7.0), w=34),
+    'profile': dict(az=88, el=0, at=(4.0, 2.0, -9.0), w=44),
     'from_above': dict(az=10, el=40, at=(0.0, 0.0, -5.0), w=34),
 }
-QUICK = ('front', 'three_quarter_temple', 'profile')
+QUICK = ('front', 'three_quarter_temple', 'profile', 'wide')
 LOOKS = ('clay', 'colour')
 
 
