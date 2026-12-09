@@ -114,6 +114,8 @@ LOCK_WISP = dict(tip_mm=1.0, cut_frac=0.35, free_mm=60.0, cut_pow=2.0, stray=0.0
 # hairs are pushed back out (2.1 to 3.5 mm at the tip). The clump goes before the cut, so hairs end along the piece.
 SHARP = dict(clump1=dict(mm=9.0, factor=1.0, shape=0.6, tip_mm=0.5), clump2=dict(mm=3.0, factor=0.5, shape=0.6, tip_mm=0.3),
              cut_frac=0.35, free_mm=60.0, cut_pow=2.0, stray=0.08)
+# h74 round 2 (tried, reverted): the bang's tip pieces gathered half way (clump1 factor 0.5) and a shorter stagger
+# (cut_frac 0.15). The tips fanned out past the cheek's outline and read paler: the gather was holding them together.
 # h25: the h24 front lock (front_r 5) curled back up inside the curtain; off. The front flicks are front_locks.py.
 # h22, John on h21: "more upwards flick". The locks' end turn doubled, 35 -> 70 deg over the same 30 mm (a quarter turn
 # of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
@@ -331,6 +333,41 @@ BACK_LOCK = 0.3
 
 
 SHARE_MM = 8.0
+# h74 (John on h73's front view, her left cheek circled: "Fill is too thin and get rid of the clumps here"). Front-of-ear
+# hair at the cheek (x 45 to 85, z 60 to 110 mm, y < 0): long hairs per 2 mm cell 49 in h71, 25 in h73 (her right 120 to
+# 62). Interpolate Curves averages its guides' lengths too, so every long hair that took a shared bang guide was cut to
+# the bang's length and given its flick at the cheek: half the fill there ended at the bang's tip, in flicked tufts
+# (the clumps). The long hair needs the bang's path and depth, not its end: a shared guide is now the bang's curve less
+# its flick (guides.FLICK_MM, 18 mm), then the nearest long guide from that length on, moved onto the bang's end with
+# the offset easing off over BANG_CARRY_MM (layers.py), as the face frame carries the fringe's sweep (Sam Villa).
+FLICK_M, CARRY_M = 0.018, 0.080
+
+
+def share_guides(d, sd, bidx, G):
+    """Bang guides bidx extended down as long hair (see FLICK_M). Returns a list of one (n, m, 3) NaN-padded array."""
+    from scipy.spatial import cKDTree
+    lg = [g[~np.isnan(g[:, 0])] for g in G]
+    lt = cKDTree(np.array([g[0] for g in lg]))
+    out = []
+    for b in bidx:
+        B = d['guides'][b]; B = B[~np.isnan(B[:, 0])]
+        sb = np.r_[0, np.cumsum(np.linalg.norm(np.diff(B, axis=0), axis=1))]
+        keep = sb <= max(sb[-1] - FLICK_M, 0.5 * sb[-1]); B = B[keep]; Lb = sb[keep][-1]
+        Lg = lg[lt.query(B[0])[1]]
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Lg, axis=0), axis=1))]
+        k = int(np.searchsorted(sl, Lb))
+        tail = Lg[k:]
+        if len(tail) > 1:
+            st = sl[k:] - sl[k]
+            tail = tail + (B[-1] - tail[0])[None] * np.exp(-st / CARRY_M)[:, None]
+            B = np.r_[B, tail[1:]]
+        out.append(B)
+    m = max(G.shape[1], max(len(c) for c in out))
+    A = np.full((len(out), m, 3), np.nan)
+    for i, c in enumerate(out): A[i, :len(c)] = c
+    if G.shape[1] < m:
+        return [A]          # caller pads below
+    return [A]
 
 
 def hair_layers(bpy, d, P=LAYERS):
@@ -351,10 +388,13 @@ def hair_layers(bpy, d, P=LAYERS):
         # the long hair's, by the same nearest-root weights Interpolate Curves uses everywhere. SHARE_MM EXPERIMENTAL.
         from scipy.spatial import cKDTree
         bsel = np.where((d['side'] == sd) & (d['part'] == 0))[0]
+        G = d['guides'][sel]
         if len(bsel) and len(cr):
             dist, _ = cKDTree(cr).query(d['roots'][bsel])
-            sel[bsel[dist < SHARE_MM / 1000]] = True
-        gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
+            A = share_guides(d, sd, bsel[dist < SHARE_MM / 1000], G)[0]
+            m = max(G.shape[1], A.shape[1]); Gp = np.full((len(G) + len(A), m, 3), np.nan)
+            Gp[:len(G), :G.shape[1]] = G; Gp[len(G):, :A.shape[1]] = A; G = Gp
+        gob = curves(bpy, nm, G, 0.00004, hm)
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
         # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
         # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
