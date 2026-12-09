@@ -165,6 +165,45 @@ def curl_ends(N, Lk, geo, sd, c, weight=None):
     return spn.outputs[0]
 
 
+# h82 (John: "How do you give the roots well defined lines like the reference", then "Yes"). On curtain.jpg the hair
+# leaves the part in parallel comb bands with a light/dark step between them; ours scattered every root evenly and
+# clumped only toward the tips (Shape 0.5 to 0.6), so the top read as an even haze. Measured on curtain.jpg (rows y 250
+# to 300 just below the part, both sides, 1.74 px per mm): band spacing 4.9 to 6.9 mm along the row (about 5 mm across
+# the flow), luminance contrast between bands 7 to 12 levels of about 150 (std, 5 to 8%). So every root joins a comb
+# band COMB_MM across that gathers it COMB_FACTOR of the way along its whole length (Clump Hair Curves, Shape 0:
+# constant influence), and each band carries one tone, the hair colour scaled by 1 +- COMB_TONE / 2 (a uniform draw
+# of width 0.24 has a std of 7%). Spacing and contrast MEASURED; the factor EXPERIMENTAL. Real hair varies in melanin
+# from lock to lock (Principled Hair's Random Color input is per hair; here it is per band, so a band reads as one).
+COMB_MM, COMB_FACTOR, COMB_SHAPE, COMB_TONE = 5.0, 0.35, 0.0, 0.24
+# round 2: Shape 0 moved the roots too (constant influence from the root), so the part's edge broke into teeth with
+# scalp between the bands. A hair leaves its own follicle and the comb gathers it a few mm out: Shape 0.1 (influence
+# t^0.11, two thirds of the gather 2% along the hair, none at the root).
+COMB_SHAPE = 0.1
+
+
+def comb_attrs(me, cr, seed):
+    ci = clump_index(cr, COMB_MM, seed)
+    u = np.random.default_rng(seed + 1).random(len(cr))
+    at = me.attributes.new('comb_idx', 'INT', 'POINT'); at.data.foreach_set('value', ci.astype(np.int32))
+    at = me.attributes.new('band', 'FLOAT', 'POINT'); at.data.foreach_set('value', u[ci].astype(np.float32))
+
+
+def comb_lines(N, Lk, groups, o, mm):
+    """After Interpolate Curves: keep each hair's band tone on the curve, and gather it onto its comb band."""
+    def nattr(name, typ='FLOAT'):
+        na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+    st = N.new('GeometryNodeStoreNamedAttribute'); st.data_type = 'FLOAT'; st.domain = 'CURVE'; st.inputs['Name'].default_value = 'band'
+    Lk.new(o, st.inputs['Geometry']); Lk.new(nattr('band'), st.inputs['Value']); o = st.outputs[0]
+    cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
+    for kk, v in {'Shape': COMB_SHAPE, 'Tip Spread': 0.0, 'Guide Distance': COMB_MM * mm, 'Existing Guide Map': False,
+                  'Preserve Length': False, 'Seed': 960}.items():
+        cn.inputs[kk].default_value = v
+    Lk.new(o, cn.inputs[0])
+    fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = COMB_FACTOR; Lk.new(nattr('keep'), fm.inputs[1])
+    Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('comb_idx', 'INT'), cn.inputs['Guide Index'])
+    return cn.outputs[0]
+
+
 def clump_index(cr, spacing_mm, seed):
     """Each root's clump centre (an index into cr): centres picked greedily at least spacing_mm apart (seeded order),
     every root joined to its nearest. Explicit, because the hair group's own guide map (from Guide Distance) clumped
@@ -251,6 +290,7 @@ def hair_bangs(bpy, d, P=HAIR):
             c0 = clump_index(cr, SHARP['clump1']['mm'], 700 + (sd > 0)); cut[np.unique(c0)] = 0.0      # centre hairs keep their length
         for an, vals in (('lock_w', lw), ('lock_guide', lg), ('lock_cut', cut), ('keep', keep)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
+        comb_attrs(me, cr, 950 + (sd > 0))                                   # h82
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
         t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -268,7 +308,7 @@ def hair_bangs(bpy, d, P=HAIR):
             for k, v in vals.items():
                 n.inputs[k].default_value = v
             Lk.new(src, n.inputs[0]); return n.outputs[0]
-        o = ic.outputs['Curves']
+        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm)            # h82
         SH = SHARP
         def nattr0(name):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
@@ -430,6 +470,7 @@ def hair_layers(bpy, d, P=LAYERS):
         lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
         for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
+        comb_attrs(me, cr, 955)                                              # h82 (one seed: mirrored sides)
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
         t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -444,7 +485,7 @@ def hair_layers(bpy, d, P=LAYERS):
         ic.inputs['Max Neighbors'].default_value = P['neighbors']
         def nattr(name, typ='FLOAT'):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
-        o = ic.outputs['Curves']
+        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm)            # h82
         for k, key in enumerate(('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
@@ -558,7 +599,12 @@ def apply_hair_color(bpy, hexcol):
     out = [n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'][0]
     hb = nt.nodes.new('ShaderNodeBsdfHairPrincipled')
     hb.parametrization = 'COLOR'
-    hb.inputs['Color'].default_value = (*lin, 1)
+    at = nt.nodes.new('ShaderNodeAttribute'); at.attribute_type = 'GEOMETRY'; at.attribute_name = 'band'      # h82
+    mr = nt.nodes.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value = 1 - COMB_TONE / 2; mr.inputs['To Max'].default_value = 1 + COMB_TONE / 2
+    nt.links.new(at.outputs['Fac'], mr.inputs['Value'])
+    mx = nt.nodes.new('ShaderNodeVectorMath'); mx.operation = 'SCALE'; mx.inputs[0].default_value = lin
+    nt.links.new(mr.outputs['Result'], mx.inputs['Scale'])
+    nt.links.new(mx.outputs['Vector'], hb.inputs['Color'])
     hb.inputs['Roughness'].default_value = 0.3; hb.inputs['Radial Roughness'].default_value = 0.3
     hb.inputs['Coat'].default_value = 0.0; hb.inputs['IOR'].default_value = 1.55
     nt.links.new(hb.outputs[0], out.inputs['Surface'])
