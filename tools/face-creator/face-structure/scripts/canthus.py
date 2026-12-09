@@ -151,8 +151,6 @@ def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
         cage = CM.cage_full(design, G, look, lambda x: walls(xs, zs, dep, x, zc=46.3), Hf, globe)
         G['model'] = dict(cage=cage, patch=model.get('patch'))
         extra = dict(dgrid=dgrid, cage=cage, hollow=hinfo, G={k: float(v) for k, v in G.items() if k not in ('front', 'model')})
-        wcar = lambda x: walls(xs, zs, dep, x, zc=46.3)
-        car = CM.caruncle_cage(G, wcar, Hf, globe); extra['car'] = car; extra['cartab'] = CM.caruncle_table(car, model.get('car_patch'), G, wcar, Hf, globe)
     out, PTn, nnew, keepT, newside = remesh(out, PT, design, G)
     info = dict(x_corner=round(float(xE), 2), z_corner=round(float(zE), 2), en_en=round(2 * float(xE), 1),
                 angle=round(float(np.degrees(au + al)), 1), margins_at_X0=[round(float(zu0), 2), round(float(zl0), 2)],
@@ -160,6 +158,15 @@ def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
                 moved=int((push > 0.01).sum()), max_push=round(float(push.max()), 2), snapped=int(snapped.sum()), raised=int((raise_ > 0.01).sum()), max_raise=round(float(raise_.max()), 2), lips_X0=[round(float(lipU), 2), round(float(lipL), 2)])
     info['remeshed_faces'] = nnew
     if extra is not None:
+        # the caruncle, on the finished corner: the lining under it is read off the built mesh (the +x eye), since near the
+        # ball the lining is the lids' back faces, in front of the floor the cage was given
+        import canthus_model as CM
+        Tf = PTn[(PTn >= 0).all(1)]; xl_, zl_, dl_ = _front(out, Tf, xE - 1.5, xE + 9.0, zE - 7.0, zE + 7.0, 0.05); dl_ = np.where(dl_ < -1e8, np.nan, dl_)
+        def lining(xq, zq):
+            i = np.clip(np.round((np.asarray(xq, float) - xl_[0]) / (xl_[1] - xl_[0])).astype(int), 0, len(xl_) - 1); j = np.clip(np.round((np.asarray(zq, float) - zl_[0]) / (zl_[1] - zl_[0])).astype(int), 0, len(zl_) - 1)
+            return dl_[j, i]
+        wcar = lambda x: walls(xs, zs, dep, x, zc=46.3)
+        car = CM.caruncle_cage(G, wcar, Hf, globe, lining); extra['car'] = car; extra['cartab'] = CM.caruncle_table(car, model.get('car_patch'), G, wcar, Hf, globe, lining)
         ip = []
         for sd in (1, -1):      # (which of the new faces are the modelled patch: the last of each side's block)
             nb = int((newside == sd).sum()); npch = G['model']['npatch'].get(sd, 0); ip += [False] * (nb - npch) + [True] * npch
