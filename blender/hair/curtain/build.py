@@ -330,6 +330,9 @@ LAYERS = dict(neighbors=4, clump1=dict(mm=24.0, factor=1.0, shape=0.6, tip_mm=0.
 BACK_LOCK = 0.3
 
 
+SHARE_MM = 8.0
+
+
 def hair_layers(bpy, d, P=LAYERS):
     want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
     groups = {g.name: g for g in bpy.data.node_groups if g.name in want}
@@ -339,8 +342,19 @@ def hair_layers(bpy, d, P=LAYERS):
         sel = (d['side'] == sd) & (d['part'] == 1)
         if not sel.any():
             continue
-        gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         cr = d['layer_roots'][d['layer_side'] == sd]
+        # h73 (John chose "Share guides at the bang's edge" after h72's diagnosis). The bangs and the long hair were two
+        # hair systems, each grown only from its own guides, so the long hair next to the bang took the mean of long
+        # guides lying 10 to 20 mm further back and the temple showed through the seam in 3/4. A scalp has one root
+        # field: the bang's outermost guides (rooted within SHARE_MM, two guide spacings, of a long-hair root) now
+        # guide the long hair too, so a hair rooted at the bang's edge takes the bang's sweep and depth blended with
+        # the long hair's, by the same nearest-root weights Interpolate Curves uses everywhere. SHARE_MM EXPERIMENTAL.
+        from scipy.spatial import cKDTree
+        bsel = np.where((d['side'] == sd) & (d['part'] == 0))[0]
+        if len(bsel) and len(cr):
+            dist, _ = cKDTree(cr).query(d['roots'][bsel])
+            sel[bsel[dist < SHARE_MM / 1000]] = True
+        gob = curves(bpy, nm, d['guides'][sel], 0.00004, hm)
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
         # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
         # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
