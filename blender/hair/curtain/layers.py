@@ -453,6 +453,15 @@ EDGE_HUG, EDGE_HUG_MM, EDGE_TUCK_MM, EDGE_LEAVE = 0.15, 20.0, 1.5, 0.4          
 # (diagnosis above behind_bangs). The face frame carries the fringe's sweep to its end (Sam Villa), so they now stay
 # on the bang's path and depth to its end.
 EDGE_LEAVE = 0.0
+# h81 (John: "Go back to reference without the tuft there a while ago and figure out what caused it", "work
+# backwards"). The cheek's front view from h68 to h76: up to h71 the bang's end shows as a small light streak inside
+# the hair; from h72 a pale fan sticks out past it. Long hair in front of the cheek beyond the bang's tips (x > 105,
+# z 30 to 100, y < -20 mm): h71 1,899 points, h72 6,127, h76 5,443; h76 without the shared bang guides 6,127, without
+# the forward pull 7,384, with h71's EDGE_LEAVE 0.4 1,558. So h72's EDGE_LEAVE 0 made it: the edge lines rode the bang
+# to its tip and carried on past it. But 0.4 reopens the temple slit h72 closed (front 3/4: 382 skin cells against
+# 52, all at z 110 to 185 mm). The slit and the tuft are at different heights, so the edge lines now hold the bang's
+# path down to EDGE_HOLD_Z (below the slit) and leave it over the bang's remaining run, by height. Heights MEASURED.
+EDGE_HOLD_Z_MM = 110.0
 
 
 def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=None):
@@ -481,7 +490,8 @@ def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=No
             Bc = gb + (e - rb)[None] * h[:, None]
             Rh, r = col.head_r(gb - GD.HC); cb = np.maximum(r - Rh - EDGE_TUCK_MM * MM, 1 * MM)
             n = min(len(Bc), len(C)); L = s_b[n - 1]
-            t = np.clip((s_b[:n] - (1 - EDGE_LEAVE) * L) / max(EDGE_LEAVE * L, 1e-9), 0, 1) if EDGE_LEAVE > 0 else np.zeros(n)
+            zt, zb = EDGE_HOLD_Z_MM * MM, float(gb[n - 1, 2])                          # h81: leave by height
+            t = np.clip((zt - gb[:n, 2]) / max(zt - zb, 1e-9), 0, 1)
             wb = 1 - t * t * (3 - 2 * t)
             tail = C[n:]
             if len(tail):                                # h72: past the bang's end, its offset eases off along the line
