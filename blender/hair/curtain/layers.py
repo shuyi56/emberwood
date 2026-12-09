@@ -1016,6 +1016,53 @@ def behind_bangs(col, G, bangs):
     return out
 
 
+# h77 (John chose "Comb the flow under the bang" after h76's diagnosis). At her left cheek (front view, x 85 to 125,
+# z 50 to 90 mm) the bang's ends ran out 13 deg below horizontal (direction spread 4 deg) across long hair falling at
+# 70 deg (spread 14, 90th 37): a 60 deg crossing that caught the light as a separate pale streak, and every loosening
+# of the clumps fanned it out. A cut lays the face frame under the fringe and combs it on along the fringe's sweep
+# (Sam Villa's face-frame and fringe sections; the rule behind_bangs already follows for depth): the hair under a bang's
+# end leaves along the bang's direction there and only then falls. So each long-hair point in front of the head takes
+# the direction of the nearest bang point in the front view, fully within COMB_NEAR_MM of the bang and fading over
+# COMB_FADE_MM beyond it (below a bang's tip that fade is the hair turning from the sweep back to its fall), and the
+# strand is rebuilt from its root with its own segment lengths. EXPERIMENTAL distances.
+COMB_NEAR_MM, COMB_FADE_MM = 6.0, 24.0
+# round 2: at full weight the strands ran along the bang's whole end, out to x 140 mm, and carried everything below
+# 30 to 40 mm wide (front view: wings at the cheek, ends strewn on the shoulders). The comb now turns a strand at most
+# COMB_MAX of the way to the bang's direction and fades over COMB_FADE2_MM, and stops once the strand has gone
+# COMB_RUN_MM along under the bang, so it leaves along the sweep and falls. EXPERIMENTAL.
+COMB_MAX, COMB_FADE2_MM, COMB_RUN_MM = 0.6, 12.0, 25.0
+
+
+def comb_under_bangs(col, G, bangs):
+    from scipy.spatial import cKDTree
+    Bp, Bt = [], []
+    for b in bangs:
+        t = np.gradient(b, axis=0); t /= np.linalg.norm(t, axis=1)[:, None] + 1e-12
+        Bp.append(b); Bt.append(t)
+    Bp = np.concatenate(Bp); Bt = np.concatenate(Bt)
+    tree = cKDTree(Bp[:, [0, 2]])
+    out = []
+    for C in G:
+        if len(C) < 4 or not (C[:, 1] < 0).any():
+            out.append(C); continue
+        dd, j = tree.query(C[:, [0, 2]])
+        w = np.clip(1 - (dd / MM - COMB_NEAR_MM) / COMB_FADE2_MM, 0, 1); w = w * w * (3 - 2 * w)
+        w *= (C[:, 1] < 0) * COMB_MAX
+        run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1) * (w[1:] > 0.05))] / MM
+        w *= np.clip(1 - (run - COMB_RUN_MM) / 10.0, 0, 1)
+        if w.max() < 1e-3:
+            out.append(C); continue
+        for _ in range(4):                               # no kinks where the comb starts and stops
+            w[1:-1] = 0.5 * w[1:-1] + 0.25 * (w[:-2] + w[2:])
+        T = np.diff(C, axis=0); l = np.linalg.norm(T, axis=1); T /= l[:, None] + 1e-12
+        tb = Bt[j[:-1]]; tb = tb * np.sign(np.sum(tb * T, axis=1) + 1e-9)[:, None]
+        ws = 0.5 * (w[:-1] + w[1:])
+        Tn = (1 - ws)[:, None] * T + ws[:, None] * tb; Tn /= np.linalg.norm(Tn, axis=1)[:, None] + 1e-12
+        P = np.r_[C[:1], C[0] + np.cumsum(Tn * l[:, None], axis=0)]
+        out.append(col.push(P, 3 * MM))
+    return out
+
+
 def under_bangs(col, G, bangs):
     from scipy.spatial import cKDTree
     B = np.concatenate(bangs)
@@ -1492,7 +1539,9 @@ def main():
     G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(GD.Collider.push), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
     BG = [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]]
-    G = behind_bangs(col, under_bangs(col, G, BG), BG)
+    # h77: combed along the bang's sweep first, then held behind the bang (combed after, 12% of the 3/4 overlap had the
+    # long hair in front of the bang, against 6%)
+    G = behind_bangs(col, under_bangs(col, comb_under_bangs(col, G, BG), BG), BG)
     d = dict(np.load(a.bangs)); d['guides'] = bz['guides']
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
