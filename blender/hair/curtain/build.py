@@ -121,6 +121,8 @@ SHARP = dict(clump1=dict(mm=9.0, factor=1.0, shape=0.6, tip_mm=0.5), clump2=dict
 # of a 2 in round brush is 39 mm of arc at 90 deg, so this stays inside one brush wrap).
 # h23, John: "add more locks that flick": 4 -> 8 a side (still spread by their guides' tips, farthest-point).
 HAIR_LIB = 'procedural_hair_node_assets.blend'
+CROWN_LOCKS = False      # h83: the h70 locks are replaced by flyaways made from the groom's own hair (fly_lift)
+HC_Z = 0.62 * 0.219      # guides.HC (head centre) in metres
 
 
 def curl_ends(N, Lk, geo, sd, c, weight=None):
@@ -202,6 +204,75 @@ def comb_lines(N, Lk, groups, o, mm):
     fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = COMB_FACTOR; Lk.new(nattr('keep'), fm.inputs[1])
     Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('comb_idx', 'INT'), cn.inputs['Guide Index'])
     return cn.outputs[0]
+
+
+# h83 (John: "do the flyaways properly in blender they don't look correct too random research how to get that
+# effect"). Groomers make flyaways from the groom's own hair: a small percentage of the hairs is pushed off the mass
+# (3ds Max Hair and Fur's Flyaway rollout: Percent, Strength, Mess; XGen's flyaway and stray settings), so they keep
+# the comb's direction. The h70 locks were separate paths with random tilt and twist (+-25 deg), which is what reads
+# as random. Measured on curtain.jpg's crown (250..500 x 160..260 at 4x, 1.74 px per mm): about 10 single hairs a
+# side, leaving the part and arching out the way the hair is combed, peaking about 6 mm (4 to 9) over the mass and
+# lying back on it 30 to 40 mm from the root. So FLY_N long hairs a side rooted within FLY_PART_MM of the part on the
+# top of the head are lifted along the scalp's normal by a sine bump over their first FLY_SPAN_MM (Set Position on
+# the spline length: zero at the root, the peak at mid-span, back on the mass), each with its own rise and span drawn
+# from the measured ranges. Counts, rise and span MEASURED; the sine profile EXPERIMENTAL.
+FLY_N, FLY_PART_MM, FLY_RISE_MM, FLY_SPAN_MM = 10, 15.0, (4.0, 9.0), (30.0, 45.0)
+# Dark roots at the part: curtain.jpg's hair within about 10 mm of the part is 0.67 of the mass's brightness (rows y
+# 240 to 300: 74 to 90 against 110 to 130), easing back over the next 5 mm. MEASURED.
+ROOT_DARK, ROOT_DARK_MM = 0.67, (8.0, 15.0)
+# round 2: (1) the first picks lay 65 to 73 mm behind the head's centre, over the back, out of the front view's
+# outline; the photo's flyaways stand on the top's outline seen from the front, so the roots are now taken within
+# 25 mm of y 5 mm (the top of the head). (2) Scaling the colour by 0.67 darkened the rendered roots only 5 to 8% (the
+# white R lobe is not tinted); the colour is now scaled by 0.35 so the render reaches the photo's 0.67. EXPERIMENTAL
+# factor, checked by measuring the render.
+FLY_Y_MM = (5.0, 25.0)
+ROOT_DARK = 0.35
+
+
+def fly_attrs(me, cr, seed, hc_z):
+    """Pick FLY_N roots a side near the part on the top of the head, spaced apart; each gets a rise, span and normal."""
+    rng = np.random.default_rng(seed)
+    cand = np.where((np.abs(cr[:, 0]) < FLY_PART_MM / 1000) & (cr[:, 2] > hc_z + 0.04) & (np.abs(cr[:, 1] - FLY_Y_MM[0] / 1000) < FLY_Y_MM[1] / 1000))[0]
+    pick = []
+    for i in rng.permutation(cand):
+        if all(np.linalg.norm(cr[i] - cr[j]) > 0.008 for j in pick):
+            pick.append(i)
+        if len(pick) >= FLY_N: break
+    fly = np.zeros(len(cr)); fly[pick] = 1.0
+    rise = rng.uniform(*FLY_RISE_MM, len(cr)) / 1000; span = rng.uniform(*FLY_SPAN_MM, len(cr)) / 1000
+    for an, v in (('fly', fly), ('fly_rise', rise), ('fly_span', span)):
+        at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', v.astype(np.float32))
+    return len(pick)
+
+
+def fly_lift(N, Lk, o, hc):
+    """Lift the fly hairs off the mass: offset = n * fly * rise * sin(pi * min(s / span, 1)), n from the head centre."""
+    def nattr(name):
+        na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+    def m(op, a, b=None):
+        n = N.new('ShaderNodeMath'); n.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None: continue
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: Lk.new(v, n.inputs[i])
+        return n.outputs[0]
+    sp = N.new('GeometryNodeSplineParameter')
+    t = m('MINIMUM', m('DIVIDE', sp.outputs['Length'], nattr('fly_span')), 1.0)
+    amp = m('MULTIPLY', m('MULTIPLY', m('SINE', m('MULTIPLY', t, math.pi)), nattr('fly_rise')), nattr('fly'))
+    pos = N.new('GeometryNodeInputPosition')
+    sub = N.new('ShaderNodeVectorMath'); sub.operation = 'SUBTRACT'; Lk.new(pos.outputs[0], sub.inputs[0]); sub.inputs[1].default_value = hc
+    nn = N.new('ShaderNodeVectorMath'); nn.operation = 'NORMALIZE'; Lk.new(sub.outputs['Vector'], nn.inputs[0])
+    sc = N.new('ShaderNodeVectorMath'); sc.operation = 'SCALE'; Lk.new(nn.outputs['Vector'], sc.inputs[0]); Lk.new(amp, sc.inputs['Scale'])
+    spn = N.new('GeometryNodeSetPosition'); Lk.new(o, spn.inputs['Geometry']); Lk.new(sc.outputs['Vector'], spn.inputs['Offset'])
+    return spn.outputs[0]
+
+
+def store_len(N, Lk, o):
+    """Each hair's length on the curve (for the root shade in the shader)."""
+    sl = N.new('GeometryNodeSplineLength')
+    st = N.new('GeometryNodeStoreNamedAttribute'); st.data_type = 'FLOAT'; st.domain = 'CURVE'; st.inputs['Name'].default_value = 'hlen'
+    Lk.new(o, st.inputs['Geometry']); Lk.new(sl.outputs['Length'], st.inputs['Value'])
+    return st.outputs[0]
 
 
 def clump_index(cr, spacing_mm, seed):
@@ -349,6 +420,7 @@ def hair_bangs(bpy, d, P=HAIR):
         tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
         Lk.new(o, tn.inputs[0]); Lk.new(tl.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
         o = curl_ends(N, Lk, o, sd, dict(deg=L['curl_deg'], mm=L['curl_mm'], forward=0.2, out=0.5, up=1.0), weight=nattr('lock_w'))
+        o = store_len(N, Lk, o)                                              # h83
         o = grp('Set Hair Curve Profile', o, {'Radius': P['radius_mm'] * mm, 'Shape': 0.3})
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
@@ -471,6 +543,7 @@ def hair_layers(bpy, d, P=LAYERS):
         for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         comb_attrs(me, cr, 955)                                              # h82 (one seed: mirrored sides)
+        nfly = fly_attrs(me, cr, 830 + (sd > 0), HC_Z)                       # h83
         rob = bpy.data.objects.new(nm + '_roots', me); bpy.context.collection.objects.link(rob); rob.hide_render = True
         t = bpy.data.node_groups.new('hair_' + nm, 'GeometryNodeTree')
         t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -507,6 +580,7 @@ def hair_layers(bpy, d, P=LAYERS):
         tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
         tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
         Lk.new(o, tn.inputs[0]); Lk.new(tl.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
+        o = store_len(N, Lk, fly_lift(N, Lk, o, (0.0, 0.0, HC_Z)))            # h83
         pr = N.new('GeometryNodeGroup'); pr.node_tree = groups['Set Hair Curve Profile']
         pr.inputs['Radius'].default_value = P['radius_mm'] * mm; pr.inputs['Shape'].default_value = 0.3
         Lk.new(o, pr.inputs[0]); o = pr.outputs[0]
@@ -519,7 +593,7 @@ def hair_layers(bpy, d, P=LAYERS):
             sel = (d['flyaway_side'] == sd) & (kind == 0)
             if sel.any():
                 curves(bpy, nm, d['flyaway_strands'][sel], P['radius_mm'] * mm * 0.8, hm, taper=(0.2, 0.5))
-            sel = (d['flyaway_side'] == sd) & (kind == 1)       # h70: the crown's lifted locks, full shaft width
+            sel = (d['flyaway_side'] == sd) & (kind == 1) & CROWN_LOCKS       # h70: the crown's lifted locks (h83: off)
             if sel.any():
                 curves(bpy, nm.replace('flyaways', 'crown_locks'), d['flyaway_strands'][sel], P['radius_mm'] * mm, hm, taper=(0.4, 0.3))
 
@@ -604,7 +678,15 @@ def apply_hair_color(bpy, hexcol):
     nt.links.new(at.outputs['Fac'], mr.inputs['Value'])
     mx = nt.nodes.new('ShaderNodeVectorMath'); mx.operation = 'SCALE'; mx.inputs[0].default_value = lin
     nt.links.new(mr.outputs['Result'], mx.inputs['Scale'])
-    nt.links.new(mx.outputs['Vector'], hb.inputs['Color'])
+    hi = nt.nodes.new('ShaderNodeHairInfo')                              # h83: the root shade
+    hl = nt.nodes.new('ShaderNodeAttribute'); hl.attribute_type = 'GEOMETRY'; hl.attribute_name = 'hlen'
+    dm = nt.nodes.new('ShaderNodeMath'); dm.operation = 'MULTIPLY'; nt.links.new(hi.outputs['Intercept'], dm.inputs[0]); nt.links.new(hl.outputs['Fac'], dm.inputs[1])
+    rm = nt.nodes.new('ShaderNodeMapRange'); rm.interpolation_type = 'SMOOTHSTEP'
+    rm.inputs['From Min'].default_value = ROOT_DARK_MM[0] / 1000; rm.inputs['From Max'].default_value = ROOT_DARK_MM[1] / 1000
+    rm.inputs['To Min'].default_value = ROOT_DARK; rm.inputs['To Max'].default_value = 1.0
+    nt.links.new(dm.outputs[0], rm.inputs['Value'])
+    m2 = nt.nodes.new('ShaderNodeVectorMath'); m2.operation = 'SCALE'; nt.links.new(mx.outputs['Vector'], m2.inputs[0]); nt.links.new(rm.outputs['Result'], m2.inputs['Scale'])
+    nt.links.new(m2.outputs['Vector'], hb.inputs['Color'])
     hb.inputs['Roughness'].default_value = 0.3; hb.inputs['Radial Roughness'].default_value = 0.3
     hb.inputs['Coat'].default_value = 0.0; hb.inputs['IOR'].default_value = 1.55
     nt.links.new(hb.outputs[0], out.inputs['Surface'])
