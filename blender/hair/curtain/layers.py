@@ -1145,6 +1145,40 @@ LOCK_LIFT_MM, WAVE_MM, WAVE_AMP_MM = (0.0, 4.0), 40.0, 2.0
 PART_BAND_MM = 15.0
 
 
+# h75 (John chose "Stagger the bang's ends" after h74's diagnosis). Every bang guide ended in one band, z 61 to 74 mm,
+# at one depth (y -36), so all 1,956 hairs a side ended and flicked out together at the cheek: the pale clumps and the
+# thin fill below them. Measured on curtain.jpg with a 20 px grid (hair_top to chin 461 px = 1 HH = 219 mm, 0.475 mm a
+# pixel): the bang's ends run from the cheekbone at the face's edge (photo y about 495) to the outer flicks at the
+# jaw's level (about 585), a spread of 90 px = BANG_END_SPREAD_MM, the shortest beside the face and the longest
+# outside, the curtain cut's diagonal (shortest at the centre, longer to the sides). Each side's guides are ranked by
+# how far out their tip lies; the outermost keep their length and flick, the innermost end BANG_END_SPREAD_MM higher,
+# cut where they first come down to that height (so the inner ones lose the flick, which only the outer ends show in
+# the photo). MEASURED spread; the ranking by tip position is the cut's rule.
+BANG_END_SPREAD_MM = 43.0
+
+
+def stagger_bangs(bz):
+    G = bz['guides'].copy()
+    for sd in (-1, 1):
+        ii = np.where((bz['side'] == sd) & (bz['part'] == 0))[0]
+        tips = [G[i][~np.isnan(G[i][:, 0])][-1] for i in ii]
+        ax = np.abs([t[0] for t in tips]); u = np.argsort(np.argsort(ax)) / max(len(ii) - 1, 1)
+        z_out = tips[int(np.argmax(ax))][2]              # the spread is measured up from the outermost end
+        for i, uk, t in zip(ii, u, tips):
+            g = G[i][~np.isnan(G[i][:, 0])]
+            z_end = max(t[2], z_out + (1 - uk) * BANG_END_SPREAD_MM / 1000.0)
+            top = int(np.argmax(g[:, 2]))
+            below = np.where(g[top:, 2] <= z_end)[0]
+            if len(below) and (1 - uk) > 1e-6:
+                k = top + int(below[0])
+                if k > 0 and g[k - 1, 2] != g[k, 2]:              # end exactly at z_end, between the two points
+                    f = (g[k - 1, 2] - z_end) / (g[k - 1, 2] - g[k, 2]); g = np.r_[g[:k], [g[k - 1] + f * (g[k] - g[k - 1])]]
+                else:
+                    g = g[:k + 1]
+            G[i] = np.nan; G[i][:len(g)] = g
+    return G
+
+
 def crown_breakup(col, G, SD, seed=68):
     """2: per-guide lift and a broad wave over the top of the head, fading out below the crown and off the head."""
     rng = np.random.default_rng(seed)
@@ -1436,7 +1470,7 @@ def main():
     roots, nrm = SC.cached(a.cache, 'scalp', [SC.fn_key(GD.scalp), SC.fn_key(GD.hairline_z), tr, SC.arr_key(parts[0][0])], lambda: GD.scalp(parts, col, tr))
     L = sheet['landmarks']; yap, ych = L['bang_apex'][1], L['chin'][1]
     to_z = lambda py: tr * (1 - (py - yap) / (ych - yap))                      # nested.to_hh's height
-    bz = np.load(a.bangs); red = {}
+    bz = dict(np.load(a.bangs)); bz['guides'] = stagger_bangs(bz); red = {}
     for sd in (-1, 1):                                   # the bang's outer line: the one rooted furthest back on the part
         ii = np.where((bz['side'] == sd) & (bz['part'] == 0))[0]; i = ii[np.argmax(bz['roots'][ii, 1])]
         g = bz['guides'][i]; red[sd] = g[~np.isnan(g[:, 0])] / GD.M_PER_HH
@@ -1457,7 +1491,7 @@ def main():
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
     BG = [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]]
     G = behind_bangs(col, under_bangs(col, G, BG), BG)
-    d = dict(np.load(a.bangs))
+    d = dict(np.load(a.bangs)); d['guides'] = bz['guides']
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to
     Sp, sp_mm = part_row(col, tr, 1); crown = np.array([np.interp(crown_s(Sp, sp_mm), sp_mm, Sp[:, c]) for c in range(3)])
