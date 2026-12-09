@@ -352,6 +352,45 @@ def front_family(master_px, n, to_hh, sil_z, sil_x):
     return [(1 - u) * A + u * B for u in np.linspace(0, 1, n)]
 
 
+# h78 (John: "It completely ruined the hair rethink the problem", then "Rebuild front as one cut"). Diagnosis
+# (diag/h78-diagnosis.png): the bang was a drawn, swept section and the face frame behind it a separate hung one. The
+# face-frame lines followed the bang only over the head (TURN_MM), then dropped plumb where they left it (h47's ropes)
+# and were binned into two tiers, so 194 of them ended in one pile at the bang's end (z 30 to 75, x 90 to 130 mm),
+# heading down at about 60 deg below horizontal while the bang ends level: the 49 deg crossing and the pale tuft.
+# Every fix from h72 to h77 moved that seam. In the salon the fringe and the face frame are one section: a triangle
+# from the top of the head to the outer eye corners, combed forward and cut to one stationary guide at the nose tip,
+# and the face frame behind it over-directed to the same guide, so each parting further from the guide keeps more
+# length and the ends lie on one continuous line (Sam Villa, "How to create curtain bangs"; the 180 deg stationary-
+# guide rule, h44). Measured on curtain.jpg (refmeasure landmarks): the bang's outer line ends level at (568, 529); the
+# face frame behind it carries the same C-shaped sweep and flicks out at flick_r (641, 624), and the outermost frame
+# layer at sflick_r (695, 772). So every front line now runs from the bang's own traced curve (just outside it) to the
+# hair's outline, and ends on that one cut line, the end point running from the bang's end to sflick with its distance from the guide
+# (root order along the part). Landmarks REF; the blend between the bang's line and the outline is EXPERIMENTAL.
+FRAME_OUT_PX = [(366, 196), (420, 200), (480, 215), (530, 255), (565, 310), (590, 370), (605, 440), (612, 520),
+                (608, 590), (604, 650), (625, 715), (660, 760), (695, 772)]    # B_PX to the shoulder flick, sflick_r REF
+
+
+def frame_family(master_px, n, to_hh, sil_z, sil_x):
+    """In HH, the picture's right side (x > 0): n lines from just outside the bang to the hair's outline. Line 0 is the
+    bang's traced outer line OUT_PX outside it, to its end (568, 529); the last is the photo's outline over the head and
+    the cheek, out to the shoulder flick (sflick_r). Between them, the two blended at equal fractions of their length,
+    so every line has the bang's C-shaped sweep, lies outside the one before, and ends on the one cut line from the
+    bang's end to the shoulder flick: the further back along the part, the longer (the stationary-guide order)."""
+    M = np.array(master_px, float)
+    t = np.gradient(M, axis=0); t /= np.linalg.norm(t, axis=1)[:, None]
+    nrm = np.c_[t[:, 1], -t[:, 0]]
+    if nrm[len(M) // 2, 0] < 0: nrm = -nrm
+    w = np.minimum(np.arange(len(M)) / 6.0, 1)[:, None]
+    A = to_hh(M + nrm * OUT_PX * w)
+    A = FL.arc(GD.catmull(np.c_[A, np.zeros(len(A))], 8)[:, :2], 500)
+    # round 2 tried the head's own outline here (front_family's B) to stop the outer lines standing 30 mm outside the
+    # mass (a fin at y +20, x 135 to 150, z 140 to 20). The bang's end (x 115 mm at z 75) then lay outside the outer
+    # line and every line pinched through x 85 between z 100 and 60, so it is back to the photo's outline.
+    B = to_hh(np.array(FRAME_OUT_PX, float))
+    B = FL.arc(GD.catmull(np.c_[B, np.zeros(len(B))], 8)[:, :2], 500)
+    return [(1 - u) * A + u * B for u in np.linspace(0, 1, n)]
+
+
 def depth_point(col, x, z, w_bang=0.0):
     """The point at front view (x, z) on the hair's surface seen from the front: the first point along the view ray
     that is at the hair's clearance off the head (its shell) or the body. None where the ray meets neither.
@@ -682,6 +721,7 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=N
     # h50: the front quadrants are the face frame only: the two short tiers (cheek, shoulder), in equal steps
     lo, hi = dist[front].min(), dist[front].max()
     tier_of[front] = np.minimum(((dist[front] - lo) / (hi - lo + 1e-9) * FRONT_TIERS).astype(int), FRONT_TIERS - 1)
+    tier_of[front] = -1                                  # h78: the front section is cut by frame_family's one line
     # the back is not in the photo, so there the rule alone decides: each line to the tier nearest its 180 deg length,
     # which keeps the bulk at the perimeter (equal steps put 27% of all hair's ends at neck height and left the back's
     # hem stringy: h45b's tips)
@@ -709,6 +749,8 @@ def layer_cut(col, G, R, apex, z_top, levels, ear_y, z_hem=-9.0, fwd=None, ufw=N
     out, tips, tiers = [], [], []
     # h47: bridge_front and fan_front (h46) are no longer applied: the hung lines need neither
     for C, r, ti in zip(G, R, tier_of):
+        if ti < 0:
+            out.append(C); tips.append(C[-1, 2]); tiers.append(ti); continue
         if ti < len(levels):
             b = np.where(C[:, 2] < levels[ti])[0]; b = b[b > 8]
             if len(b): C = C[:b[0] + 1]
@@ -1294,7 +1336,8 @@ def crown_locks(col, lr, ls, G, R, SD, crown=None, seed=701):
             Dc = Cn - GD.HC; rr = np.linalg.norm(Dc, axis=1); top = Cn[:, 2] > GD.HC[2] + 0.1
             if mir > 0 and top.any():                    # rise over the mass (the guides' outer surface), on the top
                 nb = mt.query_ball_point(Dc[top] / rr[top, None], 0.07)
-                rise.append(float(max((rr[top][i] - mr[j].max()) / MM for i, j in enumerate(nb) if j)))
+                hv = [(rr[top][i] - mr[j].max()) / MM for i, j in enumerate(nb) if j]
+                if hv: rise.append(float(max(hv)))
             # end the lock where it lands back on the mass after its peak (within 2 mm of the guides' surface)
             nb = mt.query_ball_point(Dc / rr[:, None], 0.07)
             hm_ = np.array([(rr[i] - mr[j].max()) / MM if j else 99.0 for i, j in enumerate(nb)])
@@ -1328,7 +1371,7 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         # Fundamentals): it falls in front of the shoulder, as the photo's hair does; behind it, the back section
         s_ear = float(s_mm[np.argmax((S[:, 1] >= ear_y) & (s_mm > bang_apex_s))])
         sf = np.arange(bang_apex_s + FRONT_STEP_MM, s_ear, FRONT_STEP_MM)
-        fam = front_family(master_px, len(sf), to_hh, *sil)
+        fam = frame_family(master_px, len(sf), to_hh, *sil)                 # h78 (was front_family)
         for kk, (sr, Lpx) in enumerate(zip(sf, fam)):
             wb = float(np.clip(1 - kk * FRONT_STEP_MM / BANG_BLEND_MM, 0, 1)); wb = wb * wb * (3 - 2 * wb)
             r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
@@ -1348,17 +1391,9 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         # hung. Now each front line keeps only what lies on the head and is hung from there as an inextensible rope
         # under gravity with contact on head and body (ropes/hang, as the back always was), with no forward bias, no
         # flare and no flick. Its length is the drawn line's own.
-        for j in range(nf0, len(G)):
-            C = G[j]; Rh, r = col.head_r(C - GD.HC)
-            off = np.where(((r - Rh) > (shell_mm(C[:, 2]) + 4.0) * MM) & (C[:, 2] < GD.HC[2]))[0]
-            k = int(off[0]) if len(off) else len(C) - 1
-            G[j] = (C[:max(k, 8)], float(np.linalg.norm(np.diff(C, axis=0), axis=1).sum()))
-        heads = [g[0] for g in G[nf0:]]; lens = [g[1] for g in G[nf0:]]
-        hung = ropes(col, heads, R[nf0:], np.full(len(heads), to_z(1127.0) - 0.3), 'front', natural=True)
-        for j, (C, L) in enumerate(zip(hung, lens)):
-            C = straighten_front(col, C, heads[j][-1, 2])
-            sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-            G[nf0 + j] = C[:max(int(np.searchsorted(sC, L)) + 1, 8)]
+        # h78: the front section is one styled section with the bang (drawn and set, as the bang is), not hung:
+        # h47's ropes made its lines drop plumb where they left the head. The lines keep the drawn length: their
+        # ends are the cut (frame_family), so layer_cut leaves them as they are.
         edge = edge_lines(col, roots, nrm, bang_roots[np.sign(bang_roots[:, 0]) == sd], G[nf0], R[nf0], *bang_gr[sd])
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
         Hs, Rs, a0s = [], [], []
@@ -1492,7 +1527,9 @@ def main():
     G, R, SD, info = SC.cached(a.cache, 'layers', [src, SC.fn_key(GD.shell_mm), SC.fn_key(GD.Collider.push), SC.fn_key(JLb.bridge_depth), tr, ear_y, SC.arr_key(roots), json.dumps(master_px), SC.arr_key(*sil), SC.arr_key(red[-1], red[1], bz['child_roots'], bz['guides'])],
                                lambda: build(col, roots, nrm, tr, to_z, FL.SECTION_MM, ear_y, to_hh, master_px, sil, red, bz['child_roots'] / GD.M_PER_HH, bang_gr))
     BG = [g[~np.isnan(g[:, 0])] / GD.M_PER_HH for g in bz['guides'][bz['part'] == 0]]
-    G = behind_bangs(col, under_bangs(col, G, BG), BG)
+    # h78: behind_bangs (h58, h72) held and pulled the long hair to the bang along the view, a patch on the seam
+    # between two sections; with the front one section it is off. under_bangs (h57b, the stacking order) stays.
+    G = under_bangs(col, G, BG)
     d = dict(np.load(a.bangs)); d['guides'] = bz['guides']
     # h37 (John: "Build the hair now"): the long hair's own roots, every scalp point outside the bang's section (the
     # bangs' child roots, with a 3 mm margin), at LAYER_DENSITY, each with the side of the part it falls to

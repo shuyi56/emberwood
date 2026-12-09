@@ -333,6 +333,9 @@ BACK_LOCK = 0.3
 
 
 SHARE_MM = 8.0
+# h78: off. The front section is now one cut with the bang (layers.frame_family), so the bang needs no shared guides
+# across a seam.
+SHARE_BANG = False
 FRAME_END_Z, FRAME_PIECE_MM = 0.020, 4.75      # h76: the jaw's height (m); a face-frame piece (mm), MEASURED
 FRAME_PIECES = False   # h76 tried: the tuft fanned out wider with 4.75 mm pieces; off
 # h74 (John on h73's front view, her left cheek circled: "Fill is too thin and get rid of the clumps here"). Front-of-ear
@@ -391,7 +394,7 @@ def hair_layers(bpy, d, P=LAYERS):
         from scipy.spatial import cKDTree
         bsel = np.where((d['side'] == sd) & (d['part'] == 0))[0]
         G = d['guides'][sel]
-        if len(bsel) and len(cr):
+        if SHARE_BANG and len(bsel) and len(cr):
             dist, _ = cKDTree(cr).query(d['roots'][bsel])
             A = share_guides(d, sd, bsel[dist < SHARE_MM / 1000], G)[0]
             m = max(G.shape[1], A.shape[1]); Gp = np.full((len(G) + len(A), m, 3), np.nan)
