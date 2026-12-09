@@ -1,0 +1,34 @@
+"""One eye of a Face Creator face, cut out for Blender (blender/face/eye_build.py; John 2026-12-09: "Build the reference
+eye in blender"). Reads a dump of the creator's head and eye meshes (/tmp/wf/rt/dumpe.cjs: the head's local frame, head
+heights) and writes the +x eye's region in mm, centred on the corneal apex: x out from the midline, up, forward.
+
+    python3 eye_export.py DUMP.json OUT.npz [--w 30 --h 26 --back 22]
+
+The skin is the head's triangles whose centroid lies in the box; the eye is the creator's ball with its caruncle sheet
+(the last 493 points of the eye mesh); each ball point gets the iris and pupil drawn from its angle off the gaze axis
+(limbus 5.85 mm and the cornea from the creator's own constants)."""
+import argparse
+import json
+import numpy as np
+ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('out')
+ap.add_argument('--w', type=float, default=30.0); ap.add_argument('--h', type=float, default=26.0); ap.add_argument('--back', type=float, default=22.0)
+ap.add_argument('--caruncle', type=int, default=493)
+a = ap.parse_args(); MM = 219 / 8.6
+D = json.load(open(a.dump)); H = D[0]; P = np.array(H['pos']).reshape(-1, 3) * MM; T = np.array(H['idx']).reshape(-1, 3)
+e = [m for m in D[1:] if np.array(m['pos'][0::3]).mean() > 0][0]; E = np.array(e['pos']).reshape(-1, 3) * MM; TE = np.array(e['idx']).reshape(-1, 3)
+nb = len(E) - a.caruncle; ball = E[:nb]
+apx = ball[np.argmax(ball[:, 2])]
+Q = ball[ball[:, 2] < apx[2] - 3]; A = np.c_[2 * Q, np.ones(len(Q))]; c = np.linalg.lstsq(A, (Q ** 2).sum(1), rcond=None)[0]; C = c[:3]; R = float(np.sqrt(c[3] + C @ C))
+o = apx.copy()
+Cn = P[T].mean(1) - o; keep = (np.abs(Cn[:, 0]) < a.w / 2) & (np.abs(Cn[:, 1] - 1.0) < a.h / 2) & (Cn[:, 2] > -a.back)
+Tk = T[keep]; u, inv = np.unique(Tk, return_inverse=True); SV = P[u] - o; SF = inv.reshape(-1, 3)
+EV = E - o; EB = TE[(TE < nb).all(1)]; EC = TE[(TE >= nb).all(1)] - nb
+# iris and pupil: angle off the axis from the globe's centre through the apex
+ax = (apx - C) / np.linalg.norm(apx - C); rv = ball - C; rv /= np.linalg.norm(rv, axis=1, keepdims=True)
+ang = np.degrees(np.arccos(np.clip(rv @ ax, -1, 1)))      # (limbus 5.85 mm on a 12 mm ball: 29.2 degrees)
+limb = np.degrees(np.arcsin(min(5.85 / R, 1.0))); pup = np.degrees(np.arcsin(1.9 / R))      # (pupil 3.8 mm across, ordinary room light)
+np.savez_compressed(a.out, skinV=SV.astype(np.float32), skinF=SF.astype(np.int32), ballV=EV[:nb].astype(np.float32), ballF=EB.astype(np.int32),
+                    carV=EV[nb:].astype(np.float32), carF=EC.astype(np.int32), ballAng=ang.astype(np.float32), limbus=limb, pupil=pup,
+                    centre=(C - o).astype(np.float32), radius=R, source=a.dump)
+print('skin %d points %d triangles; ball %d, caruncle %d; globe radius %.2f mm, centre %s from the apex; limbus at %.1f deg, pupil %.1f deg'
+      % (len(SV), len(SF), nb, len(E) - nb, R, np.round(C - o, 2), limb, pup))

@@ -1,0 +1,155 @@
+"""One eye of a Face Creator face built in Blender (John 2026-12-09: "Show a full eye build in blender now", "Try to
+build the reference eye in blender"). The geometry is the creator's own, cut out by
+tools/face-creator/face-structure/scripts/eye_export.py: the skin and lids round the eye, the eyeball, the caruncle.
+Blender lays the materials and renders the eye from five sides, in clay and in colour.
+
+    blender -b -P blender/face/eye_build.py -- --eye EYE.npz --out DIR [--quick] [--size 900] [--samples 32] [--cache DIR]
+    (through the queue: rq.py add ... --view "blender/face/eye_build.py --eye /mnt/project-files/face-sculpt-study/eye-build/reference_eye.npz")
+
+Stages, each cached under CACHE keyed on its own inputs: 1 the scene's meshes (the eye file and the build code); 2 each
+view and look (the scene's key, the camera, the render settings, the material code). --quick draws front, three-quarter
+and profile only. Frames: mm, origin the corneal apex, x out from the midline (temple +), up, forward. Blender: (x, -forward, up).
+Faces and hair stay the creator's: this only lays and lights what the creator built."""
+import argparse
+import hashlib
+import inspect
+import json
+import math
+import os
+import shutil
+import sys
+import time
+
+import bpy
+import numpy as np
+
+argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+ap = argparse.ArgumentParser()
+ap.add_argument('--eye', default='/mnt/project-files/face-sculpt-study/eye-build/reference_eye.npz')
+ap.add_argument('--out', default='/tmp/eye-build')
+ap.add_argument('--quick', action='store_true')
+ap.add_argument('--size', type=int, default=900)
+ap.add_argument('--samples', type=int, default=32)
+ap.add_argument('--cache', default=None)
+ap.add_argument('--tag', default=None)
+args = ap.parse_args(argv)
+os.makedirs(args.out, exist_ok=True)
+CACHE = args.cache or ('/mnt/project-files/face-sculpt-study/cache/eye-build' if os.path.isdir('/mnt/project-files') else os.path.join(args.out, 'cache'))
+os.makedirs(CACHE, exist_ok=True)
+REPORT = dict(stages={}, eye=args.eye)
+
+
+def fkey(path):
+    return hashlib.sha1(open(path, 'rb').read()).hexdigest()[:12]
+
+
+def code_key(*names):
+    return hashlib.sha1(''.join(inspect.getsource(globals()[n]) for n in names).encode()).hexdigest()[:12]
+
+
+def to_b(V):
+    V = np.asarray(V, float); return np.stack([V[:, 0], -V[:, 2], V[:, 1]], 1)
+
+
+def mesh_object(name, V, F, smooth=True):
+    me = bpy.data.meshes.new(name); me.from_pydata([tuple(v) for v in V], [], [tuple(int(i) for i in f) for f in F]); me.update()
+    if smooth:
+        for p in me.polygons: p.use_smooth = True
+    ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob); return ob
+
+
+def eye_colours(ang, limbus, pupil):
+    """per-point colour of the ball from its angle off the gaze axis: sclera, a dark limbal ring, an olive iris with a
+    darker collarette, the pupil. The Reference face's iris (the creator's paintEye): olive green-brown"""
+    sclera = np.array([0.80, 0.77, 0.72]); iris_o = np.array([0.34, 0.30, 0.10]); iris_i = np.array([0.46, 0.40, 0.12])
+    ring = np.array([0.10, 0.08, 0.04]); pup = np.array([0.01, 0.01, 0.01])
+    t = np.clip((ang - pupil) / max(limbus - pupil, 1e-6), 0, 1)
+    iris = iris_i[None] * (1 - t[:, None]) + iris_o[None] * t[:, None]
+    iris = iris * (1 - 0.35 * np.exp(-((t - 0.3) / 0.06) ** 2))[:, None]      # (the collarette)
+    c = np.where((ang < limbus)[:, None], iris, sclera[None])
+    lr = np.exp(-((ang - limbus) / 0.9) ** 2)[:, None]; c = c * (1 - lr) + ring[None] * lr      # (the limbal ring, soft)
+    return np.where((ang < pupil)[:, None], pup[None], c)
+
+
+def material(name, rgb=None, rough=0.5, vcol=None, sss=0.0, coat=0.0):
+    m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; bs = nt.nodes.get('Principled BSDF')
+    if rgb is not None: bs.inputs['Base Color'].default_value = (*rgb, 1.0)
+    bs.inputs['Roughness'].default_value = rough
+    if vcol:
+        at = nt.nodes.new('ShaderNodeVertexColor'); at.layer_name = vcol; nt.links.new(at.outputs['Color'], bs.inputs['Base Color'])
+    for k in ('Subsurface Weight', 'Subsurface'):
+        if k in bs.inputs and sss: bs.inputs[k].default_value = sss; break
+    if 'Subsurface Radius' in bs.inputs and sss: bs.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
+    for k in ('Coat Weight', 'Clearcoat'):
+        if k in bs.inputs and coat: bs.inputs[k].default_value = coat; break
+    return m
+
+
+def build(E):
+    """the scene's meshes: skin and lids, the ball with its painted iris (vertex colours), the caruncle, a cornea shell"""
+    skin = mesh_object('skin and lids', to_b(E['skinV']), E['skinF'])
+    ball = mesh_object('eyeball', to_b(E['ballV']), E['ballF'])
+    col = eye_colours(E['ballAng'], float(E['limbus']), float(E['pupil']))
+    ca = ball.data.color_attributes.new('eye', 'FLOAT_COLOR', 'POINT'); ca.data.foreach_set('color', np.c_[col, np.ones(len(col))].astype(np.float32).ravel())
+    car = mesh_object('caruncle', to_b(E['carV']), E['carF'])
+    return dict(skin=skin, ball=ball, car=car)
+
+
+VIEWS = {      # azimuth (degrees, + toward the temple), elevation, the point looked at (mm from the apex), width in mm
+    'front': dict(az=0, el=0, at=(0.0, 1.0, -4.0), w=34),
+    'three_quarter_temple': dict(az=40, el=0, at=(1.0, 1.0, -5.0), w=34),
+    'three_quarter_nose': dict(az=-30, el=0, at=(-1.0, 1.0, -5.0), w=34),
+    'profile': dict(az=88, el=0, at=(2.0, 1.0, -7.0), w=34),
+    'from_above': dict(az=10, el=40, at=(0.0, 0.0, -5.0), w=34),
+}
+QUICK = ('front', 'three_quarter_temple', 'profile')
+LOOKS = ('clay', 'colour')
+
+
+def scene(E):
+    sc = bpy.context.scene
+    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = args.samples; sc.cycles.use_denoising = True
+    sc.view_settings.view_transform = 'Standard'
+    w = bpy.data.worlds.new('grey'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (0.5, 0.5, 0.5, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 0.6; sc.world = w
+    O = build(E)
+    M = dict(clay=dict(skin=material('clay skin', (0.62, 0.62, 0.60), 0.75), ball=material('clay ball', (0.70, 0.70, 0.68), 0.75), car=material('clay caruncle', (0.62, 0.62, 0.60), 0.75)),
+             colour=dict(skin=material('skin', (0.72, 0.52, 0.42), 0.55, sss=0.15), ball=material('eye', None, 0.08, vcol='eye', coat=1.0),
+                         car=material('caruncle', (0.78, 0.40, 0.38), 0.25, sss=0.2)))
+    sun = bpy.data.lights.new('key', 'SUN'); sun.energy = 3.2; sun.angle = math.radians(10); so = bpy.data.objects.new('key', sun); sc.collection.objects.link(so)
+    so.rotation_euler = (math.radians(50), 0, math.radians(-25))      # (from above, the viewer's left: the brow shades the lid)
+    fl = bpy.data.lights.new('fill', 'SUN'); fl.energy = 0.8; fo = bpy.data.objects.new('fill', fl); sc.collection.objects.link(fo); fo.rotation_euler = (math.radians(75), 0, math.radians(40))
+    cam = bpy.data.cameras.new('view'); cam.type = 'ORTHO'; co = bpy.data.objects.new('view', cam); sc.collection.objects.link(co); sc.camera = co; cam.clip_end = 2000
+    return dict(sc=sc, cam=co, O=O, M=M)
+
+
+def render_view(S, name, look, path):
+    v = VIEWS[name]; sc = S['sc']; co = S['cam']; az, el = math.radians(v['az']), math.radians(v['el'])
+    for k, ob in S['O'].items():
+        ob.data.materials.clear(); ob.data.materials.append(S['M'][look][k])
+    at = to_b([v['at']])[0]; d = 300.0
+    dirv = np.array([math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)])
+    co.location = tuple(at + d * dirv); co.rotation_euler = (math.radians(90) - el, 0, az); co.data.ortho_scale = v['w']
+    sc.render.resolution_x = args.size; sc.render.resolution_y = int(args.size * 0.8); sc.render.resolution_percentage = 100
+    sc.render.filepath = path; bpy.ops.render.render(write_still=True)
+
+
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    t = time.time(); E = dict(np.load(args.eye)); ke = fkey(args.eye)
+    k1 = hashlib.sha1(repr((ke, code_key('build', 'eye_colours', 'mesh_object', 'to_b'))).encode()).hexdigest()[:12]
+    REPORT['stages']['load'] = dict(seconds=round(time.time() - t, 2), key=k1, skin=len(E['skinV']), ball=len(E['ballV']), caruncle=len(E['carV']))
+    S = None; names = QUICK if args.quick else tuple(VIEWS); kcode = code_key('scene', 'render_view', 'material')
+    for name in names:
+        for look in LOOKS:
+            t = time.time(); k2 = hashlib.sha1(repr((k1, name, VIEWS[name], look, args.size, args.samples, kcode)).encode()).hexdigest()[:12]
+            f2 = os.path.join(CACHE, 'eye_%s_%s_%s.png' % (name, look, k2)); hit = os.path.exists(f2)
+            if not hit:
+                if S is None: S = scene(E)
+                render_view(S, name, look, f2)
+            shutil.copy(f2, os.path.join(args.out, '%s_%s.png' % (name, look)))
+            REPORT['stages']['view %s %s' % (name, look)] = dict(cached=hit, seconds=round(time.time() - t, 2))
+            print('eye_build: view', name, look, 'cached' if hit else 'rendered', round(time.time() - t, 2), 's', flush=True)
+    json.dump(REPORT, open(os.path.join(args.out, 'report.json'), 'w'), indent=1)
+
+
+main()
