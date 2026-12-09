@@ -130,12 +130,42 @@ def crown_s(S, s_mm):
     return float(s_mm[k[ok[0]]])
 
 
-def lay(col, r0, n0, sd, cf=1.0):
+# h71 (John: "Add the inner layer to the hair as well, research how to get a proper inner layer"). Section cuts of h70
+# at the jaw and neck (z 60 to -20 mm): the back mass's inside face stood 15 to 25 mm behind the back of the neck and
+# the sides were single sheets with a hollow between them, so from the front the neck showed through where both
+# references (curtain.jpg, layered2.png) show a dark mass of hair beside and behind it. Cause: every back line, the
+# nape's too, was laid on the full lifted shell (shell_mm, 9 to 19 mm) and hung 10 mm off the skin, so the hair rooted
+# lowest stood as far out as the hair from the crown. Real hair stacks by root order: a hair lies on the hair rooted
+# below it along its way down, so its height over the scalp at a point is the hair rooted between its root and that
+# point: zero at its own root, the whole stack only for the crown's hair (layered and interior/"invisible" layers are
+# the under hair that supports the top as scaffolding: Stylist, invisible layers; the nape and interior sections of
+# salon sectioning, Pivot Point). With an even root density along the fall that is the share s / (a0 + s) of the
+# stack (s the line's own way from its root, a0 the scalp's arc from the crown to its root). STACK_MIN_MM: a hair's
+# own lying gap. Rule SOURCED (stacking by root order); the even-density share is the model's simplification.
+STACK_MIN_MM = 1.5
+
+
+def stack_frac(s, a0):
+    """The share of the full stack under a line at arc length s (mm) from its root, a0 (mm) below the crown."""
+    return np.clip(np.asarray(s, float) / (np.asarray(a0, float) + np.asarray(s, float) + 1e-9), 0, 1)
+
+
+def crown_arc(r0, cpt):
+    """a0: the scalp's arc (mm) from the crown point cpt down to r0 (0 at or above the crown)."""
+    u, v = r0 - GD.HC, cpt - GD.HC
+    if r0[2] >= cpt[2] or r0[1] <= 0:
+        return 0.0
+    ang = np.arccos(np.clip(u @ v / (np.linalg.norm(u) * np.linalg.norm(v)), -1, 1))
+    return float(ang * np.linalg.norm(u) / MM)
+
+
+def lay(col, r0, n0, sd, cf=1.0, a0=0.0):
     """The line on the head: from the root, sideways off the part and down with gravity on the hair's shell, until a
     straight fall no longer meets the shell (it leaves the head there). Returns the points on the head. cf scales the
     sideways pull (1 on the part, 0 behind the crown)."""
     lat = np.array([sd, 0.0, 0.0]) * cf; down = np.array([0.0, 0.0, -1.0])
-    gap = lambda p: shell_mm(p[2]) * MM
+    sl = [0.0]
+    gap = lambda p: max(shell_mm(p[2]) * float(stack_frac(sl[0], a0)), STACK_MIN_MM) * MM if a0 > 0 else shell_mm(p[2]) * MM
     d0 = lat + (1 - cf) * np.array([0.0, 0.7, -0.7]); d0 = d0 - n0 * (d0 @ n0); d0 /= np.linalg.norm(d0)
     P = [r0, r0 + n0 * 0.6 * gap(r0) + d0 * 0.4 * gap(r0)]
     s, d = 0.0, d0
@@ -150,14 +180,14 @@ def lay(col, r0, n0, sd, cf=1.0):
         Rh, r = col.head_r(q - GD.HC)
         if r < Rh + gap(q):
             q = GD.HC + (q - GD.HC) / r * (Rh + gap(q))            # rests on the shell
-        s += np.linalg.norm(q - p); P.append(q)
+        s += np.linalg.norm(q - p); P.append(q); sl[0] = s / MM
         f = q + down * 6 * MM; Rf, rf = col.head_r(f - GD.HC)
         if rf >= Rf + gap(f) and q[2] < GD.HC[2] and s > 1.5 * LIFT_EASE_MM * MM:      # h40: room for the lift arc first
             break                                               # a straight fall from here misses the head: it leaves
     return root_arc(r0, n0, np.array(P[2:]))
 
 
-def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0):
+def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0, sfrac=None):
     """guides.hang (inextensible ropes under gravity, pushed out of head and body, on the lifted shell over the head),
     with the held points given per rope: the line laid on the head stays as laid, only the fall below it hangs.
     2500 passes: at guides.hang's 400 a 90-node rope was still swinging (end 157 mm behind its rest; settled by 2000)."""
@@ -176,7 +206,8 @@ def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0):
             P[:, :-1] += corr * 2 * fa / tot
             P[:, 1:] -= corr * 2 * fb / tot
         c = clear if flare is None else clear + flare[:, None] * GD.bump(P[..., 2])
-        c = np.maximum(c, shell_mm(P[..., 2]) * MM * (P[..., 2] > HAIRLINE_LOW))
+        sh = shell_mm(P[..., 2]) * MM if sfrac is None else np.maximum(shell_mm(P[..., 2]) * sfrac, STACK_MIN_MM) * MM
+        c = np.maximum(c, sh * (P[..., 2] > HAIRLINE_LOW))
         Q = col.push(P, c)
         if mu > 0:                                       # Coulomb friction at contact, position-based (h62): the
             dn = Q - P; n = np.linalg.norm(dn, axis=-1)  # slide since the last pass is held while it is under mu
@@ -195,7 +226,7 @@ def hang(Pinit, held, col, clear, it=2500, bias=None, flare=None, mu=0.0):
 HAIR_MU = 0.4
 
 
-def ropes(col, heads, roots, zend, kind, natural=False):
+def ropes(col, heads, roots, zend, kind, natural=False, a0=None):
     """guides.long_guides' start ropes from where each line leaves the head: the front hair in front of the shoulder,
     spread from the neck (face side) to the shoulder's edge (crown side) (REF: the photo's front hair lies from hem x
     0.20 H by the neck out to sflick 0.71 H), the back hair down the back; then hung, cut to its layer and flicked."""
@@ -219,6 +250,11 @@ def ropes(col, heads, roots, zend, kind, natural=False):
     Hm = np.zeros(P.shape[:2], bool)
     for i, k in enumerate(held): Hm[i, :k] = True
     clear = np.full(P.shape[:2], BODY_CLEAR_MM * MM)             # h38: as the front lines (was LAYER_MM's 16 mm)
+    sfrac = None
+    if a0 is not None:                                   # h71: stacked by root order, off the head and off the body
+        sP = np.c_[np.zeros(n), np.cumsum(np.linalg.norm(np.diff(P, axis=1), axis=2), axis=1)] / MM
+        sfrac = stack_frac(sP, np.asarray(a0)[:, None])
+        clear = np.maximum(BODY_CLEAR_MM * sfrac, STACK_MIN_MM) * MM
     if kind == 'back':
         bias = np.c_[np.zeros(n), np.full(n, 0.04), np.zeros(n)]; flare = None
     else:
@@ -232,7 +268,7 @@ def ropes(col, heads, roots, zend, kind, natural=False):
     # the collider: top z -84 at x 75 to -124 at x 165) and off the shoulder's edge. So a natural fall starts plumb,
     # resolves contact the shortest way out of the body (up, on the shoulder's top: guides.Collider.push), and holds
     # there with hair's friction (HAIR_MU, Robbins ch. 9).
-    P = hang(P, Hm, col, clear, bias=bias, flare=flare, mu=HAIR_MU if natural and kind == 'back' else 0.0)
+    P = hang(P, Hm, col, clear, bias=bias, flare=flare, mu=HAIR_MU if natural and kind == 'back' else 0.0, sfrac=sfrac)
     out = []
     for i in range(n):
         C = P[i]
@@ -1010,6 +1046,71 @@ FLY_FRAC, FLY_LEN_MM, FLY_TILT_DEG, FLY_TWIST_DEG, FLY_R_MM = 0.0, (40.0, 120.0)
 # holds about 50 hairs (Robbins); gathered to 1.2 mm they cover the lock twice over and show the hair's own colour.
 LOCK_N, LOCK_HAIRS, LOCK_SPREAD_MM, LOCK_LEN_MM = 16, (40, 60), (1.2, 0.4), (70.0, 120.0)
 LOCK_TILT_DEG, LOCK_R_MM, LOCK_TWIST_DEG = (8.0, 16.0), (30.0, 50.0), 25.0
+# h71 (John: "Read up on how you properly model that effect", then "do both changes"). The h70 arcs were drawn on bend
+# radii chosen to hit the photo's rise. Now they are what makes them in a real head: short hairs that hold their lift.
+#  - the length: a hair bends under its own weight over the elastic-gravity length ELL_MM = (A / lambda g)^(1/3), 5 cm
+#    (Goldstein, Warren and Ball, PRL 2012: E 4 GPa, d 79 um, 65 ug/cm). Hair at 1 to 2.5 of that keeps the angle it
+#    leaves the scalp at and curls over at its end; long hair (5 and more) lies flat. At 0.35 to 0.44 mm a day (Robbins
+#    ch. 1) the growing-out hairs of the crown reach 50 to 120 mm (LOCK_LEN_MM) in 4 to 10 months; a shag cuts the crown
+#    short the same way (SalonCentric, shag layers).
+#  - the start: the follicle's exit angle, 35 deg over the mid-scalp (Park 2023 citing Unger 2004, guides.exit_dir), up
+#    to the 60 deg of on-base root lift (Pivot Point, guides.CROWN_EXIT_DEG): LOCK_EXIT_DEG.
+#  - the shape: a clamped elastica under its own weight (Kirchhoff rod, planar in the plane of its start and gravity),
+#    with an intrinsic curvature of rms 0.39 per cm (Goldstein: <kappa0^2> 0.15 cm^-2), resting on the outer hair (the
+#    lifted shell) where it comes down on it. Solved by minimising bending plus gravity energy (scipy L-BFGS).
+#  - the strays: a tenth of each lock's hairs leave it with ten times the noise (XGen's stray setting, 10% at noise 10
+#    against 1; Pixar RenderMan's groom: flyaways as a masked frizz on the groom's own clumps): LOCK_STRAY.
+ELL_MM, KAPPA0_RMS, LOCK_EXIT_DEG, LOCK_STRAY = 50.0, 0.039, (35.0, 60.0), 0.10
+# round 2: one curvature held along the whole rod curled 60 to 120 mm hairs up and over themselves (a 0.039 per mm curl
+# turns a 100 mm hair 220 deg, as much as its weight does: L^2 / (2 ell^3 kappa0) = 1.0). Goldstein's figure is the
+# mean square of a curvature that wanders along the hair, and is smaller near the root; it is now a smooth random
+# curvature along the rod (correlation KAPPA_CORR_MM, EXPERIMENTAL) with that rms, ramping up over the first 20 mm.
+KAPPA_CORR_MM, LOCK_TOP_MM = 15.0, (12.0, 30.0)
+LOCK_LEN_MM = (50.0, 120.0)
+# round 4: rooted at the part at the free follicle's 35 to 60 deg, the solved rods rose 30 to 67 mm (a 50 mm hair at
+# 45 deg droops only 6 mm: its own weight barely bends a hair shorter than ELL_MM, which matches the rod in free space,
+# tip deflection L^4 / 8 ell^3). Inside the hair a root is held down by its neighbours: Goldstein measures the launch
+# angle where the bundle leaves its confinement at 17 deg. A short hair leaving the mass starts between that and the
+# free follicle's 35 deg; and the photo's arcs span 50 to 90 mm, which the solved rods give at 70 to 120 mm.
+LOCK_EXIT_DEG, LOCK_LEN_MM = (17.0, 35.0), (70.0, 120.0)
+# STOPPED after round 4 (the stopping rule): the rise went 19, 30, 30, 9.5 mm (median over the mass) and each round
+# moved the fault (sideways rods, a mohawk on the part, tip loops and rods thrown out behind the head by the contact
+# surface). Diagnosis: the free rod is right (tip sag matches L^4 / 8 ell^3), the contact is not: a short hair at the
+# crown is held in and on the hair round it (friction, entanglement), and the guides' outermost point is a poor stand-in
+# for that surface. LOCK_SOLVE off keeps the h70 drawn locks until John decides; the solver stays for the next try.
+LOCK_SOLVE = False
+
+
+def elastica(col, r0, d0, L, k0, n_seg=None, surf=None):
+    """A clamped rod from r0 (HH), leaving along d0, length L (HH), under its own weight; intrinsic curvature k0 (1/mm).
+    Returns its points (HH). Planar in the vertical plane through d0."""
+    from scipy.optimize import minimize
+    Lm = L / MM; n_seg = n_seg or max(int(Lm / 3.0), 8); ds = Lm / n_seg
+    up = np.array([0, 0, 1.0]); h = d0 - up * (d0 @ up); nh = np.linalg.norm(h)
+    e1 = h / nh if nh > 1e-6 else np.array([1.0, 0, 0])
+    th0 = float(np.arctan2(d0 @ up, d0 @ e1))
+    sgrid = (np.arange(n_seg) + 0.5) * ds
+
+    def pts(th):
+        t = np.r_[th0, th]
+        steps = np.c_[np.cos(t), np.sin(t)] * ds
+        q = np.r_[[[0, 0]], np.cumsum(steps, axis=0)]
+        return r0 + (q[:, :1] * e1 + q[:, 1:] * up) * MM
+
+    def energy(th):
+        t = np.r_[th0, th]; kap = np.diff(t) / ds
+        P = pts(th)
+        E = 0.5 * np.sum((kap - k0) ** 2) * ds + np.sum((P[1:, 2] - r0[2]) / MM) * ds / ELL_MM ** 3
+        D = P - GD.HC
+        if surf is None:
+            Rh, r = col.head_r(D); lim = (Rh + shell_mm(P[:, 2]) * MM)
+        else:                                                # h71 round 3: the outer hair as built (the guides)
+            r = np.linalg.norm(D, axis=1); lim = surf(D / r[:, None])
+        pen = np.clip(lim - r, 0, None) / MM * (np.r_[0, sgrid] > 25.0)   # rests on the outer hair past its first 25 mm
+        return E + 50.0 * np.sum(pen ** 2) / ELL_MM ** 2
+    x0 = np.full(n_seg - 1, th0) + np.cumsum(np.full(n_seg - 1, -0.02))
+    res = minimize(energy, x0, method='L-BFGS-B', options=dict(maxiter=400))
+    return pts(res.x)
 LOCK_LIFT_MM, WAVE_MM, WAVE_AMP_MM = (0.0, 4.0), 40.0, 2.0
 PART_BAND_MM = 15.0
 
@@ -1085,11 +1186,18 @@ def grow(col, r0, d, L, Rb, st=2 * MM, clear=3 * MM):
     return np.array(P)
 
 
-def crown_locks(col, lr, ls, G, R, SD, seed=701):
+def crown_locks(col, lr, ls, G, R, SD, crown=None, seed=701):
     """h70: a few lifted locks over the crown, each many hairs on one arcing path (see LOCK_N)."""
     from scipy.spatial import cKDTree
     rng = np.random.default_rng(seed)
     cand = np.where((lr[:, 2] > GD.HC[2] + 0.27) & (ls == 1))[0]      # her left's crown; mirrored below
+    if crown is not None and LOCK_SOLVE:
+        # h71 round 2: a short hair stands free only where no longer hair lies over its root, the top of the stack
+        # (stacking by root order, stack_frac): along the part and round the crown's whorl. Rooted on the side of the
+        # top, the solved rods left the head sideways and stood 60 mm out past the hair, where the long hair from the
+        # part lies over them on a real head. LOCK_TOP_MM: half the part's lift band and the whorl's radius. EXPERIMENTAL
+        top = (np.abs(lr[:, 0]) < LOCK_TOP_MM[0] * MM) | (np.linalg.norm(lr - crown, axis=1) < LOCK_TOP_MM[1] * MM)
+        cand = np.where(top & (ls == 1) & (lr[:, 2] > GD.HC[2] + 0.2))[0]
     # spaced apart: farthest-point picks among the crown roots
     pick = [cand[rng.integers(len(cand))]]
     for _ in range(LOCK_N // 2 - 1):
@@ -1098,6 +1206,11 @@ def crown_locks(col, lr, ls, G, R, SD, seed=701):
     gi = [i for i in range(len(G)) if SD[i] != 0]
     gt = cKDTree(np.array([R[i] for i in gi]))
     GP = np.concatenate([G[i] for i in gi]) - GD.HC; mr = np.linalg.norm(GP, axis=1); mt = cKDTree(GP / mr[:, None])
+    # h71 round 3: the rods rest on the hair as built, not on the lifted shell: the shell stands 16 to 19 mm over the
+    # part, where the hair really parts down to the scalp, and to clear it the solved rods stood straight up (a 60 mm
+    # mohawk), its penalty outweighing their weight. The surface is the guides' outermost point round each direction.
+    def surf(U):
+        _, j = mt.query(U, k=12); return mr[j].max(axis=1)
     out, side, rise = [], [], []
     for mir in (1.0, -1.0):
         rng = np.random.default_rng(seed)                                 # same draws both sides: a mirrored pair
@@ -1107,9 +1220,12 @@ def crown_locks(col, lr, ls, G, R, SD, seed=701):
             comb = C[j] - C[0]; comb -= n * (comb @ n); comb /= np.linalg.norm(comb) + 1e-12
             tw = np.radians(rng.uniform(-LOCK_TWIST_DEG, LOCK_TWIST_DEG)) * mir
             b = np.cross(n, comb); comb = comb * np.cos(tw) + b * np.sin(tw); b = np.cross(n, comb)
-            a = np.radians(rng.uniform(*LOCK_TILT_DEG)); d0 = n * np.sin(a) + comb * np.cos(a)
-            L = rng.uniform(*LOCK_LEN_MM) * MM; Rb = rng.uniform(*LOCK_R_MM) * MM
-            Cn = grow(col, r0, d0, L, Rb)
+            a = np.radians(rng.uniform(*(LOCK_EXIT_DEG if LOCK_SOLVE else LOCK_TILT_DEG))); d0 = n * np.sin(a) + comb * np.cos(a)
+            L = rng.uniform(*LOCK_LEN_MM) * MM
+            ns = max(int(L / MM / 3.0), 8); sg = np.arange(ns - 1) * 3.0
+            w = rng.normal(size=ns + 40); kk = np.exp(-0.5 * (np.arange(-20, 21) * 3.0 / KAPPA_CORR_MM) ** 2)
+            k0 = np.convolve(w, kk, 'same')[20:20 + ns - 1]; k0 *= KAPPA0_RMS / (k0.std() + 1e-9) * np.clip(sg / 20.0, 0, 1)
+            Cn = elastica(col, r0, d0, L, k0, surf=surf) if LOCK_SOLVE else grow(col, r0, d0, L, rng.uniform(*LOCK_R_MM) * MM)
             Dc = Cn - GD.HC; rr = np.linalg.norm(Dc, axis=1); top = Cn[:, 2] > GD.HC[2] + 0.1
             if mir > 0 and top.any():                    # rise over the mass (the guides' outer surface), on the top
                 nb = mt.query_ball_point(Dc[top] / rr[top, None], 0.07)
@@ -1126,7 +1242,8 @@ def crown_locks(col, lr, ls, G, R, SD, seed=701):
                 ang = rng.uniform(0, 2 * np.pi); rad = np.sqrt(rng.uniform()) 
                 off = (comb * 0 + b * np.cos(ang) + n * np.sin(ang) * 0.5) * rad
                 spread = (LOCK_SPREAD_MM[0] * (1 - u) + LOCK_SPREAD_MM[1] * u) * MM
-                H = Cn + off[None] * spread + rng.normal(size=3)[None] * 0.3 * MM * u
+                fr = 10.0 if LOCK_SOLVE and rng.random() < LOCK_STRAY else 1.0   # h71: a tenth stray from the lock
+                H = Cn + off[None] * spread * fr ** 0.5 + rng.normal(size=3)[None] * 0.3 * MM * u * fr
                 cut = max(3, int(len(H) * rng.uniform(0.75, 1.0)))        # ends feathered, not one blunt cut
                 out.append(H[:cut]); side.append(int(np.sign(mir)))
     return out, np.array(side), rise
@@ -1179,14 +1296,15 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
             G[nf0 + j] = C[:max(int(np.searchsorted(sC, L)) + 1, 8)]
         edge = edge_lines(col, roots, nrm, bang_roots[np.sign(bang_roots[:, 0]) == sd], G[nf0], R[nf0], *bang_gr[sd])
         sb = np.arange(sf[-1] + ROOT_STEP_MM, sn - 0.5 * ROOT_STEP_MM, ROOT_STEP_MM)
-        Hs, Rs = [], []
+        Hs, Rs, a0s = [], [], []
         for sr in sb:
             r0 = root(sr); n0 = nrm[tree.query(r0)[1]]
             cf = float(np.clip((sc + 0.5 * CROWN_FAN_MM - sr) / CROWN_FAN_MM, 0, 1)); cf = cf * cf * (3 - 2 * cf)
             r0[0] *= cf                                  # behind the crown there is no part: the row closes onto the midline
-            Hs.append(lay(col, r0, n0, sd, cf)); Rs.append(r0)
+            a0s.append(max(sr - sc, 0.0))
+            Hs.append(lay(col, r0, n0, sd, cf, a0s[-1])); Rs.append(r0)
         Z = np.array([to_z(py) for py in tier_py('back', len(Hs))])
-        G += ropes(col, Hs, Rs, Z, 'back'); R += Rs; SD += [sd] * len(Rs)
+        G += ropes(col, Hs, Rs, Z, 'back', a0=a0s); R += Rs; SD += [sd] * len(Rs)
         for C, r in edge:
             G.append(C); R.append(r); SD.append(sd)
         # h50: since h44 the back lines run down the centre, and no guide was rooted on the back quadrants' sides at all
@@ -1198,18 +1316,21 @@ def build(col, roots, nrm, tr, to_z, bang_apex_s, ear_y, to_hh, master_px, sil, 
         for i in cand:
             if all(np.linalg.norm(roots[i] - roots[j]) >= BACK_GRID_MM * MM for j in pick):
                 pick.append(i)
-        Hg, Rg, Hf, Rf = [], [], [], []
+        Hg, Rg, Hf, Rf, Ag = [], [], [], [], []
+        cpt = root(sc)
         for i in pick:
+            a0g = crown_arc(roots[i], cpt)
             try:
-                H = lay(col, roots[i].copy(), nrm[i], sd, 0.0)
+                H = lay(col, roots[i].copy(), nrm[i], sd, 0.0, a0g)
             except Exception:
                 continue
             if len(H) < 6:
                 continue
             inner = fwd_root(roots[i], ear_y)
             (Hf if inner else Hg).append(H); (Rf if inner else Rg).append(roots[i].copy())
+            if not inner: Ag.append(a0g)
         if Hg:
-            G += ropes(col, Hg, Rg, np.full(len(Hg), to_z(1127.0)), 'back', natural=True); R += Rg; SD += [sd] * len(Rg)
+            G += ropes(col, Hg, Rg, np.full(len(Hg), to_z(1127.0)), 'back', natural=True, a0=Ag); R += Rg; SD += [sd] * len(Rg)
         G += Hf; R += Rf; SD += [sd] * len(Rf)
         n_main = sum(1 for v in SD if v == sd)
         subs = under_guides(col, tr, G[-n_main:])
@@ -1257,7 +1378,7 @@ def layer_roots(parts, tr, bang_roots, crown):
     area = m.area * 219 ** 2
     pts, fi = trimesh.sample.sample_surface_even(m, int(area * LAYER_DENSITY * BACK_DENSITY * 0.5), seed=GD.SEED + 37)
     nrm = m.face_normals[fi]
-    keep = (pts[:, 2] > GD.hairline_z(GD.azimuth(pts), tr)) & (nrm[:, 2] > -0.35)
+    keep = (pts[:, 2] > GD.hairline_z(GD.azimuth(pts), tr)) & ((nrm[:, 2] > -0.35) | (pts[:, 1] > GD.NAPE_BACK_Y))   # h71
     # h44 (John: "more hair at the back to fill it"): the back half keeps every sample (1 hair per mm^2; a scalp carries
     # about 2, Jimenez & Ruifernandez 1999: 124 to 200 follicular-unit hairs per cm^2), the front half one in BACK_DENSITY
     keep &= (pts[:, 1] > 0) | (np.random.default_rng(GD.SEED + 41).random(len(pts)) < 1.0 / BACK_DENSITY)
@@ -1318,7 +1439,7 @@ def main():
     d['layer_roots'] = lr * GD.M_PER_HH; d['layer_side'] = ls
     G = crown_breakup(col, G, SD)                         # h68
     FA, FS = flyaways(col, lr, ls, G, R, SD)
-    LK, LS, rise = crown_locks(col, lr, ls, G, R, SD)     # h70
+    LK, LS, rise = crown_locks(col, lr, ls, G, R, SD, crown)     # h70, h71
     FK = np.r_[np.zeros(len(FA), int), np.ones(len(LK), int)]
     FA = list(FA) + LK; FS = np.r_[FS, LS].astype(int)
     if FA:

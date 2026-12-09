@@ -45,6 +45,12 @@ PARTS = ['bang', 'frame', 'front', 'back']          # design parts, each its own
 # sculpt as the deepest point of the midline profile between brow and nose, z 0.55 HH.
 TR_N_MM = 66.93
 NAPE_Z = 0.30                 # nape hairline, ranger-foundations.md 1. EXPERIMENTAL there, kept
+# h71: the scalp sampler dropped every face turned more than 20 deg below horizontal (normal z < -0.35), meant for the
+# underside of the jaw. Under the occiput the back of the head turns under toward the neck, so it also dropped all the
+# scalp from the occiput down to the nape hairline (NAPE_Z, 66 mm): at x 35 mm no root below z 110, and no hair grew
+# from the nape at all; the hair hung from the occiput 40 to 70 mm off the neck. Behind NAPE_BACK_Y (the back half of
+# the head, where the jaw is not) the turned-under scalp now keeps its roots down to the nape hairline.
+NAPE_BACK_Y = 0.10
 # Hairline by azimuth (deg from the face's front) as z above the trichion, then absolute at the sides. A woman's
 # frontal hairline is round, with no recession corners (Wu 2025, PMC12319885: the temporal point lies on the line from
 # the lateral canthus up; the temporal peak sits in front of the ear). EXPERIMENTAL in its in-between values.
@@ -234,7 +240,7 @@ def scalp(parts, col, tr, n=9000):
     m = trimesh.Trimesh(P, F, process=False)
     pts, fi = trimesh.sample.sample_surface_even(m, n * 4, seed=SEED)
     nrm = m.face_normals[fi]
-    keep = (pts[:, 2] > hairline_z(azimuth(pts), tr)) & (nrm[:, 2] > -0.35)
+    keep = (pts[:, 2] > hairline_z(azimuth(pts), tr)) & ((nrm[:, 2] > -0.35) | (pts[:, 1] > NAPE_BACK_Y))
     return pts[keep], nrm[keep]
 
 
