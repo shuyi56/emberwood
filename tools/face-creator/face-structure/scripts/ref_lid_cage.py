@@ -3,7 +3,7 @@
 # is a regular quad net (rings round the opening x spokes), and Catmull-Clark on a regular net is the uniform bicubic B-spline
 # (Catmull and Clark 1978), so the limit surface is evaluated directly; a crease is a ring repeated three times (the spline
 # then passes through it as a sharp line). python3 lidcage.py IN.npz OUT.npz
-import sys, json, numpy as np
+import os, sys, json, numpy as np
 sys.path.insert(0,'/tmp/wf/cusp'); from zbuf import raster
 from scipy.ndimage import binary_fill_holes, label, gaussian_filter, map_coordinates, gaussian_filter1d
 from matplotlib import path as mpath
@@ -45,13 +45,15 @@ def ring(v, kind, lidoff=None):
 # alone draws the lid's slope up to the brow and down to the cheek (rings in between taken from the head's smoothed
 # skin stood behind the fold and made a second crease)
 U=[('ball',1.6,FILM-1.0),('ball',0.6,FILM-0.3),('ball',0.0,FILM,'c'),('ball',0.15,MT,'c'),('ball',1.3,MT),('ball',SHOW,MT-0.5,'c'),
-   ('ball',SHOW+0.7,MT+FK+0.7*FR),('skin',12.0),('skin',13.5)]
+   ('ball',SHOW+0.7,MT+FK+0.7*FR),('lin',8.0),('skin',12.0),('skin',13.5)]
 Lo=[('ball',1.6,FILM-1.0),('ball',0.6,FILM-0.3),('ball',0.0,FILM,'c'),('ball',0.15,MT,'c'),('ball',1.5,MT),('ball',LOC,MT-0.3),
-   ('mix',5.5,0.5),('skin',12.0),('skin',13.5)]
+   ('ball',LOC+1.4,MT),('lin',8.0),('skin',12.0),('skin',13.5)]
+MARGIN_ROWS=(2,3); CR_ROW=5
 net=[]; crease=[]
 for ru,rl in zip(U,Lo):
     # the lining rings lie behind the lid: their v runs back under it (negative along the ray means into the opening)
     def mk_(r, sgn):
+        if r[0]=='lin': return ring(r[1],'form')
         if r[0]=='ball':
             v=r[1]*(-1 if r[2]<0.5 and r[1]>0.2 else 1)
             return ring(v,'ball',np.full(K,r[2]))
@@ -62,23 +64,29 @@ for ru,rl in zip(U,Lo):
     if ru[0]=='ball' and ru[2]==MT-0.5: a[:,2]=ballfront(a[:,0],a[:,1],R)+MT-0.5*tpu
     a[:,2]=np.where(np.isfinite(a[:,2]),a[:,2],samp(Tm,a)); bq[:,2]=np.where(np.isfinite(bq[:,2]),bq[:,2],samp(Tm,bq))
     net.append(wu[:,None]*a+(1-wu[:,None])*bq); crease.append(len(ru)>3 and ru[3]=='c')
-# creases: a ring three times over; the ends clamped the same way
-G=[]
-for r,c in zip(net,crease): G+= [r]*(3 if c else 1)
-G=[G[0]]*2+G+[G[-1]]*2; G=np.array(G)      # (rings, K, 3)
-# ---- the limit surface: uniform bicubic B-spline, periodic round the opening, sampled 8 times a span
-Bf=lambda t: np.stack([(1-t)**3, 3*t**3-6*t**2+4, -3*t**3+3*t**2+3*t+1, t**3],-1)/6
-S=8; nr=G.shape[0]-3; tt=np.arange(S)/S; Bt=Bf(tt)
-rows=[]
-for i in range(nr):
-    for a_ in range(S if i<nr-1 else S+1):
-        wr=Bf(np.array([a_/S]))[0]; Rw=np.tensordot(wr,G[i:i+4],1)      # (K,3) the curve's control points at this ring
-        Rp=np.concatenate([Rw[-1:],Rw,Rw[:2]])
-        rows.append(np.concatenate([np.tensordot(Bt,Rp[k:k+4],1) for k in range(K)]))
-Q=np.array(rows); nq,nc,_=Q.shape
-idx=np.arange(nq*nc).reshape(nq,nc); a=idx[:-1]; b_=np.roll(idx[:-1],-1,1); c=idx[1:]; e=np.roll(idx[1:],-1,1)
-NF=np.r_[np.c_[a.ravel(),b_.ravel(),e.ravel()],np.c_[a.ravel(),e.ravel(),c.ravel()]]
-outer=mpath.Path(Q[-1,:,:2]); cen=V[F].mean(1); keep=~outer.contains_points(cen[:,:2])
-d['skinV']=np.r_[V,Q.reshape(-1,3)].astype(np.float32); d['skinF']=np.r_[F[keep],NF+len(V)].astype(np.int32)
+for j,(ru,rl) in enumerate(zip(U,Lo)):
+    if ru[0]=='lin':
+        pa,pb=net[j-1],net[j+1]; va=wu*U[j-1][1]+(1-wu)*Lo[j-1][1]; t_=((8.0-va)/(12.0-va))[:,None]
+        net[j]=net[j].copy(); net[j][:,2]=(pa[:,2]+(pb[:,2]-pa[:,2])*t_[:,0])      # (the slope from the lid to the head's skin drawn straight: a ring on the ball there sagged into a groove and the lids read as a rim)
+# ---- Catmull-Clark on the cage (3 levels), with the margin's two rings creased and the two canthi as corner vertices, so
+# the corners come to points while everything else smooths (DeRose, Kass and Truong 1998; Blender's edge and vertex creases)
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from ccsub import subdivide
+NG=np.array(net); nrg=NG.shape[0]; Vc=NG.reshape(-1,3); vid=lambda r,k: r*K+(k%K)
+Qc=np.array([[vid(r,k),vid(r,k+1),vid(r+1,k+1),vid(r+1,k)] for r in range(nrg-1) for k in range(K)])
+sharp=set()
+for r,c in enumerate(crease):
+    if not c: continue
+    for k in range(K):
+        if r==CR_ROW and wu[k]<0.5 and wu[(k+1)%K]<0.5: continue      # (the upper crease only on the upper lid)
+        if r==CR_ROW and (tpu[k]<0.15 or tpu[(k+1)%K]<0.15): continue      # (and only where the fold is)
+        a_,b_=vid(r,k),vid(r,k+1); sharp.add((min(a_,b_),max(a_,b_)))
+ki,ko=np.argmin(P0[:,0]),np.argmax(P0[:,0]); corners={vid(r,k) for r in MARGIN_ROWS for k in (ki,ko)}
+Vs,Qs,Ss,Cs=Vc,Qc,sharp,corners
+for _ in range(3): Vs,Qs,Ss,Cs=subdivide(Vs,Qs,Ss,Cs)
+NF=np.r_[Qs[:,[0,1,2]],Qs[:,[0,2,3]]]
+# the outer edge: the boundary ring of the subdivided sheet (its last ring of points, in order)
+outer_ids=[vid(nrg-1,k) for k in range(K)]
+outer=mpath.Path(NG[-1,:,:2]); cen=V[F].mean(1); keep=~outer.contains_points(cen[:,:2])
+d['skinV']=np.r_[V,Vs].astype(np.float32); d['skinF']=np.r_[F[keep],NF+len(V)].astype(np.int32)
 np.savez_compressed(sys.argv[2],**d); np.save(sys.argv[2].replace('.npz','_cage.npy'),np.array(net))
-print('cage %d rings x %d spokes -> surface %d x %d; skin under fold %.2f, lower crease %.2f mm'%(len(net),K,nq,nc,SHOW,LOC))
+print('cage %d rings x %d spokes -> %d quads; creased edges %d, corners %d; skin under fold %.2f, lower crease %.2f mm'%(len(net),K,len(Qs),len(sharp),len(corners),SHOW,LOC))
