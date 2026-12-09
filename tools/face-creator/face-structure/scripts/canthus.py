@@ -151,6 +151,8 @@ def canthus(PP, PT, flat, globe=None, remeshing=True, model=None):
         cage = CM.cage_full(design, G, look, lambda x: walls(xs, zs, dep, x, zc=46.3), Hf, globe)
         G['model'] = dict(cage=cage, patch=model.get('patch'))
         extra = dict(dgrid=dgrid, cage=cage, hollow=hinfo, G={k: float(v) for k, v in G.items() if k not in ('front', 'model')})
+        wcar = lambda x: walls(xs, zs, dep, x, zc=46.3)
+        car = CM.caruncle_cage(G, wcar, Hf, globe); extra['car'] = car; extra['cartab'] = CM.caruncle_table(car, model.get('car_patch'), G, wcar, Hf, globe)
     out, PTn, nnew, keepT, newside = remesh(out, PT, design, G)
     info = dict(x_corner=round(float(xE), 2), z_corner=round(float(zE), 2), en_en=round(2 * float(xE), 1),
                 angle=round(float(np.degrees(au + al)), 1), margins_at_X0=[round(float(zu0), 2), round(float(zl0), 2)],

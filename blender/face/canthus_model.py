@@ -38,6 +38,8 @@ ap.add_argument('--out', default='/tmp/canthus-model')
 ap.add_argument('--cage', default=os.path.join(DATA, 'cage.json'))
 ap.add_argument('--surround', default=os.path.join(DATA, 'surround.npz'))
 ap.add_argument('--levels', type=int, default=1)
+ap.add_argument('--caruncle', default=os.path.join(DATA, 'caruncle-cage.json'), help='the caruncle and plica cage (canthus_model.caruncle_cage); subdivided to caruncle-patch.json and drawn pink')
+ap.add_argument('--caruncle-levels', type=int, default=2)
 ap.add_argument('--quick', action='store_true')
 ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
@@ -138,11 +140,11 @@ VIEWS = {      # azimuth toward the nose side (degrees), elevation, the point lo
     'from_above': dict(az=-15, el=35, at=(19.5, 45.5, -4.0), w=22),
     'front_wide': dict(az=0, el=0, at=(24.0, 46.5, -3.0), w=44),
 }
-QUICK = ('front', 'three_quarter_nose')
+QUICK = ('front', 'three_quarter_nose', 'from_above')
 LOOKS = ('clay', 'loops')      # (loops: the patch's own edges drawn over the clay, to check the edge flow)
 
 
-def scene(patchV, patchF, sur):
+def scene(patchV, patchF, sur, car=None):
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = args.samples; sc.cycles.use_denoising = True
     sc.render.film_transparent = False; sc.view_settings.view_transform = 'Standard'
@@ -156,6 +158,9 @@ def scene(patchV, patchF, sur):
     gx, gz, gf, gr = [float(v) for v in sur['globe']]
     gl = mesh_object('eyeball', *sphere((gx, -gf, gz), gr)); gl.data.materials.append(ball)
     for p in gl.data.polygons: p.use_smooth = True
+    if car is not None:      # (the caruncle with the plica: flesh pink, so it reads apart from the clay lids and the ball)
+        oc = mesh_object('caruncle', to_b(np.array(car['V'])), car['F']); oc.data.materials.append(material('caruncle', (0.80, 0.42, 0.40), 0.4))
+        for p in oc.data.polygons: p.use_smooth = True
     o3 = mesh_object('patch loops', to_b(patchV), patchF); wm = o3.modifiers.new('wire', 'WIREFRAME'); wm.thickness = 0.035; wm.use_replace = True; o3.data.materials.append(ink)
     sun = bpy.data.lights.new('key', 'SUN'); sun.energy = 3.0; sun.angle = math.radians(12); so = bpy.data.objects.new('key', sun); sc.collection.objects.link(so)
     so.rotation_euler = (math.radians(55), 0, math.radians(-30))      # (from above, the viewer's left)
@@ -189,6 +194,20 @@ def main():
     shutil.copy(f1, os.path.join(args.out, 'patch.json'))
     REPORT['stages']['patch'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=k1, points=len(P['V']), faces=len(P['F']))
     print('canthus_model: patch', 'cached' if hit else 'built', REPORT['stages']['patch'], flush=True)
+    # ---- stage 1b: the caruncle's patch
+    CARP = None
+    if args.caruncle and os.path.exists(args.caruncle):
+        t = time.time(); ccage = json.load(open(args.caruncle)); kcc = fkey(args.caruncle)
+        k1c = hashlib.sha1(repr((kcc, args.caruncle_levels, code_key('subdivide', 'set_creases', 'mesh_object', 'to_b', 'to_s'))).encode()).hexdigest()[:12]
+        f1c = os.path.join(CACHE, 'caruncle_%s.json' % k1c); hitc = os.path.exists(f1c)
+        if hitc: CARP = json.load(open(f1c))
+        else:
+            Vc, Fc = subdivide(ccage, args.caruncle_levels)
+            CARP = dict(V=[[round(float(c), 4) for c in v] for v in Vc], F=Fc, cage_key=kcc, levels=args.caruncle_levels, blender=bpy.app.version_string, frame=ccage.get('frame'))
+            json.dump(CARP, open(f1c, 'w'))
+        shutil.copy(f1c, os.path.join(args.out, 'caruncle-patch.json')); k1 = hashlib.sha1((k1 + k1c).encode()).hexdigest()[:12]
+        REPORT['stages']['caruncle'] = dict(cached=hitc, seconds=round(time.time() - t, 2), key=k1c, points=len(CARP['V']), faces=len(CARP['F']))
+        print('canthus_model: caruncle', 'cached' if hitc else 'built', REPORT['stages']['caruncle'], flush=True)
     # ---- stage 2: the views
     sur = np.load(args.surround); ks = fkey(args.surround); S = None; names = QUICK if args.quick else tuple(VIEWS)
     kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'sphere', 'to_b')
@@ -197,7 +216,7 @@ def main():
             t = time.time(); k2 = hashlib.sha1(repr((k1, ks, name, VIEWS[name], look, args.size, args.samples, kcode)).encode()).hexdigest()[:12]
             f2 = os.path.join(CACHE, 'view_%s_%s_%s.png' % (name, look, k2)); hit = os.path.exists(f2)
             if not hit:
-                if S is None: S = scene(np.array(P['V']), P['F'], sur)
+                if S is None: S = scene(np.array(P['V']), P['F'], sur, CARP)
                 render_view(S, name, look, f2)
             shutil.copy(f2, os.path.join(args.out, '%s_%s.png' % (name, look)))
             REPORT['stages']['view %s %s' % (name, look)] = dict(cached=hit, seconds=round(time.time() - t, 2))

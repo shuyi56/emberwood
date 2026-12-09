@@ -165,13 +165,13 @@ if FULL and int(os.environ.get('CANTHUS','0')):
         # subdivides (blender/face/canthus_model.py through the render queue); its patch, once back in
         # face-structure/canthus/patch.json, is set into the eye piece here. Without it the cage itself stands in.
         import canthus_model as CM
-        CD=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','canthus'); os.makedirs(CD,exist_ok=True); BEDF=os.path.join(CD,'..','warden-lid-bed.json'); PATCHF=os.path.join(CD,'patch.json')
+        CD=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','canthus'); os.makedirs(CD,exist_ok=True); BEDF=os.path.join(CD,'..','warden-lid-bed.json'); PATCHF=os.path.join(CD,'patch.json'); CARF=os.path.join(CD,'caruncle-patch.json')
         def recut():
             ea=float(os.environ.get('EYE_APEX','-1.5')); flat=S.reshape(-1,3)
-            PPc,PTc,info,keepT,newside,ex=CA.canthus(PQ['PP'],PQ['PT'],flat,globe=(31.0,47.2,ea-12.0,12.0),model=dict(bed=BEDF,apex=ea,patch=PATCHF if os.path.exists(PATCHF) else None)); print('  canthus:',info)
+            PPc,PTc,info,keepT,newside,ex=CA.canthus(PQ['PP'],PQ['PT'],flat,globe=(31.0,47.2,ea-12.0,12.0),model=dict(bed=BEDF,apex=ea,patch=PATCHF if os.path.exists(PATCHF) else None,car_patch=CARF if os.path.exists(CARF) else None)); print('  canthus:',info)
             TLc=np.concatenate([PQ['TL'][keepT],np.where(newside>0,2,3).astype(np.uint8)])
-            return dict(PP=PPc,PT=PTc,TL=TLc,info=json.dumps(info),dgrid=ex['dgrid'],cage=json.dumps(ex['cage']),G=json.dumps(ex['G']),ispatch=ex['ispatch'])
-        kc=key(kc,os.path.abspath(CM.__file__),BEDF,PATCHF if os.path.exists(PATCHF) else 'nopatch','m1')
+            return dict(PP=PPc,PT=PTc,TL=TLc,info=json.dumps(info),dgrid=ex['dgrid'],cage=json.dumps(ex['cage']),G=json.dumps(ex['G']),ispatch=ex['ispatch'],car=json.dumps(ex['car']),carV=ex['cartab']['V'],carT=ex['cartab']['T'],carU=ex['cartab']['U'],carB=ex['cartab']['B'])
+        kc=key(kc,os.path.abspath(CM.__file__),BEDF,PATCHF if os.path.exists(PATCHF) else 'nopatch',CARF if os.path.exists(CARF) else 'nocar','m2')
     CP,hit=cached('canthus',kc,recut); print('canthus', 'cached' if hit else 'built', '|', str(CP['info']))
     PQ=dict(PQ); PQ['PP']=CP['PP']; PQ['PT']=CP['PT']; PQ['TL']=CP['TL']
     if 'dgrid' in CP:
@@ -185,6 +185,7 @@ if FULL and int(os.environ.get('CANTHUS','0')):
         qa,qb,qc,qd=gi[:-1],np.roll(gi,-1,1)[:-1],gi[1:],np.roll(gi,-1,1)[1:]; Tg=np.concatenate([np.stack([qa[cm],qb[cm],qd[cm]],1),np.stack([qa[cm],qd[cm],qc[cm]],1)])
         Tr=np.vstack([Ta,Tg]); Cn=Pa[Tr].mean(1); Tr=Tr[(Cn[:,0]>2)&(Cn[:,0]<44)&(Cn[:,1]>30)&(Cn[:,1]<64)&(Cn[:,2]>-22)]
         uq,inv=np.unique(Tr,return_inverse=True); np.savez_compressed(os.path.join(CD,'surround.npz'),V=Pa[uq].astype(np.float32),F=inv.reshape(-1,3).astype(np.int32),globe=np.array([31.0,47.2,float(os.environ.get('EYE_APEX','-1.5'))-12.0,12.0]))
+        open(os.path.join(CD,'caruncle-cage.json'),'w').write(str(CP['car']))
         open(os.path.join(CD,'cage.json'),'w').write(str(CP['cage'])); print('  grid points seated',int((np.abs(dD)>0.01).sum()),'| cage written to face-structure/canthus/cage.json')
 # ---- stage 5b: the eyes' pieces' grid filled, for faces whose sockets the creator carves from their own lids (John 2026-12-08:
 # "Creator's carved sockets"): under each eye piece the grid (rays into the opening and the lids' folds) is replaced by a
@@ -253,6 +254,10 @@ def brow_table():
 BROW=brow_table(); print('brow: lower edge z', BROW['lower_mm'][0], max(BROW['lower_mm']), BROW['lower_mm'][-1], '| rim', BROW['rim_mm'][0], BROW['rim_mm'][-1])
 Mi=np.where(H_['M'].ravel())[0]; Vs=H_['V'].reshape(-1,3)[Mi]
 DQ=0.002      # mm a step of the int16 tables: at 0.05 mm the grid's depth came in steps that shaded as a mottle (a step over a 1.3 mm cell tilts the normal 2 degrees); 0.002 mm keeps +-65 mm, past the largest move (30 mm)
-T=dict(dge=dict(i=b64(EF['i'].astype(np.int32)),v=b64(np.round(EF['v']/DQ).astype(np.int16))),sv=dict(i=b64(Mi.astype(np.int32)),v=b64(np.round(np.stack([Vs[:,0],-Vs[:,2],Vs[:,1]],-1)/DQ).astype(np.int16).ravel())),dg=b64(np.round(PL['D']/DQ).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=DQ,d=b64(np.round(Du*HU/DQ).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
+CAR=None
+if FULL and int(os.environ.get('CANTHUS','0'))>=2 and 'carV' in CP:
+    # (the modelled caruncle, for the +x eye: creator frame as the patch's points; u its tint parameter; b the lining's forward depth under each point, head heights)
+    CAR=dict(P=b64(to_c(CP['carV']).astype(np.float32).ravel()),T=b64(CP['carT'].astype(np.int32).ravel()),U=b64(CP['carU'].astype(np.float32)),B=b64(((CP['carB']+YC)/HU).astype(np.float32)))
+T=dict(car=CAR,dge=dict(i=b64(EF['i'].astype(np.int32)),v=b64(np.round(EF['v']/DQ).astype(np.int16))),sv=dict(i=b64(Mi.astype(np.int32)),v=b64(np.round(np.stack([Vs[:,0],-Vs[:,2],Vs[:,1]],-1)/DQ).astype(np.int16).ravel())),dg=b64(np.round(PL['D']/DQ).astype(np.int16).ravel()),grid=[int(S.shape[0]),int(S.shape[1])],patch=PATCH,full=FULL,eyes=eyes_c,nose=KEEP_NOSE or FULL,z0=float(zu[0]),z1=float(zu[-1]),nz=NZ,na=NA,dq=DQ,d=b64(np.round(Du*HU/DQ).astype(np.int16).ravel()),lw=b64((Lu*255).round().astype(np.uint8).ravel()),ears=ear,brow=BROW,
        note='The standard sculpt (version 8) retopologized onto the Face Creator: d = each head point\'s move along the plain head\'s normal (int16, dq mm a step, rows z from z0 to z1, columns th from -pi), lw = the lips\' weight (uint8 /255), ears = the creator ear layout (float32 head heights, rows round the outline, columns bowl to rim and back). Built by face-structure/scripts/retopo.py.')
 json.dump(T,open(f'{OUT}/warden-head.json','w'),separators=(',',':')); print('table written', os.path.getsize(f'{OUT}/warden-head.json')//1024,'KB')

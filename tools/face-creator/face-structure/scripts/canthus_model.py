@@ -22,7 +22,9 @@ showed the margins 5 to 7 mm in front of the ball at x 20.)
                     three rings of skin), spokes along each lid and a fan round the corner, creased margin edges
     join(...)    -> the subdivided patch from Blender (or the cage itself) set into the hole in the eye piece
 """
+import hashlib
 import json
+import os
 import numpy as np
 
 MT = 2.0            # the lid margin's thickness, mm (the creator's margin_t)
@@ -473,3 +475,76 @@ def orient(F):
                     if same: F[j] = g[::-1]
                     seen[j] = True; Q.append(j)
     return F
+
+
+# ---- the caruncle and the plica (John 2026-12-09: "Model the caruncle properly in blender first") ----
+# Until now the caruncle was a sheet the creator laid on its own floor in its own eye frame, while the lining of the
+# opening came through the eye warp in another: on the Reference face the lining stood 0.5 to 1.0 mm in front of the
+# sheet's skirt and showed as a wedge between the caruncle and the white. Here the caruncle is modelled with the corner,
+# in the sculpt's frame, as a cage Blender subdivides; the creator carries it with the same warp as the lining.
+CAR_W, CAR_H = 3.0, 5.0     # the caruncle, mm broad and high: "about 5 mm high and 3 mm broad", ovoid (Eye 2008, eye2008316)
+CAR_RISE = 1.2              # its mound over the floor, mm: the creator's own value (no published figure found). EXPERIMENTAL
+CAR_IN = 0.7                # the mound's nose edge from the inner corner, mm: the lacus lacrimalis round it. EXPERIMENTAL
+PLICA_W = 2.0               # the plica semilunaris, mm from the caruncle to its free edge. EXPERIMENTAL (commonly quoted, no source read)
+PLICA_HOLLOW = 0.8          # its free edge a crescent, hollow toward the cornea (Gray's): this much further in at mid height, mm. EXPERIMENTAL
+PLICA_ON_BALL = 0.5         # the free edge at least this far onto the ball's own outline, mm (the creator's rule)
+CAR_FILM = 0.06             # over the floor and the ball, mm (the creator's film)
+CAR_TUCK = 0.4              # under each lid's edge, mm
+
+
+def caruncle_frame(G, walls_fn, Hf, globe):
+    """the caruncle's own frame from the corner: functions of front-view points (x, z) arrays -> the surface's forward
+    depth, the tint parameter (0 the mound's middle, 0.5 its edge, 1 the plica's free edge), the lining's depth under it"""
+    gx, gz, gf, gr = globe; xE = G['xE']; U, L = lid_lines(G, walls_fn)
+    xc = xE + CAR_IN + 0.5 * CAR_W; a, b = 0.5 * CAR_W, 0.5 * CAR_H; zc = 0.5 * float(U(xc) + L(xc))
+    def edge(v):      # the plica's free edge at the height fraction v between the lids
+        v = np.asarray(v, float); x1 = xc + a + PLICA_W - PLICA_HOLLOW * np.sin(np.pi * np.clip(v, 0, 1))
+        for _ in range(3):      # (and onto the ball at that height)
+            z = L(x1) + (U(x1) - L(x1)) * v; q = gr * gr - (z - gz) ** 2
+            x1 = np.maximum(x1, np.where(q > 0, gx - np.sqrt(np.maximum(q, 0)) + PLICA_ON_BALL, x1))
+        return x1
+    def vfrac(x, z):
+        zt, zb = U(x) + CAR_TUCK, L(x) - CAR_TUCK; return (z - zb) / np.maximum(zt - zb, 1e-6)
+    def surf(x, z):
+        x = np.asarray(x, float); z = np.asarray(z, float)
+        fl = Hf.floor(x, z) + FLOOR_GAP; q = gr * gr - (x - gx) ** 2 - (z - gz) ** 2
+        base = np.where(q > 0, np.maximum(fl, gf + np.sqrt(np.maximum(q, 0))), fl) + CAR_FILM
+        r2 = ((x - xc) / a) ** 2 + ((z - zc) / b) ** 2
+        lidc = np.clip(np.minimum(U(x) - z, z - L(x)) / 0.6, 0, 1)      # (flat under the lids: the margins lie on the bed there)
+        return base + CAR_RISE * np.maximum(1 - r2, 0) ** 2 * lidc
+    def tint(x, z):
+        x = np.asarray(x, float); z = np.asarray(z, float); r = np.sqrt(((x - xc) / a) ** 2 + ((z - zc) / b) ** 2)
+        xm = xc + a * np.sqrt(np.maximum(1 - ((z - zc) / b) ** 2, 0)); xe = edge(vfrac(x, z))
+        t = np.clip((x - xm) / np.maximum(xe - xm, 1e-6), 0, 1)
+        return np.where((r <= 1) | (x < xc), 0.5 * np.minimum(r, 0.9), 0.5 + 0.5 * t)
+    lining = lambda x, z: Hf.floor(np.asarray(x, float), np.asarray(z, float))
+    return dict(xc=xc, zc=zc, x0=xE + 0.3, edge=edge, U=U, L=L, surf=surf, tint=tint, lining=lining)
+
+
+def caruncle_cage(G, walls_fn, Hf, globe, n=12, m=8):
+    """The control cage of the caruncle with the plica: a sheet of n by m quads from the inner corner to the plica's free
+    edge, between the two lids (tucked CAR_TUCK under each), sculpt mm (x, up, forward)"""
+    C = caruncle_frame(G, walls_fn, Hf, globe); V = []; F = []
+    for i in range(n + 1):
+        for j in range(m + 1):
+            u, v = i / n, j / m; x = C['x0'] + (float(C['edge'](v)) - C['x0']) * u
+            zt, zb = float(C['U'](x)) + CAR_TUCK, float(C['L'](x)) - CAR_TUCK; z = zb + (zt - zb) * v
+            V.append([float(x), float(z), float(C['surf'](np.array([x]), np.array([z]))[0])])
+    for i in range(n):
+        for j in range(m):
+            k = i * (m + 1) + j; F.append([k, k + m + 1, k + m + 2, k + 1])
+    return dict(V=V, F=orient(F), crease=[], vcrease=[], frame='sculpt mm: x from the midline, z up from the subnasale, forward; +x eye',
+                size=[CAR_W, CAR_H, CAR_RISE], centre=[float(C['xc']), float(C['zc'])], plica=[PLICA_W, PLICA_HOLLOW, PLICA_ON_BALL])
+
+
+def caruncle_table(cage, patchfile, G, walls_fn, Hf, globe):
+    """the caruncle for the creator: Blender's patch when it is this cage's, else the cage; triangles, with each point's
+    tint parameter and the lining's depth under it"""
+    ck = hashlib.sha1(json.dumps(cage).encode()).hexdigest()[:12]; V, F, src = np.array(cage['V']), cage['F'], 'cage only'
+    if patchfile and os.path.exists(patchfile):
+        pj = json.load(open(patchfile))
+        if pj.get('cage_key') == ck: V, F, src = np.array(pj['V']), pj['F'], 'Blender'
+        else: print('    caruncle: the Blender patch is for another cage (%s, this one %s): the cage stands in' % (pj.get('cage_key'), ck))
+    C = caruncle_frame(G, walls_fn, Hf, globe); T = [[f[0], f[k], f[k + 1]] for f in F for k in range(1, len(f) - 1)]
+    print('    caruncle: %d points, %d triangles (%s), key %s' % (len(V), len(T), src, ck))
+    return dict(V=V, T=np.array(T), U=C['tint'](V[:, 0], V[:, 1]), B=C['lining'](V[:, 0], V[:, 1]), key=ck)
