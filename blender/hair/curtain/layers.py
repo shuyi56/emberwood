@@ -449,6 +449,10 @@ EDGE_OUT_MM, EDGE_STEP_MM, EDGE_FADE_MM, EDGE_KEEP = 4.5, 4.0, 60.0, 0.3     # E
 # bang's own clearance less EDGE_TUCK_MM so it lies just under the bang's edge (stylists blend curtain bangs into the
 # first face-framing layer, not beside it), and leaves the bang for the long line over the bang's last EDGE_LEAVE.
 EDGE_HUG, EDGE_HUG_MM, EDGE_TUCK_MM, EDGE_LEAVE = 0.15, 20.0, 1.5, 0.4                # EXPERIMENTAL
+# h72: the edge lines left the bang over its last 40%, from z 175 down, exactly where the slit beside the bang opened
+# (diagnosis above behind_bangs). The face frame carries the fringe's sweep to its end (Sam Villa), so they now stay
+# on the bang's path and depth to its end.
+EDGE_LEAVE = 0.0
 
 
 def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=None):
@@ -477,8 +481,14 @@ def edge_lines(col, roots, nrm, bang_roots, base, r_base, bang_g=None, bang_r=No
             Bc = gb + (e - rb)[None] * h[:, None]
             Rh, r = col.head_r(gb - GD.HC); cb = np.maximum(r - Rh - EDGE_TUCK_MM * MM, 1 * MM)
             n = min(len(Bc), len(C)); L = s_b[n - 1]
-            t = np.clip((s_b[:n] - (1 - EDGE_LEAVE) * L) / (EDGE_LEAVE * L), 0, 1); wb = 1 - t * t * (3 - 2 * t)
-            C = np.r_[Bc[:n] * wb[:, None] + C[:n] * (1 - wb[:, None]), C[n:]]
+            t = np.clip((s_b[:n] - (1 - EDGE_LEAVE) * L) / max(EDGE_LEAVE * L, 1e-9), 0, 1) if EDGE_LEAVE > 0 else np.zeros(n)
+            wb = 1 - t * t * (3 - 2 * t)
+            tail = C[n:]
+            if len(tail):                                # h72: past the bang's end, its offset eases off along the line
+                st = np.cumsum(np.r_[0, np.linalg.norm(np.diff(tail, axis=0), axis=1)])
+                off = (Bc[n - 1] - C[n - 1]) * wb[-1]
+                tail = tail + off[None] * np.exp(-st / (BANG_CARRY_MM * MM))[:, None]
+            C = np.r_[Bc[:n] * wb[:, None] + C[:n] * (1 - wb[:, None]), tail]
             cb = np.r_[cb[:n] * wb, np.zeros(len(C) - n)]; wb = np.r_[wb, np.zeros(len(C) - n)]
         C = root_arc(e, ne, C[4:])
         sC = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
@@ -956,6 +966,21 @@ BANG_UNDER_MM, BANG_NEAR_MM, BANG_FADE_MM = 3.0, 6.0, 12.0
 # EXPERIMENTAL.
 BANG_ZFADE = 0.12
 BANG_BEHIND_MM, BANG_EXT_MM, BANG_CARRY_MM = 3.0, 25.0, 80.0
+# h72 (John, front 3/4 with the slit beside her right bang circled: "Fill in the missing hair here"; a repeat of the
+# h42 gap, so diagnosed first and shown to John). Section cuts of h71 at z 125 to 195: the bang's outer edge 13 to 17
+# mm off the forehead, the long hair's front edge beside it 5 to 10 mm off, so 7 to 12 mm of open depth faced the 3/4
+# camera and 220 mm2 of temple showed through it. The rule above only held the long hair BEHIND the bang; the cut's
+# rule is that the face frame lies right under the fringe and carries its sweep (the same sources), so the long hair
+# in the bang's footprint is now also brought FORWARD to just behind it, and the fade round the footprint eases the
+# depth back to the hair's own, a slope instead of a step. Only hair in front of the head's centre (y < 0) within
+# BANG_PULL_MAX_MM behind the bang is pulled: hair further back belongs to the back of the head. EXPERIMENTAL limit.
+BANG_PULL_MAX_MM = 30.0
+# round 2: the guides beside the bang came forward but the hair grown from them did not: Interpolate Curves gives each
+# hair the mean of its 4 nearest guides, and with only the first row pulled the hairs between it and the row behind
+# stayed 10 to 20 mm back (z 145, x -54: bang guides at y -102 to -88, long hair -83 to -68). The pull now reaches
+# BANG_PULL_NEAR_MM fully and fades over BANG_PULL_FADE_MM outside the footprint (two guide rows, 14 mm apart at the
+# temple), so the rows the hairs interpolate between all carry the bang's depth. EXPERIMENTAL widths.
+BANG_PULL_NEAR_MM, BANG_PULL_FADE_MM = 12.0, 24.0
 
 
 def behind_bangs(col, G, bangs):
@@ -973,14 +998,19 @@ def behind_bangs(col, G, bangs):
         dist = dd / MM
         w = np.clip(1 - (dist - BANG_NEAR_MM) / BANG_FADE_MM, 0, 1); w = w * w * (3 - 2 * w)
         tgt = F[j, 1] + BANG_BEHIND_MM * MM
-        dy = np.where(C[:, 1] < tgt, w * (tgt - C[:, 1]), 0.0)
-        if not (dy > 1e-6).any():
+        pull = (C[:, 1] > tgt) & (C[:, 1] < 0) & (C[:, 1] - tgt < BANG_PULL_MAX_MM * MM)        # h72: forward too
+        wp = np.clip(1 - (dist - BANG_PULL_NEAR_MM) / BANG_PULL_FADE_MM, 0, 1); wp = wp * wp * (3 - 2 * wp)
+        dy = np.where(C[:, 1] < tgt, w * (tgt - C[:, 1]), np.where(pull, wp * (tgt - C[:, 1]), 0.0))
+        back = dy > 0
+        if not (np.abs(dy) > 1e-6).any():
             out.append(C); continue
         seg = np.r_[0, np.linalg.norm(np.diff(C, axis=0), axis=1)]
-        for i in range(1, len(dy)):                      # carried down the strand, decaying
-            dy[i] = max(dy[i], dy[i - 1] * np.exp(-seg[i] / (BANG_CARRY_MM * MM)))
+        for i in range(1, len(dy)):                      # carried down the strand, decaying (either way)
+            c = dy[i - 1] * np.exp(-seg[i] / (BANG_CARRY_MM * MM))
+            dy[i] = max(dy[i], c) if c >= 0 else min(dy[i], c) if dy[i] <= 0 else dy[i]
         for _ in range(6):
-            dy[1:-1] = np.maximum(dy[1:-1], 0.5 * dy[1:-1] + 0.25 * (dy[:-2] + dy[2:]))
+            sm = 0.5 * dy[1:-1] + 0.25 * (dy[:-2] + dy[2:])
+            dy[1:-1] = np.where(dy[1:-1] >= 0, np.maximum(dy[1:-1], sm), np.minimum(dy[1:-1], sm))
         P = C.copy(); P[:, 1] += dy
         out.append(col.push(P, 3 * MM))
     return out
