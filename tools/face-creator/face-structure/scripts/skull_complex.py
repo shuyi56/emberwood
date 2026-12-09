@@ -1,0 +1,80 @@
+# The face's bony and muscular complex (orbital rims, cheekbone and arch, maxilla and teeth, mandible, masseter, buccal
+# fat), built the way a portrait or forensic sculptor builds it (skull first, then the masses, then tissue to depth),
+# as signed-distance "round cones" along skeleton curves, and the skin as their tissue-offset smooth union.
+# Numbers: female skull (Siriraj Med J 2017, Thai women n 35: orbit 38.1 x 32.9, bizygomatic 127.5, bicondylar 114.4,
+# bigonial 90.8, ramus 56.9 high x 27.7 wide, gonial angle 122); soft tissue, young women (ultrasound, MDPI Anatomia 2024,
+# Slovak: zygomatic 8.7, malare 10.6, canine fossa 17.3, mid-mandible 5.6, gonion 4.6, pogonion 6.9) and CT
+# (Azerbaijan 2024: supraorbital 6.7, infraorbital 5.9, supraM2 28.3, infraM2 21.9). Skin breadths kept to the face's
+# own outline where the tables disagree (zy-zy skin 130.0 and go-go 91.1, Farkas NAWW women).
+import numpy as np, json, sys
+
+def seg_rc(P, a, b, ra, rb):
+    """signed distance to a round cone from a (radius ra) to b (radius rb); P (...,3)"""
+    ba=b-a; L=np.linalg.norm(ba); u=ba/L; pa=P-a
+    t=np.clip((pa@u)/L,0,1); r=ra+(rb-ra)*t; q=pa-np.multiply.outer(t*L,u)
+    return np.linalg.norm(q,axis=-1)-r
+def chain(P, pts, rad):
+    d=np.full(P.shape[:-1],1e9)
+    for i in range(len(pts)-1): d=np.minimum(d,seg_rc(P,np.array(pts[i],float),np.array(pts[i+1],float),rad[i],rad[i+1]))
+    return d
+def smin(a,b,k):
+    h=np.clip(0.5+0.5*(b-a)/k,0,1); return b*(1-h)+a*h-k*h*(1-h)
+def ellip(P,c,ax):
+    q=(P-np.array(c))/np.array(ax); return (np.linalg.norm(q,axis=-1)-1)*min(ax)
+
+PUP=np.array([29.7,115.0]); CORNEA=79.3
+def orbit_rim(n=48):
+    # rim of the orbital opening, 38 wide x 33 high, centre 1.5 mm out and 1.5 mm up from the pupil; depth by angle:
+    # supraorbital bone 3.3 ahead of the cornea (brow skin 10 ahead, tissue 6.7), lateral rim 16 behind it (Hertel
+    # exophthalmometry, women about 15 to 16), infraorbital 8.9 behind (skin 3 behind the cornea, tissue 5.9), medial 6 behind
+    th=np.linspace(0,2*np.pi,n,endpoint=False); a,b=18.0,16.0; nn=2.6      # (scaled to this face's narrower eye spacing, 59.4 mm against about 62)
+    x=PUP[0]+1.5+a*np.sign(np.cos(th))*np.abs(np.cos(th))**(2/nn); y=PUP[1]+1.5+b*np.sign(np.sin(th))*np.abs(np.sin(th))**(2/nn)
+    angk=np.radians([0,45,90,135,180,225,270,315,360]); zk=CORNEA+np.array([-16,-6,3.3,0,-6,-7.5,-8.9,-11,-16]); rk=[3.5,4.5,5,4,3,2,1.5,2.5,3.5]      # (the inferior rim thin: under the lower lid the old skin's lid-cheek junction stays, a full rim there made a puffy band)
+    z=np.interp(th,angk,zk); r=np.interp(th,angk,rk); return np.c_[x,y,z],r
+
+def build(P, T):
+    """P (...,3) points; T tissue table. returns (bone sdf, skin sdf, parts dict of skin sdfs); both sides (mirrored in x)"""
+    P=P.copy(); P[...,0]=np.abs(P[...,0])
+    parts={}; bone={}
+    rim,rr=orbit_rim(); rim=np.r_[rim,rim[:1]]; rr=np.r_[rr,rr[:1]]
+    bone['orbit']=chain(P,rim,rr)
+    # cheekbone: lateral rim's foot, the malar body (skin 63 at y 94 z 55), the arch (skin 67 at the zygion, between
+    # Farkas's 65 and the face's own 70.4) back to its root before the ear
+    bone["zygoma"]=chain(P,[(47,99,CORNEA-19),(47.3,94,55),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[3,7,5,3.5,3.5,3])
+    # maxilla: the pillar under the inner rim down to the canine, and the upper tooth arch (incisor to the second molar)
+    bone['maxilla']=smin(chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6]),
+                          chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7]),4)
+    # mandible: lower border from the symphysis back to the angle UNDER THE EAR (gonion skin 47 at y 34, z 0: the corner
+    # moved back from z 37, where the old wedge put it), ramus up to the condyle before the ear, alveolar crest, coronoid
+    mb=chain(P,[(3,10,85),(11.4,12,75),(22.4,16,55),(29.4,22,35),(34.4,30,10),(35.4,34,0),(39.4,55,-2),(42,75,0),(45,95,5)],[5,5,5,5,5,5,5,5,4])
+    ma=chain(P,[(3,36,85),(16,37,79),(24,40,60),(29,44,40),(33,50,24)],[6,6,6,6,5])
+    co=chain(P,[(36,52,22),(40,75,22),(43,90,24)],[4,4,3])
+    bone['mandible']=smin(smin(mb,ma,9),co,4)
+    # masseter: arch's lower edge (front two thirds) to the angle and the ramus's lower half (skin about 59 at mid-ramus)
+    fib=[((52,92,40),(41,40,28)),((53,93,32),(40,34,18)),((53,94,24),(39,32,8)),((52,95,16),(38,33,1))]
+    m=np.full(P.shape[:-1],1e9)
+    for a_,b_ in fib: m=smin(m,seg_rc(P,np.array(a_,float),np.array(b_,float),5.0,5.5),4)
+    bone['masseter']=m
+    # buccal fat pad: between the masseter's front edge, the cheekbone and the teeth (skin about 55 at y 60, z 45)
+    bone['buccal']=ellip(P,(41,60,46),(8,15,12))
+    # skin: each part offset by its tissue depth, joined smoothly (the fat that bridges the hollows)
+    s=np.full(P.shape[:-1],1e9)
+    for k,v in bone.items():
+        parts[k]=v-T[k]; s=smin(s,parts[k],T['k'])
+    b=np.full(P.shape[:-1],1e9)
+    for k,v in bone.items():
+        if k not in ('masseter','buccal'): b=np.minimum(b,v)
+    return b,s,parts,bone
+
+TISSUE=dict(orbit=5.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=5.0, buccal=4.0, k=6.0)
+
+def gauss(P,c,ax):
+    q=(P-np.array(c,float))/np.array(ax,float); return np.exp(-0.5*(q**2).sum(-1))
+def carve(P):
+    """how far the skin sinks where nothing holds it out (mm): the hollow under the cheekbone in front of the masseter,
+    the temple behind the orbit's outer rim above the arch, and the canine fossa under the inner cheek"""
+    P=P.copy(); P[...,0]=np.abs(P[...,0])
+    return (CARVE['submalar']*gauss(P,(46,74,46),(7,9,9)) + CARVE['temple']*gauss(P,(58,122,50),(6,9,8))
+            + CARVE['canine']*gauss(P,(26,86,74),(5,5,5))
+            + CARVE['slim']*gauss(P,(52,62,28),(14,30,26)))      # (the lateral cheek's general fullness: the old skin may tighten onto the complex by this much)
+CARVE=dict(submalar=3.0, temple=2.0, canine=1.0, slim=3.0)      # EXPERIMENTAL depths (mm), not from a table
