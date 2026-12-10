@@ -191,3 +191,9 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   z 230. d0 is the distance from the part, but behind the vertex the flow starts at the crown, so no hair there is at
   the top of the stack. Next: measure the stack from each point's own flow source (the outermost hair passing it),
   a second pass over the built paths.
+- v09c tried (`stack_fill.py`, a second pass that scales each point's height by T / local top of the stack): back
+  midline at z 200 went 15.0 -> 20.5 -> 20.8 mm over two passes (photo 28-34), then stopped (stop rule). The local
+  top already holds a hair at the outline every ~15 mm; what is short is the coverage between them. A continuous
+  ramp T * s / (d0 + s) spreads the guides over every height, so only the few rooted nearest upstream reach the
+  outline. Next: quantised sections (nape, occipital, crown/top, as in the plan), every hair in a section at its
+  section's height, so the top section covers the outline completely.
