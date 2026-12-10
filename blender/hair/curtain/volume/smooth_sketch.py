@@ -31,6 +31,11 @@ MIN_RADIUS_MM = 19.05  # lift_field's brush radius: no turn tighter than the rou
 # EXPERIMENTAL mapping. The hairline end (15) and the nape end (90) are held flat.
 HEAD_Y_MM = [-98.0, -25.0, 29.0, 83.0, 120.0]
 BACK_DEG = [15.0, 25.0, 62.0, 83.0, 90.0]
+# v08d (John circled a line across the back of the head): the back hair followed the skull 15 mm under its widest
+# point (lift_field's LEAVE_NZ -0.25) and then hung, so every strand bent inward at the same height (hair back y 104
+# at z 130-140, 101 below): a horizontal crease. A strand hanging under gravity loses its support where the surface
+# stops facing up, at the widest point (normal z = 0); below that nothing pulls it in. SOURCED rule (statics).
+LEAVE_NZ = 0.0
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
@@ -58,7 +63,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf):
             w = np.exp(-s / (LY.SIDE_FADE_MM * MM))
             t = w * away + (1 - w) * down; t /= np.linalg.norm(t) + 1e-12
             nq = col.surface((q + t * st - GD.HC)[None])[0]
-            if n[2] < LF.LEAVE_NZ:
+            if n[2] < LEAVE_NZ:
                 on = False
         else:
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
@@ -91,7 +96,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf):
     T = LY.shell_mm(S[:, 2]) * MM
     ht = np.maximum(T - LF.BUDGET_MM_PER_MM * d0, 1.0 * MM)
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
-    k_off = int(np.argmax(nz < LF.LEAVE_NZ)) if (nz < LF.LEAVE_NZ).any() else len(S) - 1
+    k_off = int(np.argmax(nz < LEAVE_NZ)) if (nz < LEAVE_NZ).any() else len(S) - 1
     ht[k_off:] = ht[k_off]
     exit_deg = LF.EXIT_DEG['mid'] if r0[2] > tr - 0.1 else LF.EXIT_DEG['side']
     u = np.clip(d0 / (LF.PART_ZONE_MM * MM), 0, 1); u = u * u * (3 - 2 * u)
