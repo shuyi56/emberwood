@@ -128,7 +128,8 @@ def main():
     tree = cKDTree(V); dist_at = lambda P: dist[tree.query(P)[1]]
     d = dict(np.load(a.guides)); G = d['guides'] / GD.M_PER_HH; R = d['roots'] / GD.M_PER_HH
     import inspect
-    key = [SC.src_key(inspect.getsource(sys.modules[__name__])), SC.fn_key(LF.steer), SC.arr_key(np.nan_to_num(G))]
+    key = [SC.src_key(inspect.getsource(sys.modules[__name__])), SC.src_key(inspect.getsource(LF)), SC.src_key(inspect.getsource(LY)),
+           SC.arr_key(np.nan_to_num(G))]   # lift_field's and layers' constants are inputs too
 
     def build():
         out = {}

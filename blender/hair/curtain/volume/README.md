@@ -134,3 +134,14 @@ The on-head share counts the cheek (z over 98 mm), where the face-frame flicks l
 (`cmp_v02_v03_v05.png`): the back stays one sheet as in v03, the front pieces turn in again at the chest, but the hair
 in front of the shoulders reads thinner than v02's, and the top of the head still bulges forward in the side view
 (present in v02 and v03 too).
+
+## v07 attempt (John: "Problem in the middle"), reverted
+
+- Read as the trench along the part. Two rounds, both reverted:
+  1. Part cap 45° -> 90°: no change (the cap was not binding; the follicle exit of 35° and the 19 mm brush turn set the rise).
+  2. Part roots start at the brush-derived lift angle, arccos(1 - T/R) = 68°: the coronal dip went 10 -> 13 mm (the
+     whole mass rose, the part line itself cannot).
+- Upstream check: the "2-6 mm" target was wrong. Measured column by column on curtain.jpg's head top (0.575 mm/px),
+  the notch at the part is 7-11 mm deep and about 9 mm wide, highs at -17 and +19 mm. v06's cuts near the vertex
+  (y -15..15) give 9.8-10.4 mm, highs at ±21-25: inside the photo's range. Tool: `part_cuts.py`.
+- Cache fix: `smooth_sketch.py`'s stage key now includes lift_field's and layers' source, so a constant change re-runs it.
