@@ -73,3 +73,43 @@ as they were.
    field, so the side view is one curve from brow over crown to nape.
 2. The bangs as the top layer of the front in the same field (the seam beside the bang).
 3. Flyaways lifted off the field's outer surface (`h_t` at d0 = 0) instead of each hair's own path.
+
+# Curves that agree: one flow field (v03, v04)
+
+John, 2026-12-09: "Read up more on modelling hair curves and how you get a set of curves that all agree so you can
+have no ridges like presently."
+
+## What the literature does
+
+| Source | Rule | Taken |
+| --- | --- | --- |
+| Yu 2001, "Modeling realistic virtual hairstyles" (Pacific Graphics) | The flow is one static 3D vector field (summed primitives); each strand is traced from its root along the field in small steps (about 1 mm segments), pushed out of the scalp by a depth map. One direction per point, so curves "usually do not cross each other and they form nonintersecting layers", and nearby strands "form a cluster and deform in the same way". | Strands as streamlines of one field; 1 mm steps; push out of the head and body. |
+| Fu, Wei, Tai and Quan 2007, "Sketching hairstyles" (SBIM) | The field lives on a grid round the head and is solved by least squares: a smoothness (Laplacian) term plus soft constraints from the drawn stream curves (w = 100); a dividing curve at the part makes the two sides' flows separate; near the scalp, a direction pointing inward is turned into the tangent plane. Strands are traced in steps of half a cell. | The grid field, the stream-curve constraints, the scalp fix, one field per side of the part. |
+| Luo, Li and Rusinkiewicz 2013, "Structure-aware hair capture" (SIGGRAPH) | Strands are grown along a 3D orientation field and smoothed with a bending term; neighbouring pieces are joined only where their directions are compatible (dot product over 0.9, about 25 deg). | The agreement test: neighbours within 4 mm, angle between them. |
+| Yuksel 2009 (Hair Meshes), SideFX groom workflow, Blender group IDs | Styled pieces are their own strand groups. | v04's groups. |
+
+## Measured (`agree.py`)
+
+| | Neighbours over 20 deg apart, on the head | below the head | Ridge RMS / p95 (mm) | Front tips moved over 60 mm |
+| --- | --- | --- | --- | --- |
+| h83 | 19.2% | 12.3% | 5.7 / 12.5 | |
+| v02 | 15.5% | 12.3% | 6.3 / 14.2 | (baseline) |
+| v03, one field per side | 6.5% | 0.8% | 4.9 / 10.5 | 268 of 1460 |
+| v04, per side and group | 6.6% | 0.7% | 4.8 / 10.6 | 231 |
+
+v02's ridge map (`agree_v02_v03.png`) shows the back of the head striped, guide families 10 and 35 mm deep side by
+side, and gaps at the temples. In v03 the back is one sheet.
+
+## What it costs
+
+A smooth field averages away any shape finer than its smoothing length (9 mm) where neighbours differ. The face-frame
+flicks, the inward ends of the front tiers and the tiered lengths are deliberate differences, so v03 straightened
+them (rejection 600). Splitting the field into front and back groups (v04) barely changed that. The stack order did
+not improve either (13% of pairs inverted against v02's 11%): separate fields overlap, and the push out of the body
+moves points across.
+
+## Stopped (two rounds)
+
+The cause is in the model, not the tuning. One field is right for the mass, and wrong for styled pieces. The groomers'
+answer is layers: the flow field for the mass (no ridges), and each styled piece (face frame, front tiers) as its own
+layer of guides lying on top of the mass, kept as approved, with the stack order between the layers.
