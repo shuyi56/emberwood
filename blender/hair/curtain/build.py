@@ -500,6 +500,7 @@ def share_guides(d, sd, bidx, G):
 # v08 (John: "Render the groom without any styling now"): HAIR_PLAIN=1 draws the long hair as the interpolated guides
 # alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
+DEPTH = os.environ.get('HAIR_DEPTH') == '1'      # v10: fill each lock's depth (depth_fill)
 LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
 # v08h (John: "fix the sharp locks"). Every 24 mm lock met in one 0.8 mm point with all its hairs the same length (PLAIN
 # skipped the cut), so each lock ended in a needle. On curtain.jpg a piece ends as a ribbon that thins over its last
@@ -507,6 +508,45 @@ LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (l
 # free 90 mm, r^2) and its tip stays about one 4.75 mm grid tick wide (h76, curtain.jpg 0.475 mm/px). So with LOCKS the
 # stagger is on and the lock's tip spread is LOCK_TIP_MM.
 LOCK_TIP_MM = 4.75
+
+
+# v10 (John chose "Fill depth per lock"). The guides trace the photo's outline (v08h); a guide is a lock's outer
+# layer, not the whole lock. Each hair interpolated from it is given a depth w, uniform in [0, 1], and moved toward the
+# head by (1 - w) times its height over the scalp (capped at DEPTH_CAP_MM, the photo's 28-34 mm lift), so the lock fills
+# from the scalp to the outline. Hair meshes (Yuksel, Schaefer & Keyser 2009): a bundle grows from the scalp (layer 0)
+# to its tip layer and its strands fill the whole cross-section, inner layers set between the scalp and the outer
+# surface. On the head the hair moves toward the head centre; as it falls (below HC_Z) the move turns horizontal, toward
+# the body's axis, as smooth_sketch's offset does, and it never goes closer than DEPTH_CLEAR_MM to the body.
+DEPTH_CAP_MM, DEPTH_CLEAR_MM = 30.0, 2.0
+
+
+def depth_fill(N, Lk, o, mm):
+    import bpy
+    pos = N.new('GeometryNodeInputPosition').outputs[0]
+    def prox(obj):
+        oi = N.new('GeometryNodeObjectInfo'); oi.inputs['Object'].default_value = bpy.data.objects[obj]; oi.transform_space = 'RELATIVE'
+        gp = N.new('GeometryNodeProximity'); gp.target_element = 'FACES'; Lk.new(oi.outputs['Geometry'], gp.inputs['Target'])
+        return gp.outputs['Distance']
+    def m(op, a, b):
+        n = N.new('ShaderNodeMath'); n.operation = op
+        for i, v in enumerate((a, b)):
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: Lk.new(v, n.inputs[i])
+        return n.outputs[0]
+    na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = 'FLOAT'; na.inputs['Name'].default_value = 'depth_w'
+    dh = prox('head'); db = prox('body')
+    mag = m('MINIMUM', dh, DEPTH_CAP_MM * mm)
+    mag = m('MINIMUM', mag, m('MAXIMUM', m('SUBTRACT', db, DEPTH_CLEAR_MM * mm), 0.0))
+    mag = m('MULTIPLY', mag, m('SUBTRACT', 1.0, na.outputs['Attribute']))
+    sx = N.new('ShaderNodeSeparateXYZ'); Lk.new(pos, sx.inputs[0])
+    kz = m('MINIMUM', m('MAXIMUM', m('DIVIDE', m('SUBTRACT', sx.outputs['Z'], HC_Z - 0.02), 0.02), 0.0), 1.0)
+    cx = N.new('ShaderNodeCombineXYZ')
+    Lk.new(m('MULTIPLY', sx.outputs['X'], -1.0), cx.inputs['X']); Lk.new(m('MULTIPLY', sx.outputs['Y'], -1.0), cx.inputs['Y'])
+    Lk.new(m('MULTIPLY', m('SUBTRACT', HC_Z, sx.outputs['Z']), kz), cx.inputs['Z'])
+    nv = N.new('ShaderNodeVectorMath'); nv.operation = 'NORMALIZE'; Lk.new(cx.outputs[0], nv.inputs[0])
+    sv = N.new('ShaderNodeVectorMath'); sv.operation = 'SCALE'; Lk.new(nv.outputs[0], sv.inputs[0]); Lk.new(mag, sv.inputs['Scale'])
+    sp = N.new('GeometryNodeSetPosition'); Lk.new(o, sp.inputs['Geometry']); Lk.new(sv.outputs[0], sp.inputs['Offset'])
+    return sp.outputs[0]
 
 
 def hair_layers(bpy, d, P=LAYERS):
@@ -580,7 +620,8 @@ def hair_layers(bpy, d, P=LAYERS):
         # so behind the shoulder section the lock gathers only BACK_LOCK of the way (fading in from y 40 to 70 mm,
         # just behind h59's band). The front's locks are unchanged. BACK_LOCK EXPERIMENTAL.
         lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
-        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw)):
+        dw = np.random.default_rng(907).random(len(cr))                        # v10: each hair's depth in its lock
+        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         comb_attrs(me, cr, 955)                                              # h82 (one seed: mirrored sides)
         nfly = fly_attrs(me, cr, 830 + (sd > 0), HC_Z)                       # h83
@@ -601,6 +642,8 @@ def hair_layers(bpy, d, P=LAYERS):
         if use_layer:
             Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
         o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82
+        if PLAIN and DEPTH:
+            o = depth_fill(N, Lk, o, mm)                                     # v10
         for k, key in enumerate(() if PLAIN and not LOCKS else ('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
@@ -758,7 +801,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):

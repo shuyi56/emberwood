@@ -197,3 +197,16 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   ramp T * s / (d0 + s) spreads the guides over every height, so only the few rooted nearest upstream reach the
   outline. Next: quantised sections (nape, occipital, crown/top, as in the plan), every hair in a section at its
   section's height, so the top section covers the outline completely.
+
+## v10: each lock filled through its depth (John chose "Fill depth per lock")
+
+- Grounding: hair meshes (Yuksel, Schaefer & Keyser 2009): a bundle grows from the scalp (layer 0) to its tip layer and
+  its strands fill its whole cross-section; the outer surface is set and the inner layers lie between it and the scalp.
+- Guides back on the outline (`smooth_sketch.STACK_RAMP = False`, T - BUDGET * d0, part roots 72°). `build.py`
+  `HAIR_DEPTH=1` (`depth_fill`): each interpolated hair gets a depth w, uniform in [0, 1], and moves toward the head by
+  (1 - w) * min(height over the scalp, 30 mm), horizontal toward the body's axis below the head centre, never within
+  2 mm of the body.
+- Rendered-hair cuts (`export_hair_points.py` on the cached scene, `depth_cuts.py`; sheet `depth-cuts-v08h-vs-v10.png`):
+  top-of-head hair by height over the scalp went from a shell (p10/p50/p90 6.4 / 22.4 / 29.0 mm, piled at 22-29) to
+  filled (2.7 / 10.3 / 19.8 mm, spread from the scalp up). The z 200 cut is solid from the scalp out.
+- Run: `HAIR_PLAIN=1 HAIR_LOCKS=1 HAIR_DEPTH=1 build.py ...` (no --hair-color: clay, John: no colour renders).

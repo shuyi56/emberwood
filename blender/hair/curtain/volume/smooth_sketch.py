@@ -133,7 +133,10 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     # a different distance from the scalp, Mike Cauchi 2016; layer order as Lee & Ko 2001, Yuksel 2009). So each hair's
     # height is T * s / (d0 + s): it starts at its own root, rises over the roots below it and nears the outline only as
     # the hair under it thickens. Replaces T - BUDGET * d0, which put every hair at the outline with air under it.
-    ht = np.maximum(T * s_ / np.maximum(d0 + s_, 1e-9), 0.0)
+    if STACK_RAMP:
+        ht = np.maximum(T * s_ / np.maximum(d0 + s_, 1e-9), 0.0)
+    else:    # v10: the guides are each lock's outer layer, on the outline; build.py's depth_fill fills under them
+        ht = np.maximum(T - LF.BUDGET_MM_PER_MM * d0, 1.0 * MM)
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
     k_off = int(np.argmax(nz < LEAVE_NZ)) if (nz < LEAVE_NZ).any() else len(S) - 1
     ht[k_off:] = ht[k_off]
@@ -174,6 +177,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
 
 
 PART_DEG = 72.0
+STACK_RAMP = False      # v09 ramp (tried: layered, but the back came out 11-17 mm thick); off in v10
 
 
 def base_angle(r0, tr, u):
