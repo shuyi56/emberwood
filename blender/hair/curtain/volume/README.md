@@ -210,3 +210,19 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   top-of-head hair by height over the scalp went from a shell (p10/p50/p90 6.4 / 22.4 / 29.0 mm, piled at 22-29) to
   filled (2.7 / 10.3 / 19.8 mm, spread from the scalp up). The z 200 cut is solid from the scalp out.
 - Run: `HAIR_PLAIN=1 HAIR_LOCKS=1 HAIR_DEPTH=1 build.py ...` (no --hair-color: clay, John: no colour renders).
+
+## v10 diagnosis (John: "Read more on proper blowouts and curves and the proper field, the hair looks weird")
+
+- Field compared on the photo and the v10 front (structure tensor, `field_compare.py`, sheet
+  `field-photo-vs-v10.png`). Photo: the locks leave the cheek outward, turn back in through the mid-lengths and roll
+  under at the ends (40-90° of turn from cheek to tip, measured on curtain.jpg's left half); the hem flares to the
+  shoulders. v10: the hanging side guides turn 2° (median, 218 side guides, front view): straight down.
+- Cause: the fall is traced by gravity alone, with no set curvature and no volume from the hair itself. A blowout sets
+  a bend with the round brush (2 in brush through the mid-lengths, 1.5 in at the crown and fringe, crown over-directed
+  45°: ABP bouncy blowout); a water/heat set keeps about 40-77 % of the former's curvature (Biophys J perm-hair study,
+  12 mm roller, recovery 0.225-0.6); gravity straightens the loaded upper length and the last ~5 cm keeps its curl
+  (elastogravity length about 5 cm, Goldstein et al. 2012 ponytail).
+- Proper field (Yu 2001; Choe & Ko 2005): one continuous styling field (styling primitives plus gravity) traced from
+  root to tip with a bending term toward each strand's rest (set) shape, E = E_F + λ E_B, and volume from a hair
+  density field: where density passes τ the strand turns along the density gradient, so hair occupies a larger volume
+  (smaller τ, more volume). Our heights and depth fill are hand offsets standing in for that.
