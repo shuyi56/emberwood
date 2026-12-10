@@ -113,3 +113,24 @@ moves points across.
 The cause is in the model, not the tuning. One field is right for the mass, and wrong for styled pieces. The groomers'
 answer is layers: the flow field for the mass (no ridges), and each styled piece (face frame, front tiers) as its own
 layer of guides lying on top of the mass, kept as approved, with the stack order between the layers.
+
+# v05: the mass from the field, the styled pieces as their own layer (John's choice)
+
+`compose.py`: a guide is a styled piece where its approved (v02) shape runs against the field's direction by more than
+26 deg (Luo 2013's compatibility test, |t . o| < 0.9) for 18 mm or more, past its first 35 mm (the root lift). 641
+of 1460 long guides, leaving the flow 12 to 34 cm down (p10 to p90). Every guide follows the field on the head; a
+styled piece hands over to its approved shape over 20 mm where it leaves the flow, so its approved end is where it was
+(tips within 1 mm). In Blender each guide and root carries `layer`, wired to Interpolate Curves' group IDs, so no
+child is a blend of a styled piece and the mass. (Lifting whole styled pieces over the mass on the head was tried
+first: 32 mm median lift, dropped.)
+
+| | Over 20 deg apart, on the head | below | Ridge RMS / p95 (mm) |
+| --- | --- | --- | --- |
+| v02 | 15.5% | 12.3% | 6.3 / 14.2 |
+| v03 | 6.5% | 0.8% | 4.9 / 10.5 |
+| v05 (same layer only) | 13.1% | 8.4% | 5.0 / 11.0 |
+
+The on-head share counts the cheek (z over 98 mm), where the face-frame flicks leave the mass on purpose. Renders
+(`cmp_v02_v03_v05.png`): the back stays one sheet as in v03, the front pieces turn in again at the chest, but the hair
+in front of the shoulders reads thinner than v02's, and the top of the head still bulges forward in the side view
+(present in v02 and v03 too).

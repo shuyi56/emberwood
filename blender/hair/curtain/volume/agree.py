@@ -6,6 +6,8 @@ Two measures, on the long hair (part 1) unless --parts says otherwise:
   1. Direction disagreement: every pair of points on different guides of the same side that lie within 4 mm of each
      other, the angle between their tangents (a smooth field gives near-parallel neighbours: Yu 2001, Fu 2007). Split
      on the head (height over the skin < 45 mm) and below it. p50 and p90 in degrees, and the share over 20 deg.
+     Guides of different layers (the npz's `layer`, compose.py) are grown apart in Blender, so only pairs in the same
+     layer count.
   2. Ridges on the head: the hair's outer surface (the largest height over the skin per 3 deg x 3 deg bin of
      azimuth and elevation round the head's centre) less the same surface smoothed over 4 bins (about 15 mm). RMS and
      p95 in mm, and a map (OUT_PREFIX.png).
@@ -19,7 +21,7 @@ import guides as GD  # noqa: E402
 MM = GD.MM
 
 
-def gauge(G, side, part, V, parts_used=(1,)):
+def gauge(G, side, part, V, parts_used=(1,), layer=None):
     tree = cKDTree(V)
     P, Tn, S, I = [], [], [], []
     for i, g in enumerate(G):
@@ -30,7 +32,7 @@ def gauge(G, side, part, V, parts_used=(1,)):
             continue
         g = GD.resample(g, 2 * MM)
         t = np.gradient(g, axis=0); t /= np.linalg.norm(t, axis=1)[:, None] + 1e-12
-        P.append(g[1:]); Tn.append(t[1:]); S.append(np.full(len(g) - 1, side[i])); I.append(np.full(len(g) - 1, i))
+        P.append(g[1:]); Tn.append(t[1:]); S.append(np.full(len(g) - 1, side[i] * 10 + (0 if layer is None else layer[i]))); I.append(np.full(len(g) - 1, i))
     P, Tn, S, I = map(np.concatenate, (P, Tn, S, I))
     dd, kk = tree.query(P)
     h = np.einsum('ij,ij->i', P - V[kk], (V[kk] - GD.HC) / np.linalg.norm(V[kk] - GD.HC, axis=1)[:, None])
@@ -66,7 +68,7 @@ def main():
     ap.add_argument('--parts', default='1'); ap.add_argument('--label', default='')
     a = ap.parse_args()
     d = np.load(a.guides); parts = GD.load_head(a.headmesh); V = parts[0][0]
-    res, (ab, eb, H, R) = gauge(d['guides'] / GD.M_PER_HH, d['side'], d['part'], V, tuple(int(v) for v in a.parts.split(',')))
+    res, (ab, eb, H, R) = gauge(d['guides'] / GD.M_PER_HH, d['side'], d['part'], V, tuple(int(v) for v in a.parts.split(',')), d['layer'] if 'layer' in d.files else None)
     res['label'] = a.label
     json.dump(res, open(a.out + '.json', 'w'), indent=1); print(json.dumps(res))
     import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt

@@ -510,6 +510,19 @@ def hair_layers(bpy, d, P=LAYERS):
             Gp[:len(G), :G.shape[1]] = G; Gp[len(G):, :A.shape[1]] = A; G = Gp
         gob = curves(bpy, nm, G, 0.00004, hm)
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
+        # v05 (volume/compose.py, John chose "Field mass plus styled layers"): the styled pieces are their own layer.
+        # Each guide carries its layer (shared bang guides take their nearest long guide's) and each root the layer of
+        # its nearest guide root, wired to Interpolate Curves' group IDs, so no hair is a blend of a styled piece and
+        # the mass (Blender's group IDs; Hair Meshes' separate strand groups).
+        use_layer = 'layer' in d
+        if use_layer:
+            from scipy.spatial import cKDTree as _KD
+            lsel = d['layer'][sel]
+            g0 = np.array([g[0] for g in G])
+            glay = np.r_[lsel, lsel[_KD(g0[:len(lsel)]).query(g0[len(lsel):])[1]]] if len(G) > len(lsel) else lsel
+            ga = gob.data.attributes.new('layer', 'INT', 'CURVE'); ga.data.foreach_set('value', glay.astype(np.int32))
+            pl = glay[_KD(g0).query(cr)[1]]
+            pa = me.attributes.new('layer', 'INT', 'POINT'); pa.data.foreach_set('value', pl.astype(np.int32))
         # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
         # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
         # right 41% thinner at x 40 to 70 mm in front of the shoulder (z -60 to -180) with mirrored guides.
@@ -558,6 +571,8 @@ def hair_layers(bpy, d, P=LAYERS):
         ic.inputs['Max Neighbors'].default_value = P['neighbors']
         def nattr(name, typ='FLOAT'):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
+        if use_layer:
+            Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
         o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm)            # h82
         for k, key in enumerate(('clump1', 'clump2')):
             c = P[key]
