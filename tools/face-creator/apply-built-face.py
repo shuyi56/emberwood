@@ -43,7 +43,7 @@ def main():
     def put(anchor, text, before=False):
         assert src.count(anchor) == 1, anchor[:80]
         return src.replace(anchor, text + anchor if before else anchor + text)
-    src = put("MESH_KEYS.push('sculpt');", "\n%s Object.assign(DEFAULTS, { builtFace: '', lightRig: '' }); MESH_KEYS.push('builtFace');      // (a face built in face-structure, as offsets on the creator's head; the light rig, '' the creator's own or 'studio')" % MARK)
+    src = put("MESH_KEYS.push('sculpt');", "\n%s Object.assign(DEFAULTS, { builtFace: '', lightRig: 'studio' }); if (typeof P !== 'undefined') P.lightRig = 'studio'; MESH_KEYS.push('builtFace');      // (a face built in face-structure, as offsets on the creator's head; the light rig, 'studio' by default (John 2026-12-10, 'make studio lights default'), '' the creator's own)" % MARK)
     T = {t['name']: dict(n=t['n'], dq=t['dq'], i=t['i'], d=t['d'], eye=t.get('eye', [0, 0, 0]), key=t.get('key', '')) for t in tabs}
     body = ("%s var BUILT_FACES = %s; function builtFaceOffsets(nm) { var T = BUILT_FACES[nm]; if (!T) return null; if (!T.I) { var u8 = function (b) { var s = atob(b), a = new Uint8Array(s.length); for (var k = 0; k < s.length; k++) a[k] = s.charCodeAt(k); return a; }; T.I = new Int32Array(u8(T.i).buffer); T.D = new Int16Array(u8(T.d).buffer); } return T; }\n" % (MARK, json.dumps(T)))
     src = put("function buildHeadGeometry() {", body, before=True)
