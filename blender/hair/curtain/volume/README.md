@@ -145,3 +145,19 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   the notch at the part is 7-11 mm deep and about 9 mm wide, highs at -17 and +19 mm. v06's cuts near the vertex
   (y -15..15) give 9.8-10.4 mm, highs at ±21-25: inside the photo's range. Tool: `part_cuts.py`.
 - Cache fix: `smooth_sketch.py`'s stage key now includes lift_field's and layers' source, so a constant change re-runs it.
+
+## v08g: root curves from base control (John: "Root curves looks wrong")
+
+- Cause (`root_curves.py`, sheet `root-curves-v08f-vs-v08g.png`): v08f's roots came from `LF.steer`, a steering trace
+  that left at the follicle exit (15-35°) and eased up to the lift, an S-ramp that took 30-50 mm to reach 80 % of it.
+- Reference: base control (Milady; Pivot Point): on-base 135° (maximum volume, top and crown), half-off-base 90°,
+  off-base 45°; the hair then rounds over the brush. With a 1.5 in round brush (R 19.05 mm) on-base rises
+  R (1 - cos 135°) = 32.5 mm, the photo's 28-34 mm.
+- Change: each root is a straight rise at its base angle plus one circular arc of radius `BRUSH_R_MM`, then the lift.
+  Where the arc alone would overshoot the root's lift the angle drops to arccos(1 - H / R). `base_angle()` picks the
+  region: part zone 90°, more than 25 mm above the trichion 135°, down to 40 mm below it 90°, below that 45°.
+  Region bounds EXPERIMENTAL.
+- Result: top roots follow the 135° curve (10.6 mm high 10 mm along the hair, which is the arc's own 8.5 mm plus the scalp's curve),
+  80 % of lift after 24-30 mm on the top and crown (was 30-50). The sides still plateau at 20-25 mm: their lift target
+  T(z) - BUDGET * d0 sits below the photo's 28-34 mm there. Next fix, not this one.
+- `resample_guides.py SRC REF OUT` resamples a sketch to the reference guides' point counts (Blender memory).

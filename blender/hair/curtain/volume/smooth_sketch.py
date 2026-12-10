@@ -130,19 +130,61 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
     k_off = int(np.argmax(nz < LEAVE_NZ)) if (nz < LEAVE_NZ).any() else len(S) - 1
     ht[k_off:] = ht[k_off]
-    exit_deg = LF.EXIT_DEG['mid'] if r0[2] > tr - 0.1 else LF.EXIT_DEG['side']
     u = np.clip(d0 / (LF.PART_ZONE_MM * MM), 0, 1); u = u * u * (3 - 2 * u)
     if r0[1] > part_end_y:          # behind the part's end: not a part root, so no part-zone cap
         u = 1.0
-    h = LF.steer(s_, ht, exit_deg, LF.PART_RISE_DEG + (LF.MAX_RISE_DEG - LF.PART_RISE_DEG) * u)
     N = (S - GD.HC) / np.linalg.norm(S - GD.HC, axis=1)[:, None]
     # below the leave point the offset is horizontal (out from the body's axis), so the fall stays vertical
     Nh = N.copy(); Nh[:, 2] = 0; Nh /= np.linalg.norm(Nh, axis=1)[:, None] + 1e-12
     # blended over BLEND_MM either side of the leave point: a hard switch from the scalp normal to the horizontal
     # moved the curve by h*|N - Nh| in one step (a 150-170 degree reversal on every guide)
-    u = np.clip((s_ - s_[k_off]) / (BLEND_MM * MM) + 0.5, 0, 1); wv = (u * u * (3 - 2 * u))[:, None]
+    uu = np.clip((s_ - s_[k_off]) / (BLEND_MM * MM) + 0.5, 0, 1); wv = (uu * uu * (3 - 2 * uu))[:, None]
     off = (1 - wv) * N + wv * Nh; off /= np.linalg.norm(off, axis=1)[:, None] + 1e-12
-    return round_turns(S + off * h[:, None])
+    # v08g (John: "Root curves looks wrong"): the root is the styled shape, not a steering trace. Base control sets the
+    # angle the root is dried at (on-base 135 deg, half-off-base 90, off-base 45: Milady / Pivot Point roller and
+    # blow-dry placement), and the hair then rounds over the brush (radius BRUSH_R_MM, a 1.5 in round brush) onto the
+    # lift: a straight rise at the base angle, one circular arc, then the lift. Convex all the way, no S.
+    # On-base with this brush rises R (1 - cos 135) = 32.5 mm, the photo's 28-34 mm lift. Where the arc alone would
+    # overshoot the lift the base angle is lowered to arccos(1 - H / R).
+    reg = base_angle(r0, tr, u)
+    Rb = LF.BRUSH_R_MM * MM
+    H = float(ht[0])
+    a = np.radians(reg)
+    if Rb * (1 - np.cos(a)) > H:
+        a = np.arccos(np.clip(1 - H / Rb, -1, 1))
+    rise = max(0.0, (H - Rb * (1 - np.cos(a))) / max(np.sin(a), 1e-6))
+    t1 = np.arange(0, rise, STEP_MM * MM); ph = np.arange(a, 0, -STEP_MM * MM / Rb)
+    X = np.r_[t1 * np.cos(a), rise * np.cos(a) + Rb * (np.sin(a) - np.sin(ph))]
+    Y = np.r_[t1 * np.sin(a), rise * np.sin(a) + Rb * (np.cos(ph) - np.cos(a))]
+    x_end = X[-1] if len(X) else 0.0
+    t0 = S[1] - S[0]; t0 /= np.linalg.norm(t0) + 1e-12
+    def at(x):                                         # the scalp point and normal x along the path (back past the root)
+        if x < 0:
+            return S[0] + t0 * x, N[0]
+        k = np.clip(np.searchsorted(s_, x), 1, len(S) - 1); f = (x - s_[k - 1]) / max(s_[k] - s_[k - 1], 1e-12)
+        return S[k - 1] * (1 - f) + S[k] * f, off[k - 1] * (1 - f) + off[k] * f
+    root = np.array([at(x)[0] + at(x)[1] * y for x, y in zip(X, Y)]) if len(X) else S[:1]
+    h = np.maximum(ht, 0.0); h = h * (H / max(float(np.interp(x_end, s_, ht)), 1e-9))   # continuous with the arc's top
+    kk = int(np.searchsorted(s_, x_end)) + 1
+    tail = S[kk:] + off[kk:] * h[kk:, None]
+    P = np.r_[root, tail]
+    l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    P = P[l <= L + 1e-9]                               # the cut: the hair keeps its length
+    return round_turns(P)
+
+
+def base_angle(r0, tr, u):
+    """Base-control angle by region (deg): the top and crown are set on-base (maximum volume, where a roller set
+    puts its largest rollers on-base: Milady), the sides half-off-base, the hairline and nape off-base. Hair within the
+    part's zone is held half-off so it does not cross the part. Region bounds EXPERIMENTAL."""
+    z = r0[2] * MMS; trz = tr * MMS
+    if u < 1.0:
+        return 90.0
+    if z > trz + 25:
+        return 135.0
+    if z > trz - 40:
+        return 90.0
+    return 45.0
 
 
 def round_turns(P):
