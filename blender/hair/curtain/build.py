@@ -500,6 +500,7 @@ def share_guides(d, sd, bidx, G):
 # v08 (John: "Render the groom without any styling now"): HAIR_PLAIN=1 draws the long hair as the interpolated guides
 # alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
+LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
 
 
 def hair_layers(bpy, d, P=LAYERS):
@@ -594,7 +595,7 @@ def hair_layers(bpy, d, P=LAYERS):
         if use_layer:
             Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
         o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82
-        for k, key in enumerate(() if PLAIN else ('clump1', 'clump2')):
+        for k, key in enumerate(() if PLAIN and not LOCKS else ('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
             for kk, v in {'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
@@ -625,6 +626,11 @@ def hair_layers(bpy, d, P=LAYERS):
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
         mod = gob.modifiers.new('hair', 'NODES'); mod.node_group = t
+    if 'fuzz_strands' in d:                            # v08e: hairline baby hairs (volume/hairline_fuzz.py), growth not styling
+        for sd, nm in ((-1, 'fuzz_her_right'), (1, 'fuzz_her_left')):
+            sel = d['fuzz_side'] == sd
+            if sel.any():
+                curves(bpy, nm, d['fuzz_strands'][sel], 0.5 * P['radius_mm'] * mm, hm, taper=(0.2, 0.6))   # 40 um fine hair
     if 'flyaway_strands' in d and not PLAIN:                         # h68: loose short hairs off the crown and the part (layers.py)
         for sd, nm in ((-1, 'flyaways_her_right'), (1, 'flyaways_her_left')):
             kind = d['flyaway_kind'] if 'flyaway_kind' in d else np.zeros(len(d['flyaway_side']), int)
@@ -745,7 +751,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):

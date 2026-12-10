@@ -36,16 +36,20 @@ BACK_DEG = [15.0, 25.0, 62.0, 83.0, 90.0]
 # at z 130-140, 101 below): a horizontal crease. A strand hanging under gravity loses its support where the surface
 # stops facing up, at the widest point (normal z = 0); below that nothing pulls it in. SOURCED rule (statics).
 LEAVE_NZ = 0.0
+# Front and back sections split at the ear-to-ear line over the top of the ears (the standard sectioning line; the ears'
+# centre here is y 12 mm, ear_v). SOURCED rule, measured position. SHOULDER_CLEAR_MM EXPERIMENTAL.
+EAR_Y_MM, SHOULDER_CLEAR_MM = 12.0, 25.0
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
-def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf):
+def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
     q = col.surface((r0 - GD.HC)[None])[0]              # the root on the scalp
     if not np.isfinite(q).all() or np.linalg.norm(q - r0) > 5 * MM:
         q = r0.copy()
     path = [q]; s = 0.0; on = True
+    front = r0[1] * MMS < EAR_Y_MM
     while s < L - 1e-9 and len(path) < 4000:
         q = path[-1]
         n = (q - GD.HC); n /= np.linalg.norm(n)
@@ -68,7 +72,15 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf):
         else:
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
-            g = np.array([0, 0, -1.0]); p = q + g * st
+            g = np.array([0, 0, -1.0])
+            # v08e (John: "add more hair to the front"): the front section (rooted ahead of the ear-to-ear line) is laid
+            # over the front of the shoulder, the back section behind it, aimed while falling so it lands
+            # SHOULDER_CLEAR_MM off the shoulder's ridge instead of wherever it first touches
+            if shoulder_z is not None:
+                zs = shoulder_z(q[0]); yt = body_y + (-1 if front else 1) * SHOULDER_CLEAR_MM / MMS
+                if q[2] > zs + 5 * MM:
+                    g = np.array([0.0, (yt - q[1]) / (q[2] - zs), -1.0]); g /= np.linalg.norm(g)
+            p = q + g * st
             pp = col.push(p[None], 2 * MM)[0]
             dn = pp - p
             if np.isfinite(dn).all() and np.linalg.norm(dn) > 1e-3 * st:
@@ -81,7 +93,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf):
             if np.linalg.norm(nq - q) < 0.5 * st:
                 # resting on the shoulder top: the hair goes over the front or the back of the shoulder (whichever
                 # side of the body's mid-plane it is on), or out over its edge, never stays put
-                fb = np.array([0, np.sign(q[1] - body_y) or 1.0, 0]); ox = q - GD.HC; ox[1:] = 0; ox /= np.linalg.norm(ox) + 1e-12
+                fb = np.array([0, (-1.0 if front else 1.0) if shoulder_z is not None else (np.sign(q[1] - body_y) or 1.0), 0]); ox = q - GD.HC; ox[1:] = 0; ox /= np.linalg.norm(ox) + 1e-12
                 for dv in (fb, ox, -fb):
                     c2 = col.push((q + (dv + 0.3 * g) / np.linalg.norm(dv + 0.3 * g) * st)[None], 2 * MM)[0]
                     if np.isfinite(c2).all() and np.linalg.norm(c2 - q) >= 0.5 * st:
@@ -182,6 +194,9 @@ def main():
     src = LF.part_vertices(V, tr, part_end)
     dist = SC.cached(a.cache, 'part_dist', [SC.fn_key(LF.mesh_geodesic), SC.fn_key(LF.part_vertices), SC.arr_key(V, src)],
                      lambda: LF.mesh_geodesic(V, F, src))
+    bx = np.abs(bv[:, 0]); xs = np.arange(0, 0.9, 0.01)
+    tops = np.array([bv[np.abs(bx - x) < 0.01, 2].max() if (np.abs(bx - x) < 0.01).any() else np.nan for x in xs])
+    ok_ = np.isfinite(tops); shoulder_z = lambda x: float(np.interp(abs(x), xs[ok_], tops[ok_]))   # the body's top line
     body_y = float(np.median(bv[:, 1]))   # the body's mid-plane (front/back split over the shoulder)
     tree = cKDTree(V); dist_at = lambda P: dist[tree.query(P)[1]]
     d = dict(np.load(a.guides)); G = d['guides'] / GD.M_PER_HH; R = d['roots'] / GD.M_PER_HH
@@ -203,7 +218,7 @@ def main():
                 continue
             g = G[i][~np.isnan(G[i][:, 0])]
             L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()
-            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1])
+            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z)
         return out
     S = SC.cached(a.cache, 'smooth', key, build)
     m = max(len(c) for c in S.values()); A = np.full((len(G), m, 3), np.nan)
