@@ -126,7 +126,14 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
     d0 = dist_at(S[:1])[0]
     T = np.interp(S[:, 2] * MMS, PHOTO_Z_MM, PHOTO_T_MM) * MM      # v08f: the photo's own thickness, not halved
-    ht = np.maximum(T - LF.BUDGET_MM_PER_MM * d0, 1.0 * MM)
+    # v09 (John chose "Rebuild as stacked layers"): the hair is a stack, not one shell. At a point a distance D = d0 + s
+    # from the part (along the comb), the hairs passing it are rooted 0..D from the part; the one from the part lies on
+    # top (at the photo's outline T), the one rooted here lies on the scalp, and those between are layered in order of
+    # root (hair rooted higher lies over hair rooted lower: grooms are built in layers from the nape up, every curve at
+    # a different distance from the scalp, Mike Cauchi 2016; layer order as Lee & Ko 2001, Yuksel 2009). So each hair's
+    # height is T * s / (d0 + s): it starts at its own root, rises over the roots below it and nears the outline only as
+    # the hair under it thickens. Replaces T - BUDGET * d0, which put every hair at the outline with air under it.
+    ht = np.maximum(T * s_ / np.maximum(d0 + s_, 1e-9), 0.0)
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
     k_off = int(np.argmax(nz < LEAVE_NZ)) if (nz < LEAVE_NZ).any() else len(S) - 1
     ht[k_off:] = ht[k_off]
@@ -148,29 +155,22 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     # overshoot the lift the base angle is lowered to arccos(1 - H / R).
     reg = base_angle(r0, tr, u)
     Rb = LF.BRUSH_R_MM * MM
-    H = float(ht[0])
-    a = np.radians(reg)
+    # v09b: one profile for every hair, the stack capped by its root's brush arc: min(T s / (d0 + s), arc(s)). The
+    # arc (base angle, then radius BRUSH_R_MM to the outline) only binds near the part, where the stack would jump to
+    # the outline at once. v09's two branches left a gap in the stack between the hairs within ~10 mm of the part
+    # (all at the outline) and the next.
+    H = float(T[0]); a = np.radians(min(reg, 89.0))
     if Rb * (1 - np.cos(a)) > H:
         a = np.arccos(np.clip(1 - H / Rb, -1, 1))
     rise = max(0.0, (H - Rb * (1 - np.cos(a))) / max(np.sin(a), 1e-6))
     t1 = np.arange(0, rise, STEP_MM * MM); ph = np.arange(a, 0, -STEP_MM * MM / Rb)
     X = np.r_[t1 * np.cos(a), rise * np.cos(a) + Rb * (np.sin(a) - np.sin(ph))]
     Y = np.r_[t1 * np.sin(a), rise * np.sin(a) + Rb * (np.cos(ph) - np.cos(a))]
-    x_end = X[-1] if len(X) else 0.0
-    t0 = S[1] - S[0]; t0 /= np.linalg.norm(t0) + 1e-12
-    def at(x):                                         # the scalp point and normal x along the path (back past the root)
-        if x < 0:
-            return S[0] + t0 * x, N[0]
-        k = np.clip(np.searchsorted(s_, x), 1, len(S) - 1); f = (x - s_[k - 1]) / max(s_[k] - s_[k - 1], 1e-12)
-        return S[k - 1] * (1 - f) + S[k] * f, off[k - 1] * (1 - f) + off[k] * f
-    root = np.array([at(x)[0] + at(x)[1] * y for x, y in zip(X, Y)]) if len(X) else S[:1]
-    h = np.maximum(ht, 0.0); h = h * (H / max(float(np.interp(x_end, s_, ht)), 1e-9))   # continuous with the arc's top
-    kk = int(np.searchsorted(s_, x_end)) + 1
-    tail = S[kk:] + off[kk:] * h[kk:, None]
-    P = np.r_[root, tail]
+    arc = np.interp(s_, X, Y, right=np.inf) if len(X) > 1 else np.full(len(s_), np.inf)
+    hh = np.minimum(ht, arc)
+    P = S + off * hh[:, None]
     l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-    P = P[l <= L + 1e-9]                               # the cut: the hair keeps its length
-    return round_turns(P)
+    return round_turns(P[l <= L + 1e-9])
 
 
 PART_DEG = 72.0

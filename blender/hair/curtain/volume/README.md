@@ -180,3 +180,14 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   (vertex cut, `puff-lift-v08g.png`). Grooms are built in layers from the nape up so the scalp is covered, with each
   curve at a different distance from the scalp: "there's lots of hair behind the strands you see" (Mike Cauchi,
   Beginner's guide to grooming; 80.lv). Next: rebuild the volume as stacked layers.
+
+## v09: stacked layers (John chose "Rebuild as stacked layers")
+
+- Each hair's height is T * s / (d0 + s), capped by its root's brush arc: hair from the part lies on top at the
+  photo's outline, hair rooted further out starts on the scalp and rises over the roots below it. The vertex cut now
+  has layers all the way down, ordered (0 inversions in 28 pairs), not one shell with air under it
+  (`layers-cuts-v09b.png`, clay render `render-v09b-clay.png`).
+- New flaw: behind the part's end the back is 11-17 mm thick (v08g 25-29, photo 28-34) with a crown dip to 8 mm at
+  z 230. d0 is the distance from the part, but behind the vertex the flow starts at the crown, so no hair there is at
+  the top of the stack. Next: measure the stack from each point's own flow source (the outermost hair passing it),
+  a second pass over the built paths.
