@@ -26,7 +26,10 @@ def run(V,F,T,CORE,out=None):
     for c in range(0,len(idx),4000):
         ii=idx[c:c+4000]; P=V[ii][:,None,:]+N[ii][:,None,:]*ts[None,:,None]
         _,s,_,_=build(P,T)
-        f=smin(ts[None,:]+CORE*carve(P), s, T['k'])
+        # the old skin and the complex joined by the plain minimum: a smooth minimum stands k/4 proud of both where they
+        # meet (Quilez), and with the parts set on the creator's skin by their CT depths that put a 1.5 mm ridge along the
+        # cheekbone (John 2026-12-10, shadows on the cheek's front). The 30 smoothing passes below round the join instead.
+        f=np.minimum(ts[None,:]+CORE*carve(P), s)
         f=np.where(np.isfinite(f),f,ts[None,:])
         # the crossing nearest the old skin (t = 0): with the masseter over the ramus a ray can cross the field twice,
         # and taking the innermost crossing on some points and the outer one on their neighbours made the jaw's lumps

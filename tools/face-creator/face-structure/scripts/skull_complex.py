@@ -41,7 +41,7 @@ def orbit_rim(n=48):
     # exophthalmometry, women about 15 to 16), infraorbital 8.9 behind (skin 3 behind the cornea, tissue 5.9), medial 6 behind
     th=np.linspace(0,2*np.pi,n,endpoint=False); a,b=18.0,16.0; nn=2.6      # (scaled to this face's narrower eye spacing, 59.4 mm against about 62)
     x=PUP[0]+1.5+a*np.sign(np.cos(th))*np.abs(np.cos(th))**(2/nn); y=PUP[1]+1.5+b*np.sign(np.sin(th))*np.abs(np.sin(th))**(2/nn)
-    angk=np.radians([0,45,90,135,180,225,270,315,360]); zk=CORNEA+np.array([-16,-6,3.3,0,-6,-7.5,-8.9,-11,-16]); rk=[7,8,9,8,6,5,4.5,5.5,7]      # (a solid rim mass, not a thin tube: a 3 to 5 mm tube printed a ring round each eye, John 2026-12-10 'the changes to the skull messed up the eyes'); (the inferior rim thin: under the lower lid the old skin's lid-cheek junction stays, a full rim there made a puffy band)
+    angk=np.radians([0,45,90,135,180,225,270,315,360]); zk=CORNEA+np.array([-16,-10,-2.0,-6,-6,-7.5,-8.9,-14,-16]); rk=[7,8,9,8,6,5,4.5,5.5,7]      # (a solid rim mass, not a thin tube: a 3 to 5 mm tube printed a ring round each eye, John 2026-12-10 'the changes to the skull messed up the eyes'); (the inferior rim thin: under the lower lid the old skin's lid-cheek junction stays, a full rim there made a puffy band)
     z=np.interp(th,angk,zk); r=np.interp(th,angk,rk); return np.c_[x,y,z],r
 
 def build(P, T):
@@ -56,28 +56,46 @@ def build(P, T):
     # creator's at the malar point (56.5, 95, 63) while the temple sank 3.3 mm above it: the relief read as a jutting male
     # cheekbone. The body node moved 1.2 mm in along the skin normal there and its radius 7 -> 5, so the skin lands on the
     # creator's; the arch, whose width matched the creator's to 0.3 mm, is unchanged. EXPERIMENTAL fit to the creator.)
-    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(46.6,94,54.0),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,4,4.5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
+    # (John 2026-12-10 "read more on the sculpting guide and fix those shadows": every node below checked against De Greef
+    # et al. 2006, women 18-29, BMI 20-25, ultrasound tissue depths, by tissue_audit.py; a bone shallower than its depth
+    # pushed the skin out and made a bulge with a shadow beside it. Youthful cheek: confluent fat, smooth from the lid to
+    # the midface (Collar et al.), the ogee's soft S (lateral brow, canthus, upper cheek, toward the mouth); sculptors blend
+    # the planar breaks into soft curves (anatomy4sculptors, Forming the head). Node moves are along the skin normal at
+    # the landmark by the depth gap.)
+    # zygomatic arch 13.2 mm deep against 6.9: each arch node set 6.9 mm plus its radius under the creator's skin at its height; the zygoma's tissue is the arch's 6.9
+    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(46.6,94,54.0),(52,96,44),(58.2,99,32),(60.2,100,18),(59.6,101,6)],[5,4,4.5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
     # maxilla: the pillar under the inner rim down to the canine, and the upper tooth arch (incisor to the second molar)
-    bone['maxilla']=chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6])
+    # inferior malar 9.1 deep against 17.9: the pillar's middle node 8.8 mm in along the skin normal (0.43, 0.07, 0.9)
+    bone['maxilla']=chain(P,[(20,100,CORNEA-7),(18.2,84.4,63.4),(17,66,CORNEA-3)],[5,6,6])
     # the upper tooth arch stays bone but does not push the skin (John 2026-12-10, a vertical shadow beside the mouth): the
     # real arch lies 17.3 mm under the skin at the canine fossa (Slovak ultrasound, young women) and 22.9 mm at the occlusal
     # line (Azerbaijan CT, women); with 9 mm over it the tube bulged the cheek's front 1 mm out to x 46 and its end left an
     # edge. Lips and cheek over it are the creator's.
-    bone['arch']=chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7])
+    bone['arch']=chain(P,[(3,60,82),(16,60,77),(20.6,60,63.5),(26,61,54),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7])      # (supra canina 4.6 deep against 9.5: the canine node 4.9 in; mid-philtrum 12.2 against 9.8: the incisor node 2 forward)
     # mandible: lower border from the symphysis back to the angle UNDER THE EAR (gonion skin 47 at y 34, z 0: the corner
     # moved back from z 37, where the old wedge put it), ramus up to the condyle before the ear, alveolar crest, coronoid
     # (John 2026-12-10 "Face looks too masculine": the border had pushed the skin up to 10 mm out past the creator's own
     # tapered chin and jaw and 7 mm down at the body, a broad square male jaw. Each node moved in by the skin's overshoot
     # so the skin lands on the creator's contour, which is the ground truth for faces; the angle kept at skin 45.5 = half
     # of the female bigonial 91.1 (Farkas), not the creator's 41.9. Node heights raised 3 mm at the body. EXPERIMENTAL fit.)
-    mb=chain(P,[(3,10,85),(7.8,12,75),(14.9,19,55),(22.4,25,35),(28.7,31,10),(31.9,34,0),(39.4,55,-2),(42,75,0),(45,95,5)],[5,5,5,5,5,5,5,5,4])
+    # (2026-12-10, the shadow fix: the body's two border nodes lay 2.0 and 2.4 mm under the creator's skin, against De Greef's
+    # 11.4 at mid mandibular, and swelled the jaw's underside by 2 mm. Each set by the inverse method: the nearest creator
+    # skin point less 11.4 and the radius along its normal. The angle's nodes are unchanged.)
+    mb=chain(P,[(3,10,85),(7.8,12,75),(11.2,27.1,56.2),(17.3,32.8,35.5),(26.0,32.1,10.6),(29.2,35.1,0.6),(39.4,55,-2),(42,75,0),(45,95,5)],[5,5,5,5,5,5,5,5,4])
     ma=chain(P,[(3,36,85),(16,37,79),(24,40,60),(29,44,40),(33,50,24)],[6,6,6,6,5])
     co=chain(P,[(36,52,22),(40,75,22),(43,90,24)],[4,4,3])
     bone['mandible']=smin(smin(mb,ma,9),co,4)
     # masseter: arch's lower edge (front two thirds) to the angle and the ramus's lower half (skin about 59 at mid-ramus)
-    fib=[((52,92,40),(41,40,28)),((53,93,32),(40,34,18)),((53,94,24),(39,32,8)),((52,95,16),(38,33,1))]
+    # (John 2026-12-10 "fix those shadows": the old straight fibres, 11 mm round and set by eye, stood 4 to 8 mm outside the
+    # creator's skin at the angle and widened the jaw by up to 6.7 mm. Rebuilt by the inverse method: each fibre's axis is
+    # the creator's skin minus the cover and half the muscle's thickness, along the skin normal. Thickness from ultrasound
+    # (PMC7463001, 48 adults, relaxed: upper 15.5, middle 14.9, lower 11.1 mm, women 0.8, 1.1 and 1.0 thinner, so 14.7,
+    # 13.7 and 10.1); the cover 4 mm, De Greef 2006 mid-masseter 17.2 less 13.7 and gonion 14.4 less 10.1. Fitted by
+    # masfit (3 nodes a fibre, from under the arch to the lower border at the angle).)
+    fib=[[(54.4,88.2,35.9),(49.5,64.8,31.0),(41.9,38.9,29.2)],[(55.7,89.3,28.5),(50.9,67.1,25.1),(42.8,41.7,19.8)],
+         [(56.9,90.4,20.4),(51.0,68.9,19.5),(40.2,43.1,12.9)],[(56.9,92.0,18.3),(49.3,70.3,12.4),(34.7,42.5,3.3)]]
     m=np.full(P.shape[:-1],1e9)
-    for a_,b_ in fib: m=smin(m,seg_rc(P,np.array(a_,float),np.array(b_,float),5.0,5.5),4)
+    for f_ in fib: m=smin(m,chain(P,f_,[7.35,6.85,5.05]),4)
     bone['masseter']=m
     # the cheek's fat (John 2026-12-10 "two hollows instead of one small shadow", "read how it's actually carved"): in a
     # young face the cheek's fat pads are confluent and fill the submalar region, so the side of the cheek is one surface
@@ -103,7 +121,7 @@ def build(P, T):
         if k not in ('masseter','cheekfat'): b=np.minimum(b,v)
     return b,s,parts,bone
 
-TISSUE=dict(orbit=1.5, arch=17.3, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=4.0, cheekfat=0.5, k=6.0)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
+TISSUE=dict(orbit=1.5, arch=17.3, zygoma=6.9, maxilla=9.0, mandible=5.6, masseter=4.0, cheekfat=0.5, k=3.0)      # (k 6 -> 3, 2026-12-10: the quadratic smooth minimum sits k/4 below the plain one where two parts meet (Quilez, 'smooth minimum'), so k 6 swelled every join by 1.5 mm; 3 keeps 0.75 of bridging fat)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
 
 def gauss(P,c,ax):
     q=(P-np.array(c,float))/np.array(ax,float); return np.exp(-0.5*(q**2).sum(-1))
@@ -115,4 +133,4 @@ def carve(P):
     return (CARVE['submalar']*gauss(P,(47,70,44),(9,11,10)) + CARVE['temple']*gauss(P,(58,122,50),(6,9,8))
             + CARVE['canine']*gauss(P,(26,86,74),(5,5,5))
             + CARVE['slim']*gauss(P,(52,62,28),(14,30,26)))      # (the lateral cheek's general fullness: the old skin may tighten onto the complex by this much)
-CARVE=dict(submalar=1.0, temple=1.0, canine=1.0, slim=0.0)      # EXPERIMENTAL depths (mm), not from a table. (Halved under the cheekbone, temple 2 -> 1 (the temple sank 3.3 mm under the cheekbone's jut), slim cut to 1, John 2026-12-10: the hollow cheeks read male; young women keep more cheek soft tissue)
+CARVE=dict(submalar=0.25, temple=0.0, canine=0.0, slim=0.0)      # EXPERIMENTAL depths (the sink is CORE x this). 2026-12-10: submalar 0.25 (about 0.7 mm: one small shadow, John; a young cheek's fat is confluent), temple and canine 0 (no source, and the creator's own temple and canine fossa are kept). (Halved under the cheekbone, temple 2 -> 1 (the temple sank 3.3 mm under the cheekbone's jut), slim cut to 1, John 2026-12-10: the hollow cheeks read male; young women keep more cheek soft tissue)
