@@ -161,3 +161,14 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   80 % of lift after 24-30 mm on the top and crown (was 30-50). The sides still plateau at 20-25 mm: their lift target
   T(z) - BUDGET * d0 sits below the photo's 28-34 mm there. Next fix, not this one.
 - `resample_guides.py SRC REF OUT` resamples a sketch to the reference guides' point counts (Blender memory).
+
+## v08h: sharp lock ends; diagnosis of the puff at the part (John: "Why is the hair puffy", "fix the sharp locks")
+
+- Sharp locks (fixed, `build.py` v08h): with HAIR_PLAIN the cut was skipped, so every 24 mm lock met in one 0.8 mm
+  point at one length. Now under HAIR_LOCKS the h32 stagger (0.35 of the free 90 mm, r^2) is on and the lock's tip
+  spread is 4.75 mm (curtain.jpg piece width at the ends, h76). Sheet `lock-ends-v08g-vs-v08h.png`.
+- Puff (diagnosed, not changed): the overall outline is inside the photo's (front half-width gaps -1.4 to -17 mm,
+  top 31.6 vs 37.9 mm over the skull), so the hair is not too big. The puff is two lobes either side of the part:
+  v08g's part-zone roots rise at 90° (25 mm high 2 mm sideways), so the coronal dip at y -15 went 19.9 -> 29.1 mm
+  against the photo's 7-11 mm. The photo needs 9-13 mm at 3 mm from the part: atan(11 / 3) = 72-77°, not 90°.
+  Sheets `puff-part-cuts-v08g.png`, `puff-lift-v08g.png`.

@@ -501,6 +501,12 @@ def share_guides(d, sd, bidx, G):
 # alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
 LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
+# v08h (John: "fix the sharp locks"). Every 24 mm lock met in one 0.8 mm point with all its hairs the same length (PLAIN
+# skipped the cut), so each lock ended in a needle. On curtain.jpg a piece ends as a ribbon that thins over its last
+# few cm: its hairs end at staggered lengths along it (point cutting; XGen Cut; h32's recipe, cut_frac 0.35 of the
+# free 90 mm, r^2) and its tip stays about one 4.75 mm grid tick wide (h76, curtain.jpg 0.475 mm/px). So with LOCKS the
+# stagger is on and the lock's tip spread is LOCK_TIP_MM.
+LOCK_TIP_MM = 4.75
 
 
 def hair_layers(bpy, d, P=LAYERS):
@@ -598,7 +604,8 @@ def hair_layers(bpy, d, P=LAYERS):
         for k, key in enumerate(() if PLAIN and not LOCKS else ('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
-            for kk, v in {'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
+            tip = LOCK_TIP_MM if (PLAIN and LOCKS and k == 0) else c['tip_mm']      # v08h
+            for kk, v in {'Shape': c['shape'], 'Tip Spread': tip * mm, 'Guide Distance': c['mm'] * mm,
                           'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 930 + k}.items():
                 cn.inputs[kk].default_value = v
             Lk.new(o, cn.inputs[0])
@@ -614,7 +621,7 @@ def hair_layers(bpy, d, P=LAYERS):
         sl = N.new('GeometryNodeSplineLength')
         tl = N.new('ShaderNodeMath'); tl.operation = 'SUBTRACT'; Lk.new(sl.outputs['Length'], tl.inputs[0])
         tl.inputs[1].default_value = 0.0          # a Math node's free input defaults to 0.5 (m): would trim everything
-        if not PLAIN:
+        if not PLAIN or LOCKS:                      # v08h: locks end staggered, not in one length
             Lk.new(nattr('cut'), tl.inputs[1])
         tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
         tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
