@@ -269,3 +269,16 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   front shorter and the back longer (face framing), and 90 deg+ elevation leaves the top layers shorter, lifted off
   the hair below (Red Seal layering guide). The ends then line up on a diagonal from cheek to hem.
 - Layers: "the bottom layers flip out and the top layers curl in" with a round brush (hairfinder, flipped layers).
+
+## v13: the end roll (John: "Build it now")
+
+- Photo layer ends (ref-curtain.measure.json, chin z 0): bang tip +54, flick +33, shoulder flick -64, tiers -119 and
+  -188, hem -263 mm. Our guides' tips already step the same way (front top +37, back top -52, nape -104 to -243), so
+  the cut stays; what was missing is the bend at each layer's end.
+- `end_roll.py IN OUT --cache DIR`: the last 104.6 mm of each strand (Miller et al. 2014, numbers in the file) bent in
+  its own plane, curvature 0 to 0.6 / 25.4 mm at the tip; tips above z -90 roll out, below roll in (the photo's own
+  directions: its upper layers flick out, the long ones curl in to the chest; hairfinder's rule is the other way
+  round and the photo wins). Flicks get no forward part. End turn p25/50/75: 28.6 / 54.5 / 67.3 deg (v12: 0; photo
+  40-90). Sheet `end-roll-v13-guides.png`, clay render `render-v13-clay.png`.
+- Open: 1075 guide points inside the body field (477 before the roll); the first flick sits at z about +70, the
+  photo's at +33 to +54; the fall between root arch and end roll is still plumb.
