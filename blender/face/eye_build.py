@@ -113,9 +113,9 @@ VIEWS = {      # azimuth (degrees, + toward the temple), elevation, the point lo
 QUICK = ('front', 'three_quarter_temple', 'profile', 'wide')
 if args.face:      # the whole face: looked at from the head's centre line (29.7 mm toward the nose from the +x apex)
     VIEWS = {
-        'face_front': dict(az=0, el=0, at=(-29.7, -30.0, -40.0), w=210),
-        'face_three_quarter': dict(az=35, el=0, at=(-29.7, -30.0, -40.0), w=210),
-        'face_profile': dict(az=88, el=0, at=(-29.7, -30.0, -60.0), w=230),
+        'face_front': dict(az=0, el=0, at=(-29.7, -45.0, -40.0), w=230),
+        'face_three_quarter': dict(az=35, el=0, at=(-29.7, -45.0, -40.0), w=230),
+        'face_profile': dict(az=88, el=0, at=(-29.7, -45.0, -60.0), w=240),
         'face_eyes': dict(az=0, el=0, at=(-29.7, 0.0, -10.0), w=110),
     }
     QUICK = tuple(VIEWS)

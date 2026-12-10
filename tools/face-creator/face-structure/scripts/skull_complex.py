@@ -56,7 +56,7 @@ def build(P, T):
     # creator's at the malar point (56.5, 95, 63) while the temple sank 3.3 mm above it: the relief read as a jutting male
     # cheekbone. The body node moved 1.2 mm in along the skin normal there and its radius 7 -> 5, so the skin lands on the
     # creator's; the arch, whose width matched the creator's to 0.3 mm, is unchanged. EXPERIMENTAL fit to the creator.)
-    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(46.6,94,54.0),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,5,5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
+    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(46.6,94,54.0),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,4,4.5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
     # maxilla: the pillar under the inner rim down to the canine, and the upper tooth arch (incisor to the second molar)
     bone['maxilla']=smin(chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6]),
                           chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7]),4)
@@ -75,8 +75,16 @@ def build(P, T):
     m=np.full(P.shape[:-1],1e9)
     for a_,b_ in fib: m=smin(m,seg_rc(P,np.array(a_,float),np.array(b_,float),5.0,5.5),4)
     bone['masseter']=m
-    # buccal fat pad: between the masseter's front edge, the cheekbone and the teeth (skin about 55 at y 60, z 45)
-    bone['buccal']=ellip(P,(41,60,46),(8,15,12))
+    # the cheek's fat (John 2026-12-10 "two hollows instead of one small shadow", "read how it's actually carved"): in a
+    # young face the cheek's fat pads are confluent and fill the submalar region, so the side of the cheek is one surface
+    # from the malar mass down to the jaw; separate pads with hollows between them are a sign of ageing (plasticsurgerykey,
+    # "Cheek Shaping with Implants and Fillers": submalar hollowing and loss of confluence between the fat pads come with
+    # age; women carry more medial cheek volume, a rounder cheek). The region's bounds from the same chapter: above, the
+    # line from the nasal ala to the top of the tragus; below, the oral commissure to the lobule; behind, the masseter's
+    # front border; in front, the nasolabial fold. One flattened ellipsoid spans that region (it replaces the round buccal
+    # mound, which sat in the middle of the hollow and split it into two grooves). Size and depth EXPERIMENTAL, fitted so
+    # the skin lands on the creator's.
+    bone['cheekfat']=ellip(P,(42,66,45),(10,21,12))
     # skin: each part offset by its tissue depth, joined smoothly (the fat that bridges the hollows)
     s=np.full(P.shape[:-1],1e9)
     for k,v in bone.items():
@@ -88,10 +96,10 @@ def build(P, T):
         if k!='orbit': s=smin(s,parts[k],T['k'])
     b=np.full(P.shape[:-1],1e9)
     for k,v in bone.items():
-        if k not in ('masseter','buccal'): b=np.minimum(b,v)
+        if k not in ('masseter','cheekfat'): b=np.minimum(b,v)
     return b,s,parts,bone
 
-TISSUE=dict(orbit=1.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=6.5, buccal=4.0, k=6.0)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
+TISSUE=dict(orbit=1.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=4.0, cheekfat=0.5, k=6.0)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
 
 def gauss(P,c,ax):
     q=(P-np.array(c,float))/np.array(ax,float); return np.exp(-0.5*(q**2).sum(-1))
@@ -99,7 +107,8 @@ def carve(P):
     """how far the skin sinks where nothing holds it out (mm): the hollow under the cheekbone in front of the masseter,
     the temple behind the orbit's outer rim above the arch, and the canine fossa under the inner cheek"""
     P=P.copy(); P[...,0]=np.abs(P[...,0])
-    return (CARVE['submalar']*gauss(P,(46,74,46),(7,9,9)) + CARVE['temple']*gauss(P,(58,122,50),(6,9,8))
+    # one soft shadow under the malar mass, centred in the submalar region (the bounds above), wide so it reads as one shade
+    return (CARVE['submalar']*gauss(P,(47,70,44),(9,11,10)) + CARVE['temple']*gauss(P,(58,122,50),(6,9,8))
             + CARVE['canine']*gauss(P,(26,86,74),(5,5,5))
             + CARVE['slim']*gauss(P,(52,62,28),(14,30,26)))      # (the lateral cheek's general fullness: the old skin may tighten onto the complex by this much)
-CARVE=dict(submalar=1.5, temple=1.0, canine=1.0, slim=1.0)      # EXPERIMENTAL depths (mm), not from a table. (Halved under the cheekbone, temple 2 -> 1 (the temple sank 3.3 mm under the cheekbone's jut), slim cut to 1, John 2026-12-10: the hollow cheeks read male; young women keep more cheek soft tissue)
+CARVE=dict(submalar=1.0, temple=1.0, canine=1.0, slim=0.0)      # EXPERIMENTAL depths (mm), not from a table. (Halved under the cheekbone, temple 2 -> 1 (the temple sank 3.3 mm under the cheekbone's jut), slim cut to 1, John 2026-12-10: the hollow cheeks read male; young women keep more cheek soft tissue)
