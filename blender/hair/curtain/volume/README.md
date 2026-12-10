@@ -318,3 +318,18 @@ John: "No bends, a smooth curve from the arch to the diagonal descent."
   roots from 0 to 60 deg all end between 35 and 60 deg, and the sides step in plateaus. The fall field depends on height
   only, so strands at one height get one lean whatever their root: the hair goes parallel and reads as falling straight.
   John stopped the tuning here ("read how you get roots that fan out properly, stop experimenting").
+
+## v17: the fall as a solved fan (Fu et al. 2007), first build, NOT accepted
+
+John chose "Rebuild as a solved fan". `fan_field.py`: an 8 mm grid in a 40 mm band around the v16 hair (87,246
+variables), E = |Lap t|^2 + (100/2)|t - c|^2 on the constrained voxels (Fu 2007), splu per component, then strands
+traced from the end of their root curves (RK2, 2 mm, no fold-back, scalp projection). Stages cached: sdf 42 s,
+constraints 2 s, solve 90 s, trace 26 s.
+Numbers vs v16: fan ratio 0.93 -> 0.94 (tip 0.95 -> 0.97); re-flare 10 -> 9; kinks 0 -> 136/506 (all on the shoulders,
+z -50 to -300, strands sliding along the shoulder); hem band -26.5 -> +3.6 (photo -42.7).
+Diagnosis: the roots leave the scalp within 26 mm (median) at 41 deg from vertical, so the root constraints already fan.
+The outline constraint was the photo's height-only lean put on 205,758 points of the outer shell, and this hair is a thin
+shell, so it set nearly every voxel by height again: the same rule that made the hair fall straight. Fu's strokes are a
+few sparse curves. The shoulder kinks come from the trace projecting onto the body instead of falling over the shoulder.
+Next: outline constraints from the photo's 2D orientation map (angle by x and height, so the lean changes across the
+width) on a few traced stream curves only, and v16's shoulder fall front/back.
