@@ -33,6 +33,7 @@ ap.add_argument('--samples', type=int, default=32)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--tag', default=None)
 ap.add_argument('--mirror-light', action='store_true', help='key and fill mirrored left to right, to judge each eye in the same light (John 2026-12-10, "one eye is fixed but the other is not")')
+ap.add_argument('--light', choices=('studio', 'sun'), default='studio', help='studio: three softboxes, key, fill and rim (John 2026-12-10 "Rebuild the renderer ... for studio lighting"); sun: the old two suns, kept to compare')
 ap.add_argument('--face', action='store_true', help='the file is a whole head (both eyes, same frame: origin the +x eye\'s corneal apex): draw the whole face, front, three-quarter and profile (John 2026-12-10 "Show the full face")')
 args = ap.parse_args(argv)
 os.makedirs(args.out, exist_ok=True)
@@ -123,6 +124,44 @@ if args.face:      # the whole face: looked at from the head's centre line (29.7
 LOOKS = ('clay', 'colour')
 
 
+# Studio portrait lighting (John 2026-12-10, "Rebuild the renderer for face creator for studio lighting"). Three softboxes
+# aimed at the head, in place of two suns. Each light's irradiance at the head is set directly: an area light of power P
+# seen on its axis from d (much larger than its size) gives E = P / (pi d^2), since Cycles gives it radiance P / (pi A).
+# - key, loop lighting: 25 to 50 deg to the side of the face, 'roughly one foot above the subject's eye level', angled
+#   down (SLR Lounge, '5 common key light patterns'). Here 40 deg to the viewer's left and 25 deg up (EXPERIMENTAL within
+#   that range), a 90 cm octabox at 1.2 m, so it spans about 40 deg and its shadows have soft edges.
+# - fill: near the camera's line of sight so its own shadows fall behind the forms (Cambridge in Colour, 'Portrait fill
+#   lighting'), a large 150 cm source 10 deg to the right, 5 deg up. The ratio (key + fill) : fill = 3 : 1, the
+#   portrait ratio Sekonic's studio-ratio class calls the usual portrait light (2 : 1 softer, 6 : 1 dramatic); ratio
+#   defined as the ASC does (Wikipedia, 'Lighting ratio'). The world's dim grey counts in the fill.
+# - rim: behind the head on the side away from the key, above it (B&H, 'Three-point portraiture lighting'), a 30 x 90 cm
+#   strip box, 135 deg round and 35 deg up, to lift the jaw, cheek and hair edge off the background. Level EXPERIMENTAL.
+STUDIO = dict(dist=1200.0, key=dict(az=-40, el=25, size=900, E=3.2), fill=dict(az=10, el=5, size=1500, dist=1500.0),
+              ratio=3.0, rim=dict(az=135, el=35, size=(300, 900), E=2.4), world=0.15)
+
+
+def studio_lights(sc, at):
+    from mathutils import Vector
+    m = -1 if args.mirror_light else 1
+    amb = 0.5 * STUDIO['world'] * math.pi * 0.5      # the world's share of the fill, about half its sky unoccluded
+    fillE = max(STUDIO['key']['E'] / (STUDIO['ratio'] - 1) - amb, 0.0)
+    for name, L, E in (('key', STUDIO['key'], STUDIO['key']['E']), ('fill', STUDIO['fill'], fillE), ('rim', STUDIO['rim'], STUDIO['rim']['E'])):
+        az, el = math.radians(m * L['az']), math.radians(L['el']); d = L.get('dist', STUDIO['dist'])
+        lt = bpy.data.lights.new(name, 'AREA')
+        if isinstance(L['size'], tuple):
+            lt.shape = 'RECTANGLE'; lt.size, lt.size_y = L['size']
+        else:
+            lt.shape = 'DISK'; lt.size = L['size']
+        lt.energy = E * math.pi * d * d
+        ob = bpy.data.objects.new(name, lt); sc.collection.objects.link(ob)
+        dirv = Vector((math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)))
+        ob.location = Vector(tuple(at)) + d * dirv
+        ob.rotation_euler = (-dirv).to_track_quat('-Z', 'Y').to_euler()
+        if hasattr(ob, 'visible_camera'):
+            ob.visible_camera = False
+    w = sc.world; w.node_tree.nodes['Background'].inputs[1].default_value = STUDIO['world']
+
+
 def scene(E):
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = args.samples; sc.cycles.use_denoising = True
@@ -132,15 +171,18 @@ def scene(E):
     M = dict(clay=dict(skin=material('clay skin', (0.62, 0.62, 0.60), 0.75), ball=material('clay ball', (0.70, 0.70, 0.68), 0.75), car=material('clay caruncle', (0.62, 0.62, 0.60), 0.75)),
              colour=dict(skin=material('skin', (0.72, 0.52, 0.42), 0.55, sss=0.15), ball=material('eye', None, 0.08, vcol='eye', coat=1.0),
                          car=material('caruncle', None, 0.25, vcol='car', sss=0.2)))
-    sun = bpy.data.lights.new('key', 'SUN'); sun.energy = 3.2; sun.angle = math.radians(10); so = bpy.data.objects.new('key', sun); sc.collection.objects.link(so)
-    so.rotation_euler = (math.radians(50), 0, math.radians(25 if args.mirror_light else -25))      # (from above, the viewer's left: the brow shades the lid)
-    # fill: near the camera's axis (5 deg above, 10 deg to the right) and soft, so its shadows fall behind the forms and
-    # do not show (Cambridge in Colour, 'Portrait fill lighting': "the simplest location for a fill light is near the
-    # camera's line of sight ... any shadows cast by the fill light won't be visible"). It was 15 deg above the horizon
-    # and 40 deg to the right, a raking light that laid the nose's long shadow across the left cheek (John 2026-12-10,
-    # "why is the right side correct but the left side shadow is so much bigger": the shadow stayed on the left when the
-    # face was mirrored, so it was the light, not the shape).
-    fl = bpy.data.lights.new('fill', 'SUN'); fl.energy = 0.8; fl.angle = math.radians(30); fo = bpy.data.objects.new('fill', fl); sc.collection.objects.link(fo); fo.rotation_euler = (math.radians(85), 0, math.radians(-10 if args.mirror_light else 10))
+    if args.light == 'studio':
+        studio_lights(sc, to_b([VIEWS[QUICK[0]]['at']])[0])
+    else:
+        sun = bpy.data.lights.new('key', 'SUN'); sun.energy = 3.2; sun.angle = math.radians(10); so = bpy.data.objects.new('key', sun); sc.collection.objects.link(so)
+        so.rotation_euler = (math.radians(50), 0, math.radians(25 if args.mirror_light else -25))      # (from above, the viewer's left: the brow shades the lid)
+        # fill: near the camera's axis (5 deg above, 10 deg to the right) and soft, so its shadows fall behind the forms and
+        # do not show (Cambridge in Colour, 'Portrait fill lighting': "the simplest location for a fill light is near the
+        # camera's line of sight ... any shadows cast by the fill light won't be visible"). It was 15 deg above the horizon
+        # and 40 deg to the right, a raking light that laid the nose's long shadow across the left cheek (John 2026-12-10,
+        # "why is the right side correct but the left side shadow is so much bigger": the shadow stayed on the left when the
+        # face was mirrored, so it was the light, not the shape).
+        fl = bpy.data.lights.new('fill', 'SUN'); fl.energy = 0.8; fl.angle = math.radians(30); fo = bpy.data.objects.new('fill', fl); sc.collection.objects.link(fo); fo.rotation_euler = (math.radians(85), 0, math.radians(-10 if args.mirror_light else 10))
     cam = bpy.data.cameras.new('view'); cam.type = 'ORTHO'; co = bpy.data.objects.new('view', cam); sc.collection.objects.link(co); sc.camera = co; cam.clip_end = 2000
     return dict(sc=sc, cam=co, O=O, M=M)
 
@@ -161,7 +203,7 @@ def main():
     t = time.time(); E = dict(np.load(args.eye)); ke = fkey(args.eye)
     k1 = hashlib.sha1(repr((ke, code_key('build', 'eye_colours', 'mesh_object', 'to_b'))).encode()).hexdigest()[:12]
     REPORT['stages']['load'] = dict(seconds=round(time.time() - t, 2), key=k1, skin=len(E['skinV']), ball=len(E['ballV']), caruncle=len(E['carV']))
-    S = None; names = QUICK if args.quick else tuple(VIEWS); kcode = code_key('scene', 'render_view', 'material')
+    S = None; names = QUICK if args.quick else tuple(VIEWS); kcode = code_key('scene', 'render_view', 'material', 'studio_lights') + repr((STUDIO, args.light, args.mirror_light))
     for name in names:
         for look in LOOKS:
             t = time.time(); k2 = hashlib.sha1(repr((k1, name, VIEWS[name], look, args.size, args.samples, kcode)).encode()).hexdigest()[:12]
