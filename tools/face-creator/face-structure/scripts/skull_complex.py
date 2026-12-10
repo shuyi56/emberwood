@@ -58,8 +58,12 @@ def build(P, T):
     # creator's; the arch, whose width matched the creator's to 0.3 mm, is unchanged. EXPERIMENTAL fit to the creator.)
     bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(46.6,94,54.0),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,4,4.5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
     # maxilla: the pillar under the inner rim down to the canine, and the upper tooth arch (incisor to the second molar)
-    bone['maxilla']=smin(chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6]),
-                          chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7]),4)
+    bone['maxilla']=chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6])
+    # the upper tooth arch stays bone but does not push the skin (John 2026-12-10, a vertical shadow beside the mouth): the
+    # real arch lies 17.3 mm under the skin at the canine fossa (Slovak ultrasound, young women) and 22.9 mm at the occlusal
+    # line (Azerbaijan CT, women); with 9 mm over it the tube bulged the cheek's front 1 mm out to x 46 and its end left an
+    # edge. Lips and cheek over it are the creator's.
+    bone['arch']=chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7])
     # mandible: lower border from the symphysis back to the angle UNDER THE EAR (gonion skin 47 at y 34, z 0: the corner
     # moved back from z 37, where the old wedge put it), ramus up to the condyle before the ear, alveolar crest, coronoid
     # (John 2026-12-10 "Face looks too masculine": the border had pushed the skin up to 10 mm out past the creator's own
@@ -93,13 +97,13 @@ def build(P, T):
         # cornea 3.2 mm ahead of the rim tangent, Stephan 2002 about 3.7; lateral rim 16 mm behind the corneal apex, Wilkinson
         # and Mautner 2003), and sculptors set the socket, the eyeball and the lids together as one form (Sculpture Atelier,
         # Re:Form): a rim pushed on its own printed a ring round each eye
-        if k!='orbit': s=smin(s,parts[k],T['k'])
+        if k not in ('orbit','arch'): s=smin(s,parts[k],T['k'])
     b=np.full(P.shape[:-1],1e9)
     for k,v in bone.items():
         if k not in ('masseter','cheekfat'): b=np.minimum(b,v)
     return b,s,parts,bone
 
-TISSUE=dict(orbit=1.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=4.0, cheekfat=0.5, k=6.0)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
+TISSUE=dict(orbit=1.5, arch=17.3, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=4.0, cheekfat=0.5, k=6.0)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
 
 def gauss(P,c,ax):
     q=(P-np.array(c,float))/np.array(ax,float); return np.exp(-0.5*(q**2).sum(-1))

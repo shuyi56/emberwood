@@ -8,6 +8,7 @@ sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__
 from scipy.ndimage import binary_fill_holes, label, gaussian_filter, map_coordinates, gaussian_filter1d
 from matplotlib import path as mpath
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
+PRESEPTAL='--no-preseptal' not in sys.argv; sys.argv=[a for a in sys.argv if a!='--no-preseptal']
 d=dict(np.load(sys.argv[1])); V=d['skinV'].astype(float); F=d['skinF']; C=d['centre'].astype(float); R=float(d['radius'])
 IRIS=2*R*np.sin(np.radians(29.2)); M=json.load(open('/mnt/project-files/face-sculpt-study/eye-build/reference_lids_measured.json'))
 def ss(a,b,x): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
@@ -129,6 +130,20 @@ for ru,rl in zip(U,Lo):
     if ru[0]=='ball' and ru[2]==MT-0.5: a[:,2]=lidfront(a,MT-0.5*tpu)
     a[:,2]=np.where(np.isfinite(a[:,2]),a[:,2],samp(Tm,a)); bq[:,2]=np.where(np.isfinite(bq[:,2]),bq[:,2],samp(Tm,bq))
     net.append(wu[:,None]*a+(1-wu[:,None])*bq); crease.append(len(ru)>3 and ru[3]=='c')
+# ---- the lower lid below its tarsus (John 2026-12-10, two lines under each eye). Only the tarsus (its lower border is the
+# lower crease, 5-6 mm below the margin: StatPearls "Lower eyelid anatomy") lies on the globe; below it the orbital septum
+# holds the orbital fat (medial, central and lateral pads) and the preseptal lid is carried forward over it, and in youth
+# the malar fat overlaps the rim, so the surface runs smooth from the margin to the midface without a shadow; two
+# convexities with a sulcus between them is the ageing pattern (Collar, Lyford-Pike and Byrne, lower blepharoplasty
+# review). The crease and preseptal rings had been held at the globe's depth, which dug a 1 mm trench 4.5 mm under the
+# margin. They now lie no deeper than the straight line from the lid's roll (ring 4) to the face 12 mm out (ring 8): the
+# crease 0.25 mm under that line (a faint crease) and the preseptal ring 0.2 mm over it (the fat's fullness). Both
+# offsets EXPERIMENTAL; the line itself is the shortest smooth surface between the lid and the cheek.
+if PRESEPTAL:
+    vL=[r[1] for r in Lo]; lowr=(1-wu)
+    for j_,dz_ in ((5,-0.25),(6,0.2)):
+        t_=(vL[j_]-vL[4])/(vL[8]-vL[4]); zl=net[4][:,2]+t_*(net[8][:,2]-net[4][:,2])+dz_
+        net[j_]=net[j_].copy(); net[j_][:,2]=net[j_][:,2]+lowr*np.maximum(zl-net[j_][:,2],0)
 for j,(ru,rl) in enumerate(zip(U,Lo)):
     if ru[0]=='lin':
         pa,pb=net[j-1],net[j+1]; va=wu*U[j-1][1]+(1-wu)*Lo[j-1][1]; t_=((8.0-va)/(12.0-va))[:,None]
