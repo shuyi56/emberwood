@@ -63,8 +63,14 @@ MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows
 # 0.56 mm/px, chin at CHIN_Z_MM on the creator head). MEASURED. Out from the temple to the chin, vertical at the chin,
 # in below it: one S through every strand, not a bend at the tips. Gravity alone made this field plumb (v12: 0 deg).
 FALL_Z_MM = [125.0, 75.0, 25.0, -25.0, -75.0, -125.0, -175.0, -230.0]
-FALL_DEG = [17.0, 30.9, 19.9, -4.1, -7.7, -25.1, -38.7, -42.7]
+FALL_DEG_PHOTO = [17.0, 30.9, 19.9, -4.1, -7.7, -25.1, -38.7, -42.7]
+# v16: the free fall's lean may only fall from the top down (a convex arch into a straight diagonal, no re-flare).
+# The photo's top band (+17) is hair still lying on the temple, so above the steepest band the lean holds at its max.
+FALL_MONO = True
+_PK = int(np.argmax(FALL_DEG_PHOTO))
+FALL_DEG = ([FALL_DEG_PHOTO[_PK]] * _PK + FALL_DEG_PHOTO[_PK:]) if FALL_MONO else FALL_DEG_PHOTO
 CHIN_Z_MM = 8.0
+LEAVE_TOP_NZ = 0.5      # v15: no leaving on the top of the head (above about 30 deg up from the head centre's level)
 
 
 def fall_dir(q, body_y=0.0):
@@ -80,7 +86,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     q = col.surface((r0 - GD.HC)[None])[0]              # the root on the scalp
     if not np.isfinite(q).all() or np.linalg.norm(q - r0) > 5 * MM:
         q = r0.copy()
-    path = [q]; s = 0.0; on = True
+    path = [q]; s = 0.0; on = True; k_leave = None
     front = r0[1] * MMS < EAR_Y_MM
     while s < L - 1e-9 and len(path) < 4000:
         q = path[-1]
@@ -109,8 +115,13 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             w = np.exp(-s / (LY.SIDE_FADE_MM * MM))
             t = w * away + (1 - w) * down; t /= np.linalg.norm(t) + 1e-12
             nq = col.surface((q + t * st - GD.HC)[None])[0]
-            if n[2] < LEAVE_NZ:
-                on = False
+            # v15 (John: "No bends, should be smooth curve from arching to diagonal descent"): the hair leaves the head
+            # where its own descent (the fall field) first points out of the scalp, at the tangent, so the arch runs on
+            # into the diagonal with no turn. Held to the widest point (v14) it ran down the side of the head, then
+            # turned out: an inflection between the arch and the descent.
+            fd = fall_dir(q, body_y)
+            if (t[2] < 0 and n[2] < LEAVE_TOP_NZ and np.dot(fd, n) >= 0.0) or n[2] < LEAVE_NZ:
+                on = False; k_leave = len(path)
         else:
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
@@ -168,7 +179,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     else:    # v10: the guides are each lock's outer layer, on the outline; build.py's depth_fill fills under them
         ht = np.maximum(T - LF.BUDGET_MM_PER_MM * d0, 1.0 * MM)
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
-    k_off = int(np.argmax(nz < LEAVE_NZ)) if (nz < LEAVE_NZ).any() else len(S) - 1
+    k_off = min(k_leave, len(S) - 1) if k_leave is not None else len(S) - 1      # v15: where the walk left the head
     ht[k_off:] = ht[k_off]
     u = np.clip(d0 / (LF.PART_ZONE_MM * MM), 0, 1); u = u * u * (3 - 2 * u)
     if r0[1] > part_end_y:          # behind the part's end: not a part root, so no part-zone cap
@@ -178,8 +189,10 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     Nh = N.copy(); Nh[:, 2] = 0; Nh /= np.linalg.norm(Nh, axis=1)[:, None] + 1e-12
     # blended over BLEND_MM either side of the leave point: a hard switch from the scalp normal to the horizontal
     # moved the curve by h*|N - Nh| in one step (a 150-170 degree reversal on every guide)
-    uu = np.clip((s_ - s_[k_off]) / (BLEND_MM * MM) + 0.5, 0, 1); wv = (uu * uu * (3 - 2 * uu))[:, None]
-    off = (1 - wv) * N + wv * Nh; off /= np.linalg.norm(off, axis=1)[:, None] + 1e-12
+    # v15: past the leave point the offset is the leave point's own normal, held: the fall is the traced descent moved
+    # out by the lock's height, so its shape (and its tangent at the join) is the field's. The old turn of the offset
+    # from the scalp normal to the horizontal over BLEND_MM bent every guide at the leave point.
+    off = N.copy(); off[k_off:] = N[k_off]
     # v08g (John: "Root curves looks wrong"): the root is the styled shape, not a steering trace. Base control sets the
     # angle the root is dried at (on-base 135 deg, half-off-base 90, off-base 45: Milady / Pivot Point roller and
     # blow-dry placement), and the hair then rounds over the brush (radius BRUSH_R_MM, a 1.5 in round brush) onto the

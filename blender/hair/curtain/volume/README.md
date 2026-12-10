@@ -304,3 +304,17 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
 - By height above the chin, photo / v14 (deg): +17/+16, +31/+22, +20/+14, -4/-4, -8/-8, -25/-9, -39/-33, -43/-29.
   Short where the hair lies on the shoulder (-100..-150: contact turns it along the body) and at the hem. The photo's
   hair also spreads to |x| 180-200 over the shoulders and crosses the chest's centre; ours reaches |x| 150.
+
+## v15–v16: smooth arch into the descent (contours only, no render)
+
+John: "No bends, a smooth curve from the arch to the diagonal descent."
+- v15: the strand leaves the scalp at the tangent where the fall field first points away from it, and the offset holds
+  the leave-point normal (no 20 mm normal-to-horizontal blend). Kinked guides (bend radius < 19 mm brush) 34 -> 27 of 506.
+- v16: the free fall's lean may only fall from the top down (`FALL_MONO`): the photo's top band (+17) is hair still
+  lying on the temple, so above the steepest band (+31) the lean holds there. Re-flare (lean turning back out above the
+  chin, `reflare.py`): v14 467/626 side guides, median 17 deg; v15 436, 10.6 deg; v16 10, 0 deg. Kinks 0/506.
+  Band angles v16: +23, +20, +9, -4, -10, -20, -32, -27 (photo +17, +31, +20, -4, -8, -25, -39, -43). EXPERIMENTAL.
+- Fan check (`fan.py`, top view, root azimuth about the apex vs strand azimuth): overall ratio 0.93–0.95, but the bang
+  roots from 0 to 60 deg all end between 35 and 60 deg, and the sides step in plateaus. The fall field depends on height
+  only, so strands at one height get one lean whatever their root: the hair goes parallel and reads as falling straight.
+  John stopped the tuning here ("read how you get roots that fan out properly, stop experimenting").
