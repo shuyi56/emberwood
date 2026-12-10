@@ -248,3 +248,12 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
 - Grounding for the fix: curtain bangs are dried forward, "toward your nose, not straight down", rolled under for
   lift, then directed "away from your face, while still pulling forward slightly to maintain volume at the roots"
   (TYME); "pulling forward before rolling back away from your face" (ipsy). The arch is forward and up, then out.
+
+## v12: forward arch from the apex (John chose it)
+
+- `smooth_sketch.py`: a root ahead of the apex (APEX_Y_MM -20) is combed FWD_DEG 40 ahead of sideways and turns to the
+  old heading over ARCH_MM 50; its base angle is 90 (fringe half off base, ABP), not the over-directed 135.
+- `arch_sheet.py` (sheet `root-arch-v10-vs-v12.png`), 280 front-top roots: plan heading over 0-10 / 10-30 / 30-60 /
+  60-90 mm went 49 / 16 / -8 / -13 deg to 61 / 44 / 13 / -16; forward reach 9.7 -> 24.6 mm (photo about 50); no guide
+  across the face; bare top-of-head scalp vertices 2550 -> 2085 of 12783 (`crown_diag.py`).
+- Render: `render-v12-clay.png` (HAIR_PLAIN, HAIR_LOCKS, HAIR_DEPTH, clay).

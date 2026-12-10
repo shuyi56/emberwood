@@ -49,6 +49,11 @@ EAR_Y_MM, SHOULDER_CLEAR_MM = 12.0, 25.0
 PHOTO_Z_MM = [100.0, 160.0, 180.0, 200.0, 215.0, 230.0]
 PHOTO_T_MM = [28.0, 28.0, 28.0, 29.0, 34.0, 34.0]
 DRAPE = 1.0     # on the body, the section is swept forward/back as strongly as gravity pulls it down. EXPERIMENTAL
+# v12 forward arch. APEX_Y_MM: where side_024b's flow splits (forward ahead of it, back behind), about 13-20 mm ahead of
+# the head's middle (MEASURED, rough: 0.89 mm/px). FWD_DEG: curtain.jpg's strands beside the part at the front of the
+# top lean 48-53 deg from vertical in the front view, so 37-42 deg forward of sideways (MEASURED). ARCH_MM: the forward
+# run before the turn down on side_024b, about 60 px = 50 mm (MEASURED). APEX_BLEND_MM EXPERIMENTAL.
+APEX_Y_MM, FWD_DEG, ARCH_MM, APEX_BLEND_MM = -20.0, 40.0, 50.0, 20.0
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
@@ -67,6 +72,14 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # one continuous comb field (v08, John's crown): sideways off the part at the front, turning backward
             # over the top as side_024b shows; no switch at the crown (the old step made the pinwheel and bare ring)
             phi = np.radians(np.interp(q[1] * MMS, HEAD_Y_MM, BACK_DEG))
+            if r0[1] * MMS < APEX_Y_MM:
+                # v12 (John: "the roots are curving forward and horizontal, that's what gives the arch"): a root ahead
+                # of the apex is combed forward first, FWD_DEG ahead of sideways, and turns out and back over ARCH_MM
+                # (dried "toward your nose, not straight down ... then away from your face", TYME; ipsy). The old
+                # table's "back" at the front was the photo's strand line read with the wrong sign.
+                uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
+                f0 = -np.radians(FWD_DEG) * np.clip((APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1)
+                phi = (1 - uf) * f0 + uf * phi
             # behind the part's end the field must be continuous across the midline, so its sideways part goes to
             # zero there (a sign flip with any sideways part left is a part: the 10-13 mm gap in crown-v08 round 1)
             ax_ = abs(q[0]) * MMS / MID_FADE_MM; b_ = np.clip((q[1] - part_end_y) * MMS / MID_FADE_MM, 0, 1)
@@ -189,6 +202,9 @@ def base_angle(r0, tr, u):
         # v08h (John chose it): 72 deg, from curtain.jpg's notch: 9-13 mm high 3 mm from the part, atan(11 / 3). At 90
         # the part roots stood straight up (25 mm at 2 mm out) and cut a 29 mm slot with a lobe either side.
         return PART_DEG
+    if r0[1] * MMS < APEX_Y_MM:
+        return 90.0     # v12: ahead of the apex the hair is dried forward over the brush, half off base (ABP bouncy
+                        # blowout: the fringe "half off the base"), not over-directed back against its fall
     if z > trz + 25:
         return 135.0
     if z > trz - 40:
