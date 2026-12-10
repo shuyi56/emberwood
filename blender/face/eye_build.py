@@ -23,7 +23,7 @@ import time
 import bpy
 import numpy as np
 
-argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
 ap.add_argument('--eye', default='/mnt/project-files/face-sculpt-study/eye-build/reference_eye.npz')
 ap.add_argument('--out', default='/tmp/eye-build')
