@@ -50,6 +50,14 @@ MAX_RISE_DEG = 90.0                                    # half-base: hair held st
 # 45 deg below perpendicular (base control, SOURCED). Roots PART_ZONE_MM or more from the part may stand to half-base.
 # The ramp between is EXPERIMENTAL.
 PART_RISE_DEG, PART_ZONE_MM = 45.0, 12.0
+# v06 (John's ridge, diagnosed and confirmed: ridge-confirm.png). The v01/v02 stack set a hair's depth as a share of the
+# lift's thickness, T * d0 / d, which put hair rooted 20 mm from the part 8 mm under the part's hair, so only the strip
+# of part hair stayed on top: a crest either side of the part. Hair lying flat is thin: the hairs rooted between the
+# part and d0 stack to BUDGET_MM_PER_MM * d0 (153.9 hairs/cm2, Leerunyakul 2020; 80 um shaft, radius 0.04 mm; packing
+# 0.165, ranger-foundations.md 5, CALIBRATED there to the 8 to 10 mm measured over the back). The volume is the lift
+# under every root (base control), not the stack. So the target is T(z) - BUDGET * d0, the order kept, the spacing real.
+BUDGET_MM_PER_MM = 1.539 * np.pi * 0.04 ** 2 / 0.165
+STACK = 'budget'           # 'share' is v01/v02's rule
 BRUSH_R_MM = 19.05                                     # 1.5 in round brush. SOURCED
 STEP_MM = 0.5
 GAIN_PER_MM = 0.08          # how fast the steering closes a height gap (per mm of gap, in slope). EXPERIMENTAL
@@ -156,14 +164,19 @@ def redraw(G, R, part, V, F, NV, dist, tr, ear_z):
         # the track on the skin: the old line's foot points, with every back-and-forth taken out (h83's lines jump
         # where their first point sat off the root, or where a lock was added) and smoothed over TRACK_SIGMA_MM
         trk = clean_track(V[ii][:j_leave + 1], tree, V, NV)
+        if STACK != 'share':
+            trk[0] = R[i]                 # v06: the root exactly where it grows (v02 snapped it to the coarse cranium's vertex)
         ii2 = tree.query(trk)[1]; nrm = NV[ii2]
         nrm = np.c_[[gaussian_filter1d(nrm[:, c], 3, mode='nearest') for c in range(3)]].T
         nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(trk, axis=0), axis=1))]
         d0 = dist[ii2[0]]; d = np.maximum(dist[ii2], d0)
         Tt = LY.shell_mm(trk[:, 2]) * MM
-        ht = Tt * np.where(d > 1e-6, 1 - d0 / np.maximum(d, 1e-6), 0.0)
-        ht = np.maximum.accumulate(ht) if d0 < 3 * MM else ht       # the part's own hair never sinks back
+        if STACK == 'share':
+            ht = Tt * np.where(d > 1e-6, 1 - d0 / np.maximum(d, 1e-6), 0.0)
+            ht = np.maximum.accumulate(ht) if d0 < 3 * MM else ht       # the part's own hair never sinks back
+        else:
+            ht = np.maximum(Tt - BUDGET_MM_PER_MM * d0, 1.0 * MM)
         az = np.degrees(np.arctan2(abs(R[i, 0]), -R[i, 1]))
         hl = GD.hairline_z(np.array([az]), tr)[0] if az < 179 else 0.0
         reg = 'front' if (az < SIDE_AZ and R[i, 2] - hl < FRONT_BAND_MM * MM) else ('side' if az >= SIDE_AZ and R[i, 2] < tr - 0.1 else 'mid')
