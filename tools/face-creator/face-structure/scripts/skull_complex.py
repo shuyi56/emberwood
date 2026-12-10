@@ -52,13 +52,21 @@ def build(P, T):
     bone['orbit']=chain(P,rim,rr,smooth=False)
     # cheekbone: lateral rim's foot, the malar body (skin 63 at y 94 z 55), the arch (skin 67 at the zygion, between
     # Farkas's 65 and the face's own 70.4) back to its root before the ear
-    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(47.3,94,55),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,7,5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
+    # (John 2026-12-10 "why does it feel it protrudes too much": the body's front put the skin 3.3 mm out past the
+    # creator's at the malar point (56.5, 95, 63) while the temple sank 3.3 mm above it: the relief read as a jutting male
+    # cheekbone. The body node moved 1.2 mm in along the skin normal there and its radius 7 -> 5, so the skin lands on the
+    # creator's; the arch, whose width matched the creator's to 0.3 mm, is unchanged. EXPERIMENTAL fit to the creator.)
+    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(46.6,94,54.0),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,5,5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
     # maxilla: the pillar under the inner rim down to the canine, and the upper tooth arch (incisor to the second molar)
     bone['maxilla']=smin(chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6]),
                           chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7]),4)
     # mandible: lower border from the symphysis back to the angle UNDER THE EAR (gonion skin 47 at y 34, z 0: the corner
     # moved back from z 37, where the old wedge put it), ramus up to the condyle before the ear, alveolar crest, coronoid
-    mb=chain(P,[(3,10,85),(11.4,12,75),(22.4,16,55),(29.4,22,35),(34.4,30,10),(35.4,34,0),(39.4,55,-2),(42,75,0),(45,95,5)],[5,5,5,5,5,5,5,5,4])
+    # (John 2026-12-10 "Face looks too masculine": the border had pushed the skin up to 10 mm out past the creator's own
+    # tapered chin and jaw and 7 mm down at the body, a broad square male jaw. Each node moved in by the skin's overshoot
+    # so the skin lands on the creator's contour, which is the ground truth for faces; the angle kept at skin 45.5 = half
+    # of the female bigonial 91.1 (Farkas), not the creator's 41.9. Node heights raised 3 mm at the body. EXPERIMENTAL fit.)
+    mb=chain(P,[(3,10,85),(7.8,12,75),(14.9,19,55),(22.4,25,35),(28.7,31,10),(31.9,34,0),(39.4,55,-2),(42,75,0),(45,95,5)],[5,5,5,5,5,5,5,5,4])
     ma=chain(P,[(3,36,85),(16,37,79),(24,40,60),(29,44,40),(33,50,24)],[6,6,6,6,5])
     co=chain(P,[(36,52,22),(40,75,22),(43,90,24)],[4,4,3])
     bone['mandible']=smin(smin(mb,ma,9),co,4)
@@ -83,7 +91,7 @@ def build(P, T):
         if k not in ('masseter','buccal'): b=np.minimum(b,v)
     return b,s,parts,bone
 
-TISSUE=dict(orbit=1.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=5.0, buccal=4.0, k=6.0)
+TISSUE=dict(orbit=1.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=6.5, buccal=4.0, k=6.0)      # (masseter 5.0 -> 6.5, John 2026-12-10 "too masculine": the side of the cheek sat 1.5 mm inside the creator's; the CT occlusal-line depth for women is 22.9 mm bone to skin (Azerbaijan), and the model gave about 20)
 
 def gauss(P,c,ax):
     q=(P-np.array(c,float))/np.array(ax,float); return np.exp(-0.5*(q**2).sum(-1))
@@ -94,4 +102,4 @@ def carve(P):
     return (CARVE['submalar']*gauss(P,(46,74,46),(7,9,9)) + CARVE['temple']*gauss(P,(58,122,50),(6,9,8))
             + CARVE['canine']*gauss(P,(26,86,74),(5,5,5))
             + CARVE['slim']*gauss(P,(52,62,28),(14,30,26)))      # (the lateral cheek's general fullness: the old skin may tighten onto the complex by this much)
-CARVE=dict(submalar=3.0, temple=2.0, canine=1.0, slim=3.0)      # EXPERIMENTAL depths (mm), not from a table
+CARVE=dict(submalar=1.5, temple=1.0, canine=1.0, slim=1.0)      # EXPERIMENTAL depths (mm), not from a table. (Halved under the cheekbone, temple 2 -> 1 (the temple sank 3.3 mm under the cheekbone's jut), slim cut to 1, John 2026-12-10: the hollow cheeks read male; young women keep more cheek soft tissue)
