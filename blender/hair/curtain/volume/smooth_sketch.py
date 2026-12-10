@@ -178,6 +178,17 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
         ht = np.maximum(T * s_ / np.maximum(d0 + s_, 1e-9), 0.0)
     else:    # v10: the guides are each lock's outer layer, on the outline; build.py's depth_fill fills under them
         ht = np.maximum(T - LF.BUDGET_MM_PER_MM * d0, 1.0 * MM)
+        # v18 (John chose "Lay band hair low (stacked)"): the crown band where the comb turns from forward to back
+        # (y -28..10 mm, 66 of 453 top-scalp points with no hair within 8 mm in v14-v17) was a hollow: every root rose
+        # to the outline 26-33 mm up and nothing lay under it. There the hair is stacked as v09 (hair rooted lower lies
+        # lower: Lee & Ko 2001, Yuksel 2009), height T s / (d0 + s), blended in over CROWN_EDGE_MM. Bounds MEASURED
+        # from the bald band; the blend width EXPERIMENTAL.
+        yb = r0[1] * MMS
+        wb = np.clip(min(yb - CROWN_BAND_MM[0], CROWN_BAND_MM[1] - yb) / CROWN_EDGE_MM + 0.5, 0, 1)
+        wb = wb * wb * (3 - 2 * wb) * float(r0[2] * MMS > tr * MMS)
+        if wb > 0:
+            hs = np.maximum(T * s_ / np.maximum(d0 + s_, 1e-9), 1.0 * MM)
+            ht = (1 - wb) * ht + wb * hs
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
     k_off = min(k_leave, len(S) - 1) if k_leave is not None else len(S) - 1      # v15: where the walk left the head
     ht[k_off:] = ht[k_off]
@@ -220,6 +231,8 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
 
 
 PART_DEG = 72.0
+CROWN_BAND_MM = (-28.0, 10.0)   # v18: the measured bald band (root y, mm)
+CROWN_EDGE_MM = 10.0
 STACK_RAMP = False      # v09 ramp (tried: layered, but the back came out 11-17 mm thick); off in v10
 
 
@@ -294,6 +307,33 @@ def respace_roots(R, long, side, V, y0, col, inner=20.0, outer=30.0, iters=40):
     return R, side
 
 
+CROWN_ROOT_BOX_MM = dict(y=(-45.0, 25.0), x=(15.0, 70.0), ring=10.0)   # v18: the root hole's box, MEASURED (see below)
+
+
+def respace_box(R, mov_ok, V, col, box, tr, iters=40):
+    """v18: even out the roots inside a box on the top of the head (Lloyd relaxation over the scalp vertices), the
+    roots within `ring` mm outside the box held fixed. h83 left a hole behind the apex (y -27..13, |x| 21..63 mm: 130 of
+    1020 top-scalp points had no root within 9 mm, against 3.6 mm median spacing), under the bald band."""
+    R = R.copy(); X = R * MMS; Vm = V * MMS; rg = box['ring']
+    def inbox(P, g=0.0):
+        return ((P[:, 1] > box['y'][0] - g) & (P[:, 1] < box['y'][1] + g) & (np.abs(P[:, 0]) > box['x'][0] - g)
+                & (np.abs(P[:, 0]) < box['x'][1] + g) & (P[:, 2] > tr * MMS))
+    mov = mov_ok & inbox(X); fix = inbox(X, rg) & ~mov
+    rad = np.linalg.norm(V - GD.HC, axis=1) * MMS
+    S = V[inbox(Vm) & (rad > 50)]
+    P = np.r_[R[mov], R[fix]]; nm = int(mov.sum())
+    for _ in range(iters):
+        own = cKDTree(P).query(S)[1]
+        for k in range(nm):
+            c = S[own == k]
+            if len(c):
+                P[k] = c.mean(0)
+    Q = col.surface(P[:nm] - GD.HC); ok = np.isfinite(Q).all(1)
+    P[:nm][ok] = Q[ok]
+    R[np.where(mov)[0]] = P[:nm]
+    return R, mov
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(); [ap.add_argument(n) for n in ('guides', 'headmesh', 'body', 'out')]; ap.add_argument('--cache', required=True)
@@ -329,6 +369,9 @@ def main():
     # midline (210 roots within 5 mm of it, 28 in the 5 to 10 mm bands beside it): a dense stripe with thin troughs
     # either side. Respace them (Lloyd relaxation over the scalp vertices) between fixed neighbours 20-30 mm out.
     R, d['side'] = respace_roots(R, d['part'] == 1, d['side'], V, part_end[1], col)
+    # v18 (John: "what is that bald section at the middle"): the h83 roots also left a hole behind the apex, beside the
+    # respaced midline strip; respace the long guides there too, sides kept (sign of x does not change inside the box)
+    R, _ = respace_box(R, d['part'] == 1, V, col, CROWN_ROOT_BOX_MM, tr)
     d['roots'] = R * GD.M_PER_HH
     key.append(SC.arr_key(R))
 

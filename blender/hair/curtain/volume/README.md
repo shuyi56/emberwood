@@ -333,3 +333,16 @@ shell, so it set nearly every voxel by height again: the same rule that made the
 few sparse curves. The shoulder kinks come from the trace projecting onto the body instead of falling over the shoulder.
 Next: outline constraints from the photo's 2D orientation map (angle by x and height, so the lean changes across the
 width) on a few traced stream curves only, and v16's shoulder fall front/back.
+
+## v18: the bald band behind the apex (contours only)
+
+John: "What is that bald section at the middle" / "some lines go forward, some go back and the field has no way of
+figuring out what to do in the middle". Measured on v16: 66 of 453 top-scalp points (z > 205 mm) had no strand within
+8 mm, at y -28..10, |x| up to 56 mm. Two causes, both upstream of the fall:
+1. The band's hair rose to the outline 26-33 mm up (the on-base lift) with nothing under it, and hair rooted there shot
+   up at 55-65 deg. John chose "Lay band hair low (stacked)": inside `CROWN_BAND_MM` the height is the v09 stack
+   T s / (d0 + s) (hair rooted lower lies lower), blended over 10 mm. Alone: 66 -> 54 bare.
+2. h83's roots had a hole there: 115 of 1020 top-scalp points had no root within 9 mm (y -27..13, |x| 21..63), beside
+   the midline strip v08b respaced. `respace_box` evens out the long-guide roots in that box (Lloyd, ring held).
+Together: 0 bare top-scalp points, 0 roots more than 9 mm away; kinks 0/506; re-flare 18/636 (v16 10/626); fan ratio
+0.93/0.95 unchanged. Sheet: crown-cover-v16-v18.png.
