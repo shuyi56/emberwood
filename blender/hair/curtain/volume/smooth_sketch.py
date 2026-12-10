@@ -69,6 +69,13 @@ FALL_DEG_PHOTO = [17.0, 30.9, 19.9, -4.1, -7.7, -25.1, -38.7, -42.7]
 FALL_MONO = True
 _PK = int(np.argmax(FALL_DEG_PHOTO))
 FALL_DEG = ([FALL_DEG_PHOTO[_PK]] * _PK + FALL_DEG_PHOTO[_PK:]) if FALL_MONO else FALL_DEG_PHOTO
+# v19 (John: "Fan is way too much"): v18's outline was 22-40 mm wider than curtain.jpg's from 110 to 10 mm above the
+# chin (half-width 146-179 vs 124-143: outline-photo-v14-v18.png). The strand texture's median lean (31 deg at 100..50)
+# is not the outline's: the photo's own outline widens at 14 deg (150..100), 15 deg (100..50), 7 deg (50..0), MEASURED
+# from its silhouette, both sides averaged. Above the chin the free fall takes the outline's slope (held monotone, so
+# no re-flare); below it the strand field as before. v16's reading of the +17 band as temple-hugging hair was wrong.
+FALL_DEG_OUTLINE = [15.0, 15.0, 7.0]
+FALL_DEG = FALL_DEG_OUTLINE + FALL_DEG[3:]
 CHIN_Z_MM = 8.0
 LEAVE_TOP_NZ = 0.5      # v15: no leaving on the top of the head (above about 30 deg up from the head centre's level)
 

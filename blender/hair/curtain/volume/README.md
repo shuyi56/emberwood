@@ -346,3 +346,14 @@ figuring out what to do in the middle". Measured on v16: 66 of 453 top-scalp poi
    the midline strip v08b respaced. `respace_box` evens out the long-guide roots in that box (Lloyd, ring held).
 Together: 0 bare top-scalp points, 0 roots more than 9 mm away; kinks 0/506; re-flare 18/636 (v16 10/626); fan ratio
 0.93/0.95 unchanged. Sheet: crown-cover-v16-v18.png.
+
+## v19: the fan pulled back to the photo's outline (John: "Fan is way too much", with the sides and side view circled)
+
+Measured (outline-photo-v14-v18.png): v18's half-width above the chin was 146-179 mm vs curtain.jpg's 124-143, and its
+side depth 253-386 mm vs v14's 229-313. v16's 31 deg lean came from the strand texture's median; the photo's outline
+itself widens at 15, 15, 7 deg in the three bands above the chin (MEASURED from its silhouette). `FALL_DEG_OUTLINE`.
+v19 half-width (z 170..-50 above the chin, every 20 mm): 103 109 115 120 125 130 134 135 133 130 129 127, photo
+105 113 120 125 129 132 139 142 146 141 137 135 (within 2-13 mm; narrowest at the chin). Side depth 229-289.
+Costs: 24/506 guides kink again (the front bangs' root arc, 16-19 mm radius, 18-20 mm from the root, as v14/v15), and
+112 side guides re-flare by more than 8 deg (median turn -2.5 -> +10 deg at z ~158: they run down the temple before
+leaving, the bend v15/v16 removed with a 31 deg lean). Clay render: render-v19-clay.png.
