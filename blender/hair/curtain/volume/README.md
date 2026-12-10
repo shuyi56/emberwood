@@ -234,3 +234,17 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   strand (`blowout_calib.py`: gravity 0.01, bend_tip 0.6 keep 43 deg in the last 50 mm). Full solve: 989 passes,
   moved 0.05 mm, last-50 mm turn median 41 deg (v10: 0), but 458 nodes inside, stretch worst 26 %, and the backs
   hang as S-waves (hang_rods' rest bend is in world axes). Not rendered.
+
+## Root arch diagnosis (John: "the roots are curving forward and horizontal, that's what gives the arch")
+
+- Photo (side_024b.jpg, structure tensor, sheet `root-arch-photo-vs-ours.png`): ahead of the apex (x 300-360 px,
+  y 25-55) the strands run forward and down at 14-43° below horizontal, then turn down (67-93°) at the forehead;
+  behind it (x 240-270) they run back and down (100-150°). The flow splits at the apex, about x 285 px.
+- Ours (v10, 280 front-top roots): the plan heading is 49° forward over the first 10 mm, then 16°, -8°, -13° (back);
+  the hair gets only 9.6 mm ahead of its root and in the side view rises leaning back.
+- Cause: the heading table (`BACK_DEG` 25° "back" at the front of the top) came from the same photo's strand angle,
+  which is a line with no sign: 25° off horizontal was read as back-and-up, and it is forward-and-down. The on-base
+  135° root adds to it, starting each root backwards.
+- Grounding for the fix: curtain bangs are dried forward, "toward your nose, not straight down", rolled under for
+  lift, then directed "away from your face, while still pulling forward slightly to maintain volume at the roots"
+  (TYME); "pulling forward before rolling back away from your face" (ipsy). The arch is forward and up, then out.
