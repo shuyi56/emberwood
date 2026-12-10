@@ -62,6 +62,20 @@ def eye_warp_targets(A, FA, NA, V, F, B, BF, o, P):
         return np.c_[xs[0], 0.5 * (top[0] + bot[0])], np.c_[xs[-1], 0.5 * (top[-1] + bot[-1])], np.c_[np.interp(ts, t, xs), np.interp(ts, t, top)], np.c_[np.interp(ts, t, xs), np.interp(ts, t, bot)]
     lc = lids(Mc); lo = lids(Mo)
     src = np.vstack(lc); dst = np.vstack(lo); ec = np.array([o[0], o[1]])
+    # the margins: from the opening outward to where the skin faces the front (normal's forward part over 0.6, from the
+    # raster's slopes). The creator's lid margin shows 0.6 to 1.7 mm wide from the front, ours 0.1 to 0.4 (a steeper,
+    # thinner edge); the creator paints its waterline on that band and its lashes just outside it, so its front edge is
+    # matched to ours too, or the paint lands 1 to 2 mm out on our skin (John 2026-12-10, "fix the caruncle and eyelids mapping")
+    from scipy.ndimage import median_filter
+    def front_edge(Z, lid, up):
+        Zs = np.where(Z > -1e8, Z, np.nan); gy, gx = np.gradient(Zs, h); N = 1 / np.sqrt(1 + gx ** 2 + gy ** 2); out = []
+        for x, y in lid:
+            c = int(round((x - x0) / h)); j = int(round((y - y0) / h)); st = 1 if up else -1; k = 0
+            while 0 <= j + st * (k + 1) < N.shape[0] and k < 40 and not (N[j + st * (k + 1), c] > 0.6): k += 1
+            out.append(min(max((k + 1) * h, 0.1), 2.5))
+        b = median_filter(np.array(out), 5, mode='nearest'); return np.c_[lid[:, 0], lid[:, 1] + (b if up else -b)]
+    fc = [front_edge(Zc, lc[2], True), front_edge(Zc, lc[3], False)]; fo = [front_edge(Zo, lo[2], True), front_edge(Zo, lo[3], False)]
+    if P.get('MARGIN', 0): src = np.vstack([src] + fc); dst = np.vstack([dst] + fo)      # (off: pairs 0.1 mm apart on ours and 1.5 mm on the creator's folded the thin-plate spline at the inner corner, 2026-12-10 round 3)
     ang = np.linspace(0, 2 * np.pi, 24, endpoint=False); ring = np.vstack([ec + R * np.c_[np.cos(ang), np.sin(ang)] for R in (20.0, 26.0)])
     tps = RBFInterpolator(np.vstack([src, ring]), np.vstack([dst - src, np.zeros_like(ring)]), kernel='thin_plate_spline')
     # our frontmost depth with the opening's hole filled from its nearest skin
@@ -92,7 +106,7 @@ def eye_warp_targets(A, FA, NA, V, F, B, BF, o, P):
 
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('comp'); ap.add_argument('out'); ap.add_argument('--name', default='v31'); ap.add_argument('--eye-ball', default=None, help='the creator\'s +x ball, centre x y z and radius in mm (from its eye mesh): the creator then scales and moves its balls onto ours, so our lids, built round our ball, fit'); ap.add_argument('--eyes', action='store_true', help='map our lids onto the creator\'s by the openings (John 2026-12-10, "fix the eye rendering on the face creator, properly map it")'); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('comp'); ap.add_argument('out'); ap.add_argument('--name', default='v31'); ap.add_argument('--eye-ball', default=None, help='the creator\'s +x ball, centre x y z and radius in mm (from its eye mesh): the creator then scales and moves its balls onto ours, so our lids, built round our ball, fit'); ap.add_argument('--creator-eyes', default=None, help='a dump of the creator\'s eye meshes (eyes.cjs), for the caruncle'); ap.add_argument('--car', type=int, default=493); ap.add_argument('--eyes', action='store_true', help='map our lids onto the creator\'s by the openings (John 2026-12-10, "fix the eye rendering on the face creator, properly map it")'); a = ap.parse_args()
     D = json.load(open(a.dump)); A = np.array(D['v'], float).reshape(-1, 3) * MM; FA = np.array(D['f']).reshape(-1, 3)
     C = np.load(a.comp); V = C['V'].astype(float); F = C['F']
     NA, _ = vnormals(A, FA); _, FN = vnormals(V, F)
@@ -151,6 +165,20 @@ if __name__ == '__main__':
         cb = [float(v) for v in a.eye_ball.split(',')]; Bq = C['ballV'].astype(float) + o; Bq = Bq[(Bq[:, 0] > o[0] - 29.7) & (Bq[:, 2] < o[2] - 3)]
         Am = np.c_[2 * Bq, np.ones(len(Bq))]; c_ = np.linalg.lstsq(Am, (Bq ** 2).sum(1), rcond=None)[0]; ro = float(np.sqrt(c_[3] + c_[:3] @ c_[:3]))
         EYE = dict(c=[x / MM for x in cb[:3]], t=[float(x) / MM for x in c_[:3]], s=ro / cb[3]); print('eye ball: creator r %.2f mm, ours r %.2f, centre moved %s mm' % (cb[3], ro, np.round(c_[:3] - cb[:3], 2).tolist()))
+    if a.eye_ball and a.creator_eyes:      # the creator's caruncle (the eye mesh's last CAR points) onto ours, after the ball's move
+        EJ = json.load(open(a.creator_eyes)); Ev = [np.array(m['v'], float).reshape(-1, 3) * MM for m in EJ]; Ek = [k for k in range(len(Ev)) if Ev[k][:, 0].mean() > 0][0]
+        car = Ev[Ek][-a.car:]; car2 = (car - np.array(cb[:3])) * EYE['s'] + c_[:3]
+        cv = C['carV'].astype(float) + o; cf = C['carF']; keepf = (cv[cf][:, :, 0] > o[0] - 29.7).all(1); cf = cf[keepf]
+        vf2 = [[] for _ in range(len(cv))]
+        for fi, f in enumerate(cf):
+            for v_ in f: vf2[v_].append(fi)
+        _, nv2 = cKDTree(cv).query(car2, k=6); cand2 = np.full((len(car2), 60), -1)
+        for i in range(len(car2)):
+            fl = list(dict.fromkeys(sum((vf2[v_] for v_ in nv2[i]), [])))[:60]; cand2[i, :len(fl)] = fl
+        cm2 = cand2 >= 0; T2 = cv[cf[np.where(cm2, cand2, 0)]]
+        Pp2 = closest_on_tris(car2[:, None, :], T2[:, :, 0], T2[:, :, 1], T2[:, :, 2]); d2 = np.where(cm2, np.linalg.norm(Pp2 - car2[:, None, :], axis=-1), 1e9); j2 = d2.argmin(1)
+        cpc = Pp2[np.arange(len(car2)), j2]; EYE['car'] = np.round((cpc - car2) / MM, 5).ravel().tolist()
+        print('caruncle: %d points, moved max %.2f mm, mean %.2f' % (len(car2), np.linalg.norm(cpc - car2, axis=1).max(), np.linalg.norm(cpc - car2, axis=1).mean()))
     q = np.round(off / P['DQ']).astype(np.int32); keep = np.nonzero(np.abs(q).max(1) > 0)[0]
     assert np.abs(q).max() < 32767
     rep = dict(name=a.name, n=int(len(A)), moved=int(len(keep)), max_mm=float(np.linalg.norm(off, axis=1).max()),

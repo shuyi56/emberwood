@@ -8,7 +8,7 @@ def both(Vk,Fk):
     return np.vstack([V,Vm]).astype(np.float32), np.vstack([F,F[:,::-1]+len(V)])
 bV,bF=both('ballV','ballF'); cV,cF=both('carV','carF')
 out=dict(skinV=(C['V']-o).astype(np.float32),skinF=C['F'],ballV=bV,ballF=bF,carV=cV,carF=cF,
-         ballAng=np.r_[E['ballAng'],E['ballAng']],carU=np.r_[E['carU'],E['carU']] if 'carU' in E else None)
+         ballAng=np.r_[E['ballAng'],E['ballAng']],skinCol=C['skinCol'] if 'skinCol' in C else None,carU=np.r_[E['carU'],E['carU']] if 'carU' in E else None)
 for k in ('limbus','pupil','centre','radius','source'):
     if k in E: out[k]=E[k]
 np.savez_compressed(sys.argv[3],**{k:v for k,v in out.items() if v is not None})

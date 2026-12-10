@@ -91,6 +91,9 @@ def material(name, rgb=None, rough=0.5, vcol=None, sss=0.0, coat=0.0):
 def build(E):
     """the scene's meshes: skin and lids, the ball with its painted iris (vertex colours), the caruncle, a cornea shell"""
     skin = mesh_object('skin and lids', to_b(E['skinV']), E['skinF'])
+    if 'skinCol' in E:      # (the creator's painted skin per vertex, ref_paint_transfer.py: sRGB to linear for the render)
+        sc_ = np.asarray(E['skinCol'], float); sc_ = np.where(sc_ <= 0.04045, sc_ / 12.92, ((sc_ + 0.055) / 1.055) ** 2.4)
+        pa = skin.data.color_attributes.new('paint', 'FLOAT_COLOR', 'POINT'); pa.data.foreach_set('color', np.c_[sc_, np.ones(len(sc_))].astype(np.float32).ravel())
     ball = mesh_object('eyeball', to_b(E['ballV']), E['ballF'])
     col = eye_colours(E['ballAng'], float(E['limbus']), float(E['pupil']))
     ca = ball.data.color_attributes.new('eye', 'FLOAT_COLOR', 'POINT'); ca.data.foreach_set('color', np.c_[col, np.ones(len(col))].astype(np.float32).ravel())
@@ -175,7 +178,7 @@ def scene(E):
     w = bpy.data.worlds.new('grey'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (0.5, 0.5, 0.5, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 0.6; sc.world = w
     O = build(E)
     M = dict(clay=dict(skin=material('clay skin', (0.62, 0.62, 0.60), 0.75), ball=material('clay ball', (0.70, 0.70, 0.68), 0.75), car=material('clay caruncle', (0.62, 0.62, 0.60), 0.75)),
-             colour=dict(skin=material('skin', (0.72, 0.52, 0.42), 0.55, sss=0.15), ball=material('eye', None, 0.08, vcol='eye', coat=1.0),
+             colour=dict(skin=material('skin', None if 'skinCol' in E else (0.72, 0.52, 0.42), 0.55, sss=0.15, vcol='paint' if 'skinCol' in E else None), ball=material('eye', None, 0.08, vcol='eye', coat=1.0),
                          car=material('caruncle', None, 0.25, vcol='car', sss=0.2)))
     if args.light == 'studio':
         studio_lights(sc, to_b([VIEWS[QUICK[0]]['at']])[0])
