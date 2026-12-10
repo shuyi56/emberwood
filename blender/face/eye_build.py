@@ -32,6 +32,7 @@ ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=32)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--tag', default=None)
+ap.add_argument('--mirror-light', action='store_true', help='key and fill mirrored left to right, to judge each eye in the same light (John 2026-12-10, "one eye is fixed but the other is not")')
 ap.add_argument('--face', action='store_true', help='the file is a whole head (both eyes, same frame: origin the +x eye\'s corneal apex): draw the whole face, front, three-quarter and profile (John 2026-12-10 "Show the full face")')
 args = ap.parse_args(argv)
 os.makedirs(args.out, exist_ok=True)
@@ -132,14 +133,14 @@ def scene(E):
              colour=dict(skin=material('skin', (0.72, 0.52, 0.42), 0.55, sss=0.15), ball=material('eye', None, 0.08, vcol='eye', coat=1.0),
                          car=material('caruncle', None, 0.25, vcol='car', sss=0.2)))
     sun = bpy.data.lights.new('key', 'SUN'); sun.energy = 3.2; sun.angle = math.radians(10); so = bpy.data.objects.new('key', sun); sc.collection.objects.link(so)
-    so.rotation_euler = (math.radians(50), 0, math.radians(-25))      # (from above, the viewer's left: the brow shades the lid)
+    so.rotation_euler = (math.radians(50), 0, math.radians(25 if args.mirror_light else -25))      # (from above, the viewer's left: the brow shades the lid)
     # fill: near the camera's axis (5 deg above, 10 deg to the right) and soft, so its shadows fall behind the forms and
     # do not show (Cambridge in Colour, 'Portrait fill lighting': "the simplest location for a fill light is near the
     # camera's line of sight ... any shadows cast by the fill light won't be visible"). It was 15 deg above the horizon
     # and 40 deg to the right, a raking light that laid the nose's long shadow across the left cheek (John 2026-12-10,
     # "why is the right side correct but the left side shadow is so much bigger": the shadow stayed on the left when the
     # face was mirrored, so it was the light, not the shape).
-    fl = bpy.data.lights.new('fill', 'SUN'); fl.energy = 0.8; fl.angle = math.radians(30); fo = bpy.data.objects.new('fill', fl); sc.collection.objects.link(fo); fo.rotation_euler = (math.radians(85), 0, math.radians(10))
+    fl = bpy.data.lights.new('fill', 'SUN'); fl.energy = 0.8; fl.angle = math.radians(30); fo = bpy.data.objects.new('fill', fl); sc.collection.objects.link(fo); fo.rotation_euler = (math.radians(85), 0, math.radians(-10 if args.mirror_light else 10))
     cam = bpy.data.cameras.new('view'); cam.type = 'ORTHO'; co = bpy.data.objects.new('view', cam); sc.collection.objects.link(co); sc.camera = co; cam.clip_end = 2000
     return dict(sc=sc, cam=co, O=O, M=M)
 
