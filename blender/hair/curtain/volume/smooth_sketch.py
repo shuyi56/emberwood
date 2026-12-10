@@ -39,6 +39,16 @@ LEAVE_NZ = 0.0
 # Front and back sections split at the ear-to-ear line over the top of the ears (the standard sectioning line; the ears'
 # centre here is y 12 mm, ear_v). SOURCED rule, measured position. SHOULDER_CLEAR_MM EXPERIMENTAL.
 EAR_Y_MM, SHOULDER_CLEAR_MM = 12.0, 25.0
+# v08f (John: "Hair hugs the scalp too much"). The outer surface over the head, by height, MEASURED on curtain.jpg
+# (hairline-to-chin matched, diag_lift.photo_outline): the outline's half-width less the skull's at the same height is
+# 32-34 mm from z 160 to 200, and the hair's top stands 38 mm over the skull's top; less a wig cap's 4 mm (3 to 5, the
+# h-series shell note in guides.py) that is 28-34 mm. Below z 160 the outline widens with the layers' flicks (styling),
+# so the side value is held. The old target (layers.shell_mm) averaged the photo's shell with the bang's 9 mm lift,
+# halving it (19.5 mm at the vertex, 9-10 mm at the sides), and the budget then took up to 7 mm more off.
+# The photo is a wig on a display head: its volume may run larger than real hair's. MEASURED, wig cap EXPERIMENTAL.
+PHOTO_Z_MM = [100.0, 160.0, 180.0, 200.0, 215.0, 230.0]
+PHOTO_T_MM = [28.0, 28.0, 28.0, 29.0, 34.0, 34.0]
+DRAPE = 1.0     # on the body, the section is swept forward/back as strongly as gravity pulls it down. EXPERIMENTAL
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
@@ -64,6 +74,8 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             away = np.cos(phi) * np.array([side, 0.0, 0.0]) + np.sin(phi) * np.array([0.0, 1.0, 0.0])
             away = away - np.dot(away, n) * n; away /= np.linalg.norm(away) + 1e-12
             down = np.array([0, 0, -1.0]) - n * (-n[2]); down /= np.linalg.norm(down) + 1e-12
+            # v08f tried fading by distance from the part (a pure field): front hair rooted at the forehead then fell
+            # straight over the face, and neighbour crossings rose 10% -> 25%. Reverted to the fade along the strand.
             w = np.exp(-s / (LY.SIDE_FADE_MM * MM))
             t = w * away + (1 - w) * down; t /= np.linalg.norm(t) + 1e-12
             nq = col.surface((q + t * st - GD.HC)[None])[0]
@@ -82,13 +94,17 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
                 # section in toward the neck and left a hole there; front strands landed on the shoulder and slid out)
                 zs, yf, yb = shoulder_z(q[0]), shoulder_front(q[0]), shoulder_back(q[0])
                 yt = min(q[1], yf - SHOULDER_CLEAR_MM / MMS) if front else max(q[1], yb + SHOULDER_CLEAR_MM / MMS)
-                if q[2] > zs + 5 * MM:
-                    g = np.array([0.0, (yt - q[1]) / (q[2] - zs), -1.0]); g /= np.linalg.norm(g)
+                # v08f (John: "Bad twist"): no aiming through the air. Aimed from the side of the head to the chest,
+                # the front section's sheet turned 90 deg in mid-air (it faces sideways on the head and forward on the
+                # chest) with nothing under it. Natural fall (gravity decides, Pivot Point's sectioning terms) until the
+                # shoulder stops it, then the section is draped over the front (or back) of the shoulder, lying on it.
             p = q + g * st
             pp = col.push(p[None], 2 * MM)[0]
             dn = pp - p
             if np.isfinite(dn).all() and np.linalg.norm(dn) > 1e-3 * st:
-                cn = dn / np.linalg.norm(dn); tg = g - np.dot(g, cn) * cn
+                cn = dn / np.linalg.norm(dn)
+                gd = g + (DRAPE * np.array([0.0, -1.0 if front else 1.0, 0.0]) if shoulder_z is not None else 0.0)
+                tg = gd - np.dot(gd, cn) * cn
                 tg = tg / np.linalg.norm(tg) if np.linalg.norm(tg) > 1e-6 else -cn * 0 + np.array([cn[0], cn[1], 0.0])
                 tg /= np.linalg.norm(tg) + 1e-12
                 nq = col.push((q + tg * st)[None], 2 * MM)[0]
@@ -109,7 +125,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     # height over the scalp while on the head (lift_field's v06 target), then held as the hair falls
     s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
     d0 = dist_at(S[:1])[0]
-    T = LY.shell_mm(S[:, 2]) * MM
+    T = np.interp(S[:, 2] * MMS, PHOTO_Z_MM, PHOTO_T_MM) * MM      # v08f: the photo's own thickness, not halved
     ht = np.maximum(T - LF.BUDGET_MM_PER_MM * d0, 1.0 * MM)
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
     k_off = int(np.argmax(nz < LEAVE_NZ)) if (nz < LEAVE_NZ).any() else len(S) - 1
