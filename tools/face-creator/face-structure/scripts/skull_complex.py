@@ -13,7 +13,19 @@ def seg_rc(P, a, b, ra, rb):
     ba=b-a; L=np.linalg.norm(ba); u=ba/L; pa=P-a
     t=np.clip((pa@u)/L,0,1); r=ra+(rb-ra)*t; q=pa-np.multiply.outer(t*L,u)
     return np.linalg.norm(q,axis=-1)-r
-def chain(P, pts, rad):
+def _crspline(pts, rad, step=1.5):
+    """Catmull-Rom (centripetal enough at these spacings) through the skeleton points, resampled every ~step mm, with
+    the radii eased along it: a polyline of round cones kinks at every node and printed lumps on the skin (the jaw's
+    side, John 2026-12-10 "fix the roughness")"""
+    p=np.array(pts,float); r=np.array(rad,float); P_=np.r_[2*p[:1]-p[1:2],p,2*p[-1:]-p[-2:-1]]; R_=np.r_[r[:1],r,r[-1:]]
+    out=[]; rr=[]
+    for i in range(1,len(P_)-2):
+        a,b,c,d=P_[i-1],P_[i],P_[i+1],P_[i+2]; n=max(2,int(np.ceil(np.linalg.norm(c-b)/step)))
+        for t in np.linspace(0,1,n,endpoint=False):
+            out.append(0.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t*t+(-a+3*b-3*c+d)*t**3)); tt=t*t*(3-2*t); rr.append(R_[i]*(1-tt)+R_[i+1]*tt)
+    out.append(p[-1]); rr.append(r[-1]); return np.array(out),np.array(rr)
+def chain(P, pts, rad, smooth=True):
+    if smooth and len(pts)>2: pts,rad=_crspline(pts,rad)
     d=np.full(P.shape[:-1],1e9)
     for i in range(len(pts)-1): d=np.minimum(d,seg_rc(P,np.array(pts[i],float),np.array(pts[i+1],float),rad[i],rad[i+1]))
     return d
@@ -29,7 +41,7 @@ def orbit_rim(n=48):
     # exophthalmometry, women about 15 to 16), infraorbital 8.9 behind (skin 3 behind the cornea, tissue 5.9), medial 6 behind
     th=np.linspace(0,2*np.pi,n,endpoint=False); a,b=18.0,16.0; nn=2.6      # (scaled to this face's narrower eye spacing, 59.4 mm against about 62)
     x=PUP[0]+1.5+a*np.sign(np.cos(th))*np.abs(np.cos(th))**(2/nn); y=PUP[1]+1.5+b*np.sign(np.sin(th))*np.abs(np.sin(th))**(2/nn)
-    angk=np.radians([0,45,90,135,180,225,270,315,360]); zk=CORNEA+np.array([-16,-6,3.3,0,-6,-7.5,-8.9,-11,-16]); rk=[3.5,4.5,5,4,3,2,1.5,2.5,3.5]      # (the inferior rim thin: under the lower lid the old skin's lid-cheek junction stays, a full rim there made a puffy band)
+    angk=np.radians([0,45,90,135,180,225,270,315,360]); zk=CORNEA+np.array([-16,-6,3.3,0,-6,-7.5,-8.9,-11,-16]); rk=[7,8,9,8,6,5,4.5,5.5,7]      # (a solid rim mass, not a thin tube: a 3 to 5 mm tube printed a ring round each eye, John 2026-12-10 'the changes to the skull messed up the eyes'); (the inferior rim thin: under the lower lid the old skin's lid-cheek junction stays, a full rim there made a puffy band)
     z=np.interp(th,angk,zk); r=np.interp(th,angk,rk); return np.c_[x,y,z],r
 
 def build(P, T):
@@ -37,10 +49,10 @@ def build(P, T):
     P=P.copy(); P[...,0]=np.abs(P[...,0])
     parts={}; bone={}
     rim,rr=orbit_rim(); rim=np.r_[rim,rim[:1]]; rr=np.r_[rr,rr[:1]]
-    bone['orbit']=chain(P,rim,rr)
+    bone['orbit']=chain(P,rim,rr,smooth=False)
     # cheekbone: lateral rim's foot, the malar body (skin 63 at y 94 z 55), the arch (skin 67 at the zygion, between
     # Farkas's 65 and the face's own 70.4) back to its root before the ear
-    bone["zygoma"]=chain(P,[(47,99,CORNEA-19),(47.3,94,55),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[3,7,5,3.5,3.5,3])
+    bone["zygoma"]=chain(P,[(45,104,CORNEA-17),(47.3,94,55),(52,96,44),(54.8,99,32),(54.8,100,18),(53,101,6)],[5,7,5,3.5,3.5,3])      # (the frontal process joins the lateral rim: with a gap there the skin dented beside the outer corner)
     # maxilla: the pillar under the inner rim down to the canine, and the upper tooth arch (incisor to the second molar)
     bone['maxilla']=smin(chain(P,[(20,100,CORNEA-7),(22,85,CORNEA-8),(17,66,CORNEA-3)],[5,6,6]),
                           chain(P,[(3,60,84),(16,60,78),(24,60,67),(28,61,56),(30,62,46),(30,64,38)],[7,7,7.5,8,8,7]),4)
@@ -60,13 +72,18 @@ def build(P, T):
     # skin: each part offset by its tissue depth, joined smoothly (the fat that bridges the hollows)
     s=np.full(P.shape[:-1],1e9)
     for k,v in bone.items():
-        parts[k]=v-T[k]; s=smin(s,parts[k],T['k'])
+        parts[k]=v-T[k]
+        # the orbit's rim is drawn and checked but does not push the skin: the creator's socket already sits on it (the
+        # cornea 3.2 mm ahead of the rim tangent, Stephan 2002 about 3.7; lateral rim 16 mm behind the corneal apex, Wilkinson
+        # and Mautner 2003), and sculptors set the socket, the eyeball and the lids together as one form (Sculpture Atelier,
+        # Re:Form): a rim pushed on its own printed a ring round each eye
+        if k!='orbit': s=smin(s,parts[k],T['k'])
     b=np.full(P.shape[:-1],1e9)
     for k,v in bone.items():
         if k not in ('masseter','buccal'): b=np.minimum(b,v)
     return b,s,parts,bone
 
-TISSUE=dict(orbit=5.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=5.0, buccal=4.0, k=6.0)
+TISSUE=dict(orbit=1.5, zygoma=8.7, maxilla=9.0, mandible=5.6, masseter=5.0, buccal=4.0, k=6.0)
 
 def gauss(P,c,ax):
     q=(P-np.array(c,float))/np.array(ax,float); return np.exp(-0.5*(q**2).sum(-1))

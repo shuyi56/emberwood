@@ -10,7 +10,7 @@ def weight(P):
     w=ss(14,30,x)*ss(-6,14,y)*ss(-40,-12,z)*ss(150,125,y)
     # leave the eyes' lids and the brow's inner part alone: inside the orbit opening scaled 0.85
     qx=(x-PUP[0]-1.5)/19; qy=(y-PUP[1]-1.5)/16.5; r=(np.abs(qx)**2.6+np.abs(qy)**2.6)**(1/2.6)
-    w*=ss(0.95,1.25,r)
+    w*=ss(1.0,1.7,r)      # (the lids and the skin just round them follow the old surface; the change grows over 0.7 of the opening's radius)
     # the mouth's mound: the lips and the corners stay
     w*=1-ss(1.25,0.6,np.hypot((x)/30.0,(y-48)/18.0))*ss(55,80,z)      # (faded over a wide band: a narrow edge printed a line across the cheek)
     # the midface's front (beside the nose and the mouth: the cheek's front, the nasolabial fold) stays as sculpted
@@ -28,8 +28,11 @@ def run(V,F,T,CORE,out=None):
         _,s,_,_=build(P,T)
         f=smin(ts[None,:]+CORE*carve(P), s, T['k'])
         f=np.where(np.isfinite(f),f,ts[None,:])
-        pos=f>0; first=np.argmax(pos,axis=1); ok=pos.any(1)&(first>0)
-        t0=ts[first-1]; t1=ts[first]; f0=f[np.arange(len(ii)),first-1]; f1=f[np.arange(len(ii)),first]
+        # the crossing nearest the old skin (t = 0): with the masseter over the ramus a ray can cross the field twice,
+        # and taking the innermost crossing on some points and the outer one on their neighbours made the jaw's lumps
+        sg=np.sign(f); cr=(sg[:,:-1]<=0)&(sg[:,1:]>0); tm=0.5*(ts[:-1]+ts[1:])
+        dist=np.where(cr,np.abs(tm)[None,:],1e9); j=np.argmin(dist,axis=1); ok=cr[np.arange(len(ii)),j]
+        f0=f[np.arange(len(ii)),j]; f1=f[np.arange(len(ii)),j+1]; t0=ts[j]; t1=ts[j+1]
         tt=np.where(ok, t0+(t1-t0)*(-f0)/np.maximum(f1-f0,1e-9), 0.0)
         disp[ii]=w[ii]*tt
     # ease the displacement over the mesh (Laplacian, 30 passes) so no step shows where the weight fades
