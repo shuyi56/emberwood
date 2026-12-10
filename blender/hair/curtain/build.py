@@ -325,6 +325,19 @@ def lock_weights(d, sd, cr, L):
     return w, g, gidx, fw
 
 
+def load_hair_groups(bpy):
+    """Blender's essentials hair node groups, appended once."""
+    want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
+    if all(w in bpy.data.node_groups for w in want):
+        return
+    lib = os.path.normpath(os.path.join(os.path.dirname(bpy.__file__), '..', '..', '..', 'datafiles', 'assets', 'nodes', HAIR_LIB))
+    if not os.path.exists(lib):
+        import glob
+        lib = (glob.glob('/usr/local/lib/python3*/*-packages/bpy/*/datafiles/assets/nodes/' + HAIR_LIB) + [lib])[0]
+    with bpy.data.libraries.load(lib) as (src, dst):
+        dst.node_groups = [n for n in src.node_groups if n in want]
+
+
 def hair_bangs(bpy, d, P=HAIR):
     lib = os.path.normpath(os.path.join(os.path.dirname(bpy.__file__), '..', '..', '..', 'datafiles', 'assets', 'nodes', HAIR_LIB))
     if not os.path.exists(lib):                                        # bpy installs differ (site- vs dist-packages)
@@ -484,11 +497,16 @@ def share_guides(d, sd, bidx, G):
     return [A]
 
 
+# v08 (John: "Render the groom without any styling now"): HAIR_PLAIN=1 draws the long hair as the interpolated guides
+# alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
+PLAIN = os.environ.get('HAIR_PLAIN') == '1'
+
+
 def hair_layers(bpy, d, P=LAYERS):
     want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
     groups = {g.name: g for g in bpy.data.node_groups if g.name in want}
     mm = 0.001
-    hm = bpy.data.materials['hairclay']
+    hm = bpy.data.materials['hairclay'] if 'hairclay' in bpy.data.materials else material(bpy, 'hairclay', CLAY, 0.5)
     for sd, nm in ((-1, 'layers_her_right'), (1, 'layers_her_left')):
         sel = (d['side'] == sd) & (d['part'] == 1)
         if not sel.any():
@@ -503,7 +521,7 @@ def hair_layers(bpy, d, P=LAYERS):
         from scipy.spatial import cKDTree
         bsel = np.where((d['side'] == sd) & (d['part'] == 0))[0]
         G = d['guides'][sel]
-        if len(bsel) and len(cr):
+        if len(bsel) and len(cr) and not PLAIN:
             dist, _ = cKDTree(cr).query(d['roots'][bsel])
             A = share_guides(d, sd, bsel[dist < SHARE_MM / 1000], G)[0]
             m = max(G.shape[1], A.shape[1]); Gp = np.full((len(G) + len(A), m, 3), np.nan)
@@ -573,8 +591,8 @@ def hair_layers(bpy, d, P=LAYERS):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
         if use_layer:
             Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
-        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm)            # h82
-        for k, key in enumerate(('clump1', 'clump2')):
+        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82
+        for k, key in enumerate(() if PLAIN else ('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
             for kk, v in {'Shape': c['shape'], 'Tip Spread': c['tip_mm'] * mm, 'Guide Distance': c['mm'] * mm,
@@ -587,22 +605,25 @@ def hair_layers(bpy, d, P=LAYERS):
             Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
         nz = N.new('GeometryNodeGroup'); nz.node_tree = groups['Hair Curves Noise']
-        for kk, v in {'Distance': P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 940, 'Preserve Length': False, 'Cumulative Offset': False}.items():
+        for kk, v in {'Distance': 0.0 if PLAIN else P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 940, 'Preserve Length': False, 'Cumulative Offset': False}.items():
             nz.inputs[kk].default_value = v
         Lk.new(o, nz.inputs[0]); o = nz.outputs[0]
         sl = N.new('GeometryNodeSplineLength')
-        tl = N.new('ShaderNodeMath'); tl.operation = 'SUBTRACT'; Lk.new(sl.outputs['Length'], tl.inputs[0]); Lk.new(nattr('cut'), tl.inputs[1])
+        tl = N.new('ShaderNodeMath'); tl.operation = 'SUBTRACT'; Lk.new(sl.outputs['Length'], tl.inputs[0])
+        tl.inputs[1].default_value = 0.0          # a Math node's free input defaults to 0.5 (m): would trim everything
+        if not PLAIN:
+            Lk.new(nattr('cut'), tl.inputs[1])
         tn = N.new('GeometryNodeGroup'); tn.node_tree = groups['Trim Hair Curves']
         tn.inputs['Replace Length'].default_value = True; tn.inputs['Random Offset'].default_value = 0.0
         Lk.new(o, tn.inputs[0]); Lk.new(tl.outputs[0], tn.inputs['Length']); o = tn.outputs[0]
-        o = store_len(N, Lk, fly_lift(N, Lk, o, (0.0, 0.0, HC_Z)))            # h83
+        o = store_len(N, Lk, o if PLAIN else fly_lift(N, Lk, o, (0.0, 0.0, HC_Z)))            # h83
         pr = N.new('GeometryNodeGroup'); pr.node_tree = groups['Set Hair Curve Profile']
         pr.inputs['Radius'].default_value = P['radius_mm'] * mm; pr.inputs['Shape'].default_value = 0.3
         Lk.new(o, pr.inputs[0]); o = pr.outputs[0]
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
         mod = gob.modifiers.new('hair', 'NODES'); mod.node_group = t
-    if 'flyaway_strands' in d:                         # h68: loose short hairs off the crown and the part (layers.py)
+    if 'flyaway_strands' in d and not PLAIN:                         # h68: loose short hairs off the crown and the part (layers.py)
         for sd, nm in ((-1, 'flyaways_her_right'), (1, 'flyaways_her_left')):
             kind = d['flyaway_kind'] if 'flyaway_kind' in d else np.zeros(len(d['flyaway_side']), int)
             sel = (d['flyaway_side'] == sd) & (kind == 0)
@@ -635,7 +656,9 @@ def scene(bpy, d, mode, parts=None):
         V = np.concatenate([ico[0] + r for r in R]); F = np.concatenate([ico[1] + k * len(ico[0]) for k in range(len(R))])
         mesh(bpy, 'roots', V, F, material(bpy, 'root', (0.03, 0.03, 0.03)))
     if mode == 'hair':
-        hair_bangs(bpy, d)
+        if not PLAIN:
+            hair_bangs(bpy, d)
+        load_hair_groups(bpy)
         if 'layer_roots' in d:
             hair_layers(bpy, d)
     # light: the mannequin rig (blender/base/views.py look_3d): key, rim, fill, grey world
@@ -720,7 +743,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
