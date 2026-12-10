@@ -194,7 +194,7 @@ def main():
     def build():
         out = {}
         for i in range(len(G)):
-            if d['part'][i] != 1:
+            if d['part'][i] not in (0, 1):     # v08c (John: "More of the front"): the bang roots get plain hair too
                 continue
             g = G[i][~np.isnan(G[i][:, 0])]
             L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()

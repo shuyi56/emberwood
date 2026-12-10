@@ -508,10 +508,12 @@ def hair_layers(bpy, d, P=LAYERS):
     mm = 0.001
     hm = bpy.data.materials['hairclay'] if 'hairclay' in bpy.data.materials else material(bpy, 'hairclay', CLAY, 0.5)
     for sd, nm in ((-1, 'layers_her_right'), (1, 'layers_her_left')):
-        sel = (d['side'] == sd) & (d['part'] == 1)
+        sel = (d['side'] == sd) & ((d['part'] == 1) | (PLAIN & (d['part'] == 0)))
         if not sel.any():
             continue
         cr = d['layer_roots'][d['layer_side'] == sd]
+        if PLAIN:                  # v08c: no bang system, so the bang's own roots grow plain hair in this one
+            cr = np.r_[cr, d['child_roots'][d['child_side'] == sd]]
         # h73 (John chose "Share guides at the bang's edge" after h72's diagnosis). The bangs and the long hair were two
         # hair systems, each grown only from its own guides, so the long hair next to the bang took the mean of long
         # guides lying 10 to 20 mm further back and the temple showed through the seam in 3/4. A scalp has one root
