@@ -46,8 +46,8 @@ def flips(F, U, free_f, X=None):
             f = F[fi]
             for k in range(3):
                 a, b = f[k], f[(k + 1) % 3]; E.setdefault((min(a, b), max(a, b)), []).append((fi, f[(k + 2) % 3]))
-        n = 0
-        for (a, b), l in E.items():
+        n = 0; touched = set()
+        for (a, b), l in list(E.items()):
             if len(l) != 2: continue
             (f1, c), (f2, d) = l
             if not (free_f[f1] and free_f[f2]): continue
@@ -63,7 +63,10 @@ def flips(F, U, free_f, X=None):
                 t1 = (c, d, a) if np.sign(cr(U[c], U[d], U[a])) == o else (d, c, a)
                 t2 = (d, c, b) if np.sign(cr(U[d], U[c], U[b])) == o else (c, d, b)
                 if np.sign(cr(*[U[i] for i in t1])) != o or np.sign(cr(*[U[i] for i in t2])) != o: continue
-                if any(f1 in [x[0] for x in E.get((min(c, d), max(c, d)), [])] for _ in [0]): continue
+                # (no flip onto an edge that already exists, and one flip per face per pass: the v27/v28 left side got two
+                # duplicated triangles this way, the dark specks)
+                if (min(c, d), max(c, d)) in E or f1 in touched or f2 in touched: continue
+                touched.update((f1, f2)); E[(min(c, d), max(c, d))] = []
                 F[f1] = t1; F[f2] = t2; n += 1
                 for e in ((a, b),): pass
         if n == 0: break
