@@ -24,7 +24,8 @@ samp=lambda A,p: map_coordinates(A,[(y1-p[:,1])/res-0.5,(p[:,0]-x0)/res-0.5],ord
 # kept inside D0 and the face kept beyond D1: it meets both in value and slope, and has no ring of its own (Botsch and
 # Sorkine 2008, "On linear variational surface deformation methods": the bi-Laplacian gives C1 continuity at the
 # boundary). The creator's old lid creases inside the band are not used at all.
-import scipy.sparse as sp, scipy.sparse.linalg as spl
+import scipy.sparse as sp, scipy.sparse.linalg as spl, os
+TRI=os.environ.get("EYEJOIN_ORDER","3")=="3"      # tri-Laplacian: also meets the face in curvature (C2; Botsch and Sorkine 2008: the k-harmonic fill is C(k-1) at its boundary). The bi-Laplacian left a curvature step at D1 that read as a ring in the specular clay
 rs=0.25; Wc=int((x1-x0)/rs); Hc=int((y1-y0)/rs)
 cx,cy=np.meshgrid(x0+(np.arange(Wc)+0.5)*rs, y1-(np.arange(Hc)+0.5)*rs)
 be=np.full((Hc,Wc),-1e9); Le=np.zeros((Hc,Wc),np.int8); raster(SV,SF,x0,x1,y0,y1,rs,be,1,Le)
@@ -37,7 +38,7 @@ for di,dj in ((0,1),(0,-1),(1,0),(-1,0)):
     a=I[max(0,-di):Hc-max(0,di), max(0,-dj):Wc-max(0,dj)].ravel(); b_=I[max(0,di):Hc+min(0,di) or None, max(0,dj):Wc+min(0,dj) or None].ravel()
     rows+= [a,a]; cols+=[b_,a]; vals+=[np.ones(len(a)),-np.ones(len(a))]
 Lap=sp.csr_matrix((np.concatenate(vals),(np.concatenate(rows),np.concatenate(cols))),shape=(n,n))
-B=(Lap@Lap).tocsr(); fr=~fixed.ravel(); zf=z.ravel()
+B=(Lap@Lap@Lap).tocsr() if TRI else (Lap@Lap).tocsr(); fr=~fixed.ravel(); zf=z.ravel()
 zs=zf.copy(); zs[fr]=spl.spsolve(B[fr][:,fr].tocsc(), -B[fr][:,~fr]@zf[~fr])
 zs=zs.reshape(Hc,Wc)
 d=samp(Dout,SV); hz=samp(b,SV)
