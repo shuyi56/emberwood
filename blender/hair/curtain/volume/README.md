@@ -172,3 +172,11 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   v08g's part-zone roots rise at 90° (25 mm high 2 mm sideways), so the coronal dip at y -15 went 19.9 -> 29.1 mm
   against the photo's 7-11 mm. The photo needs 9-13 mm at 3 mm from the part: atan(11 / 3) = 72-77°, not 90°.
   Sheets `puff-part-cuts-v08g.png`, `puff-lift-v08g.png`.
+- 72° at the part (John chose it, `PART_DEG`): the part roots now pass through the photo's 9-13 mm at 3 mm band, but
+  the front silhouette's notch is unchanged (projected over all y: 14.9 -> 14.4 mm deep at x 0; photo 7-11). The
+  coronal cuts were the wrong comparison: the photo's notch is a silhouette, the projection of every row. Stopped here
+  (two rounds, no gain on the key number).
+- Upstream cause: every guide is lifted to one target height T(z), so the hair is a single shell with air under it
+  (vertex cut, `puff-lift-v08g.png`). Grooms are built in layers from the nape up so the scalp is covered, with each
+  curve at a different distance from the scalp: "there's lots of hair behind the strands you see" (Mike Cauchi,
+  Beginner's guide to grooming; 80.lv). Next: rebuild the volume as stacked layers.

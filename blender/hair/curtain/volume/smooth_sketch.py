@@ -173,13 +173,18 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     return round_turns(P)
 
 
+PART_DEG = 72.0
+
+
 def base_angle(r0, tr, u):
     """Base-control angle by region (deg): the top and crown are set on-base (maximum volume, where a roller set
     puts its largest rollers on-base: Milady), the sides half-off-base, the hairline and nape off-base. Hair within the
     part's zone is held half-off so it does not cross the part. Region bounds EXPERIMENTAL."""
     z = r0[2] * MMS; trz = tr * MMS
     if u < 1.0:
-        return 90.0
+        # v08h (John chose it): 72 deg, from curtain.jpg's notch: 9-13 mm high 3 mm from the part, atan(11 / 3). At 90
+        # the part roots stood straight up (25 mm at 2 mm out) and cut a 29 mm slot with a lobe either side.
+        return PART_DEG
     if z > trz + 25:
         return 135.0
     if z > trz - 40:
