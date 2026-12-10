@@ -257,3 +257,15 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   60-90 mm went 49 / 16 / -8 / -13 deg to 61 / 44 / 13 / -16; forward reach 9.7 -> 24.6 mm (photo about 50); no guide
   across the face; bare top-of-head scalp vertices 2550 -> 2085 of 12783 (`crown_diag.py`).
 - Render: `render-v12-clay.png` (HAIR_PLAIN, HAIR_LOCKS, HAIR_DEPTH, clay).
+
+## S-curve and diagonal fall: reading (John: "Read more on it first to confirm")
+
+- End bend: a hanging rod with set curvature kn is straight under its own weight and curls only within
+  s = 1 / (kn * w_bar * C_bar) of its free end, w_bar = w / (B kn^3), C_bar = 2/3 (Miller, Lazarus, Audoly & Reis,
+  "Shapes of a Suspended Curly Hair", PRL 2014). For a hair (r 40 um, E 4 GPa: B 8e-9 N m^2, w 6.4e-5 N/m) set at
+  0.6 / 25.4 mm: w_bar 0.61, curled length 104 mm. w_bar > 0.239, so a lone hair's curl goes helical; a lock holds it
+  planar.
+- Diagonal: it is cut in, not a direction the hair leaves the head in. Over-directing back when cutting leaves the
+  front shorter and the back longer (face framing), and 90 deg+ elevation leaves the top layers shorter, lifted off
+  the hair below (Red Seal layering guide). The ends then line up on a diagonal from cheek to hem.
+- Layers: "the bottom layers flip out and the top layers curl in" with a round brush (hairfinder, flipped layers).
