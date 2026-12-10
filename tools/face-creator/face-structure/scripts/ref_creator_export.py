@@ -29,8 +29,70 @@ def vnormals(V, F):
     for k in range(3): np.add.at(N, F[:, k], fn)
     return N / (np.linalg.norm(N, axis=1)[:, None] + 1e-12), fn / (np.linalg.norm(fn, axis=1)[:, None] + 1e-12)
 def sm(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
+def eye_warp_targets(A, FA, NA, V, F, B, BF, o, P):
+    """Our eye region mapped onto the creator's by the two openings (the creator keeps its own vertices and topology):
+    each opening is where the eyeball shows from the front (its skin's frontmost depth more than 0.2 mm behind the
+    ball's, rasterised at 0.1 mm); the lids are read as heights over the corner-to-corner span (t 0 at the inner corner,
+    1 at the outer), and a thin-plate spline in the front plane takes the creator's lid line onto ours point for point,
+    held to identity on rings 20 and 26 mm round the eye. A creator vertex near the eye that faces forward goes to the
+    warped place across and up, at our skin's frontmost depth there. Returns targets and a mask of those vertices."""
+    from scipy.interpolate import RBFInterpolator
+    from scipy.ndimage import distance_transform_edt
+    import zbuf as ZB
+    h = 0.1; x0, y0 = o[0] - 24, o[1] - 16; W_, H_ = int(48 / h) + 1, int(32 / h) + 1
+    def rast(Pp, T):
+        Z = np.full((H_, W_), -1e9); Tr = Pp[T]
+        m = (Tr[:, :, 0].max(1) >= x0) & (Tr[:, :, 0].min(1) <= x0 + 48) & (Tr[:, :, 1].max(1) >= y0) & (Tr[:, :, 1].min(1) <= y0 + 32)
+        for a, b, c in Tr[m]:
+            i0 = max(0, int(np.ceil((min(a[0], b[0], c[0]) - x0) / h))); i1 = min(W_ - 1, int(np.floor((max(a[0], b[0], c[0]) - x0) / h)))
+            j0 = max(0, int(np.ceil((min(a[1], b[1], c[1]) - y0) / h))); j1 = min(H_ - 1, int(np.floor((max(a[1], b[1], c[1]) - y0) / h)))
+            if i1 < i0 or j1 < j0: continue
+            xs = x0 + np.arange(i0, i1 + 1) * h; ys = y0 + np.arange(j0, j1 + 1) * h; X, Y = np.meshgrid(xs, ys)
+            d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+            if abs(d) < 1e-12: continue
+            l1 = ((b[1] - c[1]) * (X - c[0]) + (c[0] - b[0]) * (Y - c[1])) / d; l2 = ((c[1] - a[1]) * (X - c[0]) + (a[0] - c[0]) * (Y - c[1])) / d; l3 = 1 - l1 - l2
+            ins = (l1 >= -1e-9) & (l2 >= -1e-9) & (l3 >= -1e-9); z = l1 * a[2] + l2 * b[2] + l3 * c[2]
+            sub = Z[j0:j1 + 1, i0:i1 + 1]; Z[j0:j1 + 1, i0:i1 + 1] = np.where(ins & (z > sub), z, sub)
+        return Z
+    Zb = rast(B, BF); Zc = rast(A, FA); Zo = rast(V, F); Zbc = np.where(Zb > -1e8, Zb + P.get('BALL_DZ', 0.0), Zb)      # (the creator's ball sits BALL_DZ in front of ours)
+    Mc = (Zbc > -1e8) & (Zbc > Zc + 0.2); Mo = (Zb > -1e8) & (Zb > Zo + 0.2)
+    def lids(M):
+        cols = np.nonzero(M.any(0))[0]; xs = x0 + cols * h; top = np.array([np.nonzero(M[:, c])[0].max() for c in cols]) * h + y0; bot = np.array([np.nonzero(M[:, c])[0].min() for c in cols]) * h + y0
+        t = (xs - xs[0]) / (xs[-1] - xs[0]); ts = np.linspace(0.03, 0.97, 25)
+        return np.c_[xs[0], 0.5 * (top[0] + bot[0])], np.c_[xs[-1], 0.5 * (top[-1] + bot[-1])], np.c_[np.interp(ts, t, xs), np.interp(ts, t, top)], np.c_[np.interp(ts, t, xs), np.interp(ts, t, bot)]
+    lc = lids(Mc); lo = lids(Mo)
+    src = np.vstack(lc); dst = np.vstack(lo); ec = np.array([o[0], o[1]])
+    ang = np.linspace(0, 2 * np.pi, 24, endpoint=False); ring = np.vstack([ec + R * np.c_[np.cos(ang), np.sin(ang)] for R in (20.0, 26.0)])
+    tps = RBFInterpolator(np.vstack([src, ring]), np.vstack([dst - src, np.zeros_like(ring)]), kernel='thin_plate_spline')
+    # our frontmost depth with the opening's hole filled from its nearest skin
+    bad = Zo < o[2] - 25; ii = distance_transform_edt(bad, return_distances=False, return_indices=True); Zf = Zo[tuple(ii)]
+    mid = o[0] - 29.7; sgn = np.where(A[:, 0] >= mid, 1.0, -1.0); Ax = np.where(sgn > 0, A[:, 0], 2 * mid - A[:, 0])
+    rr = np.hypot(Ax - ec[0], A[:, 1] - ec[1]); near = (rr < 24) & (np.abs(A[:, 1] - ec[1]) < 15.5) & (np.abs(Ax - ec[0]) < 23.5)      # (inside the raster)
+    q = np.c_[Ax[near], A[near, 1]]; q2 = q + tps(q)
+    zi = np.clip(np.round((q2[:, 1] - y0) / h).astype(int), 0, H_ - 1); xi = np.clip(np.round((q2[:, 0] - x0) / h).astype(int), 0, W_ - 1)
+    from scipy.ndimage import map_coordinates
+    zt = map_coordinates(Zf, [(q2[:, 1] - y0) / h, (q2[:, 0] - x0) / h], order=1, mode='nearest')
+    # hidden: inside the creator's opening and behind the ball's front, or facing away (the lining, the lid's margin)
+    hid = map_coordinates(Mc.astype(float), [(q[:, 1] - y0) / h, (q[:, 0] - x0) / h], order=0) > 0.5
+    zbq = map_coordinates(np.where(Zbc > -1e8, Zbc, -1e9), [(q[:, 1] - y0) / h, (q[:, 0] - x0) / h], order=0)
+    front = (NA[near, 2] > 0.3) & ~(hid & (A[near, 2] < zbq - 0.05))
+    T = A.copy(); idx = np.nonzero(near)[0]
+    T[idx, 0] = np.where(sgn[idx] > 0, q2[:, 0], 2 * mid - q2[:, 0]); T[idx, 1] = q2[:, 1]; T[idx, 2] = zt
+    # the lid's margin and lining (facing away, or behind the ball's front) take the same warp across and up, so the
+    # creator's painted lash line, waterline and liner stay on the margin, and the depth change of the nearest mapped
+    # skin (a first try filled them from the skin round them instead, and the paint drifted 1 to 2 mm off the margin)
+    fi_, hi_ = idx[front], idx[~front]
+    if len(hi_) and len(fi_):
+        _, nn = cKDTree(A[fi_]).query(A[hi_], k=4); dz = (T[fi_, 2] - A[fi_, 2])[nn].mean(1)
+        T[hi_, 2] = A[hi_, 2] + dz
+    ok = np.zeros(len(A), bool); ok[idx] = True
+    rep = dict(creator_open=[float(lc[0][0, 0] - o[0]), float(lc[1][0, 0] - o[0])], ours_open=[float(lo[0][0, 0] - o[0]), float(lo[1][0, 0] - o[0])],
+               mapped=int(ok.sum()), lid_move_max=float(np.abs(dst - src).max()))
+    return T, ok, rr, rep
+
+
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('comp'); ap.add_argument('out'); ap.add_argument('--name', default='v31'); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('comp'); ap.add_argument('out'); ap.add_argument('--name', default='v31'); ap.add_argument('--eye-ball', default=None, help='the creator\'s +x ball, centre x y z and radius in mm (from its eye mesh): the creator then scales and moves its balls onto ours, so our lids, built round our ball, fit'); ap.add_argument('--eyes', action='store_true', help='map our lids onto the creator\'s by the openings (John 2026-12-10, "fix the eye rendering on the face creator, properly map it")'); a = ap.parse_args()
     D = json.load(open(a.dump)); A = np.array(D['v'], float).reshape(-1, 3) * MM; FA = np.array(D['f']).reshape(-1, 3)
     C = np.load(a.comp); V = C['V'].astype(float); F = C['F']
     NA, _ = vnormals(A, FA); _, FN = vnormals(V, F)
@@ -53,6 +115,10 @@ if __name__ == '__main__':
     # offsets are the harmonic fill below, so that region only rides with the face round it.
     o = C['o'].astype(float); Xm = A[:, 0] - o[0] + 29.7; Ym = A[:, 1] - o[1]
     rr = np.hypot(np.abs(Xm) - 30.0, Ym); w = w * sm(*P['EYE_R'], rr)
+    if a.eyes:      # the eye region by the openings' map: forward-facing creator vertices onto our lids; the lining by the fill
+        Tg, okm, rr2, erep = eye_warp_targets(A, FA, NA, V, F, C['ballV'].astype(float) + o, C['ballF'], o, P); print(json.dumps(erep))
+        we = (1 - sm(18.0, 24.0, rr2)) * okm
+        cp = np.where(okm[:, None], Tg * we[:, None] + cp * (1 - we[:, None]), cp); w = np.where(okm, np.maximum(w, 1.0 * okm), w)
     off = (cp - A) * w[:, None]
     # the mask's edge eased: a few rounds of averaging the weight over the creator's own edges, then the offset scaled
     nb = [[] for _ in range(len(A))]
@@ -80,11 +146,16 @@ if __name__ == '__main__':
     # the export repeats points along seams (same place, other index): those take one offset
     key = np.round(A / 0.001).astype(np.int64); _, inv = np.unique(key, axis=0, return_inverse=True); inv = inv.ravel()
     acc = np.zeros((inv.max() + 1, 3)); cnt = np.zeros(inv.max() + 1); np.add.at(acc, inv, off); np.add.at(cnt, inv, 1); off = acc[inv] / cnt[inv, None]
+    EYE = None
+    if a.eye_ball:      # (our ball: the composed head's own, centre and radius by a sphere fit behind the cornea)
+        cb = [float(v) for v in a.eye_ball.split(',')]; Bq = C['ballV'].astype(float) + o; Bq = Bq[(Bq[:, 0] > o[0] - 29.7) & (Bq[:, 2] < o[2] - 3)]
+        Am = np.c_[2 * Bq, np.ones(len(Bq))]; c_ = np.linalg.lstsq(Am, (Bq ** 2).sum(1), rcond=None)[0]; ro = float(np.sqrt(c_[3] + c_[:3] @ c_[:3]))
+        EYE = dict(c=[x / MM for x in cb[:3]], t=[float(x) / MM for x in c_[:3]], s=ro / cb[3]); print('eye ball: creator r %.2f mm, ours r %.2f, centre moved %s mm' % (cb[3], ro, np.round(c_[:3] - cb[:3], 2).tolist()))
     q = np.round(off / P['DQ']).astype(np.int32); keep = np.nonzero(np.abs(q).max(1) > 0)[0]
     assert np.abs(q).max() < 32767
     rep = dict(name=a.name, n=int(len(A)), moved=int(len(keep)), max_mm=float(np.linalg.norm(off, axis=1).max()),
                p95_mm=float(np.percentile(np.linalg.norm(off[keep], axis=1), 95)), masked=int((w < 0.5).sum()),
                dist_p95_kept=float(np.percentile(dd[w > 0.5], 95)))
-    tab = dict(name=a.name, n=int(len(A)), dq=P['DQ'], i=base64.b64encode(keep.astype('<i4').tobytes()).decode(),
+    tab = dict(name=a.name, n=int(len(A)), dq=P['DQ'], eye=EYE, i=base64.b64encode(keep.astype('<i4').tobytes()).decode(),
                d=base64.b64encode(q[keep].astype('<i2').tobytes()).decode(), src=a.comp, key=hashlib.sha1(open(a.comp, 'rb').read()).hexdigest()[:12])
     json.dump(tab, open(a.out, 'w')); print(json.dumps(rep))

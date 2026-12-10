@@ -9,7 +9,8 @@
 #   python3 ref_seam_fair.py IN.npz OUT.npz      (IN: a composed head V, F, o, as ref_mirror_halves writes)
 import numpy as np, sys, json
 from scipy.spatial import cKDTree
-P = dict(EYE_C=(30.0, 0.0), R_IN=(17, 21), R_OUT=(32, 36), LAT=(34, 40), ITER=4, R3=3.0, R8=8.0)      # (mm; the annulus's radii and the rounds EXPERIMENTAL, set from the bend map)
+P = dict(EYE_C=(30.0, 0.0), R_IN=(17, 21), R_OUT=(32, 36), LAT=(34, 40), ITER=4, R3=3.0, R8=8.0, GAP=(3.0, 5.0))      # (mm; the annulus's radii and the rounds EXPERIMENTAL, set from the bend map)
+import os; P.update(json.loads(os.environ.get('SEAM_P', '{}')))      # (a second pass round the whole ring, John 2026-12-10 "eye brow mapping is also broken": the same seam runs through the brows at 13 to 17 mm over the eye: SEAM_P='{"R_IN": [12, 15], "LAT": [8, 12]}')
 IN, OUT = sys.argv[1:3]
 d = dict(np.load(IN)); V = d['V'].astype(float); F = d['F']; o = d['o'].astype(float)
 def normals(V):
@@ -24,6 +25,12 @@ for sg in (1, -1):      # both eyes: the -x eye is the mirror through the midlin
     D = sg * (Xe + 29.7)      # distance from the midline on this side
     r = np.hypot(D - P['EYE_C'][0], Ye - P['EYE_C'][1])
     W = np.maximum(W, sm(*P['R_IN'], r) * (1 - sm(*P['R_OUT'], r)) * sm(*P['LAT'], D))      # (the outer half only: the inner corner and the nose side are not part of this seam)
+# and clear of the eye opening by GAP: at the corners the ring comes within 12 mm of the centre, where the lid's lining
+# lies close behind the skin (an open boundary loop: the opening)
+from collections import Counter
+ec = Counter(tuple(sorted(e)) for f in F for e in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])))
+bv = np.unique([v for e, c in ec.items() if c == 1 for v in e]); bv = bv[np.hypot(np.abs(Xe[bv] + 29.7) - P['EYE_C'][0], Ye[bv]) < 20]
+if len(bv): W *= sm(*P['GAP'], cKDTree(V[bv]).query(V)[0])
 idx = np.nonzero(W > 1e-3)[0]
 def bend(V, N):
     T = cKDTree(V); b = np.zeros(len(idx))
