@@ -606,3 +606,21 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Seen:** 14 rejections on the Warden's eyes (2026-12-08 10:05Z to 2026-12-09 08:25Z, 8 by John). Pressing the sculpt's lid skin back onto a globe shell tore it into ragged shelves and left lashes floating (14:42Z). A caruncle right in Blender was faceted in the creator, with lining wedges of 3.8 to 5.9 mm2 against 6.0 (01:08Z, 18:53Z), a loose strip of old lining ended at the outer corner (01:44Z), a crack stood between the plica and the white (02:19Z), and bigger eyeballs broke the join (08:25Z).
 - **Spot:** The diff moves or scales one eye part, or bends old lid vertices, without carrying the parts it joins.
 - **Fix:** Build lids as new shell geometry, drop old faces no longer joined to the head, scale the whole eye as one from the iris, and read the lining area off the built head in the creator before any render.
+
+## R043 A face region built as two surfaces and joined on a seam, then shown as a ridge, line or shadow
+
+- **Seen:** 7 rejections on the face rebuild (2026-12-10 01:47Z to 05:20Z, 5 by John). A lid band and the creator's cheek were two separately shaped surfaces joined on a contour 15 mm from the opening, so a ridge stood under the outer eye (02:56Z) and an arc and diagonal line below and beside it (03:44Z). The fine eye patch stitched to the coarse head beside the nose made a thin line three times (05:09Z: edge 0.42 against 1.04 mm, 24 slivers, kinked triangles; 05:20Z: top of the strip and three folded specks). The cheek front beside the mouth was the creator's raw surface with no soft parts under it (04:35Z), and the cheek showed two hollows where its mounds met (01:47Z).
+- **Spot:** The diff builds or patches a face region on its own and fills the seam from the front view.
+- **Fix:** Build the unit as one surface solved on the surface, remesh any stitch band to even edges (about 0.6 to 0.8 mm), and gate it on the dihedral angle in the seam zone (95th percentile at most 2.5°) and on triangle quality before a render. Check the cuts across the seam, not the front view alone.
+
+## R044 A lighting difference judged as a shape difference
+
+- **Seen:** 2 rejections on the face (2026-12-10 06:19Z by John, 06:34Z by the thread). One eye looked fixed and the other not. With the face flipped left to right the difference stayed on the same side of the image, so the key light (upper left, 40°) and the brow's shadow caused it, not the shape (lids under 0.01 mm apart). The Standard view transform also clipped key-lit clay to near white and flattened the form.
+- **Spot:** The diff changes one side of a paired feature after a one-sided look, with a single light.
+- **Fix:** Mirror the face and the light and compare the pair; measure the left-right gap in the mesh; use a view transform that keeps the highlights (AgX) before judging form.
+
+## R045 One height rule per region on the top of the hair, so a ridge stays where regions meet
+
+- **Seen:** 5 rejections on the curtain bangs (2026-12-09 11:13Z to 2026-12-10 08:52Z, 3 by John). Hair at the part stood up 90° as a crest, and a 45° cap there then dug a 10 to 15 mm trench against the photo's 2 to 6 mm (11:13Z, and the 02:20Z round). A step stood at the crown where the redrawn top met the back's straight column (11:13Z). A ridge either side of the part remained after a flow field (00:22Z, second time), a 10 to 17 mm trough crossed the crown (08:33Z), and v20 still had a ridge where the bang section met the back (08:52Z).
+- **Spot:** The diff sets a lift, cap or arch for one region of the top (the part, the crown, the bang section) and judges it in the front view.
+- **Fix:** Take one height profile over the whole top from the photo's outline, apply it to every region, and print coronal and sagittal cuts across every border between regions, with the photo's dip (2 to 6 mm) and highs (±20 mm) beside them, before the first render.
