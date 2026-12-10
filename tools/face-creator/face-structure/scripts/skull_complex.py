@@ -44,9 +44,22 @@ def orbit_rim(n=48):
     angk=np.radians([0,45,90,135,180,225,270,315,360]); zk=CORNEA+np.array([-16,-10,-2.0,-6,-6,-7.5,-8.9,-14,-16]); rk=[7,8,9,8,6,5,4.5,5.5,7]      # (a solid rim mass, not a thin tube: a 3 to 5 mm tube printed a ring round each eye, John 2026-12-10 'the changes to the skull messed up the eyes'); (the inferior rim thin: under the lower lid the old skin's lid-cheek junction stays, a full rim there made a puffy band)
     z=np.interp(th,angk,zk); r=np.interp(th,angk,rk); return np.c_[x,y,z],r
 
+import os
+def _load_warp(f):
+    """the inverse warp from ref_skull_warp.py: for a point near the new skin, the offset back to where it lay under the
+    old skin (inverse-distance mean of the 8 nearest skin points; deep points take their nearest skin's offset)"""
+    from scipy.spatial import cKDTree
+    d=np.load(f); T_=cKDTree(d['P']); off=d['off']
+    def W(P):
+        sh=P.shape; Q=P.reshape(-1,3); dd,ii=T_.query(Q,k=8); w=1/np.maximum(dd,1e-3)**2
+        return ((off[ii]*w[...,None]).sum(1)/w.sum(1)[:,None]).reshape(sh)
+    return W
+WARP=_load_warp(os.environ['SKULL_WARP']) if os.environ.get('SKULL_WARP') else None
 def build(P, T):
     """P (...,3) points; T tissue table. returns (bone sdf, skin sdf, parts dict of skin sdfs); both sides (mirrored in x)"""
-    P=P.copy(); P[...,0]=np.abs(P[...,0])
+    P=P.copy()
+    if WARP is not None: P=P+WARP(P)      # (a creator head change carried back: the parts stay where they were fitted, under the old skin)
+    P[...,0]=np.abs(P[...,0])
     parts={}; bone={}
     rim,rr=orbit_rim(); rim=np.r_[rim,rim[:1]]; rr=np.r_[rr,rr[:1]]
     bone['orbit']=chain(P,rim,rr,smooth=False)
