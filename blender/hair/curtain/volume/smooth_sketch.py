@@ -42,7 +42,7 @@ EAR_Y_MM, SHOULDER_CLEAR_MM = 12.0, 25.0
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
-def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None):
+def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
     q = col.surface((r0 - GD.HC)[None])[0]              # the root on the scalp
@@ -77,7 +77,11 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # over the front of the shoulder, the back section behind it, aimed while falling so it lands
             # SHOULDER_CLEAR_MM off the shoulder's ridge instead of wherever it first touches
             if shoulder_z is not None:
-                zs = shoulder_z(q[0]); yt = body_y + (-1 if front else 1) * SHOULDER_CLEAR_MM / MMS
+                # aim at the body's front (or back) face just under the shoulder top, never pulling a strand across
+                # the body: a front strand only moves forward, a back strand only back (v08e round 1 pulled the back
+                # section in toward the neck and left a hole there; front strands landed on the shoulder and slid out)
+                zs, yf, yb = shoulder_z(q[0]), shoulder_front(q[0]), shoulder_back(q[0])
+                yt = min(q[1], yf - SHOULDER_CLEAR_MM / MMS) if front else max(q[1], yb + SHOULDER_CLEAR_MM / MMS)
                 if q[2] > zs + 5 * MM:
                     g = np.array([0.0, (yt - q[1]) / (q[2] - zs), -1.0]); g /= np.linalg.norm(g)
             p = q + g * st
@@ -197,6 +201,10 @@ def main():
     bx = np.abs(bv[:, 0]); xs = np.arange(0, 0.9, 0.01)
     tops = np.array([bv[np.abs(bx - x) < 0.01, 2].max() if (np.abs(bx - x) < 0.01).any() else np.nan for x in xs])
     ok_ = np.isfinite(tops); shoulder_z = lambda x: float(np.interp(abs(x), xs[ok_], tops[ok_]))   # the body's top line
+    def face_y(fn):                   # the body's front (min y) / back (max y) within 60 mm under its top line
+        v = np.array([fn(bv[(np.abs(bx - x) < 0.01) & (bv[:, 2] > t - 60 / MMS), 1]) if ok else np.nan for x, t, ok in zip(xs, tops, ok_)])
+        k = np.isfinite(v); return lambda x: float(np.interp(abs(x), xs[k], v[k]))
+    shoulder_front, shoulder_back = face_y(np.min), face_y(np.max)
     body_y = float(np.median(bv[:, 1]))   # the body's mid-plane (front/back split over the shoulder)
     tree = cKDTree(V); dist_at = lambda P: dist[tree.query(P)[1]]
     d = dict(np.load(a.guides)); G = d['guides'] / GD.M_PER_HH; R = d['roots'] / GD.M_PER_HH
@@ -218,7 +226,7 @@ def main():
                 continue
             g = G[i][~np.isnan(G[i][:, 0])]
             L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()
-            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z)
+            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back)
         return out
     S = SC.cached(a.cache, 'smooth', key, build)
     m = max(len(c) for c in S.values()); A = np.full((len(G), m, 3), np.nan)
