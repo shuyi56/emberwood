@@ -282,3 +282,16 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   40-90). Sheet `end-roll-v13-guides.png`, clay render `render-v13-clay.png`.
 - Open: 1075 guide points inside the body field (477 before the roll); the first flick sits at z about +70, the
   photo's at +33 to +54; the fall between root arch and end roll is still plumb.
+
+## Field diagnosis below the temple (John, second time: "mostly a straight fall", "a full field problem")
+
+- `field_angles.py` (sheet `field-angles-photo-vs-ours.png`): strand angle from vertical, + down-and-out, - down-and-in,
+  every hair pixel / guide segment below the temple and outside the face, by height above the chin.
+  photo  150..100: +17  100..50: +31  50..0: +20  0..-50: -4  -50..-100: -8  -100..-150: -25  -150..-200: -39  -200..-260: -43
+  v12    0 0 0 0 +11 -3 0 0      v13 (end roll)  +10 +23 +5 0 +2 -7 -17 -11
+- The photo's field is one S through every height: out from the temple to the chin, through vertical at the chin,
+  then in, steepening to -40 deg toward the hem. Ours is plumb at every height: `smooth_sketch.draw` falls by gravity
+  alone below the leave point, so the field there is vertical by construction. v13's end roll only bent the last
+  104 mm of each strand, which colours the tips but leaves the field vertical between them.
+- Width follows from it: the photo's hair spreads to |x| 150-200 mm over the shoulders and closes in toward the hem;
+  ours stays in two columns at |x| 60-140.
