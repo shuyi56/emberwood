@@ -193,7 +193,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
         yb = r0[1] * MMS
         wb = np.clip(min(yb - CROWN_BAND_MM[0], CROWN_BAND_MM[1] - yb) / CROWN_EDGE_MM + 0.5, 0, 1)
         wb = wb * wb * (3 - 2 * wb) * float(r0[2] * MMS > tr * MMS)
-        if wb > 0:
+        if wb > 0 and CROWN_STACK:
             hs = np.maximum(T * s_ / np.maximum(d0 + s_, 1e-9), 1.0 * MM)
             ht = (1 - wb) * ht + wb * hs
     nz = (S - GD.HC)[:, 2] / np.linalg.norm(S - GD.HC, axis=1)
@@ -240,6 +240,13 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
 PART_DEG = 72.0
 CROWN_BAND_MM = (-28.0, 10.0)   # v18: the measured bald band (root y, mm)
 CROWN_EDGE_MM = 10.0
+# v20 (John: "Diagnose this ridge and fix", the crown circled in the side view): v18's stack laid the band's hair low
+# and the hair either side of the apex runs away from it (forward ahead, back behind), so nothing tall crossed y -20:
+# the guides' top there fell to 218-227 mm at |x| 20-40 (250-258 at y -40 and 0), a trough across the top, 10-17 mm
+# deep in the render's side outline. The band's hollow in v16 was a guides-only reading: build.py's depth_fill
+# (Yuksel 2009, filling each lock from the outline to the scalp) fills under the outline hair at render. So the band
+# keeps the outline height (stack off); v18's root respacing, the real hole, stays.
+CROWN_STACK = False
 STACK_RAMP = False      # v09 ramp (tried: layered, but the back came out 11-17 mm thick); off in v10
 
 

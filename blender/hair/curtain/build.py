@@ -455,6 +455,8 @@ LAYERS = dict(neighbors=4, clump1=dict(mm=24.0, factor=1.0, shape=0.6, tip_mm=0.
 
 
 BACK_LOCK = 0.3
+PLAIN_LOCK_MM = 13.0     # v20: curtain.jpg's crease spacing below the chin, MEASURED
+FRONT_LOCK = 0.6        # v20: EXPERIMENTAL
 
 
 SHARE_MM = 8.0
@@ -550,6 +552,12 @@ def depth_fill(N, Lk, o, mm):
 
 
 def hair_layers(bpy, d, P=LAYERS):
+    if PLAIN and LOCKS:
+        # v20 (John: "Locks clump too much still", "mainly the ones in the front"): the 24 mm lock is h52's, measured on
+        # layered2.png, another reference. curtain.jpg's front hair below the chin (|x| 70..160 mm, z 40..-120) has
+        # dark creases every 10-16 mm (median 13, ten rows) and no background between locks below z -80: an unbroken
+        # mass. So the lock is PLAIN_LOCK_MM (MEASURED) and gathers FRONT_LOCK of the way (EXPERIMENTAL), as the back.
+        P = dict(P, clump1=dict(P['clump1'], mm=PLAIN_LOCK_MM))
     want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
     groups = {g.name: g for g in bpy.data.node_groups if g.name in want}
     mm = 0.001
@@ -620,6 +628,8 @@ def hair_layers(bpy, d, P=LAYERS):
         # so behind the shoulder section the lock gathers only BACK_LOCK of the way (fading in from y 40 to 70 mm,
         # just behind h59's band). The front's locks are unchanged. BACK_LOCK EXPERIMENTAL.
         lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
+        if PLAIN and LOCKS:
+            lockw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20
         dw = np.random.default_rng(907).random(len(cr))                        # v10: each hair's depth in its lock
         for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))

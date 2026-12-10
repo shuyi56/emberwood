@@ -357,3 +357,15 @@ v19 half-width (z 170..-50 above the chin, every 20 mm): 103 109 115 120 125 130
 Costs: 24/506 guides kink again (the front bangs' root arc, 16-19 mm radius, 18-20 mm from the root, as v14/v15), and
 112 side guides re-flare by more than 8 deg (median turn -2.5 -> +10 deg at z ~158: they run down the temple before
 leaving, the bend v15/v16 removed with a 31 deg lean). Clay render: render-v19-clay.png.
+
+## v20: the crown ridge and the front locks (John: "Locks clump too much still", "mainly the ones in the front",
+## "Diagnose this ridge and fix", the crown circled in the side view)
+
+- Ridge: the render's side outline dipped to 240 mm at y -20 (248-258 around it), 10-17 mm deep. In the guides the top
+  at y -20, |x| 20-40 fell to 218-223 mm (v16 250-257): v18's band stack laid the apex hair low while the hair either
+  side runs away from it (forward ahead, back behind), so nothing tall crossed. The v16 "hollow" was a guides-only
+  reading: build.py's depth_fill fills under the outline at render. `CROWN_STACK = False`; v18's root respacing stays.
+  v20: side outline 248 250 252 252 256 257 258 257 (y -50..20), no dip; 0 bare top-scalp points in the render.
+- Front locks: build.py's 24 mm lock was h52's, measured on layered2.png. curtain.jpg's front hair below the chin has
+  creases every 10-16 mm (median 13 over ten rows, |x| 70-160, z 40..-120) and no background between locks below z -80.
+  `PLAIN_LOCK_MM = 13` (MEASURED), `FRONT_LOCK = 0.6` (EXPERIMENTAL). Clay: render-v20-clay.png.
