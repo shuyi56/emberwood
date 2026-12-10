@@ -21,5 +21,5 @@ for s in (1,-1):
     keep&=~(inb&(samp(Q)<D1-1.5)&(covs(Q)>0.5))
 Vs=[V]; Fs=[F[keep]]; dpt=E['dopen'][SF].mean(1); kp=dpt<D1+0.5
 for s in (1,-1):
-    P=SV*[s,1,1]+o*[s,1,1]; P[:,2]-=0.03*(E['dopen']>D1-1.5); Ff=SF[kp] if s==1 else SF[kp][:,::-1]; Fs.append(Ff+sum(len(v) for v in Vs)); Vs.append(P)
+    P=SV*[s,1,1]+o*[s,1,1]; P[:,2]-=0.03*(E['dopen']>D1-1.5); Ff=SF[kp][:,::-1] if s==1 else SF[kp]; Fs.append(Ff+sum(len(v) for v in Vs)); Vs.append(P)      # (the eye patch's own faces wind inward; reversed here so its normals face out like the head's, 2026-12-10)
 np.savez_compressed(out,V=np.vstack(Vs),F=np.vstack(Fs),ballV=E['ballV'],carV=E['carV'],carF=E['carF'],ballF=E['ballF'],o=o)
