@@ -226,3 +226,11 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   root to tip with a bending term toward each strand's rest (set) shape, E = E_F + λ E_B, and volume from a hair
   density field: where density passes τ the strand turns along the density gradient, so hair occupies a larger volume
   (smaller τ, more volume). Our heights and depth fill are hand offsets standing in for that.
+
+## v11 (stopped by John mid-build): `blowout_hang.py`
+
+- Blowout as rods on `hang_rods`: the v10 combed path held as the set to the leave point, then the brush roll
+  (RETAIN 0.6 / 25.4 mm) under at the back and away from the face at the front, gravity and stiffness calibrated on one
+  strand (`blowout_calib.py`: gravity 0.01, bend_tip 0.6 keep 43 deg in the last 50 mm). Full solve: 989 passes,
+  moved 0.05 mm, last-50 mm turn median 41 deg (v10: 0), but 458 nodes inside, stretch worst 26 %, and the backs
+  hang as S-waves (hang_rods' rest bend is in world axes). Not rendered.
