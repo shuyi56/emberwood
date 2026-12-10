@@ -137,7 +137,9 @@ LOOKS = ('clay', 'colour')
 # - rim: behind the head on the side away from the key, above it (B&H, 'Three-point portraiture lighting'), a 30 x 90 cm
 #   strip box, 135 deg round and 35 deg up, to lift the jaw, cheek and hair edge off the background. Level EXPERIMENTAL.
 STUDIO = dict(dist=1200.0, key=dict(az=-40, el=25, size=900, E=3.2), fill=dict(az=10, el=5, size=1500, dist=1500.0),
-              ratio=3.0, rim=dict(az=135, el=35, size=(300, 900), E=2.4), world=0.15)
+              ratio=3.0, rim=dict(az=135, el=35, size=(300, 900), E=2.4), world=0.15, view='AgX')
+# (view: AgX rolls the highlights off the way film and a camera's tone curve do; 'Standard' clipped the key-lit clay to
+# near white and flattened the form, first studio render #442.)
 
 
 def studio_lights(sc, at):
@@ -160,6 +162,10 @@ def studio_lights(sc, at):
         if hasattr(ob, 'visible_camera'):
             ob.visible_camera = False
     w = sc.world; w.node_tree.nodes['Background'].inputs[1].default_value = STUDIO['world']
+    try:
+        sc.view_settings.view_transform = STUDIO['view']
+    except TypeError:
+        sc.view_settings.view_transform = 'Filmic'
 
 
 def scene(E):
