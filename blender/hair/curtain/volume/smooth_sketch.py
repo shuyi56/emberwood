@@ -127,6 +127,39 @@ def round_turns(P):
     return P
 
 
+def respace_roots(R, long, side, V, y0, col, inner=20.0, outer=30.0, iters=40):
+    """Even out the long-guide roots behind the part's end within `inner` mm of the midline (Lloyd relaxation),
+    holding the roots `inner`..`outer` mm out fixed. Returns new roots (HH) and sides (sign of x)."""
+    R = R.copy(); side = side.copy(); x = R[:, 0] * MMS
+    reg = long & (R[:, 1] > y0) & (np.abs(x) < outer)
+    mov = reg & (np.abs(x) < inner); idx = np.where(reg)[0]; mv = mov[idx]
+    zmin = R[reg, 2].min()
+    rad = np.linalg.norm(V - GD.HC, axis=1) * MMS        # the mesh carries helper vertices at the head centre
+    S = V[(V[:, 1] > y0) & (np.abs(V[:, 0]) * MMS < outer) & (V[:, 2] >= zmin) & (rad > 50)]
+    P = R[idx].copy()
+    # h83 stacked many part roots on the same points (a duplicate's Voronoi cell is empty, so Lloyd never moves it):
+    # start the moving roots from an even farthest-point layout, then hand each guide the nearest new spot
+    fixed = P[~mv]; pick = []; dmin = np.full(len(S), np.inf)
+    if len(fixed):
+        dmin = cKDTree(fixed).query(S)[0]
+    for _ in range(mv.sum()):
+        j = int(np.argmax(dmin)); pick.append(j); dmin = np.minimum(dmin, np.linalg.norm(S - S[j], axis=1))
+    from scipy.optimize import linear_sum_assignment
+    old = P[mv]; new = S[pick]
+    ri, ci = linear_sum_assignment(np.linalg.norm(old[:, None] - new[None], axis=2))
+    tmp = old.copy(); tmp[ri] = new[ci]; P[mv] = tmp
+    for _ in range(iters):
+        own = cKDTree(P).query(S)[1]
+        for k in np.where(mv)[0]:
+            c = S[own == k]
+            if len(c):
+                P[k] = c.mean(0)
+    Q = col.surface((P[mv] - GD.HC)); ok = np.isfinite(Q).all(1) & (np.linalg.norm(Q - GD.HC, axis=1) * MMS > 50)
+    P[np.where(mv)[0][ok]] = Q[ok]     # the radius map drops out near the pole: keep the vertex centroid there
+    R[idx] = P; side[idx[mv]] = np.where(P[mv, 0] >= 0, 1, -1)
+    return R, side
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(); [ap.add_argument(n) for n in ('guides', 'headmesh', 'body', 'out')]; ap.add_argument('--cache', required=True)
@@ -150,6 +183,13 @@ def main():
     import inspect
     key = [SC.src_key(inspect.getsource(sys.modules[__name__])), SC.src_key(inspect.getsource(LF)), SC.src_key(inspect.getsource(LY)),
            SC.arr_key(np.nan_to_num(G))]   # lift_field's and layers' constants are inputs too
+
+    # v08b (John: "one big gap in the blue"): behind the part's end the h83 part row still packed its roots on the
+    # midline (210 roots within 5 mm of it, 28 in the 5 to 10 mm bands beside it): a dense stripe with thin troughs
+    # either side. Respace them (Lloyd relaxation over the scalp vertices) between fixed neighbours 20-30 mm out.
+    R, d['side'] = respace_roots(R, d['part'] == 1, d['side'], V, part_end[1], col)
+    d['roots'] = R * GD.M_PER_HH
+    key.append(SC.arr_key(R))
 
     def build():
         out = {}
