@@ -7,7 +7,11 @@ sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__
 from scipy.ndimage import map_coordinates, distance_transform_edt
 from matplotlib import path as mpath
 E=dict(np.load(sys.argv[1])); h=np.load(sys.argv[2]); out=sys.argv[3]
-D0=float(sys.argv[4]) if len(sys.argv)>4 else 5.5; D1=float(sys.argv[5]) if len(sys.argv)>5 else 13.0
+D0=float(sys.argv[4]) if len(sys.argv)>4 else 5.5; D1=float(sys.argv[5]) if len(sys.argv)>5 else 13.0; DMED=float(sys.argv[6]) if len(sys.argv)>6 else D1
+# (DMED, 2026-12-10, John: a shadow down the side of the nose from the inner corner. The eye's band reached 15 mm on the
+# nose side too, over the medial canthal angle onto the nasal side wall, a separate form that faces 45-60 degrees out;
+# the fill bridged the hollow there and stood 1.5 to 3.4 mm in front of the face. Toward the nose the eye's part ends
+# at DMED; past it the side wall is the face's.)
 def ss(a,b,x): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
 o=np.array([29.69,115.15,79.26]); SV=E['skinV'].astype(float); SF=E['skinF']
 pm=trimesh.Trimesh(SV,SF,process=False)
@@ -31,7 +35,8 @@ cx,cy=np.meshgrid(x0+(np.arange(Wc)+0.5)*rs, y1-(np.arange(Hc)+0.5)*rs)
 be=np.full((Hc,Wc),-1e9); Le=np.zeros((Hc,Wc),np.int8); raster(SV,SF,x0,x1,y0,y1,rs,be,1,Le)
 bh=np.full((Hc,Wc),-1e9); Lh=np.zeros((Hc,Wc),np.int8); raster(h['V'].astype(float)-o,h['F'],x0,x1,y0,y1,rs,bh,1,Lh)
 Oc=mpath.Path(L).contains_points(np.c_[cx.ravel(),cy.ravel()]).reshape(Hc,Wc); Dc=distance_transform_edt(~Oc)*rs
-fix_e=(Dc<=D0)&~Oc&(Le>0); fix_h=(Dc>=D1)&(Lh>0)
+cen=L.mean(0); thc=np.arctan2(cy-cen[1],cx-cen[0]); D1c=D1+(DMED-D1)*ss(-0.35,-0.8,np.cos(thc))*ss(0.5,0.1,np.sin(thc))
+fix_e=(Dc<=D0)&~Oc&(Le>0); fix_h=(Dc>=D1c)&(Lh>0)
 z=np.where(fix_e,be,np.where(fix_h,bh,0.0)); fixed=fix_e|fix_h|Oc
 n=Hc*Wc; I=np.arange(n).reshape(Hc,Wc); rows=[];cols=[];vals=[]
 for di,dj in ((0,1),(0,-1),(1,0),(-1,0)):

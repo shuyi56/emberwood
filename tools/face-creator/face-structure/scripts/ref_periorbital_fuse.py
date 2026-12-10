@@ -17,7 +17,7 @@ import numpy as np, sys, os, hashlib, json, time, trimesh, scipy.sparse as sp, s
 from scipy.ndimage import distance_transform_edt, map_coordinates
 from matplotlib import path as mpath
 HEAD, EYE, OUT = sys.argv[1:4]
-P = dict(RC=13.5, D0=11.0, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3)      # (RC 9 and D0 5.5, round 1: the fill of a wide ring over the face's turning corner pillowed out 2 mm beside the eye; the eye's own band out to 11 mm is the front fill of ref_eye_join and is kept, so the surface fill only spans the old seam, 11 to 18-24 mm)
+P = dict(RC=13.5, D0=11.0, RCMED=13.5, D0MED=11.0, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, NOSE=(12.5, 18.5, 88.0, 106.0))      # (RC 9 and D0 5.5, round 1: the fill of a wide ring over the face's turning corner pillowed out 2 mm beside the eye; the eye's own band out to 11 mm is the front fill of ref_eye_join and is kept, so the surface fill only spans the old seam, 11 to 18-24 mm)
 CACHE = os.environ.get('PERIORBITAL_CACHE', '/mnt/project-files/face-sculpt-study/cache/periorbital')
 os.makedirs(CACHE, exist_ok=True)
 def fhash(*parts):
@@ -34,6 +34,10 @@ def dopen_front(Q):      # front-view distance from the opening, eye-local point
     gx, gy = np.meshgrid(x0 + (np.arange(W) + 0.5) * rs, y1 - (np.arange(H) + 0.5) * rs)
     D = distance_transform_edt(~mpath.Path(L).contains_points(np.c_[gx.ravel(), gy.ravel()]).reshape(H, W)) * rs
     return map_coordinates(D, [(y1 - Q[:, 1]) / rs - 0.5, (Q[:, 0] - x0) / rs - 0.5], order=1, mode='nearest')
+def wmed(Q):
+    th = np.arctan2(Q[:, 1] - cen[1], Q[:, 0] - cen[0]); return ss(-0.35, -0.8, np.cos(th)) * ss(0.5, 0.1, np.sin(th))      # (the nose side and below it; above, the inner brow and the upper orbit stay the eye's)
+def rc(Q): return P['RC'] + (P['RCMED'] - P['RC']) * wmed(Q)
+def d0(Q): return P['D0'] + (P['D0MED'] - P['D0']) * wmed(Q)
 def dout(Q):      # the fill's edge by direction (outer corner at +x local)
     th = np.arctan2(Q[:, 1] - cen[1], Q[:, 0] - cen[0]); c, s = np.cos(th), np.sin(th)
     w_dn = ss(0.0, 0.6, -s); w_up = ss(0.0, 0.6, s); w_out = ss(0.0, 0.7, c) * (1 - w_dn) * (1 - w_up); w_in = ss(0.0, 0.7, -c) * (1 - w_dn) * (1 - w_up)
@@ -76,7 +80,7 @@ def stitch(V, A, B):      # zipper two closed loops (vertex index arrays) by ang
     return np.array(T)
 t_all = time.time(); rep = dict(stages={})
 # ---- stage 1: fuse ----
-k1 = fhash(HEAD, EYE, {k: P[k] for k in ('RC',)}, CODE); f1 = os.path.join(CACHE, 'fuse_' + k1 + '.npz')
+k1 = fhash(HEAD, EYE, {k: P[k] for k in ('RC', 'RCMED')}, CODE); f1 = os.path.join(CACHE, 'fuse_' + k1 + '.npz')
 t = time.time()
 if os.path.exists(f1):
     d = np.load(f1); V, F, Dv, side = d['V'], d['F'], d['D'], d['side']; rep['stages']['fuse'] = 'cached'
@@ -90,12 +94,12 @@ else:
     for s in (1, -1):
         Q = (Vh - o * [s, 1, 1]) * [s, 1, 1]; dh = dopen_front(Q); front = (Q[:, 2] > -25) & (np.abs(Q[:, 0]) < 45) & (np.abs(Q[:, 1]) < 40)
         Ds[0] = np.where(front, np.minimum(Ds[0], dh), Ds[0]); sides[0] = np.where(front & (dh < 30), s, sides[0])
-        keepH &= ~((front & (dh < P['RC'])) [Fh].any(1))
+        keepH &= ~((front & (dh < rc(Q))) [Fh].any(1))
     Fh = Fh[keepH]
     used = np.unique(Fh); remap = -np.ones(len(Vh), int); remap[used] = np.arange(len(used))
     Vs = [Vh[used]]; Fs = [remap[Fh]]; Ds = [Ds[0][used]]; sides = [sides[0][used]]
     for s in (1, -1):
-        kp = (dp[SF] < P['RC']).all(1); FF = SF[kp] if s == 1 else SF[kp][:, ::-1]
+        kp = (dp[SF] < rc(SV)[SF]).all(1); FF = SF[kp] if s == 1 else SF[kp][:, ::-1]
         u = np.unique(FF); rm = -np.ones(len(SV), int); rm[u] = np.arange(len(u))
         Pw = SV[u] * [s, 1, 1] + o * [s, 1, 1]; off = sum(len(v) for v in Vs)
         Vs.append(Pw); Fs.append(rm[FF] + off); Ds.append(dp[u]); sides.append(np.full(len(u), s))
@@ -105,9 +109,9 @@ else:
         cand = [order_loop(c, be) for c in lp if (side[c] == s).all() or ((side[c] == s).mean() > 0.5)]
         # the patch's outer loop (patch points, D near RC) and the head's hole (head points round it)
         nH = len(Vs[0])
-        pl = [c for c in cand if (c >= nH).all() and np.median(Dv[c]) > P['RC'] - 1.5]
+        pl = [c for c in cand if (c >= nH).all() and np.median(Dv[c]) > P['RCMED'] - 1.5]
         hl = [c for c in cand if (c < nH).all()]
-        A = max(pl, key=len); B = min(hl, key=lambda c: abs(np.median(Dv[c]) - P['RC']))
+        A = max(pl, key=len); B = min(hl, key=lambda c: abs(np.median(Dv[c]) - np.median(rc((V[c] - o * [s, 1, 1]) * [s, 1, 1]))))
         Q = (V - o * [s, 1, 1]) * [s, 1, 1]
         T = stitch(Q, A, B)
         # wind the strip like its neighbours (outward)
@@ -137,7 +141,14 @@ else:
     free = np.zeros(n, bool)
     for s in (1, -1):
         Q = (V - o * [s, 1, 1]) * [s, 1, 1]; front = (Q[:, 2] > -25) & (np.abs(Q[:, 0]) < 45) & (np.abs(Q[:, 1]) < 40)
-        dq = dopen_front(Q); free |= front & (dq > P['D0']) & (dq < dout(Q))
+        dq = dopen_front(Q); free |= front & (dq > d0(Q)) & (dq < dout(Q))
+    # the nose's border on the cheek (John 2026-12-10, a shadow down the side of the nose from the inner corner): the
+    # creator lays its solid nose on the face's grid and the two meet along a line 15 to 16 mm from the midline, a 25
+    # degree turn within 2 mm from the inner corner down to the wing, every version and both sides. In life the side wall
+    # runs into the cheek in one concave sweep; the only crease is the alar groove round the wing (below y 88, kept).
+    # That band is solved with the rest.
+    xa, xb, ya, yb = P['NOSE']; ax_ = np.abs(V[:, 0])
+    free |= (ax_ > xa) & (ax_ < xb) & (V[:, 1] > ya) & (V[:, 1] < yb) & (V[:, 2] > 60)
     fr = np.nonzero(free)[0]; fx = np.nonzero(~free)[0]
     Aff = A[fr][:, fr].tocsc(); rhs = -A[fr][:, fx] @ V[fx]
     lu = spl.splu(Aff); V2 = V.copy(); V2[fr] = np.column_stack([lu.solve(rhs[:, c]) for c in range(3)])
