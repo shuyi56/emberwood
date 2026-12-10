@@ -32,6 +32,7 @@ ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=32)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--tag', default=None)
+ap.add_argument('--face', action='store_true', help='the file is a whole head (both eyes, same frame: origin the +x eye\'s corneal apex): draw the whole face, front, three-quarter and profile (John 2026-12-10 "Show the full face")')
 args = ap.parse_args(argv)
 os.makedirs(args.out, exist_ok=True)
 CACHE = args.cache or ('/mnt/project-files/face-sculpt-study/cache/eye-build' if os.path.isdir('/mnt/project-files') else os.path.join(args.out, 'cache'))
@@ -110,6 +111,14 @@ VIEWS = {      # azimuth (degrees, + toward the temple), elevation, the point lo
     'from_above': dict(az=10, el=40, at=(0.0, 0.0, -5.0), w=34),
 }
 QUICK = ('front', 'three_quarter_temple', 'profile', 'wide')
+if args.face:      # the whole face: looked at from the head's centre line (29.7 mm toward the nose from the +x apex)
+    VIEWS = {
+        'face_front': dict(az=0, el=0, at=(-29.7, -30.0, -40.0), w=210),
+        'face_three_quarter': dict(az=35, el=0, at=(-29.7, -30.0, -40.0), w=210),
+        'face_profile': dict(az=88, el=0, at=(-29.7, -30.0, -60.0), w=230),
+        'face_eyes': dict(az=0, el=0, at=(-29.7, 0.0, -10.0), w=110),
+    }
+    QUICK = tuple(VIEWS)
 LOOKS = ('clay', 'colour')
 
 
