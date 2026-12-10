@@ -369,3 +369,15 @@ leaving, the bend v15/v16 removed with a 31 deg lean). Clay render: render-v19-c
 - Front locks: build.py's 24 mm lock was h52's, measured on layered2.png. curtain.jpg's front hair below the chin has
   creases every 10-16 mm (median 13 over ten rows, |x| 70-160, z 40..-120) and no background between locks below z -80.
   `PLAIN_LOCK_MM = 13` (MEASURED), `FRONT_LOCK = 0.6` (EXPERIMENTAL). Clay: render-v20-clay.png.
+
+## v21: the bang section as a triangle (John: "Still a slight ridge", "it's where you divide the bangs and from the back")
+
+Repeat correction, so cuts first (ridge-cuts-v20.png): the top layer's flow flipped from forward (-0.24) to back (+0.13)
+within 5 mm at y -20, and the rendered top thinned to 15-25 mm there against 27-37 either side. Cause: the forward arch
+went to every root ahead of y -20 across the whole width, a band with an ear-to-ear dividing line. John chose
+"Triangle bang section": `tri_w`, apex y -40 (the midline top is flat to y -40 and drops 32 deg by -45, MEASURED),
+base to the eye meshes' outer edge |x| 43 mm (hairline y -67 there), soft edge 8 mm (EXPERIMENTAL); Curl Centric's
+sectioning rule. Results: top flow now turns over ~30 mm (-0.13, 0.00, -0.01, 0.00, 0.08, 0.12, 0.15 from y -50 to -20);
+guide top thickness at x 25: 30-35 mm along the head (v20 27-36). Rendered side outline y -70..40: 239 239 245 243 248
+246 251 251 251 249 253 254 255 256 257 258 258 257 257 258 258 256 255 (a 2 mm wobble left at y -25, where the scalp
+itself is 2.7 mm higher than at y -35). Kinks 25 -> 20/506. Clay: render-v21-clay.png.

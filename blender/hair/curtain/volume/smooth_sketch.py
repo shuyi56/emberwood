@@ -102,13 +102,15 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # one continuous comb field (v08, John's crown): sideways off the part at the front, turning backward
             # over the top as side_024b shows; no switch at the crown (the old step made the pinwheel and bare ring)
             phi = np.radians(np.interp(q[1] * MMS, HEAD_Y_MM, BACK_DEG))
-            if r0[1] * MMS < APEX_Y_MM:
+            wtri = tri_w(r0)
+            if wtri > 0:
+                # v21: only inside the bang triangle (tri_w), not in a band across the head
                 # v12 (John: "the roots are curving forward and horizontal, that's what gives the arch"): a root ahead
                 # of the apex is combed forward first, FWD_DEG ahead of sideways, and turns out and back over ARCH_MM
                 # (dried "toward your nose, not straight down ... then away from your face", TYME; ipsy). The old
                 # table's "back" at the front was the photo's strand line read with the wrong sign.
                 uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
-                f0 = -np.radians(FWD_DEG) * np.clip((APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1)
+                f0 = -np.radians(FWD_DEG) * np.clip((TRI_APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1) * wtri
                 phi = (1 - uf) * f0 + uf * phi
             # behind the part's end the field must be continuous across the midline, so its sideways part goes to
             # zero there (a sign flip with any sideways part left is a part: the 10-13 mm gap in crown-v08 round 1)
@@ -250,6 +252,26 @@ CROWN_STACK = False
 STACK_RAMP = False      # v09 ramp (tried: layered, but the back came out 11-17 mm thick); off in v10
 
 
+# v21 (John chose "Triangle bang section"; "it's where you divide the bangs and from the back"). The forward arch went to
+# every root ahead of y -20 across the whole head: a band, so the flow flipped forward-to-back within 5 mm along an
+# ear-to-ear line and the top thinned to 15-25 mm there (27-37 either side): the ridge (ridge-cuts-v20.png). A curtain
+# bang is sectioned as a triangle: its point "where your head begins to slope forward to your forehead", its base no
+# wider than the brows, to the outer corners of the eyes (Curl Centric, "How to cut curtain bangs"). MEASURED on the
+# creator head: the midline top is flat to y -40 (225 mm) and drops 32 deg from y -40 to -45, so the apex is y -40;
+# the eye meshes' outer edge is |x| 43 mm, where the hairline root is at y -67. Outside the triangle the comb is the
+# side and top field (sideways off the part, back over the top): no line across the head. Edge width EXPERIMENTAL.
+TRI_APEX_Y_MM, TRI_HALF_W_MM, TRI_CORNER_Y_MM, TRI_EDGE_MM = -40.0, 43.0, -67.0, 8.0
+
+
+def tri_w(r0):
+    """Weight (0..1) of a root's membership in the bang triangle (plan view, soft edge TRI_EDGE_MM)."""
+    x, y = abs(r0[0]) * MMS, r0[1] * MMS
+    depth = (TRI_APEX_Y_MM - y) / (TRI_APEX_Y_MM - TRI_CORNER_Y_MM)        # 0 at the apex, 1 at the corners' level
+    half = TRI_HALF_W_MM * np.clip(depth, 0, 1)
+    e = min(half - x, (TRI_APEX_Y_MM - y)) / TRI_EDGE_MM + 0.5
+    e = float(np.clip(e, 0, 1)); return e * e * (3 - 2 * e)
+
+
 def base_angle(r0, tr, u):
     """Base-control angle by region (deg): the top and crown are set on-base (maximum volume, where a roller set
     puts its largest rollers on-base: Milady), the sides half-off-base, the hairline and nape off-base. Hair within the
@@ -259,7 +281,7 @@ def base_angle(r0, tr, u):
         # v08h (John chose it): 72 deg, from curtain.jpg's notch: 9-13 mm high 3 mm from the part, atan(11 / 3). At 90
         # the part roots stood straight up (25 mm at 2 mm out) and cut a 29 mm slot with a lobe either side.
         return PART_DEG
-    if r0[1] * MMS < APEX_Y_MM:
+    if tri_w(r0) >= 0.5:
         return 90.0     # v12: ahead of the apex the hair is dried forward over the brush, half off base (ABP bouncy
                         # blowout: the fringe "half off the base"), not over-directed back against its fall
     if z > trz + 25:
