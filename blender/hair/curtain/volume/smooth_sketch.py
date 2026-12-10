@@ -57,6 +57,23 @@ APEX_Y_MM, FWD_DEG, ARCH_MM, APEX_BLEND_MM = -20.0, 40.0, 50.0, 20.0
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
+# v14 (John: "redo the entire field with proper S curves"; "a full field problem"). Below the head the fall follows
+# curtain.jpg's own field: the median strand angle from vertical at each height above the chin, + down and out from
+# the body's axis, - down and in (field_angles.py on curtain.jpg, every hair pixel below the temple outside the face,
+# 0.56 mm/px, chin at CHIN_Z_MM on the creator head). MEASURED. Out from the temple to the chin, vertical at the chin,
+# in below it: one S through every strand, not a bend at the tips. Gravity alone made this field plumb (v12: 0 deg).
+FALL_Z_MM = [125.0, 75.0, 25.0, -25.0, -75.0, -125.0, -175.0, -230.0]
+FALL_DEG = [17.0, 30.9, 19.9, -4.1, -7.7, -25.1, -38.7, -42.7]
+CHIN_Z_MM = 8.0
+
+
+def fall_dir(q, body_y=0.0):
+    """The fall field at q (HH): down, leaning out (or in) from the body's vertical axis by the photo's angle."""
+    a = np.radians(np.interp(q[2] * MMS - CHIN_Z_MM, FALL_Z_MM[::-1], FALL_DEG[::-1]))
+    o = np.array([q[0], q[1] - body_y, 0.0]); o /= np.linalg.norm(o) + 1e-12
+    return np.sin(a) * o + np.cos(a) * np.array([0.0, 0.0, -1.0])
+
+
 def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
@@ -97,7 +114,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
         else:
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
-            g = np.array([0, 0, -1.0])
+            g = fall_dir(q, body_y)                # v14: the photo's S field, not gravity alone
             # v08e (John: "add more hair to the front"): the front section (rooted ahead of the ear-to-ear line) is laid
             # over the front of the shoulder, the back section behind it, aimed while falling so it lands
             # SHOULDER_CLEAR_MM off the shoulder's ridge instead of wherever it first touches

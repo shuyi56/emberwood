@@ -295,3 +295,12 @@ in front of the shoulders reads thinner than v02's, and the top of the head stil
   104 mm of each strand, which colours the tips but leaves the field vertical between them.
 - Width follows from it: the photo's hair spreads to |x| 150-200 mm over the shoulders and closes in toward the hem;
   ours stays in two columns at |x| 60-140.
+
+## v14: the fall follows the photo's S field (John: "redo the entire field with proper S curves")
+
+- `smooth_sketch.fall_dir`: below the head each strand steps along the measured field (FALL_Z_MM / FALL_DEG from
+  `field_angles.py`, out from the body's axis above the chin, in below), not gravity alone; body contact as before.
+  No end roll. Guides `guides-v14.png`, field `field-angles-v14.png`.
+- By height above the chin, photo / v14 (deg): +17/+16, +31/+22, +20/+14, -4/-4, -8/-8, -25/-9, -39/-33, -43/-29.
+  Short where the hair lies on the shoulder (-100..-150: contact turns it along the body) and at the hem. The photo's
+  hair also spreads to |x| 180-200 over the shoulders and crosses the chest's centre; ours reaches |x| 150.
