@@ -19,25 +19,40 @@ from scipy.spatial import cKDTree
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))
 import lift_field as LF  # noqa: E402
 GD = LF.GD; LY = LF.LY; SC = GD.SC; MM = GD.MM
+MMS = GD.M_PER_HH * 1000   # HH units to mm
 
 STEP_MM = 1.0
 BLEND_MM = 20.0        # leave-point blend, same span as compose.join's blend
 MIN_RADIUS_MM = 19.05  # lift_field's brush radius: no turn tighter than the round brush
+# Comb heading over the top, degrees from sideways toward the back, against head y (mm, face -). MEASURED on
+# side_024b.jpg with a structure tensor (sigma 4 px), strands 12-24 px inside the top outline, median angle to the
+# outline per band (side-photo-heading.png): front of top 65 deg across (25 back), top 28 (62 back), behind 7.5 (83
+# back). Photo x mapped to head y linearly from the hairline (x 390, y -98) to the back of the head (x 130, y +102):
+# EXPERIMENTAL mapping. The hairline end (15) and the nape end (90) are held flat.
+HEAD_Y_MM = [-98.0, -25.0, 29.0, 83.0, 120.0]
+BACK_DEG = [15.0, 25.0, 62.0, 83.0, 90.0]
+MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
-def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0):
+def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
     q = col.surface((r0 - GD.HC)[None])[0]              # the root on the scalp
     if not np.isfinite(q).all() or np.linalg.norm(q - r0) > 5 * MM:
         q = r0.copy()
     path = [q]; s = 0.0; on = True
-    behind = r0[1] > crown[1]
     while s < L - 1e-9 and len(path) < 4000:
         q = path[-1]
         n = (q - GD.HC); n /= np.linalg.norm(n)
         if on:
-            away = (q - crown) if behind else np.array([sd, 0.0, 0.0])
+            # one continuous comb field (v08, John's crown): sideways off the part at the front, turning backward
+            # over the top as side_024b shows; no switch at the crown (the old step made the pinwheel and bare ring)
+            phi = np.radians(np.interp(q[1] * MMS, HEAD_Y_MM, BACK_DEG))
+            # behind the part's end the field must be continuous across the midline, so its sideways part goes to
+            # zero there (a sign flip with any sideways part left is a part: the 10-13 mm gap in crown-v08 round 1)
+            ax_ = abs(q[0]) * MMS / MID_FADE_MM; b_ = np.clip((q[1] - part_end_y) * MMS / MID_FADE_MM, 0, 1)
+            side = (1 - b_) * sd + b_ * np.sign(q[0] or sd) * min(ax_, 1.0) ** 2 * (3 - 2 * min(ax_, 1.0))
+            away = np.cos(phi) * np.array([side, 0.0, 0.0]) + np.sin(phi) * np.array([0.0, 1.0, 0.0])
             away = away - np.dot(away, n) * n; away /= np.linalg.norm(away) + 1e-12
             down = np.array([0, 0, -1.0]) - n * (-n[2]); down /= np.linalg.norm(down) + 1e-12
             w = np.exp(-s / (LY.SIDE_FADE_MM * MM))
@@ -80,6 +95,8 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0):
     ht[k_off:] = ht[k_off]
     exit_deg = LF.EXIT_DEG['mid'] if r0[2] > tr - 0.1 else LF.EXIT_DEG['side']
     u = np.clip(d0 / (LF.PART_ZONE_MM * MM), 0, 1); u = u * u * (3 - 2 * u)
+    if r0[1] > part_end_y:          # behind the part's end: not a part root, so no part-zone cap
+        u = 1.0
     h = LF.steer(s_, ht, exit_deg, LF.PART_RISE_DEG + (LF.MAX_RISE_DEG - LF.PART_RISE_DEG) * u)
     N = (S - GD.HC) / np.linalg.norm(S - GD.HC, axis=1)[:, None]
     # below the leave point the offset is horizontal (out from the body's axis), so the fall stays vertical
@@ -121,7 +138,10 @@ def main():
                     lambda: GD.Collider(GD.head_map(parts), GD.body_map(bv)))
     Sp, sp_mm = LY.part_row(col, tr, 1)
     crown = np.array([np.interp(LY.crown_s(Sp, sp_mm), sp_mm, Sp[:, c]) for c in range(3)])
-    src = LF.part_vertices(V, tr, crown)
+    # v08: the part ends where the comb turns past 45 deg backward (side_024b's heading table: y ~ +4 mm, at the top of
+    # the head), not at the whorl; behind it the hair is combed back over the midline and no part rules apply
+    part_end = np.array([0.0, np.interp(45.0, BACK_DEG, HEAD_Y_MM) / MMS, 0.0])
+    src = LF.part_vertices(V, tr, part_end)
     dist = SC.cached(a.cache, 'part_dist', [SC.fn_key(LF.mesh_geodesic), SC.fn_key(LF.part_vertices), SC.arr_key(V, src)],
                      lambda: LF.mesh_geodesic(V, F, src))
     body_y = float(np.median(bv[:, 1]))   # the body's mid-plane (front/back split over the shoulder)
@@ -138,7 +158,7 @@ def main():
                 continue
             g = G[i][~np.isnan(G[i][:, 0])]
             L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()
-            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y)
+            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1])
         return out
     S = SC.cached(a.cache, 'smooth', key, build)
     m = max(len(c) for c in S.values()); A = np.full((len(G), m, 3), np.nan)

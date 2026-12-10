@@ -6,7 +6,7 @@ import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 P='/mnt/project-files/hair-rebuild/curtain-bangs/'
 V=GD.load_head(P+'headmesh.json.gz')[0][0]*GD.M_PER_HH*1000
 HC=np.array(GD.HC)*GD.M_PER_HH*1000
-d=dict(np.load(P+'foundations-v/smooth-guides.npz')); G=d['guides']*1000; R=d['roots']*1000; p=d['part']; sd=d['side']
+d=dict(np.load(sys.argv[1])); G=d['guides']*1000; R=d['roots']*1000; p=d['part']; sd=d['side']
 crown=np.array([1.5,72,208.8])
 pts=[];own=[]
 for i in range(len(G)):
@@ -51,4 +51,4 @@ hd=np.array(hd); a.scatter(R[m,1],hd,s=4); a.axhline(0,c='k',lw=0.5)
 a.set_xlabel('root y mm (face -)'); a.set_ylabel('heading over first 20 mm: 0 = sideways, +90 = backward'); a.set_title('Which way the top hair is combed')
 res['heading_by_root_y']={f'{lo}..{lo+40}':round(float(np.median(hd[(R[m,1]>=lo)&(R[m,1]<lo+40)])),0) for lo in (-80,-40,0,40) if ((R[m,1]>=lo)&(R[m,1]<lo+40)).any()}
 res['bare_top_verts']=int(bare.sum()); res['top_verts']=len(top)
-plt.tight_layout(); plt.savefig(P+'foundations-v/crown-diagnosis.png',dpi=80); print(json.dumps(res))
+plt.tight_layout(); plt.savefig(sys.argv[2],dpi=80); print(json.dumps(res))
