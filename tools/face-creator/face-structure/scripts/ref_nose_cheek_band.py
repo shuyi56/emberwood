@@ -20,15 +20,24 @@ import numpy as np, sys, os, json, hashlib, time, trimesh, scipy.sparse as sp, s
 from scipy.interpolate import griddata
 from scipy.ndimage import map_coordinates
 IN, OUT = sys.argv[1:3]; FAT = float(sys.argv[3]) if len(sys.argv) > 3 else 0.25
-P = dict(X=(9.0, 30.0), Y=(84.0, 108.5), LID=(30.0, 113.0, 17.0, 6.5), ZMIN=55.0, RES=0.2, K=3, SMOOTH=float(os.environ.get('BAND_SMOOTH', 1.0)), FATC=tuple(json.loads(os.environ.get('FATC', '[17.0, 99.0]'))), FATS=tuple(json.loads(os.environ.get('FATS', '[5.0, 7.0]'))), RELAX=int(os.environ.get('BAND_RELAX', 0)))
+P = dict(X=(9.0, 30.0), Y=(84.0, 112.0), LIDGAP=float(os.environ.get('BAND_LIDGAP', 2.5)), ZMIN=55.0, RES=0.2, K=3, SMOOTH=float(os.environ.get('BAND_SMOOTH', 1.0)), FATC=tuple(json.loads(os.environ.get('FATC', '[17.0, 99.0]'))), FATS=tuple(json.loads(os.environ.get('FATS', '[5.0, 7.0]'))), RELAX=int(os.environ.get('BAND_RELAX', 0)))
 CACHE = os.environ.get('NOSECHEEK_CACHE', '/mnt/project-files/face-sculpt-study/cache/nosecheek'); os.makedirs(CACHE, exist_ok=True)
 CODE = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:10]
+OPEN = None      # (the eye opening's loops, xy, set from the mesh's open edges)
 def band(Q):
-    x = np.abs(Q[:, 0]); y = Q[:, 1]; cx, cy, rx, ry = P['LID']
-    return (x > P['X'][0]) & (x < P['X'][1]) & (y > P['Y'][0]) & (y < P['Y'][1]) & (Q[:, 2] > P['ZMIN']) & (np.hypot((x - cx) / rx, (y - cy) / ry) > 1)
+    """the band: the nose's side, the inner corner's under-skin and the medial cheek, up to LIDGAP mm from the eye's
+    opening (v27 stopped at an ellipse 1.5-3 mm short of the lid and left the line's top in the stitch strip)"""
+    x = np.abs(Q[:, 0]); y = Q[:, 1]
+    m = (x > P['X'][0]) & (x < P['X'][1]) & (y > P['Y'][0]) & (y < P['Y'][1]) & (Q[:, 2] > P['ZMIN'])
+    from matplotlib.path import Path
+    from scipy.spatial import cKDTree
+    t = cKDTree(OPEN); dd, _ = t.query(np.c_[x, y]); inside = Path(OPEN).contains_points(np.c_[x, y])
+    return m & (dd > P['LIDGAP']) & ~inside
+def _opening_bottom():
+    o = OPEN[np.argsort(OPEN[:, 0])]; return o[:, 0], o[:, 1]
 def frame(V, N, m):
     d = N[m].mean(0); d /= np.linalg.norm(d); e1 = np.cross([0, 1, 0], d); e1 /= np.linalg.norm(e1); e2 = np.cross(d, e1); return d, e1, e2
-def flips(F, U, free_f):
+def flips(F, U, free_f, X=None):
     """Delaunay edge flips in the plane among the band's faces (each flip keeps both faces inside the band)"""
     F = F.copy()
     for it in range(20):
@@ -42,8 +51,11 @@ def flips(F, U, free_f):
             if len(l) != 2: continue
             (f1, c), (f2, d) = l
             if not (free_f[f1] and free_f[f2]): continue
-            A, B, C, D = U[a], U[b], U[c], U[d]
-            def ang(p, q, r): u = q - p; w = r - p; return np.arctan2(abs(u[0] * w[1] - u[1] * w[0]), u @ w)
+            # (the Delaunay test on the 3D triangles: in the band's plane the steep skin near the lid is foreshortened, and
+            # planar flips there made 480 slivers in 3D)
+            S = X if X is not None else np.c_[U, np.zeros(len(U))]
+            A, B, C, D = S[a], S[b], S[c], S[d]
+            def ang(p, q, r): u = q - p; w = r - p; return np.arctan2(np.linalg.norm(np.cross(u, w)), u @ w)
             if ang(C, A, B) + ang(D, A, B) > np.pi + 1e-6:
                 # the new diagonal c-d must make two positive triangles in the plane
                 cr = lambda p, q, r: (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
@@ -58,12 +70,15 @@ def flips(F, U, free_f):
     return F
 if __name__ == '__main__':
     t0 = time.time(); d = dict(np.load(IN)); V = d['V'].astype(float); F = d['F'].copy()
-    key = hashlib.sha1((open(IN, 'rb').read() if os.path.exists(IN) else b'') + json.dumps([P, FAT, CODE]).encode()).hexdigest()[:16]
+    key = hashlib.sha1((open(IN, 'rb').read() if os.path.exists(IN) else b'') + json.dumps([P, FAT, CODE], default=str).encode()).hexdigest()[:16]
     cf = os.path.join(CACHE, 'band_' + key + '.npz')
     if os.path.exists(cf):
         c = np.load(cf); V2, F2 = c['V'], c['F']; st = 'cached'; rep = json.loads(str(c['rep']))
     else:
         N = trimesh.Trimesh(V, F, process=False).vertex_normals
+        E_ = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], axis=1); ue, ce = np.unique(E_, axis=0, return_counts=True)
+        ov = np.unique(ue[ce == 1]); ov = ov[(V[ov, 0] > 5) & (V[ov, 0] < 50) & (V[ov, 1] > 100) & (V[ov, 1] < 130) & (V[ov, 2] > 50)]
+        cen = V[ov, :2].mean(0); ang_ = np.arctan2(V[ov, 1] - cen[1], V[ov, 0] - cen[0]); OPEN = V[ov[np.argsort(ang_)], :2]
         Qm = V.copy(); Qm[:, 0] = np.abs(Qm[:, 0]); inb = band(V)
         dn, e1, e2 = frame(V, N, inb & (V[:, 0] > 0))
         # stage A: the field, on the right half (x > 0), in the band's plane, with a 6 mm margin of known face round it
@@ -111,6 +126,8 @@ if __name__ == '__main__':
         hs = np.zeros(n); hs[fr] = lu.solve(src[fr] * 1.0)
         vol1 = hs[fr].sum() * r * r; k = (FAT * 1000.0) / vol1 if FAT > 0 else 0.0
         hz = h0 + k * hs; Hf = np.where(ok, hz.reshape(h, w), np.nan)
+        from scipy.ndimage import distance_transform_edt as _edt
+        hz2 = hz.reshape(h, w); bad = ~np.isfinite(hz2) | ~np.isfinite(Hg); _, ii = _edt(bad, return_indices=True); hz_f = hz2[ii[0], ii[1]]
         # stage B: the band's points, both sides, relaxed in the plane and flipped, then put on the field
         V2 = V.copy(); F2 = F.copy(); rep = {}
         for s in (1, -1):
@@ -124,11 +141,11 @@ if __name__ == '__main__':
                 # a point moves only if every face round it is in the band (the band's border ring stays)
                 inner = np.zeros(len(V), bool); inner[vb] = True; bad = np.unique(F2[~ff & np.isin(F2, vb).any(1)]); inner[bad] = False
                 mv = inner & (cnt > 0); Uv[mv] = 0.5 * Uv[mv] + 0.5 * acc[mv] / cnt[mv, None]
-                if it % 10 == 9: F2 = flips(F2, Uv, ff)
-            F2 = flips(F2, Uv, ff)
+                if it % 10 == 9: F2 = flips(F2, Uv, ff, V)
+            F2 = flips(F2, Uv, ff, V)
             # heights from the field
             gi = (Uv[vb, 1] - gv[0]) / r; gj = (Uv[vb, 0] - gu[0]) / r
-            hv = map_coordinates(np.nan_to_num(hz.reshape(h, w)), [gi, gj], order=3)
+            hv = map_coordinates(hz_f, [gi, gj], order=1)      # (linear: cubic rang where empty cells had been set to 0 and made specks)
             P3 = Uv[vb, 0:1] * e1 + Uv[vb, 1:2] * e2 + hv[:, None] * dn
             V2[vb] = P3 * M
             rep['moved_max_%+d' % s] = float(np.linalg.norm(V2[vb] - V[vb], axis=1).max())
