@@ -886,6 +886,12 @@ def curl_set(S, sdf, bangs, env=None):
                 f = 1 + (sc - 1) * ge
                 x = E[0] + f * (x - E[0]); y = yl + f * (y - yl)
                 scales.append(sc)
+            # v45d (John: "Subtle adjustments to the chest for a more inward bend"): below its widest point the curl
+            # returns only to about the bang end's |x| (tips 77-79 out). John's left line ends CURL_CHEST_IN_MM further
+            # in than it starts (inner points 64 at z 79 and 40 at z -93, x 63/56: MEASURED); the lower half of the
+            # oval is drawn in by that much, growing from nothing at the widest point (theta pi) to all of it at the tip
+            uc = np.clip((th - np.pi) / max(th_end - np.pi, 1e-6), 0, 1); uc = uc * uc * (3 - 2 * uc)
+            x = x - sx * CURL_CHEST_IN_MM * uc
             C = np.r_[C1, np.c_[x, y, zz]] * MM
             Xn = np.r_[Q, C]
             k0 = len(Q) - 1
@@ -923,6 +929,59 @@ def curl_set(S, sdf, bangs, env=None):
 def _z_first(P, z, c):
     k = np.where(P[:, 2] * MMS < z)[0]
     return P[k[0], c] * MMS if len(k) else np.inf
+
+
+def chest_follow(S, curls, sdf):
+    """v45e: the hair on the chest beside and below the curled layer takes a share of that layer's inward turn
+    (CHEST_FOLLOW), so the turn carries on into it. curls: {guide: [strands]} from curl_set."""
+    D = {}
+    for sxx in (-1.0, 1.0):
+        # the curl layer's inward travel from its widest point, by height: |x| at the widest less |x| at z (median)
+        zg = np.arange(-160.0, 120.0, 2.5); tr = []
+        for ps in curls.values():
+            for P in ps:
+                Pm = P * MMS
+                if np.sign(Pm[0, 0]) != sxx:
+                    continue
+                m_ = Pm[:, 2] < 110.0
+                if m_.sum() < 10:
+                    continue
+                Q = Pm[m_]; iw = int(np.argmax(np.abs(Q[:, 0]))); o = np.argsort(Q[:, 2])
+                ax = np.interp(zg, Q[o, 2], np.abs(Q[o, 0]), left=np.nan, right=np.nan)
+                t = np.abs(Q[iw, 0]) - ax; t[zg > Q[iw, 2]] = 0.0
+                tip = Q[:, 2].min(); t[zg < tip] = np.abs(Q[iw, 0]) - np.abs(Q[np.argmin(Q[:, 2]), 0])   # held below the tip
+                tr.append(t)
+        D[sxx] = (zg, np.nan_to_num(np.nanmedian(np.array(tr), 0)))
+    pts = {sxx: np.concatenate([P * MMS for ps in curls.values() for P in ps if np.sign(P[0, 0]) == sxx]) for sxx in (-1.0, 1.0)}
+    trees = {sxx: cKDTree(pts[sxx]) for sxx in pts}
+    out = {}; moved = []
+    for i, ps in S.items():
+        res = []
+        for P in ps:
+            Pm = P * MMS; sx = np.sign(Pm[0, 0]) or 1.0
+            zg, tr = D[sx]
+            dist = trees[sx].query(Pm)[0]
+            # nearness to the curled layer at each point (round 1 took the strand's closest approach and moved whole
+            # strands: the outer side hair came in 23-28 mm and bared the hair behind it), smoothed along the strand
+            # (Gaussian, CHEST_FOLLOW_SIGMA_MM of length) so it bends, not steps
+            w = CHEST_FOLLOW * np.exp(-0.5 * (dist / CHEST_FOLLOW_SIGMA_MM) ** 2)
+            if w.max() < 0.02:
+                res.append(P); continue
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = CHEST_FOLLOW_SIGMA_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            w = np.convolve(np.pad(w, len(kx) // 2, mode='edge'), ker, mode='valid')
+            dx = w * np.interp(Pm[:, 2], zg, tr)
+            # never in past the neck's side (52 mm, + 8 clear: FWD_X_MM's inner end), so the front hair does not gather
+            # to a V at the middle
+            dx = np.minimum(dx, 0.5 * np.maximum(np.abs(Pm[:, 0]) - 60.0, 0.0))
+            dx = -sx * dx
+            Xn = P.copy(); Xn[:, 0] += dx * MM
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); moved.append(np.abs(dx).max())
+        out[i] = res
+    return out, dict(strands=len(moved), max_shift_mm=[round(float(v), 1) for v in np.percentile(moved, [50, 90, 100])] if moved else [],
+                     curl_turn_in_mm={str(int(k)): [round(float(np.interp(z, D[k][0], D[k][1])), 1) for z in (0, -40, -80, -120)] for k in D})
 
 
 _JOB = None
@@ -1186,6 +1245,12 @@ CURL_END_DEG = (320.0, 350.0)     # round 2: the tip still turning in (EXPERIMEN
 CURL_DEPTH = 0.034 / 0.040        # the creator's wavy mass, out over sideways (SOURCED, creator)
 CURL_STEP_MM, CURL_RELAX = 0.5, 60
 CURL_PUSH_SIGMA_MM = 12.0   # spread of a skin push along the lock (EXPERIMENTAL)
+CURL_CHEST_IN_MM = 24.0   # v45d: John's left line, bottom inner point inside the top one (MEASURED)
+# v45e (John: "Subtle adjustments to the chest for a more inward bend that follows the curves of the locks"; "I mean
+# the curve of the lock we just built"; "We want continuity of that inward bend"): the front hair on the chest takes
+# CHEST_FOLLOW of the curled layer's inward travel from its widest point (measured on the curls, by height, held below
+# their tips), weighted by how near it passes the curls (Gaussian, CHEST_FOLLOW_SIGMA_MM). Both EXPERIMENTAL ("subtle").
+CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM = 0.5, 25.0
 CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
@@ -1505,7 +1570,7 @@ def main():
                 for q_ in range(len(ea)):               # gaps in a column: the nearest height that has hair
                     ok_ = np.isfinite(er[:, q_]); er[:, q_] = np.interp(ez, ez[ok_], er[ok_, q_]) if ok_.any() else 0.0
                 env = (ez, ea, er, cy, cov)
-                ukey += [SC.arr_key(er), cy, CURL_INSIDE_MM]
+                ukey += [SC.arr_key(er), cy, CURL_INSIDE_MM, CURL_CHEST_IN_MM]
                 ukey += [SC.fn_key(curl_set), SC.fn_key(_z_first), SC.arr_key(*[c for i in bg for c in S[i]]), CURL_BARREL_IN, CURL_BANG_Q, CURL_LEAD_MM, CURL_BEHIND_MM, CURL_END_DEG, CURL_DEPTH, CURL_STEP_MM, CURL_RELAX, CURL_PUSH_SIGMA_MM, BANG_SET_RETENTION]
                 UB_ = SC.cached(a.cache, 'curl_set', ukey, lambda: curl_set({i: S[i] for i in ub}, sdf, {k: [S[i][k] for i in bg] for k in range(len(UNDER_F))}, env))
             elif UNDER_TRACE:
@@ -1516,6 +1581,15 @@ def main():
             for i, ps in UB_[0].items():
                 S[i] = ps
             TM['under_bang'] = '%.1f s: %s' % (time.time() - t1, UB_[1])
+            if UNDER_CURL and CHEST_FOLLOW > 0:
+                t1 = time.time()
+                curled = {i: S[i] for i in ub}
+                cf = [i for i in fw if i not in curled and SEC[i] != SEC_BANG]
+                ckey = [SC.arr_key(*[c for i in cf for c in S[i]]), SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(chest_follow), CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM]
+                CF_ = SC.cached(a.cache, 'chest_follow', ckey, lambda: chest_follow({i: S[i] for i in cf}, curled, sdf))
+                for i, ps in CF_[0].items():
+                    S[i] = ps
+                TM['chest_follow'] = '%.1f s: %s' % (time.time() - t1, CF_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):

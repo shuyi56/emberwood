@@ -741,3 +741,15 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   129; the outline 124). Front swing p50 8.5 mm (v45b 20). Bends 5.7 / 15.6 / 23.4 mm. 0 points inside the body.
 - Cost: the oval is shallower. The full oval John asked for and the outline cannot both hold at the bang ends' width:
   a fuller oval inside the green needs the curl to start further in (under the inner bang ends or at the cheek).
+
+## v45d-e: the inward turn carried on into the chest (John: "Subtle adjustments to the chest for a more inward bend that follows the curves of the locks"; "I mean the curve of the lock we just built"; "We want continuity of that inward bend")
+
+- v45d: the curl's lower half is drawn in by CURL_CHEST_IN_MM 24 (John's left line ends 24 mm further in than it
+  starts, MEASURED), growing from the widest point to the tip: tips |x| p50 77-79 -> 51-54 at z -60.
+- v45e, stage `chest_follow` (0.5 s, cached after the curl): the curl layer's inward travel from its widest point is
+  measured by height (median: left 35 / 55 mm, right 27 / 46 mm at z -40 / -80, held below the tips), and the front hair
+  on the chest takes CHEST_FOLLOW 0.5 of it, weighted per point by nearness to the curls (Gaussian 25 mm, smoothed
+  along the strand), never in past the neck's side (60 mm). Round 1 weighted whole strands by their closest approach:
+  the outer side hair came in 23-28 mm and bared the hair behind it. Round 2: shift p50 / p90 / max 11.9 / 17.2 / 22.2
+  mm on 1127 strands; their tightest bends p0 / p10 / p50 3.4 / 10.0 / 21.1 mm (before 3.3 / 13.0 / 27.7). 0 points
+  inside the body. CHEST_FOLLOW and its sigma are EXPERIMENTAL ("subtle").
