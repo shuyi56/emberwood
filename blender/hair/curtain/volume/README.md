@@ -397,3 +397,21 @@ Roots: 194 / 78 / 462 / 278 / 260 / 244. Sheet: sections-v23.png.
   (v22's front/back grouping alone: 2858 -> 2635, reverted.)
 - Not yet: end rolls per section (under at the back, away at the face frame); v13's tip roll was rejected, so they wait
   for John. Clay: render-v23-clay.png.
+
+## v24: front lengths as a face frame and the updo's under layer (John: "Shoulder still not fixed, weird cutting, read the
+## updo hair and see how that hair gets volume and replicate"; chose "Both: lengths and under layer")
+
+Diagnosis (shoulder-diag-v23.png): rendered hair crossing each 25 mm band in front of the body (|x| 40-140, y < -30)
+fell from 4,528 at z -25 to 3,080 at z -50..-75, then 15,533 below: a waist at the shoulder top. h83's front lengths
+ran backwards (tips: median z -51 at the hairline, +32 10-20 mm back, +47 20-40 mm back). The updo
+(blender/hair/updo/build.py, tools/hair/updo3d/front_guides.py) gets volume from a separate under layer, guides spread
+through the volume (the bun's sunflower) and each guide's own lift.
+- smooth_sketch: front non-bang lengths are cut to a tip height from Z_FRAME 55 mm (halfway between the eye meshes'
+  lower edge and the chin: "between the cheekbone and the jawline", Sam Villa) at the hairline to Z_PERIM -220 by 10 mm
+  back. Every guide is also drawn at 0.67 and 0.33 of its height (`UNDER_F`): 4,548 guides, d['depth_layer'], d['src'].
+- build.py: group = section + 10 x depth layer; each child takes its nearest outer guide's section and a random layer;
+  locks gather within their own group. Rendered with HAIR_DEPTH=0 (the under layer replaces the random depth push).
+- resample_guides keeps h83's point spacing on longer guides.
+Numbers, v23 -> v24: front bands z 0..-200 (per 25 mm) 5978 4528 3080 6547 15533 -> 12830 10294 9867 17349 43671
+(the shoulder band is now 0.96 of the band above, was 0.68); hair inside the body in front of the shoulders 1020 of
+16,901 sampled -> 418 of 45,444; side-of-head layer at z 150 spans x 78-98 -> 79-104 mm. Clay: render-v24-clay.png.

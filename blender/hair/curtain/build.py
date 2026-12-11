@@ -627,6 +627,19 @@ def hair_layers(bpy, d, P=LAYERS):
             glay = np.r_[lsel, lsel[_KD(g0[:len(lsel)]).query(g0[len(lsel):])[1]]] if len(G) > len(lsel) else lsel
             ga = gob.data.attributes.new('layer', 'INT', 'CURVE'); ga.data.foreach_set('value', glay.astype(np.int32))
             pl = glay[_KD(g0).query(cr)[1]]
+            if 'depth_layer' in d and 'layer' not in d:
+                # v24: the updo's under layer. Each guide carries its section and its depth layer (0 outer, 1-2 under) as
+                # one group id; each child root takes its nearest guide's section and a depth layer at random, so a
+                # child is grown only from guides of one section at one depth (no hair averages the outline and the
+                # under layer).
+                nl = int(d['depth_layer'].max()) + 1
+                dl = d['depth_layer'][sel]; glay = (lsel + 10 * dl).astype(int)
+                if len(G) > len(lsel):
+                    glay = np.r_[glay, glay[_KD(g0[:len(lsel)]).query(g0[len(lsel):])[1]]]
+                ga.data.foreach_set('value', glay.astype(np.int32))
+                outer = np.where(dl == 0)[0]
+                psec = lsel[outer][_KD(g0[outer]).query(cr)[1]]
+                pl = psec + 10 * np.random.default_rng(961).integers(0, nl, len(cr))
             pa = me.attributes.new('layer', 'INT', 'POINT'); pa.data.foreach_set('value', pl.astype(np.int32))
         # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
         # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
@@ -648,10 +661,18 @@ def hair_layers(bpy, d, P=LAYERS):
         if frame.any() and FRAME_PIECES:
             fidx = np.where(frame)[0]
             c0[fidx] = fidx[clump_index(cr[frame], FRAME_PIECE_MM, 912)]     # indices back into cr
+        c1 = clump_index(cr, P['clump2']['mm'], 921)
+        if use_layer and 'depth_layer' in d and 'layer' not in d:
+            # v24: a lock gathers only hairs of its own group (section and depth layer); a centre hair in another layer
+            # pulled hairs across the stack and closed the under layer back into the outline
+            for gv in np.unique(pl):
+                ix = np.where(pl == gv)[0]
+                c0[ix] = ix[clump_index(cr[ix], P['clump1']['mm'], 911)]
+                c1[ix] = ix[clump_index(cr[ix], P['clump2']['mm'], 921)]
         cut[np.unique(c0)] = 0.0
         for k, key in enumerate(('clump1', 'clump2')):
             at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
-            at.data.foreach_set('value', (c0 if k == 0 else clump_index(cr, P[key]['mm'], 921)).astype(np.int32))
+            at.data.foreach_set('value', (c0 if k == 0 else c1).astype(np.int32))
         # h67 (John: "fix the spiky back"). On the back the lock clump (24 mm gathered fully to a point, h52's front locks
         # from layered2.png) turned every layer's end into a spike. The back of a long layered cut is point-cut to soft
         # ends and keeps its weight at the perimeter (Sam Villa's long layering; hairfinder "How to layer long hair"),

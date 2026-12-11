@@ -237,9 +237,15 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     Y = np.r_[t1 * np.sin(a), rise * np.sin(a) + Rb * (np.cos(ph) - np.cos(a))]
     arc = np.interp(s_, X, Y, right=np.inf) if len(X) > 1 else np.full(len(s_), np.inf)
     hh = np.minimum(ht, arc)
-    P = S + off * hh[:, None]
-    l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-    return round_turns(P[l <= L + 1e-9])
+    # v24 (John chose "Both: lengths and under layer"; read the updo): the updo's volume is a separate under layer under
+    # the combed cap and guides spread through the volume ("full of hair, not a skin of locks", blender/hair/updo). So
+    # each guide is drawn at UNDER_F of its height too: the same comb, lower in the stack, its own guide group in build.py.
+    out = []
+    for f in UNDER_F:
+        P = S + off * (f * hh)[:, None]
+        l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        out.append(round_turns(P[l <= L + 1e-9]))
+    return out
 
 
 PART_DEG = 72.0
@@ -283,6 +289,9 @@ def tri_w(r0):
 SEC_BANG, SEC_TOP, SEC_CROWN, SEC_SIDE, SEC_BACK, SEC_NAPE = range(6)
 SEC_BASE_DEG = {SEC_BANG: 90.0, SEC_TOP: 135.0, SEC_CROWN: 90.0, SEC_SIDE: 90.0, SEC_BACK: 45.0, SEC_NAPE: 45.0}
 SIDE_BACK_DEG = 45.0
+UNDER_F = (1.0, 0.67, 0.33)   # v24: the outer guide and two under layers, evenly through the depth (the updo's sunflower
+                              # spreads its guides evenly through the section). EXPERIMENTAL count
+Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, LONG_MM = 55.0, -220.0, 10.0, 600.0
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
 
 
@@ -439,6 +448,18 @@ def main():
     SEC[fr & (dh < FACE_FRAME_MM)] = SEC_SIDE
     d['section'] = SEC
 
+    # v24: front lengths as a face frame is cut. h83's front lengths ran the wrong way (median tip z -51 for roots at the
+    # hairline, +32 at 10-20 mm back, +47 at 20-40 mm back: shoulder-diag-v23.png), so only a thin row of long hair crossed
+    # the shoulder (3,080 rendered points at z -50..-75 in front of the body against 6,000 above). The face frame's
+    # shortest piece is the small one beside the face, "between the cheekbone and the jawline", and the pieces behind it
+    # are over-directed forward to it, so they grow to the full length (Sam Villa, long layering and face framing).
+    # Z_FRAME_MM: halfway between the eye meshes' lower edge (z 105) and the chin (z 8), DERIVED. Z_PERIM_MM: the front
+    # perimeter, the long front guides' tips (p10 -233) and the render's front points (about -200), MEASURED.
+    # FRAME_DEPTH_MM EXPERIMENTAL.
+    front_nb = (Rm[:, 1] < SM.EAR_Y_MM) & (SEC != SEC_BANG)
+    ztip = np.where(front_nb, Z_FRAME_MM + (Z_PERIM_MM - Z_FRAME_MM) * np.clip(dh / FRAME_DEPTH_MM, 0, 1), np.nan)
+    key.append(['v24', Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, list(UNDER_F)])
+
     def build():
         out = {}
         for i in range(len(G)):
@@ -446,14 +467,25 @@ def main():
                 continue
             g = G[i][~np.isnan(G[i][:, 0])]
             L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()
-            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back, SEC[i])
+            if np.isfinite(ztip[i]):
+                L = max(L, LONG_MM * MM)
+            ps = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back, SEC[i])
+            if np.isfinite(ztip[i]):
+                cut = [np.argmax(p[:, 2] * MMS < ztip[i]) if (p[:, 2] * MMS < ztip[i]).any() else len(p) for p in ps]
+                ps = [p[:max(c, 3)] for p, c in zip(ps, cut)]
+            out[i] = ps
         return out
     S = SC.cached(a.cache, 'smooth', key, build)
-    m = max(len(c) for c in S.values()); A = np.full((len(G), m, 3), np.nan)
+    nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
+    A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):
-        c = S[i] if i in S else G[i][~np.isnan(G[i][:, 0])]
-        A[i, :len(c)] = c
+        for k in range(nl):
+            c = S[i][k] if i in S else G[i][~np.isnan(G[i][:, 0])]
+            A[k * len(G) + i, :len(c)] = c
     d['guides'] = A * GD.M_PER_HH
+    d['src'] = np.tile(np.arange(len(G)), nl); d['depth_layer'] = np.repeat(np.arange(nl), len(G))
+    for kk in ('part', 'side', 'roots', 'section'):
+        d[kk] = np.concatenate([d[kk]] * nl)
     os.makedirs(a.out, exist_ok=True); np.savez_compressed(os.path.join(a.out, 'guides.npz'), **d)
     print(json.dumps(dict(guides=len(S), seconds=round(time.time() - t0, 1))))
 
