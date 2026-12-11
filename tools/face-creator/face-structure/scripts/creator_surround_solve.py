@@ -314,11 +314,17 @@ rep['spacing_before'] = spacing(V5); rep['spacing_after'] = spacing(V6); rep['re
 # Every skin point in the band or the fill then takes the field's depth at its own place (cubic sampling), keeping the places
 # stages 3 and 6 gave it. Stages 2 to 6 now only decide where points sit; this stage decides the surface.
 P.setdefault('FRS', 0.2)
-k7 = fhash(f6, REF, {k: P[k] for k in ('D0', 'CORNER0', 'CORNER1', 'MED0', 'MED1', 'SOFT0', 'SOFT1', 'NB', 'NSKIN', 'FRS')}, 'field5'); f7 = os.path.join(CACHE, 'field_' + k7 + '.npz'); t = time.time()
+# EXPERIMENTAL, off by default (FRAME 0): the frame fit (John, Dec 11: 'fit the features to the eyes'). The eye is the Reference's, so the brow ridge, the nose root and the
+# under-eye that frame it must come from the same face: sculpting sets brow, nose and cheek as 'a strong setting' the eye sits in.
+# G is the large-form difference between the Reference's frame and this head's (Gaussian low-pass, FRAME_SIG mm: forms over about
+# twice that carry across, skin detail does not), known FRAME_IN mm inside the Reference's coverage, zero FRAME_OUT mm outside it
+# (the flat forehead, the cheek), bi-harmonic between; the raster ends on the midline, where its natural border mirrors the field.
+P.setdefault('FRAME', 0.0); P.setdefault('FRAME_SIG', 3.0); P.setdefault('FRAME_IN', 4.0); P.setdefault('FRAME_OUT', 12.0)
+k7 = fhash(f6, REF, {k: P[k] for k in ('D0', 'CORNER0', 'CORNER1', 'MED0', 'MED1', 'SOFT0', 'SOFT1', 'NB', 'NSKIN', 'FRS', 'FRAME', 'FRAME_SIG', 'FRAME_IN', 'FRAME_OUT')}, 'field7'); f7 = os.path.join(CACHE, 'field_' + k7 + '.npz'); t = time.time()
 if os.path.exists(f7): d = np.load(f7); V7 = d['V7']; rep['field'] = json.loads(str(d['rep'])); rep['stages']['field'] = 'cached'
 else:
     Lw0 = (V0[lash[0]] - BALL[:3])[:, :2]; R1 = reference(REF, 1.0); kref = np.ptp(Lw0[:, 0]) / np.ptp(R1['lip'][:, 0]); Rf = reference(REF, kref)
-    V7 = V5.copy(); rf = {}; rs = P['FRS']; X0, X1, Y0, Y1 = -38.0, 38.0, -34.0, 32.0; Wf = int(round((X1 - X0) / rs)); Hf = int(round((Y1 - Y0) / rs))
+    V7 = V5.copy(); rf = {}; rs = P['FRS']; X0, X1, Y0, Y1 = -float(abs(BALL[0])), 48.0, -42.0, 46.0; Wf = int(round((X1 - X0) / rs)); Hf = int(round((Y1 - Y0) / rs))
     gx, gy = np.meshgrid(X0 + (np.arange(Wf) + 0.5) * rs, Y0 + (np.arange(Hf) + 0.5) * rs); GP = np.c_[gx.ravel(), gy.ravel()]
     cell = lambda xy: [(xy[:, 1] - Y0) / rs - 0.5, (xy[:, 0] - X0) / rs - 0.5]
     used = np.zeros(nw, bool); used[F.ravel()] = True; sk = np.zeros(nw, bool); ring_of = np.full(nw, -1)
@@ -359,9 +365,16 @@ else:
         pr = tps(GP); wl = ss(P['SOFT0'], P['SOFT1'], dd) * ss(0.0, -1.5, GP[:, 1] - np.interp(GP[:, 0], bw[0][:, 0], bw[0][:, 1]))
         Zt = samp(Rf['Z'], pr) * (1 - wl) + samp(Rf['Z2'], pr) * wl + Of; cov = samp(Rf['cover'].astype(float), pr) > 0.5
         tx = (GP[:, 0] - Lw[:, 0].min()) / np.ptp(Lw[:, 0]); wc = ss(P['MED0'], P['MED1'], tx) * ss(1 - P['CORNER0'], 1 - P['CORNER1'], tx)
+        # the frame fit
+        okr = ok0; insR = inside.reshape(Hf, Wf); covR = cov.reshape(Hf, Wf) & okr; Mk = covR & ~insR & (dd.reshape(Hf, Wf) > P['D0']); fsg = P['FRAME_SIG'] / rs
+        den = ndimage.gaussian_filter(Mk.astype(float), fsg); Gs = ndimage.gaussian_filter(np.where(Mk, (Zt - H0f.ravel()).reshape(Hf, Wf), 0.0), fsg) / np.maximum(den, 1e-6)
+        Mc = ndimage.binary_fill_holes(covR | insR); dIn = ndimage.distance_transform_edt(Mc) * rs; dOut = ndimage.distance_transform_edt(~Mc) * rs
+        kn = (dIn >= P['FRAME_IN']) & (den >= 0.2) & Mk; zr_ = dOut >= P['FRAME_OUT']; zr_[0] = True; zr_[-1] = True; zr_[:, -1] = True
+        G = np.where(kn, Gs, 0.0).ravel(); gi_ = np.nonzero(~(kn | zr_).ravel())[0]; gk_ = np.nonzero((kn | zr_).ravel())[0]
+        G[gi_] = spl.splu(A3[gi_][:, gi_].tocsc()).solve(-A3[gi_][:, gk_] @ G[gk_]); G = G.reshape(Hf, Wf) * P['FRAME'] * ss(1.0, P['D0'], dd).reshape(Hf, Wf); H0f = H0f + G      # (none at the lash line: where the band keeps this head's own corner, the corner stays on its lash line)
         band = (dd <= P['D0']) & cov; Zk = H0f.ravel().copy(); Zk[band] = (H0f.ravel() + (Zt - H0f.ravel()) * wc)[band]
         # the fill's zone: where stages 2 and 5 were free, outside the band, as a region of the raster
-        svi = np.nonzero(sk & (Q5[:, 2] > -30) & (np.abs(Q5[:, 0]) < 45) & (np.abs(Q5[:, 1]) < 45) & (V5[:, 0] * s > 1.0))[0]; fz = (free | freeA)[svi]
+        svi = np.nonzero(sk & (Q5[:, 2] > -30) & (np.abs(Q5[:, 0]) < 50) & (np.abs(Q5[:, 1]) < 50) & (V5[:, 0] * s > -1e-6))[0]; fz = (free | freeA)[svi]
         dn, nn = cKDTree(Q5[svi][:, :2]).query(GP); zone = (fz[nn] & (dn < 1.5) & ~band & ~inside & ok0.ravel()).reshape(Hf, Wf)
         zone = ndimage.binary_opening(ndimage.binary_closing(zone, iterations=3), iterations=3) & ~band.reshape(Hf, Wf) & ~inside.reshape(Hf, Wf) & ok0
         zone = ndimage.binary_fill_holes(zone | band.reshape(Hf, Wf) | inside.reshape(Hf, Wf)) & ~band.reshape(Hf, Wf) & ~inside.reshape(Hf, Wf) & ok0      # (no slivers of the old surface left between the band and the fill)
@@ -374,10 +387,11 @@ else:
         inb = (pts[:, 0] > X0 + 1) & (pts[:, 0] < X1 - 1) & (pts[:, 1] > Y0 + 1) & (pts[:, 1] < Y1 - 1)      # (inside the raster: past it the look-up would clamp to its border)
         tk = inA & inb & outl & (fz | (rg >= 0)) & ((rg < 0) | (rg <= P['NSKIN'] - 2)); znew = ndimage.map_coordinates(Zf, cell(pts), order=3, mode='nearest')
         wz = ss(0.3, 0.9, d2) * tk      # (the last 0.9 mm to the lash line keeps stage 4's depth: nearest is the lash point itself there)
-        V7[svi, 2] = V5[svi, 2] + (znew + C[2] - V5[svi, 2]) * wz
+        gadd = ndimage.map_coordinates(G, cell(pts), order=3, mode='nearest') * ((pts[:, 0] < X1) & (pts[:, 1] > Y0) & (pts[:, 1] < Y1) & outl & ((rg < 0) | (rg <= P['NSKIN'] - 2)))
+        V7[svi, 2] = V5[svi, 2] + gadd * (1 - wz) * ss(0.3, 0.9, d2) + (znew + C[2] - V5[svi, 2]) * wz      # (off the band and the fill, the held face moves by the frame fit alone)
         mv = np.abs(V7[svi, 2] - V5[svi, 2])[tk]
-        rf[s] = dict(zone_cells=int(zone.sum()), band_cells=int(band.sum()), points=int(tk.sum()), dz_p50=float(np.median(mv)), dz_p95=float(np.percentile(mv, 95)), dz_max=float(mv.max()), offset_range=[float(off.min()), float(off.max())])
-        if s == 1: np.savez_compressed(DBG.replace('.npz', '_field.npz'), Zf=Zf, H0=H0f, zone=zone, band=band.reshape(Hf, Wf), Of=Of.reshape(Hf, Wf), ext=[X0, X1, Y0, Y1, rs])
+        rf[s] = dict(zone_cells=int(zone.sum()), band_cells=int(band.sum()), points=int(tk.sum()), dz_p50=float(np.median(mv)), dz_p95=float(np.percentile(mv, 95)), dz_max=float(mv.max()), offset_range=[float(off.min()), float(off.max())], frame_range=[float(G.min()), float(G.max())], frame_cells=int(len(gi_)))
+        if s == 1: np.savez_compressed(DBG.replace('.npz', '_field.npz'), Zf=Zf, H0=H0f, G=G, zone=zone, band=band.reshape(Hf, Wf), Of=Of.reshape(Hf, Wf), ext=[X0, X1, Y0, Y1, rs])
     rep['field'] = rf; np.savez_compressed(f7, V7=V7, rep=json.dumps(rf)); rep['stages']['field'] = round(time.time() - t, 1)
 V5r = V5; V5 = V7
 Vn = V5[inv]
