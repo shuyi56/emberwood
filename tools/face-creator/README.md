@@ -76,3 +76,13 @@ Reference eye's lid shape inside 9.4 mm, and that change carried into the face a
     git show 73d5032:tools/face-creator/face-creator.html > face-creator.html
     python3 apply-baseline-lids.py face-creator.html && python3 apply-undereye-carry.py face-creator.html
     python3 apply-surround-solve.py face-creator.html face-structure/surround_bl.json
+
+### The caruncle and the inner corner (John 2026-12-11)
+
+The builder's caruncle was a 4.8 x 5.1 mm sheet cut to fit exactly inside the opening: the lids covered 3% of it, the Reference's
+60%. Now the Reference's own caruncle is seated in her corner (`face-structure/scripts/creator_caruncle_fit.py`, data in
+`face-structure/caruncle_ref.json`, page patch `apply-reference-caruncle.py`): through the lash-line map the lids use, its depth over
+her ball as the Reference seats it, tucked 0.4 mm behind lid and nose-wall skin, tinted pink over its visible wedge. The lids'
+medial corner takes the Reference's depth too (`MED0`/`MED1`, ramp 0 to 0.16 of the eye width; 0.06 left a crease line down from
+the corner). Rebuild the page with `./build_page.sh face-structure/surround_bl.json face-structure/caruncle_ref.json`.
+Dirt and oil (blotch, oil, sunspots, moles) default to 0 (`apply-clean-skin.py`).

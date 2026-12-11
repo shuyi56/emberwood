@@ -29,7 +29,7 @@ from scipy.interpolate import RBFInterpolator
 from skimage import measure
 BASE, OUT, DBG = sys.argv[1:4]
 REF = os.environ.get('SURROUND_REF', '/mnt/project-files/face-sculpt-study/eye-build/reference_eye_joined.npz')
-P = dict(D0=9.4, D0A=11.0, BALL0=1.5, BALL1=6.0, CORNER0=0.03, CORNER1=0.2, SOFT0=1.5, SOFT1=3.0, EDGE_MIN=0.45, FAIR=0.0, NS=300, RELAY0=1, RELAY1=21, RELAY_N=200, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, MARGIN=4.0, NB=240, NSKIN=26, DQ=0.002)
+P = dict(D0=9.4, D0A=11.0, BALL0=1.5, BALL1=6.0, CORNER0=0.03, CORNER1=0.2, MED0=0.0, MED1=0.16, SOFT0=1.5, SOFT1=3.0, EDGE_MIN=0.45, FAIR=0.0, NS=300, RELAY0=1, RELAY1=21, RELAY_N=200, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, MARGIN=4.0, NB=240, NSKIN=26, DQ=0.002)
 P.update(json.loads(os.environ.get('SURROUND_P', '{}')))
 CACHE = os.environ.get('SURROUND_CACHE', '/mnt/project-files/face-sculpt-study/cache/creator_surround/'); os.makedirs(CACHE, exist_ok=True)
 def fhash(*parts):
@@ -199,7 +199,10 @@ else:
     VA = V3; VA[fr] = bp_; np.savez_compressed(f3, VA=VA); rep['stages']['project'] = round(time.time() - t, 1)
 Vbase = V; V = VA
 # ---- stage 4: the Reference eye's lids ----
-kl = fhash(f3, REF, {k: P[k] for k in ('D0', 'BALL0', 'BALL1', 'CORNER0', 'CORNER1', 'SOFT0', 'SOFT1', 'EDGE_MIN', 'NB', 'NSKIN')}, 'lids12'); fl = os.path.join(CACHE, 'lids_' + kl + '.npz'); t = time.time()
+# (MED0/MED1: the ramp in from the MEDIAL corner only, 0 to 0.16 of the eye's width, 4 mm (0.06 left a crease line down from the corner), against the lateral corner's 3.8 mm. John 2026-12-11,
+# caruncle: the lids must lie over the caruncle, so the inner corner takes the Reference's depth too; the corner pits that rejection 627 found
+# were at the lateral side.)
+kl = fhash(f3, REF, {k: P[k] for k in ('D0', 'BALL0', 'BALL1', 'CORNER0', 'CORNER1', 'MED0', 'MED1', 'SOFT0', 'SOFT1', 'EDGE_MIN', 'NB', 'NSKIN')}, 'lids12'); fl = os.path.join(CACHE, 'lids_' + kl + '.npz'); t = time.time()
 if os.path.exists(fl): d = np.load(fl); VL = d['VL']; rep['lids'] = json.loads(str(d['rep'])); rep['stages']['lids'] = 'cached'
 else:
     # The Reference eye was built round a 14.04 mm ball with a 23 mm opening; this head has a 12 mm ball (life) and a wider
@@ -214,7 +217,7 @@ else:
         src = np.r_[at(aw, tt), at(bw, tt[1:-1]), 40 * np.c_[np.cos(an), np.sin(an)]]; dst = np.r_[at(ar, tt), at(br, tt[1:-1]), 40 * np.c_[np.cos(an), np.sin(an)]]
         tps = RBFInterpolator(src, dst, kernel='thin_plate_spline', smoothing=1e-3); pr = tps(Q[:, :2])
         Lz = (V[inv[li]] - C)[:, 2]; L3 = resample(np.c_[Lw, Lz][:, [0, 1]], 2400); sA = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[Lw, Lw[:1]], axis=0), axis=1))]; Ldz = np.interp(np.linspace(0, sA[-1], 2400, endpoint=False), sA, np.r_[Lz, Lz[:1]])
-        Ld = L3; dd, jn = cKDTree(Ld).query(Q[:, :2]); tx = (Q[:, 0] - Lw[:, 0].min()) / np.ptp(Lw[:, 0]); wc = ss(P['CORNER0'], P['CORNER1'], tx) * ss(1 - P['CORNER0'], 1 - P['CORNER1'], tx)      # (by the point's own place across the eye, a 3.8 mm ramp in from each corner: the corners stay the builder's, the Reference's corner pits lie elsewhere; a ramp by the nearest lash point turned in under 1 mm and left a ridge)
+        Ld = L3; dd, jn = cKDTree(Ld).query(Q[:, :2]); tx = (Q[:, 0] - Lw[:, 0].min()) / np.ptp(Lw[:, 0]); wc = ss(P['MED0'], P['MED1'], tx) * ss(1 - P['CORNER0'], 1 - P['CORNER1'], tx)      # (by the point's own place across the eye, a 3.8 mm ramp in from each corner: the corners stay the builder's, the Reference's corner pits lie elsewhere; a ramp by the nearest lash point turned in under 1 mm and left a ridge)
         outside = ~mpath.Path(Lw).contains_points(Q[:, :2]); dd = np.where(outside, dd, 0.0)
         # depth is carried relative to the lash line: this head's lid builder seats the lash line on this head's ball (the
         # Reference's ball is 14.04 mm against 12, so depths over the ball or from its front pole do not carry: at the
