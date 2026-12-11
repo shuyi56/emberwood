@@ -4,10 +4,11 @@
 # stages are cached, so an unchanged baseline costs the dump alone) and the tables in face-structure/ are replaced.
 # The page refuses a table whose baseline checksum is not its own (console: STALE TABLE), so run this after any change
 # to the baseline eye, lids or grid.
+# EYE_DEPTH=2.6 ./build_page.sh  brings the baseline globe that many mm forward (EXPERIMENTAL, off by default: apply-eye-depth.py).
 set -e; cd "$(dirname "$0")"
 base() {
   git show 73d5032:tools/face-creator/face-creator.html > face-creator.html
-  python3 apply-baseline-lids.py face-creator.html >/dev/null; python3 apply-undereye-carry.py face-creator.html >/dev/null; python3 apply-reference-opening.py face-creator.html >/dev/null
+  python3 apply-baseline-lids.py face-creator.html >/dev/null; python3 apply-undereye-carry.py face-creator.html >/dev/null; [ -n "$EYE_DEPTH" ] && python3 apply-eye-depth.py face-creator.html "$EYE_DEPTH" >/dev/null; python3 apply-reference-opening.py face-creator.html >/dev/null
 }
 T="$1"; C="$2"
 if [ -z "$T" ]; then

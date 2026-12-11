@@ -147,6 +147,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Face flow (brow-to-mouth lines against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/face_flow.py` |
 | Shadow trace (the shade's line from brow to wing against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/shadow_trace.py` |
 | Plane breaks (the chisel read from tone: corner place, edge width, climb onto the cheek) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/plane_breaks.py` |
+| Eye depth (cornea against the brow, the under-eye rim and the outer rim, with the published soft-tissue numbers; globe size) | gauge | face | numpy, scipy | PR #112: `gauges/face/eye_depth_gauge.py` |
 | Clay and key matcap views of creator heads | gauge | face | node, Playwright | main: `gauges/face/render_clay.cjs` |
 | Eye shape (the opening and the lids' fit on the ball, in mm against norms; close eye views) | gauge | face | node, Playwright | main: `gauges/face/eye_measure.cjs`, `eye_views.cjs` |
 | Hair surface check | gauge | hair | Blender | main: `gauges/hair/hair_check.py`; PR #27 has a newer copy in `tools/render-review/hair_check.py` |
