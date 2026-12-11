@@ -691,6 +691,73 @@ def finish_frame(S, sdf):
                      flick_deg=[round(float(np.min(angs)), 1), round(float(np.max(angs)), 1)])
 
 
+def under_trace(S, sdf):
+    """The layer right under the bangs on John's traces (UNDER_TRACE): from UNDER_LEAD_MM above a trace's top, each
+    lock pursues its trace (z -> |x|), turning at most at the worn radius, to the trace's end; kept off the skin."""
+    import hashlib
+    out = {}; dev = []
+    h = MM; kmax = h / (BANG_WORN_R_MM * MM)
+    # the right side's inner half (nearest the face at the bang ends) takes the inner trace
+    def xat(P, z):
+        k = np.where(P[:, 2] * MMS < z)[0]; return abs(P[k[0], 0]) * MMS if len(k) else np.inf
+    right = sorted([i for i in S if S[i][0][0, 0] > 0], key=lambda i: xat(S[i][0], 130.0))
+    inner = set(right[:len(right) // 2])
+    def yat(P, z):
+        k = np.where(P[:, 2] * MMS < z)[0]; return P[k[0], 1] * MMS if len(k) else np.inf
+    for i, ps in S.items():
+        sx = np.sign(ps[0][0, 0]) or 1.0
+        if yat(ps[0], 130.0) > -30.0:
+            # round 4: a lock that hangs behind the ear (y > -30 at z 130) is not under the bangs: left as hung
+            out[i] = ps; continue
+        tr_ = np.array(UNDER_TRACE_L if sx < 0 else (UNDER_TRACE_RI if i in inner else UNDER_TRACE_RO), float)
+        zt, xt = tr_[::-1, 0], tr_[::-1, 1] * UNDER_X_SCALE
+        # round 3: a smooth curve through his points (natural cubic spline in z): read straight between them the lock
+        # broke at every digitised point (bend radius 1.5-5 mm at z -7, -21, -80)
+        from scipy.interpolate import CubicSpline
+        xs_ = CubicSpline(zt, xt, bc_type='natural')
+        ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(ps[0][0]) * 1e6).astype(np.int64).tobytes()).digest()[8:12], 'little'))
+        off = UNDER_FAN_MM * (2 * ur.random() - 1)
+        res = []
+        for P in ps:
+            # round 2: laid ON the trace, not pursued. Pursued at the worn radius the lock lagged the trace by 30-40 mm
+            # of height (widest at z -50 against the trace's -7, the left tips at |x| 81 against 36). A comb lays the
+            # lock along the drawn line; above the trace's top it eases in from its own hung path over UNDER_LEAD_MM.
+            ztop = zt[-1]; zs = P[:, 2] * MMS
+            hi = np.where(zs < ztop + UNDER_LEAD_MM)[0]
+            if len(hi) == 0 or hi[0] < 2:
+                res.append(P); continue
+            Q = P[:hi[0]]; pts = []
+            zq = np.arange(zs[hi[0]], zt[0] - 1e-6, -0.5)
+            ordz = np.argsort(zs[hi[0]:])
+            for z in zq:
+                # the hung path's own place at z (its last point below its tip)
+                if z >= zs[hi[0]:].min():
+                    hx = np.interp(z, zs[hi[0]:][ordz], P[hi[0]:, 0][ordz]); hy = np.interp(z, zs[hi[0]:][ordz], P[hi[0]:, 1][ordz])
+                else:
+                    hx, hy = P[-1, 0], P[-1, 1]
+                tx = sx * (float(xs_(min(z, ztop))) + off) * MM
+                w = float(np.clip((ztop + UNDER_LEAD_MM - z) / UNDER_LEAD_MM, 0, 1)); w = w * w * (3 - 2 * w)
+                p = np.array([(1 - w) * hx + w * tx, hy, z * MM])
+                d1, g1 = HR._sample(sdf, p[None])
+                if d1[0] < HANG['clear_mm'] * MM:
+                    p = p + g1[0] / (np.linalg.norm(g1[0]) + 1e-12) * (HANG['clear_mm'] * MM - d1[0])
+                pts.append(p)
+            Xn = np.r_[Q, np.array(pts).reshape(-1, 3)]
+            # the skin push (the trace's |x| 57 at z 79 lies on this head's cheek, 63 wide) leaves corners: relax the
+            # redrawn part (Laplacian, the hung part and the tip held), pushing off the skin after each pass
+            k0 = len(Q) - 1
+            for _ in range(UNDER_RELAX):
+                Xn[k0 + 1:-1] = 0.5 * Xn[k0 + 1:-1] + 0.25 * (Xn[k0:-2] + Xn[k0 + 2:])
+                d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                Xn[k0:] = Xn[k0:] + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn)
+            zz = Xn[:, 2] * MMS; m = (zz < zt[-1]) & (zz > zt[0])
+            if m.any():
+                dev.append(np.abs(np.abs(Xn[m, 0]) * MMS - (xs_(zz[m]) + off)).max())
+        out[i] = res
+    return out, dict(locks=len(out), inner_right=len(inner), trace_dev_mm=[round(float(v), 1) for v in np.percentile(dev, [50, 90, 100])] if dev else [])
+
+
 def under_bang(S, sdf):
     """The layer right under the bangs (UNDER_BANG): the hung lock lengthened along the fall field to UNDER_TURN_MM,
     then turned in at the worn radius toward UNDER_IN_DEG, combed onto the chest, to UNDER_TIP_MM."""
@@ -938,6 +1005,24 @@ UNDER_BANG = True
 # UNDER_TURN_MM, the photo's mean turn height, where it turns in at the worn radius to UNDER_IN_DEG, combed onto the
 # chest, to UNDER_TIP_MM. The left/right difference is the photo's asymmetry; the means are used here.
 UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG = -56.0, -97.0, 32.0
+# round 4 (John drew the locks on layered2, "build those inner layer curving locks now", "the hair right below the
+# bangs"): his traces, digitised off diag-v44b's mm axis (1.4 px/mm; (z, |x|) in mm, MEASURED from his drawing). Each
+# lock leaves the face's side under the bang ends, fans out to its widest at the chin and curves back in at the
+# shoulders. The image's left is the model's -x. On the right he drew two: the S (outer) and an inner lock that hugs
+# the face down to the neck. The two sides differ as he drew them: that is the asymmetry.
+UNDER_TRACE = True
+UNDER_TRACE_L = [(79, 57), (64, 64), (50, 73), (36, 86), (21, 94), (7, 100), (-7, 103), (-21, 96), (-36, 87), (-57, 77), (-75, 63), (-86, 49), (-93, 36)]
+UNDER_TRACE_RO = [(104, 51), (86, 59), (64, 66), (50, 76), (36, 91), (21, 107), (7, 116), (-7, 118), (-21, 114), (-36, 102), (-50, 86), (-64, 73)]
+UNDER_TRACE_RI = [(104, 51), (86, 59), (64, 66), (50, 61), (29, 61), (14, 57), (0, 50), (-16, 43)]
+UNDER_LEAD_MM = 100.0    # the redraw starts this far above the trace's top so the lock can come in to it (EXPERIMENTAL;
+                         # round 4: 60 swung the locks in by 38 mm and out again above the trace, an S at the temple)
+# round 4: widths in the face's unit. The traces' heights are in the hairline-chin unit, but layered2's mannequin face is
+# narrower: 56 mm half-width at the cheek against this head's 63 (MEASURED), so the trace's top (|x| 57) lay on the
+# cheek and the skin push bent the locks there. |x| is scaled by the face widths' ratio.
+UNDER_X_SCALE = 63.0 / 56.0
+UNDER_LOOK_MM = 15.0     # pursuit lookahead along the trace (EXPERIMENTAL)
+UNDER_RELAX = 200       # smoothing passes on the redrawn part (0.5 mm nodes: about 10 mm of reach; EXPERIMENTAL)
+UNDER_FAN_MM = 6.0       # each lock's own offset across the layer, +/- (EXPERIMENTAL), seeded by its root
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
@@ -1237,7 +1322,11 @@ def main():
             ub = [i for i in fw if np.isfinite(ztip[i]) and dh[i] < FRAME_DEPTH_MM and R[i][1] * MMS < -30.0
                   and S[i][0][-1, 2] * MMS > UNDER_TIP_MM]
             ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
-            UB_ = SC.cached(a.cache, 'under_bang', ukey, lambda: under_bang({i: S[i] for i in ub}, sdf))
+            if UNDER_TRACE:
+                ukey += [SC.fn_key(under_trace), UNDER_TRACE_L, UNDER_TRACE_RO, UNDER_TRACE_RI, UNDER_LEAD_MM, UNDER_LOOK_MM, UNDER_FAN_MM, UNDER_RELAX, UNDER_X_SCALE]
+                UB_ = SC.cached(a.cache, 'under_trace', ukey, lambda: under_trace({i: S[i] for i in ub}, sdf))
+            else:
+                UB_ = SC.cached(a.cache, 'under_bang', ukey, lambda: under_bang({i: S[i] for i in ub}, sdf))
             for i, ps in UB_[0].items():
                 S[i] = ps
             TM['under_bang'] = '%.1f s: %s' % (time.time() - t1, UB_[1])
