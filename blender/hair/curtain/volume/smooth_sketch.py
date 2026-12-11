@@ -548,6 +548,7 @@ BANG_HEAD_FALL = True
 BANG_PART_SPLIT = True
 BANG_ROOT_BEND = True
 BANG_OWN_LIFT = True
+BANG_LIFT_BY_DEPTH = False   # v41: tried, front arch 31 -> 36 deg only and a 13 mm root bend; off
 # v36: the comb lays the bang on the FOREHEAD only, above the eye meshes' top (z 129, MEASURED); below it the bang falls
 # free on the fall field (combed on down the face's side it was held in against the field's lean out)
 BANG_COMB_Z_MM = 129.0
@@ -672,7 +673,17 @@ def lift(S, k_leave, r0, L, dist_at, tr, part_end_y, sec):
         # diag-v38-forward-curve.png): the bangs rose 30 mm (p90 41) off the scalp in a 16-18 mm hook 10-30 mm from the
         # root, the top's thickness (curtain.jpg's 28-34 mm) rounded over the 19 mm brush. A combed bang is its own
         # hair's thickness, BANG_THICK_MM 6.6 (DERIVED, see v34), so it lies along the scalp's own curve to the hairline
+        T0 = T
         T = np.full(len(S), BANG_THICK_MM * MM)
+        if BANG_LIFT_BY_DEPTH:
+            # v41 (John: "how do the bangs more curves now its so linear now"): with every bang at 6.6 mm the front view
+            # lost its arch (heading range 146 -> 31 deg, bow 0.17 -> 0.08). The arch was the lift of the hair rooted
+            # back in the triangle rising over the hair in front of it; the side-view hook was the lift of the FRONT
+            # roots, whose scalp faces forward. A stack does both: hair rooted further back lies higher (Lee & Ko 2001,
+            # Yuksel 2009, as v09), so the lift grows from the bang's own thickness at the hairline row to the top's
+            # thickness at the triangle's apex (the section is "lifted at the roots", TYME), still over the worn radius
+            back = float(np.clip((r0[1] * MMS - TRI_CORNER_Y_MM) / (TRI_APEX_Y_MM - TRI_CORNER_Y_MM), 0, 1))
+            T = T + (T0 - T) * back
     # v09 (John chose "Rebuild as stacked layers"): the hair is a stack, not one shell. At a point a distance D = d0 + s
     # from the part (along the comb), the hairs passing it are rooted 0..D from the part; the one from the part lies on
     # top (at the photo's outline T), the one rooted here lies on the scalp, and those between are layered in order of

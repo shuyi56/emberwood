@@ -646,3 +646,11 @@ radius, rising 30 mm (p90 41) off the skin, the same in v35-v38.
   forward between z 200 and 110 (1 mm before v33) and only 27-41 mm out (51 before), packing against the bang's edge.
   They now leave sideways (FWD_PUSH_START_DEG 0) and never back. Forward run 15.6 -> 4.3 mm, outward 38.5 -> 46.5 mm.
   Temple scalp with no hair within 6 mm (both sides, |x| > 25) rose 211 -> 291: watch.
+
+## v41 (tried, off): bang lift by depth in the triangle
+
+John: "how do the bangs more curves now its so linear now". v39's low lift straightened the bangs seen from the front
+(heading range along a bang 146 -> 31 deg, bow 0.17 -> 0.08). Lift growing from 6.6 mm at the hairline row to the
+top's thickness at the apex (BANG_LIFT_BY_DEPTH) gave only 36 deg and a 13 mm root bend, so it is off. The front arch
+and the side hook are the same root rise seen from two views; next is to point that rise up and out instead of along
+the forward-facing scalp normal.

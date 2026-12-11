@@ -1,6 +1,6 @@
 import numpy as np, json, matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 from scipy.spatial import cKDTree
-vers=[('v38','/tmp/w/v38cr.npz'),('v39a','/tmp/w/v39r.npz'),('v39','/tmp/w/v39br.npz')]
+vers=[('v38','/tmp/w/v38cr.npz'),('v40','/tmp/w/v40r.npz'),('v41','/tmp/w/v41r.npz')]
 def rs(g,st=1.0):
     s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(g,axis=0),axis=1))];t=np.arange(0,s[-1],st);return np.array([np.interp(t,s,g[:,k]) for k in range(3)]).T
 fig,ax=plt.subplots(3,4,figsize=(24,17)); out={}
@@ -30,5 +30,5 @@ for r,(nm,f) in enumerate(vers):
     out[nm]=dict(max_standoff_mm_p50_p90=np.percentile(dome,[50,90]).round(1).tolist(),turn_first_20mm_deg_p50=float(np.median(turn20).round()),
                  tightest_radius_mm_p10_p50=np.percentile(rmin,[10,50]).round(0).tolist(),tightest_at_mm_from_root_p50=float(np.median(sfirst)),
                  leaves_skin_at_mm_p50=float(np.median(leave)))
-plt.tight_layout(); plt.savefig('/mnt/project-files/hair-rebuild/curtain-bangs/foundations-v/diag-v39-forward-curve.png',dpi=60)
+plt.tight_layout(); plt.savefig('/mnt/project-files/hair-rebuild/curtain-bangs/foundations-v/diag-v41-forward-curve.png',dpi=60)
 print(json.dumps(out,indent=1))
