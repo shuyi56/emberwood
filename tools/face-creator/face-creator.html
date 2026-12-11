@@ -3573,7 +3573,7 @@ function skinMaskOver(layer) {      // (a brow or lash layer's coverage, added t
 }
 var skinMaskTex = new THREE.CanvasTexture(skinMaskCanvas); skinMaskTex.anisotropy = 4;
 var skinU = { skinT0: { value: null }, skinT1: { value: null }, skinT2: { value: null }, skinMask: { value: skinMaskTex }, skinBaked: { value: 0 },
-  skinLayers: { value: 1 }, skinDebug: { value: 0 }, skinVeins: { value: 1 }, skinSpots: { value: 1 }, skinMoles: { value: 1 }, skinPores: { value: 1 },
+  skinLayers: { value: 1 }, skinDebug: { value: 0 }, skinVeins: { value: 1 }, skinSpots: { value: 1 }, skinMoles: { value: 1 }, skinPores: { value: 1 }, skinBlem: { value: 1 }, skinOil: { value: 1 },
   skinWrapRGB: { value: new THREE.Vector3() }, skinBounceDir: { value: new THREE.Vector3(0, -1, 0) }, skinBounceCol: { value: new THREE.Vector3() },
   lipMap: { value: null }, lipWrap: { value: new THREE.Vector3(1, 1, 1) }, lipCoat: { value: new THREE.Vector4() }, lipCoatBump: { value: 0 }, lipBaseSpec: { value: 1 } };
 /* the bounce: views.py's warm area light from below, at its share of the key's light on the head (energy over the
@@ -3590,7 +3590,7 @@ function skinLayersShader(sh) {
   Object.keys(skinU).forEach(function (k) { sh.uniforms[k] = skinU[k]; });
   sh.vertexShader = 'attribute vec2 skinWrap;\nattribute vec2 skinZones;\nvarying vec2 vSkinWrap;\nvarying vec2 vSkinZones;\n' +
     sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSkinWrap = skinWrap; vSkinZones = skinZones;');
-  var pre = skinGlslConsts() + 'uniform sampler2D skinT0, skinT1, skinT2, skinMask;\nuniform float skinBaked, skinLayers, skinVeins, skinSpots, skinMoles, skinPores;\n' +
+  var pre = skinGlslConsts() + 'uniform sampler2D skinT0, skinT1, skinT2, skinMask;\nuniform float skinBaked, skinLayers, skinVeins, skinSpots, skinMoles, skinPores, skinBlem, skinOil;\n' +
     'uniform vec3 skinWrapRGB, skinBounceDir, skinBounceCol;\nvarying vec2 vSkinWrap;\nvarying vec2 vSkinZones;\nfloat skHeld = 0.0, skPit = 0.0, skRough = 0.0, skLay = 0.0, skSh = 1.0;\n' +
     'uniform float skinDebug;\nvec3 skN0 = vec3(0.0, 0.0, 1.0); float skCav = 0.0;\n' + skinPoreGlsl() +
     'uniform sampler2D lipMap;\nuniform vec3 lipWrap;\nuniform vec4 lipCoat;\nuniform float lipCoatBump, lipBaseSpec;\nfloat skLip = 0.0, skMoist = 0.0;\n' +
@@ -3612,20 +3612,20 @@ function skinLayersShader(sh) {
     '    float shown = sk_ms(vSkinZones.y, 0.15, 0.6);',
     '    float veins = t0.a * shown * skinVeins;',
     '    vec3 vs = mix(SL_VEIN_SEEN_BLUE, SL_VEIN_SEEN_PURPLE, t1.r); vs = mix(vs, SL_VEIN_SEEN_GREEN, t1.g * 0.8);',
-    '    float spot = t2.r * (vSkinZones.x * 0.8 + 0.2) * SL_SUNSPOTS * skinSpots, mole = t2.g * SL_MOLES * skinMoles, blem = t2.b, fr = mk.r;',
+    '    float spot = t2.r * (vSkinZones.x * 0.8 + 0.2) * SL_SUNSPOTS * skinSpots, mole = t2.g * SL_MOLES * skinMoles, blem = t2.b * skinBlem, fr = mk.r;',
     '    vec3 c3 = mix(ep, SL_SUNSPOT, clamp(spot * 0.5, 0.0, 1.0));',
     '    c3 = mix(c3, SL_MOLE, clamp(mole * 0.92, 0.0, 1.0));',
     '    c3 = mix(c3, SL_BLEMISH, clamp(blem * 0.55, 0.0, 1.0));',
     '    float op = clamp(SL_EPIDERMIS_OPACITY + max(max(fr, max(spot * 0.6, mole)), blem * 0.7) * (1.0 - SL_EPIDERMIS_OPACITY), 0.0, 1.0);',
     '    vec3 comb = mix(layer1, c3, op);',
     '    comb = mix(comb, comb * vs, clamp(veins * SL_VEIN_SEEN, 0.0, 1.0));',
-    '    comb = mix(comb, SL_TONE_RED, t1.b * SL_TONE_DRIFT);',
-    '    comb = mix(comb, SL_TONE_YELLOW, t1.a * SL_TONE_DRIFT * 0.7);',
+    '    comb = mix(comb, SL_TONE_RED, t1.b * SL_TONE_DRIFT * skinBlem);',
+    '    comb = mix(comb, SL_TONE_YELLOW, t1.a * SL_TONE_DRIFT * 0.7 * skinBlem);',
     '    diffuseColor.rgb = mix(diffuseColor.rgb, comb, skLay * (skinDebug > 1.5 ? 0.0 : 1.0));',
     '    float pig = max(fr, max(spot * 0.5, mole));',
     '    skHeld = skLay * min(1.0, pig * SL_PIGMENT_HOLD);',      // (the pores are no longer held out of the scatter: see skinPoreGlsl)
     '    skCav = skLay * skPit * SL_PORES * skinPores;',
-    '    skRough = mix(SL_ROUGH_0, SL_ROUGH_1, t2.a);',      // (the pit's specular is occluded instead of roughened)
+    '    skRough = mix(0.78, mix(SL_ROUGH_0, SL_ROUGH_1, t2.a), clamp(skinOil, 0.0, 1.0));',      // (the pit's specular is occluded instead of roughened)
     '    }',
     '  }'
   ].join('\n');
@@ -7656,17 +7656,17 @@ function update() {
   // the layered skin (skin_layers.py's surface): its reflection, oil film and down in place of the sheen that stood in
   // for the scatter, which the wrapped light now carries (red reaching furthest, by Blender's radius)
   var SL = SKIN_LAYERS, lay = clamp(P.skinLayers, 0, 1);
-  skinU.skinLayers.value = lay; skinU.skinVeins.value = P.veins; skinU.skinSpots.value = P.sunspots; skinU.skinMoles.value = P.moles; skinU.skinPores.value = Math.min(1, P.texture);
+  skinU.skinLayers.value = lay; skinU.skinVeins.value = P.veins; skinU.skinSpots.value = P.sunspots; skinU.skinMoles.value = P.moles; skinU.skinPores.value = Math.min(1, P.texture); skinU.skinBlem.value = P.blotch; skinU.skinOil.value = P.oil;
   skinU.skinWrapRGB.value.set(1, 0.36, 0.18).multiplyScalar(SL.SSS_SCALE / SKIN_WRAP_RADIUS * P.sss * lay);
   var bk = SKIN_BOUNCE_W.share * key.intensity * lay; skinU.skinBounceCol.value.set(SKIN_BOUNCE_W.col[0] * bk, SKIN_BOUNCE_W.col[1] * bk, SKIN_BOUNCE_W.col[2] * bk);
-  skinMat.specularIntensity = lerp(0.55, 2 * SL.SPECULAR, lay);
-  skinMat.clearcoat = Math.max(SL.COAT[0] * lay, 1e-3); skinMat.clearcoatRoughness = SL.COAT[1];      // (never 0: the lips' top layer is the clearcoat)
+  skinMat.specularIntensity = lerp(0.55, 2 * SL.SPECULAR, lay) * (0.6 + 0.4 * Math.min(1, P.oil));
+  skinMat.clearcoat = Math.max(SL.COAT[0] * lay * Math.min(1, P.oil), 1e-3); skinMat.clearcoatRoughness = SL.COAT[1];      // (never 0: the lips' top layer is the clearcoat)
   var LL = LIP_LAYERS, ll = clamp(P.lipLayers == null ? 1 : P.lipLayers, 0, 1), gl_ = P.lipGloss, ls_ = P.lipstickAmt;
   skinU.lipWrap.value.set(lerp(1, LL.WRAP[0], ll), lerp(1, LL.WRAP[1], ll), lerp(1, LL.WRAP[2], ll));
   skinU.lipCoat.value.set(LL.COAT[0] * ll, LL.COAT[1] * ll, lerp(LL.COAT_ROUGH[0], 0.3, 0.6 * gl_ + 0.3 * ls_), lerp(LL.COAT_ROUGH[1], 0.1, gl_));
   skinU.lipCoatBump.value = LL.COAT_BUMP * ll; skinU.lipBaseSpec.value = lerp(1, LL.BASE_SPEC, ll);
   eyeGlow.value = clamp(P.milk == null ? 1 : P.milk, 0, 2);
-  skinMat.sheen = lerp(skinMat.sheen, SL.SHEEN[0], lay); skinMat.sheenRoughness = lerp(0.55, SL.SHEEN[1], lay);
+  skinMat.sheen = lerp(skinMat.sheen, SL.SHEEN[0], lay) * Math.min(1.5, P.oil); skinMat.sheenRoughness = lerp(0.55, SL.SHEEN[1], lay);
   skinMat.sheenColor.setRGB(lerp(1.0, 1, lay), lerp(0.42, 1, lay), lerp(0.32, 1, lay));
   hairMesh.visible = !!P.hair; hairExtras.forEach(function (m) { m.visible = !!P.hair; }); hairMat.color.set(P.hairTone); paintHair(); colourEars();
   if (window.__updateBeard) __updateBeard();      // (the facial hair, male.js)
