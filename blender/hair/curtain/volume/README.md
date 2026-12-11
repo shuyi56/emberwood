@@ -801,3 +801,19 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   (LAYER_UNDER_DEPTH), so it can run under the blue instead of being bent to stay beside it.
 - Tightest bends z 40..-130, p10 / p50: grey 12.6 / 18.5 -> 14.1 / 35.7 mm, blue 24.4 / 43.8 -> 24.7 / 54.5 mm. Grey inset
   unchanged (p50 -24.6 mm). 0 points inside the body.
+
+## v45m: the grey follows John's drawn line
+
+John drew a line on guidelines-v45l's front view ("Follow the lines", "of the blue there"): down beside the neck at
+|x| 87-89 mm from z 78 to z -10, then in over the collar to |x| 39 at z -118, the path the blue strands there take.
+It is digitised in `john_line_v45l.json` (calibrated on the sheet's panel titles, 1.2053 px/mm).
+
+`line_follow` (cached stage after `layer_cut`): each grey under-layer strand in front of the shoulder (y < -5) with
+|x| up to 95 mm at z -10 (fading over 15 mm beyond) keeps its place in the fan: its distance from a 20 mm floor off
+the middle is scaled by the line's at each height (ratio 0.93 at z -40, 0.70 at -80, 0.25 at -120), so a strand on
+the line follows it and none cross. Below the line's end the turn eases to straight down over 20 mm (EXPERIMENTAL).
+Only ever in (soft max, 8 mm), mirrored to the left side. Skin pushes spread along the strand as in `curl_set`.
+
+Numbers, v45l -> v45m: grey bends under 12 mm 64 -> 61, grey bend p10/p50 12.1/29.0 -> 12.3/31.2 mm (a hard max
+and a pointwise push in round 1 had made it 106 and 10.8/19.0); front width |x| p50 at z -90 72 -> 61 (R); 0 points
+inside the body. The remaining tight bends (30) are at the collarbone, z -120..-80, and were there in v45l.

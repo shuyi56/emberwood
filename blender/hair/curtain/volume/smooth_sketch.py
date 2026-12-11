@@ -1076,6 +1076,65 @@ def layer_cut(S, sdf=None):
                      inset_before_mm=[round(float(v), 1) for v in np.percentile(insets, [10, 50, 90])] if insets else [])
 
 
+def line_follow(S, sdf, line):
+    """v45m (John, on guidelines-v45l: a line drawn beside the neck and in over the collar, "Follow the lines" / "of the
+    blue there"): the grey under layers in front of the chest take the path of the drawn line, the path the blue strands
+    there take: down beside the neck, then in over the collar. Each strand keeps its place in the fan: its distance from
+    the floor (LINE_FLOOR_MM off the middle) is scaled by the line's at each height, so a strand on the line follows it,
+    one inside follows a narrower copy, and none cross. Below the line's end the turn eases to straight down over
+    LINE_EASE_MM. Only ever in; mirrored to the other side. line: (x_mm, z_mm) from john_line_v45l.json."""
+    lx, lz = np.asarray(line[0], float), np.asarray(line[1], float); o = np.argsort(lz); lx, lz = lx[o], lz[o]
+    zg = np.arange(-330.0, 120.0, 1.0); Lx = np.interp(zg, lz, lx)
+    sl = (lx[min(6, len(lx) - 1)] - lx[0]) / max(lz[min(6, len(lx) - 1)] - lz[0], 1e-9)   # dx/dz at the line's end
+    sd = np.clip(lz[0] - zg, 0, None); E = LINE_EASE_MM
+    Lx = np.where(zg < lz[0], lx[0] - sl * np.where(sd < E, sd - sd * sd / (2 * E), E / 2), Lx)
+    Lref = float(np.interp(LINE_REF_Z_MM, lz, lx)); F = LINE_FLOOR_MM
+    r = np.clip((Lx - F) / (Lref - F), 0.02, 1.0); r[zg >= LINE_REF_Z_MM] = 1.0
+    out = {}; moved = []
+    for i, ps in S.items():
+        res = [ps[0]]
+        for k, P in enumerate(ps[1:], 1):
+            Pm = P * MMS
+            jr = np.where(Pm[:, 2] < LINE_REF_Z_MM)[0]
+            if len(jr) < 4:
+                res.append(P); continue
+            sx = np.sign(Pm[jr[0], 0]) or 1.0; a = abs(Pm[jr[0], 0]); yr = Pm[jr[0], 1]
+            # the band the line stands for: full up to LINE_BAND_MM out, fading beyond (sigma 15 mm); only the hair in
+            # front of the shoulder's middle (y < CHEST_UNDER_FRONT_Y_MM, eased over 30 mm), as in chest_follow
+            w = (1.0 if a <= LINE_BAND_MM else np.exp(-0.5 * ((a - LINE_BAND_MM) / 15.0) ** 2)) * np.clip((CHEST_UNDER_FRONT_Y_MM - yr) / 30.0, 0, 1)
+            if w < 0.02 or a < F + 5.0:
+                res.append(P); continue
+            tgt = F + (a - F) * np.interp(Pm[:, 2], zg, r)
+            # a soft max (softplus, 8 mm wide), not a hard one: the hard max cornered each strand where the target
+            # crossed its own path (grey bends under 12 mm went 33 -> 85 at z -120..-80 in round 1)
+            dx = w * 8.0 * np.logaddexp(0.0, (np.abs(Pm[:, 0]) - tgt) / 8.0); dx -= dx[jr[0]]; dx[:jr[0]] = 0.0; dx = np.maximum(dx, 0.0)
+            dx = np.maximum.accumulate(dx)
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = 20.0 / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
+            Xn = P.copy(); Xn[:, 0] -= sx * dx * MM
+            # off the chest and collarbone with the push spread along the strand, as curl_set does (Gaussian,
+            # CURL_PUSH_SIGMA_MM, edge-padded, CURL_RELAX rounds), the part above the reference height held: a pointwise
+            # push creased the grey over the collarbone (bend radius under 12 mm at z -120..-80)
+            k0 = int(jr[0]); sgp = CURL_PUSH_SIGMA_MM / seg; kp = np.arange(-int(3 * sgp), int(3 * sgp) + 1)
+            kep = np.exp(-0.5 * (kp / sgp) ** 2); kep /= kep.max()
+            for _ in range(CURL_RELAX):
+                d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                if not pu.any():
+                    break
+                pp = np.pad(pu, ((len(kp) // 2, len(kp) // 2), (0, 0)), mode='edge')
+                sp = np.array([np.convolve(pp[:, c], kep, mode='valid') for c in range(3)]).T
+                nh = max(int(sgp), 1); sp[:nh] *= np.linspace(0, 1, len(sp[:nh]))[:, None]
+                Xn[k0:] = Xn[k0:] + 0.5 * sp / max(1.0, float(np.linalg.norm(sp, axis=1).max() / (np.linalg.norm(pu, axis=1).max() + 1e-12)))
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); moved.append(dx.max())
+        out[i] = res
+    return out, dict(strands=len(moved), shift_mm=[round(float(v), 1) for v in np.percentile(moved, [10, 50, 90, 100])] if moved else [],
+                     ratio={str(z): round(float(np.interp(z, zg, r)), 2) for z in (-40, -80, -120, -160, -200)})
+
+
 _JOB = None
 def _run_job(i):
     return _JOB(i)
@@ -1363,7 +1422,12 @@ LAYER_CUT_FRONT_Y_MM = -5.0   # v45k: was -30 (more of the grey cut and turned i
 LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' tips
 LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
-LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0   # near: about two hair-layer thicknesses sideways (EXPERIMENTAL)
+LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
+LINE_FOLLOW = True   # v45m: the grey follows John's drawn line (john_line_v45l.json), mirrored
+LINE_REF_Z_MM = -10.0   # where the drawn line leaves the neck's side (|x| 87-89 from z 78 down to here)
+LINE_FLOOR_MM = 20.0   # the fan's inner limit off the middle (the blue front locks' tips reach 10)
+LINE_BAND_MM = 95.0   # the band of grey the line stands for: |x| at LINE_REF_Z_MM up to here
+LINE_EASE_MM = 20.0   # below the line's end the turn eases to straight down over this length (EXPERIMENTAL)   # near: about two hair-layer thicknesses sideways (EXPERIMENTAL)
 CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
@@ -1711,6 +1775,15 @@ def main():
                 for i, ps in LC_[0].items():
                     S[i] = ps
                 TM['layer_cut'] = '%.1f s: %s' % (time.time() - t1, LC_[1])
+            if LINE_FOLLOW:
+                t1 = time.time()
+                ln = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'john_line_v45l.json')))
+                lf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX]
+                LF_ = SC.cached(a.cache, 'line_follow', fkey, lambda: line_follow({i: S[i] for i in lf}, sdf, (ln['x_mm'], ln['z_mm'])))
+                for i, ps in LF_[0].items():
+                    S[i] = ps
+                TM['line_follow'] = '%.1f s: %s' % (time.time() - t1, LF_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):
