@@ -63,7 +63,7 @@ SPEC = dict(
     globe_d=24.2,                 # eyeball across, mm (Bekerman, Gottlieb, Vaiman 2014, "Variations in eyeball diameters of the healthy adults": transverse 24.2)
     cornea_r=7.8, limbus_r=5.85,  # corneal radius of curvature 7.8 mm, corneal diameter 11.7 mm (standard values; Gullstrand's eye)
 )
-MISSING = ('teeth', 'the skull base, the mastoid and the ear opening', 'the nasal septum and conchae', 'sutures and foramina')
+MISSING = ('tooth roots and shapes beyond ellipsoid crowns', 'the skull base, the mastoid and the ear opening', 'the nasal septum and conchae', 'sutures and foramina')
 
 
 def skey(*parts):
@@ -132,7 +132,8 @@ def build_bone(S):
     G, F, tc = SS.cranium(LM, args.h); V, Q = SS.surface_nets(F, G.lo, G.h); del F
     print('skull_build: cranium field and mesh', tc, 's', len(V), 'vertices', flush=True)
     Gm, Fm, _, tm = SS.mandible(LM, args.h); Vm, Qm = SS.surface_nets(Fm, Gm.lo, Gm.h)
-    return dict(V=V, Q=Q, Vm=Vm, Qm=Qm)
+    Gt, Ft, tt = SS.teeth(LM, min(args.h, 0.5)); Vt, Qt = SS.surface_nets(Ft, Gt.lo, Gt.h)
+    return dict(V=V, Q=Q, Vm=Vm, Qm=Qm, Vt=Vt, Qt=Qt)
 
 
 def build_eye(S):
@@ -183,8 +184,9 @@ def scene(bone, eye):
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = args.samples; sc.cycles.use_denoising = False      # (a draft: low samples, no denoise)
     w = bpy.data.worlds.new('grey'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (0.5, 0.5, 0.5, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 0.5; sc.world = w
     mbone = material('bone clay', (0.72, 0.70, 0.64))
-    for name, V, Q in (('cranium', bone['V'], bone['Q']), ('mandible', bone['Vm'], bone['Qm'])):
-        ob = mesh_object(name, to_b(V + SHIFT), Q); ob.data.materials.append(mbone)
+    mtooth = material('tooth clay', (0.80, 0.79, 0.74), 0.5)
+    for name, V, Q, m in (('cranium', bone['V'], bone['Q'], mbone), ('mandible', bone['Vm'], bone['Qm'], mbone), ('teeth', bone['Vt'], bone['Qt'], mtooth)):
+        ob = mesh_object(name, to_b(V + SHIFT), Q); ob.data.materials.append(m)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     for sx in (1, -1):
         c = to_b([eye['centre'] * [sx, 1, 1]])[0]
@@ -212,7 +214,7 @@ def main():
     k1 = skey(args.h, hashlib.sha1(src).hexdigest(), code_key('build_bone'))
     f1 = os.path.join(CACHE, 'bone_%s.npz' % k1); hit = os.path.exists(f1)
     if hit:
-        d = np.load(f1); bone = {k: d[k] for k in ('V', 'Q', 'Vm', 'Qm')}
+        d = np.load(f1); bone = {k: d[k] for k in ('V', 'Q', 'Vm', 'Qm', 'Vt', 'Qt')}
     else:
         bone = build_bone(SPEC); np.savez_compressed(f1, **bone)
     REPORT['stages']['bone'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=k1, vertices=int(len(bone['V']) + len(bone['Vm'])))
