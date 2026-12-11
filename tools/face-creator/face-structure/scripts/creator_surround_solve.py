@@ -36,7 +36,7 @@ def fhash(*parts):
     h = hashlib.sha1()
     for p in parts: h.update(open(p, 'rb').read() if isinstance(p, str) and os.path.isfile(p) else json.dumps(p, sort_keys=True).encode())
     return h.hexdigest()[:16]
-RS=0.1; LIM=30
+RS=0.1; LIM=40
 def raster(V,F,keep,ns=8):
     W=int(2*LIM/RS); Z=np.full((W,W),-1e9); T=V[F[keep]]
     for i in range(ns+1):
@@ -56,8 +56,8 @@ def arcs(L):      # loop -> (upper, lower) arcs from the medial corner (min x) t
     def par(P): s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(P,axis=0),axis=1))]; return s/s[-1]
     return (A,par(A)),(B,par(B))
 def at(arc,t): P,s=arc; return np.c_[np.interp(t,s,P[:,0]),np.interp(t,s,P[:,1])]
-def reference(path,r_w):
-    R=np.load(path); k=r_w/float(R['radius']); V=(R['skinV'].astype(float)-R['centre'])*k; F=R['skinF']
+def reference(path,k):      # (the Reference eye's skin, scaled by k about its ball's centre)
+    R=np.load(path); V=(R['skinV'].astype(float)-R['centre'])*k; F=R['skinF']
     n=np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]]); n/=np.maximum(np.linalg.norm(n,axis=1),1e-12)[:,None]
     if np.median(n[:,2])<0: n=-n
     Zv=raster(V,F,n[:,2]>0.35); cov=ndimage.binary_closing(Zv>-1e8,iterations=2); lab,_=ndimage.label(~cov); W=lab.shape[0]; hole=lab==lab[W//2,W//2]
@@ -81,7 +81,7 @@ def reference(path,r_w):
     out=(~mp_.Path(lip).contains_points(np.c_[gx.ravel(),gy.ravel()]).reshape(W,W)).astype(float)
     Z2=ndimage.gaussian_filter(Zf*out,12.0)/np.maximum(ndimage.gaussian_filter(out,12.0),1e-6)
     Zf=ndimage.gaussian_filter(Zf*out,4.0)/np.maximum(ndimage.gaussian_filter(out,4.0),1e-6)
-    return dict(k=k,Z=Zf,Z2=Z2,cover=ok,hole=H,lip=lip,tl=tl)
+    return dict(k=k,Z=Zf,Z2=Z2,cover=ok,hole=H,lip=lip,tl=tl,r=float(R['radius'])*k)
 def ss(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
 t_all = time.time(); rep = dict(stages={})
 # ---- stage 1: weld ----
@@ -163,23 +163,30 @@ else:
     VA = V3; VA[fr] = bp_; np.savez_compressed(f3, VA=VA); rep['stages']['project'] = round(time.time() - t, 1)
 Vbase = V; V = VA
 # ---- stage 4: the Reference eye's lids ----
-kl = fhash(f3, REF, {k: P[k] for k in ('D0', 'BALL0', 'BALL1', 'CORNER0', 'CORNER1', 'SOFT0', 'SOFT1', 'EDGE_MIN', 'NB', 'NSKIN')}, 'lids10'); fl = os.path.join(CACHE, 'lids_' + kl + '.npz'); t = time.time()
+kl = fhash(f3, REF, {k: P[k] for k in ('D0', 'BALL0', 'BALL1', 'CORNER0', 'CORNER1', 'SOFT0', 'SOFT1', 'EDGE_MIN', 'NB', 'NSKIN')}, 'lids12'); fl = os.path.join(CACHE, 'lids_' + kl + '.npz'); t = time.time()
 if os.path.exists(fl): d = np.load(fl); VL = d['VL']; rep['lids'] = json.loads(str(d['rep'])); rep['stages']['lids'] = 'cached'
 else:
-    Rf = reference(REF, BALL[3]); VL = V.copy(); rl = {}
+    # The Reference eye was built round a 14.04 mm ball with a 23 mm opening; this head has a 12 mm ball (life) and a wider
+    # opening. The lids are matched by the opening, not the ball: the Reference is scaled so its lash line is as wide as
+    # this baseline's, and depth is carried as height over each eye's own ball near the lid edge and from each ball's
+    # front pole further out.
+    Lw0 = (V0[lash[0]] - BALL[:3])[:, :2]; R1 = reference(REF, 1.0); kref = np.ptp(Lw0[:, 0]) / np.ptp(R1['lip'][:, 0]); Rf = reference(REF, kref); VL = V.copy(); rl = {'k': float(kref), 'ref_ball_r': Rf['r']}
     for si, s in enumerate((1, -1)):
         C = BALL[:3] * [s, 1, 1]; li = lash[si]; base = li[0] - (P['NSKIN'] - 1) * P['NB']; ix = np.unique(inv[base: base + P['NSKIN'] * P['NB']])
         Q = (V[ix] - C) * [s, 1, 1]; Lw = (V0[li] - C)[:, :2] * [s, 1]
         aw, bw = arcs(Lw); ar, br = arcs(Rf['lip']); tt = np.linspace(0, 1, 40); an = np.linspace(0, 2 * np.pi, 24, endpoint=False)
         src = np.r_[at(aw, tt), at(bw, tt[1:-1]), 40 * np.c_[np.cos(an), np.sin(an)]]; dst = np.r_[at(ar, tt), at(br, tt[1:-1]), 40 * np.c_[np.cos(an), np.sin(an)]]
-        pr = RBFInterpolator(src, dst, kernel='thin_plate_spline', smoothing=1e-3)(Q[:, :2])
-        Ld = resample(Lw, 2400); dd, jn = cKDTree(Ld).query(Q[:, :2]); tx = (Q[:, 0] - Lw[:, 0].min()) / np.ptp(Lw[:, 0]); wc = ss(P['CORNER0'], P['CORNER1'], tx) * ss(1 - P['CORNER0'], 1 - P['CORNER1'], tx)      # (by the point's own place across the eye, a 3.8 mm ramp in from each corner: the corners stay the builder's, the Reference's corner pits lie elsewhere; a ramp by the nearest lash point turned in under 1 mm and left a ridge)
+        tps = RBFInterpolator(src, dst, kernel='thin_plate_spline', smoothing=1e-3); pr = tps(Q[:, :2])
+        Lz = (V[inv[li]] - C)[:, 2]; L3 = resample(np.c_[Lw, Lz][:, [0, 1]], 2400); sA = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[Lw, Lw[:1]], axis=0), axis=1))]; Ldz = np.interp(np.linspace(0, sA[-1], 2400, endpoint=False), sA, np.r_[Lz, Lz[:1]])
+        Ld = L3; dd, jn = cKDTree(Ld).query(Q[:, :2]); tx = (Q[:, 0] - Lw[:, 0].min()) / np.ptp(Lw[:, 0]); wc = ss(P['CORNER0'], P['CORNER1'], tx) * ss(1 - P['CORNER0'], 1 - P['CORNER1'], tx)      # (by the point's own place across the eye, a 3.8 mm ramp in from each corner: the corners stay the builder's, the Reference's corner pits lie elsewhere; a ramp by the nearest lash point turned in under 1 mm and left a ridge)
         outside = ~mpath.Path(Lw).contains_points(Q[:, :2]); dd = np.where(outside, dd, 0.0)
-        ball = lambda p: np.sqrt(np.maximum(BALL[3] ** 2 - (p ** 2).sum(1), 0.0))
-        # under the lower lid the Reference's valley is a 33 degree V, 3.9 mm under the lash line, and it drew a line; from
-        # SOFT0 to SOFT1 mm under the lash line the depth is read from the field smoothed at 1.2 mm (EXPERIMENTAL: a rounder valley than the Reference's)
+        # depth is carried relative to the lash line: this head's lid builder seats the lash line on this head's ball (the
+        # Reference's ball is 14.04 mm against 12, so depths over the ball or from its front pole do not carry: at the
+        # corners they differed by 5 to 8 mm). Each point takes the Reference's depth below or above its own lash line at
+        # the matching place, added to this head's lash line there.
+        prl = tps(Ld[jn])
         wl = ss(P['SOFT0'], P['SOFT1'], dd) * ss(0.0, -1.5, Q[:, 1] - np.interp(Q[:, 0], bw[0][:, 0], bw[0][:, 1]))
-        zn = samp(Rf['Z'], pr) * (1 - wl) + samp(Rf['Z2'], pr) * wl + (ball(Q[:, :2]) - ball(pr)) * (1 - ss(P['BALL0'], P['BALL1'], dd))
+        zn = Ldz[jn] + samp(Rf['Z'], pr) * (1 - wl) + samp(Rf['Z2'], pr) * wl - samp(Rf['Z'], prl)
         m = (dd <= P['D0']) & (samp(Rf['cover'].astype(float), pr) > 0.5); dz = zn - Q[:, 2]
         VL[ix[m], 2] += (dz * wc)[m]
         # the lid's edge behind the lash line (the builder's rings 26 to 31, from the lash line to where the lid meets the
