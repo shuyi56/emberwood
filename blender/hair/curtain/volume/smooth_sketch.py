@@ -138,11 +138,12 @@ FWD_PUSH_SIGMA_MM, FWD_PUSH_ITERS, FWD_PUSH_CLEAR_MM = 25.0, 12, 2.0
 # hang), so the hair lies down the chest instead of standing off it (v27: tips a median 23 mm, p90 82 mm off the
 # chest). CHEST_EASE_MM EXPERIMENTAL.
 CHEST_EASE_MM = 80.0
+GRAZE_PLUMB, GRAZE_BLEND_MM = True, 40.0   # v29: plumb from 40 mm above the shoulder's top line down (blend EXPERIMENTAL)
 # The bang: curtain bangs are dried "toward your nose ... then away from your face" (TYME; ipsy) and the face frame
 # opens "flowing away from the face" (Sam Villa, long layering). The bang's fall turns back and out by the same
 # clothoid, BANG_TURN_DEG at its tip, BANG_OUT_DEG out from straight back. Both EXPERIMENTAL.
 BANG_BACK = True
-BANG_TURN_DEG, BANG_OUT_DEG = 60.0, 45.0
+BANG_TURN_DEG, BANG_OUT_DEG = 60.0, 80.0   # v29 (John: "less frontal bend more to the side"): 45 -> 80, mostly sideways
 
 
 def clothoid_fall(path, Ls, rk, sd, col, bang=False, sh=None):
@@ -170,12 +171,22 @@ def clothoid_fall(path, Ls, rk, sd, col, bang=False, sh=None):
         q = P[-1]
         if sh is not None and t0 is None and not bang:
             sz, sf = sh
-            if q[2] < sz(q[0]) and q[1] < sf(q[0]) - FWD_PUSH_CLEAR_MM * MM:
+            # v29 round 2: the ease itself still carries the hair forward (about phi Le / 2 + kappa Le^2 / 12), so it
+            # starts that much early and the hair arrives at the shoulder's front face, not 36 mm (median) past it
+            kk = (ph[k] - ph[k - 1]) / ds if k > 0 else 0.0
+            ahead = np.sin(ph[k]) * Le / 2 + kk * Le * Le / 12
+            if q[2] < sz(q[0]) + GRAZE_BLEND_MM * MM and q[1] - ahead < sf(q[0]) - FWD_PUSH_CLEAR_MM * MM:
                 t0 = k; phc = ph[k]; kc = (ph[k] - ph[k - 1]) / ds if k > 0 else 0.0
         if t0 is not None:
             t = min((k - t0) * ds / Le, 1.0)                 # Hermite: phi(0)=phc, phi'(0)=kc, phi(1)=0, phi'(1)=0
             ph[k] = (2 * t**3 - 3 * t**2 + 1) * phc + (t**3 - 2 * t**2 + t) * Le * kc
         g = fall_dir(q, 0.0)
+        if sh is not None and not bang and GRAZE_PLUMB:
+            # v29 (John: "did not consider how grazing the shoulder bends here"): below the shoulder's top the hair
+            # hangs by gravity and wraps the body by contact; the photo's lean in there is the outline of hair lying
+            # on the body, not a free direction (v28: 44 deg in, median 20 mm off the chest, diag-v28-shoulder-graze)
+            w = float(np.clip((sh[0](q[0]) + GRAZE_BLEND_MM * MM - q[2]) / (GRAZE_BLEND_MM * MM), 0, 1)); w = w * w * (3 - 2 * w)
+            g = (1 - w) * g + w * np.array([0.0, 0.0, -1.0]); g /= np.linalg.norm(g)
         Bk = F - np.dot(F, g) * g; Bk /= np.linalg.norm(Bk) + 1e-12
         P.append(q + (np.cos(ph[k]) * g + np.sin(ph[k]) * Bk) * ds)
     P = np.array(P)

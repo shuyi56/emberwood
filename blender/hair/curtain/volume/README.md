@@ -487,3 +487,16 @@ needs the chest as its end condition, not more tuning). Turn values EXPERIMENTAL
   EXPERIMENTAL): dried "toward your nose ... then away from your face" (TYME; ipsy), the face frame "flowing away from
   the face" (Sam Villa). Bang tips: heading 0 -> 24 deg back of straight down (median), 30 mm further back (y -86 ->
   -56), 24 mm further out (|x| 97 -> 121). Sheet: foundations-v/guidelines-v28.png.
+
+### v29 (John: "less frontal bend more to the side"; "did not consider how grazing the shoulder bends here")
+
+Diagnosis on v28 (diag/graze.py, foundations-v/diag-v28-shoulder-graze.png): of 108 side guides reaching the chest none
+touched the body below the shoulder's top (median gap 20 mm), and they leaned in 44 deg (median) to the sternum: the
+photo's front-view lean in below the chin is the outline of hair lying on the body, used as a free direction.
+Changes: below the shoulder's top (blended over 40 mm) the side fall is plumb; the chest ease starts early by the
+forward travel it will still make; the bang bends 80 deg out from straight back (was 45).
+Rounds: 1 lean in 44 -> 7 deg, but the gap 20 -> 36 mm. 2 gap 28 mm, lean 8 deg; outer guides slide over the
+shoulder and S back. Stopped: the gap is worse than v28 and no rule drawn here makes hair graze a shoulder.
+`tools/solvers/hair/hang_rods.py` (PR #99) is the tool for this (where hair comes to rest on the body under gravity,
+with friction, the styled shape as rest shape); its README entry records the same failure for a drawn forward section.
+Next: hang the side guides with it, the clothoid as rest shape.
