@@ -578,3 +578,16 @@ running on along its leaving tangent.
   crown's volume, so the comb fights a 25 mm dome and bends the strand back hard below it. The ends gather because
   every bang heads for one cheekbone point (only the depth is spread). Next: give the bang section its own root lift
   in the lift stage (the bang's thickness, not the crown's), and spread the heading point along the cheek by root order.
+
+## v35: subtle bend (set relaxation) and the centre strays cut
+
+John: "Bad curve too much bend it should be subtle read more"; "Also probably cut the center strays".
+- The 16 mm brush radius is the curl ON the brush. Diaz and Wong 1983 (J. Soc. Cosmet. Chem. 34): heat-set curls on a
+  1.5 cm roller keep 26 % of their set after an hour at 65 % RH (Y = 26 T^-0.349). Worn bend radius 16 / 0.26 = 62 mm;
+  the 25 mm flick turns 23 deg (was 90).
+- Min bend radius below the hairline 16 -> 62 mm; sharpest turn per 2 mm p50 14.2 -> 11.1 deg; total turn 288 -> 213
+  deg; end tilt 66 -> 18 deg. Outer layer stands 27 mm off the forehead again (the weaker bend cannot comb it down:
+  the lift-stage dome, still open). S reversals p50/p90 4/6.
+- Centre strays: each bang is cut where it first enters the curtain's opening, an arch from the part at the hairline
+  (z 184) to the eye's outer corner at nose-bridge height (|x| 43, z 120), widening as the square root of the drop
+  (round 1, a straight V, left the thin inner edge over the brow).

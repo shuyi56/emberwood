@@ -487,7 +487,17 @@ BANG_COMB_MM, BANG_COMB_GAIN = 30.0, 0.08
 # forehead one side covers: BANG_THICK_MM 6.6 (DERIVED). Each depth layer lies at its share of that (UNDER_F) over the
 # clearance, reached from its hairline standoff over BANG_LIFT_MM, the root lift (EXPERIMENTAL).
 BANG_THICK_MM, BANG_LIFT_MM = 6.6, 15.0
-BANG_FLAIR_MM, BANG_FLAIR_DEG = 25.0, 90.0
+BANG_FLAIR_MM = 25.0
+# v35 (John: "Bad curve too much bend it should be subtle read more"). The brush's 16 mm radius is the curl while the
+# hair is ON the brush; once released and hung, a set relaxes. Diaz and Wong 1983 (J. Soc. Cosmet. Chem. 34, "Set
+# relaxation of human hair"): heat-set curls on a 1.5 cm roller, hung free, follow Y = A T^B with A = 26 %, B = -0.349
+# at 65 % RH (T in hours): 26 % of the set is left after an hour. Taking the curvature left as the set's share
+# (first-order: a hanging curl's length recovery read as curvature, DERIVED), the worn bend is 16 / 0.26 = 62 mm in
+# radius, and the 25 mm flick turns 25 / 62 rad = 23 deg, not a quarter curl.
+BANG_SET_RETENTION = 0.26
+BANG_WORN_R_MM = BANG_BRUSH_R_MM / BANG_SET_RETENTION
+BANG_FLAIR_DEG = float(np.degrees(BANG_FLAIR_MM / BANG_WORN_R_MM))
+BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = True, (184.0, 120.0), 43.0
 BANG_SOLVE = False   # v34 round 2: styled bangs are not solved (CLAUDE.md, hair grooms)
 
 
@@ -496,7 +506,7 @@ def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0):
     1/BANG_BRUSH_R_MM toward E, once past E straight on along its heading, and the last BANG_FLAIR_MM flicked out and
     back."""
     p = X[kh].copy(); T = X[kh] - X[max(kh - 2, 0)]; T /= np.linalg.norm(T) + 1e-12
-    h = step * MM; kmax = h / (BANG_BRUSH_R_MM * MM); pts = []; past = False
+    h = step * MM; kmax = h / (BANG_WORN_R_MM * MM); pts = []; past = False
     nst = int(max(L, 0) / h); nfl = int(BANG_FLAIR_MM * MM / h); sx = np.sign(p[0]) or 1.0
     Fd = np.array([sx, 1.0, 0.0]) / np.sqrt(2.0); fl0 = None
     d0 = HR._sample(sdf, p[None])[0][0] if sdf is not None else None
@@ -552,6 +562,17 @@ def hang_bangs(S, Wd, sdf, under):
     for (Xn, _), (i, k) in zip(out, keys):
         d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
         Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+        if BANG_OPEN_CUT:
+            # v35 (John: "Also probably cut the center strays"): the curtain's opening is an inverted V from the part
+            # at the hairline (z 184, MEASURED: the lowest front root) to the eye's outer corner at the nose bridge's
+            # height (|x| 43 at z 120, MEASURED, as for the cut); the cut is "shortest in the center" along that
+            # diagonal (freesaloneducation.com), so a strand is cut where it first crosses into the V
+            zz, xx = Xn[:, 2] * MMS, np.abs(Xn[:, 0]) * MMS
+            # round 2: an arch, not a straight V (the V left the curtain's thin inner edge at |x| 25-45 over the brow):
+            # the opening widens fast below the part, as the square root of the drop (EXPERIMENTAL shape)
+            inv = (zz < BANG_OPEN_Z_MM[0]) & (xx < BANG_OPEN_X_MM * np.sqrt(np.clip((BANG_OPEN_Z_MM[0] - zz) / (BANG_OPEN_Z_MM[0] - BANG_OPEN_Z_MM[1]), 0, None)))
+            if inv.any():
+                Xn = Xn[:max(int(np.argmax(inv)), 3)]
         res.setdefault(i, [None] * len(S[i]))[k] = Xn
     return res, dict(solved=False, strands=len(out))
 
