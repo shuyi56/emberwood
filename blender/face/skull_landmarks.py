@@ -181,13 +181,14 @@ def _polar(pts, c, n=2000):
     return lambda t: np.interp((np.asarray(t, float) - a[0]) % (2 * np.pi) + a[0], np.r_[a, a[0] + 2 * np.pi], np.r_[r, r[0]])
 
 
+ORBIT_E = 2.3      # the opening's squareness (superellipse exponent; 2 is an ellipse). EXPERIMENTAL: women's orbits are rounder (Anatomy4Sculptors)
 VAULT_C = (0.0, 45.0, -15.0)      # the centre the vault's three outlines are drawn about (inside the brain case)
 
 
-def vault(L, nu=96, nv=64):
+def vault(L, nu=144, nv=96, sharp=2):
     """the brain case as one closed surface through three measured outlines: the side outline (nasion, glabella, the
     frontal, parietal and occipital arcs, opisthion, basion), the outline from above (the breadths at their landmarks)
-    and the outline from the front. Between the outlines the surface is a weighted mean of the three: EXPERIMENTAL
+    and the outline from the front. Between the outlines the surface is a mean of the three weighted by nearness to each one's plane: EXPERIMENTAL
     interpolation, the outlines themselves are the measurements. Returns (V, F, the three outline functions)."""
     C = np.array(VAULT_C); yz = lambda k: (L[k][2] - C[2], L[k][1] - C[1])      # side outline: angle from forward toward up
     base = [(43.0, -27.0), (77.0, -17.0)]      # under the sella and the orbits' roofs, between basion and nasion (hidden inside the face; PROVISIONAL)
@@ -201,7 +202,7 @@ def vault(L, nu=96, nv=64):
     front = _polar(fr + [(-x, y) for x, y in fr[-2:0:-1]], (0, 0))
     u = np.linspace(0, 2 * np.pi, nu, endpoint=False); v = np.linspace(0, np.pi, nv + 1)[1:-1]
     D = np.array([[math.sin(b) * math.cos(a), math.cos(b), math.sin(b) * math.sin(a)] for b in v for a in u] + [[0, 1, 0], [0, -1, 0]])      # (x, y, z) directions
-    w = lambda c: (1 - c * c) ** 2 + 1e-9
+    w = lambda c: 1.0 / (np.abs(c) ** sharp + 1e-6)      # (each outline rules on its own plane: there the surface IS the measured outline)
     rad = lambda D: (w(D[:, 0]) * side(np.arctan2(D[:, 1], D[:, 2])) + w(D[:, 1]) * top(np.arctan2(D[:, 0], D[:, 2])) + w(D[:, 2]) * front(np.arctan2(D[:, 1], D[:, 0]))) / (w(D[:, 0]) + w(D[:, 1]) + w(D[:, 2]))
     def onto(P, inset=0.0):
         """the vault's surface point on the line from its centre through each P, pulled in by `inset`"""
@@ -212,7 +213,7 @@ def vault(L, nu=96, nv=64):
             a, b = j * nu + i, j * nu + (i + 1) % nu; F += [(a, b, b + nu), (a, b + nu, a + nu)]
     for i in range(nu):
         F += [(N, (i + 1) % nu, i), (Sp, (m - 1) * nu + i, (m - 1) * nu + (i + 1) % nu)]
-    return V, np.array(F), dict(side=side, top=top, front=front, onto=onto)
+    return V, np.array(F), dict(side=side, top=top, front=front, onto=onto, rad=rad)
 
 
 def orbit(L, H=HOWELLS, O=OTHER, n=48, rim_r=3.0, sup_front=4.6):
@@ -221,7 +222,7 @@ def orbit(L, H=HOWELLS, O=OTHER, n=48, rim_r=3.0, sup_front=4.6):
     runs through the landmarks: ectoconchion (lateral), frontomalare (up and out), dacryon (medial), zygoorbitale (down).
     sup_front: the upper rim's front against the cornea: the brow's skin 10 mm in front (Yaremchuk) less 5.4 mm tissue
     (De Greef 2006), PROVISIONAL until the frontal bone gives it. rim_r: the bar's roundness, EXPERIMENTAL."""
-    cx = (L['d'][0] + L['ek'][0]) / 2; cy = L['orbit_centre_y']; a = (L['ek'][0] - L['d'][0]) / 2; b = H['OBH'] / 2; e = 2.6
+    cx = (L['d'][0] + L['ek'][0]) / 2; cy = L['orbit_centre_y']; a = (L['ek'][0] - L['d'][0]) / 2; b = H['OBH'] / 2; e = ORBIT_E
     th = np.linspace(0, 2 * np.pi, n, endpoint=False); c, s = np.cos(th), np.sin(th)
     ux = np.sign(c) * np.abs(c) ** (2 / e); uy = np.sign(s) * np.abs(s) ** (2 / e)
     fm_a = math.degrees(math.atan2(L['fm'][1] - cy, L['fm'][0] - cx))
@@ -263,6 +264,7 @@ def face_plates(L, Ob, onto=None, H=HOWELLS):
     out = {}; n, rh, na, ss, pr, d, zo, zm, ek, fm = (L[k] for k in ('n', 'rh', 'na', 'ss', 'pr', 'd', 'zo', 'zm', 'ek', 'fm'))
     # nasal bones: a ridge from nasion to rhinion, as wide as the simotic chord at the top (WNB), widening below
     c = _curve([n, (n + rh) / 2 + [0, 0, -1.0], rh], 14); out['nasal bones'] = (np.r_[c + [1.5, 0, -1.5], c * [1, 1, 1] + [-1.5, 0, -1.5]], np.tile(np.linspace(H['WNB'] / 2 - 1.0, 4.5, 14), 2))
+    out['nose side'] = _loft(c + [2.0, 0, -2.0], _curve([d + [-2.0, -3.0, -3.0], [H['NLB'] / 2 * 0.55 + 3.0, rh[1], zo[2] - 2.0]], 14), 8, 2.5, 3.0)      # the upper jaw's frontal process, from the nasal bones out to the orbit's inner rim
     # the nose's opening: pear shaped, NLB wide low down, closing to the nasal bones at rhinion
     def half_w(y):
         t = np.clip((y - na[1]) / (rh[1] - na[1]), 0, 1); return H['NLB'] / 2 * np.where(t < 0.3, np.sqrt(np.clip(1 - ((0.3 - t) / 0.3) ** 2 * 0.35, 0, 1)), 1 - 0.72 * (np.clip(t - 0.3, 0, 1) / 0.7) ** 1.6)
@@ -283,12 +285,11 @@ def face_plates(L, Ob, onto=None, H=HOWELLS):
     out['cheek arch'] = (_curve([ju + [-3.5, -4.0, 0], zy + [-3.4, 0, 0], au + [-1.0, 0, 8.0], au + [-3.0, 0, 0]], 30), np.linspace(3.6, 3.0, 30))      # (the bar's outer face on the measured breadths)
     if onto is not None:
         # the frontal bone's lower edge: from the upper rim up onto the vault (the brow), and the orbit's outer wall
-        # back onto the vault at the temple. EXPERIMENTAL joins: flat plates, no brow ridge of their own yet.
+        # EXPERIMENTAL joins: flat plates, no brow ridge of their own yet.
         m = len(Ob['rim']); up = Ob['rim'][[i for i in range(m) if Ob['rim'][i, 1] >= Ob['centre'][1] + Ob['half'][1] * 0.55]]
-        up = up[np.argsort(up[:, 0])]; out['brow'] = _loft(up, onto(up + [0, 16.0, 0.0], 3.0), 10, 3.0, 3.0)
+        up = up[np.argsort(up[:, 0])]; up = up[up[:, 0] <= L['fm'][0] + 0.5]      # (above frontomalare the bone narrows to the temple, it does not rise straight)
+        out['brow'] = _loft(up, onto(up + [0, 16.0, 0.0], 3.0), 10, 3.0, 3.0)
         mid = _curve([n + [0, -1.0, -3.0], up[0]], 10); out['root of the nose'] = _loft(mid, onto(mid + [0, 14.0, 0.0], 3.0), 9, 3.0, 3.0)
-        lat = Ob['rim'][[i for i in range(m) if Ob['rim'][i, 0] >= Ob['centre'][0] + Ob['half'][0] * 0.8]]; lat = lat[np.argsort(lat[:, 1])]
-        out['outer wall'] = _loft(lat, onto(lat + [6.0, 4.0, -26.0], 3.0), 14, 3.0, 2.5)
     return out
 
 
