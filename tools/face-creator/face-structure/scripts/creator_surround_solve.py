@@ -293,9 +293,96 @@ else:
         V6[Lt[r0_:r1_ + 1]] = G[r0_:r1_ + 1]
     np.savez_compressed(f6, V6=V6); rep['stages']['relay'] = round(time.time() - t, 1)
 rep['spacing_before'] = spacing(V5); rep['spacing_after'] = spacing(V6); rep['relay_move_max'] = float(np.linalg.norm(V6 - V5, axis=1).max()); V5s = V5; V5 = V6
+# ---- stage 7: the surround as one depth field, and every point seated on it ----
+# (John 2026-12-11: "diagnose all this crinkling and problems near the eyes", then "also rebuild the patch join", "make sure you
+# read proper sculpting".) Measured: (1) stage 4 tied each point's depth to its NEAREST lash point; from 2 to 9 mm away that
+# lookup is unstable (median 0.64 mm, up to 5.3 mm from the point's own spoke), so neighbouring spokes took depths 0.036 mm
+# apart (the builder: 0.010) across a 0.4 mm gap, a tilt of 3 to 7 degrees, streaks the length of the band. (2) Stages 2 and 5
+# solve the surface ON the patch's own triangles: 240 spokes round at the lids, a rectangle at the border, tied to the head's
+# grid by a strip of uneven triangles; the layout prints into the shape (creases of 5 to 8 degrees along the rectangle's
+# diagonals, a 13.5 degree turn at the tie). Sculpting practice (ZBrush orbital construction, novedge.com: "the socket should
+# read as one continuous cavity, not a line cut around the eye", primary planes before detail, judged in a neutral material
+# under several lights; face topology guides: even spacing, no sudden size change, poles only on flat areas) says the form
+# comes first and the mesh follows it. So the form is now defined apart from the mesh, as a depth field over the front view
+# (FRS mm cells) in each eye's own frame:
+#   - inside the band (D0 from the lash line): the Reference's depth at the matching place plus an offset that makes it meet
+#     this head's lash line. The offset is known on the lash line and is carried outward as a harmonic function (Laplace's
+#     equation on the raster; Botsch and Sorkine 2008, a boundary displacement propagated by a Laplacian solve), not by the
+#     nearest lash point. The corner ramps (MED, CORNER) blend to the builder's surface as before.
+#   - from the band out to the fill's edge (the same edge as stage 2): the bi-harmonic fill of the depth between the band and
+#     the untouched face (C1, tangent-continuous, at both; ibid.), solved on the raster, so no triangle shape enters it.
+# Every skin point in the band or the fill then takes the field's depth at its own place (cubic sampling), keeping the places
+# stages 3 and 6 gave it. Stages 2 to 6 now only decide where points sit; this stage decides the surface.
+P.setdefault('FRS', 0.2)
+k7 = fhash(f6, REF, {k: P[k] for k in ('D0', 'CORNER0', 'CORNER1', 'MED0', 'MED1', 'SOFT0', 'SOFT1', 'NB', 'NSKIN', 'FRS')}, 'field5'); f7 = os.path.join(CACHE, 'field_' + k7 + '.npz'); t = time.time()
+if os.path.exists(f7): d = np.load(f7); V7 = d['V7']; rep['field'] = json.loads(str(d['rep'])); rep['stages']['field'] = 'cached'
+else:
+    Lw0 = (V0[lash[0]] - BALL[:3])[:, :2]; R1 = reference(REF, 1.0); kref = np.ptp(Lw0[:, 0]) / np.ptp(R1['lip'][:, 0]); Rf = reference(REF, kref)
+    V7 = V5.copy(); rf = {}; rs = P['FRS']; X0, X1, Y0, Y1 = -38.0, 38.0, -34.0, 32.0; Wf = int(round((X1 - X0) / rs)); Hf = int(round((Y1 - Y0) / rs))
+    gx, gy = np.meshgrid(X0 + (np.arange(Wf) + 0.5) * rs, Y0 + (np.arange(Hf) + 0.5) * rs); GP = np.c_[gx.ravel(), gy.ravel()]
+    cell = lambda xy: [(xy[:, 1] - Y0) / rs - 0.5, (xy[:, 0] - X0) / rs - 0.5]
+    used = np.zeros(nw, bool); used[F.ravel()] = True; sk = np.zeros(nw, bool); ring_of = np.full(nw, -1)
+    gi = inv[:nG]; gsk = used[gi].copy()
+    for si, s in enumerate((1, -1)):
+        Lt = lattice(si); sk[Lt.ravel()] = True; ring_of[Lt.ravel()] = np.repeat(np.arange(P['NSKIN']), P['NB'])
+        gsk &= ~(mpath.Path(Vbase[Lt[0]][:, :2]).contains_points(Vbase[gi][:, :2]) & (Vbase[gi][:, 2] > 0))      # (not the socket's back wall)
+    sk[gi[gsk]] = True; Fs = F[sk[F].all(1)]
+    def zbuf(Vq, Fq):      # depth at each cell's centre, exact on the triangles (the front-most)
+        Z = np.full((Hf, Wf), -1e9); cen = Vq[Fq].mean(1); Fq = Fq[(cen[:, 0] > X0 - 2) & (cen[:, 0] < X1 + 2) & (cen[:, 1] > Y0 - 2) & (cen[:, 1] < Y1 + 2) & (cen[:, 2] > -30)]
+        for tq in Fq:
+            Pq = Vq[tq]; xs = (Pq[:, 0] - X0) / rs - 0.5; ys = (Pq[:, 1] - Y0) / rs - 0.5
+            i0 = max(int(np.ceil(xs.min())), 0); i1 = min(int(np.floor(xs.max())), Wf - 1); j0 = max(int(np.ceil(ys.min())), 0); j1 = min(int(np.floor(ys.max())), Hf - 1)
+            if i1 < i0 or j1 < j0: continue
+            den = (xs[1] - xs[0]) * (ys[2] - ys[0]) - (xs[2] - xs[0]) * (ys[1] - ys[0])
+            if abs(den) < 1e-12: continue
+            qx, qy = np.meshgrid(np.arange(i0, i1 + 1), np.arange(j0, j1 + 1))
+            l1 = ((qx - xs[0]) * (ys[2] - ys[0]) - (xs[2] - xs[0]) * (qy - ys[0])) / den; l2 = ((xs[1] - xs[0]) * (qy - ys[0]) - (qx - xs[0]) * (ys[1] - ys[0])) / den; l0 = 1 - l1 - l2
+            mk = (l0 >= -1e-9) & (l1 >= -1e-9) & (l2 >= -1e-9); zz = l0 * Pq[0, 2] + l1 * Pq[1, 2] + l2 * Pq[2, 2]; sub = Z[j0:j1 + 1, i0:i1 + 1]; sub[mk] = np.maximum(sub[mk], zz[mk])
+        return Z
+    # the raster's Laplacian (5 points, natural at the raster's own border)
+    idg = np.arange(Hf * Wf).reshape(Hf, Wf); ea = np.r_[idg[:, :-1].ravel(), idg[:-1, :].ravel()]; eb = np.r_[idg[:, 1:].ravel(), idg[1:, :].ravel()]
+    Lr = sp.csr_matrix((np.ones(2 * len(ea)), (np.r_[ea, eb], np.r_[eb, ea])), shape=(Hf * Wf, Hf * Wf)); Lr = (Lr - sp.diags(np.asarray(Lr.sum(1)).ravel())).tocsr()
+    A3 = (Lr @ Lr).tocsr()      # (the bi-harmonic operator: C1 at both edges. The tri-harmonic one, C2, is too ill-conditioned on 44,000 cells in double precision: it left a 45 mm pit)
+    for si, s in enumerate((1, -1)):
+        C = BALL[:3] * [s, 1, 1]; li = lash[si]; Lt = lattice(si); fl_ = lambda X_: (X_ - C) * [s, 1, 1]
+        Qb = fl_(Vbase); Q5 = fl_(V5); Lw = (V0[li] - C)[:, :2] * [s, 1]; Lz = (V[inv[li]] - C)[:, 2]
+        H0 = zbuf(Qb, Fs); ok0 = H0 > -1e8; H0f = H0[tuple(ndimage.distance_transform_edt(~ok0, return_distances=False, return_indices=True))]
+        aw, bw = arcs(Lw); ar, br = arcs(Rf['lip']); tt = np.linspace(0, 1, 40); an = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+        src = np.r_[at(aw, tt), at(bw, tt[1:-1]), 40 * np.c_[np.cos(an), np.sin(an)]]; dst = np.r_[at(ar, tt), at(br, tt[1:-1]), 40 * np.c_[np.cos(an), np.sin(an)]]
+        tps = RBFInterpolator(src, dst, kernel='thin_plate_spline', smoothing=1e-3)
+        sA = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[Lw, Lw[:1]], axis=0), axis=1))]; Ldz = np.interp(np.linspace(0, sA[-1], 2400, endpoint=False), sA, np.r_[Lz, Lz[:1]]); Ld = resample(Lw, 2400)
+        off = Ldz - samp(Rf['Z'], tps(Ld))      # (what the Reference's depth must be shifted by to meet this head's lash line, along the lash line)
+        dr, jn = cKDTree(Ld).query(GP); inside = mpath.Path(Lw).contains_points(GP); dd = np.where(inside, 0.0, dr)
+        # the offset carried out from the lash line as a harmonic function
+        dir_ = dr < 0.75 * rs; un = np.nonzero(~dir_)[0]; dk = np.nonzero(dir_)[0]; Of = np.zeros(Hf * Wf); Of[dk] = off[jn[dk]]
+        Of[un] = spl.spsolve(Lr[un][:, un].tocsc(), -Lr[un][:, dk] @ Of[dk])
+        pr = tps(GP); wl = ss(P['SOFT0'], P['SOFT1'], dd) * ss(0.0, -1.5, GP[:, 1] - np.interp(GP[:, 0], bw[0][:, 0], bw[0][:, 1]))
+        Zt = samp(Rf['Z'], pr) * (1 - wl) + samp(Rf['Z2'], pr) * wl + Of; cov = samp(Rf['cover'].astype(float), pr) > 0.5
+        tx = (GP[:, 0] - Lw[:, 0].min()) / np.ptp(Lw[:, 0]); wc = ss(P['MED0'], P['MED1'], tx) * ss(1 - P['CORNER0'], 1 - P['CORNER1'], tx)
+        band = (dd <= P['D0']) & cov; Zk = H0f.ravel().copy(); Zk[band] = (H0f.ravel() + (Zt - H0f.ravel()) * wc)[band]
+        # the fill's zone: where stages 2 and 5 were free, outside the band, as a region of the raster
+        svi = np.nonzero(sk & (Q5[:, 2] > -30) & (np.abs(Q5[:, 0]) < 45) & (np.abs(Q5[:, 1]) < 45) & (V5[:, 0] * s > 1.0))[0]; fz = (free | freeA)[svi]
+        dn, nn = cKDTree(Q5[svi][:, :2]).query(GP); zone = (fz[nn] & (dn < 1.5) & ~band & ~inside & ok0.ravel()).reshape(Hf, Wf)
+        zone = ndimage.binary_opening(ndimage.binary_closing(zone, iterations=3), iterations=3) & ~band.reshape(Hf, Wf) & ~inside.reshape(Hf, Wf) & ok0
+        zone = ndimage.binary_fill_holes(zone | band.reshape(Hf, Wf) | inside.reshape(Hf, Wf)) & ~band.reshape(Hf, Wf) & ~inside.reshape(Hf, Wf) & ok0      # (no slivers of the old surface left between the band and the fill)
+        zone[:4] = False; zone[-4:] = False; zone[:, :4] = False; zone[:, -4:] = False
+        zi = np.nonzero(zone.ravel())[0]; zk_ = np.nonzero(~zone.ravel())[0]; Zf = Zk.copy()
+        Zf[zi] = spl.splu(A3[zi][:, zi].tocsc()).solve(-A3[zi][:, zk_] @ Zk[zk_]); Zf = Zf.reshape(Hf, Wf)
+        # every skin point of the band or the zone takes the field's depth at its place
+        act = (zone | band.reshape(Hf, Wf)).astype(float); pts = Q5[svi]; inA = ndimage.map_coordinates(act, cell(pts), order=0, mode='nearest') > 0.5
+        d2, _ = cKDTree(Ld).query(pts[:, :2]); outl = ~mpath.Path(Lw).contains_points(pts[:, :2]); rg = ring_of[svi]
+        inb = (pts[:, 0] > X0 + 1) & (pts[:, 0] < X1 - 1) & (pts[:, 1] > Y0 + 1) & (pts[:, 1] < Y1 - 1)      # (inside the raster: past it the look-up would clamp to its border)
+        tk = inA & inb & outl & (fz | (rg >= 0)) & ((rg < 0) | (rg <= P['NSKIN'] - 2)); znew = ndimage.map_coordinates(Zf, cell(pts), order=3, mode='nearest')
+        wz = ss(0.3, 0.9, d2) * tk      # (the last 0.9 mm to the lash line keeps stage 4's depth: nearest is the lash point itself there)
+        V7[svi, 2] = V5[svi, 2] + (znew + C[2] - V5[svi, 2]) * wz
+        mv = np.abs(V7[svi, 2] - V5[svi, 2])[tk]
+        rf[s] = dict(zone_cells=int(zone.sum()), band_cells=int(band.sum()), points=int(tk.sum()), dz_p50=float(np.median(mv)), dz_p95=float(np.percentile(mv, 95)), dz_max=float(mv.max()), offset_range=[float(off.min()), float(off.max())])
+        if s == 1: np.savez_compressed(DBG.replace('.npz', '_field.npz'), Zf=Zf, H0=H0f, zone=zone, band=band.reshape(Hf, Wf), Of=Of.reshape(Hf, Wf), ext=[X0, X1, Y0, Y1, rs])
+    rep['field'] = rf; np.savez_compressed(f7, V7=V7, rep=json.dumps(rf)); rep['stages']['field'] = round(time.time() - t, 1)
+V5r = V5; V5 = V7
 Vn = V5[inv]
 dv = Vn - V0; dv[np.linalg.norm(dv, axis=1) < 1e-4] = 0; mv = np.linalg.norm(dv, axis=1); rep['free'] = [int(freeA.sum()), int(free.sum())]; rep['moved_max'] = float(mv.max()); rep['moved_p95'] = float(np.percentile(mv[mv > 0], 95))
 ix = np.nonzero(mv > P['DQ'])[0].astype(np.int32); dqv = np.round(dv[ix] / P['DQ']).astype(np.int16)
 json.dump(dict(n=int(n0), dq=P['DQ'], i=base64.b64encode(ix.tobytes()).decode(), d=base64.b64encode(dqv.tobytes()).decode()), open(OUT, 'w'))
-np.savez_compressed(DBG, VR=Vraw, V=Vbase, VA=VA, VL=VL, V2=V5, V5=V5s, F=F, free=free | freeA, inv=inv, lash=lash)
+np.savez_compressed(DBG, VR=Vraw, V=Vbase, VA=VA, VL=VL, V2=V5, V6=V5r, V5=V5s, F=F, free=free | freeA, inv=inv, lash=lash)
 rep['table_points'] = int(len(ix)); rep['total_s'] = round(time.time() - t_all, 1); rep['params'] = P; print(json.dumps(rep))

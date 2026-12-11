@@ -86,3 +86,27 @@ her ball as the Reference seats it, tucked 0.4 mm behind lid and nose-wall skin,
 medial corner takes the Reference's depth too (`MED0`/`MED1`, ramp 0 to 0.16 of the eye width; 0.06 left a crease line down from
 the corner). Rebuild the page with `./build_page.sh face-structure/surround_bl.json face-structure/caruncle_ref.json`.
 Dirt and oil (blotch, oil, sunspots, moles) default to 0 (`apply-clean-skin.py`).
+
+## The eye surround is one depth field (stage 7 of the surround solve)
+
+The skin round each eye used to take its depth point by point: each point looked up its nearest lash-line point,
+and an on-mesh fill joined the result to the head. Neighbouring spokes could pick lash points up to 5 mm apart, so
+the surface carried spoke-to-spoke ripples (0.021 mm p95 under the eye) that showed as fine streaks, and straight
+fans ran from the patch corners to the cheek and temple.
+
+Stage 7 of `creator_surround_solve.py` defines the surround as one depth field on a 0.2 mm raster in the eye's own
+frame, and every free skin point reads its depth from that field at its own position, whatever mesh it belongs to:
+
+- in the lid band, the Reference depth plus the lash-line offset, extended harmonically over the raster (not taken
+  from the nearest lash point);
+- from the band out to the held face, a bi-harmonic fill, which meets both sides with matching slope (Botsch and
+  Sorkine 2008, k-harmonic fill is C(k-1) at its boundary);
+- cubic look-up for every point, faded in over 0.3 to 0.9 mm from the lash line.
+
+This follows the sculpting rule that the socket is "one continuous cavity, not a line cut around the eye", with the
+primary planes set before any detail (ZBrush orbital and brow construction notes), and the topology rule that eye
+loops are evenly spaced with no sudden change where they join the face.
+
+Measured on the Warden: spoke-to-spoke jump under the eye 0.021 to 0.005 mm (p95); cut at x = 50 mm, turns over
+3 degrees 13 to 0; turn at the patch-to-grid tie (y = 100 mm) 13.5 to 4.9 degrees; left and right eyes agree to
+0.12 mm (p95). The field stage takes 9 s and is cached under the key `field5`.
