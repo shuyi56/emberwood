@@ -110,3 +110,16 @@ loops are evenly spaced with no sudden change where they join the face.
 Measured on the Warden: spoke-to-spoke jump under the eye 0.021 to 0.005 mm (p95); cut at x = 50 mm, turns over
 3 degrees 13 to 0; turn at the patch-to-grid tie (y = 100 mm) 13.5 to 4.9 degrees; left and right eyes agree to
 0.12 mm (p95). The field stage takes 9 s and is cached under the key `field5`.
+
+## Eye changes carry their surround (eye-anchored shift)
+
+`apply-eye-anchored-shift.py` makes the skin beside, under and over the eye move sideways with the eye as one
+profile: nose stretch up to the inner corner, the eye's own move between the corners, eased out over 24 mm past the
+outer corner. The eye warp's ring keeps the eye itself; the two are weighted so they never add. Test any eye change
+with the bent-edge count away from the eye (edges over 15 degrees, more than 17 mm from the eye's centre): the Warden
+reads 109 at the defaults, and eye spacing +0.03 went from 429 to 124. Narrowing the spacing (-0.02) squeezes the nose
+bridge (290); that is the nose scaling, not the join.
+
+Still baked: the depth table of the surround solve (`surround_bl.json`). It follows small eye moves through the
+face's shape change; the live minimum-curvature fill (zone by distance to the lash line, 22 mm, 1 mm raster, about
+1,750 unknowns, prototype `ZD` and `FRS` in `creator_surround_solve.py`) is the next step.
