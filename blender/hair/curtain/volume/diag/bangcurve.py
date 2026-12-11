@@ -1,5 +1,5 @@
 import numpy as np, json, sys, matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
-vers = [('v33', '/tmp/w/v33r.npz'), ('v35', '/tmp/w/v35cr.npz'), ('v36', '/tmp/w/v36r.npz')]
+vers = [('v35', '/tmp/w/v35cr.npz'), ('v36', '/tmp/w/v36r.npz'), ('v37', '/tmp/w/v37r.npz')]
 def clean(g): return g[~np.isnan(g[:, 0])]
 def resamp(g, st=2.0):
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]; t = np.arange(0, s[-1], st)

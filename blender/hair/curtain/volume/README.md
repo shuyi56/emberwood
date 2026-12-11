@@ -607,3 +607,15 @@ John (front34L, both bangs circled): "Hair right below the bangs should also flo
 - Diagnosis: A was the wrong way round. John asked for the hair under to follow the bangs; A made the bangs follow
   the side field. Next: keep the bang's cheekbone heading (never inward: no pursuit back toward E once outside it),
   and give the hair under the bangs that same heading.
+
+## v37: the bald middle (bang comb toward the nose first)
+
+John: "looks nearly correct but ... why the bald spot in the middle". The scalp was covered (0 bare points above the
+hairline in v33-v36); the bare middle was the forehead between the bangs' inner edges, |x| 44-53 mm from z 170 to
+130, because the bang roots were combed 40 deg forward of sideways from the part (the top's FWD_DEG), and v35's
+opening cut removed hair inside its arch.
+- Bang comb starts toward the nose (TYME), then turns out over ARCH_MM; opening cut off.
+- Round 1 at 90 deg (straight forward): inner edge |x| 20/24/32 at z 170/150/130, but the centre hung plumb as a
+  blunt fringe.
+- Round 2 at 65 deg (EXPERIMENTAL, between): inner edge 32/38/44, a centre-parted V opening and the curtain over the
+  outer brow. Kept. Bang total turn 173 deg, S reversals 2/4, 0 points inside the body. Sides from cache (2 min run).

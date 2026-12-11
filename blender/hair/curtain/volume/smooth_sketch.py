@@ -54,6 +54,13 @@ DRAPE = 1.0     # on the body, the section is swept forward/back as strongly as 
 # top lean 48-53 deg from vertical in the front view, so 37-42 deg forward of sideways (MEASURED). ARCH_MM: the forward
 # run before the turn down on side_024b, about 60 px = 50 mm (MEASURED). APEX_BLEND_MM EXPERIMENTAL.
 APEX_Y_MM, FWD_DEG, ARCH_MM, APEX_BLEND_MM = -20.0, 40.0, 50.0, 20.0
+# v37 (John: "why the bald spot in the middle"): the forehead stood bare between the bangs' inner edges, |x| 44-53 mm
+# from z 170 to 130 (eye corner to eye corner), because the bang roots were combed 40 deg forward of SIDEWAYS from the
+# part (FWD_DEG, the top's strands beside the part), so even the innermost bang hair was 40 mm out by the hairline.
+# The bang is dried "toward your nose, not straight down" first (TYME), then away: its comb starts straight forward
+# (90 deg from sideways) and turns out over ARCH_MM like the rest. With the cross-over cut the centre then reaches the
+# nose bridge, as the guide's shortest point does (freesaloneducation.com).
+BANG_TO_NOSE, BANG_NOSE_DEG = True, 65.0   # round 2: 90 hung the centre plumb as a blunt fringe; 65 is between it and the top's 40 (EXPERIMENTAL)
 MID_FADE_MM = 20.0   # behind the part: width over which the sideways comb grows from 0 at the midline. EXPERIMENTAL
 
 
@@ -244,7 +251,7 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
                 # (dried "toward your nose, not straight down ... then away from your face", TYME; ipsy). The old
                 # table's "back" at the front was the photo's strand line read with the wrong sign.
                 uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
-                f0 = -np.radians(FWD_DEG) * np.clip((TRI_APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1) * wtri
+                f0 = -np.radians(BANG_NOSE_DEG if (sec == SEC_BANG and BANG_TO_NOSE) else FWD_DEG) * np.clip((TRI_APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1) * wtri
                 phi = (1 - uf) * f0 + uf * phi
             phi_b = phi
             if sec == SEC_SIDE:
@@ -527,7 +534,7 @@ BANG_FLAIR_MM = 25.0
 BANG_SET_RETENTION = 0.26
 BANG_WORN_R_MM = BANG_BRUSH_R_MM / BANG_SET_RETENTION
 BANG_FLAIR_DEG = float(np.degrees(BANG_FLAIR_MM / BANG_WORN_R_MM))
-BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = True, (184.0, 120.0), 43.0
+BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = False, (184.0, 120.0), 43.0   # v37: off, it cut out the middle the guide fills
 BANG_HEAD_FALL = True
 # v36: the comb lays the bang on the FOREHEAD only, above the eye meshes' top (z 129, MEASURED); below it the bang falls
 # free on the fall field (combed on down the face's side it was held in against the field's lean out)
