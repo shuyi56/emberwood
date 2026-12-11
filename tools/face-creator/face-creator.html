@@ -516,7 +516,7 @@ var DEFAULTS = {
   // lips
   lipTone: '#b26860', lipLine: 1, lipstick: '#9c2f3a', lipstickAmt: 0, lipGloss: 0, lipLines: 1, lipMoist: 1, lipLayers: 1,
   // skin
-  skinTone: '#cf9f84', flushTone: '#cc8070', flushAmt: 1, noseFlush: 1, coolUnder: 1, freckles: 1, blotch: 1, texture: 1, oil: 1, sss: 1,
+  skinTone: '#cf9f84', flushTone: '#cc8070', flushAmt: 1, noseFlush: 1, coolUnder: 1, freckles: 1, blotch: 0, texture: 1, oil: 0, sss: 1,
   hair: true, hairTone: '#7e4c34', hairStyle: 'ranger', hairEnds: 1,
   // makeup
   shadow: '#6e4652', shadowStrength: 1.15, shadowInner: 1, smoke: 1, lower: 1, liner: 0.75, wing: 0.15, linerTone: '#3a2228',      // (the Ranger's eyes: apply-eye-makeup.py)
@@ -526,7 +526,7 @@ var DEFAULTS = {
 /* male faces and facial hair (male.js below): sex, 0 the base head (female) to 1 a male head, modelled in the sculpt
    itself (the male skull's sections, maleRelief, the jaw, the throat, the brows; see "Male head" in the hair guide),
    so every slider then varies a male face as it varies hers; and the facial hair's own settings */
-Object.assign(DEFAULTS, { skinLayers: 1, veins: 1, sunspots: 1, moles: 1 });      // (the layered skin: skin_layers.py, below)
+Object.assign(DEFAULTS, { skinLayers: 1, veins: 1, sunspots: 0, moles: 0 });      // (the layered skin: skin_layers.py, below)
 Object.assign(DEFAULTS, { sex: 0,
   beard: 'none', beardTone: '#5a3c2a', beardLen: 1, beardDensity: 1, beardGrey: 0, cheekLine: 0, neckLine: 0 });
 Object.assign(DEFAULTS, { mouthLoops: 1 });      // (the mouth's grid re-laid as loops round the parting line: carveMouth, below; 0: the plain grid)
@@ -7745,7 +7745,7 @@ var FACES = {
     jawShade0: 0.0, jawShadeRange: 1.6, jawShadeAmt: 0.75, ramp: 'rogue', hairStyle: 'ponytail', hairTone: '#46312b',
     // (her skin: a warm olive, few freckles, a little sheen; her make-up: smoky brown shadow smudged under the eye, a
     // lined lid with no wing, a nude-rose lip and a sharp contour under the cheekbones)
-    skinTone: '#bd8d6a', freckles: 0.25, blotch: 0.8, oil: 1.25, flushAmt: 1.4, blush: 0.35, blushTone: '#d0766a',
+    skinTone: '#bd8d6a', freckles: 0.25, blotch: 0, oil: 0, flushAmt: 1.4, blush: 0.35, blushTone: '#d0766a',
     shadow: '#3a3133', shadowStrength: 1.35, smoke: 1, lower: 1.3, liner: 0.9, wing: 0, lashLen: 1.25, lashUp: 150,
     lipstick: '#8c5a58', lipstickAmt: 0.4, contour: 0.4, highlight: 0.3 },
   // (Warden: long and strong, a firm squarish jaw, a tall forward chin, a heavy brow over deep sockets, a high straight nose, a wide firm mouth)
@@ -7754,7 +7754,7 @@ var FACES = {
     browRidge: 1.6, sockets: 1.35, eyeSpacing: 0.145, mouthWidth: 1.06, lipUpper: 0.75, lipLower: 0.88, smile: 0.3, open: 0.64, tilt: 0.1430, lift: 0.162, lidTab: 'Reference' /*reference opening*/, sculpt: 1 /*sculpt*/,
     ramp: 'warden', hairStyle: 'wavyFull', hairTone: '#36251c',
     // (her skin: fair and cool, almost no freckles, a matte finish)
-    skinTone: '#efcfb9', freckles: 0.15, blotch: 0.9, oil: 0.8, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
+    skinTone: '#efcfb9', freckles: 0.15, blotch: 0, oil: 0, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
     // (her make-up: a light plum wash of shadow, lined and winged, wine lips, a little contour; her brows a shade lighter than her hair)
     shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0.8, wing: 0.5, lashLen: 1.2, lashUp: 140,
     lipstick: '#6e2438', lipstickAmt: 0.85, contour: 0.4, highlight: 0.3,
@@ -7785,7 +7785,7 @@ FACES.Sorceress = { jawWidth: -0.05, jawDef: 1.3, jawSharp: 1.25, jawAngle: 0.2,
   cheekWidth: -0.01, cheekbones: 1.6, cbHeight: 0.008, apples: 0.6, cheekFull: 0.3, noseProj: 1.0, noseWidth: 0.88, noseLen: 0.01, tipBall: 0.75, nostrils: 0.85,
   browRidge: 1.2, sockets: 1.25, mouthWidth: 0.96, lipUpper: 0.95, lipLower: 1.2, smile: 0.65, open: 0.6, tilt: 0.13,
   ramp: 'sorceress', hairStyle: 'wavyFull', hairTone: '#22161f',
-  skinTone: '#f0ddd6', freckles: 0.05, blotch: 0.6, oil: 0.8, flushAmt: 0.9, coolUnder: 0.8, blush: 0.2, blushTone: '#c88a96',
+  skinTone: '#f0ddd6', freckles: 0.05, blotch: 0, oil: 0, flushAmt: 0.9, coolUnder: 0.8, blush: 0.2, blushTone: '#c88a96',
   shadow: '#3e2248', shadowStrength: 1.3, shadowInner: 0, smoke: 1, lower: 0.6, liner: 1.0, wing: 1.1, lashLen: 1.35, lashUp: 150,
   lipstick: '#5c1e3a', lipstickAmt: 0.9, contour: 0.5, highlight: 0.35,
   browColor: '#1e161e', browThick: 0.7, browArch: 1.7, browHeight: 0.04, browLen: 1.1, browDensity: 1.4 };
