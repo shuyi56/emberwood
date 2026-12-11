@@ -194,10 +194,10 @@ def mirror(fn):
     return lambda P: fn(np.c_[np.abs(P[:, 0]), P[:, 1:]])
 
 
-def cranium(L, h, rim_r=3.0, sup_front=4.6):
+def cranium(L, h, rim_r=3.0, sup_front=4.6, G=None):
     """the cranium's field on its grid"""
     t0 = time.time(); Ob = SL.orbit(L, rim_r=rim_r, sup_front=sup_front); _, _, vf = SL.vault(L, nu=8, nv=6)
-    G = Grid((-76, -48, -96), (76, 126, 106), h)
+    G = G or Grid((-76, -48, -96), (76, 126, 106), h)
     A = G.field(vault_field(L))
     core = mirror(ellipsoid((0.0, -8.0, 46.0), (42.0, 28.0, 36.0)))      # (fills behind the face's plates, never in front of them)
     lobes = ellipsoid((0.0, 12.0, 12.0), (48.0, 18.0, 32.0))      # the middle cranial fossae (temporal lobes) widen the skull's floor just above the arch: the fossa's floor sits about 45 mm out (EXPERIMENTAL, from ZYB 125.4 less the arch and the temporalis)
@@ -236,9 +236,9 @@ def mandible_landmarks(L, J=JAW):
     return dict(co=co, go=go, me=me, id=idn, pog=pog, cor=cor)
 
 
-def mandible(L, h, J=JAW):
+def mandible(L, h, J=JAW, G=None):
     t0 = time.time(); M = mandible_landmarks(L, J); co, go, me, idn, pog, cor = (M[k] for k in ('co', 'go', 'me', 'id', 'pog', 'cor'))
-    G = Grid((-62, -100, -4), (62, 12, 100), h); T = np.full(tuple(G.n), 1e3, np.float32); cv = SL._curve
+    G = G or Grid((-62, -100, -4), (62, 12, 100), h); T = np.full(tuple(G.n), 1e3, np.float32); cv = SL._curve
     lower = cv([me * [0, 1, 1], me + [J['BMW'] / 2 - 4.0, 1.5, -10.0], (me + go) / 2 + [8.0, 0, 0], go + [0, 3.0, 2.0]], 40)      # the lower border, menton to gonion
     alv = cv([idn * [0, 1, 1] + [0, -3.8, -1.5], idn + [J['BMW'] / 2 - 6.0, -4.8, -6.0], idn + [J['BMW'] / 2 + 4.0, -7.0, -30.0], [go[0] - 5.0, go[1] + 27.0, go[2] + 24.0]], 40)      # (the bar's top at the alveolar margin)
     body = SL._loft(lower, alv, 16, 5.4, 3.8)      # (the lower border thick and round, the alveolar part thinner)
@@ -286,9 +286,9 @@ def tooth_row(L, J):
     return out
 
 
-def teeth(L, h):
+def teeth(L, h, G=None):
     t0 = time.time(); J = mandible_landmarks(L); rows = tooth_row(L, J)
-    G = Grid((-34, -70, 30), (34, -26, 100), h)
+    G = G or Grid((-34, -70, 30), (34, -26, 100), h)
     def f(P):
         Pm = np.c_[np.abs(P[:, 0]), P[:, 1:]]; best = np.full(len(P), 1e3)
         for name, c, t, (a, b, cc) in rows:

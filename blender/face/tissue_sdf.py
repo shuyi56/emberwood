@@ -91,7 +91,7 @@ def muscles(L, J, Vm):
     # masseter: its outer face from just under the arch (upper thickness) to the jaw's lower border (lower thickness)
     go, me = J['go'], J['me']; out = []; th = []
     for a in np.linspace(0, 1, 26):      # front (a 0) to back (a 1)
-        top = np.array([0.0, -6.0 + 2.0 * a, 56.0 - 42.0 * a]); bz = 50.0 - 36.0 * a
+        top = np.array([0.0, -6.0 + 2.0 * a, 50.0 - 36.0 * a]); bz = 50.0 - 36.0 * a      # (the front border from the cheekbone's lower edge behind zygomaxillare, PROVISIONAL)
         by = go[1] + (bz - go[2]) / (me[2] - go[2]) * (me[1] - go[1]) + 4.0
         for b in np.linspace(0, 1, 22):
             y = top[1] * (1 - b) + by * b; z = top[2] * (1 - b) + bz * b; t_ = MASSETER[0] * (1 - b) + MASSETER[1] * b
