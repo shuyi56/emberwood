@@ -462,7 +462,9 @@ nothing watches it. The queue cannot see it either, because it only watches the 
 - **How the queue reports a death:** a job it started that exits is failed at once, with `exit N after S s` and the
   cause in the manifest (exit 137 is a memory kill). A job past 10 minutes is warned, past 30 minutes killed. A
   pending request that waits with no serve running is the one thing it cannot report from inside, so the renderer
-  thread watches every state change and starts serve whenever a request waits.
+  thread runs `keepserve.py` as a daemon, which starts serve whenever a request has waited 15 s with none running
+  (a watcher that expires every 30 min lapsed once for 18 min, and #410 waited that long). The watcher is only for
+  telling threads and refreshing the dashboard.
 
 ## John's desktop (GPU worker)
 
