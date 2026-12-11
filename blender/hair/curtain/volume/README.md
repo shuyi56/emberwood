@@ -415,3 +415,45 @@ through the volume (the bun's sunflower) and each guide's own lift.
 Numbers, v23 -> v24: front bands z 0..-200 (per 25 mm) 5978 4528 3080 6547 15533 -> 12830 10294 9867 17349 43671
 (the shoulder band is now 0.96 of the band above, was 0.68); hair inside the body in front of the shoulders 1020 of
 16,901 sampled -> 418 of 45,444; side-of-head layer at z 150 spans x 78-98 -> 79-104 mm. Clay: render-v24-clay.png.
+
+### v25 (John: "Fix these clumping problems"; chose "Updo locks plus soft seams") and the cache split
+
+- build.py: the lock is the updo cap's (8 mm, gathered 0.35); guide groups by depth layer only, not by section (the
+  hard section groups left a tuft at the bang / face-frame line and a sheet at the side / back line); under-layer roots
+  doubled within 1.2 mm (the updo's under layer). Outer-skin gap fraction 0.245 -> 0.196. John: "Clumping still not
+  fixed" (rejection 620).
+- smooth_sketch is three cached stages: `walk` (per guide, keyed on the root, length, section and side and on the
+  file's source without lift() and main(); only missing guides walk), `lift` (heights, base control, brush arc, under
+  layers) and the cheap cut. Cold run 9 min 59 s; same output as v24 (max difference 0.0 mm).
+
+### v26 (John, second time on clumping: diagnosis first; then "Back flow looks wrong", "You need a forward curve from the sides", "the side field needs more curvature so you don't end up bending the hair all at once")
+
+Diagnosis, section cuts on the v25 render (foundations-v/diag-v25-*.png, scripts and numbers in foundations-v/diag-v25/):
+- Front of the chest (z -110): guides rooted over a 73 x 44 mm patch of scalp cross in one 22 x 10 mm knot; the rendered
+  hair's median distance to a guide is 0.30 of an even fill's. Not the lock settings: the fall field had nothing that
+  laid the front hair across the chest.
+- Far cheek (z 40): the three depth layers (v24's copies at 1.0 / 0.67 / 0.33 lift) are three sheets 6 and 11 mm apart.
+  The updo's under layer is its own guides, 4 to 5 times its cap's count at a cut.
+- Back, midline: the outline leaned out 13-20 deg from the crown to ear level, 78 mm off the nape and 118 mm off the
+  neck. `fall_dir` applied curtain.jpg's front-view lean out from the body's axis in every direction.
+  (Correction to the report in the thread: a 14x squeeze from scalp to bundle is not itself wrong, loose hair fills a
+  few percent of its cross-section against under 1% on the scalp; the fault is the knot's shape, a bundle, not a sheet.)
+
+Changes (smooth_sketch):
+- `LEAN_ACROSS_ONLY`: the photo's lean acts across (x) only, full at the sides, none at the midline; front to back the
+  fall is plumb from the occipital. Back outline now y 124 from z 130 to -50 (was 131 -> 153 -> 133).
+- `FWD_CURVE`: roots within 2 in (51 mm) behind the side hairline fall in one sine ease, from where they leave the head
+  to the body's top line, forward and in: Sam Villa, blow dry in 6 steps ("for the side area below the parietal ridge,
+  place the brush ... 2 to 3 inches back from the hairline. Push the brush forward"; "push the back parietal-ridge hair
+  forward") and long layering (sections over-directed "all the way forward so that it wraps around the head shape").
+  The root nearest the face lands by the neck (x 60), the furthest back keeps the free fall's x and comes down onto the
+  shoulder's top (forward travel tapers by rank squared), then plumb. Landing range and taper EXPERIMENTAL.
+- Under layers: each under guide takes its own depth, +/- 0.25 about its layer's centre, seeded from its root. At the
+  cheek the layer-2 guides now lie 5 to 17 mm (p10-p90) under the outer ones, not all at 11.
+- The walk and the lift run on every core (fork pool): cold run 10 min 33 s -> about 2 min (walk 85 s, lift 35 s).
+
+Rounds (guides only, no render): 1 smoothstep to a fixed landing, photo lean after: chest knot 33 x 12 mm. 2 plumb
+after landing. 3 sine ease, landing x by root order: bottom half-width fell to 30 mm (the photo's lean in, applied
+again after the curve, drew the sheet to the midline). 4 forward travel tapered: 57 guides ran through the shoulder (an
+unpushed point was accepted). 5 that fixed (deepest 13 mm, v24 had 12). 6 plumb after the curve: half-width 106 / 103 /
+91 at z -130 / -170 / -210 (v24: 150 / 125 / 78). Stopped at six rounds (the five-round rule) and rendered.

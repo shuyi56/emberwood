@@ -77,6 +77,21 @@ FALL_DEG = ([FALL_DEG_PHOTO[_PK]] * _PK + FALL_DEG_PHOTO[_PK:]) if FALL_MONO els
 FALL_DEG_OUTLINE = [15.0, 15.0, 7.0]
 FALL_DEG = FALL_DEG_OUTLINE + FALL_DEG[3:]
 CHIN_Z_MM = 8.0
+LEAN_ACROSS_ONLY = True
+# v26 (John: "You need a forward curve from the sides"; "read the actual guide"). Sam Villa, blow dry in 6 steps: "for
+# the side area below the parietal ridge, place the brush ... about 2 to 3 inches back from the hairline. Push the brush
+# forward", and to finish "push the back parietal-ridge hair forward"; long layering: each section is over-directed
+# "all the way forward so that it wraps around the head shape", shortest beside the face, longer toward the back. So a
+# root within FWD_BACK_MM (2 in, the guide's lower figure) behind the side hairline (y FWD_HAIRLINE_Y_MM at ear height,
+# MEASURED on the roots) falls in one smooth curve forward and in, to lie over the front of the shoulder by the time it
+# reaches the body's top line: the root nearest the face lands nearest the neck (FWD_X_MM[0], the neck's half-width 52
+# + 8, MEASURED), the furthest back at mid-shoulder (FWD_X_MM[1], where v25's front hair landed), in root order, so the
+# hair lies across the chest as a sheet (v25: a 73 x 44 mm patch of scalp landed in one 22 x 10 mm knot).
+# FWD_CLEAR_MM and the landing range are EXPERIMENTAL.
+FWD_CURVE = True
+FWD_HAIRLINE_Y_MM, FWD_BACK_MM, FWD_FRONT_Y_MM = -18.0, 51.0, -67.0
+FWD_X_MM = (60.0, 120.0)
+FWD_CLEAR_MM = 2.0      # round 4: the collider's own clearance, so the hair lies on the chest and the body stops its drift in
 LEAVE_TOP_NZ = 0.5      # v15: no leaving on the top of the head (above about 30 deg up from the head centre's level)
 
 
@@ -84,10 +99,20 @@ def fall_dir(q, body_y=0.0):
     """The fall field at q (HH): down, leaning out (or in) from the body's vertical axis by the photo's angle."""
     a = np.radians(np.interp(q[2] * MMS - CHIN_Z_MM, FALL_Z_MM[::-1], FALL_DEG[::-1]))
     o = np.array([q[0], q[1] - body_y, 0.0]); o /= np.linalg.norm(o) + 1e-12
+    if LEAN_ACROSS_ONLY:
+        # v26 (John: "Back flow looks wrong, what is this shape"): the angles are curtain.jpg's FRONT view, so they are
+        # the lean across (x) only. Applied out from the axis in every direction they pushed the back out 13-20 deg from
+        # the crown to ear level: 78 mm off the nape, 118 mm off the neck (diag-v25-back-profile.png). Front to back
+        # the fall is plumb from the occipital (gravity; the back is dried down, nozzle to the floor: Salon Today).
+        # full across the sides (scaled by the axis direction's x share it lost 7-13 mm of the photo's half-width at
+        # the chin, 124 against 131-137), fading to none only at the midline, over the part's own fade width
+        wx = min(abs(q[0]) * MMS / MID_FADE_MM, 1.0); wx = wx * wx * (3 - 2 * wx)
+        f = np.sin(a) * np.array([np.sign(q[0]) * wx, 0.0, 0.0]) + np.cos(a) * np.array([0.0, 0.0, -1.0])
+        return f / np.linalg.norm(f)
     return np.sin(a) * o + np.cos(a) * np.array([0.0, 0.0, -1.0])
 
 
-def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None, sec=None):
+def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None, sec=None):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
     q = col.surface((r0 - GD.HC)[None])[0]              # the root on the scalp
@@ -95,6 +120,12 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
         q = r0.copy()
     path = [q]; s = 0.0; on = True; k_leave = None
     front = r0[1] * MMS < EAR_Y_MM
+    fwd = None
+    if FWD_CURVE and shoulder_z is not None and sec != SEC_BANG and r0[1] * MMS < FWD_HAIRLINE_Y_MM + FWD_BACK_MM:
+        front = True
+        rk = float(np.clip((r0[1] * MMS - FWD_FRONT_Y_MM) / (FWD_HAIRLINE_Y_MM + FWD_BACK_MM - FWD_FRONT_Y_MM), 0, 1))
+        xt = (FWD_X_MM[0] + (FWD_X_MM[1] - FWD_X_MM[0]) * rk) * MM
+        fwd = dict(xt=xt, yt=shoulder_front(xt) - FWD_CLEAR_MM * MM, zs=shoulder_z(xt), qf=None, z0=None, rk=rk, x_in=FWD_X_MM[0] * MM)
     while s < L - 1e-9 and len(path) < 4000:
         q = path[-1]
         n = (q - GD.HC); n /= np.linalg.norm(n)
@@ -138,6 +169,37 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
             g = fall_dir(q, body_y)                # v14: the photo's S field, not gravity alone
+            if fwd is not None and fwd['qf'] is None:
+                fwd['qf'] = q.copy(); fwd['z0'] = q[2]
+            if fwd is not None and fwd['z0'] > fwd['zs'] and q[2] > fwd['zs']:
+                # the free fall (qf), eased over to the landing point with a smoothstep in height: no turn at either end
+                qf = fwd['qf'] + fall_dir(fwd['qf'], body_y) * st; fwd['qf'] = qf
+                # v26 round 3 (John: "the side field needs more curvature so you don't end up bending the hair all at
+                # once"): a sine ease over the whole fall from the head to the body's top line, the gentlest turn that
+                # starts and lands with no corner (peak curvature pi^2/2 of the travel over the height squared, against
+                # a cubic's 6)
+                e = np.clip((fwd['z0'] - qf[2]) / (fwd['z0'] - fwd['zs']), 0, 1); e = 0.5 - 0.5 * np.cos(np.pi * e)
+                sx = np.sign(qf[0]) or sd
+                # round 4: the forward travel tapers to none at the furthest-back root (rank squared), so the hair
+                # behind the ear comes down onto the shoulder's top and lies over it, and no gap opens between the
+                # forward sheet and the back (round 3: a V of bare neck 80 mm wide at z -50 in the side view)
+                # across: the furthest-back root keeps the free fall's own x (the photo's outline), the root nearest
+                # the face goes to the neck, the rest between in root order; forward only
+                xt_ = sx * min(abs(qf[0]), fwd['x_in'] + (abs(qf[0]) - fwd['x_in']) * fwd['rk']); yt_ = min(qf[1], fwd['yt'] + (qf[1] - fwd['yt']) * fwd['rk'] ** 2)
+                p = np.array([(1 - e) * qf[0] + e * xt_, (1 - e) * qf[1] + e * yt_, qf[2]])
+                nq = col.push(p[None], 2 * MM)[0]
+                if np.isfinite(nq).all() and np.linalg.norm(nq - q) <= 4 * st:
+                    s += np.linalg.norm(nq - q); path.append(nq)
+                    continue
+                # the eased path met the body (the shoulder's top): the curve ends here and the hair lies on the body,
+                # carried on by the contact slide below (round 4 took the unpushed point: 57 guides ran through the
+                # shoulder, up to 125 mm deep)
+                fwd['zs'] = np.inf
+            if fwd is not None:
+                # past the curve the forward hair hangs plumb (gravity). The photo's lean in below the chin is this
+                # forward curve seen from the front; applied again it drew the sheet to the midline (half-width 30 mm
+                # at z -210 against v24's 78, rounds 1, 3 and 5)
+                g = np.array([0.0, 0.0, -1.0])
             # v08e (John: "add more hair to the front"): the front section (rooted ahead of the ear-to-ear line) is laid
             # over the front of the shoulder, the back section behind it, aimed while falling so it lands
             # SHOULDER_CLEAR_MM off the shoulder's ridge instead of wherever it first touches
@@ -174,7 +236,17 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
         if not np.isfinite(nq).all() or np.linalg.norm(nq - q) > 4 * st:      # the radius map's dropouts at the pole
             nq = q + (t if on else np.array([0, 0, -1.0])) * st
         s += np.linalg.norm(nq - q); path.append(nq)
-    S = np.array(path)
+    return np.array(path), k_leave
+
+
+_JOB = None
+def _run_job(i):
+    return _JOB(i)
+
+
+def lift(S, k_leave, r0, L, dist_at, tr, part_end_y, sec):
+    """v25: the second stage of a guide: its height over the walk (stack, base control, brush arc) and its under
+    layers. Split from the walk so a change here does not redo the comb (John: "did you cache properly")."""
     # height over the scalp while on the head (lift_field's v06 target), then held as the hair falls
     s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
     d0 = dist_at(S[:1])[0]
@@ -241,7 +313,15 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     # the combed cap and guides spread through the volume ("full of hair, not a skin of locks", blender/hair/updo). So
     # each guide is drawn at UNDER_F of its height too: the same comb, lower in the stack, its own guide group in build.py.
     out = []
-    for f in UNDER_F:
+    # v26: an under layer is not a sheet. v24's fixed 0.67 and 0.33 made three shells 6 and 11 mm apart at the cheek with
+    # nothing between (diag-v25-clump-sources.png); the updo's under layer is its own guides through the whole depth
+    # (4-5 times its cap's count at a cut). Each under guide takes its own depth within UNDER_SPREAD of its layer's
+    # centre, drawn from its root (so it is the same on every run); the strata overlap, so no depth is empty.
+    import hashlib
+    ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(r0) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little'))
+    for k, f in enumerate(UNDER_F):
+        if k > 0:
+            f = float(np.clip(f + UNDER_SPREAD * (2 * ur.random() - 1), 0.05, 1.0))
         P = S + off * (f * hh)[:, None]
         l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         out.append(round_turns(P[l <= L + 1e-9]))
@@ -291,6 +371,7 @@ SEC_BASE_DEG = {SEC_BANG: 90.0, SEC_TOP: 135.0, SEC_CROWN: 90.0, SEC_SIDE: 90.0,
 SIDE_BACK_DEG = 45.0
 UNDER_F = (1.0, 0.67, 0.33)   # v24: the outer guide and two under layers, evenly through the depth (the updo's sunflower
                               # spreads its guides evenly through the section). EXPERIMENTAL count
+UNDER_SPREAD = 0.25           # v26: each under guide's own depth, +/- this about its layer's centre. EXPERIMENTAL
 Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, LONG_MM = 55.0, -220.0, 10.0, 600.0
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
 
@@ -395,6 +476,9 @@ def respace_box(R, mov_ok, V, col, box, tr, iters=40):
     return R, mov
 
 
+TM = {}
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(); [ap.add_argument(n) for n in ('guides', 'headmesh', 'body', 'out')]; ap.add_argument('--cache', required=True)
@@ -460,22 +544,60 @@ def main():
     ztip = np.where(front_nb, Z_FRAME_MM + (Z_PERIM_MM - Z_FRAME_MM) * np.clip(dh / FRAME_DEPTH_MM, 0, 1), np.nan)
     key.append(['v24', Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, list(UNDER_F)])
 
-    def build():
+    # v25 (John: "did you cache properly for the future"): three stages, each keyed on its own inputs.
+    #   walk   per guide: the comb on the scalp and the fall, keyed on the guide's root, walk length, section and side
+    #          and on this file's source without lift() and main(). Kept in one dict on disk; only missing guides walk.
+    #   lift   all guides: heights, base control, brush arc, under layers; keyed on the walks and lift()'s source.
+    #   cut    the face-frame lengths: a cheap trim of the lifted guides, keyed on its constants.
+    srcmod = inspect.getsource(sys.modules[__name__])
+    nomain = srcmod.replace(inspect.getsource(main), '')
+    # the walk does not read the lift's or the cut's constants: their lines are left out of its key
+    walk_src = '\n'.join(l for l in nomain.replace(inspect.getsource(lift), '').split('\n')
+                          if not l.startswith(('UNDER_F', 'UNDER_SPREAD', 'Z_FRAME_MM', 'CROWN_', 'STACK_RAMP', 'PART_DEG')))
+    wkey = SC.src_key(walk_src) + SC.src_key(inspect.getsource(LF)) + SC.src_key(inspect.getsource(LY))
+    todo = [i for i in range(len(G)) if d['part'][i] in (0, 1)]       # v08c: the bang roots get plain hair too
+    Ld = {}
+    for i in todo:
+        g = G[i][~np.isnan(G[i][:, 0])]
+        Ld[i] = max(np.linalg.norm(np.diff(g, axis=0), axis=1).sum(), LONG_MM * MM if np.isfinite(ztip[i]) else 0.0)
+    gk = {i: SC.arr_key(np.r_[R[i], Ld[i], SEC[i], d['side'][i]]) for i in todo}
+    wfile = os.path.join(a.cache, 'walks-%s.pkl' % wkey[:16]); W = {}
+    if os.path.exists(wfile):
+        import pickle; W = pickle.load(open(wfile, 'rb'))
+    miss = [i for i in todo if gk[i] not in W]; t1 = time.time()
+    # v26: guides are independent, so the walk and the lift run on every core (fork: the workers share this state)
+    import multiprocessing as mp
+    global _JOB
+    _JOB = lambda i: walk(R[i], Ld[i], col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back, SEC[i])
+    if miss:
+        with mp.get_context('fork').Pool(os.cpu_count()) as pool:
+            for i, w in zip(miss, pool.map(_run_job, miss, chunksize=8)):
+                W[gk[i]] = w
+    if miss:
+        import pickle; os.makedirs(a.cache, exist_ok=True)
+        pickle.dump(W, open(wfile + '.tmp', 'wb'), protocol=4); os.replace(wfile + '.tmp', wfile)
+    TM['walk'] = '%d of %d guides walked in %.0f s' % (len(miss), len(todo), time.time() - t1)
+    def lift_all():
+        global _JOB
+        _JOB = lambda i: lift(*W[gk[i]], R[i], Ld[i], dist_at, tr, part_end[1], SEC[i])
+        with mp.get_context('fork').Pool(os.cpu_count()) as pool:
+            return dict(zip(todo, pool.map(_run_job, todo, chunksize=8)))
+    t1 = time.time()
+    # the lift reads module constants (stack, base control, brush): keyed on the whole file but main()
+    LIFT = SC.cached(a.cache, 'lift', [SC.src_key(nomain), sorted(gk.values()), SC.arr_key(R)],
+                     lambda: lift_all())
+    TM['lift'] = '%.0f s' % (time.time() - t1)
+
+    def cut_all():
         out = {}
-        for i in range(len(G)):
-            if d['part'][i] not in (0, 1):     # v08c (John: "More of the front"): the bang roots get plain hair too
-                continue
-            g = G[i][~np.isnan(G[i][:, 0])]
-            L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()
-            if np.isfinite(ztip[i]):
-                L = max(L, LONG_MM * MM)
-            ps = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back, SEC[i])
+        for i in todo:
+            ps = LIFT[i]
             if np.isfinite(ztip[i]):
                 cut = [np.argmax(p[:, 2] * MMS < ztip[i]) if (p[:, 2] * MMS < ztip[i]).any() else len(p) for p in ps]
                 ps = [p[:max(c, 3)] for p, c in zip(ps, cut)]
             out[i] = ps
         return out
-    S = SC.cached(a.cache, 'smooth', key, build)
+    S = cut_all()
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):
@@ -487,7 +609,7 @@ def main():
     for kk in ('part', 'side', 'roots', 'section'):
         d[kk] = np.concatenate([d[kk]] * nl)
     os.makedirs(a.out, exist_ok=True); np.savez_compressed(os.path.join(a.out, 'guides.npz'), **d)
-    print(json.dumps(dict(guides=len(S), seconds=round(time.time() - t0, 1))))
+    print(json.dumps(dict(guides=len(S), seconds=round(time.time() - t0, 1), stages=TM)))
 
 
 if __name__ == '__main__':

@@ -455,8 +455,11 @@ LAYERS = dict(neighbors=4, clump1=dict(mm=24.0, factor=1.0, shape=0.6, tip_mm=0.
 
 
 BACK_LOCK = 0.3
-PLAIN_LOCK_MM = 13.0     # v20: curtain.jpg's crease spacing below the chin, MEASURED
-FRONT_LOCK = 0.6        # v20: EXPERIMENTAL
+PLAIN_LOCK_MM = 8.0      # v25: the updo cap's lock (clump_mm 8, from the reference's 7-11 mm cap ribbons). v20's 13 mm
+                         # (curtain.jpg's crease spacing) at 60% left 22-27% of the outer skin empty once the outline held
+                         # a third of the hair (v24 cuts)
+FRONT_LOCK = 0.35        # v25: the updo cap's clump 0.35 (REF['cap'])
+UNDER_DUP_MM = 1.2       # v25: the updo under layer's duplicate spread (REF['under'] dup_mm)
 
 
 SHARE_MM = 8.0
@@ -611,6 +614,15 @@ def hair_layers(bpy, d, P=LAYERS):
             m = max(G.shape[1], A.shape[1]); Gp = np.full((len(G) + len(A), m, 3), np.nan)
             Gp[:len(G), :G.shape[1]] = G; Gp[len(G):, :A.shape[1]] = A; G = Gp
         gob = curves(bpy, nm, G, 0.00004, hm)
+        lay = None
+        if PLAIN and 'depth_layer' in d and 'layer' not in d:
+            # v25 (John: "Fix these clumping problems"; chose "Updo locks plus soft seams"): each child root takes a depth
+            # layer at random, and an under-layer root is doubled within UNDER_DUP_MM (the updo's under layer: dup 5 within
+            # 1.2 mm, blender/hair/updo/build.py REF['under']), so the layers under the outline are filled, not striped.
+            nl = int(d['depth_layer'].max()) + 1
+            rl = np.random.default_rng(961); lay = rl.integers(0, nl, len(cr))
+            ex = cr[lay > 0] + rl.normal(0, UNDER_DUP_MM / 1000 / 2, (int((lay > 0).sum()), 3))
+            cr = np.r_[cr, ex]; lay = np.r_[lay, lay[lay > 0]]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
         # v05 (volume/compose.py, John chose "Field mass plus styled layers"): the styled pieces are their own layer.
         # Each guide carries its layer (shared bang guides take their nearest long guide's) and each root the layer of
@@ -627,19 +639,17 @@ def hair_layers(bpy, d, P=LAYERS):
             glay = np.r_[lsel, lsel[_KD(g0[:len(lsel)]).query(g0[len(lsel):])[1]]] if len(G) > len(lsel) else lsel
             ga = gob.data.attributes.new('layer', 'INT', 'CURVE'); ga.data.foreach_set('value', glay.astype(np.int32))
             pl = glay[_KD(g0).query(cr)[1]]
-            if 'depth_layer' in d and 'layer' not in d:
-                # v24: the updo's under layer. Each guide carries its section and its depth layer (0 outer, 1-2 under) as
-                # one group id; each child root takes its nearest guide's section and a depth layer at random, so a
-                # child is grown only from guides of one section at one depth (no hair averages the outline and the
-                # under layer).
-                nl = int(d['depth_layer'].max()) + 1
-                dl = d['depth_layer'][sel]; glay = (lsel + 10 * dl).astype(int)
+            if lay is not None:
+                # v24: the updo's under layer, a guide group per depth layer (0 outer, 1-2 under), so no hair averages the
+                # outline and the under layer. v25: groups by depth layer only, not by section: v23's hard section groups
+                # left a tuft where the bang met the face frame and a flat sheet where the side and back sections met over
+                # the shoulder; a section is clipped only while it dries, the dry hair is continuous across the line. The
+                # part stays hard (each side is its own hair object).
+                glay = d['depth_layer'][sel].astype(int)
                 if len(G) > len(lsel):
                     glay = np.r_[glay, glay[_KD(g0[:len(lsel)]).query(g0[len(lsel):])[1]]]
                 ga.data.foreach_set('value', glay.astype(np.int32))
-                outer = np.where(dl == 0)[0]
-                psec = lsel[outer][_KD(g0[outer]).query(cr)[1]]
-                pl = psec + 10 * np.random.default_rng(961).integers(0, nl, len(cr))
+                pl = lay
             pa = me.attributes.new('layer', 'INT', 'POINT'); pa.data.foreach_set('value', pl.astype(np.int32))
         # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
         # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
