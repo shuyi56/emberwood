@@ -817,3 +817,17 @@ Only ever in (soft max, 8 mm), mirrored to the left side. Skin pushes spread alo
 Numbers, v45l -> v45m: grey bends under 12 mm 64 -> 61, grey bend p10/p50 12.1/29.0 -> 12.3/31.2 mm (a hard max
 and a pointwise push in round 1 had made it 106 and 10.8/19.0); front width |x| p50 at z -90 72 -> 61 (R); 0 points
 inside the body. The remaining tight bends (30) are at the collarbone, z -120..-80, and were there in v45l.
+
+## Rebuilding the input, foundations-v/h83-guides.npz
+
+This file is the build's live input. If it goes missing, rebuild it from h83 (commit 9eef819) with the curtain folder's
+own scripts. Use the files in `/mnt/project-files/hair-rebuild/curtain-bangs/` and `pip install trimesh rtree`:
+
+    git worktree add /tmp/h83wt 9eef819 && cd /tmp/h83wt
+    R=blender/hair/curtain; C=/mnt/project-files/hair-rebuild/curtain-bangs
+    python3 $R/nested.py $C/headmesh.json.gz $C/body.npz $R/ref-curtain.measure.json $R/ref/traced_lines_g09.json /tmp/h83n --cache /tmp/h83c
+    python3 $R/layers.py $C/headmesh.json.gz $C/body.npz $R/ref-curtain.measure.json $R/ref/traced_lines_g09.json /tmp/h83n/guides.npz /tmp/h83l --cache /tmp/h83c
+    cp /tmp/h83l/guides.npz $C/foundations-v/h83-guides.npz
+
+This takes about 2.5 min. Checked on 2026-12-11, after a cleanup deleted the file: with the rebuilt input,
+`smooth_sketch.py` hit the cache on every stage and its v45m output matched the original exactly (largest difference 0).
