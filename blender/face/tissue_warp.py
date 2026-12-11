@@ -45,6 +45,12 @@ VAULT_DEPTH = 5.5    # PROVISIONAL: scalp over the vault, mm (De Greef 2006 supr
 VAULT_STEP = 14.0    # spacing of the extra vault pairs, mm (Kaehler: extra pairs only where the depth is near constant)
 REG = 1e-2           # EXPERIMENTAL: the warp's smoothing (lambda on the kernel's diagonal)
 EN_OFF, EX_OFF = 4.8, 4.5   # Stephan and Davidson 2008
+GLOBE_R = 12.1       # the eyeball's radius: Bekerman, Gottlieb and Vaiman 2014, transverse diameter 24.2 mm (as skull_build SPEC)
+MARGIN_GAP = 0.2     # PROVISIONAL: the lid margin rests on the globe, only the tear film between (a few microns of film; 0.2 mm keeps the meshes apart)
+LID_THICK = (1.5, 2.0)   # PROVISIONAL: the lid's skin stands this far off the globe, mm, reached this far from the margin, mm (the margin is about 2 mm wide; the tarsus about 1 mm thick)
+RHINION = (2.5, 0.8)   # PROVISIONAL: skin over the nasal bones' tip, mean and SD, mm (published tables give 2 to 3 mm; a female
+                       # table still to find). Added 2026-12-11: without it the template's thin dorsum let the bone's square
+                       # front at rhinion show through the skin in render #452
 NECK_BAND = 12.0     # PROVISIONAL: how much of the creator's neck, from its cut edge up, is held, mm
 FIT_BEND = 40.0      # EXPERIMENTAL: the bending penalty against the sphere-union pull (Gietzen 2018 uses a Laplacian penalty; value tuned to the mesh's 1 mm spacing)
 FIT_ROUNDS = 3       # The fit is off by default (--fit): tried 2026-12-11, it moved 8 of 29 pegs out of their SD (lips +4 to +6 mm,
@@ -162,11 +168,14 @@ def correspondences(t, skull):
     B = np.r_[skull['V'], skull['Vm'], skull['Vt']]; BN = np.r_[SS.normals(skull['V'], skull['Q']), SS.normals(skull['Vm'], skull['Qm']), SS.normals(skull['Vt'], skull['Qt'])]
     V, F = t['V'], t['F']; src, dst, names = [], [], []
     pegs = []
-    for name, mu, sd, how, a, b in TS.anchors(L, J):
+    rh = np.array(L['rh'], float)
+    for name, mu, sd, how, a, b in TS.anchors(L, J) + [('Rhinion', RHINION[0], RHINION[1], 'front', 0.0, float(rh[1]))]:
         k = TS.locate(B, BN, how, a, b)
         if k is None: k = TS.locate(B, BN, how, a, b, tol=3.0)
         if k is None: continue
-        q, n = B[k], BN[k]; th = first_hit(V, F, q, n)
+        q, n = B[k], BN[k]
+        if name == 'Rhinion': n = np.array([0.0, 0.25, 1.0]) / np.linalg.norm([0.0, 0.25, 1.0])      # (the dorsum's normal: the slab's own corner normal is noisy)
+        th = first_hit(V, F, q, n)
         pegs.append((name, mu, sd, q, n))
         if th is None: continue
         src.append(q + th * n); dst.append(q + mu * n); names.append(name)
@@ -221,7 +230,43 @@ def warp(t, cp):
     V2 = tps_apply(m2, V1)
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
-    return dict(V=V2, ballV=ball, carV=car, feats=feats)
+    V3, seat = seat_eyes(V2, t['F'], L)      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
+    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)))
+
+
+def edges(F):
+    return np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1), axis=0)
+
+
+def seat_eyes(V, F, L):
+    """seat the lids on our eyeball: the margin on the globe (MARGIN_GAP), the lid's skin at least LID_THICK off it, the
+    move spread smoothly into the skin around (harmonic fill, numpy only so it runs inside Blender)"""
+    V = V.copy(); _, ec = TS.eyeballs(L); E = edges(F); u_all = np.zeros(len(V)); report = {}
+    Es = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); uu, cc = np.unique(Es, axis=0, return_counts=True); margin_all = np.unique(uu[cc == 1])
+    for sx in (1, -1):
+        c = ec * [sx, 1, 1]; near = np.linalg.norm(V - c, axis=1) < 26; mg = margin_all[np.linalg.norm(V[margin_all] - c, axis=1) < 26]
+        # geodesic distance from the margin over the skin (Bellman-Ford relaxation on the edges inside the region)
+        g = np.full(len(V), 1e9); g[mg] = 0; Er = E[near[E[:, 0]] & near[E[:, 1]]]; le = np.linalg.norm(V[Er[:, 0]] - V[Er[:, 1]], axis=1)
+        for _ in range(200):
+            g0 = g.copy(); np.minimum.at(g, Er[:, 0], g[Er[:, 1]] + le); np.minimum.at(g, Er[:, 1], g[Er[:, 0]] + le)
+            if np.array_equal(g, g0): break
+        dist = np.linalg.norm(V - c, axis=1) - GLOBE_R; need = MARGIN_GAP + (LID_THICK[0] - MARGIN_GAP) * np.clip(g / LID_THICK[1], 0, 1)
+        u = np.zeros(len(V)); fixed = np.zeros(len(V), bool)
+        # the margin on the globe, in and out, between the corners; at the corners (caruncle, lateral angle) only out
+        xs = V[mg, 0] * sx; lo, hi = xs.min() + 3.0, xs.max() - 2.0; mid = (xs > lo) & (xs < hi)
+        u[mg[mid]] = need[mg[mid]] - dist[mg[mid]]; u[mg[~mid]] = np.maximum(0, need[mg[~mid]] - dist[mg[~mid]]); fixed[mg] = True
+        push = near & (g < 1e8) & (dist < need) & ~fixed; u[push] = need[push] - dist[push]; fixed[push] = True
+        # the rest of the region follows smoothly; zero at the region's edge (g past 14 mm)
+        free = near & (g < 14) & ~fixed; edge = near & ~free & ~fixed; u[edge] = 0
+        nb_sum = np.zeros(len(V)); nb_n = np.zeros(len(V)); np.add.at(nb_n, Er[:, 0], 1); np.add.at(nb_n, Er[:, 1], 1)
+        for _ in range(600):
+            nb_sum[:] = 0; np.add.at(nb_sum, Er[:, 0], u[Er[:, 1]]); np.add.at(nb_sum, Er[:, 1], u[Er[:, 0]])
+            u[free] = nb_sum[free] / np.maximum(nb_n[free], 1)
+        dirn = (V - c) / np.linalg.norm(V - c, axis=1)[:, None]; m = near & ((g < 14) | fixed); V[m] += dirn[m] * u[m, None]; u_all[m] = u[m]
+        d2 = np.linalg.norm(V[mg] - c, axis=1) - GLOBE_R
+        report['right' if sx > 0 else 'left'] = dict(margin_gap_min=round(float(d2.min()), 2), margin_gap_median=round(float(np.median(d2)), 2), margin_gap_max=round(float(d2.max()), 2),
+                                                     skin_inside_ball=int((np.linalg.norm(V[near] - c, axis=1) < GLOBE_R - 0.01).sum()), largest_move=round(float(np.abs(u[m]).max()), 2))
+    return V, report
 
 
 def laplacian(n, F):
@@ -301,9 +346,9 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     sk_path = os.path.join(skull_dir, 'skull_sdf.npz'); skull = dict(np.load(sk_path))
     k_t = _key(_file_key(TEMPLATE), T_SHIFT, _src_key(load_template))
     t = _cached(cache, 'template', k_t, load_template, times)
-    k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
+    k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, REG, EN_OFF, EX_OFF, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
@@ -320,8 +365,8 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     for a, b in zip(g_w, g_f): print('%-22s %5.1f %4.1f  %7s %-9s %7s %s' % (a[0], a[1], a[2], a[3], a[4], b[3], b[4]))
     within = lambda g: sum(r[4] == 'OK' for r in g)
     print('within one SD: warped %d of %d, fitted %d of %d' % (within(g_w), len(g_w), within(g_f), len(g_f)))
-    print('features', w['feats'].tolist()); print('fit rounds', str(f['hist'])); print('times', times)
-    json.dump(dict(warped=g_w, fitted=g_f, features=[[str(x) for x in r] for r in w['feats'].tolist()], fit=json.loads(str(f['hist'])), times=times, pairs=int(len(cp['S']))),
+    print('eyes seated', str(w['seat'])); print('features', w['feats'].tolist()); print('fit rounds', str(f['hist'])); print('times', times)
+    json.dump(dict(seat=json.loads(str(w['seat'])), warped=g_w, fitted=g_f, features=[[str(x) for x in r] for r in w['feats'].tolist()], fit=json.loads(str(f['hist'])), times=times, pairs=int(len(cp['S']))),
               open(os.path.join(out, 'tissue_report.json'), 'w'), indent=1)
 
 
