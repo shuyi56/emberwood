@@ -470,15 +470,52 @@ def bang_cut_point(r, sx, dy, sdf):
     return np.array([sx * x, y + dy, z])
 
 
-def brush_bang(X, kh, E, L, step=1.0):
-    """The bang's one curve, L long from the leave node: along its own run, turning at most 1/BANG_BRUSH_R_MM toward
-    E, and once past E straight on along its heading."""
+# v34 (John: "Add the flair and comb the front bangs").
+# COMB: a comb lays the bang along the skin; only the root stands up (the lift stage's standoff at the hairline). Past
+# the hairline the strand is steered to hold the standoff it left with, d0, instead of running on along its leaving
+# tangent and standing out as a visor (v33: 13 mm median, 23 mm p90 off the face below the hairline). The pull toward
+# d0 is a share of the pursuit's turn (BANG_COMB_GAIN per mm of excess over BANG_COMB_MM), so the curvature bound
+# 1/BANG_BRUSH_R_MM still holds. Gain and range EXPERIMENTAL.
+# FLAIR: the brush flicks the ends "outward and back", released "before a full curl forms" (tymestyle.com). The end
+# turns toward out-and-back, level, at the brush's curvature: a quarter turn of the 16 mm brush is pi/2 * 16 = 25 mm
+# (BANG_FLAIR_MM, DERIVED); the turn angle a quarter (less than a full curl) is EXPERIMENTAL. Gravity then relaxes it
+# in the hang, as the set relaxes once released.
+BANG_COMB_MM, BANG_COMB_GAIN = 30.0, 0.08
+# v34 round 3: held at its hairline standoff the outer bang still stood 25 mm off the forehead (the lift stage's volume
+# for the crown). Combed, a bang lies as thick as its hair: one side's bang is 97 guides x HANG['hairs'] 80 hairs x
+# 0.0038 mm2 (70 um, Robbins) = 30 mm2 of hair, at the solver's rest fill 0.05 that is 600 mm2 across the ~90 mm of
+# forehead one side covers: BANG_THICK_MM 6.6 (DERIVED). Each depth layer lies at its share of that (UNDER_F) over the
+# clearance, reached from its hairline standoff over BANG_LIFT_MM, the root lift (EXPERIMENTAL).
+BANG_THICK_MM, BANG_LIFT_MM = 6.6, 15.0
+BANG_FLAIR_MM, BANG_FLAIR_DEG = 25.0, 90.0
+BANG_SOLVE = False   # v34 round 2: styled bangs are not solved (CLAUDE.md, hair grooms)
+
+
+def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0):
+    """The bang's one curve, L long from the leave node: along its own run, combed to its standoff, turning at most
+    1/BANG_BRUSH_R_MM toward E, once past E straight on along its heading, and the last BANG_FLAIR_MM flicked out and
+    back."""
     p = X[kh].copy(); T = X[kh] - X[max(kh - 2, 0)]; T /= np.linalg.norm(T) + 1e-12
     h = step * MM; kmax = h / (BANG_BRUSH_R_MM * MM); pts = []; past = False
-    for _ in range(int(max(L, 0) / h)):
-        D = E - p; dist = np.linalg.norm(D)
-        past = past or dist < 4 * h or (D @ T) < 0
-        D = T if past else D / dist
+    nst = int(max(L, 0) / h); nfl = int(BANG_FLAIR_MM * MM / h); sx = np.sign(p[0]) or 1.0
+    Fd = np.array([sx, 1.0, 0.0]) / np.sqrt(2.0); fl0 = None
+    d0 = HR._sample(sdf, p[None])[0][0] if sdf is not None else None
+    for k in range(nst):
+        if k >= nst - nfl:
+            # the flair: toward out-and-back, at most BANG_FLAIR_DEG from the heading it had when the flick began
+            if fl0 is None: fl0 = T.copy()
+            D = Fd if np.degrees(np.arccos(np.clip(fl0 @ T, -1, 1))) < BANG_FLAIR_DEG else T
+        else:
+            D = E - p; dist = np.linalg.norm(D)
+            past = past or dist < 4 * h or (D @ T) < 0
+            D = T if past else D / dist
+            if sdf is not None:
+                dd, gr = HR._sample(sdf, p[None]); dd = dd[0]; g = gr[0] / (np.linalg.norm(gr[0]) + 1e-12)
+                dt = (HANG['clear_mm'] + BANG_THICK_MM * share) * MM
+                dt = dt + (d0 - dt) * np.exp(-k * h / (BANG_LIFT_MM * MM))
+                ex = (dd - dt) / MM
+                if 0 < ex < BANG_COMB_MM:
+                    D = D - g * min(ex * BANG_COMB_GAIN, 1.0); D /= np.linalg.norm(D) + 1e-12
         a = np.arccos(np.clip(T @ D, -1, 1))
         if a > 1e-6:
             ax = np.cross(T, D); ax /= np.linalg.norm(ax) + 1e-12; th = min(a, kmax)
@@ -503,8 +540,20 @@ def hang_bangs(S, Wd, sdf, under):
         E = bang_cut_point(1.0, sx, BANG_DEPTH_KEEP * (X[kh, 1] - ly0), sdf)
         C = bang_cut_point(0.0, sx, 0.0, sdf)
         L = np.linalg.norm(C - X[kh])           # the cross-over cut: the length past the leave node, combed to C
-        out.append(brush_bang(X, kh, E, L))
-    return hang_solve(out, keys, S, sdf, under=under)
+        out.append(brush_bang(X, kh, E, L, sdf=sdf, share=UNDER_F[k]))
+    if BANG_SOLVE:
+        return hang_solve(out, keys, S, sdf, under=under)
+    # v34 round 2: the combed and flicked bang is NOT solved. Round 1 hung it and the solve undid both: the ends went
+    # plumb (flair 0 deg) and the strands stood 19 mm off the forehead (the rest curve held them at 1.5-2.5 mm).
+    # CLAUDE.md, hair grooms: styled hair (bangs) "is not solved: a lone hair holds a shape over only 4.5 cm, so a solve
+    # lets styled hair fall straight". Only contact is kept: a node nearer the skin than the clearance is put out along
+    # the body field's gradient.
+    res = {}
+    for (Xn, _), (i, k) in zip(out, keys):
+        d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+        Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+        res.setdefault(i, [None] * len(S[i]))[k] = Xn
+    return res, dict(solved=False, strands=len(out))
 
 
 _JOB = None

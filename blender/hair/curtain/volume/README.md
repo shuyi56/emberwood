@@ -562,3 +562,19 @@ never back (FWD_PUSH, fwd_push_w).
 - 0 points inside the body; outer guides over the arm 18 -> 13. Front band side-view outline steadier (9 mm at the top,
   under 2 mm below the chin, was 20 and 3-4 mm).
 - Run 7.5 min (walk and lift re-run on any edit; sides 317 s; bangs 55 s).
+
+## v34: flair and comb on the bangs (stopped after 3 rounds)
+
+John: "Add the flair and comb the front bangs". Flair: last 25 mm turns out and back at the 16 mm brush curvature
+(TYME: flicked "outward and back", released before a full curl). Comb: the strand is steered to a standoff instead of
+running on along its leaving tangent.
+
+- Round 1 (bangs hung): the solve undid both. Ends plumb (0 deg), strands 19 mm off the forehead.
+- Round 2 (bangs not solved, CLAUDE.md: styled hair is not solved; contact push only): ends 66 deg off plumb, out and
+  back. Comb held each layer at its hairline standoff, which is 25 mm for the outer layer: no gain.
+- Round 3 (comb toward the bang's own thickness, 6.6 mm from 97 guides x 80 hairs at fill 0.05): outer layer 25 -> 19
+  mm, but total turn 175 -> 288 deg and S reversals p50 2 -> 4, and the ends gather to one spot at the cheek.
+- Diagnosis (modelling): the standoff the bang leaves the hairline with comes from the lift stage, sized for the
+  crown's volume, so the comb fights a 25 mm dome and bends the strand back hard below it. The ends gather because
+  every bang heads for one cheekbone point (only the depth is spread). Next: give the bang section its own root lift
+  in the lift stage (the bang's thickness, not the crown's), and spread the heading point along the cheek by root order.
