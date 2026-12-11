@@ -725,3 +725,19 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
 - Width |x| p50 left / right: z 60 106 / 105, z 20 130 / 129 (lines 106 / 121), z -20 112 / 110, z -60 82 / 81
   (lines 84 / 86). The oval runs 10-25 mm wider than the lines at the chin. Side view: the curl's front swing stands
   out to y -110 at z 85. 0 guide points inside the body (diag-v45b-curl-from-bangs.png).
+
+## v45c: the curl kept inside the outer hair (John: "Fan out too wide"; "Bounded by the green")
+
+- The green in the guide sheet is the outer hair from the mid scalp. v45b's oval stood 10-25 mm outside it at the chin
+  (front and back views, guidelines-v45b.png).
+- The outline is measured all round: every outer-layer guide that is neither a bang nor in this layer, radius about
+  the head's axis (the middle of the hair's depth at z 150, y 25), p99 per 5 mm of height and 10 deg of angle. The
+  curl's swing away from its bang end (sideways and in depth) is scaled down until every point is CURL_INSIDE_MM
+  (BANG_THICK_MM 6.6) inside that outline, eased in over a quarter turn so the join keeps the bang's slope. In front of
+  the face, where no outer hair stands, nothing bounds it; a bang end already past the line bounds its own curl at its
+  own radius.
+- Round 1 bounded |x| only: front and back inside, but the depth swing still stood out in the 3/4 view. Round 2 is the
+  all-round bound. Swing kept p10 / 50 / 90: 0.20 / 0.44 / 0.78. Width |x| p50 at z 20: left 100, right 87 (v45b 130 /
+  129; the outline 124). Front swing p50 8.5 mm (v45b 20). Bends 5.7 / 15.6 / 23.4 mm. 0 points inside the body.
+- Cost: the oval is shallower. The full oval John asked for and the outline cannot both hold at the bang ends' width:
+  a fuller oval inside the green needs the curl to start further in (under the inner bang ends or at the cheek).

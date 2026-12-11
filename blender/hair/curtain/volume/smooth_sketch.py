@@ -795,15 +795,16 @@ def under_bang(S, sdf):
                      tip_z_mm=[round(float(v), 1) for v in np.percentile(tips[:, 2], [10, 50, 90])])
 
 
-def curl_set(S, sdf, bangs):
+def curl_set(S, sdf, bangs, env=None):
     """The layer right under the bangs, curled with an iron (UNDER_CURL): each lock is its own section, wound flat on
     the barrel away from the face, released and worn: a helix of the barrel's worn radius stretched to its steepest
     (radius = pitch / 2 pi = R_worn / 2), its ends left out. v45b: it lies under a bang end and carries on that bang's
     curve: it joins the bang's path above the bang's end, takes the bang's place and heading there, and the curl's
     phase starts where its slope is the bang's. Seeded per root: barrel, which bang end, tip height.
-    bangs: {depth layer: [bang strands]} after the bang hang."""
+    bangs: {depth layer: [bang strands]} after the bang hang. env: (heights, angles, radius [height, angle], axis y),
+    the outer hair's outline round the head's axis (v45c: the curl stays CURL_INSIDE_MM inside it)."""
     import hashlib
-    out = {}; info = []
+    out = {}; info = []; scales = []
     ends = {}
     for k, Bs in bangs.items():
         for sxx in (-1.0, 1.0):
@@ -861,6 +862,30 @@ def curl_set(S, sdf, bangs):
             yl = E[1] + CURL_BEHIND_MM + (T[1] / max(-T[2], 1e-3)) * d
             gy = np.clip(d / (lam / 4), 0, 1); gy = gy * gy * (3 - 2 * gy)
             y = yl + gy * (y - yl)
+            if env is not None:
+                # v45c (John: "Fan out too wide"; "Bounded by the green"): the oval stood 10-25 mm outside the outer
+                # hair's outline (the green, mid-scalp roots) at the chin. The outline is taken all round, per height
+                # and angle about the head's axis (round 1 bounded only |x|: the curl's depth swing still stood out in
+                # the 3/4 view). The curl's swing away from the bang end (sideways and in depth) is scaled down until
+                # every point lies CURL_INSIDE_MM inside it, the scale eased in over a quarter turn so the join keeps
+                # the bang's slope
+                ez, ea, er, cy, cov = env
+                ge = np.clip(d / (lam / 4), 0, 1); ge = ge * ge * (3 - 2 * ge)
+                def fits(sc_):
+                    f = 1 + (sc_ - 1) * ge
+                    xx_, yy_ = E[0] + f * (x - E[0]), yl + f * (y - yl)
+                    ph = np.arctan2(yy_ - cy, xx_)
+                    zi = np.clip(np.searchsorted(ez, zz), 0, len(ez) - 1); ai = np.clip(np.searchsorted(ea, ph), 0, len(ea) - 1)
+                    # only where outer hair stands (cov): in front of the face there is none to bound by
+                    # (a bang end already past that line, at the front corner, bounds its own curl at its own radius)
+                    lim = np.maximum(er[zi, ai] - CURL_INSIDE_MM, np.hypot(E[0], E[1] + CURL_BEHIND_MM - cy))
+                    return np.all((np.hypot(xx_, yy_ - cy) <= lim) | ~cov[zi, ai])
+                sc = 1.0
+                while sc > 0.2 and not fits(sc):
+                    sc -= 0.02
+                f = 1 + (sc - 1) * ge
+                x = E[0] + f * (x - E[0]); y = yl + f * (y - yl)
+                scales.append(sc)
             C = np.r_[C1, np.c_[x, y, zz]] * MM
             Xn = np.r_[Q, C]
             k0 = len(Q) - 1
@@ -891,7 +916,8 @@ def curl_set(S, sdf, bangs):
                      wave_mm=[round(float(I[:, 3].min())), round(float(I[:, 3].max()))],
                      bang_end_z_mm=[round(float(v)) for v in np.percentile(I[:, 4], [10, 50, 90])],
                      start_phase_deg=[round(float(v)) for v in np.percentile(I[:, 6], [10, 50, 90])],
-                     tip_z_mm=[round(float(v)) for v in np.percentile(I[:, 5], [10, 50, 90])])
+                     tip_z_mm=[round(float(v)) for v in np.percentile(I[:, 5], [10, 50, 90])],
+                     swing_scale=[round(float(v), 2) for v in np.percentile(scales, [10, 50, 90])] if scales else None)
 
 
 def _z_first(P, z, c):
@@ -1160,6 +1186,7 @@ CURL_END_DEG = (320.0, 350.0)     # round 2: the tip still turning in (EXPERIMEN
 CURL_DEPTH = 0.034 / 0.040        # the creator's wavy mass, out over sideways (SOURCED, creator)
 CURL_STEP_MM, CURL_RELAX = 0.5, 60
 CURL_PUSH_SIGMA_MM = 12.0   # spread of a skin push along the lock (EXPERIMENTAL)
+CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
@@ -1460,8 +1487,27 @@ def main():
                   and S[i][0][-1, 2] * MMS > UNDER_TIP_MM]
             ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
             if UNDER_CURL:
+                # v45c: the outer hair's outline (John's "green": the outer layer of every guide that is neither a bang
+                # nor in this layer), per side, |x| p99 in 5 mm height bands, smoothed over 25 mm
+                skip = set(ub) | set(bg)
+                pts = np.concatenate([S[i][0] for i in S if i not in skip]) * MMS
+                m_ = np.abs(pts[:, 2] - 150.0) < 5.0          # the head's axis: the middle of the hair's depth at z 150
+                cy = float(0.5 * (pts[m_, 1].min() + pts[m_, 1].max()))
+                ez = np.arange(-150.0, 200.0, 5.0); ea = np.radians(np.arange(-180.0, 181.0, 10.0))
+                ph = np.arctan2(pts[:, 1] - cy, pts[:, 0]); rr = np.hypot(pts[:, 0], pts[:, 1] - cy)
+                er = np.zeros((len(ez), len(ea)))
+                for j, z_ in enumerate(ez):
+                    m_ = np.abs(pts[:, 2] - z_) < 5.0
+                    for q_, a_ in enumerate(ea):
+                        mm_ = m_ & (np.abs(np.angle(np.exp(1j * (ph - a_)))) < np.radians(10.0))
+                        er[j, q_] = np.percentile(rr[mm_], 99) if mm_.sum() > 10 else np.nan
+                cov = np.isfinite(er)
+                for q_ in range(len(ea)):               # gaps in a column: the nearest height that has hair
+                    ok_ = np.isfinite(er[:, q_]); er[:, q_] = np.interp(ez, ez[ok_], er[ok_, q_]) if ok_.any() else 0.0
+                env = (ez, ea, er, cy, cov)
+                ukey += [SC.arr_key(er), cy, CURL_INSIDE_MM]
                 ukey += [SC.fn_key(curl_set), SC.fn_key(_z_first), SC.arr_key(*[c for i in bg for c in S[i]]), CURL_BARREL_IN, CURL_BANG_Q, CURL_LEAD_MM, CURL_BEHIND_MM, CURL_END_DEG, CURL_DEPTH, CURL_STEP_MM, CURL_RELAX, CURL_PUSH_SIGMA_MM, BANG_SET_RETENTION]
-                UB_ = SC.cached(a.cache, 'curl_set', ukey, lambda: curl_set({i: S[i] for i in ub}, sdf, {k: [S[i][k] for i in bg] for k in range(len(UNDER_F))}))
+                UB_ = SC.cached(a.cache, 'curl_set', ukey, lambda: curl_set({i: S[i] for i in ub}, sdf, {k: [S[i][k] for i in bg] for k in range(len(UNDER_F))}, env))
             elif UNDER_TRACE:
                 ukey += [SC.fn_key(under_trace), UNDER_TRACE_L, UNDER_TRACE_RO, UNDER_TRACE_RI, UNDER_LEAD_MM, UNDER_LOOK_MM, UNDER_FAN_MM, UNDER_RELAX, UNDER_X_SCALE]
                 UB_ = SC.cached(a.cache, 'under_trace', ukey, lambda: under_trace({i: S[i] for i in ub}, sdf))
