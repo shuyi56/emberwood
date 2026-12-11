@@ -18,9 +18,9 @@ A = '/* under-eye carry (apply-undereye-carry.py) */'
 i = s.index(A); j = s.index('\n', i) + 1
 T = json.load(open(table)) if table else None
 line = ("  %s if (SCULPT_CARVE && SOCK) { if (window.__BL_DUMP) window.__BL_POST = { n: n, pos: Array.from(pos.subarray(0, n * 3)), S: { cx: SOCK.S.cx, cz: SOCK.S.cz, cy: SOCK.S.cy, r: SOCK.S.r, med: SOCK.S.med, lat: SOCK.S.lat } }; "
-        "var BSS = builtFaceOffsets('surround'); if (BSS && BSS.n === n) { var bss = BSS.dq * HH / 219; for (var bq = 0; bq < BSS.I.length; bq++) { var bw = BSS.I[bq] * 3; pos[bw] += BSS.D[bq * 3] * bss; pos[bw + 1] += BSS.D[bq * 3 + 1] * bss; pos[bw + 2] += BSS.D[bq * 3 + 2] * bss; } } "
+        "var BSS = builtFaceOffsets('surround'); if (BSS && BSS.n === n) { var bss = BSS.dq * HH / 219; var bs0 = Math.min.apply(null, SOCK.parts.map(function (pt) { return pt.base; })), bcap = SOCK.parts[0].C.info.cap, bsac = SOCK.parts[0].C.info.sac; for (var bq = 0; bq < BSS.I.length; bq++) { var bk = BSS.I[bq], bw = bk * 3, bdx = BSS.D[bq * 3] * bss, bdy = BSS.D[bq * 3 + 1] * bss; pos[bw] += bdx; pos[bw + 1] += bdy; pos[bw + 2] += BSS.D[bq * 3 + 2] * bss; if (bk >= bs0 && (bk - bs0) %% bcap < bsac) { uv[bk * 2] += bdx / HH; uv[bk * 2 + 1] += bdy / HH / 1.13; uv1[bk * 2] += bdx / HH; uv1[bk * 2 + 1] += bdy / HH / 1.13; } } } "
         "else if (BSS) console.warn('surround solve: the baseline has ' + n + ' vertices, the table ' + BSS.n + '; not applied'); }"
-        "      // (the surround from the lids' roll to the brow, temple, nose wall and cheek, solved as one surface on the baseline: creator_surround_solve.py)\n" % MARK)
+        "      // (the surround from the lids' roll to the brow, temple, nose wall and cheek, solved as one surface on the baseline, and the patch's rings re-laid evenly on it; a patch point that moves across the face takes its uv with it, the uv being its place seen from the front: creator_surround_solve.py)\n" % MARK)
 s = s[:j] + line + s[j:]
 if T:
     B = '/* built face (apply-built-face.py) */ var BUILT_FACES = '

@@ -29,7 +29,7 @@ from scipy.interpolate import RBFInterpolator
 from skimage import measure
 BASE, OUT, DBG = sys.argv[1:4]
 REF = os.environ.get('SURROUND_REF', '/mnt/project-files/face-sculpt-study/eye-build/reference_eye_joined.npz')
-P = dict(D0=9.4, D0A=11.0, BALL0=1.5, BALL1=6.0, CORNER0=0.03, CORNER1=0.2, SOFT0=1.5, SOFT1=3.0, EDGE_MIN=0.45, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, MARGIN=4.0, NB=240, NSKIN=26, DQ=0.002)
+P = dict(D0=9.4, D0A=11.0, BALL0=1.5, BALL1=6.0, CORNER0=0.03, CORNER1=0.2, SOFT0=1.5, SOFT1=3.0, EDGE_MIN=0.45, RELAY0=1, RELAY1=21, RELAY_N=200, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, MARGIN=4.0, NB=240, NSKIN=26, DQ=0.002)
 P.update(json.loads(os.environ.get('SURROUND_P', '{}')))
 CACHE = os.environ.get('SURROUND_CACHE', '/mnt/project-files/face-sculpt-study/cache/creator_surround/'); os.makedirs(CACHE, exist_ok=True)
 def fhash(*parts):
@@ -204,9 +204,52 @@ k5 = fhash(fl, {k: P[k] for k in ('D0', 'DOWN', 'OUT', 'UP', 'IN', 'K', 'MARGIN'
 if os.path.exists(f5): d = np.load(f5); V5 = d['V5']; free = d['free']; rep['stages']['blend'] = 'cached'
 else:
     D5, free, _ = solve(V, P['D0'], VL - V); V5 = V + D5; np.savez_compressed(f5, V5=V5, free=free); rep['stages']['blend'] = round(time.time() - t, 1)
+# ---- stage 6: the patch's rings re-laid evenly on the solved surface ----
+# (John 2026-12-11, "what's the remaining cause of the deformations": the builder's rings are round at the lids and a
+# rectangle at the border, and along the rectangle's diagonals its spokes crowd to 0.1 to 0.2 mm apart, against 0.6 to
+# 0.7 mm elsewhere; a triangle that thin turns a 0.05 mm depth difference into a line.) The surface is kept and only the
+# points' places on it change: rings RELAY0 to RELAY1 are relaxed as a lattice (each point toward the mean of its four
+# neighbours along its ring and its spoke, the discrete harmonic map between the border and the lid), and put back on
+# the solved surface at the nearest place. The page moves each point's uv with it.
+k6 = fhash(f5, {k: P[k] for k in ('RELAY0', 'RELAY1', 'RELAY_N', 'NB', 'NSKIN')}, CODE); f6 = os.path.join(CACHE, 'relay_' + k6 + '.npz'); t = time.time()
+def lattice(si): li = lash[si]; base = li[0] - (P['NSKIN'] - 1) * P['NB']; return inv[base + np.arange(P['NSKIN'] * P['NB'])].reshape(P['NSKIN'], P['NB'])
+def spacing(X):
+    out = {}
+    for si in range(2):
+        G = X[lattice(si)]; sp_ = np.linalg.norm(G - np.roll(G, 1, axis=1), axis=2)[1:22]; rg = np.linalg.norm(G[1:] - G[:-1], axis=2)[:21]
+        out[si] = dict(spoke_min=float(sp_.min()), spoke_p1=float(np.percentile(sp_, 1)), spoke_med=float(np.median(sp_)), ring_min=float(rg.min()), ring_med=float(np.median(rg)))
+    return out
+if os.path.exists(f6): V6 = np.load(f6)['V6']; rep['stages']['relay'] = 'cached'
+else:
+    def closest(p, a, b, c):
+        ab = b - a; ac = c - a; ap = p - a; d1 = (ab * ap).sum(1); d2 = (ac * ap).sum(1)
+        bp = p - b; d3 = (ab * bp).sum(1); d4 = (ac * bp).sum(1); cp_ = p - c; d5 = (ab * cp_).sum(1); d6 = (ac * cp_).sum(1)
+        va = d3 * d6 - d5 * d4; vb = d5 * d2 - d1 * d6; vc = d1 * d4 - d3 * d2
+        den = np.maximum(va + vb + vc, 1e-30); v = vb / den; w = vc / den; out = a + ab * v[:, None] + ac * w[:, None]
+        def put(m, val): out[m] = val[m]
+        m = (va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0); wq = (d4 - d3) / np.maximum((d4 - d3) + (d5 - d6), 1e-30); put(m, b + (c - b) * wq[:, None])
+        m = (vb <= 0) & (d2 >= 0) & (d6 <= 0); wq = d2 / np.maximum(d2 - d6, 1e-30); put(m, a + ac * wq[:, None])
+        m = (vc <= 0) & (d1 >= 0) & (d3 <= 0); wq = d1 / np.maximum(d1 - d3, 1e-30); put(m, a + ab * wq[:, None])
+        put((d6 >= 0) & (d5 <= d6), c); put((d3 >= 0) & (d4 <= d3), b); put((d1 <= 0) & (d2 <= 0), a); return out
+    V6 = V5.copy()
+    for si in range(2):
+        Lt = lattice(si); G = V5[Lt].copy(); skinv = np.zeros(nw, bool); skinv[Lt.ravel()] = True; skinv[inv[:nG]] = True
+        Fs_ = F[skinv[F].all(1)]; Fs_ = Fs_[np.linalg.norm(V5[Fs_].mean(1) - G.reshape(-1, 3).mean(0), axis=1) < 60]; tree = cKDTree(V5[Fs_].mean(1)); r0_, r1_ = P['RELAY0'], P['RELAY1']
+        def project(Q_):
+            _, nn = tree.query(Q_, k=32); best = np.full(len(Q_), 1e18); o_ = Q_.copy()
+            for q in range(32):
+                T = Fs_[nn[:, q]]; cq = closest(Q_, V5[T[:, 0]], V5[T[:, 1]], V5[T[:, 2]]); dq_ = ((cq - Q_) ** 2).sum(1); m = dq_ < best; best[m] = dq_[m]; o_[m] = cq[m]
+            return o_
+        for it in range(P['RELAY_N']):
+            avg = (G[r0_ - 1:r1_] + G[r0_ + 1:r1_ + 2] + np.roll(G, 1, axis=1)[r0_:r1_ + 1] + np.roll(G, -1, axis=1)[r0_:r1_ + 1]) / 4
+            G[r0_:r1_ + 1] += 0.5 * (avg - G[r0_:r1_ + 1])
+            if it % 4 == 3 or it == P['RELAY_N'] - 1: G[r0_:r1_ + 1] = project(G[r0_:r1_ + 1].reshape(-1, 3)).reshape(r1_ - r0_ + 1, P['NB'], 3)
+        V6[Lt[r0_:r1_ + 1]] = G[r0_:r1_ + 1]
+    np.savez_compressed(f6, V6=V6); rep['stages']['relay'] = round(time.time() - t, 1)
+rep['spacing_before'] = spacing(V5); rep['spacing_after'] = spacing(V6); rep['relay_move_max'] = float(np.linalg.norm(V6 - V5, axis=1).max()); V5s = V5; V5 = V6
 Vn = V5[inv]
 dv = Vn - V0; dv[np.linalg.norm(dv, axis=1) < 1e-4] = 0; mv = np.linalg.norm(dv, axis=1); rep['free'] = [int(freeA.sum()), int(free.sum())]; rep['moved_max'] = float(mv.max()); rep['moved_p95'] = float(np.percentile(mv[mv > 0], 95))
 ix = np.nonzero(mv > P['DQ'])[0].astype(np.int32); dqv = np.round(dv[ix] / P['DQ']).astype(np.int16)
 json.dump(dict(n=int(n0), dq=P['DQ'], i=base64.b64encode(ix.tobytes()).decode(), d=base64.b64encode(dqv.tobytes()).decode()), open(OUT, 'w'))
-np.savez_compressed(DBG, V=Vbase, VA=VA, VL=VL, V2=V5, F=F, free=free | freeA, inv=inv, lash=lash)
+np.savez_compressed(DBG, V=Vbase, VA=VA, VL=VL, V2=V5, V5=V5s, F=F, free=free | freeA, inv=inv, lash=lash)
 rep['table_points'] = int(len(ix)); rep['total_s'] = round(time.time() - t_all, 1); rep['params'] = P; print(json.dumps(rep))
