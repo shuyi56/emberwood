@@ -517,3 +517,19 @@ Next: hang the side guides with it, the clothoid as rest shape.
   3 -> 5). Stopped: hang_rods' README says it of hair leaving at the forehead ("hangs plumb in front of the face ...
   what takes it off the face is the SET ... lay that much as a curve on the head to beside the cheekbone and hang from
   there", ON_TOP_HANG['sweep']); the bang's set here is only 45 mm off the hairline.
+
+## v31: bang set to the cheekbone (stopped after 2 rounds)
+
+John: "Fix bangs now". Plan from photo_waves ON_TOP_HANG['sweep']: hold each bang out to beside the cheekbone as its
+set (Hermite from the hairline leave to Q, arriving plumb), hang only the length past it with hang_rods.
+
+- Round 1: Q at the face's widest point. That is beside the ear, so every bang was pulled back across the cheek into
+  one knot at z 90. Total turn p50 183 -> 271 deg, side-view S reversals p50/p90 2/5 -> 4/6. Rejected (self).
+- Round 2: Q at the cheekbone corner (contour normal 45 deg from the front), spread as a 24 mm ribbon. Knot gone,
+  turn 201 deg, but reversals still 4/6 and now sit at z 0-140 (the set's joins) instead of z 140-180. Tips come back
+  inside the sweep (x p50 85 -> 64 mm) and hang plumb over the cheek.
+- Diagnosis: modelling, not tuning. The bang is three joined pieces (scalp walk, Hermite to Q, plumb tail), and each
+  join adds a bend reversal. Forcing a plumb arrival at Q is also wrong for a curtain bang, which leaves the cheekbone
+  still heading out and back into the side layers. Next: one curve for the bang, the clothoid fall the sides use,
+  with its turn aimed through Q instead of a separate set and tail.
+- Cache gap: bangs and sides hang in one stage, so a bang change re-hangs all 643 guides (430 s). Split it.

@@ -372,7 +372,63 @@ def is_fwd(r0, sec):
     return FWD_CURVE and sec != SEC_BANG and r0[1] * MMS < FWD_HAIRLINE_Y_MM + FWD_BACK_MM
 
 
-def hang_sides(S, Wd, col):
+# v31 (John: "Fix bangs now"; chose "Set the sweep to the cheekbone"). Hung from the hairline the bangs fell plumb over
+# the face (v30 round 2). As hang_rods' notes and photo_waves' front fall (ON_TOP_HANG['sweep']) have it, what takes
+# hair off the face is the SET: the bang is laid as a curve from where it leaves the head to beside the cheekbone and
+# held there, and only the length past that hangs. The landing point Q: at the cheekbone's height BANG_Q_Z_MM (the eye
+# meshes' lower edge, z 105, less 15 mm: DERIVED), BANG_GAP_MM off the face's side (photo_waves' face-frame gap, 16 mm,
+# MEASURED there on the photo), keeping BANG_KEEP of the bang's depth spread (photo_waves' keep, 0.25). The way there:
+# a cubic Hermite leaving along the bang's own direction (no corner at the hairline) and arriving plumb, so the hang
+# below it starts straight down. The landing heights spread BANG_Q_SPREAD_MM by root, outermost lowest. EXPERIMENTAL.
+BANG_Q_Z_MM, BANG_GAP_MM, BANG_KEEP, BANG_Q_SPREAD_MM = 90.0, 16.0, 0.25, 30.0
+BANG_Q_RIBBON_MM = 24.0   # spread along the cheek so the bang lands as a ribbon (round 2)
+
+
+def bang_set(X, kh, rank, sdf, seg):
+    """The bang's laid sweep: X[:kh+1] kept, then a Hermite to Q, then plumb for the rest of the length."""
+    P = X[kh]; T = X[kh] - X[max(kh - 3, 0)]; T /= np.linalg.norm(T) + 1e-12
+    sx = np.sign(P[0]) or 1.0
+    Qz = (BANG_Q_Z_MM + BANG_Q_SPREAD_MM * (0.5 - rank)) * MM
+    yf = -0.36                                                 # the face's side, searched from the front (HH)
+    ys = np.linspace(-0.45, 0.0, 91); xs = np.linspace(0.05, 0.6, 111)
+    # the face's side at Qz: for each y the first x out from the middle where the skin is BANG_GAP_MM + clearance away
+    cand = []
+    for y in ys:
+        dd = HR._sample(sdf, np.c_[sx * xs, np.full(len(xs), y), np.full(len(xs), Qz)])[0]
+        inside_ = np.where(dd < 0)[0]
+        if len(inside_):
+            o = np.where((np.arange(len(xs)) > inside_[-1]) & (dd > (HANG['clear_mm'] + BANG_GAP_MM) * MM))[0]
+            if len(o):
+                cand.append((y, xs[o[0]]))
+    cand = np.array(cand)
+    if len(cand) > 4:
+        # the cheekbone: the face's front-lateral corner, where the contour's outward normal turns 45 deg from the front
+        # (dx/dy falls to 1 going back from the front plane). v31 round 1 took the widest point instead, which is beside
+        # the ear, and pulled every bang back across the cheek to one knot.
+        cy, cxs = cand[:, 0], np.convolve(np.pad(cand[:, 1], 2, mode='edge'), np.ones(5) / 5, 'valid')
+        sl = np.gradient(cxs, cy); front = np.where(cy < cy[np.argmax(cxs)])[0]
+        k45 = front[np.where(sl[front] < 1.0)[0]] if len(front) else []
+        yc = cy[k45[0]] if len(k45) else yf
+    else:
+        yc = yf
+    # land as a ribbon, not a point: inner bangs (rank 0) land higher and further forward along the cheek
+    Qy = yc + BANG_KEEP * (P[1] - yc) + BANG_Q_RIBBON_MM * (rank - 0.5) * MM
+    xq = np.interp(Qy, cand[:, 0], cand[:, 1]) if len(cand) > 1 else abs(P[0]) + 0.1
+    Q = np.array([sx * max(xq, abs(P[0])), Qy, Qz])
+    D = np.linalg.norm(Q - P); m0 = T * D * 1.2; m1 = np.array([0.0, 0.0, -1.0]) * D * 1.2
+    u = np.linspace(0, 1, 200)[:, None]
+    H = (2 * u**3 - 3 * u**2 + 1) * P + (u**3 - 2 * u**2 + u) * m0 + (-2 * u**3 + 3 * u**2) * Q + (u**3 - u**2) * m1
+    l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(H, axis=0), axis=1))]
+    t = np.arange(seg, l[-1], seg)
+    lead = np.array([np.interp(t, l, H[:, c]) for c in range(3)]).T
+    rest = len(X) - kh - 1 - len(lead)
+    if rest < 0:
+        return np.r_[X[:kh + 1], lead[:len(X) - kh - 1]], len(X)
+    tail = Q + np.arange(1, rest + 1)[:, None] * seg * np.array([0.0, 0.0, -1.0])
+    return np.r_[X[:kh + 1], lead, tail], kh + 1 + len(lead)
+
+
+def hang_sides(S, Wd, col, bangs=frozenset()):
     seg = HANG['seg_mm'] * MM
     inside = lambda X: np.linalg.norm(col.push(X, 0.0) - X, axis=1) > 1e-9
     sdf = HR.body_field(inside, (-0.95, -0.8, -1.1), (0.95, 0.85, 1.25), HANG['voxel_mm'] * MM)
@@ -387,6 +443,13 @@ def hang_sides(S, Wd, col):
             below = np.where(X[:, 2] < zl)[0]
             kh = below[0] if len(below) else len(X) - 1          # the node where the lifted strand leaves the head
             rows.append((X, kh)); keys.append((i, k))
+    if bangs:
+        bx = {i: abs(Wd[i][0][0][0]) for i in bangs}; xs_ = np.array(sorted(bx.values()))
+        for j, (i, k) in enumerate(keys):
+            if i in bangs:
+                X, kh = rows[j]
+                rank = float(np.searchsorted(xs_, bx[i]) / max(len(xs_) - 1, 1))
+                rows[j] = bang_set(X, kh, rank, sdf, seg)
     N = max(len(r[0]) for r in rows); Sn = len(rows)
     X0 = np.zeros((Sn, N, 3)); n = np.zeros(Sn, int); w = np.zeros((Sn, N))
     for j, (X, kh) in enumerate(rows):
@@ -784,7 +847,7 @@ def main():
         # length down from the 45 mm set, as a bang falls once the brush lets go
         fw = [i for i in todo if is_fwd(R[i], SEC[i]) or (HANG_BANGS and SEC[i] == SEC_BANG)]
         hkey = [SC.src_key(nomain), sorted(gk[i] for i in fw), SC.arr_key(R), HANG, SC.src_key(open(HR.__file__).read())]
-        HG_ = SC.cached(a.cache, 'hang', hkey, lambda: hang_sides({i: S[i] for i in fw}, {i: W[gk[i]] for i in fw}, col))
+        HG_ = SC.cached(a.cache, 'hang', hkey, lambda: hang_sides({i: S[i] for i in fw}, {i: W[gk[i]] for i in fw}, col, {i for i in fw if SEC[i] == SEC_BANG}))
         for i, ps in HG_[0].items():
             S[i] = ps
         TM['hang'] = '%d guides x %d layers in %.0f s: %s' % (len(fw), len(UNDER_F), time.time() - t1, HG_[1])
