@@ -619,3 +619,16 @@ opening cut removed hair inside its arch.
   blunt fringe.
 - Round 2 at 65 deg (EXPERIMENTAL, between): inner edge 32/38/44, a centre-parted V opening and the curtain over the
   outer brow. Kept. Bang total turn 173 deg, S reversals 2/4, 0 points inside the body. Sides from cache (2 min run).
+
+## v38: centre bangs curve into the curtain (3 rounds)
+
+John (centre crop): "more curves and attraction towards the bangs in the center". The loose centre lines were the bangs
+at the part's front: they left the hairline standing straight out (the part's 72 deg root, PART_DEG) and ended 40-50
+mm proud of the forehead (tip y down to -148; the nose tip is at -115), apart from the rest of the bang.
+- Round 1: full side lean at the part (BANG_PART_SPLIT): no change, the lean was already full there.
+- Round 2: comb without its 30 mm range: no change; at the worn 62 mm radius the strand cannot turn down in its length.
+- Round 3: the root bend keeps the brush's 16 mm radius over the root lift (BANG_LIFT_MM 15), the worn radius below.
+  Centre tips y min -148 -> -110, turn below the hairline 45 -> 69 deg, max gap below the hairline p50 37 -> 30 mm.
+  Their travel out toward the curtain fell 21 -> 13 mm. Stopped here.
+- Cache gap: hang_sides is keyed on brush_bang's source (the face-frame blend calls it), so a bang edit re-hangs the
+  sides (5 min). Next: key it on the frame branch only.

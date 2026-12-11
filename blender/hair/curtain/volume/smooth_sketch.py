@@ -518,6 +518,10 @@ def bang_cut_point(r, sx, dy, sdf):
 # (BANG_FLAIR_MM, DERIVED); the turn angle a quarter (less than a full curl) is EXPERIMENTAL. Gravity then relaxes it
 # in the hang, as the set relaxes once released.
 BANG_COMB_MM, BANG_COMB_GAIN = 30.0, 0.08
+# v38 (John: "more curves and attraction towards the bangs in the center"): the comb gave up past BANG_COMB_MM, so the
+# bangs at the part's front left the hairline 40-50 mm proud of the forehead (ends at y -146, the nose tip is at -115)
+# and stood in front of the rest as single straight lines. A comb draws every hair down to the section: it now pulls
+# whatever the excess (still at most one step of turn at the worn radius). BANG_COMB_MM is kept for the record only.
 # v34 round 3: held at its hairline standoff the outer bang still stood 25 mm off the forehead (the lift stage's volume
 # for the crown). Combed, a bang lies as thick as its hair: one side's bang is 97 guides x HANG['hairs'] 80 hairs x
 # 0.0038 mm2 (70 um, Robbins) = 30 mm2 of hair, at the solver's rest fill 0.05 that is 600 mm2 across the ~90 mm of
@@ -536,6 +540,8 @@ BANG_WORN_R_MM = BANG_BRUSH_R_MM / BANG_SET_RETENTION
 BANG_FLAIR_DEG = float(np.degrees(BANG_FLAIR_MM / BANG_WORN_R_MM))
 BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = False, (184.0, 120.0), 43.0   # v37: off, it cut out the middle the guide fills
 BANG_HEAD_FALL = True
+BANG_PART_SPLIT = True
+BANG_ROOT_BEND = True
 # v36: the comb lays the bang on the FOREHEAD only, above the eye meshes' top (z 129, MEASURED); below it the bang falls
 # free on the fall field (combed on down the face's side it was held in against the field's lean out)
 BANG_COMB_Z_MM = 129.0
@@ -550,6 +556,7 @@ def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0, flair=True):
     p = X[kh].copy(); T = X[kh] - X[max(kh - 2, 0)]; T /= np.linalg.norm(T) + 1e-12
     h = step * MM; kmax = h / (BANG_WORN_R_MM * MM); pts = []; past = False
     nst = int(max(L, 0) / h); nfl = int(BANG_FLAIR_MM * MM / h); sx = np.sign(p[0]) or 1.0
+    sxr = np.sign(X[0, 0]) or 1.0                  # the root's side of the part
     Fd = np.array([sx, 1.0, 0.0]) / np.sqrt(2.0); fl0 = None
     d0 = HR._sample(sdf, p[None])[0][0] if sdf is not None else None
     for k in range(nst):
@@ -565,6 +572,14 @@ def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0, flair=True):
                 # hair under them went out 3-12 mm: two flows, a hook into the cheek and the ends gathered. One field
                 # for both, so the bang hands its heading on to the hair below it.
                 D = fall_dir(p, 0.0)
+                if BANG_PART_SPLIT:
+                    # v38 (John: "more curves and attraction towards the bangs in the center"): fall_dir's lean fades
+                    # to none within MID_FADE_MM of the midline (for the back, where no part splits the hair), so the
+                    # bangs nearest the part got no turn out and hung straight down as loose single strands. In
+                    # front the part splits the bangs, and each side is dried away from the face, so each bang
+                    # takes its own side's full lean at that height and curves out to join its curtain
+                    a_ = np.radians(np.interp(p[2] * MMS - CHIN_Z_MM, FALL_Z_MM[::-1], FALL_DEG[::-1]))
+                    D = np.array([sxr * np.sin(a_), 0.0, -np.cos(a_)])
             else:
                 D = E - p; dist = np.linalg.norm(D)
                 past = past or dist < 4 * h or (D @ T) < 0
@@ -576,11 +591,16 @@ def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0, flair=True):
                 ex = (dd - dt) / MM
                 # round 2: the forehead is where the skin faces front; at the temple (normal turned sideways) the comb
                 # followed the hollow in and held the bang to the face's side at |x| 60-63 all the way down
-                if 0 < ex < BANG_COMB_MM and -g[1] > np.cos(np.radians(BANG_COMB_FRONT_DEG)):
+                if ex > 0 and -g[1] > np.cos(np.radians(BANG_COMB_FRONT_DEG)):   # v38: no upper range (see BANG_COMB_MM)
                     D = D - g * min(ex * BANG_COMB_GAIN, 1.0); D /= np.linalg.norm(D) + 1e-12
         a = np.arccos(np.clip(T @ D, -1, 1))
+        # v38 round 3: the bangs at the part leave the hairline standing straight out (the part's 72 deg root, PART_DEG)
+        # and at the worn 62 mm radius the comb could not bring them down within their length (ends 40-50 mm proud of
+        # the forehead). The root bend is the base-control lift rolled under on the brush and set dry ON base, so over
+        # the root lift's length (BANG_LIFT_MM) it keeps the brush's own radius; the worn radius applies below that
+        km = h / (BANG_BRUSH_R_MM * MM) if (BANG_ROOT_BEND and k * h < BANG_LIFT_MM * MM) else kmax
         if a > 1e-6:
-            ax = np.cross(T, D); ax /= np.linalg.norm(ax) + 1e-12; th = min(a, kmax)
+            ax = np.cross(T, D); ax /= np.linalg.norm(ax) + 1e-12; th = min(a, km)
             T = T * np.cos(th) + np.cross(ax, T) * np.sin(th) + ax * (ax @ T) * (1 - np.cos(th))
         p = p + T * h; pts.append(p.copy())
     C = np.r_[X[:kh + 1], np.array(pts).reshape(-1, 3)]
