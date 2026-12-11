@@ -18,7 +18,7 @@ import numpy as np
 HOWELLS = dict(      # mm (angles in degrees); mean of 153 European women (BRR, LAR, OSR, BAR: n 98)
     GOL=175.7, NOL=173.9, BNL=95.6, BBH=126.3, XCB=137.9, XFB=116.2, ZYB=125.4, AUB=118.9, ASB=107.5, BPL=92.0, NPH=63.7, NLH=48.6,
     JUB=110.2, NLB=24.6, MAB=60.5, OBH=32.7, OBB=38.8, DKB=21.1, NDS=10.8, WNB=9.1, SIS=3.9, ZMB=89.9, SSS=21.9, FMB=94.8, NAS=17.0,
-    EKB=95.1, DKS=10.2, WMH=21.5, SOS=5.3, GLS=2.2, STB=114.3, FRC=107.2, FRS=26.2, FRF=47.4, PAC=108.4, PAS=23.4, PAF=56.5,
+    EKB=95.1, DKS=10.2, IML=33.1, XML=49.6, MLS=10.0, WMH=21.5, SOS=5.3, GLS=2.2, STB=114.3, FRC=107.2, FRS=26.2, FRF=47.4, PAC=108.4, PAS=23.4, PAF=56.5,
     OCC=93.6, OCS=28.8, OCF=45.4, FOL=35.4, NAR=90.0, SSR=89.8, PRR=95.0, DKR=78.6, ZOR=77.0, FMR=73.6, EKR=68.1, ZMR=68.5, AVR=75.6,
     BRR=114.2, VRR=117.1, LAR=101.1, OSR=39.7, BAR=12.9, NBA=76.8, BBA=55.8, BRA=47.4,
 )
@@ -141,7 +141,8 @@ def landmarks(H=HOWELLS, O=OTHER):
     L['ast'] = np.array([H['ASB'] / 2, 10.0, la[1] + 20.0])      # asterion (place PROVISIONAL)
     L['au'] = np.array([H['AUB'] / 2, 3.0, 2.0])      # the root of the cheekbone's arch above the ear opening
     L['zy'] = np.array([H['ZYB'] / 2, -2.0, 28.0])      # zygion, the arch's widest point (place PROVISIONAL)
-    L['ju'] = np.array([H['JUB'] / 2, 4.0, 52.0])      # jugale (place PROVISIONAL)
+    L['ju'] = np.array([H['JUB'] / 2, 4.0, 52.0])      # jugale (height and depth PROVISIONAL: on the posterior border, behind the lateral rim)
+    L['zt'] = np.array([56.0, -10.0, 36.0])      # the lower end of the zygotemporal suture: IML 33.1 from zygomaxillare and XML 49.6 from zygoorbitale (Howells); x and the height PROVISIONAL, the two lengths fix the rest
     return L, resid
 
 
@@ -275,22 +276,76 @@ def face_plates(L, Ob, onto=None, H=HOWELLS):
     topc = _curve([n * [0, 1, 1] + [0, -4, -3.0], d + [-2.0, -6.0, -3.0], (d + zo) / 2 + [0, -14.0, -3.0], zo + [0, -3.0, -3.0], zm + [-3.0, 14.0, -2.0]], 36)
     botc = _curve([pr + [0, 2.0, -3.0], [9.0, pr[1] + 2.0, pr[2] - 4.5], [17.0, pr[1] + 2.5, pr[2] - 9.5], m1 + [0, 0, -3.0], m2 + [0, 0, -3.0]], 36)
     out['upper jaw'] = _loft(topc, botc, 30, 3.0, 4.0, skip=hole)
-    out['tooth row'] = (_curve([pr + [0, 0, -3.5], [9.0, pr[1], pr[2] - 5.0], [17.0, pr[1], pr[2] - 10.0], m1 + [0, -3, -3.5], m2 + [0, -3, -3.5]], 30), np.full(30, 4.5))
+    out['tooth row'] = (_curve([pr + [0, 3.5, -3.5], [9.0, pr[1] + 3.5, pr[2] - 5.0], [17.0, pr[1] + 3.5, pr[2] - 10.0], m1 + [0, 0.5, -3.5], m2 + [0, 0.5, -3.5]], 30), np.full(30, 4.5))      # (the alveolar ridge ends at prosthion: the crowns hang below it)
     out['nose sill'] = (_curve([ss + [0, 1.0, -3.5], na + [H['NLB'] / 2 - 2, 1.0, -7.5]], 8), np.full(8, 2.5))
-    # the cheekbone: a plate from the orbit's lateral and lower rim down to its lower border (WMH high), and the arch
-    ju, zy, au = L['ju'], L['zy'], L['au']
-    zt = _curve([zo + [2.0, -3.0, -3.0], Ob['inner'][int(len(Ob['inner']) * 0.92)] + [3.0, -3.0, 0.0], ek + [3.0, -3.0, -3.0], fm + [2.0, -2.0, -3.0]], 24)
-    zb = _curve([zm + [-2.0, 3.0, -1.0], zm + [5.0, 4.0, -5.0], ju + [0.0, -8.0, 0.0], ju + [1.0, 6.0, -3.0]], 24)
-    out['cheekbone'] = _loft(zt, zb, 12, 3.0, 3.2)
-    out['cheek arch'] = (_curve([ju + [-3.5, -4.0, 0], zy + [-3.4, 0, 0], au + [-1.0, 0, 8.0], au + [-3.0, 0, 0]], 30), np.linspace(3.6, 3.0, 30))      # (the bar's outer face on the measured breadths)
+    zg = zygoma(L, Ob, H); out['cheekbone'] = zg['cheekbone']; out['cheek arch'] = zg['cheek arch']
     if onto is not None:
         # the frontal bone's lower edge: from the upper rim up onto the vault (the brow), and the orbit's outer wall
         # EXPERIMENTAL joins: flat plates, no brow ridge of their own yet.
         m = len(Ob['rim']); up = Ob['rim'][[i for i in range(m) if Ob['rim'][i, 1] >= Ob['centre'][1] + Ob['half'][1] * 0.55]]
         up = up[np.argsort(up[:, 0])]; up = up[up[:, 0] <= L['fm'][0] + 0.5]      # (above frontomalare the bone narrows to the temple, it does not rise straight)
-        out['brow'] = _loft(up, onto(up + [0, 16.0, 0.0], 3.0), 10, 3.0, 3.0)
-        mid = _curve([n + [0, -1.0, -3.0], up[0]], 10); out['root of the nose'] = _loft(mid, onto(mid + [0, 14.0, 0.0], 3.0), 9, 3.0, 3.0)
+        up = _curve(up, 70)      # (dense, so the balls leave no ridges)
+        out['brow'] = _loft(up, onto(up + [0, 16.0, 0.0], 3.0), 24, 3.0, 3.0)
+        mid = _curve([n + [0, -1.0, -3.0], up[0]], 20); out['root of the nose'] = _loft(mid, onto(mid + [0, 14.0, 0.0], 3.0), 20, 3.0, 3.0)
     return out
+
+
+
+ZYG = dict(
+    r_plate=2.4,      # the malar plate's half thickness, mm (EXPERIMENTAL: the body is a 4 to 8 mm plate, thick at the eminence)
+    r_frontal=3.2,    # the frontal process (the lateral orbital pillar)
+    arch_r=1.8,       # the arch: a flat bar 3.6 mm thick ...
+    arch_h=(8.0, 6.0),   # ... 8 mm tall where it leaves the cheekbone, 6 at its root over the ear (EXPERIMENTAL)
+    out=(1.0, 0.0, 0.55),  # the malar surface faces outward and forward (Gray's Anatomy, via theodora.com)
+)
+
+
+def zygoma(L, Ob, H=HOWELLS, Z=ZYG):
+    """the cheekbone from its measured corners, as a convex quadrangular plate (Gray's Anatomy: "small and
+    quadrangular", the malar surface "convex", facing outward and forward): its orbital border is the rim from
+    zygoorbitale round to frontomalare; its outer border runs zygomaxillare, the zygotemporal suture's lower end,
+    jugale and back up to frontomalare. The plate bulges out of the flat loft until its farthest point stands MLS
+    (10.0 mm) off the zygoorbitale to zygotemporal chord (Howells' malar subtense). Then the temporal process continues
+    as the arch, a flat bar, to its root over the ear; its outer face at zygion makes ZYB."""
+    zo, zm, zt, ju, fm, zy, au = (L[k] for k in ('zo', 'zm', 'zt', 'ju', 'fm', 'zy', 'au'))
+    cx, cy = Ob['centre']; rim = Ob['rim']; th = np.arctan2(rim[:, 1] - cy, rim[:, 0] - cx)
+    a0 = math.atan2(zo[1] - cy, zo[0] - cx); a1 = math.atan2(fm[1] - cy, fm[0] - cx)
+    sel = (th >= a0 - 1e-6) & (th <= a1 + 1e-6); I = rim[sel][np.argsort(th[sel])]
+    I = _curve(np.r_[[zo + [0, 0, -2.0]], I, [fm + [-1.0, 0, -2.0]]], 60)
+    n = np.array(Z['out'], float); n /= np.linalg.norm(n); rp = Z['r_plate']
+    O = _curve([zm + [-1.0, 1.5, -rp], zt + [-rp, 1.5, 0.0], ju + [-rp, 0, 0], fm + [-1.0, 0, -3.0]], 60)
+    def loft(b):
+        P = []; R = []
+        for j in range(21):
+            t = j / 20
+            for i, (p, q) in enumerate(zip(I, O)):
+                s = i / (len(I) - 1); w = math.sin(math.pi * min(1.0, s / 0.75)) if s < 0.75 else 0.0      # (the bulge is the body's, not the frontal process's)
+                P.append(p * (1 - t) + q * t + n * b * 4 * t * (1 - t) * w); R.append(rp + (Z['r_frontal'] - rp) * (s > 0.7) * min(1.0, (s - 0.7) / 0.2) if s > 0.7 else rp)
+        return np.array(P), np.array(R)
+    e = (zt - zo) / np.linalg.norm(zt - zo)
+    def subtense(P, R):
+        q = P - zo; t = q @ e; perp = q - np.outer(t, e); d = (perp @ n) + R      # (the outer face, measured along the facing direction)
+        ok = (t > 0) & (t < np.linalg.norm(zt - zo)) & (P[:, 1] < zo[1] + 6.0); return float(d[ok].max())      # (the body's convexity, not the frontal process above it)
+    lo, hi = 0.0, 20.0
+    for _ in range(30):      # the bulge that gives the measured subtense
+        b = 0.5 * (lo + hi); P, R = loft(b)
+        if subtense(P, R) < H['MLS']: lo = b
+        else: hi = b
+    P, R = loft(b)
+    # the body's back: in front of the temporal fossa the cheekbone is not a free flange, it sits on the maxilla's
+    # zygomatic process (Gray's: the maxillary process and the rough triangular area of the temporal surface join
+    # the maxilla). Fill straight inward from the plate to the face's core; behind z = 50 leave the fossa open for the
+    # temporalis (the guides: a gap under the arch). EXPERIMENTAL: the 50 mm cut-off and the straight inward fill.
+    S_ = np.tile(np.linspace(0, 1, len(I)), 21); keep = (S_ < 0.6) & (P[:, 2] > 50.0) & (P[:, 1] < zo[1] + 4.0)
+    F_ = []
+    for p in P[keep][::2]:
+        for x in np.arange(p[0] - 1.5, 30.0, -1.6): F_.append([x, p[1], p[2] - 0.15 * (p[0] - x)])
+    F_ = np.array(F_); P = np.r_[P, F_]; R = np.r_[R, np.full(len(F_), rp)]
+    ar = Z['arch_r']; h0, h1 = Z['arch_h']; zyc = zy - [ar, 0, 0]
+    up = _curve([ju + [-ar, 0.0, 0.0], zyc + [0, h0 / 2 - 0.5, 0], au + [-ar, h1 / 2, 6.0], au + [-ar - 2.0, h1 / 2, 0.0]], 40)
+    dn = _curve([zt + [-ar + 0.5, 0.0, 0.0], zyc + [0, -h0 / 2 + 0.5, 0], au + [-ar, -h1 / 2, 6.0], au + [-ar - 2.0, -h1 / 2, 0.0]], 40)
+    A, Ra = _loft(up, dn, 8, ar, ar)
+    return {'cheekbone': (P, R), 'cheek arch': (A, Ra), '_bulge': b}
 
 
 if __name__ == '__main__':

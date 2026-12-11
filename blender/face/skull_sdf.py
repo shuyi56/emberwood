@@ -43,7 +43,7 @@ JAW = dict(
     BODY=87.9,       # mandibular body length, gonion to menton (PMC7479162, women)
     GONIAL=124.6,    # gonial angle (PMC7479162, women)
     ramus_tilt=84.0,     # PROVISIONAL: the ramus's posterior border against the Frankfurt plane
-    condyle=(0.0, 11.0),     # PROVISIONAL: the condyle's top (y, z) just in front of the ear opening and level with it
+    condyle=(4.0, 11.0),     # PROVISIONAL: the condyle's top (y, z), just in front of the ear opening and 0.5 mm under the Frankfurt plane; the height set so the incisors meet with a 1.5 mm overbite (normal 2 to 3)
 )
 K_JOIN = 4.0         # EXPERIMENTAL: the blend radius where the face's parts meet the vault, mm
 K_CARVE = 1.2        # EXPERIMENTAL: the orbit's carve; small, so the upper margin stays a sharp edge (female)
@@ -90,6 +90,16 @@ class Grid:
             gx, gy, gz = (self.ax[i][a[i]:b[i]] - c[i] for i in range(3))
             d = np.sqrt(gx[:, None, None] ** 2 + gy[None, :, None] ** 2 + gz[None, None, :] ** 2) - r
             sub = F[a[0]:b[0], a[1]:b[1], a[2]:b[2]]; np.minimum(sub, d, out=sub)
+
+
+def smooth3(F, passes=2):
+    """a [1 2 1]/4 blur along each axis, `passes` times: takes out the ripples a row of balls leaves on a plate and the
+    grid's steps (the guides' "smooth before you go finer"), about 0.5 grid steps of rounding per pass"""
+    F = F.copy()
+    for _ in range(passes):
+        for ax in range(3):
+            a = np.swapaxes(F, 0, ax); b = a.copy(); b[1:-1] = 0.25 * a[:-2] + 0.5 * a[1:-1] + 0.25 * a[2:]; a[...] = b
+    return F
 
 
 def surface_nets(F, lo, h):
@@ -191,8 +201,7 @@ def cranium(L, h, rim_r=3.0, sup_front=4.6):
     A = G.field(vault_field(L))
     core = mirror(ellipsoid((0.0, -8.0, 46.0), (42.0, 28.0, 36.0)))      # (fills behind the face's plates, never in front of them)
     lobes = ellipsoid((0.0, 12.0, 12.0), (48.0, 18.0, 32.0))      # the middle cranial fossae (temporal lobes) widen the skull's floor just above the arch: the fossa's floor sits about 45 mm out (EXPERIMENTAL, from ZYB 125.4 less the arch and the temporalis)
-    zyg = mirror(ellipsoid((44.0, 0.0, 58.0), (11.0, 14.0, 14.0)))      # the cheekbone's body (EXPERIMENTAL size, its outer face at JUB/2)
-    Bf = G.field(lambda P: np.minimum.reduce([core(P), zyg(P), lobes(P)]))
+    Bf = G.field(lambda P: np.minimum(core(P), lobes(P)))
     T = np.full(tuple(G.n), 1e3, np.float32)
     C = np.array(SL.VAULT_C)
     def onto(P, inset=0.0):      # onto the vault as carved by the temporal fossa
@@ -203,9 +212,11 @@ def cranium(L, h, rim_r=3.0, sup_front=4.6):
         ang = np.arctan2(p[:, 1] - Ob['centre'][1], p[:, 0] - Ob['centre'][0]); r = rim_r - 1.2 * sm(np.sin(ang), 0.5, 0.95)      # (the upper margin thinner: a sharp edge in women)
         G.splat(T, p * [sx, 1, 1], r, K_JOIN + 1)
         for name, (P, R) in plates.items():
+            if name.startswith('_'): continue
             G.splat(T, P * [sx, 1, 1], R, K_JOIN + 1)
     F = smin(smin(A, T, K_JOIN), Bf, K_JOIN)
     del A, T, Bf
+    F = smooth3(F, max(1, int(round(1.2 / h))))      # (the union smoothed before the carving, so carved edges stay sharp)
     O = G.field(mirror(orbit_cut(L, Ob))); F = carve(F, O, K_CARVE); del O
     N = G.field(nose_opening(L)); F = carve(F, N, 1.0); del N
     return G, F.astype(np.float32), round(time.time() - t0, 1)
@@ -229,8 +240,8 @@ def mandible(L, h, J=JAW):
     t0 = time.time(); M = mandible_landmarks(L, J); co, go, me, idn, pog, cor = (M[k] for k in ('co', 'go', 'me', 'id', 'pog', 'cor'))
     G = Grid((-62, -100, -4), (62, 12, 100), h); T = np.full(tuple(G.n), 1e3, np.float32); cv = SL._curve
     lower = cv([me * [0, 1, 1], me + [J['BMW'] / 2 - 4.0, 1.5, -10.0], (me + go) / 2 + [8.0, 0, 0], go + [0, 3.0, 2.0]], 40)      # the lower border, menton to gonion
-    alv = cv([idn * [0, 1, 1] + [0, 0, -1.5], idn + [J['BMW'] / 2 - 6.0, -1.0, -6.0], idn + [J['BMW'] / 2 + 4.0, -4.0, -30.0], [go[0] - 5.0, go[1] + 30.0, go[2] + 24.0]], 40)
-    body = SL._loft(lower, alv, 16, 4.6, 4.0)
+    alv = cv([idn * [0, 1, 1] + [0, -3.8, -1.5], idn + [J['BMW'] / 2 - 6.0, -4.8, -6.0], idn + [J['BMW'] / 2 + 4.0, -7.0, -30.0], [go[0] - 5.0, go[1] + 27.0, go[2] + 24.0]], 40)      # (the bar's top at the alveolar margin)
+    body = SL._loft(lower, alv, 16, 5.4, 3.8)      # (the lower border thick and round, the alveolar part thinner)
     post = cv([go + [0, 3.0, 2.0], (go + co) / 2 + [0, 0, 1.0], co + [0, -7.0, 1.0]], 24)
     ant = cv([alv[-1], (alv[-1] + cor) / 2 + [0, 0, -3.0], cor], 24)
     rp, rr = [], []
@@ -238,13 +249,54 @@ def mandible(L, h, J=JAW):
         s = j / 12
         for i, (a, b) in enumerate(zip(post, ant)):
             tt = i / (len(post) - 1); p = a * (1 - s) + b * s; p[1] -= 11.0 * 4 * s * (1 - s) * tt ** 3; rp.append(p); rr.append(3.0)
-    out = dict(body=body, ramus=(np.array(rp), np.array(rr)), chin=(np.array([pog + [0, 0, -4.5], pog + [9.0, -2.0, -6.5]]), np.array([5.0, 4.5])))
+    out = dict(body=body, ramus=(np.array(rp), np.array(rr)), chin=(np.array([pog + [0, 0, -4.5]]), np.array([5.0])))
     for sx in (1, -1):
         for name, (P, R) in out.items():
             G.splat(T, P * [sx, 1, 1], R, K_JOIN + 1)
     cond = mirror(ellipsoid(co, (9.0, 4.5, 5.0)))
-    F = smin(T, G.field(cond), 2.0)
+    ment = ellipsoid(pog + [0, 3.0, -4.0], (13.0, 9.0, 5.0))      # the mental protuberance: a low triangle-ish mound, rounder and more pointed in women (Anatomy4Sculptors)
+    F = smin(smin(T, G.field(cond), 2.0), G.field(ment), 4.0); F = smooth3(F, max(1, int(round(1.2 / h))))
     return G, F.astype(np.float32), M, round(time.time() - t0, 1)
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# the teeth: crowns only, each an ellipsoid of its measured size, laid side by side along the dental arch
+
+# crown sizes, mm: (mesiodistal width, labiolingual depth, crown height), central incisor to second molar.
+# Standard means (Wheeler's Dental Anatomy, as tabulated by Ash and Nelson): upper 8.5/7/10.5, 6.5/6/9, 7.5/8/10,
+# 7/9/8.5, 6.5/9/8.5, 10/11/7.5, 9/11/7; lower 5/6/9, 5.5/6/9.5, 7/7.5/11, 7/7.5/8.5, 7/8/8, 11/10.5/7.5, 10.5/10/7.
+TEETH = dict(
+    upper=[(8.5, 7.0, 10.5), (6.5, 6.0, 9.0), (7.5, 8.0, 10.0), (7.0, 9.0, 8.5), (6.5, 9.0, 8.5), (10.0, 11.0, 7.5), (9.0, 11.0, 7.0)],
+    lower=[(5.0, 6.0, 9.0), (5.5, 6.0, 9.5), (7.0, 7.5, 11.0), (7.0, 7.5, 8.5), (7.0, 8.0, 8.0), (11.0, 10.5, 7.5), (10.5, 10.0, 7.0)],
+)
+
+
+def tooth_row(L, J):
+    """(centre, tangent, size, up) for every crown, both arches, +x side; the arch is the tooth row's curve, the crowns'
+    roots at the alveolar margin (prosthion, infradentale), the crowns' widths summed along it"""
+    pr = L['pr']; out = []
+    ua = SL._curve([pr + [0, 0, -3.0], [9.0, pr[1], pr[2] - 6.0], [17.0, pr[1] + 0.5, pr[2] - 12.0], [24.5, pr[1] + 1.5, pr[2] - 24.0], [27.0, pr[1] + 2.0, pr[2] - 44.0]], 400)
+    idn = J['id']
+    la = SL._curve([idn + [0, 0, -5.5], [8.0, idn[1], idn[2] - 9.5], [15.5, idn[1] - 0.5, idn[2] - 15.0], [22.5, idn[1] - 1.5, idn[2] - 27.0], [25.5, idn[1] - 2.0, idn[2] - 47.0]], 400)
+    for name, arc, sgn in (('upper', ua, -1), ('lower', la, 1)):
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(arc, axis=0), axis=1))]; s0 = 0.0
+        for w, dep, ht in TEETH[name]:
+            i = int(np.searchsorted(d, s0 + w / 2)); i = min(i, len(arc) - 2); t = arc[i + 1] - arc[i]; t /= np.linalg.norm(t)
+            c = arc[i] + [0, sgn * ht / 2, 0]; out.append((name, c, t, (w / 2, dep / 2, ht / 2))); s0 += w
+    return out
+
+
+def teeth(L, h):
+    t0 = time.time(); J = mandible_landmarks(L); rows = tooth_row(L, J)
+    G = Grid((-34, -70, 30), (34, -26, 100), h)
+    def f(P):
+        Pm = np.c_[np.abs(P[:, 0]), P[:, 1:]]; best = np.full(len(P), 1e3)
+        for name, c, t, (a, b, cc) in rows:
+            n = np.array([-t[2], 0.0, t[0]]); q = Pm - c; loc = np.c_[q @ t, q[:, 1], q @ n]
+            best = np.minimum(best, ellipsoid((0, 0, 0), (a, cc, b))(loc))
+        return best
+    F = G.field(f)
+    return G, F, round(time.time() - t0, 1)
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -278,12 +330,18 @@ def gauge(V, Vm, L, rim_r=3.0, sup_front=4.6, H=SL.HOWELLS):
                                                   height=(round(float(top.min() - bot.max()), 1) if len(top) and len(bot) else None, H['OBH']))
     c = np.array([L['cornea'][0], L['cornea'][1], apex - EYE['globe_d'] / 2 - EYE['bulge']]); d = np.linalg.norm(P - c, axis=1)
     out['eye'] = dict(pupils_apart=(round(float(2 * c[0]), 1), '61.7 (women, Dodgson 2004)'), nearest_bone_to_the_ball=round(float(d.min() - EYE['globe_d'] / 2), 2))
+    zo, zt = L['zo'], L['zt']; e = (zt - zo) / np.linalg.norm(zt - zo); nn = np.array(SL.ZYG['out'], float); nn /= np.linalg.norm(nn)
+    C_ = P[(P[:, 0] > 30) & (P[:, 1] < zo[1] + 6) & (P[:, 1] > -22)]; q = C_ - zo; t = q @ e; dd = (q - np.outer(t, e)) @ nn
+    okm = (t > 0) & (t < np.linalg.norm(zt - zo))
+    Jb = P[(np.abs(P[:, 1] - L['ju'][1]) < 1.0) & (np.abs(P[:, 2] - L['ju'][2]) < 1.5)]
+    out['cheekbone (built, measured)'] = dict(malar_subtense=(round(float(dd[okm].max()), 1), H['MLS']), bijugal=(round(float(2 * Jb[:, 0].max()), 1) if len(Jb) else None, H['JUB']),
+                                              bimaxillary_at_zygomaxillare=(round(float(2 * P[(np.abs(P[:, 1] - L['zm'][1]) < 1.0) & (np.abs(P[:, 2] - L['zm'][2]) < 1.5), 0].max()), 1), H['ZMB']))
     arch = (np.abs(P[:, 2] - 28) < 1.0) & (np.abs(P[:, 1] + 2) < 1.0); wall = (np.abs(P[:, 2] - 28) < 1.0) & (np.abs(P[:, 1] - 8) < 1.5) & (P[:, 0] > 0)
     out['gap inside the cheek arch (arch outer, cranial wall), mm'] = (round(float(P[arch, 0].max()), 1) if arch.any() else None, round(float(P[wall, 0].max()), 1) if wall.any() else None)
     J = mandible_landmarks(L); Q = Vm
     out['jaw (built, measured)'] = dict(
         bicondylar=(round(float(2 * Q[Q[:, 1] > -12, 0].max()), 1), JAW['BCW']), bigonial=(round(float(2 * Q[np.abs(Q[:, 1] - J['go'][1]) < 3, 0].max()), 1), JAW['BGW']),
-        teeth_gap_prosthion_to_infradentale=(round(float(L['pr'][1] - J['id'][1]), 1), 'about 17 (incisor crowns 10.5 and 9, less 2 overbite: PROVISIONAL)'))
+        teeth_gap_prosthion_to_infradentale=(round(float(L['pr'][1] - J['id'][1]), 1), '17.5 (incisor crowns 10.5 and 9, less 2 overbite)'))
     return out
 
 
@@ -319,9 +377,10 @@ def main(out, h=0.6):
     os.makedirs(out, exist_ok=True); L, resid = SL.landmarks(); rep = {}
     G, F, tc = cranium(L, h); V, Q = surface_nets(F, G.lo, G.h); rep['cranium'] = dict(seconds=tc, vertices=len(V), faces=len(Q))
     Gm, Fm, M, tm = mandible(L, h); Vm, Qm = surface_nets(Fm, Gm.lo, Gm.h); rep['mandible'] = dict(seconds=tm, vertices=len(Vm), faces=len(Qm))
-    np.savez_compressed(os.path.join(out, 'skull_sdf.npz'), V=V, Q=Q, Vm=Vm, Qm=Qm)
+    Gt, Ft, tt = teeth(L, min(h, 0.5)); Vt, Qt = surface_nets(Ft, Gt.lo, Gt.h); rep['teeth'] = dict(seconds=tt, vertices=len(Vt))
+    np.savez_compressed(os.path.join(out, 'skull_sdf.npz'), V=V, Q=Q, Vm=Vm, Qm=Qm, Vt=Vt, Qt=Qt)
     import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
-    parts = [(V, Q, 0.85), (Vm, Qm, 0.78)]
+    parts = [(V, Q, 0.85), (Vm, Qm, 0.78), (Vt, Qt, 0.95)]
     fig, axs = plt.subplots(2, 3, figsize=(18, 12))
     for ax, (name, az, el, w, at) in zip(axs.flat, (('front', 0, 0, 240, (0, 30, 10)), ('three quarter', 35, 0, 240, (0, 30, 10)), ('profile', 90, 0, 240, (0, 30, 10)),
                                                ('back quarter', 150, 10, 240, (0, 30, 10)), ('orbit, three quarter', 40, 5, 90, (30, 15, 65)), ('from below', 0, -70, 240, (0, 0, 10)))):
