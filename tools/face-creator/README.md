@@ -62,3 +62,17 @@ Two more fixes after combining (`apply-shade-fix.py`, `apply-eye-makeup.py`, eac
   in profile and from below. The lash line is now the wet line pushed out along the ball's normal by the margin's
   thickness, 2.0 mm (Entokey: about 2 mm), so the margin is a strip square to the ball with a rounded front lip and a
   sharp back edge on the ball (Gray's Anatomy), and the front view shows it as a band of about 1 mm.
+
+## The eye surround (apply-surround-solve.py)
+
+The baseline lids are carved once and every face blend-shapes from them. Their surround is solved offline by
+`face-structure/scripts/creator_surround_solve.py` and rides in the page as a table of offsets on the baseline's own
+vertices (`face-structure/surround_bl.json`). Stages, each cached by hash (about 5 s cold, under 1 s cached):
+weld, the join faired (the sculpt's tri-Laplacian fill, from 11 mm), points put back on the solved surface, the
+Reference eye's lid shape inside 9.4 mm, and that change carried into the face as a tri-Laplacian displacement.
+
+    node dumpb.cjs page-with-hook.html base.json Warden        # window.__BL_DUMP = 1 before load
+    python3 face-structure/scripts/creator_surround_solve.py base.json face-structure/surround_bl.json debug.npz
+    git show 73d5032:tools/face-creator/face-creator.html > face-creator.html
+    python3 apply-baseline-lids.py face-creator.html && python3 apply-undereye-carry.py face-creator.html
+    python3 apply-surround-solve.py face-creator.html face-structure/surround_bl.json
