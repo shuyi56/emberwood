@@ -457,3 +457,23 @@ after landing. 3 sine ease, landing x by root order: bottom half-width fell to 3
 again after the curve, drew the sheet to the midline). 4 forward travel tapered: 57 guides ran through the shoulder (an
 unpushed point was accepted). 5 that fixed (deepest 13 mm, v24 had 12). 6 plumb after the curve: half-width 106 / 103 /
 91 at z -130 / -170 / -210 (v24: 150 / 125 / 78). Stopped at six rounds (the five-round rule) and rendered.
+
+### v27 (John: "In complete carry over of the curves"; chose "One spread curve (clothoid)"; "Show guidelines no more renders")
+
+Diagnosis (diag-v26-curve-carry.png, diag/carry2.py, diag/curv.py): the render follows its guides (forward travel at z
+-60 within 1-5 mm, 87% of their turn). The guides bent in the wrong places: middle side roots turned 39 deg from the
+temple to the neck and 136 deg below z -60 (the shoulder's contact slide), front roots bent twice, back side roots
+stopped on the shoulder top. v26's ease ran only to the shoulder's height.
+
+Change: `clothoid_fall` builds a forward-set root's whole fall in one go: the tangent is the local fall field turned
+forward by phi(s) = TURN (s / Ls)^2 (curvature linear in arc length, 0 at the leave point: a clothoid, McCrae & Singh
+2008; Bertails-Descoubes 2012), then moved out of the body by a displacement spread along the strand (Gaussian 25 mm,
+12 passes). Guide sheets only (diag/guide_sheet.py), no renders.
+
+Rounds: 1 turn off the last scalp step: side roots leave while combed sideways, so the hair looped out at ear level.
+2 turn off the fall at the leave point: the 15 deg lean out held all the way down, the sides flared over the arms.
+3 turn off the local fall field (keeps the photo's width): a clear C over the shoulders, but with 30 deg in on top of
+the field's own lean in the tips met at the sternum. 4 forward only, back roots 70 deg: the C reads in front, but the
+tips stand off the chest (the turn keeps growing to 90 deg below the shoulder, the chest never stops it). Middle roots'
+turn below z -60 is 89 / 58 / 63 / 27 deg per band against 39 / 34 / 23 / 42 in v26. Stopped after round 4 (the curve
+needs the chest as its end condition, not more tuning). Turn values EXPERIMENTAL.

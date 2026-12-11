@@ -112,6 +112,62 @@ def fall_dir(q, body_y=0.0):
     return np.sin(a) * o + np.cos(a) * np.array([0.0, 0.0, -1.0])
 
 
+# v27 (John chose "One spread curve (clothoid)"; v26's ease ran only to the shoulder's height and the shoulder did the
+# rest: 39 deg of turn from the temple to the neck, then 136 deg packed below z -60, diag-v26-curve-carry.png). A curve
+# whose curvature grows linearly with arc length, a clothoid, varies its curvature least for a given turn and has no
+# curvature jumps (McCrae & Singh 2008, "Sketching piecewise clothoid curves"; Bertails-Descoubes 2012,
+# "Super-clothoids": circular-arc pieces show "displeasing discontinuities"). The round brush wraps the section's
+# length forward, most at the ends (Sam Villa, blow dry in 6 steps and long layering). So from where the hair leaves the
+# head to its tip, the tangent turns forward and in by phi(s) = TURN (s / Ls)^2: straight at the leave point (curvature
+# 0, so it joins the scalp's tangent leave with no corner, v15) and bending more every step to the tip.
+# TURN by root, nearest the face to furthest back: FWD_TURN_DEG (EXPERIMENTAL). In toward the neck by FWD_IN_DEG
+# (EXPERIMENTAL). The body: the curve is moved out of it by a displacement spread along the strand (Gaussian,
+# FWD_PUSH_SIGMA_MM) a few times over, so it lies over the shoulder in a curve, never a step-by-step slide (v26's kinks).
+FWD_CLOTHOID = True
+FWD_TURN_DEG = (90.0, 70.0)   # round 4: the furthest-back roots at 45 did not clear the shoulder's front and the push
+                               # carried them out over the arm (x 190); EXPERIMENTAL
+FWD_IN_DEG = 0.0   # round 4: the fall field already leans in below the chin (the photo's -4 to -43 deg, MEASURED);
+                   # 30 more drew the two sides' tips together at the sternum (round 3)
+FWD_PUSH_SIGMA_MM, FWD_PUSH_ITERS, FWD_PUSH_CLEAR_MM = 25.0, 12, 2.0
+
+
+def clothoid_fall(path, Ls, rk, sd, col):
+    st = STEP_MM * MM
+    P0 = np.asarray(path[-1], float)
+    # round 2: start along the fall field, not the last scalp step. Side roots leave at the head's widest point while
+    # their comb still runs sideways or back (t_z just under 0), so the last step pointed out or back horizontally and
+    # the turn swung the hair out into loops (round 1). The fall's own start is what v15 joined to (round_turns in
+    # the lift rounds that join to the brush radius, as before).
+    T0 = fall_dir(P0, 0.0)
+    sx = np.sign(P0[0]) or sd
+    b = np.radians(FWD_IN_DEG); F = np.array([-sx * np.sin(b), -np.cos(b), 0.0])
+    th = np.radians(FWD_TURN_DEG[0] + (FWD_TURN_DEG[1] - FWD_TURN_DEG[0]) * rk)
+    n = max(int(Ls / st), 2); u = (np.arange(n) + 0.5) / n
+    ph = th * u * u                                      # turn so far: curvature 2 th s / Ls^2, linear in s
+    # round 3: the turn is taken off the local fall field, not off the leave direction: the field's width (the
+    # photo's outline: out to the chin, in below it) is kept and the forward sweep is added along the length. Round 2
+    # held the leave's 15 deg lean out all the way down and the sides flared over the arms (x 190 at the shoulders).
+    P = [P0]
+    for k in range(n):
+        g = fall_dir(P[-1], 0.0)
+        Bk = F - np.dot(F, g) * g; Bk /= np.linalg.norm(Bk) + 1e-12
+        P.append(P[-1] + (np.cos(ph[k]) * g + np.sin(ph[k]) * Bk) * (Ls / n))
+    P = np.array(P)
+    k = np.arange(-int(3 * FWD_PUSH_SIGMA_MM / STEP_MM), int(3 * FWD_PUSH_SIGMA_MM / STEP_MM) + 1)
+    ker = np.exp(-0.5 * (k * STEP_MM / FWD_PUSH_SIGMA_MM) ** 2); ker /= ker.sum()
+    pin = np.clip(np.arange(len(P)) * STEP_MM / (2 * FWD_PUSH_SIGMA_MM), 0, 1)   # the leave point stays put
+    for _ in range(FWD_PUSH_ITERS):
+        Q = col.push(P, FWD_PUSH_CLEAR_MM * MM); D = np.where(np.isfinite(Q), Q - P, 0.0)
+        if np.abs(D).max() < 0.05 * MM:
+            break
+        Dp = np.vstack([np.repeat(D[:1], len(k) // 2, 0), D, np.repeat(D[-1:], len(k) // 2, 0)])
+        Ds = np.array([np.convolve(Dp[:, c], ker, 'valid') for c in range(3)]).T
+        # the spread push never undercuts the local one (the body must be left), and grows only where the body is
+        Ds = np.where((np.linalg.norm(D, axis=1) > np.linalg.norm(Ds, axis=1))[:, None], D, Ds)
+        P = P + Ds * pin[:, None]
+    return [p for p in P]
+
+
 def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None, sec=None):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
@@ -169,6 +225,9 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
             g = fall_dir(q, body_y)                # v14: the photo's S field, not gravity alone
+            if fwd is not None and FWD_CLOTHOID:
+                path += clothoid_fall(path, L - s, fwd['rk'], sd, col)[1:]
+                break
             if fwd is not None and fwd['qf'] is None:
                 fwd['qf'] = q.copy(); fwd['z0'] = q[2]
             if fwd is not None and fwd['z0'] > fwd['zs'] and q[2] > fwd['zs']:
