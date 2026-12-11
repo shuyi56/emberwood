@@ -477,3 +477,13 @@ the field's own lean in the tips met at the sternum. 4 forward only, back roots 
 tips stand off the chest (the turn keeps growing to 90 deg below the shoulder, the chest never stops it). Middle roots'
 turn below z -60 is 89 / 58 / 63 / 27 deg per band against 39 / 34 / 23 / 42 in v26. Stopped after round 4 (the curve
 needs the chest as its end condition, not more tuning). Turn values EXPERIMENTAL.
+
+### v28 (John chose "End the curve on the chest"; "Fix bend and curve backwards the front bangs")
+
+- Side fall: the clothoid's forward turn grows only until the hair is in front of the shoulder's front face and below
+  its top, then returns to the fall field over CHEST_EASE_MM (80, EXPERIMENTAL) by a cubic Hermite that keeps the
+  turn and curvature it had (G2 at both joins). Forward tips off the chest: median 23 -> 3 mm, p90 82 -> 20 mm.
+- Bang: its fall is the same clothoid turned back and out (BANG_TURN_DEG 60 at the tip, BANG_OUT_DEG 45, both
+  EXPERIMENTAL): dried "toward your nose ... then away from your face" (TYME; ipsy), the face frame "flowing away from
+  the face" (Sam Villa). Bang tips: heading 0 -> 24 deg back of straight down (median), 30 mm further back (y -86 ->
+  -56), 24 mm further out (|x| 97 -> 121). Sheet: foundations-v/guidelines-v28.png.

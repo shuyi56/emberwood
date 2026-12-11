@@ -131,7 +131,21 @@ FWD_IN_DEG = 0.0   # round 4: the fall field already leans in below the chin (th
 FWD_PUSH_SIGMA_MM, FWD_PUSH_ITERS, FWD_PUSH_CLEAR_MM = 25.0, 12, 2.0
 
 
-def clothoid_fall(path, Ls, rk, sd, col):
+# v28 (John chose "End the curve on the chest"; "Fix bend and curve backwards the front bangs"). The forward turn grows
+# as the clothoid only until the hair is clear of the body: in front of the shoulder's front face (FWD_PUSH_CLEAR_MM)
+# and below its top. From there the turn returns to the fall field over CHEST_EASE_MM by a cubic Hermite in arc length
+# that starts with the turn and curvature it has (G2 at the join) and ends at 0 turn with 0 curvature (G2 into the
+# hang), so the hair lies down the chest instead of standing off it (v27: tips a median 23 mm, p90 82 mm off the
+# chest). CHEST_EASE_MM EXPERIMENTAL.
+CHEST_EASE_MM = 80.0
+# The bang: curtain bangs are dried "toward your nose ... then away from your face" (TYME; ipsy) and the face frame
+# opens "flowing away from the face" (Sam Villa, long layering). The bang's fall turns back and out by the same
+# clothoid, BANG_TURN_DEG at its tip, BANG_OUT_DEG out from straight back. Both EXPERIMENTAL.
+BANG_BACK = True
+BANG_TURN_DEG, BANG_OUT_DEG = 60.0, 45.0
+
+
+def clothoid_fall(path, Ls, rk, sd, col, bang=False, sh=None):
     st = STEP_MM * MM
     P0 = np.asarray(path[-1], float)
     # round 2: start along the fall field, not the last scalp step. Side roots leave at the head's widest point while
@@ -140,18 +154,30 @@ def clothoid_fall(path, Ls, rk, sd, col):
     # the lift rounds that join to the brush radius, as before).
     T0 = fall_dir(P0, 0.0)
     sx = np.sign(P0[0]) or sd
-    b = np.radians(FWD_IN_DEG); F = np.array([-sx * np.sin(b), -np.cos(b), 0.0])
-    th = np.radians(FWD_TURN_DEG[0] + (FWD_TURN_DEG[1] - FWD_TURN_DEG[0]) * rk)
+    if bang:
+        b = np.radians(BANG_OUT_DEG); F = np.array([sx * np.sin(b), np.cos(b), 0.0]); th = np.radians(BANG_TURN_DEG)
+    else:
+        b = np.radians(FWD_IN_DEG); F = np.array([-sx * np.sin(b), -np.cos(b), 0.0])
+        th = np.radians(FWD_TURN_DEG[0] + (FWD_TURN_DEG[1] - FWD_TURN_DEG[0]) * rk)
     n = max(int(Ls / st), 2); u = (np.arange(n) + 0.5) / n
     ph = th * u * u                                      # turn so far: curvature 2 th s / Ls^2, linear in s
+    ds = Ls / n; kc = None; phc = None; t0 = None; Le = CHEST_EASE_MM * MM
     # round 3: the turn is taken off the local fall field, not off the leave direction: the field's width (the
     # photo's outline: out to the chin, in below it) is kept and the forward sweep is added along the length. Round 2
     # held the leave's 15 deg lean out all the way down and the sides flared over the arms (x 190 at the shoulders).
     P = [P0]
     for k in range(n):
-        g = fall_dir(P[-1], 0.0)
+        q = P[-1]
+        if sh is not None and t0 is None and not bang:
+            sz, sf = sh
+            if q[2] < sz(q[0]) and q[1] < sf(q[0]) - FWD_PUSH_CLEAR_MM * MM:
+                t0 = k; phc = ph[k]; kc = (ph[k] - ph[k - 1]) / ds if k > 0 else 0.0
+        if t0 is not None:
+            t = min((k - t0) * ds / Le, 1.0)                 # Hermite: phi(0)=phc, phi'(0)=kc, phi(1)=0, phi'(1)=0
+            ph[k] = (2 * t**3 - 3 * t**2 + 1) * phc + (t**3 - 2 * t**2 + t) * Le * kc
+        g = fall_dir(q, 0.0)
         Bk = F - np.dot(F, g) * g; Bk /= np.linalg.norm(Bk) + 1e-12
-        P.append(P[-1] + (np.cos(ph[k]) * g + np.sin(ph[k]) * Bk) * (Ls / n))
+        P.append(q + (np.cos(ph[k]) * g + np.sin(ph[k]) * Bk) * ds)
     P = np.array(P)
     k = np.arange(-int(3 * FWD_PUSH_SIGMA_MM / STEP_MM), int(3 * FWD_PUSH_SIGMA_MM / STEP_MM) + 1)
     ker = np.exp(-0.5 * (k * STEP_MM / FWD_PUSH_SIGMA_MM) ** 2); ker /= ker.sum()
@@ -226,7 +252,10 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
             g = fall_dir(q, body_y)                # v14: the photo's S field, not gravity alone
             if fwd is not None and FWD_CLOTHOID:
-                path += clothoid_fall(path, L - s, fwd['rk'], sd, col)[1:]
+                path += clothoid_fall(path, L - s, fwd['rk'], sd, col, sh=(shoulder_z, shoulder_front))[1:]
+                break
+            if sec == SEC_BANG and BANG_BACK:
+                path += clothoid_fall(path, L - s, 0.0, sd, col, bang=True)[1:]
                 break
             if fwd is not None and fwd['qf'] is None:
                 fwd['qf'] = q.copy(); fwd['z0'] = q[2]
