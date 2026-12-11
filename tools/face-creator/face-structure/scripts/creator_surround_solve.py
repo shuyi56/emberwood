@@ -29,7 +29,7 @@ from scipy.interpolate import RBFInterpolator
 from skimage import measure
 BASE, OUT, DBG = sys.argv[1:4]
 REF = os.environ.get('SURROUND_REF', '/mnt/project-files/face-sculpt-study/eye-build/reference_eye_joined.npz')
-P = dict(D0=9.4, D0A=11.0, BALL0=1.5, BALL1=6.0, CORNER0=0.03, CORNER1=0.2, SOFT0=1.5, SOFT1=3.0, EDGE_MIN=0.45, RELAY0=1, RELAY1=21, RELAY_N=200, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, MARGIN=4.0, NB=240, NSKIN=26, DQ=0.002)
+P = dict(D0=9.4, D0A=11.0, BALL0=1.5, BALL1=6.0, CORNER0=0.03, CORNER1=0.2, SOFT0=1.5, SOFT1=3.0, EDGE_MIN=0.45, FAIR=0.0, NS=300, RELAY0=1, RELAY1=21, RELAY_N=200, DOWN=24.0, OUT=19.0, UP=18.0, IN=17.0, K=3, MARGIN=4.0, NB=240, NSKIN=26, DQ=0.002)
 P.update(json.loads(os.environ.get('SURROUND_P', '{}')))
 CACHE = os.environ.get('SURROUND_CACHE', '/mnt/project-files/face-sculpt-study/cache/creator_surround/'); os.makedirs(CACHE, exist_ok=True)
 def fhash(*parts):
@@ -97,6 +97,42 @@ else:
     np.savez_compressed(f1, V0=V0, F0=F0, inv=inv, lash=lash, HH=HH, BALL=BALL); rep['stages']['weld'] = round(time.time() - t, 1)
 n0 = len(V0); nw = inv.max() + 1; V = np.zeros((nw, 3)); V[inv] = V0; F = inv[F0]; nG = int(lash.min()) - (P['NSKIN'] - 1) * P['NB']
 F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
+# ---- stage 1a: the head's facets faired ----
+# (John 2026-12-11, "dark triangles at the cheeks".) The surface directions of the bare head show flat facets with straight
+# creases of 1 to 3 degrees between them: fans from the lid patch's corners across the cheeks and temples, a wedge between
+# the brows. They are in the imported head itself (present with every shape key at the baseline's value; her own shape
+# change is smooth, kinks under 0.04 mm): the head table was laid by linear interpolation over a triangulation of the
+# skull sections (build_table.py, griddata method 'linear'), which is flat inside each triangle. The inputs of that build
+# are gone, so the grid itself is faired here: each grid point moves toward the Gaussian mean of its neighbours over
+# FAIR mm (EXPERIMENTAL: 3 mm, the least that took the creases out of the direction map), except at the nose, the mouth,
+# the ears and the neck, and never mixing with the sockets' back walls.
+# OFF by default (FAIR 0). Tried at 3 mm: points moved up to 1.0 mm (median 0.06), edges turning over 2 degrees on the
+# cheek fell 1553 to 1346 and on the forehead 286 to 192, and nothing changed to the eye in the render. The lines John saw
+# were not these: they were the lid patch's share of the face's shape change (apply-baseline-lids.py, step 4) and the
+# nose's cast shadow. Kept for a head that needs it.
+kf = fhash(f1, {k: P[k] for k in ('FAIR', 'NS', 'NB', 'NSKIN')}, 'fair3'); ff = os.path.join(CACHE, 'fair_' + kf + '.npz'); t = time.time()
+if P['FAIR'] <= 0: ff = f1; rep['stages']['fair'] = 'off'
+elif os.path.exists(ff): d = np.load(ff); V = d['V']; rep['fair'] = json.loads(str(d['rep'])); rep['stages']['fair'] = 'cached'
+else:
+    NS_ = P['NS']; NR_ = nG // NS_; gi = inv[:nG]; G = V[gi].reshape(NR_, NS_, 3); used = np.zeros(nw, bool); used[F.ravel()] = True; ok = used[gi].reshape(NR_, NS_)
+    for si, s_ in enumerate((1, -1)):
+        li = lash[si]; base = li[0] - (P['NSKIN'] - 1) * P['NB']; r0 = V0[base: base + P['NB']][:, :2]
+        ok &= ~(mpath.Path(r0).contains_points(G.reshape(-1, 3)[:, :2]).reshape(NR_, NS_) & (G[:, :, 2] > 0))
+    x, y, z = G[:, :, 0], G[:, :, 1], G[:, :, 2]; fr_ = ok & (z > 30)
+    dr = np.median(np.linalg.norm(G[1:] - G[:-1], axis=2)[fr_[1:] & fr_[:-1]]); dc = np.median(np.linalg.norm(G - np.roll(G, 1, axis=1), axis=2)[fr_ & np.roll(fr_, 1, axis=1)])
+    sg = (P['FAIR'] / dr, P['FAIR'] / dc); okf = ok.astype(float)
+    # (the grid is the head's own: a row is a height, a column an angle round the axis. Only each point's distance from the
+    # axis is smoothed, so no point slides along the surface; within two widths of a socket the mean is one-sided and is not used)
+    rad = np.hypot(x, z); den = ndimage.gaussian_filter(okf, sg, mode=('nearest', 'wrap')); rs_ = ndimage.gaussian_filter(rad * okf, sg, mode=('nearest', 'wrap')) / np.maximum(den, 1e-6)
+    Gs = G.copy(); Gs[:, :, 0] = x * rs_ / np.maximum(rad, 1e-6); Gs[:, :, 2] = z * rs_ / np.maximum(rad, 1e-6)
+    box = lambda x0, x1, y0, y1, e: ss(x0 - e, x0, x) * ss(x1 + e, x1, x) * ss(y0 - e, y0, y) * ss(y1 + e, y1, y)
+    feat = np.maximum(box(-17, 17, 60, 100, 5), box(-28, 28, 34, 58, 5))      # (the nose with its wings; the lips)
+    w = okf * ss(0.9, 0.995, den) * (1 - feat) * ss(15, 35, z) * ss(12, 28, y) * ss(175, 160, y)      # (not the crown: there the distance from the axis falls too fast for this mean)
+    Gn = G + (Gs - G) * w[:, :, None]; mvf = np.linalg.norm(Gn - G, axis=2)
+    V = V.copy(); V[gi] = Gn.reshape(-1, 3)
+    rep['fair'] = dict(row_mm=float(dr), col_mm=float(dc), moved_max=float(mvf.max()), moved_p95=float(np.percentile(mvf[w > 0.5], 95)), moved_p50=float(np.median(mvf[w > 0.5])), points=int((w > 0.01).sum()))
+    np.savez_compressed(ff, V=V, rep=json.dumps(rep['fair'])); rep['stages']['fair'] = round(time.time() - t, 1)
+Vraw = np.zeros((nw, 3)); Vraw[inv] = V0
 def solve(V, d0, X):      # the tri-Laplacian fill of the field X (positions, or a displacement) over the surround of the mesh V from d0 outward
     used = np.zeros(nw, bool); used[F.ravel()] = True
     lining = np.zeros(n0, bool); free = np.zeros(nw, bool); info = {}
@@ -135,7 +171,7 @@ def solve(V, d0, X):      # the tri-Laplacian fill of the field X (positions, or
     lu = spl.splu(Aff); X2 = X.copy(); X2[fr] = np.column_stack([lu.solve(rhs[:, c]) for c in range(3)]); return X2, free, info
 CODE = fhash(__file__)
 # ---- stage 2: the join faired (the sculpt's fill of the positions, from its own 11 mm) ----
-k2 = fhash(f1, {k: P[k] for k in ('D0A', 'DOWN', 'OUT', 'UP', 'IN', 'K', 'MARGIN', 'NB', 'NSKIN')}, CODE); f2 = os.path.join(CACHE, 'fill_' + k2 + '.npz'); t = time.time()
+k2 = fhash(ff, {k: P[k] for k in ('D0A', 'DOWN', 'OUT', 'UP', 'IN', 'K', 'MARGIN', 'NB', 'NSKIN')}, CODE); f2 = os.path.join(CACHE, 'fill_' + k2 + '.npz'); t = time.time()
 if os.path.exists(f2): d = np.load(f2); V2 = d['V2']; freeA = d['free']; rep['stages']['fill'] = 'cached'
 else:
     V2, freeA, info = solve(V, P['D0A'], V); rep['info'] = info; np.savez_compressed(f2, V2=V2, free=freeA); rep['stages']['fill'] = round(time.time() - t, 1)
@@ -258,5 +294,5 @@ Vn = V5[inv]
 dv = Vn - V0; dv[np.linalg.norm(dv, axis=1) < 1e-4] = 0; mv = np.linalg.norm(dv, axis=1); rep['free'] = [int(freeA.sum()), int(free.sum())]; rep['moved_max'] = float(mv.max()); rep['moved_p95'] = float(np.percentile(mv[mv > 0], 95))
 ix = np.nonzero(mv > P['DQ'])[0].astype(np.int32); dqv = np.round(dv[ix] / P['DQ']).astype(np.int16)
 json.dump(dict(n=int(n0), dq=P['DQ'], i=base64.b64encode(ix.tobytes()).decode(), d=base64.b64encode(dqv.tobytes()).decode()), open(OUT, 'w'))
-np.savez_compressed(DBG, V=Vbase, VA=VA, VL=VL, V2=V5, V5=V5s, F=F, free=free | freeA, inv=inv, lash=lash)
+np.savez_compressed(DBG, VR=Vraw, V=Vbase, VA=VA, VL=VL, V2=V5, V5=V5s, F=F, free=free | freeA, inv=inv, lash=lash)
 rep['table_points'] = int(len(ix)); rep['total_s'] = round(time.time() - t_all, 1); rep['params'] = P; print(json.dumps(rep))
