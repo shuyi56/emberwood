@@ -2055,7 +2055,7 @@ function buildSockets(pos, eyes, plain) {
     var blk = side > 0 ? [i0, i1, j0, j1] : [NS - i1, NS - i0, j0, j1];
     return { side: side, i0: blk[0], i1: blk[1], j0: j0, j1: j1, C: orbitCarve(function (jj, ii) { return gp(jj * NS + ii); }, blk, S, headY, side) };
   });
-  /* sculpt study (apply-sculpt-study.py) */ if (P.sculpt && HEADT.full && !SCULPT_CARVE) { var EG = HEADT.eyes; S.cx = EG.x + (SCULPT_SD ? SCULPT_SD.ex : 0); S.cz = EG.z + (SCULPT_SD ? SCULPT_SD.ez : 0); S.cy = EG.apex_y + S.apex + (SCULPT_SD ? SCULPT_SD.ey : 0); parts = []; }      // (full import: the globe set in the sculpt's own opening, its apex just behind the lids; the sockets not carved)
+  /* sculpt study (apply-sculpt-study.py) */ if (P.sculpt && HEADT.full && !SCULPT_CARVE) { var EG = HEADT.eyes; S.cx = EG.x + (SCULPT_SD ? SCULPT_SD.ex : 0); S.cz = EG.z + (SCULPT_SD ? SCULPT_SD.ez : 0); S.cy = EG.apex_y + S.apex + (SCULPT_SD ? SCULPT_SD.ey : 0); parts = []; } /* eye seat (apply-eye-seat.py) */ if (!P.builtFace) S.cy -= 3.0 * S.mm;      // (full import: the globe set in the sculpt's own opening, its apex just behind the lids; the sockets not carved)
   eyes.forEach(function (E) { E.S = S; E.k = S.a / RX; E.ox = E.s * (S.cx + S.xc); E.oz = S.cz - S.lift + S.tilt * S.xc; });
   // (the carved medial corner's tip in the opening's u: the fillet round the caruncle stops short of u = -1, and the
   // margin paint stops with it, or it shows as a pink wedge on the closed skin past the tip: apply-canthus-round.py)
@@ -2400,6 +2400,7 @@ function buildHeadGeometry() {
   idx = idx.slice(0, q);
   var geo = new THREE.BufferGeometry();
   /* medial canthus (apply-medial-canthus.py) */ if (!P.builtFace && P.sculpt) { var MCm = HH / 219, MCp = {"M1": 0.33, "MC0": 0.6, "MC1": 0.5, "M2": 0.7, "DY": -2.5, "H0": 5.0, "H1": 13.0, "ZMIN": 55.0, "Z0": -2.0, "Z1": 2.5}, MCpx = P.eyeSpacing * HH, MCyc = 0.525 * HH + EYE_LIFT + MCp.DY * MCm, MCap = HEADT.eyes ? -HEADT.eyes.apex_y - (SCULPT_SD ? SCULPT_SD.ey : 0) : 3.2, MCx = [0, 0.5 * MCp.M1, MCp.M1, MCp.MC0, MCp.M2, MCp.M2 + 0.16, MCp.M2 + 0.32].map(function (v) { return v * MCpx; }), MCy = [0, 0.5 * MCp.M1, MCp.M1, MCp.MC1, MCp.M2, MCp.M2 + 0.16, MCp.M2 + 0.32].map(function (v) { return v * MCpx; }), MCd = [], MCs = [], MCn = MCx.length; for (var mi = 0; mi < MCn - 1; mi++) MCd.push((MCy[mi + 1] - MCy[mi]) / (MCx[mi + 1] - MCx[mi])); for (mi = 0; mi < MCn; mi++) { if (mi === 0) MCs.push(MCd[0]); else if (mi === MCn - 1) MCs.push(MCd[MCn - 2]); else { var d0 = MCd[mi - 1], d1 = MCd[mi]; if (d0 * d1 <= 0) MCs.push(0); else { var w1 = 2 * (MCx[mi + 1] - MCx[mi]) + (MCx[mi] - MCx[mi - 1]), w2 = (MCx[mi + 1] - MCx[mi]) + 2 * (MCx[mi] - MCx[mi - 1]); MCs.push((w1 + w2) / (w1 / d0 + w2 / d1)); } } } var MCf = function (m) { if (m <= 0 || m >= MCx[MCn - 1]) return m; var k = 0; while (m > MCx[k + 1]) k++; var hk = MCx[k + 1] - MCx[k], t = (m - MCx[k]) / hk, t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * MCy[k] + (t3 - 2 * t2 + t) * hk * MCs[k] + (-2 * t3 + 3 * t2) * MCy[k + 1] + (t3 - t2) * hk * MCs[k + 1]; }; for (var mv = 0; mv < pos.length / 3; mv++) { var mx = pos[mv * 3], mz = pos[mv * 3 + 2]; if (mz < MCp.ZMIN * MCm) continue; var mm_ = MCpx - Math.abs(mx); if (mm_ <= 0 || mm_ >= MCx[MCn - 1]) continue; var mzt = (mz - MCap) / MCm, mzw = mzt <= MCp.Z0 ? 1 : mzt >= MCp.Z1 ? 0 : 1 - (function (t) { return t * t * (3 - 2 * t); })((mzt - MCp.Z0) / (MCp.Z1 - MCp.Z0)); if (mzw <= 0) continue; var mdy = Math.abs(pos[mv * 3 + 1] - MCyc) / MCm, mt = mdy <= MCp.H0 ? 0 : mdy >= MCp.H1 ? 1 : (mdy - MCp.H0) / (MCp.H1 - MCp.H0), mw = (1 - mt * mt * (3 - 2 * mt)) * mzw; if (mw <= 0) continue; pos[mv * 3] -= (mx < 0 ? -1 : 1) * (MCf(mm_) - mm_) * mw; } }      // (the lids' inner corner drawn in to the caruncle: a front-plane remap of the medial canthal region, see apply-medial-canthus.py)
+  /* eye seat (apply-eye-seat.py) */ if (!P.builtFace && P.sculpt && HEADT.full && eyes[0] && eyes[0].S) { var ES = eyes[0].S, eR = ES.r, eG = 0.1 * ES.mm, eD = 4.5 * ES.mm, eF = 3.0 * ES.mm; [-1, 1].forEach(function (s) { var cx = s * ES.cx, cy = ES.cz, cz = -ES.cy; for (var ev = 0; ev < pos.length / 3; ev++) { var dx = pos[ev * 3] - cx, dy = pos[ev * 3 + 1] - cy, dz = pos[ev * 3 + 2] - cz; if (Math.abs(dx) > eR || Math.abs(dy) > eR) continue; var dn = Math.sqrt(dx * dx + dy * dy + dz * dz), d0 = Math.sqrt(dx * dx + dy * dy + (dz + eF) * (dz + eF)); if (d0 < eR - 0.02 * ES.mm || dn >= eR + eG || eR + eG - dn > eD || dn < 1e-9) continue; var k = (eR + eG) / dn; pos[ev * 3] = cx + dx * k; pos[ev * 3 + 1] = cy + dy * k; pos[ev * 3 + 2] = cz + dz * k; } }); }      // (the lids laid on the globe brought forward: see apply-eye-seat.py)
   /* built face (apply-built-face.py) */ if (P.builtFace) { var BFT = builtFaceOffsets(P.builtFace); if (BFT && BFT.n * 3 === pos.length) { var bfs = BFT.dq * HH / 219; for (var bk = 0; bk < BFT.I.length; bk++) { var bv = BFT.I[bk] * 3; pos[bv] += BFT.D[bk * 3] * bfs; pos[bv + 1] += BFT.D[bk * 3 + 1] * bfs; pos[bv + 2] += BFT.D[bk * 3 + 2] * bfs; } } else if (BFT) console.warn('built face ' + P.builtFace + ': the head has ' + pos.length / 3 + ' vertices, the table ' + BFT.n + '; not applied'); }      // (the built face's offsets, mm in 0.002 steps, onto the creator's own vertices)
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -3075,11 +3076,13 @@ function paintBrows(eyes) {
 }
 
 /* ---- lashes and liner (lash_image, from the eye generator's strokes) ---- */
+/* lash margins (apply-lash-margins.py) */ function lashMargins(E) { var LP = {"CELL": 0.25, "FRONT": 0.05, "NB": 81, "MED": 5, "MAXD": 3.5, "MAXD_BUILT": 1.5}, mmU = HH / 219, g = head.geometry, pa = g.attributes.position, ua = g.attributes.uv; if (!pa || !ua) return null; var eg = null; eyeMeshes.forEach(function (m) { var a = m.geometry.attributes.position; if (!a || !a.count) return; var sx = 0; for (var i = 0; i < a.count; i += 50) sx += a.getX(i); if (sx * E.s > 0) eg = a; }); if (!eg) return null; var c = LP.CELL * mmU, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, i; for (i = 0; i < eg.count; i++) { var ex = eg.getX(i), ey = eg.getY(i); if (ex < x0) x0 = ex; if (ex > x1) x1 = ex; if (ey < y0) y0 = ey; if (ey > y1) y1 = ey; } var NX = Math.ceil((x1 - x0) / c) + 1, NY = Math.ceil((y1 - y0) / c) + 1, Z = new Float32Array(NX * NY).fill(-1e9), Z2 = new Float32Array(NX * NY); for (i = 0; i < eg.count; i++) { var ci = Math.round((eg.getX(i) - x0) / c), cj = Math.round((eg.getY(i) - y0) / c), o = cj * NX + ci; if (eg.getZ(i) > Z[o]) Z[o] = eg.getZ(i); } for (var cj2 = 0; cj2 < NY; cj2++) for (var ci2 = 0; ci2 < NX; ci2++) { var m2 = -1e9; for (var dj = -1; dj <= 1; dj++) for (var di = -1; di <= 1; di++) { var jj = cj2 + dj, ii = ci2 + di; if (jj >= 0 && jj < NY && ii >= 0 && ii < NX && Z[jj * NX + ii] > m2) m2 = Z[jj * NX + ii]; } Z2[cj2 * NX + ci2] = m2; } var NB = LP.NB, top = new Float32Array(NB).fill(NaN), bot = new Float32Array(NB).fill(NaN), W = RX * E.k; for (i = 0; i < pa.count; i++) { var vx = pa.getX(i), vy = pa.getY(i); if (vx < x0 || vx > x1 || vy < y0 || vy > y1) continue; var ze = Z2[Math.round((vy - y0) / c) * NX + Math.round((vx - x0) / c)]; if (ze < -1e8 || pa.getZ(i) < ze + LP.FRONT * mmU) continue; var uf = (vx - E.ox) * E.s / W, up = vy > E.oz + uf * RX * P.tilt * E.k, xu = (ua.getX(i) - 0.5) * HH, zu = (ua.getY(i) * 1.13 - 0.13) * HH, u = (xu - E.ox) * E.s / W; if (u < -1 || u > 1) continue; var b = Math.round((u + 1) / 2 * (NB - 1)), dz = (zu - E.oz) / E.k - u * RX * P.tilt; if (up) { if (!(dz >= top[b])) top[b] = dz; } else { if (!(dz <= bot[b])) bot[b] = dz; } } var med = function (A) { var h = LP.MED >> 1, B = new Float32Array(NB).fill(NaN); for (var k = 0; k < NB; k++) { var w = []; for (var q = k - h; q <= k + h; q++) if (q >= 0 && q < NB && A[q] === A[q]) w.push(A[q]); if (w.length > h) { w.sort(function (p, r) { return p - r; }); B[k] = w[w.length >> 1]; } } return B; }; return { top: med(top), bot: med(bot), NB: NB }; }      // (the lids' real margins under the eye's frame, for the lashes: see apply-lash-margins.py)
 function paintLashes(eyes) {
   var lc = lashLayer.getContext('2d'); lc.clearRect(0, 0, TW, TH); lc.lineCap = 'round'; lc.lineJoin = 'round';
   var tmp = document.createElement('canvas'); tmp.width = TW; tmp.height = TH; var tc = tmp.getContext('2d'); tc.lineCap = 'round'; tc.lineJoin = 'round';
   eyes.forEach(function (E) {
     var s = E.s, r = rng(P.seed * 977 + 5 + (s > 0 ? 3 : 0));
+    /* lash margins (apply-lash-margins.py) */ var LM_ = lashMargins(E), lmAt = function (T, u) { var x = (Math.min(1, Math.max(-1, u)) + 1) / 2 * (LM_.NB - 1), k = Math.floor(x), k1 = Math.min(LM_.NB - 1, k + 1), a = T[k], b = T[k1]; return a === a && b === b ? a + (b - a) * (x - k) : NaN; }, lmMax = (P.builtFace ? 1.5 : 3.5) * HH / 219 / E.k, lmTop = function (u) { var v = LM_ ? lmAt(LM_.top, u) : NaN, f = lidTop(u); return v === v && Math.abs(v - f) < lmMax ? v : f; }, lmBot = function (u) { var v = LM_ ? -lmAt(LM_.bot, u) : NaN, f = lidBot(u); return v === v && Math.abs(v - f) < lmMax ? v : f; };      // (roots on the mesh's own margins)
     function pt(u, dz) { return [texX(E.ox + s * u * RX * E.k), texY(E.oz + (dz + u * RX * P.tilt) * E.k)]; }      // (the opening's own frame: on a carved socket the lashes and liner follow its lids)
     function stroke(u0, z0, ang, len, curl, wid, top, alpha, steps) {
       var sign = top ? 1 : -1, u = u0, z = z0, p = pt(u, z);
@@ -3094,7 +3097,7 @@ function paintLashes(eyes) {
     [[true, P.lashUp], [false, P.lashLow]].forEach(function (pair) {
       var top = pair[0];
       for (var n = 0; n < pair[1]; n++) {
-        var f = r(), u0 = top ? -0.57 + 1.57 * f : -0.3 + 1.3 * f, edge = top ? lidTop(clamp(u0, -1, 1)) : -lidBot(clamp(u0, -1, 1));
+        var f = r(), u0 = top ? -0.57 + 1.57 * f : -0.3 + 1.3 * f, edge = top ? lmTop(clamp(u0, -1, 1)) : -lmBot(clamp(u0, -1, 1));
         var outer = sm(-0.9, 1.0, u0), lenN = fbm1(u0 * 1.6 + 5, sd + 21, 4), leanN = fbm1(u0 * 1.2 + 9, sd + 31, 4), clump = noise2(u0 * 3.3, 0.5, clumpSeed);
         var length = (0.07 + 0.12 * Math.pow(outer, 1.2) - 0.05 * sm(0.95, 1.1, u0)) * (1 + 0.3 * lenN) * (0.8 + 0.4 * r()) * (top ? 1 : 0.45) * P.lashLen;
         var lean = (-0.05 + 0.85 * Math.pow(outer, 1.3) * P.lashLean + 0.28 * leanN + 0.22 * clump) + 0.12 * (r() - 0.5);
@@ -3102,7 +3105,7 @@ function paintLashes(eyes) {
       }
     });
     for (var j = 0; j < P.lashFuzz; j++) {
-      var top2 = j < P.lashFuzz * 0.7, u1 = top2 ? -0.57 + 1.57 * r() : -0.35 + 1.35 * r(), ed = top2 ? lidTop(clamp(u1, -1, 1)) : -lidBot(clamp(u1, -1, 1));
+      var top2 = j < P.lashFuzz * 0.7, u1 = top2 ? -0.57 + 1.57 * r() : -0.35 + 1.35 * r(), ed = top2 ? lmTop(clamp(u1, -1, 1)) : -lmBot(clamp(u1, -1, 1));
       stroke(clamp(u1, -1, 1), ed + (r() - 0.3) * 0.02 * (top2 ? 1 : -1), 0.35 * sm(-0.9, 1.0, u1) + 0.55 * normal(r), (0.02 + 0.05 * r()) * (top2 ? 1 : 0.6) * P.lashLen, 0.5, 0.003 * P.lashThick, top2, 0.18 + 0.12 * r(), 5);
     }
     // the smoky liner along the upper lid, and an optional wing past the outer corner
@@ -3113,18 +3116,18 @@ function paintLashes(eyes) {
       tc.fillStyle = 'rgba(' + lt[0] + ',' + lt[1] + ',' + lt[2] + ',' + la.toFixed(3) + ')';
       var lw = function (uu) { return Math.max(0.006, P.liner * (0.04 + 0.08 * sm(-0.3, 1.0, uu)) * sm(-0.62, -0.3, uu)); };
       tc.beginPath();
-      for (var k2 = 0; k2 <= 80; k2++) { var uu = -0.62 + 1.62 * k2 / 80, p2 = pt(uu, lidTop(uu) - 0.004); if (k2 === 0) tc.moveTo(p2[0], p2[1]); else tc.lineTo(p2[0], p2[1]); }
-      for (k2 = 80; k2 >= 0; k2--) { var uq = -0.62 + 1.62 * k2 / 80, p3 = pt(uq, lidTop(uq) + lw(uq)); tc.lineTo(p3[0], p3[1]); }
+      for (var k2 = 0; k2 <= 80; k2++) { var uu = -0.62 + 1.62 * k2 / 80, p2 = pt(uu, lmTop(uu) - 0.004); if (k2 === 0) tc.moveTo(p2[0], p2[1]); else tc.lineTo(p2[0], p2[1]); }
+      for (k2 = 80; k2 >= 0; k2--) { var uq = -0.62 + 1.62 * k2 / 80, p3 = pt(uq, lmTop(uq) + lw(uq)); tc.lineTo(p3[0], p3[1]); }
       tc.closePath(); tc.fill();
     }
     if (P.wing > 0) {
       var L = 0.32 * P.wing, ang = 0.42, w0 = 0.03 * (0.5 + P.liner);
       var wt = hex(P.linerTone || '#140d0e'); tc.fillStyle = 'rgba(' + wt[0] + ',' + wt[1] + ',' + wt[2] + ',0.9)'; tc.beginPath();
-      var a0 = pt(0.72, lidTop(0.72) + w0 * 0.8); tc.moveTo(a0[0], a0[1]);
-      for (k2 = 0; k2 <= 16; k2++) { var t2 = k2 / 16, uu2 = 0.72 + (1.0 - 0.72) * t2; var q2 = pt(uu2, lidTop(uu2) + w0 * (0.8 + 0.4 * t2)); tc.lineTo(q2[0], q2[1]); }
+      var a0 = pt(0.72, lmTop(0.72) + w0 * 0.8); tc.moveTo(a0[0], a0[1]);
+      for (k2 = 0; k2 <= 16; k2++) { var t2 = k2 / 16, uu2 = 0.72 + (1.0 - 0.72) * t2; var q2 = pt(uu2, lmTop(uu2) + w0 * (0.8 + 0.4 * t2)); tc.lineTo(q2[0], q2[1]); }
       var tipp = pt(1.0 + L * Math.cos(ang) / RX, L * Math.sin(ang) + 0.02); tc.lineTo(tipp[0], tipp[1]);
       var base0 = pt(1.0, 0.0); tc.lineTo(base0[0], base0[1]);
-      for (k2 = 16; k2 >= 0; k2--) { var t3 = k2 / 16, uu3 = 0.72 + (1.0 - 0.72) * t3; var q3 = pt(uu3, lidTop(uu3)); tc.lineTo(q3[0], q3[1]); }
+      for (k2 = 16; k2 >= 0; k2--) { var t3 = k2 / 16, uu3 = 0.72 + (1.0 - 0.72) * t3; var q3 = pt(uu3, lmTop(uu3)); tc.lineTo(q3[0], q3[1]); }
       tc.closePath(); tc.fill();
     }
   });
