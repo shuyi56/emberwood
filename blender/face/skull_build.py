@@ -1,24 +1,26 @@
 """The face's bony frame with the eyeball seated in it, built in Blender (John 2026-12-11: "unify everything, blender is
 the single source of truth, build it first then derive and map").
 
-Step 1 of the face's one source: the bones the face hangs on and the eyeball in its orbit, and nothing else. The skin,
-the lids and the soft forms are laid over this in later steps; the Face Creator's baseline is then derived from the
-finished head, not the other way round.
+Step 1 of the face's one source: the skull and the eyeball in its orbit, and nothing else. The skin, the lids and the
+soft forms are laid over this in later steps; the Face Creator's baseline is then derived from the finished head, not
+the other way round.
 
     blender -b -P blender/face/skull_build.py -- --out DIR [--quick] [--size 900] [--samples 24] [--cache DIR]
     (through the queue: rq.py add ... --view "blender/face/skull_build.py --quick")
 
-Frame: mm, x across from the midline, y up, z forward (the creator head's own frame at 219 mm head height).
-Blender: (x, -z, y).
+The skull's measurements and the landmarks worked out from them are in blender/face/skull_landmarks.py (Howells'
+craniometric set, 153 European women); this file turns them into bone. Frame: mm, x across from the midline, y up,
+z forward, the Frankfurt plane level; the ear axis sits at SHIFT so the corneal apex stays at the old head's height
+and depth (a rigid move, PROVISIONAL, settled when the head is mapped to the creator in a later step). Blender: (x, -z, y).
 
 Stages, each cached on disk by its own inputs:
-  1 bone     the bony parts as round tubes along their skeleton lines, fused by a voxel remesh  (spec + code)
+  1 bone     vault, orbit rims, nasal bones, upper jaw, cheekbone and arch, lower jaw, fused by a voxel remesh, the
+             orbits then cut out                                                            (landmarks + spec + code)
   2 eye      the eyeball and its cornea                                                           (spec + code)
-  3 gauge    the eye's seat read off the built meshes against the published numbers              (stage 1 and 2 keys)
+  3 gauge    the built bone read back against the measurements, and the eye's seat           (stage 1 and 2 keys)
   4 views    clay, orthographic front, three-quarter, profile, and the orbit close up            (per view)
 
-SPEC holds every number with its source. PROVISIONAL marks a number carried over from the old fit to the creator's
-skin (tools/face-creator/face-structure/scripts/skull_complex.py); those are to be replaced from craniometric tables.
+PROVISIONAL marks a number with no measured source yet; EXPERIMENTAL marks a modelling choice.
 """
 import argparse
 import hashlib
@@ -35,6 +37,9 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import skull_landmarks as SL
+
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
 ap.add_argument('--out', default='/tmp/skull-build')
@@ -42,45 +47,31 @@ ap.add_argument('--quick', action='store_true')
 ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
-ap.add_argument('--voxel', type=float, default=0.6, help='voxel size of the bone remesh, mm')
+ap.add_argument('--voxel', type=float, default=0.7, help='voxel size of the bone remesh, mm')
 args, _ = ap.parse_known_args(argv)
 os.makedirs(args.out, exist_ok=True)
 CACHE = args.cache or ('/mnt/project-files/face-sculpt-study/cache/skull-build' if os.path.isdir('/mnt/project-files') else os.path.join(args.out, 'cache'))
 os.makedirs(CACHE, exist_ok=True)
 REPORT = dict(stages={})
 
+LM, LM_RESID = SL.landmarks()
+OLD_EYE = (115.0, 79.3)      # PROVISIONAL: the old head's corneal apex (height, depth); only sets where the skull sits in the head's frame
+SHIFT = np.array([0.0, OLD_EYE[0] - LM['cornea'][1], OLD_EYE[1] - LM['cornea'][2]])
+OLD_SHIFT = np.array([LM['cornea'][0] - 29.7, 0.0, 0.0])      # the old lower jaw lines were drawn about a pupil at x 29.7
 SPEC = dict(
-    # the eye
-    pupil=(29.7, 115.0),          # PROVISIONAL: the old reference face's pupil (x from the midline, height)
-    cornea_z=79.3,                # PROVISIONAL: the corneal apex's forward place on that face
+    pupil=(float(LM['cornea'][0]), OLD_EYE[0]), cornea_z=OLD_EYE[1],      # from the bone: Hertel's 15.4 mm in front of the lateral rim, 1.5 mm up and out of the opening's centre
     globe_d=24.2,                 # eyeball across, mm (Bekerman, Gottlieb, Vaiman 2014, "Variations in eyeball diameters of the healthy adults": transverse 24.2)
     cornea_r=7.8, limbus_r=5.85,  # corneal radius of curvature 7.8 mm, corneal diameter 11.7 mm (standard values; Gullstrand's eye)
-    # the orbit's opening
-    orbit_w=38.1, orbit_h=32.9,   # women's orbital breadth and height (Siriraj Med J 2017, Thai women, n 35); EyeWiki "Bony anatomy of the orbit": about 40 x 35
-    globe_off=(1.5, 1.5),         # the globe sits 1 to 2 mm closer to the roof and the lateral wall than the opening's centre (Stephan and Davidson 2008, "The placement of the human eyeball and canthi")
-    rim_r=4.0,                    # the rim's own roundness (tube radius), EXPERIMENTAL
-    # the rim's front surface relative to the corneal apex, mm (+ in front), by clock angle (0 lateral, 90 up, 180 medial, 270 down)
-    rim_front={
-        0: -15.4,      # lateral rim: Hertel exophthalmometry, white women mean 15.4 mm, normal 12 to 21 (EyeWiki, "Exophthalmometry")
-        90: 4.6,       # supraorbital: the brow's skin 10 mm in front of the cornea (Yaremchuk, "Infraorbital rim", Plastic Surgery Key) less 5.4 mm of tissue (De Greef et al. 2006, women 18 to 29, supraorbital)
-        180: -6.0,     # medial (anterior lacrimal crest): PROVISIONAL, carried from skull_complex.py, no source yet
-        270: -8.9,     # infraorbital: the skin 3 mm behind the cornea (Yaremchuk, ibid.) less 5.9 mm of tissue (CT, women, infraorbital)
-        45: -3.0, 135: -1.0, 225: -7.5, 315: -13.0,      # EXPERIMENTAL: eased between the four measured points
-    },
-    # the rest of the facial skeleton: PROVISIONAL, the node lines of skull_complex.py (fitted under the creator's skin
-    # by tissue depth, De Greef et al. 2006). (x, y, z) nodes and radii, mm.
+    rim_r=3.0,                    # the rim's own roundness (bar radius), EXPERIMENTAL
+    sup_front=4.6,                # PROVISIONAL: the upper rim's front against the cornea: the brow's skin 10 mm in front (Yaremchuk, "Infraorbital rim") less 5.4 mm of tissue (De Greef et al. 2006)
+    # the lower jaw: PROVISIONAL, the node lines of skull_complex.py (fitted under the creator's skin by tissue depth); Howells measured no lower jaws
     bones=dict(
-        zygoma=([(45, 104, 62.3), (46.6, 94, 54.0), (52, 96, 44), (58.2, 99, 32), (60.2, 100, 18), (59.6, 101, 6)], [5, 4, 4.5, 3.5, 3.5, 3]),
-        maxilla=([(20, 100, 72.3), (18.2, 84.4, 63.4), (17, 66, 76.3)], [5, 6, 6]),
-        tooth_arch=([(3, 60, 82), (16, 60, 77), (20.6, 60, 63.5), (26, 61, 54), (30, 62, 46), (30, 64, 38)], [7, 7, 7.5, 8, 8, 7]),
         mandible_border=([(3, 10, 85), (7.8, 12, 75), (11.2, 27.1, 56.2), (17.3, 32.8, 35.5), (26.0, 32.1, 10.6), (29.2, 35.1, 0.6), (39.4, 55, -2), (42, 75, 0), (45, 95, 5)], [5, 5, 5, 5, 5, 5, 5, 5, 4]),
         mandible_alveolar=([(3, 36, 85), (16, 37, 79), (24, 40, 60), (29, 44, 40), (33, 50, 24)], [6, 6, 6, 6, 5]),
         coronoid=([(36, 52, 22), (40, 75, 22), (43, 90, 24)], [4, 4, 3]),
     ),
 )
-# Not built yet (no bone under the forehead, the nose or the skull's vault): the frontal bone with the glabella and the
-# brow ridges, the nasal bones and the nose's opening, the cranial vault. They need their own sourced measurements.
-MISSING = ('frontal bone, glabella and brow ridges', 'nasal bones and the nose opening', 'cranial vault')
+MISSING = ('the lower jaw from measurements (still the old provisional lines)', 'teeth', 'the skull base, the mastoid and the temporal bone in detail', 'the brow ridge as its own form (the upper rim is a bar)')
 
 
 def skey(*parts):
@@ -114,18 +105,6 @@ def spline(pts, rad, step=1.5, closed=False):
     return np.array(out), np.array(rr)
 
 
-def orbit_rim(S, n=16):
-    """the rim's centre line and radius: a superellipse (the orbit's opening is a rounded rectangle) of the measured
-    breadth and height, its centre set so the globe lies closer to the roof and the lateral wall, the depth by angle so
-    the rim's FRONT surface sits where the sources put it relative to the cornea"""
-    th = np.linspace(0, 2 * np.pi, n, endpoint=False); a, b, e = S['orbit_w'] / 2, S['orbit_h'] / 2, 2.6
-    cx = S['pupil'][0] - S['globe_off'][0]; cy = S['pupil'][1] - S['globe_off'][1]      # (the opening's centre is medial of and below the globe's)
-    x = cx + a * np.sign(np.cos(th)) * np.abs(np.cos(th)) ** (2 / e); y = cy + b * np.sign(np.sin(th)) * np.abs(np.sin(th)) ** (2 / e)
-    ks = sorted(S['rim_front']); ang = np.radians(ks + [360]); zf = np.array([S['rim_front'][k] for k in ks] + [S['rim_front'][ks[0]]])
-    z = S['cornea_z'] + np.interp(th, ang, zf) - S['rim_r']
-    return np.c_[x, y, z], np.full(n, S['rim_r'])
-
-
 def tube(bm, pts, rad, closed=False):
     """round cones along a line: a sphere at every sample and a frustum between neighbours (overlapping closed shells;
     the voxel remesh fuses them)"""
@@ -139,20 +118,47 @@ def tube(bm, pts, rad, closed=False):
         bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=float(rad[i]), radius2=float(rad[(i + 1) % n]), depth=L, matrix=Matrix.Translation((a + b) / 2) @ rot)
 
 
+def balls(bm, P, R):
+    for p, r in zip(to_b(P), R):
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=float(r), matrix=Matrix.Translation(Vector(p)))
+
+
+def add_mesh(bm, V, F, flip=False):
+    vs = [bm.verts.new(tuple(v)) for v in to_b(V)]
+    for f in F:
+        try: bm.faces.new([vs[i] for i in (f[::-1] if flip else f)])
+        except ValueError: pass
+
+
+def evaluated(ob):
+    dg = bpy.context.evaluated_depsgraph_get(); ev = ob.evaluated_get(dg); m = ev.to_mesh(); m.calc_loop_triangles()
+    V = np.array([v.co[:] for v in m.vertices]); F = np.array([t.vertices[:] for t in m.loop_triangles]); ev.to_mesh_clear(); return V, F
+
+
 def build_bone(S):
-    """one fused bone mesh for both sides; returns (V, F) in the Blender frame"""
-    bm = bmesh.new()
+    """one fused bone mesh for both sides, the orbits cut out of it; returns (V, F) in the Blender frame"""
+    bm = bmesh.new(); Ob = SL.orbit(LM, rim_r=S['rim_r'], sup_front=S['sup_front'])
+    V, F, _ = SL.vault(LM); add_mesh(bm, V + SHIFT, F)
+    plates = SL.face_plates(LM, Ob)
     for sx in (1, -1):
         m = np.array([sx, 1, 1.0])
-        p, r = orbit_rim(S); p, r = spline(p, r, closed=True); tube(bm, p * m, r, closed=True)
+        p, r = spline(Ob['rim'], np.full(len(Ob['rim']), Ob['rim_r']), closed=True); tube(bm, (p + SHIFT) * m, r, closed=True)
+        for name, (P, R) in plates.items(): balls(bm, (P + SHIFT) * m, R)
         for name, (pts, rad) in S['bones'].items():
-            p, r = spline(pts, rad); tube(bm, p * m, r)
+            p, r = spline(pts, rad); tube(bm, (p + OLD_SHIFT) * m, r)
     me = bpy.data.meshes.new('bone raw'); bm.to_mesh(me); bm.free()
     ob = bpy.data.objects.new('bone raw', me); bpy.context.scene.collection.objects.link(ob)
     md = ob.modifiers.new('fuse', 'REMESH'); md.mode = 'VOXEL'; md.voxel_size = args.voxel; md.adaptivity = 0.0; md.use_smooth_shade = True
-    dg = bpy.context.evaluated_depsgraph_get(); ev = ob.evaluated_get(dg); m2 = ev.to_mesh(); m2.calc_loop_triangles()
-    V = np.array([v.co[:] for v in m2.vertices]); F = np.array([t.vertices[:] for t in m2.loop_triangles]); ev.to_mesh_clear()
-    bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
+    V, F = evaluated(ob); bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
+    # the orbits: cut the cavity out of the fused bone
+    fused = mesh_object('bone fused', V, F); cuts = []
+    for sx in (1, -1):
+        cb = bmesh.new(); cv, cf = Ob['cut']; add_mesh(cb, (cv + SHIFT) * [sx, 1, 1], cf, flip=sx < 0); bmesh.ops.recalc_face_normals(cb, faces=cb.faces[:])
+        cm = bpy.data.meshes.new('orbit cut'); cb.to_mesh(cm); cb.free(); co = bpy.data.objects.new('orbit cut', cm); bpy.context.scene.collection.objects.link(co); cuts.append(co)
+        bo = fused.modifiers.new('orbit', 'BOOLEAN'); bo.operation = 'DIFFERENCE'; bo.object = co
+    V, F = evaluated(fused)
+    for o in cuts + [fused]:
+        m_ = o.data; bpy.data.objects.remove(o); bpy.data.meshes.remove(m_)
     return V, F
 
 
@@ -175,19 +181,32 @@ def build_eye(S):
 
 
 def gauge(S, boneV, eye):
-    """the eye's seat, read off the built bone: the rim's front-most bone at the four clock points against the cornea"""
-    P = np.stack([boneV[:, 0], boneV[:, 2], -boneV[:, 1]], 1); c = eye['centre']; apex = S['cornea_z']
-    cx = S['pupil'][0] - S['globe_off'][0]; cy = S['pupil'][1] - S['globe_off'][1]; a, b = S['orbit_w'] / 2, S['orbit_h'] / 2
-    out = {}
-    for name, (dx, dy), src in (('lateral rim', (a, 0), -15.4), ('supraorbital rim', (0, b), 4.6), ('medial rim', (-a, 0), -6.0), ('infraorbital rim', (0, -b), -8.9)):
-        m = (np.abs(P[:, 0] - (cx + dx)) < 2.0) & (np.abs(P[:, 1] - (cy + dy)) < 2.0)
-        out[name] = dict(built=round(float(P[m, 2].max() - apex), 2) if m.any() else None, source=src)
-    # the opening, measured between the rim's inner faces at the centre's height and at its middle
-    row = P[(np.abs(P[:, 1] - cy) < 1.0) & (P[:, 0] > 0) & (P[:, 2] > apex - 30)]; col = P[(np.abs(P[:, 0] - cx) < 1.0) & (P[:, 2] > apex - 30) & (np.abs(P[:, 1] - cy) < 30)]
-    out['opening'] = dict(width_centre_line=S['orbit_w'], height_centre_line=S['orbit_h'], source='38.1 x 32.9 (women), about 40 x 35 (EyeWiki)')
-    out['globe'] = dict(diameter=2 * eye['r'], cornea_bulge=round(eye['bulge'], 2), centre=[round(float(v), 2) for v in c], source='24.2 mm across')
+    """the built bone read back against the measurements it was built from and against ones it was not, and the eye's seat"""
+    H = SL.HOWELLS; P = np.stack([boneV[:, 0], boneV[:, 2], -boneV[:, 1]], 1) - SHIFT; c = eye['centre'] - SHIFT; apex = float(LM['cornea'][2]); out = {}
+    Ob = SL.orbit(LM, rim_r=S['rim_r'], sup_front=S['sup_front']); cx, cy = Ob['centre']; a, b = Ob['half']
+    mid = np.abs(P[:, 0]) < 3.0; up = P[:, 1] > 0
+    out['skull'] = {
+        'length GOL': dict(built=round(float(P[mid & up, 2].max() - P[mid & up, 2].min()), 1), measured=H['GOL']),
+        'breadth XCB': dict(built=round(float(2 * P[up & (P[:, 2] < 40), 0].max()), 1), measured=H['XCB']),
+        'vertex above the ear axis VRR': dict(built=round(float(np.hypot(P[mid, 1], P[mid, 2]).max()), 1), measured=H['VRR']),
+        'cheekbones across ZYB': dict(built=round(float(2 * P[(P[:, 1] < 15) & (P[:, 1] > -15) & (P[:, 2] > 10) & (P[:, 2] < 50), 0].max()), 1), measured=H['ZYB']),
+        'forehead across at the temples WFB': dict(built=round(float(2 * P[(np.abs(P[:, 1] - 45) < 2) & (np.abs(P[:, 2] - 62) < 2), 0].max()), 1), measured=SL.OTHER['wfb']),
+    }
+    rim = {}
+    for name, (dx, dy), src in (('lateral rim (ectoconchion)', (a, 0), LM['ek'][2] - apex), ('upper rim', (0, b), S['sup_front']), ('medial rim (dacryon)', (-a, 0), LM['d'][2] - apex), ('lower rim (zygoorbitale)', (0, -b), LM['zo'][2] - apex)):
+        m = (np.abs(P[:, 0] - (cx + dx * 1.08)) < 2.5) & (np.abs(P[:, 1] - (cy + dy * 1.08)) < 2.5) & (P[:, 2] > apex - 30)
+        rim[name] = dict(built=round(float(P[m, 2].max() - apex), 2) if m.any() else None, landmark=round(float(src), 2))
+    out['rim front against the cornea (+ in front)'] = rim
+    row = P[(np.abs(P[:, 1] - cy) < 1.0) & (P[:, 0] > 0) & (P[:, 2] > apex - 22)]; col = P[(np.abs(P[:, 0] - cx) < 1.0) & (P[:, 2] > apex - 16)]
+    inl = row[(row[:, 0] < cx)][:, 0]; outl = row[(row[:, 0] > cx)][:, 0]; top = col[col[:, 1] > cy][:, 1]; bot = col[col[:, 1] < cy][:, 1]
+    out['opening'] = dict(width=round(float(outl.min() - inl.max()), 1) if len(inl) and len(outl) else None, width_measured=round(float(2 * a), 1),
+                          height=round(float(top.min() - bot[bot > cy - 30].max()), 1) if len(top) and len(bot) else None, height_measured=H['OBH'])
+    d = np.linalg.norm(P - c, axis=1)
+    out['globe'] = dict(diameter=2 * eye['r'], cornea_bulge=round(eye['bulge'], 2), pupils_apart=round(float(2 * c[0]), 1), pupils_apart_measured='61.7 (women, Dodgson 2004)',
+                        nearest_bone_to_the_ball=round(float(d.min() - eye['r']), 2))
     out['globe to roof'] = round(float(cy + b - c[1]), 2); out['globe to floor'] = round(float(c[1] - (cy - b)), 2)
     out['globe to lateral wall'] = round(float(cx + a - c[0]), 2); out['globe to medial wall'] = round(float(c[0] - (cx - a)), 2)
+    out['solve residuals mm'] = {k: float(v) for k, v in LM_RESID.items()}; out['landmark checks (built, measured)'] = {k: list(v) for k, v in SL.checks(LM).items()}
     return out
 
 
@@ -202,15 +221,18 @@ def material(name, rgb, rough=0.7):
     bs.inputs['Base Color'].default_value = (*rgb, 1.0); bs.inputs['Roughness'].default_value = rough; return m
 
 
+EYE_AT = (SPEC['pupil'][0], SPEC['pupil'][1] - 2.0, SPEC['cornea_z'] - 9.0)
 VIEWS = {      # azimuth (+ toward the +x side), elevation, the point looked at (mm), width in mm
-    'front': dict(az=0, el=0, at=(0.0, 75.0, 40.0), w=190),
-    'three_quarter': dict(az=35, el=0, at=(0.0, 75.0, 40.0), w=190),
-    'profile': dict(az=90, el=0, at=(0.0, 75.0, 40.0), w=190),
-    'orbit_front': dict(az=0, el=0, at=(29.7, 113.0, 70.0), w=70),
-    'orbit_profile': dict(az=90, el=0, at=(29.7, 113.0, 70.0), w=70),
-    'orbit_above': dict(az=0, el=89, at=(29.7, 113.0, 70.0), w=70),
+    'front': dict(az=0, el=0, at=(0.0, 112.0, 0.0), w=240),
+    'three_quarter': dict(az=35, el=0, at=(0.0, 112.0, 0.0), w=240),
+    'profile': dict(az=90, el=0, at=(0.0, 112.0, 0.0), w=240),
+    'back_quarter': dict(az=145, el=10, at=(0.0, 112.0, 0.0), w=240),
+    'orbit_front': dict(az=0, el=0, at=EYE_AT, w=80),
+    'orbit_profile': dict(az=90, el=0, at=EYE_AT, w=80),
+    'orbit_three_quarter': dict(az=40, el=5, at=EYE_AT, w=80),
+    'orbit_above': dict(az=0, el=89, at=EYE_AT, w=80),
 }
-QUICK = ('front', 'three_quarter', 'profile', 'orbit_front', 'orbit_profile')
+QUICK = ('front', 'three_quarter', 'profile', 'orbit_front', 'orbit_profile', 'orbit_three_quarter')
 
 
 def scene(bone, eye):
@@ -241,7 +263,7 @@ def render_view(S, name, path):
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     # stage 1: bone
-    t = time.time(); k1 = skey(SPEC['pupil'], SPEC['cornea_z'], SPEC['orbit_w'], SPEC['orbit_h'], SPEC['globe_off'], SPEC['rim_r'], SPEC['rim_front'], SPEC['bones'], args.voxel, code_key('build_bone', 'tube', 'spline', 'orbit_rim', 'to_b'))
+    t = time.time(); k1 = skey(SPEC['rim_r'], SPEC['sup_front'], SPEC['bones'], OLD_EYE, args.voxel, hashlib.sha1(open(SL.__file__, 'rb').read()).hexdigest(), code_key('build_bone', 'tube', 'spline', 'balls', 'add_mesh', 'evaluated', 'to_b'))
     f1 = os.path.join(CACHE, 'bone_%s.npz' % k1); hit = os.path.exists(f1)
     if hit:
         d = np.load(f1); bone = (d['V'], d['F'])
