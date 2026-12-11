@@ -92,7 +92,9 @@ FWD_CURVE = True
 FWD_HAIRLINE_Y_MM, FWD_BACK_MM, FWD_FRONT_Y_MM = -18.0, 51.0, -67.0
 FWD_X_MM = (60.0, 120.0)
 FWD_CLEAR_MM = 2.0      # round 4: the collider's own clearance, so the hair lies on the chest and the body stops its drift in
-LEAVE_TOP_NZ = 0.5      # v15: no leaving on the top of the head (above about 30 deg up from the head centre's level)
+LEAVE_TOP_NZ = 0.5
+LEAVE_AT_HAIRLINE = True
+HAIRLINE = None     # (lon deg, z HH), set in main from the roots      # v15: no leaving on the top of the head (above about 30 deg up from the head centre's level)
 
 
 def fall_dir(q, body_y=0.0):
@@ -126,6 +128,7 @@ def fall_dir(q, body_y=0.0):
 FWD_CLOTHOID = True
 FWD_TURN_DEG = (90.0, 70.0)   # round 4: the furthest-back roots at 45 did not clear the shoulder's front and the push
                                # carried them out over the arm (x 190); EXPERIMENTAL
+FWD_LON_IN = 1.0    # v30: share of (90 - longitude) the bend turns in by
 FWD_IN_DEG = 0.0   # round 4: the fall field already leans in below the chin (the photo's -4 to -43 deg, MEASURED);
                    # 30 more drew the two sides' tips together at the sternum (round 3)
 FWD_PUSH_SIGMA_MM, FWD_PUSH_ITERS, FWD_PUSH_CLEAR_MM = 25.0, 12, 2.0
@@ -138,7 +141,8 @@ FWD_PUSH_SIGMA_MM, FWD_PUSH_ITERS, FWD_PUSH_CLEAR_MM = 25.0, 12, 2.0
 # hang), so the hair lies down the chest instead of standing off it (v27: tips a median 23 mm, p90 82 mm off the
 # chest). CHEST_EASE_MM EXPERIMENTAL.
 CHEST_EASE_MM = 80.0
-GRAZE_PLUMB, GRAZE_BLEND_MM = True, 40.0   # v29: plumb from 40 mm above the shoulder's top line down (blend EXPERIMENTAL)
+GRAZE_PLUMB, GRAZE_BLEND_MM = False, 40.0   # v30: off. Plumb by height turned hair that never touched the shoulder straight
+# (John: "the blue falls straight because it does not graze the shoulder"); the hang (HANG_SIDES) decides contact   # v29: plumb from 40 mm above the shoulder's top line down (blend EXPERIMENTAL)
 # The bang: curtain bangs are dried "toward your nose ... then away from your face" (TYME; ipsy) and the face frame
 # opens "flowing away from the face" (Sam Villa, long layering). The bang's fall turns back and out by the same
 # clothoid, BANG_TURN_DEG at its tip, BANG_OUT_DEG out from straight back. Both EXPERIMENTAL.
@@ -146,7 +150,7 @@ BANG_BACK = True
 BANG_TURN_DEG, BANG_OUT_DEG = 60.0, 80.0   # v29 (John: "less frontal bend more to the side"): 45 -> 80, mostly sideways
 
 
-def clothoid_fall(path, Ls, rk, sd, col, bang=False, sh=None):
+def clothoid_fall(path, Ls, rk, sd, col, bang=False, sh=None, r0g=None):
     st = STEP_MM * MM
     P0 = np.asarray(path[-1], float)
     # round 2: start along the fall field, not the last scalp step. Side roots leave at the head's widest point while
@@ -158,7 +162,13 @@ def clothoid_fall(path, Ls, rk, sd, col, bang=False, sh=None):
     if bang:
         b = np.radians(BANG_OUT_DEG); F = np.array([sx * np.sin(b), np.cos(b), 0.0]); th = np.radians(BANG_TURN_DEG)
     else:
-        b = np.radians(FWD_IN_DEG); F = np.array([-sx * np.sin(b), -np.cos(b), 0.0])
+        # v30 (John: "apply the curve depending on longitude and latitude"): the bend runs forward for a root at the
+        # side of the head and turns in toward the chest's middle for one nearer the face, by the root's longitude lon
+        # (0 at the face's midline, 90 deg at the ear): in by 90 - lon. A root high on the head (latitude) has more
+        # hair before the shoulder, and the clothoid spreads the same turn over that length. EXPERIMENTAL mapping.
+        lon = np.degrees(np.arctan2(abs(r0g[0]), -r0g[1])) if r0g is not None else 90.0
+        b = np.radians(np.clip(90.0 - lon, 0.0, 90.0) * FWD_LON_IN)
+        F = np.array([-sx * np.sin(b), -np.cos(b), 0.0])
         th = np.radians(FWD_TURN_DEG[0] + (FWD_TURN_DEG[1] - FWD_TURN_DEG[0]) * rk)
     n = max(int(Ls / st), 2); u = (np.arange(n) + 0.5) / n
     ph = th * u * u                                      # turn so far: curvature 2 th s / Ls^2, linear in s
@@ -256,14 +266,22 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             # into the diagonal with no turn. Held to the widest point (v14) it ran down the side of the head, then
             # turned out: an inflection between the arch and the descent.
             fd = fall_dir(q, body_y)
-            if (t[2] < 0 and n[2] < LEAVE_TOP_NZ and np.dot(fd, n) >= 0.0) or n[2] < LEAVE_NZ:
+            past_hl = False
+            if LEAVE_AT_HAIRLINE and HAIRLINE is not None and t[2] < 0:
+                # v30 (John chose "Leave at the hairline"): below the hairline is skin, with no hair to lie on, so the
+                # strand spans free from there (v29: bangs ran 60 mm down the forehead, leaving at z 149 against the
+                # hairline's 184, and copied its profile into an S)
+                lq = np.degrees(np.arctan2(q[0] - GD.HC[0], -(q[1] - GD.HC[1])))
+                if abs(lq) < HAIRLINE[0][-1]:
+                    past_hl = q[2] < np.interp(abs(lq), HAIRLINE[0], HAIRLINE[1])
+            if (t[2] < 0 and n[2] < LEAVE_TOP_NZ and np.dot(fd, n) >= 0.0) or n[2] < LEAVE_NZ or past_hl:
                 on = False; k_leave = len(path)
         else:
             # fall with gravity; where the body stops it (shoulders, back), slide down the contact slope instead of
             # being shoved sideways a step at a time (that made flat shelves on the shoulders)
             g = fall_dir(q, body_y)                # v14: the photo's S field, not gravity alone
             if fwd is not None and FWD_CLOTHOID:
-                path += clothoid_fall(path, L - s, fwd['rk'], sd, col, sh=(shoulder_z, shoulder_front))[1:]
+                path += clothoid_fall(path, L - s, fwd['rk'], sd, col, sh=(shoulder_z, shoulder_front), r0g=r0 - GD.HC)[1:]
                 break
             if sec == SEC_BANG and BANG_BACK:
                 path += clothoid_fall(path, L - s, 0.0, sd, col, bang=True)[1:]
@@ -336,6 +354,53 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
             nq = q + (t if on else np.array([0, 0, -1.0])) * st
         s += np.linalg.norm(nq - q); path.append(nq)
     return np.array(path), k_leave
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'tools', 'solvers', 'hair'))
+import hang_rods as HR  # noqa: E402
+HANG_SIDES = True
+HANG_BANGS = True
+# hang_rods' own settings for a draped section (photo_waves.ON_TOP_HANG, PR #99): 5 mm segments, gravity 0.05, bend
+# 0.6 at the root to 0.1 at the tip, 2.6 mm clearance, friction 0.6, stick 0.05, fill 0.05 on a 6.5 mm grid (the
+# value that gave the photo's width on the chest with the whole side hung), body field on a 4 mm grid. The set:
+# a blow-dried hair holds its shape over about 45 mm (Iben et al. 2019; CLAUDE.md: 4.5 cm).
+HANG = dict(seg_mm=5.0, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=2.6, friction=0.6, stick=0.05,
+            fill=0.05, fill_voxel_mm=6.5, voxel_mm=4.0, set_mm=45.0, hairs=80.0)
+
+
+def is_fwd(r0, sec):
+    return FWD_CURVE and sec != SEC_BANG and r0[1] * MMS < FWD_HAIRLINE_Y_MM + FWD_BACK_MM
+
+
+def hang_sides(S, Wd, col):
+    seg = HANG['seg_mm'] * MM
+    inside = lambda X: np.linalg.norm(col.push(X, 0.0) - X, axis=1) > 1e-9
+    sdf = HR.body_field(inside, (-0.95, -0.8, -1.1), (0.95, 0.85, 1.25), HANG['voxel_mm'] * MM)
+    rows, keys = [], []
+    for i, ps in S.items():
+        path, kl = Wd[i]
+        zl = path[min(kl, len(path) - 1), 2] if kl is not None else -np.inf
+        for k, P in enumerate(ps):
+            l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+            t = np.arange(0, l[-1] + 1e-12, seg)
+            X = np.array([np.interp(t, l, P[:, c]) for c in range(3)]).T
+            below = np.where(X[:, 2] < zl)[0]
+            kh = below[0] if len(below) else len(X) - 1          # the node where the lifted strand leaves the head
+            rows.append((X, kh)); keys.append((i, k))
+    N = max(len(r[0]) for r in rows); Sn = len(rows)
+    X0 = np.zeros((Sn, N, 3)); n = np.zeros(Sn, int); w = np.zeros((Sn, N))
+    for j, (X, kh) in enumerate(rows):
+        X0[j, :len(X)] = X; X0[j, len(X):] = X[-1]; n[j] = len(X)
+        u = (np.arange(N) - kh) * HANG['seg_mm'] / HANG['set_mm']
+        w[j] = np.clip(1 - u, 0, 1) ** 2 * (np.arange(N) < len(X))
+    Xs, rep = HR.solve(X0, n, sdf, seg, hairs=np.full(Sn, HANG['hairs']), rest=X0.copy(), styled=(X0.copy(), w),
+                       passes=HANG['passes'], gravity=HANG['gravity'], bend=HANG['bend'], bend_tip=HANG['bend_tip'],
+                       clear=HANG['clear_mm'] * MM, friction=HANG['friction'], stick=HANG['stick'], fill_rest=HANG['fill'],
+                       fill_voxel=HANG['fill_voxel_mm'] * MM, mm=MM)
+    out = {}
+    for j, (i, k) in enumerate(keys):
+        out.setdefault(i, [None] * len(S[i]))[k] = Xs[j, :n[j]]
+    return out, {kk: (round(v, 3) if isinstance(v, float) else v) for kk, v in rep.items() if not isinstance(v, (list, np.ndarray))}
 
 
 _JOB = None
@@ -655,6 +720,17 @@ def main():
                           if not l.startswith(('UNDER_F', 'UNDER_SPREAD', 'Z_FRAME_MM', 'CROWN_', 'STACK_RAMP', 'PART_DEG')))
     wkey = SC.src_key(walk_src) + SC.src_key(inspect.getsource(LF)) + SC.src_key(inspect.getsource(LY))
     todo = [i for i in range(len(G)) if d['part'][i] in (0, 1)]       # v08c: the bang roots get plain hair too
+    # v30: the front hairline by longitude (|lon| < 100 deg, ahead of the ear): the lowest root in each 5 deg band,
+    # both sides folded, a 3-band running max so one low root does not pull a band down. MEASURED from the roots.
+    global HAIRLINE
+    lonr = np.degrees(np.arctan2(np.abs(R[:, 0] - GD.HC[0]), -(R[:, 1] - GD.HC[1])))
+    edges = np.arange(0, 105, 5.0); hz = []
+    for lo_ in edges[:-1]:
+        m_ = (lonr >= lo_) & (lonr < lo_ + 5)
+        hz.append(R[m_, 2].min() if m_.any() else np.nan)
+    hz = np.array(hz); hok = np.isfinite(hz); hz = np.interp(np.arange(len(hz)), np.where(hok)[0], hz[hok])   # (not ok_: the shoulder lambdas close over that name)
+    hz = np.array([hz[max(k - 1, 0):k + 2].max() for k in range(len(hz))])
+    HAIRLINE = (edges[:-1] + 2.5, hz)
     Ld = {}
     for i in todo:
         g = G[i][~np.isnan(G[i][:, 0])]
@@ -697,6 +773,21 @@ def main():
             out[i] = ps
         return out
     S = cut_all()
+    if HANG_SIDES:
+        # v30 (John chose "Hang with hang_rods"): the forward-set side guides, every depth layer of them in one solve so
+        # the layers stack by their own thickness, are hung on the body under gravity with friction; the drawn clothoid
+        # is each strand's rest shape and its SET (held to the leave point, fading over HANG_SET_MM after it). Where it
+        # grazes the shoulder and how it lies on the chest are the rest state (tools/solvers/README.md, hang rods).
+        t1 = time.time()
+        # round 2: the bangs too. Left out (round 1) they kept their drawn sideways sweep from the hairline at full
+        # length and stood out at ear level as wings (62 outer guides past |x| 150); hung, their weight brings the free
+        # length down from the 45 mm set, as a bang falls once the brush lets go
+        fw = [i for i in todo if is_fwd(R[i], SEC[i]) or (HANG_BANGS and SEC[i] == SEC_BANG)]
+        hkey = [SC.src_key(nomain), sorted(gk[i] for i in fw), SC.arr_key(R), HANG, SC.src_key(open(HR.__file__).read())]
+        HG_ = SC.cached(a.cache, 'hang', hkey, lambda: hang_sides({i: S[i] for i in fw}, {i: W[gk[i]] for i in fw}, col))
+        for i, ps in HG_[0].items():
+            S[i] = ps
+        TM['hang'] = '%d guides x %d layers in %.0f s: %s' % (len(fw), len(UNDER_F), time.time() - t1, HG_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):

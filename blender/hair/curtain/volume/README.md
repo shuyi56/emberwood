@@ -500,3 +500,20 @@ shoulder and S back. Stopped: the gap is worse than v28 and no rule drawn here m
 `tools/solvers/hair/hang_rods.py` (PR #99) is the tool for this (where hair comes to rest on the body under gravity,
 with friction, the styled shape as rest shape); its README entry records the same failure for a drawn forward section.
 Next: hang the side guides with it, the clothoid as rest shape.
+
+### v30 (John chose "Hang with hang_rods" and "Leave at the hairline"; "apply the curve depending on longitude and latitude ... the blue falls straight because it does not graze the shoulder")
+
+- Bangs: v29's bang walks ran 60 mm down the forehead (leaving at z 149, the hairline is at 184) and copied its
+  profile into a side-view S (diag/bangstage.py, foundations-v/diag-v29-bang-forehead.png). Every front root now leaves
+  the head at the hairline (`LEAVE_AT_HAIRLINE`; the hairline by longitude from the roots, lowest root per 5 deg band).
+- Side bend direction by the root's longitude: forward at the ear, in toward the chest's middle by 90 - lon nearer the
+  face. `GRAZE_PLUMB` off: plumb by height had turned hair that never touched the shoulder straight.
+- Hang stage (`HANG_SIDES`, `hang_sides`, cached as 'hang'): the forward-set guides, all three depth layers in one
+  `tools/solvers/hair/hang_rods.py` solve, the drawn clothoid as rest shape and as the set (held to the leave point,
+  fading over 45 mm), photo_waves.ON_TOP_HANG's settings. Round 1 (sides only): 449 x 3 strands, 323 s, at rest
+  (moved 0.42 mm), stretch 0.2%; guide points under the skin 708 -> 0; the min gap to the body p50 11 -> 3.4 mm.
+  Bangs, not hung, stood out at ear level as wings. Round 2 (bangs hung too, 466 s): the wings are gone but the bangs
+  hang plumb over the face and their curves are sharper (sharpest turn per 2 mm p50 6.1 -> 10.9 deg, S reversals p90
+  3 -> 5). Stopped: hang_rods' README says it of hair leaving at the forehead ("hangs plumb in front of the face ...
+  what takes it off the face is the SET ... lay that much as a curve on the head to beside the cheekbone and hang from
+  there", ON_TOP_HANG['sweep']); the bang's set here is only 45 mm off the hairline.
