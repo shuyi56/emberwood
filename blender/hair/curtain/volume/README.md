@@ -753,3 +753,14 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   the outer side hair came in 23-28 mm and bared the hair behind it. Round 2: shift p50 / p90 / max 11.9 / 17.2 / 22.2
   mm on 1127 strands; their tightest bends p0 / p10 / p50 3.4 / 10.0 / 21.1 mm (before 3.3 / 13.0 / 27.7). 0 points
   inside the body. CHEST_FOLLOW and its sigma are EXPERIMENTAL ("subtle").
+
+## v45f-g: the V kept, and the grey under layers take the curls' turn (John: "Curves should preserve that V shape of the locks"; "is mainly the flat lines on the gray"; "Grey should follow the blue locks same curves but extended")
+
+- v45f: weighted by nearness, v45e's shift faded below the curls and the front hair went back out (|x| p50 94 at z -40,
+  111 at z -120). Now a strand's shift only grows down it (running maximum), so the V carries on to the tips (p50 93 /
+  96 / 101 / 100 / 93 / 92 at z -40 to -240).
+- v45g: a guide's under layers (grey in the guide sheet) take its outer layer's shift by height, at
+  CHEST_FOLLOW_LAYER 2x (the curls' turn in full); the turn runs on below the curls' median tip at its last slope,
+  eased out over CHEST_EXTEND_MM 80. Round 1 moved the side hair beside the curls too and bared the back hair in the
+  front view; round 2 moves only hair in front of the body (y < CHEST_FRONT_Y_MM -30, eased over 30 mm): 675 strands,
+  shift p50 / p90 / max 8.3 / 18.1 / 23.3 mm. 0 points inside the body.
