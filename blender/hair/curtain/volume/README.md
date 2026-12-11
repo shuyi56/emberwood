@@ -670,3 +670,12 @@ forward part dropped (BANG_RISE_UP), so the root rises up and out from the part.
 - Cut (FRAME_V_CUT): tip height falls on one straight line from Z_FRAME_MM 50 at the front hairline to the perimeter over FRAME_V_DEPTH_MM behind it (Sam Villa V face frame and long layering). Round 1 ran it over the depth to the ear line (too short), round 2 over 50 mm (every front lock above -182), round 3 over the 20 mm face-frame band.
 - Finish (FRAME_FINISH, stage `finish_frame`, 1.5 s, cached): each face-frame lock loses 0-13 mm (point cutting, shallower than notching's 13-25 mm), then gets the bangs' flick at 0.5-1.5 times its angle, seeded by its root.
 - Result: front tips spread 55 to -280 (v42 bunched at -240), 0 guide points inside the body. The locks hang at |x| 80-150, outside the neck, while layered2 stacks them on the inner edge at |x| 20-60: the V cannot read until the fall brings the inner edge in (diag-v43-tiers.png).
+
+v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off; the output matches v42 exactly.
+
+## v44: the layer under the bangs, longer and curving in (John, front34L light blue)
+
+- layered2 (refmeasure): the layer under the bangs wraps the jaw, inner edge |x| 59 at z 50, |x| 42 at the neck, tip z -12.
+- Stage `under_bang` (2 s, cached after the hang): from z 120 (the bang cut height) the 30 short face-frame locks lean in 15.3 deg (atan 17/62, measured), combed onto the face at their thickness share, turning at the worn 62 mm radius, to z -12. Not solved.
+- Measured: |x| at z 50 / 25 / 0 / -12 = 65 / 52 / 42 / 39 (photo 59 / - / - / 42; v42 105 / 106 / 107 / none). Min bend radius 56 mm. 0 points inside the body.
+- Round 1 took all 122 roots within 10 mm of the hairline and cut the longer ones back; round 2 takes only the 30 that were shorter than the layer.

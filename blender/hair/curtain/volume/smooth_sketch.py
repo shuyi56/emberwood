@@ -691,6 +691,41 @@ def finish_frame(S, sdf):
                      flick_deg=[round(float(np.min(angs)), 1), round(float(np.max(angs)), 1)])
 
 
+def under_bang(S, sdf):
+    """The layer right under the bangs (UNDER_BANG): from UNDER_START_MM down, lean in, combed onto the face and the
+    jaw, to UNDER_TIP_MM."""
+    out = {}; moved = []
+    h = MM; kmax = h / (BANG_WORN_R_MM * MM); ai = np.radians(UNDER_IN_DEG)
+    for i, ps in S.items():
+        res = []
+        for k, P in enumerate(ps):
+            hi = np.where(P[:, 2] * MMS < UNDER_START_MM)[0]
+            if len(hi) == 0 or hi[0] < 2:
+                res.append(P); continue
+            Q = P[:hi[0]]; p = Q[-1].copy(); T = Q[-1] - Q[-2]; T /= np.linalg.norm(T) + 1e-12
+            sx = np.sign(p[0]) or 1.0; pts = []
+            dt = (HANG['clear_mm'] + BANG_THICK_MM * UNDER_F[k]) * MM
+            for _ in range(600):
+                D = np.array([-sx * np.sin(ai), 0.0, -np.cos(ai)])
+                dd, gr = HR._sample(sdf, p[None]); dd = dd[0]; g = gr[0] / (np.linalg.norm(gr[0]) + 1e-12)
+                ex = (dd - dt) / MM
+                if ex > 0:
+                    D = D - g * min(ex * BANG_COMB_GAIN, 1.0); D /= np.linalg.norm(D) + 1e-12
+                a = np.arccos(np.clip(T @ D, -1, 1))
+                if a > 1e-6:
+                    ax = np.cross(T, D); ax /= np.linalg.norm(ax) + 1e-12; th = min(a, kmax)
+                    T = T * np.cos(th) + np.cross(ax, T) * np.sin(th) + ax * (ax @ T) * (1 - np.cos(th))
+                p = p + T * h; pts.append(p.copy())
+                if p[2] * MMS < UNDER_TIP_MM:
+                    break
+            Xn = np.r_[Q, np.array(pts)]
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            res.append(Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None])
+            moved.append(abs(Xn[-1, 0]) * MMS)
+        out[i] = res
+    return out, dict(locks=len(out), tip_abs_x_mm=[round(float(v), 1) for v in np.percentile(moved, [10, 50, 90])] if moved else [])
+
+
 _JOB = None
 def _run_job(i):
     return _JOB(i)
@@ -871,20 +906,30 @@ Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, LONG_MM = 55.0, -220.0, 10.0, 600.0
 # v43: the V face frame (main). Z_FRAME_MM 55 -> 50: layered2.png's shortest face-frame tier ends 0.24 of the
 # hairline-to-chin unit above the chin (refmeasure, layered2.measure.json), 50 mm on this head (MEASURED). The photo's
 # tiers below it sit at -84, -182 and -262 (perimeter); Z_PERIM_MM stays at the model's -220 (gap: 42 mm shorter).
-FRAME_V_CUT = True
+FRAME_V_CUT = False   # v43 reverted (John: "revert I mean the bangs")
 # round 3: the face-frame band itself, FACE_FRAME_MM (v23): every front root lies within 34 mm of the front hairline
 # (p50 11.8, MEASURED), so round 2's 50 mm (two inch-wide sections) cut all 356 above z -182. Over the 20 mm band the
 # line reaches the perimeter at the band's back edge, where the sections behind keep their length (EXPERIMENTAL, as
 # FACE_FRAME_MM)
 FRAME_V_DEPTH_MM = 20.0
-Z_FRAME_MM = 50.0
+Z_FRAME_MM = 55.0   # v43 reverted; layered2 measures 50
 # v43 FINISH, the asymmetry (John chose it in the finish, centre part kept). Point cutting takes small notches out of
 # the ends; notching goes "1/2 inch to 1 inch from the tips" and point cutting is shallower (open-exam-prep, cosmetology
 # 5.3), so each face-frame lock loses 0..FRAME_POINT_MM, its own share drawn from its root: 13 mm, notching's shallow
 # end (DERIVED as an upper bound). layered2's tiers differ side to side by 5-9 mm (MEASURED), inside that range. Each
 # lock's end then takes the bangs' blow-dried flick out and back (BANG_FLAIR_MM at the worn radius), its angle scaled
 # by its own 0.5..1.5 (EXPERIMENTAL spread), and is not solved (styled, under 45 mm: CLAUDE.md, hair grooms).
-FRAME_FINISH = True
+FRAME_FINISH = False   # v43 reverted
+# v44 (John: "make the layer right below the bangs longer and curve inwards like the picture", the light blue locks
+# of front34L). These are the face frame's shortest row (dh < FRAME_DEPTH_MM, cut at Z_FRAME_MM 55), hanging straight
+# at |x| 83-106 (MEASURED, v42). On layered2 (refmeasure, unit hairline-chin = 176 mm) the layer under the bangs runs
+# from the bang ends down the face's side and wraps in along the jaw: its inner edge at |x| 59 at z 50 and |x| 42 at
+# the neck, ending 20 mm below the chin, z -12 (MEASURED). So from the bangs' cut height (z 120, the nose bridge,
+# BANG_CUT_Z_MM) the lock is redrawn: heading down and in at UNDER_IN_DEG, 15 deg (atan(17/62), MEASURED), combed to
+# lie on the face at its thickness share (the bangs' comb, BANG_COMB_GAIN), turning at most at the worn radius, down to
+# UNDER_TIP_MM. Styled, so not solved (CLAUDE.md). The jaw itself curves it in: the comb follows the skin.
+UNDER_BANG = True
+UNDER_START_MM, UNDER_TIP_MM, UNDER_IN_DEG = 120.0, -12.0, 15.3
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
@@ -1176,6 +1221,18 @@ def main():
             for i, ps in FF_[0].items():
                 S[i] = ps
             TM['finish_frame'] = '%.1f s: %s' % (time.time() - t1, FF_[1])
+        if UNDER_BANG:
+            # v44: its own cheap stage after the hang (the hang keeps its cache), keyed on the hung strands it redraws
+            t1 = time.time()
+            # round 2: only the locks the hang left shorter than the layer (tip above UNDER_TIP_MM): round 1 took every
+            # root within FRAME_DEPTH_MM of the hairline (122) and cut the longer ones in that ramp back to z -12
+            ub = [i for i in fw if np.isfinite(ztip[i]) and dh[i] < FRAME_DEPTH_MM and R[i][1] * MMS < -30.0
+                  and S[i][0][-1, 2] * MMS > UNDER_TIP_MM]
+            ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_START_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
+            UB_ = SC.cached(a.cache, 'under_bang', ukey, lambda: under_bang({i: S[i] for i in ub}, sdf))
+            for i, ps in UB_[0].items():
+                S[i] = ps
+            TM['under_bang'] = '%.1f s: %s' % (time.time() - t1, UB_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):
