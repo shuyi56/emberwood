@@ -21,7 +21,7 @@ def running(pattern):
 
 
 def main():
-    mine = subprocess.run(["pgrep", "-f", "keepserve.py"], capture_output=True, text=True).stdout.split()
+    mine = subprocess.run(["pgrep", "-f", "^python3 .*keepserve\\.py"], capture_output=True, text=True).stdout.split()
     if len([p for p in mine if p != str(os.getpid())]) > 0:
         print("keepserve: already running", flush=True)
         return
