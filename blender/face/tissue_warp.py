@@ -1,0 +1,330 @@
+"""Step 2 of the face's one source, done the way it is modelled in the literature: a complete reference head warped
+onto the measured skull, then fitted to the tissue depths with a bending penalty.
+
+  1 Kaehler, Haber and Seidel 2003 ("Reanimating the dead: reconstruction of expressive faces from skull data",
+    ACM TOG 22(3)): a generic head is warped by a biharmonic radial basis function (phi = r, plus an affine part)
+    through pairs (skin point on the reference head) to (skull landmark + tissue depth along the bone's normal).
+    Extra pairs on the vault, where the depth is near constant. A second warp then places the features by the
+    heuristic rules (nose width, nose tip, mouth width, lip line).
+  2 Gietzen et al. 2018 ("A method for automatic forensic facial reconstruction based on dense statistics of soft
+    tissue thickness", PLoS ONE 14(1): e0210257): a sphere at every bone point with the local depth as its radius;
+    the head is fitted to the union of the spheres with a bending (Laplacian) penalty on the displacement.
+
+The reference head is the creator-derived face of the eye build (reference_face_v32b.npz, the lids John approved),
+so the result keeps the creator's topology: the Blender head maps back to the creator vertex for vertex.
+
+Feature rules (step 1, second warp):
+  canthi     Stephan and Davidson 2008 (J Forensic Sci 53: 612-619): endocanthion 4.8 mm lateral to the medial
+             orbital wall (dacryon), exocanthion 4.5 mm medial to the lateral wall (ectoconchion)
+  nose tip   Manchester method: where the line of the nasal bones' last part meets the line of the nasal spine
+             (tissue_manchester.nose_parts)
+  alae       Farkas 1994, women al-al 31.4 mm (Krogman's aperture + 10 mm gives more: FLAGGED, Farkas used)
+  mouth      Stephan and Henneberg 2003: intercanine distance is 75% of the mouth's width; the lips' parting
+             2.5 mm above the upper incisors' edge (PROVISIONAL, tissue_manchester.INCISOR_SHOW)
+
+    python3 blender/face/tissue_warp.py SKULL_DIR OUT_DIR [--quick] [--cache DIR] [--fit]
+"""
+import ast
+import hashlib
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import skull_landmarks as SL
+import skull_sdf as SS
+import tissue_sdf as TS
+import tissue_manchester as TM
+
+TEMPLATE = '/mnt/project-files/face-sculpt-study/eye-build/reference_face_v32b.npz'
+T_SHIFT = (29.7, 22.4, 80.2)   # the template's +x corneal apex onto the landmark frame's (30.55, 22.35, 80.23); the warp's affine part does the rest
+VAULT_DEPTH = 5.5    # PROVISIONAL: scalp over the vault, mm (De Greef 2006 supraglabella 4.1, frontal eminence 3.9; scalp 5 to 7 mm)
+VAULT_STEP = 14.0    # spacing of the extra vault pairs, mm (Kaehler: extra pairs only where the depth is near constant)
+REG = 1e-2           # EXPERIMENTAL: the warp's smoothing (lambda on the kernel's diagonal)
+EN_OFF, EX_OFF = 4.8, 4.5   # Stephan and Davidson 2008
+NECK_BAND = 12.0     # PROVISIONAL: how much of the creator's neck, from its cut edge up, is held, mm
+FIT_BEND = 40.0      # EXPERIMENTAL: the bending penalty against the sphere-union pull (Gietzen 2018 uses a Laplacian penalty; value tuned to the mesh's 1 mm spacing)
+FIT_ROUNDS = 3       # The fit is off by default (--fit): tried 2026-12-11, it moved 8 of 29 pegs out of their SD (lips +4 to +6 mm,
+                     # zygomatic arch +2.8) and swelled the cheeks and the neck. Gietzen fits to DENSE thickness statistics
+                     # from CT; ours is 29 pegs blended by Gaussians, too coarse to pull a whole head onto. The warp alone
+                     # holds all 29 pegs within one SD.
+FIT_K = 24           # bone points searched per skin vertex for the sphere union
+
+
+# ---------------------------------------------------------------- caching
+def _src_key(*fns):
+    """the code of these functions without comments or docstrings"""
+    import inspect
+    out = []
+    for f in fns:
+        tree = ast.parse(inspect.getsource(f).lstrip())
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.FunctionDef, ast.Module)) and n.body and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], 'value', None), ast.Constant):
+                n.body = n.body[1:] or [ast.Pass()]
+        out.append(ast.dump(tree))
+    return hashlib.sha1(''.join(out).encode()).hexdigest()[:12]
+
+
+def _file_key(p):
+    h = hashlib.sha1()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()[:12]
+
+
+def _key(*parts):
+    return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
+
+
+def _cached(cache, name, key, fn, times):
+    p = os.path.join(cache, '%s-%s.npz' % (name, key)); t0 = time.time()
+    if os.path.exists(p):
+        d = dict(np.load(p, allow_pickle=True)); times[name] = 'cached'; return d
+    d = fn(); np.savez_compressed(p, **d); times[name] = round(time.time() - t0, 1); return d
+
+
+# ---------------------------------------------------------------- geometry helpers
+def tri_normals(V, F):
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); N = np.zeros_like(V)
+    for k in range(3): np.add.at(N, F[:, k], n)
+    return N / (np.linalg.norm(N, axis=1)[:, None] + 1e-12)
+
+
+def ray_hits(V, F, o, d, tmin=-30.0, tmax=60.0):
+    """all t where the line o + t d meets the triangle mesh (Moller-Trumbore), within [tmin, tmax]"""
+    mid = (V[F[:, 0]] + V[F[:, 1]] + V[F[:, 2]]) / 3; w = mid - o; along = w @ d
+    perp = np.linalg.norm(w - along[:, None] * d, axis=1); m = (perp < 4.0) & (along > tmin - 4) & (along < tmax + 4)
+    T = F[m]; a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]; e1, e2 = b - a, c - a
+    p = np.cross(d, e2); det = (e1 * p).sum(1); ok = np.abs(det) > 1e-9; inv = np.where(ok, 1 / np.where(ok, det, 1), 0)
+    s = o - a; u = (s * p).sum(1) * inv; q = np.cross(s, e1); v = (q @ d) * inv; t = (e2 * q).sum(1) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t >= tmin) & (t <= tmax)
+    return np.sort(t[hit])
+
+
+def first_hit(V, F, o, d):
+    """the skin along the bone's normal: the first hit outward, else the nearest inward (template inside the bone)"""
+    t = ray_hits(V, F, o, d)
+    if not len(t): return None
+    pos = t[t >= 0]; return float(pos[0]) if len(pos) else float(t[-1])
+
+
+def tps_fit(P, Q, reg=REG):
+    """biharmonic RBF (phi = r) with an affine part, mapping P to Q (Kaehler 2003)"""
+    n = len(P); K = np.linalg.norm(P[:, None] - P[None], axis=2) + reg * np.eye(n); A = np.c_[np.ones(n), P]
+    M = np.zeros((n + 4, n + 4)); M[:n, :n] = K; M[:n, n:] = A; M[n:, :n] = A.T
+    rhs = np.zeros((n + 4, 3)); rhs[:n] = Q; W = np.linalg.solve(M, rhs); return P, W
+
+
+def tps_apply(model, X, chunk=20000):
+    P, W = model; n = len(P); out = np.empty_like(X)
+    for i in range(0, len(X), chunk):
+        x = X[i:i + chunk]; d2 = (x ** 2).sum(1)[:, None] + (P ** 2).sum(1)[None] - 2 * x @ P.T
+        out[i:i + chunk] = np.sqrt(np.maximum(d2, 0)) @ W[:n] + np.c_[np.ones(len(x)), x] @ W[n:]
+    return out
+
+
+# ---------------------------------------------------------------- the stages
+def load_template():
+    d = np.load(TEMPLATE); s = np.array(T_SHIFT)
+    return dict(V=d['skinV'].astype(float) + s, F=d['skinF'].astype(np.int64), ballV=d['ballV'].astype(float) + s, ballF=d['ballF'],
+                carV=d['carV'].astype(float) + s, carF=d['carF'], centre=d['centre'].astype(float) + s, col=d['skinCol'])
+
+
+def template_landmarks(t):
+    """the reference head's own feature points, read off its mesh"""
+    V, F = t['V'], t['F']; out = {}
+    mid = V[(np.abs(V[:, 0]) < 0.6) & (V[:, 2] > 60)]
+    face = mid[(mid[:, 1] > -30) & (mid[:, 1] < 10)]; out['prn'] = face[np.argmax(face[:, 2])]
+    # the lip line (stomion): the deepest midline point between the lips
+    lip = mid[(mid[:, 1] > out['prn'][1] - 45) & (mid[:, 1] < out['prn'][1] - 25)]; ys = np.arange(lip[:, 1].min() + 3, lip[:, 1].max() - 3, 0.5)
+    zs = np.array([lip[np.abs(lip[:, 1] - y) < 0.6, 2].max() for y in ys]); lab = ys[np.argmax(np.where(ys > ys.mean(), zs, -1e9))]
+    li = ys[np.argmax(np.where(ys < lab - 4, zs, -1e9))]; seg = (ys < lab) & (ys > li); out['sto'] = np.array([0.0, ys[seg][np.argmin(zs[seg])], zs[seg].min()])
+    # the mouth's corners: the lips' colour's lateral end at the lip line
+    red = t['col'][:, 0] - t['col'][:, 1]; m = (V[:, 2] > 70) & (np.abs(V[:, 1] - out['sto'][1]) < 6) & (np.abs(V[:, 0]) < 35)
+    th = np.percentile(red[m], 70); R = V[m & (red > th)]; out['ch'] = R[np.argmax(R[:, 0])]
+    # the alae: where the nose's side meets the cheek, on the slice through the alar lobes (the slope's sharpest turn)
+    y0 = out['prn'][1] - 5; s = V[(np.abs(V[:, 1] - y0) < 0.5) & (V[:, 0] > 0) & (V[:, 2] > 75)]; s = s[np.argsort(s[:, 0])]
+    xs = np.arange(4, 26, 0.5); zs = np.interp(xs, s[:, 0], s[:, 2]); dz = np.gradient(np.gradient(zs)); k = np.argmax(np.where((xs > 9) & (xs < 22), dz, -1e9))
+    out['al'] = np.array([xs[k], y0, zs[k]])
+    # the canthi: the ends of the lids' opening (the mesh's boundary loop)
+    E = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); u, c = np.unique(E, axis=0, return_counts=True); B = V[np.unique(u[c == 1])]
+    B = B[B[:, 0] > 5]; out['en'] = B[np.argmin(B[:, 0])]; out['ex'] = B[np.argmax(B[:, 0])]
+    out['cornea'] = np.array(T_SHIFT, float); out['ball'] = t['centre']
+    return out
+
+
+def correspondences(t, skull):
+    """stage-1 pairs: the depth pegs (De Greef 2006), the vault, the eyes"""
+    L, _ = SL.landmarks(); J = SS.mandible_landmarks(L)
+    B = np.r_[skull['V'], skull['Vm'], skull['Vt']]; BN = np.r_[SS.normals(skull['V'], skull['Q']), SS.normals(skull['Vm'], skull['Qm']), SS.normals(skull['Vt'], skull['Qt'])]
+    V, F = t['V'], t['F']; src, dst, names = [], [], []
+    pegs = []
+    for name, mu, sd, how, a, b in TS.anchors(L, J):
+        k = TS.locate(B, BN, how, a, b)
+        if k is None: k = TS.locate(B, BN, how, a, b, tol=3.0)
+        if k is None: continue
+        q, n = B[k], BN[k]; th = first_hit(V, F, q, n)
+        pegs.append((name, mu, sd, q, n))
+        if th is None: continue
+        src.append(q + th * n); dst.append(q + mu * n); names.append(name)
+    # the vault: bone facing out from the vault's centre, outside the temporal fossa and above the face
+    C = np.array(SL.VAULT_C); Vc, Nc = skull['V'], SS.normals(skull['V'], skull['Q']); r = Vc - C; r /= np.linalg.norm(r, axis=1)[:, None]
+    m = ((Nc * r).sum(1) > 0.8) & (SS.temporal_depth(Vc, C) < 0.2) & ((Vc[:, 1] > 45) | ((Vc[:, 2] < -20) & (Vc[:, 1] > -15)))
+    idx = np.nonzero(m)[0]; idx = idx[TS.subsample(Vc[idx], VAULT_STEP)]
+    for k in idx:
+        q, n = Vc[k], Nc[k]; th = first_hit(V, F, q, n)
+        if th is None: continue
+        src.append(q + th * n); dst.append(q + VAULT_DEPTH * n); names.append('vault')
+    # the eyes: the corneal apex and the ball's centre on ours
+    T = template_landmarks(t); _, ec = TS.eyeballs(L)
+    src += [T['cornea'], T['ball']]; dst += [np.array(L['cornea'], float), ec]; names += ['cornea', 'eyeball centre']
+    # the neck: the creator's own neck held where it is at its base (PROVISIONAL until the body is measured), so the
+    # warp has no free end to swing below the occiput (round 1 kinked the back of the neck at the skull's base)
+    nb = V[V[:, 1] < V[:, 1].min() + NECK_BAND]; nb = nb[TS.subsample(nb, VAULT_STEP)]; nb = nb[nb[:, 0] >= 0]
+    src += list(nb); dst += list(nb); names += ['neck base'] * len(nb)
+    src, dst = np.array(src), np.array(dst)
+    # symmetric pairs: mirror everything off the midline, keep midline points once
+    off = np.abs(src[:, 0]) > 1.0
+    S = np.r_[src, src[off] * [-1, 1, 1]]; D = np.r_[dst, dst[off] * [-1, 1, 1]]
+    return dict(S=S, D=D, names=np.array(names + [n + ' (mirror)' for n, o in zip(names, off) if o]), npegs=len(pegs),
+                pegs=np.array([(p[1], p[2]) for p in pegs]), pq=np.array([p[3] for p in pegs]), pn=np.array([p[4] for p in pegs]),
+                pname=np.array([p[0] for p in pegs]))
+
+
+def feature_pairs(T1, L, J):
+    """stage-2 targets for the warped features (the rules in the module's notes)"""
+    N = TM.nose_parts(L); M = TM.mouth_parts(L, J); d, ek = np.array(L['d'], float), np.array(L['ek'], float)
+    out = []
+    out.append(('pronasale', T1['prn'], N['tip']))
+    a = T1['al'].copy(); a[0] = TM.ALAR / 2; out.append(('alare', T1['al'], a))
+    c = T1['ch'].copy(); c[0] = M['width'] / 2; c[1] = M['stomion'][1]; out.append(('cheilion', T1['ch'], c))
+    s = T1['sto'].copy(); s[1] = M['stomion'][1]; out.append(('stomion', T1['sto'], s))
+    e = T1['en'].copy(); e[0] = d[0] + EN_OFF; out.append(('endocanthion', T1['en'], e))
+    x = T1['ex'].copy(); x[0] = ek[0] - EX_OFF; out.append(('exocanthion', T1['ex'], x))
+    return out
+
+
+def warp(t, cp):
+    """stage 1 (pegs, vault, eyes), then stage 2 (features) holding stage 1's pairs"""
+    L, _ = SL.landmarks(); J = SS.mandible_landmarks(L)
+    m1 = tps_fit(cp['S'], cp['D']); V1 = tps_apply(m1, t['V'])
+    T0 = template_landmarks(t); T1 = {k: tps_apply(m1, v[None])[0] for k, v in T0.items()}
+    fp = feature_pairs(T1, L, J)
+    S2 = [cp['D']]; D2 = [cp['D']]
+    for name, a, b in fp:
+        S2.append(a[None]); D2.append(b[None])
+        if abs(a[0]) > 1.0: S2.append(a[None] * [-1, 1, 1]); D2.append(b[None] * [-1, 1, 1])
+    m2 = tps_fit(np.concatenate(S2), np.concatenate(D2))
+    V2 = tps_apply(m2, V1)
+    ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
+    feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
+    return dict(V=V2, ballV=ball, carV=car, feats=feats)
+
+
+def laplacian(n, F):
+    import scipy.sparse as sp
+    E = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]; E = np.unique(np.sort(E, 1), axis=0)
+    A = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)); A = (A + A.T).tocsr(); A.data[:] = 1
+    deg = np.asarray(A.sum(1)).ravel(); return sp.diags(deg) - A
+
+
+def depth_targets(skull, cp):
+    """the depth at each bone point (Gaussian blend of the pegs, TS.depth_field), the spheres' radii"""
+    L, _ = SL.landmarks(); B = np.r_[skull['V'], skull['Vm']]; B = B[TS.subsample(B, 1.5)]
+    A = [(q, mu) for q, (mu, sd) in zip(cp['pq'], cp['pegs'])]
+    return B, TS.depth_field(B, A, np.array(L['cornea'], float))
+
+
+def fit(w, t, skull, cp):
+    """Gietzen 2018: pull the skin onto the sphere union (bone point, radius = depth) with a bending penalty"""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+    from scipy.spatial import cKDTree
+    L, _ = SL.landmarks(); J = SS.mandible_landmarks(L)
+    V = w['V'].copy(); F = t['F']; n = len(V); Bp, R = depth_targets(skull, cp); tree = cKDTree(Bp)
+    # where the bone governs the skin: not the nose, the lips, the eyes' opening, the ears or the neck
+    N_ = TM.nose_parts(L); M = TM.mouth_parts(L, J)
+    def weight(V):
+        w_ = np.ones(n)
+        nose = (np.abs(V[:, 0]) < 20) & (V[:, 1] > N_['sn'][1] - 10) & (V[:, 1] < 25) & (V[:, 2] > 88)
+        lips = (np.abs(V[:, 0]) < M['width'] / 2 + 6) & (np.abs(V[:, 1] - M['stomion'][1]) < 14) & (V[:, 2] > 70)
+        eye = np.linalg.norm(np.c_[np.abs(V[:, 0]), V[:, 1:]] - L['cornea'], axis=1) < 18
+        neck = V[:, 1] < J['me'][1] - 4
+        w_[nose | lips | eye | neck] = 0.0
+        return w_
+    Lp = laplacian(n, F); Bend = (Lp.T @ Lp).tocsr(); hist = []
+    for rnd in range(FIT_ROUNDS):
+        dist, idx = tree.query(V, k=FIT_K); s = (dist - R[idx]).min(1)      # the sphere union's signed distance
+        wt = weight(V) * (np.abs(s) < 15)      # (far misses are ears and the like, not depth)
+        hist.append(dict(round=rnd, rms=round(float(np.sqrt((s[wt > 0] ** 2).mean())), 2), p95=round(float(np.percentile(np.abs(s[wt > 0]), 95)), 2)))
+        Nv = tri_normals(V, F); A = sp.diags(wt) + FIT_BEND * Bend + 1e-6 * sp.eye(n)
+        u = spsolve(A.tocsc(), -wt * s); V = V + Nv * u[:, None]
+    dist, idx = tree.query(V, k=FIT_K); s = (dist - R[idx]).min(1); wt = weight(V) * (np.abs(s) < 15)
+    hist.append(dict(round=FIT_ROUNDS, rms=round(float(np.sqrt((s[wt > 0] ** 2).mean())), 2), p95=round(float(np.percentile(np.abs(s[wt > 0]), 95)), 2)))
+    return dict(V=V, hist=np.array(json.dumps(hist)))
+
+
+def gauge(V, F, cp):
+    rows = []
+    for name, (mu, sd), q, nrm in zip(cp['pname'], cp['pegs'], cp['pq'], cp['pn']):
+        th = first_hit(V, F, q, nrm)
+        flag = 'NO HIT' if th is None else ('OK' if abs(th - mu) <= sd else ('TOO THIN' if th < mu else 'TOO THICK'))
+        rows.append((str(name), float(mu), float(sd), None if th is None else round(th, 1), flag))
+    return rows
+
+
+def sections(V, F, skull, path, title):
+    import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    B = np.r_[skull['V'], skull['Vm'], skull['Vt']]
+    fig, axs = plt.subplots(1, 4, figsize=(26, 7.5))
+    for ax, (ax_i, val, ij, ttl) in zip(axs, ((0, 0, (2, 1), 'midline x 0'), (0, 30, (2, 1), 'x 30 (pupil)'), (1, 10, (0, 2), 'y 10 (cheekbones)'), (1, -30, (0, 2), 'y -30 (mouth)'))):
+        for P, c in ((B, 'k'), (V, 'r')):
+            m = np.abs(P[:, ax_i] - val) < 0.5; ax.plot(P[m, ij[0]], P[m, ij[1]], '.', ms=1.2, color=c)
+        ax.set_title('%s: %s (bone black, skin red)' % (title, ttl)); ax.set_aspect('equal'); ax.grid(alpha=0.3)
+    fig.tight_layout(); fig.savefig(path, dpi=55); plt.close(fig)
+
+
+def preview(V, F, path, title, quick):
+    import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    Q = np.c_[F, F[:, 2]]; views = (('front', 0, 0), ('profile', 90, 0), ('back', 180, 0)) if quick else (('front', 0, 0), ('three quarter', 35, 0), ('profile', 90, 0), ('back', 180, 0))
+    fig, axs = plt.subplots(1, len(views), figsize=(6 * len(views), 6.6))
+    for ax, (name, az, el) in zip(axs, views):
+        ax.imshow(SS.clay([(V, Q, 0.85)], az, el, size=520, width=280, at=(0, 5, 0)), cmap='gray', vmin=0, vmax=1); ax.set_title('TEST (local preview): %s, %s' % (title, name)); ax.axis('off')
+    fig.tight_layout(); fig.savefig(path, dpi=60); plt.close(fig)
+
+
+def main(skull_dir, out, quick=False, cache=None, do_fit=False):
+    os.makedirs(out, exist_ok=True); cache = cache or os.path.join(out, 'cache'); os.makedirs(cache, exist_ok=True); times = {}
+    sk_path = os.path.join(skull_dir, 'skull_sdf.npz'); skull = dict(np.load(sk_path))
+    k_t = _key(_file_key(TEMPLATE), T_SHIFT, _src_key(load_template))
+    t = _cached(cache, 'template', k_t, load_template, times)
+    k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
+    cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
+    k_w = _key(k_c, REG, EN_OFF, EX_OFF, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, TM.nose_parts, TM.mouth_parts))
+    w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
+    k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
+    if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
+    else: f = dict(V=w['V'], hist=np.array('[]'))      # (the warp is the result: the fit made 8 pegs worse, see FIT notes)
+    t0 = time.time()
+    g_w = gauge(w['V'], t['F'], cp); g_f = gauge(f['V'], t['F'], cp)
+    preview(t['V'], t['F'], os.path.join(out, 'template.png'), 'reference head as loaded', True)
+    preview(w['V'], t['F'], os.path.join(out, 'warped.png'), 'warped (Kaehler)', quick)
+    if do_fit: preview(f['V'], t['F'], os.path.join(out, 'fitted.png'), 'fitted (Gietzen)', quick)
+    sections(f['V'], t['F'], skull, os.path.join(out, 'sections.png'), 'fitted' if do_fit else 'warped')
+    times['gauge and pictures'] = round(time.time() - t0, 1)
+    np.savez_compressed(os.path.join(out, 'skin.npz'), V=f['V'], F=t['F'], ballV=w['ballV'], ballF=t['ballF'], carV=w['carV'], carF=t['carF'])
+    print('%-22s %5s %4s  %7s %-9s %7s %s' % ('peg', 'mean', 'sd', 'warped', '', 'fitted', ''))
+    for a, b in zip(g_w, g_f): print('%-22s %5.1f %4.1f  %7s %-9s %7s %s' % (a[0], a[1], a[2], a[3], a[4], b[3], b[4]))
+    within = lambda g: sum(r[4] == 'OK' for r in g)
+    print('within one SD: warped %d of %d, fitted %d of %d' % (within(g_w), len(g_w), within(g_f), len(g_f)))
+    print('features', w['feats'].tolist()); print('fit rounds', str(f['hist'])); print('times', times)
+    json.dump(dict(warped=g_w, fitted=g_f, features=[[str(x) for x in r] for r in w['feats'].tolist()], fit=json.loads(str(f['hist'])), times=times, pairs=int(len(cp['S']))),
+              open(os.path.join(out, 'tissue_report.json'), 'w'), indent=1)
+
+
+if __name__ == '__main__':
+    a = sys.argv; c = a[a.index('--cache') + 1] if '--cache' in a else None
+    main(a[1], a[2], quick='--quick' in a, cache=c, do_fit='--fit' in a)

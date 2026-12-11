@@ -18,6 +18,7 @@ Stages, each cached on disk by its own inputs:
              orbits then cut out                                                            (landmarks + spec + code)
   2 eye      the eyeball and its cornea                                                           (spec + code)
   3 gauge    the built bone read back against the measurements, and the eye's seat           (stage 1 and 2 keys)
+  3b skin    (--skin) step 2: the creator-derived reference head warped onto the bone (tissue_warp.py)  (stage 1 + its code)
   4 views    clay, orthographic front, three-quarter, profile, and the orbit close up            (per view)
 
 PROVISIONAL marks a number with no measured source yet; EXPERIMENTAL marks a modelling choice.
@@ -40,6 +41,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skull_landmarks as SL
 import skull_sdf as SS
+import tissue_warp as TW
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
@@ -48,6 +50,7 @@ ap.add_argument('--quick', action='store_true')
 ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
+ap.add_argument('--skin', action='store_true', help='step 2: the reference head warped onto the skull (tissue_warp.py), skin views')
 ap.add_argument('--h', type=float, default=0.6, help='grid step of the bone field, mm (0.8 for a draft)')
 args, _ = ap.parse_known_args(argv)
 os.makedirs(args.out, exist_ok=True)
@@ -177,9 +180,21 @@ VIEWS = {      # azimuth (+ toward the +x side), elevation, the point looked at 
     'orbit_above': dict(az=0, el=89, at=EYE_AT, w=80),
 }
 QUICK = ('front', 'three_quarter', 'profile', 'orbit_front', 'orbit_profile', 'orbit_three_quarter')
+for _n in ('front', 'three_quarter', 'profile'):
+    VIEWS['skin_' + _n] = dict(VIEWS[_n], at=(0.0, 95.0, 0.0), w=280)
+VIEWS['skin_back'] = dict(az=180, el=0, at=(0.0, 95.0, 0.0), w=280)
+VIEWS['skin_eye_three_quarter'] = dict(az=35, el=0, at=(SPEC['pupil'][0] - 12, SPEC['pupil'][1] - 15, SPEC['cornea_z'] + 5), w=110)
+QUICK_SKIN = ('skin_front', 'skin_three_quarter', 'skin_profile', 'skin_back', 'skin_eye_three_quarter')
 
 
-def scene(bone, eye):
+def build_skin(bone):
+    """step 2: the creator-derived reference head warped onto the bone through the depth pegs and the feature rules
+    (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
+    t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
+    return dict(V=w['V'], F=t['F'], carV=w['carV'], carF=t['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
+
+
+def scene(bone, eye, skin=None):
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = args.samples; sc.cycles.use_denoising = False      # (a draft: low samples, no denoise)
     w = bpy.data.worlds.new('grey'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (0.5, 0.5, 0.5, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 0.5; sc.world = w
@@ -187,6 +202,10 @@ def scene(bone, eye):
     mtooth = material('tooth clay', (0.80, 0.79, 0.74), 0.5)
     for name, V, Q, m in (('cranium', bone['V'], bone['Q'], mbone), ('mandible', bone['Vm'], bone['Qm'], mbone), ('teeth', bone['Vt'], bone['Qt'], mtooth)):
         ob = mesh_object(name, to_b(V + SHIFT), Q); ob.data.materials.append(m)
+    if skin is not None:
+        ms = material('skin clay', (0.74, 0.66, 0.60), 0.6)
+        for name, V, F in (('skin', skin['V'], skin['F']), ('caruncle', skin['carV'], skin['carF'])):
+            ob = mesh_object(name, to_b(V + SHIFT), F); ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     for sx in (1, -1):
         c = to_b([eye['centre'] * [sx, 1, 1]])[0]
@@ -225,12 +244,24 @@ def main():
     t = time.time(); REPORT['gauge'] = SS.gauge(bone['V'], bone['Vm'], LM); REPORT['missing'] = list(MISSING)
     REPORT['stages']['gauge'] = dict(seconds=round(time.time() - t, 2))
     np.savez_compressed(os.path.join(args.out, 'skull_frame.npz'), shift=SHIFT, eye_centre=eye['centre'], eye_r=eye['r'], cornea_z=SPEC['cornea_z'], **bone)
+    # stage 3b: skin (step 2)
+    skin = None; k5 = None
+    if args.skin:
+        t = time.time(); tw_src = b''.join(open(m.__file__, 'rb').read() for m in (TW, sys.modules['tissue_sdf'], sys.modules['tissue_manchester']))
+        k5 = skey(k1, hashlib.sha1(tw_src).hexdigest(), TW._file_key(TW.TEMPLATE), code_key('build_skin'))
+        f5 = os.path.join(CACHE, 'skin_%s.npz' % k5); hit = os.path.exists(f5)
+        if hit: skin = dict(np.load(f5))
+        else: skin = build_skin(bone); np.savez_compressed(f5, **skin)
+        REPORT['stages']['skin'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=k5, vertices=int(len(skin['V'])))
+        REPORT['skin_gauge'] = json.loads(str(skin['gauge'])); REPORT['skin_features'] = json.loads(str(skin['feats']))
+        print('skull_build: skin', 'cached' if hit else 'built', REPORT['stages']['skin']['seconds'], 's', flush=True)
     # stage 4: views
     S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object')
-    for name in (QUICK if args.quick else tuple(VIEWS)):
-        t = time.time(); k4 = skey(k1, k2, name, VIEWS[name], args.size, args.samples, kcode); f4 = os.path.join(CACHE, 'skull_%s_%s.png' % (name, k4)); hit = os.path.exists(f4)
+    names = (QUICK_SKIN if args.quick else tuple(n for n in VIEWS if n.startswith('skin_'))) if args.skin else (QUICK if args.quick else tuple(n for n in VIEWS if not n.startswith('skin_')))
+    for name in names:
+        t = time.time(); k4 = skey(k1, k2, k5, name, VIEWS[name], args.size, args.samples, kcode); f4 = os.path.join(CACHE, 'skull_%s_%s.png' % (name, k4)); hit = os.path.exists(f4)
         if not hit:
-            if S is None: S = scene(bone, eye)
+            if S is None: S = scene(bone, eye, skin)
             render_view(S, name, f4)
         shutil.copy(f4, os.path.join(args.out, '%s_clay.png' % name))
         REPORT['stages']['view ' + name] = dict(cached=hit, seconds=round(time.time() - t, 2))
