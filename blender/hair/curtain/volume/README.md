@@ -632,3 +632,17 @@ mm proud of the forehead (tip y down to -148; the nose tip is at -115), apart fr
   Their travel out toward the curtain fell 21 -> 13 mm. Stopped here.
 - Cache gap: hang_sides is keyed on brush_bang's source (the face-frame blend calls it), so a bang edit re-hangs the
   sides (5 min). Next: key it on the frame branch only.
+
+## v39-v40: the bangs' forward hook and the temple strands following the bangs
+
+John: "the bend is the problem ... the forward curve is the problem"; "a smoother curve would likely push both more to
+the sides"; "figure out what causes the clump and forward move for these strands". Section cuts
+(diag/forward_curve.py, diag-v38-forward-curve.png): the hook was on the scalp, 10-30 mm from the root, a 16-18 mm
+radius, rising 30 mm (p90 41) off the skin, the same in v35-v38.
+- v39: the bang section's lift is its own hair's thickness, 6.6 mm (not curtain.jpg's 28-34 mm), rounded over the
+  bang brush's worn 62 mm radius (not the 19 mm brush). Standoff 30 -> 15 mm (p90 41 -> 21); turn in the first 20 mm
+  45 -> 35 deg; tightest bend moves from 16 to 27 mm from the root (still 16-20 mm radius: the walk's own arch).
+- v40: v33's push started the temple roots (|x| 40-62, y -62..-44) at the bang's 40 deg forward: they ran 16-17 mm
+  forward between z 200 and 110 (1 mm before v33) and only 27-41 mm out (51 before), packing against the bang's edge.
+  They now leave sideways (FWD_PUSH_START_DEG 0) and never back. Forward run 15.6 -> 4.3 mm, outward 38.5 -> 46.5 mm.
+  Temple scalp with no hair within 6 mm (both sides, |x| > 25) rose 211 -> 291: watch.

@@ -266,7 +266,12 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
                 # (FWD_DEG forward of sideways) and turn out to sideways, never back, over ARCH_MM; the walk's own
                 # fade then brings them down.
                 uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
-                phi_f = (1 - uf) * -np.radians(FWD_DEG) + uf * min(phi_b, 0.0)
+                # v40 (John: "why are they following the inner flow rather than their more natural downwards motion"):
+                # started at the bang's 40 deg forward, the temple roots (|x| 40-62, y -62..-44) ran 17 mm forward between
+                # z 200 and 110 (1 mm before v33) and only 27 mm out (51 before): they followed the bang's flow and
+                # packed against its edge, leaving thin gaps behind. The bare temple only needed them never to go BACK,
+                # so they now leave sideways (FWD_PUSH_START_DEG) and fall from there
+                phi_f = (1 - uf) * -np.radians(FWD_PUSH_START_DEG) + uf * min(phi_b, 0.0)
                 phi = (1 - wf) * phi + wf * phi_f
             # behind the part's end the field must be continuous across the midline, so its sideways part goes to
             # zero there (a sign flip with any sideways part left is a part: the 10-13 mm gap in crown-v08 round 1)
@@ -542,6 +547,7 @@ BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = False, (184.0, 120.0), 43.0   # 
 BANG_HEAD_FALL = True
 BANG_PART_SPLIT = True
 BANG_ROOT_BEND = True
+BANG_OWN_LIFT = True
 # v36: the comb lays the bang on the FOREHEAD only, above the eye meshes' top (z 129, MEASURED); below it the bang falls
 # free on the fall field (combed on down the face's side it was held in against the field's lean out)
 BANG_COMB_Z_MM = 129.0
@@ -661,6 +667,12 @@ def lift(S, k_leave, r0, L, dist_at, tr, part_end_y, sec):
     s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]
     d0 = dist_at(S[:1])[0]
     T = np.interp(S[:, 2] * MMS, PHOTO_Z_MM, PHOTO_T_MM) * MM      # v08f: the photo's own thickness, not halved
+    if sec == SEC_BANG and BANG_OWN_LIFT:
+        # v39 (John: "the bend is the problem ... the forward curve is the problem"; repeat rule, section cuts in
+        # diag-v38-forward-curve.png): the bangs rose 30 mm (p90 41) off the scalp in a 16-18 mm hook 10-30 mm from the
+        # root, the top's thickness (curtain.jpg's 28-34 mm) rounded over the 19 mm brush. A combed bang is its own
+        # hair's thickness, BANG_THICK_MM 6.6 (DERIVED, see v34), so it lies along the scalp's own curve to the hairline
+        T = np.full(len(S), BANG_THICK_MM * MM)
     # v09 (John chose "Rebuild as stacked layers"): the hair is a stack, not one shell. At a point a distance D = d0 + s
     # from the part (along the comb), the hairs passing it are rooted 0..D from the part; the one from the part lies on
     # top (at the photo's outline T), the one rooted here lies on the scalp, and those between are layered in order of
@@ -706,6 +718,11 @@ def lift(S, k_leave, r0, L, dist_at, tr, part_end_y, sec):
     # overshoot the lift the base angle is lowered to arccos(1 - H / R).
     reg = base_angle(r0, tr, u, sec)
     Rb = LF.BRUSH_R_MM * MM
+    if sec == SEC_BANG and BANG_OWN_LIFT:
+        # v39 round 2: with the bang's own 6.6 mm the hook stayed (tightest radius 15-19 mm, 16 mm from the root): it is
+        # this arc, the 19 mm brush. Worn, a set keeps 26 % of its curl (Diaz and Wong 1983, as v35), so the root rounds
+        # over the bang brush's worn radius, 62 mm: the rise angle falls to arccos(1 - 6.6 / 62) = 27 deg
+        Rb = BANG_WORN_R_MM * MM
     # v09b: one profile for every hair, the stack capped by its root's brush arc: min(T s / (d0 + s), arc(s)). The
     # arc (base angle, then radius BRUSH_R_MM to the outline) only binds near the part, where the stack would jump to
     # the outline at once. v09's two branches left a gap in the stack between the hairs within ~10 mm of the part
@@ -767,6 +784,7 @@ TRI_APEX_Y_MM, TRI_HALF_W_MM, TRI_CORNER_Y_MM, TRI_EDGE_MM = -40.0, 43.0, -67.0,
 # (51 mm: y -47) and fades out by 3 in (76 mm: y -22). DERIVED.
 FWD_PUSH = True
 FWD_PUSH_Y_MM = (-47.0, -22.0)
+FWD_PUSH_START_DEG = 0.0   # v40: sideways, not the bang's FWD_DEG forward
 
 
 def fwd_push_w(r0, sec):
