@@ -692,38 +692,40 @@ def finish_frame(S, sdf):
 
 
 def under_bang(S, sdf):
-    """The layer right under the bangs (UNDER_BANG): from UNDER_START_MM down, lean in, combed onto the face and the
-    jaw, to UNDER_TIP_MM."""
-    out = {}; moved = []
+    """The layer right under the bangs (UNDER_BANG): the hung lock lengthened along the fall field to UNDER_TURN_MM,
+    then turned in at the worn radius toward UNDER_IN_DEG, combed onto the chest, to UNDER_TIP_MM."""
+    out = {}; tips = []
     h = MM; kmax = h / (BANG_WORN_R_MM * MM); ai = np.radians(UNDER_IN_DEG)
     for i, ps in S.items():
         res = []
         for k, P in enumerate(ps):
-            hi = np.where(P[:, 2] * MMS < UNDER_START_MM)[0]
-            if len(hi) == 0 or hi[0] < 2:
-                res.append(P); continue
-            Q = P[:hi[0]]; p = Q[-1].copy(); T = Q[-1] - Q[-2]; T /= np.linalg.norm(T) + 1e-12
+            p = P[-1].copy(); T = P[-1] - P[-2]; T /= np.linalg.norm(T) + 1e-12
             sx = np.sign(p[0]) or 1.0; pts = []
             dt = (HANG['clear_mm'] + BANG_THICK_MM * UNDER_F[k]) * MM
-            for _ in range(600):
-                D = np.array([-sx * np.sin(ai), 0.0, -np.cos(ai)])
+            for _ in range(800):
+                turn = p[2] * MMS < UNDER_TURN_MM
+                D = np.array([-sx * np.sin(ai), 0.0, -np.cos(ai)]) if turn else fall_dir(p, 0.0)
                 dd, gr = HR._sample(sdf, p[None]); dd = dd[0]; g = gr[0] / (np.linalg.norm(gr[0]) + 1e-12)
                 ex = (dd - dt) / MM
-                if ex > 0:
+                if turn and ex > 0:
                     D = D - g * min(ex * BANG_COMB_GAIN, 1.0); D /= np.linalg.norm(D) + 1e-12
                 a = np.arccos(np.clip(T @ D, -1, 1))
                 if a > 1e-6:
                     ax = np.cross(T, D); ax /= np.linalg.norm(ax) + 1e-12; th = min(a, kmax)
                     T = T * np.cos(th) + np.cross(ax, T) * np.sin(th) + ax * (ax @ T) * (1 - np.cos(th))
-                p = p + T * h; pts.append(p.copy())
+                p = p + T * h
+                d1, g1 = HR._sample(sdf, p[None])
+                if d1[0] < HANG['clear_mm'] * MM:
+                    p = p + g1[0] / (np.linalg.norm(g1[0]) + 1e-12) * (HANG['clear_mm'] * MM - d1[0])
+                pts.append(p.copy())
                 if p[2] * MMS < UNDER_TIP_MM:
                     break
-            Xn = np.r_[Q, np.array(pts)]
-            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
-            res.append(Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None])
-            moved.append(abs(Xn[-1, 0]) * MMS)
+            Xn = np.r_[P, np.array(pts).reshape(-1, 3)]
+            res.append(Xn); tips.append(Xn[-1] * MMS)
         out[i] = res
-    return out, dict(locks=len(out), tip_abs_x_mm=[round(float(v), 1) for v in np.percentile(moved, [10, 50, 90])] if moved else [])
+    tips = np.array(tips)
+    return out, dict(locks=len(out), tip_abs_x_mm=[round(float(v), 1) for v in np.percentile(np.abs(tips[:, 0]), [10, 50, 90])],
+                     tip_z_mm=[round(float(v), 1) for v in np.percentile(tips[:, 2], [10, 50, 90])])
 
 
 _JOB = None
@@ -929,7 +931,13 @@ FRAME_FINISH = False   # v43 reverted
 # lie on the face at its thickness share (the bangs' comb, BANG_COMB_GAIN), turning at most at the worn radius, down to
 # UNDER_TIP_MM. Styled, so not solved (CLAUDE.md). The jaw itself curves it in: the comb follows the skin.
 UNDER_BANG = True
-UNDER_START_MM, UNDER_TIP_MM, UNDER_IN_DEG = 120.0, -12.0, 15.3
+# round 3 (John: "bad curves starts too early it needs to fanout and curve inwards at the shoulders"): the jaw wrap
+# was the wrong tier. Re-measured on layered2 (refmeasure turn2/tier2): this layer leaves the curtain's mass and turns
+# in at z -39 (right) and -74 (left), leaning in 29 and 35 deg, its tips at z -88 and -106 (MEASURED). So the hung lock
+# is kept as it falls and fans out with the curtain (the fall field, fall_dir) and is lengthened along it to
+# UNDER_TURN_MM, the photo's mean turn height, where it turns in at the worn radius to UNDER_IN_DEG, combed onto the
+# chest, to UNDER_TIP_MM. The left/right difference is the photo's asymmetry; the means are used here.
+UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG = -56.0, -97.0, 32.0
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
@@ -1228,7 +1236,7 @@ def main():
             # root within FRAME_DEPTH_MM of the hairline (122) and cut the longer ones in that ramp back to z -12
             ub = [i for i in fw if np.isfinite(ztip[i]) and dh[i] < FRAME_DEPTH_MM and R[i][1] * MMS < -30.0
                   and S[i][0][-1, 2] * MMS > UNDER_TIP_MM]
-            ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_START_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
+            ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
             UB_ = SC.cached(a.cache, 'under_bang', ukey, lambda: under_bang({i: S[i] for i in ub}, sdf))
             for i, ps in UB_[0].items():
                 S[i] = ps
