@@ -591,3 +591,19 @@ John: "Bad curve too much bend it should be subtle read more"; "Also probably cu
 - Centre strays: each bang is cut where it first enters the curtain's opening, an arch from the part at the hairline
   (z 184) to the eye's outer corner at nose-bridge height (|x| 43, z 120), widening as the square root of the drop
   (round 1, a straight V, left the thin inner edge over the brow).
+
+## v36: hair under the bangs flowing with them (stopped after 3 rounds)
+
+John (front34L, both bangs circled): "Hair right below the bangs should also flow with the bangs".
+- Measured: steered at the cheekbone point, the outer bangs (already past it) turned IN 5.7 mm between z 170 and 110,
+  while the hair under them went out 3-12 mm and was 29 deg off the bangs' end heading.
+- Change A: bangs turn into the side's fall field (BANG_HEAD_FALL), comb on the forehead only (skin facing within 45
+  deg of the front, above z 129). Bangs now sweep out 16.5 mm; total turn 213 -> 164 deg, S reversals 4/7 -> 2/4.
+- Change B: the hair within 25 mm of the bang roots takes the bang's sweep down to the bang tips' height (z 100) and
+  is SET there with it (round 2 without the set: the hang swung it plumb again, since a lean is not a bend). Its angle
+  to the bang ends 29 -> 20 deg.
+- Regression: with the fall field's 31 deg lean from the hairline the bangs leave the forehead for the face's edge
+  (|x| 67 at z 150): the curtain no longer covers the outer forehead in the front view.
+- Diagnosis: A was the wrong way round. John asked for the hair under to follow the bangs; A made the bangs follow
+  the side field. Next: keep the bang's cheekbone heading (never inward: no pursuit back toward E once outside it),
+  and give the hair under the bangs that same heading.

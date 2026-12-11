@@ -439,10 +439,13 @@ def hang_solve(rows, keys, S, sdf, under=None):
     seg = HANG['seg_mm'] * MM
     N = max(len(r[0]) for r in rows); Sn = len(rows)
     X0 = np.zeros((Sn, N, 3)); n = np.zeros(Sn, int); w = np.zeros((Sn, N))
-    for j, (X, kh) in enumerate(rows):
+    for j, row in enumerate(rows):
+        X, kh = row[0], row[1]
         X0[j, :len(X)] = X; X0[j, len(X):] = X[-1]; n[j] = len(X)
         u = (np.arange(N) - kh) * HANG['seg_mm'] / HANG['set_mm']
         w[j] = np.clip(1 - u, 0, 1) ** 2 * (np.arange(N) < len(X))
+        if len(row) > 2:                       # a longer set (styled with the bangs): held by its own weight too
+            w[j, :len(row[2])] = np.maximum(w[j, :len(row[2])], row[2])
     Xs, rep = HR.solve(X0, n, sdf, seg, hairs=np.full(Sn, HANG['hairs']), rest=X0.copy(), styled=(X0.copy(), w),
                        under=under, passes=HANG['passes'], gravity=HANG['gravity'], bend=HANG['bend'],
                        bend_tip=HANG['bend_tip'], clear=HANG['clear_mm'] * MM, friction=HANG['friction'],
@@ -453,8 +456,35 @@ def hang_solve(rows, keys, S, sdf, under=None):
     return out, {kk: (round(v, 3) if isinstance(v, float) else v) for kk, v in rep.items() if not isinstance(v, (list, np.ndarray))}
 
 
-def hang_sides(S, Wd, sdf):
+# v36 round 2: the hair right under the bangs takes the bang's sweep (the same turn into the fall field, at the worn
+# radius) down to the bang's own length past the hairline, then fades back to its own fall over the set's 45 mm. Its
+# weight falls from 1 at the bang's edge to 0 at FRAME_FLOW_MM from the nearest bang root: a face-frame section about an
+# inch deep around the bang (EXPERIMENTAL depth).
+FRAME_FLOW_MM = 25.0
+FRAME_FLOW_Z_MM = 100.0   # the bangs' tips, z p50 100 (MEASURED, v36)
+
+
+def hang_sides(S, Wd, sdf, flow=None):
     rows, keys = hang_rows(S, Wd)
+    if flow:
+        seg = HANG['seg_mm']
+        for j, ((X, kh), (i, k)) in enumerate(zip(rows, keys)):
+            wr = flow.get(i, 0.0)
+            if wr <= 0 or kh >= len(X) - 2:
+                continue
+            Xb, _ = brush_bang(X, kh, None, (len(X) - 1 - kh) * seg * MM, flair=False)
+            m = min(len(Xb), len(X)); u = np.arange(m) - kh
+            # round 2: by HEIGHT, not length past the leave: the hair under the bangs leaves high on the head and had
+            # faded back to its own plumb fall by the time it passed under the bang ends (29 deg off the bangs' end
+            # heading at z 60-110). Full down to the bangs' tips' height, fading over the set's 45 mm below it.
+            zb = X[:m, 2] * MMS
+            w = wr * np.clip((zb - (FRAME_FLOW_Z_MM - HANG['set_mm'])) / HANG['set_mm'], 0, 1) * (u > 0)
+            w = w * w * (3 - 2 * w)
+            Xn = X.copy(); Xn[:m] = (1 - w)[:, None] * X[:m] + w[:, None] * Xb[:m]
+            # round 3: a lean is not a bend, so the hang's rest-shape stiffness cannot hold it: below the 45 mm set the
+            # strand swung plumb again (still 29 deg off the bang ends). Dried with the bangs, this hair is SET with them:
+            # it is held to its styled place by the same weight as its blend
+            rows[j] = (Xn, kh, w)
     return hang_solve(rows, keys, S, sdf)
 
 
@@ -498,10 +528,15 @@ BANG_SET_RETENTION = 0.26
 BANG_WORN_R_MM = BANG_BRUSH_R_MM / BANG_SET_RETENTION
 BANG_FLAIR_DEG = float(np.degrees(BANG_FLAIR_MM / BANG_WORN_R_MM))
 BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = True, (184.0, 120.0), 43.0
+BANG_HEAD_FALL = True
+# v36: the comb lays the bang on the FOREHEAD only, above the eye meshes' top (z 129, MEASURED); below it the bang falls
+# free on the fall field (combed on down the face's side it was held in against the field's lean out)
+BANG_COMB_Z_MM = 129.0
+BANG_COMB_FRONT_DEG = 45.0   # skin facing within this of the front counts as forehead (EXPERIMENTAL)
 BANG_SOLVE = False   # v34 round 2: styled bangs are not solved (CLAUDE.md, hair grooms)
 
 
-def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0):
+def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0, flair=True):
     """The bang's one curve, L long from the leave node: along its own run, combed to its standoff, turning at most
     1/BANG_BRUSH_R_MM toward E, once past E straight on along its heading, and the last BANG_FLAIR_MM flicked out and
     back."""
@@ -511,20 +546,30 @@ def brush_bang(X, kh, E, L, step=1.0, sdf=None, share=1.0):
     Fd = np.array([sx, 1.0, 0.0]) / np.sqrt(2.0); fl0 = None
     d0 = HR._sample(sdf, p[None])[0][0] if sdf is not None else None
     for k in range(nst):
-        if k >= nst - nfl:
+        if flair and k >= nst - nfl:
             # the flair: toward out-and-back, at most BANG_FLAIR_DEG from the heading it had when the flick began
             if fl0 is None: fl0 = T.copy()
             D = Fd if np.degrees(np.arccos(np.clip(fl0 @ T, -1, 1))) < BANG_FLAIR_DEG else T
         else:
-            D = E - p; dist = np.linalg.norm(D)
-            past = past or dist < 4 * h or (D @ T) < 0
-            D = T if past else D / dist
-            if sdf is not None:
+            if BANG_HEAD_FALL:
+                # v36 (John: "Hair right below the bangs should also flow with the bangs"): the bang turns into the
+                # SIDE's fall field (fall_dir: curtain.jpg's lean by height), not toward a point. Steered at the
+                # cheekbone point E the outer bangs, already past it, turned IN 5.7 mm between z 170 and 110 while the
+                # hair under them went out 3-12 mm: two flows, a hook into the cheek and the ends gathered. One field
+                # for both, so the bang hands its heading on to the hair below it.
+                D = fall_dir(p, 0.0)
+            else:
+                D = E - p; dist = np.linalg.norm(D)
+                past = past or dist < 4 * h or (D @ T) < 0
+                D = T if past else D / dist
+            if sdf is not None and p[2] * MMS > BANG_COMB_Z_MM:
                 dd, gr = HR._sample(sdf, p[None]); dd = dd[0]; g = gr[0] / (np.linalg.norm(gr[0]) + 1e-12)
                 dt = (HANG['clear_mm'] + BANG_THICK_MM * share) * MM
                 dt = dt + (d0 - dt) * np.exp(-k * h / (BANG_LIFT_MM * MM))
                 ex = (dd - dt) / MM
-                if 0 < ex < BANG_COMB_MM:
+                # round 2: the forehead is where the skin faces front; at the temple (normal turned sideways) the comb
+                # followed the hollow in and held the bang to the face's side at |x| 60-63 all the way down
+                if 0 < ex < BANG_COMB_MM and -g[1] > np.cos(np.radians(BANG_COMB_FRONT_DEG)):
                     D = D - g * min(ex * BANG_COMB_GAIN, 1.0); D /= np.linalg.norm(D) + 1e-12
         a = np.arccos(np.clip(T @ D, -1, 1))
         if a > 1e-6:
@@ -977,7 +1022,11 @@ def main():
         hr_key = SC.src_key(open(HR.__file__).read())
         skey = [SC.arr_key(*[c for i in fw for c in S[i]]), SC.arr_key(*[np.r_[W[gk[i]][0][min(W[gk[i]][1] or 0, len(W[gk[i]][0]) - 1)], W[gk[i]][1] is None] for i in fw]),
                 SC.fn_key(hang_sides), SC.fn_key(hang_rows), SC.fn_key(hang_solve), HANG, hr_key]
-        HG_ = SC.cached(a.cache, 'hang_sides', skey, lambda: hang_sides({i: S[i] for i in fw}, {i: W[gk[i]] for i in fw}, sdf))
+        bri = np.array([R[i] for i in todo if SEC[i] == SEC_BANG]) * MMS
+        fdist = cKDTree(bri).query(np.array([R[i] for i in fw]) * MMS)[0] if len(bri) else np.full(len(fw), np.inf)
+        flow = {i: float(np.clip(1 - dd_ / FRAME_FLOW_MM, 0, 1)) for i, dd_ in zip(fw, fdist)}
+        skey += [SC.fn_key(brush_bang), sorted(flow.items())]
+        HG_ = SC.cached(a.cache, 'hang_sides', skey, lambda: hang_sides({i: S[i] for i in fw}, {i: W[gk[i]] for i in fw}, sdf, flow))
         for i, ps in HG_[0].items():
             S[i] = ps
         TM['hang_sides'] = '%d guides x %d layers in %.0f s: %s' % (len(fw), len(UNDER_F), time.time() - t1, HG_[1])
