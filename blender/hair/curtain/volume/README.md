@@ -381,3 +381,19 @@ sectioning rule. Results: top flow now turns over ~30 mm (-0.13, 0.00, -0.01, 0.
 guide top thickness at x 25: 30-35 mm along the head (v20 27-36). Rendered side outline y -70..40: 239 239 245 243 248
 246 251 251 251 249 253 254 255 256 257 258 258 257 257 258 258 256 255 (a 2 mm wobble left at y -25, where the scalp
 itself is 2.7 mm higher than at y -35). Kinks 25 -> 20/506. Clay: render-v21-clay.png.
+
+## v23: the groom built by sections (John: "Properly style and section now"; chose "Build by these sections")
+
+`sections/section_map.py`: BANG (triangle), TOP (above the parietal ridge z 155, ahead of the ear line y 12), CROWN
+(above the ridge, behind), SIDE / face frame (ahead of the ear line below the ridge, plus front roots within 20 mm of the
+front hairline), BACK (behind, ridge to occipital z 120), NAPE (below). Landmarks MEASURED on the creator head; sources
+Sam Villa (long layering), Salon Today (long layered blow-dry), Curl Centric (curtain bangs), Pivot Point / Milady.
+Roots: 194 / 78 / 462 / 278 / 260 / 244. Sheet: sections-v23.png.
+- smooth_sketch: base control by section (`SEC_BASE_DEG`: 90 / 135 / 90 / 90 / 45 / 45); the face frame combed at
+  least `SIDE_BACK_DEG` 45 back ("away from the face"). d['section'] saved with the guides. Kinks 20 -> 17/506.
+- build.py: each section its own guide group (Interpolate Curves' group IDs); `push_out` after the clumps moves hair
+  inside the body out along its normal to 1.5 mm (the guides' own clearance). Hair inside the body: in front of the
+  shoulders (|x| 70-150, z -60..-200) 2858 -> 1020 of ~16,900 sampled points; whole groom 8716 -> 3961 of 738k.
+  (v22's front/back grouping alone: 2858 -> 2635, reverted.)
+- Not yet: end rolls per section (under at the back, away at the face frame); v13's tip roll was rejected, so they wait
+  for John. Clay: render-v23-clay.png.

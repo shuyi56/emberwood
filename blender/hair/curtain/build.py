@@ -551,6 +551,33 @@ def depth_fill(N, Lk, o, mm):
     return sp.outputs[0]
 
 
+def push_out(N, Lk, o, mm):
+    """v23: hairs inside the body are moved out along its surface normal to PUSH_CLEAR_MM (a groom's collision
+    pass, as XGen's collide or a sim's body collider: guides were outside, min 1.1 mm, but 18% of the rendered points in
+    front of the shoulders were inside after interpolation and clumping, and read as cut). Nearest point and normal
+    from the body mesh (Geometry Proximity, Sample Nearest Surface); signed distance = (p - q) . n."""
+    import bpy
+    pos = N.new('GeometryNodeInputPosition').outputs[0]
+    oi = N.new('GeometryNodeObjectInfo'); oi.inputs['Object'].default_value = bpy.data.objects['body']; oi.transform_space = 'RELATIVE'
+    gp = N.new('GeometryNodeProximity'); gp.target_element = 'FACES'; Lk.new(oi.outputs['Geometry'], gp.inputs['Target'])
+    nrm = N.new('GeometryNodeInputNormal')
+    sn = N.new('GeometryNodeSampleNearestSurface'); sn.data_type = 'FLOAT_VECTOR'
+    Lk.new(oi.outputs['Geometry'], sn.inputs['Mesh']); Lk.new(nrm.outputs['Normal'], sn.inputs['Value'])
+    rel = N.new('ShaderNodeVectorMath'); rel.operation = 'SUBTRACT'; Lk.new(pos, rel.inputs[0]); Lk.new(gp.outputs['Position'], rel.inputs[1])
+    dot = N.new('ShaderNodeVectorMath'); dot.operation = 'DOT_PRODUCT'; Lk.new(rel.outputs[0], dot.inputs[0]); Lk.new(sn.outputs['Value'], dot.inputs[1])
+    gap = N.new('ShaderNodeMath'); gap.operation = 'SUBTRACT'; gap.inputs[0].default_value = PUSH_CLEAR_MM * mm; Lk.new(dot.outputs['Value'], gap.inputs[1])
+    mx = N.new('ShaderNodeMath'); mx.operation = 'MAXIMUM'; Lk.new(gap.outputs[0], mx.inputs[0]); mx.inputs[1].default_value = 0.0
+    near = N.new('ShaderNodeMath'); near.operation = 'LESS_THAN'; Lk.new(gp.outputs['Distance'], near.inputs[0]); near.inputs[1].default_value = PUSH_RANGE_MM * mm
+    amt = N.new('ShaderNodeMath'); amt.operation = 'MULTIPLY'; Lk.new(mx.outputs[0], amt.inputs[0]); Lk.new(near.outputs[0], amt.inputs[1])
+    sv = N.new('ShaderNodeVectorMath'); sv.operation = 'SCALE'; Lk.new(sn.outputs['Value'], sv.inputs[0]); Lk.new(amt.outputs[0], sv.inputs['Scale'])
+    sp = N.new('GeometryNodeSetPosition'); Lk.new(o, sp.inputs['Geometry']); Lk.new(sv.outputs[0], sp.inputs['Offset'])
+    return sp.outputs[0]
+
+
+PUSH_CLEAR_MM = 1.5     # v23: the guides' own clearance on the shoulder (min 1.1 mm), MEASURED
+PUSH_RANGE_MM = 40.0    # v23: only near the body (deep points far from the surface are not hair on it)
+
+
 def hair_layers(bpy, d, P=LAYERS):
     if PLAIN and LOCKS:
         # v20 (John: "Locks clump too much still", "mainly the ones in the front"): the 24 mm lock is h52's, measured on
@@ -589,10 +616,13 @@ def hair_layers(bpy, d, P=LAYERS):
         # Each guide carries its layer (shared bang guides take their nearest long guide's) and each root the layer of
         # its nearest guide root, wired to Interpolate Curves' group IDs, so no hair is a blend of a styled piece and
         # the mass (Blender's group IDs; Hair Meshes' separate strand groups).
-        use_layer = 'layer' in d
+        # v23 (John chose "Build by these sections"): each section (smooth_sketch's d['section']: bang, top, crown, face
+        # frame, back, nape) is its own guide group, as a stylist dries one clipped section at a time, so no hair is the
+        # mean of two sections' guides (Interpolate Curves' group IDs).
+        use_layer = 'layer' in d or (PLAIN and 'section' in d)
         if use_layer:
             from scipy.spatial import cKDTree as _KD
-            lsel = d['layer'][sel]
+            lsel = d['layer'][sel] if 'layer' in d else d['section'][sel]
             g0 = np.array([g[0] for g in G])
             glay = np.r_[lsel, lsel[_KD(g0[:len(lsel)]).query(g0[len(lsel):])[1]]] if len(G) > len(lsel) else lsel
             ga = gob.data.attributes.new('layer', 'INT', 'CURVE'); ga.data.foreach_set('value', glay.astype(np.int32))
@@ -667,6 +697,8 @@ def hair_layers(bpy, d, P=LAYERS):
                 fw = N.new('ShaderNodeMath'); fw.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fw.inputs[0]); Lk.new(nattr('lockw'), fw.inputs[1]); fm = fw
             Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
+        if PLAIN and 'section' in d:
+            o = push_out(N, Lk, o, mm)                                       # v23
         nz = N.new('GeometryNodeGroup'); nz.node_tree = groups['Hair Curves Noise']
         for kk, v in {'Distance': 0.0 if PLAIN else P['noise_mm'] * mm, 'Scale': P['noise_scale'], 'Seed': 940, 'Preserve Length': False, 'Cumulative Offset': False}.items():
             nz.inputs[kk].default_value = v

@@ -87,7 +87,7 @@ def fall_dir(q, body_y=0.0):
     return np.sin(a) * o + np.cos(a) * np.array([0.0, 0.0, -1.0])
 
 
-def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None):
+def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shoulder_z=None, shoulder_front=None, shoulder_back=None, sec=None):
     """One guide from root r0 (HH), length L (HH)."""
     st = STEP_MM * MM
     q = col.surface((r0 - GD.HC)[None])[0]              # the root on the scalp
@@ -112,6 +112,9 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
                 uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
                 f0 = -np.radians(FWD_DEG) * np.clip((TRI_APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1) * wtri
                 phi = (1 - uf) * f0 + uf * phi
+            if sec == SEC_SIDE:
+                # v23 face frame: dried "away from the face to direct hair back" (Salon Today, long layered hair)
+                phi = max(phi, np.radians(SIDE_BACK_DEG))
             # behind the part's end the field must be continuous across the midline, so its sideways part goes to
             # zero there (a sign flip with any sideways part left is a part: the 10-13 mm gap in crown-v08 round 1)
             ax_ = abs(q[0]) * MMS / MID_FADE_MM; b_ = np.clip((q[1] - part_end_y) * MMS / MID_FADE_MM, 0, 1)
@@ -219,7 +222,7 @@ def draw(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
     # lift: a straight rise at the base angle, one circular arc, then the lift. Convex all the way, no S.
     # On-base with this brush rises R (1 - cos 135) = 32.5 mm, the photo's 28-34 mm lift. Where the arc alone would
     # overshoot the lift the base angle is lowered to arccos(1 - H / R).
-    reg = base_angle(r0, tr, u)
+    reg = base_angle(r0, tr, u, sec)
     Rb = LF.BRUSH_R_MM * MM
     # v09b: one profile for every hair, the stack capped by its root's brush arc: min(T s / (d0 + s), arc(s)). The
     # arc (base angle, then radius BRUSH_R_MM to the outline) only binds near the part, where the stack would jump to
@@ -272,7 +275,18 @@ def tri_w(r0):
     e = float(np.clip(e, 0, 1)); return e * e * (3 - 2 * e)
 
 
-def base_angle(r0, tr, u):
+# v23 (John chose "Build by these sections"; sections/section_map.py). Base control by section (Milady / Pivot Point
+# roller and blow-dry placement: on-base for the most volume on top, half off where the hair should move away, off-base
+# where it lies flat): bang half off (ABP bouncy blowout's fringe), top on base (dried roots first for lift: Salon
+# Today), crown half off (combed back over the round), face frame half off (dried away from the face), back and nape off
+# base (dried down, nozzle to the floor: Salon Today). The crown's half-off and SIDE_BACK_DEG are EXPERIMENTAL.
+SEC_BANG, SEC_TOP, SEC_CROWN, SEC_SIDE, SEC_BACK, SEC_NAPE = range(6)
+SEC_BASE_DEG = {SEC_BANG: 90.0, SEC_TOP: 135.0, SEC_CROWN: 90.0, SEC_SIDE: 90.0, SEC_BACK: 45.0, SEC_NAPE: 45.0}
+SIDE_BACK_DEG = 45.0
+FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
+
+
+def base_angle(r0, tr, u, sec=None):
     """Base-control angle by region (deg): the top and crown are set on-base (maximum volume, where a roller set
     puts its largest rollers on-base: Milady), the sides half-off-base, the hairline and nape off-base. Hair within the
     part's zone is held half-off so it does not cross the part. Region bounds EXPERIMENTAL."""
@@ -281,6 +295,8 @@ def base_angle(r0, tr, u):
         # v08h (John chose it): 72 deg, from curtain.jpg's notch: 9-13 mm high 3 mm from the part, atan(11 / 3). At 90
         # the part roots stood straight up (25 mm at 2 mm out) and cut a 29 mm slot with a lobe either side.
         return PART_DEG
+    if sec is not None:
+        return SEC_BASE_DEG[int(sec)]
     if tri_w(r0) >= 0.5:
         return 90.0     # v12: ahead of the apex the hair is dried forward over the brush, half off base (ABP bouncy
                         # blowout: the fringe "half off the base"), not over-directed back against its fall
@@ -410,6 +426,18 @@ def main():
     R, _ = respace_box(R, d['part'] == 1, V, col, CROWN_ROOT_BOX_MM, tr)
     d['roots'] = R * GD.M_PER_HH
     key.append(SC.arr_key(R))
+    # v23: each root's section (sections/section_map.py), the face frame widened to the front hairline's band
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sections'))
+    import section_map as SM
+    Rm = R * MMS
+    SEC = SM.sections(Rm, lambda r: tri_w(r / MMS))
+    fr = (Rm[:, 1] < SM.EAR_Y_MM) & (SEC != SEC_BANG)
+    az = np.degrees(np.arctan2(Rm[:, 0], -Rm[:, 1])); hl = []
+    for b in np.unique(np.round(az[fr] / 5)):
+        k = np.where(fr & (np.round(az / 5) == b))[0]; hl.append(k[np.argmin(Rm[k, 2])])
+    dh, _ = cKDTree(Rm[hl]).query(Rm)
+    SEC[fr & (dh < FACE_FRAME_MM)] = SEC_SIDE
+    d['section'] = SEC
 
     def build():
         out = {}
@@ -418,7 +446,7 @@ def main():
                 continue
             g = G[i][~np.isnan(G[i][:, 0])]
             L = np.linalg.norm(np.diff(g, axis=0), axis=1).sum()
-            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back)
+            out[i] = draw(R[i], L, col, crown, d['side'][i], dist_at, tr, body_y, part_end[1], shoulder_z, shoulder_front, shoulder_back, SEC[i])
         return out
     S = SC.cached(a.cache, 'smooth', key, build)
     m = max(len(c) for c in S.values()); A = np.full((len(G), m, 3), np.nan)
