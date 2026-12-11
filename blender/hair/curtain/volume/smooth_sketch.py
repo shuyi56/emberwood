@@ -1000,11 +1000,11 @@ def chest_follow(S, curls, sdf):
                      curl_turn_in_mm={str(int(k)): [round(float(np.interp(z, D[k][0], D[k][1])), 1) for z in (0, -40, -80, -120, -200)] for k in D})
 
 
-def layer_cut(S):
+def layer_cut(S, sdf=None):
     """v45h: a front guide's under layers are cut shorter than its outer layer, LAYER_CUT_STEP_MM more per layer down,
     less a point cut of 0..FRAME_POINT_MM seeded per strand, so the ends step like layers."""
     import hashlib
-    out = {}; cut = []
+    out = {}; cut = []; turns = []; insets = []
     for i, ps in S.items():
         zt0 = ps[0][-1, 2] * MMS
         if ps[0][-1, 1] * MMS > LAYER_CUT_FRONT_Y_MM:
@@ -1017,9 +1017,41 @@ def layer_cut(S):
             if len(j) == 0 or j[0] < 4:
                 res.append(P); continue
             j = int(j[0]); f = (zs[j - 1] - zc) / max(zs[j - 1] - zs[j], 1e-9)
-            res.append(np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]); cut.append(zc - zs[-1])
+            Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]; cut.append(zc - zs[-1])
+            if LAYER_INSIDE_MM is not None:
+                # v45j (John: "It should fall slightly inside blue"): v45i's grey lay a median 11 (layer 1) and 23 mm
+                # (layer 2) inside the blue over it, up to 40. Each under layer is moved, as a whole below the shoulder
+                # (eased in from z 40 to -20), so its median lies k x LAYER_INSIDE_MM inside the outer layer (one bang
+                # thickness per layer, BANG_THICK_MM)
+                P0m = ps[0] * MMS; o0 = np.argsort(P0m[:, 2]); Qm = Q * MMS
+                m_ = Qm[:, 2] < -20.0
+                if m_.sum() > 4:
+                    sx_ = np.sign(Qm[0, 0]) or 1.0
+                    ins = np.median(np.abs(Qm[m_, 0]) - np.interp(Qm[m_, 2], P0m[o0, 2], np.abs(P0m[o0, 0])))
+                    c_ = -k * LAYER_INSIDE_MM - ins
+                    e_ = np.clip((40.0 - Qm[:, 2]) / 60.0, 0, 1); e_ = e_ * e_ * (3 - 2 * e_)
+                    Qm[:, 0] += sx_ * c_ * e_; Q = Qm * MM; insets.append(ins)
+            if LAYER_END_TURN:
+                # v45i (John: "let the grey ends follow the inward curve of blue"): the cut end turns in as the blue curls'
+                # tips do: on the curls' worn radius (the 1.25-1.5 in barrel at the bangs' set, 61-73 mm), to the angle
+                # the curl's tip heads in at its cut (theta_end 320-350 deg: asin of 0.17-0.64, 10-40 deg), seeded
+                R_ = (CURL_BARREL_IN[0] + (CURL_BARREL_IN[1] - CURL_BARREL_IN[0]) * ur.random()) * 25.4 / 2 / BANG_SET_RETENTION
+                te = np.radians(CURL_END_DEG[0] + (CURL_END_DEG[1] - CURL_END_DEG[0]) * ur.random())
+                al = abs(np.arcsin(np.sin(te)))
+                Qm = Q * MMS; sl_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
+                s0 = sl_[-1] - R_ * al; sx_ = np.sign(Qm[0, 0]) or 1.0
+                u_ = np.clip(sl_ - s0, 0, None) / R_
+                Qm[:, 0] -= sx_ * R_ * (1 - np.cos(np.minimum(u_, al)))
+                Q = Qm * MM
+                if sdf is not None:
+                    d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                    Q = Q + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                turns.append(np.degrees(al))
+            res.append(Q)
         out[i] = res
-    return out, dict(strands_cut=len(cut), removed_mm=[round(float(v)) for v in np.percentile(cut, [10, 50, 90])] if cut else [])
+    return out, dict(strands_cut=len(cut), removed_mm=[round(float(v)) for v in np.percentile(cut, [10, 50, 90])] if cut else [],
+                     end_turn_deg=[round(float(v)) for v in np.percentile(turns, [10, 50, 90])] if turns else [],
+                     inset_before_mm=[round(float(v), 1) for v in np.percentile(insets, [10, 50, 90])] if insets else [])
 
 
 _JOB = None
@@ -1303,6 +1335,8 @@ CHEST_FRONT_Y_MM = -30.0   # in front of the shoulder's middle (EXPERIMENTAL)
 LAYER_CUT = True
 LAYER_CUT_STEP_MM = 40.0
 LAYER_CUT_FRONT_Y_MM = -30.0
+LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' tips
+LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
 CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
@@ -1645,8 +1679,8 @@ def main():
             if LAYER_CUT:
                 t1 = time.time()
                 lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM]
-                LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}))
+                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM]
+                LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}, sdf))
                 for i, ps in LC_[0].items():
                     S[i] = ps
                 TM['layer_cut'] = '%.1f s: %s' % (time.time() - t1, LC_[1])

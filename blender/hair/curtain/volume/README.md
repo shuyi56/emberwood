@@ -773,3 +773,11 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   (half layered2's 80 mm tier spacing, MEASURED), less a seeded point cut of 0-13 mm (FRAME_POINT_MM). 508 strands cut,
   43 / 74 / 105 mm removed (p10 / 50 / 90). Research note: a long layered cut usually puts the shorter layers on top and
   the under hair at the perimeter (Sam Villa, long layering); this is John's direct instruction, the other way round.
+
+## v45i-j: grey ends turn in like the curls, and fall slightly inside the blue (John: "let the grey ends follow the inward curve of blue"; "It should fall slightly inside blue")
+
+- v45i: each cut under-layer end turns in on the curls' worn radius (1.25-1.5 in barrel at the bangs' set, 61-73 mm)
+  to the angle a curl's tip heads in at its cut (theta_end 320-350 deg: 13 / 25 / 37 deg, p10 / 50 / 90), seeded.
+- v45j: v45i's grey lay a median 11 / 23 mm inside the blue (layers 1 / 2; up to 40). Each under layer is moved as a
+  whole below the shoulder (eased in from z 40 to -20) so its median sits k x LAYER_INSIDE_MM (BANG_THICK_MM 6.6) inside
+  the outer layer: now 6.7 / 13.2 mm (p10 9.6 / 16.9). 0 points inside the body.
