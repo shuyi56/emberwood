@@ -10,7 +10,7 @@ onto the measured skull, then fitted to the tissue depths with a bending penalty
     tissue thickness", PLoS ONE 14(1): e0210257): a sphere at every bone point with the local depth as its radius;
     the head is fitted to the union of the spheres with a bending (Laplacian) penalty on the displacement.
 
-The reference head is the creator-derived face of the eye build (reference_face_v32b.npz, the lids John approved),
+The reference head is the creator-derived face of the eye build (data/reference_head_v32b.npz, the lids John approved),
 so the result keeps the creator's topology: the Blender head maps back to the creator vertex for vertex.
 
 Feature rules (step 1, second warp):
@@ -39,7 +39,9 @@ import skull_sdf as SS
 import tissue_sdf as TS
 import tissue_manchester as TM
 
-TEMPLATE = '/mnt/project-files/face-sculpt-study/eye-build/reference_face_v32b.npz'
+TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'reference_head_v32b.npz')
+# (kept in the repo: the eye build's copy at face-sculpt-study/eye-build/reference_face_v32b.npz was removed by the
+#  2026-12-11 cleanup; this one was restored from the warp's template cache, the same vertices and faces)
 T_SHIFT = (29.7, 22.4, 80.2)   # the template's +x corneal apex onto the landmark frame's (30.55, 22.35, 80.23); the warp's affine part does the rest
 VAULT_DEPTH = 5.5    # PROVISIONAL: scalp over the vault, mm (De Greef 2006 supraglabella 4.1, frontal eminence 3.9; scalp 5 to 7 mm)
 VAULT_STEP = 14.0    # spacing of the extra vault pairs, mm (Kaehler: extra pairs only where the depth is near constant)
