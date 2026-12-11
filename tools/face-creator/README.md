@@ -123,3 +123,14 @@ bridge (290); that is the nose scaling, not the join.
 Still baked: the depth table of the surround solve (`surround_bl.json`). It follows small eye moves through the
 face's shape change; the live minimum-curvature fill (zone by distance to the lash line, 22 mm, 1 mm raster, about
 1,750 unknowns, prototype `ZD` and `FRS` in `creator_surround_solve.py`) is the next step.
+
+## The surround table cannot go stale
+
+The surround table (`face-structure/surround_bl.json`) is solved on the baseline, before any face's sliders, and every
+face blend-shapes from it: the same baseline checksum comes out for the Warden and the Ranger. So a slider never makes
+it stale; only a change to the baseline itself does (the eye, the lids, the grid). Two guards cover that:
+
+- the table carries the baseline's checksum (`h`), and the page refuses a table solved on another baseline, with
+  `STALE TABLE` in the console and `window.__BL_STALE = 1`;
+- `./build_page.sh` with no arguments re-solves the surround on the page's own baseline (dump, solve, caruncle fit)
+  and rebuilds the page: 63 s with the solve's stages cached.

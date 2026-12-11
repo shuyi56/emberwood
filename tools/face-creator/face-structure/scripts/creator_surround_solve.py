@@ -411,6 +411,7 @@ V5r = V5; V5 = V7
 Vn = V5[inv]
 dv = Vn - V0; dv[np.linalg.norm(dv, axis=1) < 1e-4] = 0; mv = np.linalg.norm(dv, axis=1); rep['free'] = [int(freeA.sum()), int(free.sum())]; rep['moved_max'] = float(mv.max()); rep['moved_p95'] = float(np.percentile(mv[mv > 0], 95))
 ix = np.nonzero(mv > P['DQ'])[0].astype(np.int32); dqv = np.round(dv[ix] / P['DQ']).astype(np.int16)
-json.dump(dict(n=int(n0), dq=P['DQ'], i=base64.b64encode(ix.tobytes()).decode(), d=base64.b64encode(dqv.tobytes()).decode()), open(OUT, 'w'))
+Jb = np.array(json.load(open(BASE))['base'], float); hq = np.floor(Jb * 1e4 + 0.5).astype(np.int64); hb = int((hq * (np.arange(len(hq)) % 251 + 1) % 1000000007).sum() % 1000000007)      # (the baseline's checksum: the page refuses a table solved on another baseline)
+json.dump(dict(n=int(n0), h=hb, dq=P['DQ'], i=base64.b64encode(ix.tobytes()).decode(), d=base64.b64encode(dqv.tobytes()).decode()), open(OUT, 'w'))
 np.savez_compressed(DBG, VR=Vraw, V=Vbase, VA=VA, VL=VL, V2=V5, V6=V5r, V5=V5s, F=F, free=free | freeA, inv=inv, lash=lash)
 rep['table_points'] = int(len(ix)); rep['total_s'] = round(time.time() - t_all, 1); rep['params'] = P; print(json.dumps(rep))
