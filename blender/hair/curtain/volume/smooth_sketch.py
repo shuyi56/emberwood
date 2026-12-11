@@ -246,9 +246,21 @@ def walk(r0, L, col, crown, sd, dist_at, tr, body_y=0.0, part_end_y=np.inf, shou
                 uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
                 f0 = -np.radians(FWD_DEG) * np.clip((TRI_APEX_Y_MM - r0[1] * MMS) / APEX_BLEND_MM, 0, 1) * wtri
                 phi = (1 - uf) * f0 + uf * phi
+            phi_b = phi
             if sec == SEC_SIDE:
                 # v23 face frame: dried "away from the face to direct hair back" (Salon Today, long layered hair)
                 phi = max(phi, np.radians(SIDE_BACK_DEG))
+            wf = fwd_push_w(r0, sec)
+            if wf > 0:
+                # v33 (John: "that hair is curving back straight behind"): the roots beside the bangs left heading out and
+                # 13-45 deg BACK (BACK_DEG, SIDE_BACK_DEG) while the bang roots beside them left 42 deg forward: a 59 deg
+                # split that opened a bare part at the temple (246 scalp points with no hair within 6 mm). Sam Villa
+                # pushes the hair forward from 2-3 in behind the hairline, so these roots leave as the bang does
+                # (FWD_DEG forward of sideways) and turn out to sideways, never back, over ARCH_MM; the walk's own
+                # fade then brings them down.
+                uf = np.clip(s / (ARCH_MM * MM), 0, 1); uf = uf * uf * (3 - 2 * uf)
+                phi_f = (1 - uf) * -np.radians(FWD_DEG) + uf * min(phi_b, 0.0)
+                phi = (1 - wf) * phi + wf * phi_f
             # behind the part's end the field must be continuous across the midline, so its sideways part goes to
             # zero there (a sign flip with any sideways part left is a part: the 10-13 mm gap in crown-v08 round 1)
             ax_ = abs(q[0]) * MMS / MID_FADE_MM; b_ = np.clip((q[1] - part_end_y) * MMS / MID_FADE_MM, 0, 1)
@@ -606,6 +618,20 @@ STACK_RAMP = False      # v09 ramp (tried: layered, but the back came out 11-17 
 # the eye meshes' outer edge is |x| 43 mm, where the hairline root is at y -67. Outside the triangle the comb is the
 # side and top field (sideways off the part, back over the top): no line across the head. Edge width EXPERIMENTAL.
 TRI_APEX_Y_MM, TRI_HALF_W_MM, TRI_CORNER_Y_MM, TRI_EDGE_MM = -40.0, 43.0, -67.0, 8.0
+
+
+# v33: the forward push's band by root depth. Sam Villa (blow dry in 6 steps): the brush goes in "2 to 3 inches back
+# from the hairline" and pushes forward. The front hairline is at y -98 (HEAD_Y_MM[0]), so the push is full to 2 in
+# (51 mm: y -47) and fades out by 3 in (76 mm: y -22). DERIVED.
+FWD_PUSH = True
+FWD_PUSH_Y_MM = (-47.0, -22.0)
+
+
+def fwd_push_w(r0, sec):
+    if not FWD_PUSH or sec == SEC_BANG:
+        return 0.0
+    e = float(np.clip((FWD_PUSH_Y_MM[1] - r0[1] * MMS) / (FWD_PUSH_Y_MM[1] - FWD_PUSH_Y_MM[0]), 0, 1))
+    return e * e * (3 - 2 * e)
 
 
 def tri_w(r0):

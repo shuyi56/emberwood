@@ -549,3 +549,16 @@ heading to the cheekbone (orbit centre z 117 less half the 35 mm orbit: z 100; f
   deg (v30 183), 0 points inside the body, face gap below z 170 p10/p50 2.1/12.8 mm.
 - Stages: hang_sides and hang_bangs are separate and keyed on their own input strands, so a bang change re-hangs only
   the bangs (55 s, sides from disk). Walk and lift are still keyed on the whole file (75 s on any edit).
+
+## v33: forward push behind the bangs (the bare temple)
+
+John circled a bare patch at the temple in the side view: "That hair is curving back straight behind". Measured: bang
+roots left 42 deg forward of sideways, the top and side roots beside them left out and 13-45 deg back (BACK_DEG,
+SIDE_BACK_DEG): a 59 deg split, 246 scalp points with no hair within 6 mm. Sam Villa's push forward starts 2-3 in
+behind the hairline, so roots from y -47 (full) to -22 (none) now leave like the bangs and turn out to sideways,
+never back (FWD_PUSH, fwd_push_w).
+
+- Temple bare points 246 -> 22; split between bang and side root headings 59 -> 20 deg.
+- 0 points inside the body; outer guides over the arm 18 -> 13. Front band side-view outline steadier (9 mm at the top,
+  under 2 mm below the chin, was 20 and 3-4 mm).
+- Run 7.5 min (walk and lift re-run on any edit; sides 317 s; bangs 55 s).
