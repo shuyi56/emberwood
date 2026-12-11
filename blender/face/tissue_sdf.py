@@ -25,8 +25,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skull_landmarks as SL
 import skull_sdf as SS
 
-SIGMA = 12.0         # EXPERIMENTAL: how far one landmark's depth reaches, mm (the landmarks lie 10 to 30 mm apart)
+SIGMA = 15.0         # EXPERIMENTAL: how far one landmark's depth reaches, mm (the landmarks lie 10 to 30 mm apart)
 DEFAULT = (5.5, 0.04)    # PROVISIONAL: the scalp over the vault, mm, and its weight against the landmarks: scalp 5 to 7 mm
+LIPS = (12.5, 13.5)  # PROVISIONAL: the lips' depth over the incisors' crowns, upper and lower, mm (cephalometric norms of about 12 to 15; a sourced female table still to find)
+SMOOTH = 2.5         # EXPERIMENTAL: how far the skin's blur reaches (sigma, mm): skin and fat bridge the bone's small forms
+TEMPORALIS_FILL = 0.85   # EXPERIMENTAL: the temporalis and the temporal fat fill this share of the fossa's depth (a young woman's temple is flat to faintly hollow)
+MASSETER = (14.7, 10.1)  # the masseter's thickness at rest, upper and lower, mm: Lee et al. 2020 (Sci Rep 10: 14315, PMC7463001), 15.5 and 11.1 for both sexes less the women's 0.8 and 1.0
 LID = 3.0            # PROVISIONAL: the closed eyelid over the cornea, mm (skin, orbicularis and tarsus, about 3 mm)
 
 # De Greef et al. 2006, Table 2a, women 18 to 29, BMI 20 to 25: name, mean, SD, where on this skull
@@ -43,7 +47,7 @@ def anchors(L, J):
         ('Sub canina', 10.3, 1.5, 'front', 18.0, idn[1] - 8), ('Mental tubercle ant.', 9.6, 1.6, 'front', 12.0, me[1] + 9), ('Mid lateral orbit', 5.0, 1.1, 'side', ek[1], ek[2] - 2),
         ('Supraglenoid', 9.6, 2.2, 'side', 8.0, 8.0), ('Zygomatic arch', 6.9, 1.5, 'side', zy[1], zy[2]), ('Lateral orbit', 10.0, 1.7, 'front', 47.0, 10.0),
         ('Supra-M2', 26.6, 3.8, 'side', -24.0, 46.0), ('Mid-masseter', 17.2, 3.5, 'side', -25.0, 24.0), ('Occlusal line', 19.4, 2.0, 'side', float(pr[1]) - 10, 46.0),
-        ('Sub-M2', 19.0, 3.1, 'side', idn[1] - 6, 46.0), ('Gonion', 14.4, 2.6, 'side', go[1] + 3, go[2] - 2), ('Mid mandibular', 11.4, 2.4, 'under', 25.0, 50.0),
+        ('Sub-M2', 19.0, 3.1, 'side', idn[1] - 6, 46.0), ('Labrale superius', LIPS[0], 1.5, 'front', 0.0, float(pr[1]) - 6.0), ('Labrale inferius', LIPS[1], 1.5, 'front', 0.0, idn[1] + 5.0), ('Gonion', 14.4, 2.6, 'side', go[1] + 3, go[2] - 2), ('Mid mandibular', 11.4, 2.4, 'under', 25.0, 50.0),
     ]
 
 
@@ -76,6 +80,28 @@ def depth_field(Q, A, apex):
     return T
 
 
+def muscles(L, J, Vm):
+    """surface points of the muscles that shape the face, each with its thickness: the temporalis (with the temporal
+    fat) filling the fossa, the masseter from the cheek's arch to the jaw's angle"""
+    C = np.array(SL.VAULT_C); _, _, vf = SL.vault(L, nu=8, nv=6); rad = vf['rad']
+    # temporalis: the vault's own outline less what the fossa leaves unfilled
+    u, v = np.meshgrid(np.linspace(-0.2, 1.3, 160), np.linspace(0.6, 2.4, 140)); D = np.stack([np.sin(v) * np.cos(u), np.cos(v), np.sin(v) * np.sin(u)], -1).reshape(-1, 3)
+    P0 = C + D * rad(D)[:, None]; dep = SS.temporal_depth(P0, C); m = dep > 0.3
+    Pt = C + D[m] * (rad(D[m]) - (1 - TEMPORALIS_FILL) * dep[m])[:, None]; tt = TEMPORALIS_FILL * dep[m]
+    # masseter: its outer face from just under the arch (upper thickness) to the jaw's lower border (lower thickness)
+    go, me = J['go'], J['me']; out = []; th = []
+    for a in np.linspace(0, 1, 26):      # front (a 0) to back (a 1)
+        top = np.array([0.0, -6.0 + 2.0 * a, 56.0 - 42.0 * a]); bz = 50.0 - 36.0 * a
+        by = go[1] + (bz - go[2]) / (me[2] - go[2]) * (me[1] - go[1]) + 4.0
+        for b in np.linspace(0, 1, 22):
+            y = top[1] * (1 - b) + by * b; z = top[2] * (1 - b) + bz * b; t_ = MASSETER[0] * (1 - b) + MASSETER[1] * b
+            near = Vm[(np.abs(Vm[:, 1] - y) < 2.0) & (np.abs(Vm[:, 2] - z) < 2.0)]
+            xin = float(near[:, 0].max()) if len(near) else 58.0 - MASSETER[0]
+            if b < 0.25 and not len(near): xin = 61.7 - t_      # (under the arch: the muscle's face flush with the arch, ZYB)
+            out.append([xin + t_, y, z]); th.append(t_)
+    return np.array(Pt), tt, np.array(out), np.array(th)
+
+
 def subsample(V, step):
     key = np.floor(V / step).astype(np.int64); _, i = np.unique(key, axis=0, return_index=True); return np.sort(i)
 
@@ -94,14 +120,18 @@ def build(d, h=0.8):
         rows.append(dict(name=name, mean=mu, sd=sd, at=B[k].round(1).tolist() if k is not None else None, normal=BN[k].round(3).tolist() if k is not None else None))
         if k is not None: A.append((B[k], mu))
     apex = np.array(L['cornea'], float)
+    Pt, tt, Pm, tm = muscles(L, J, Vm)
     S = np.r_[B, E]; keep = subsample(S, 1.4); S = S[keep]
     T = depth_field(S, A, apex)
+    # over a muscle the tissue left is the measured depth less the muscle (never under 3 mm of skin and fat)
+    Tt = np.maximum(depth_field(Pt, A, apex) - tt, 3.0); Tm = np.maximum(depth_field(Pm, A, apex) - tm, 3.0)
+    S = np.r_[S, Pt, Pt * [-1, 1, 1], Pm, Pm * [-1, 1, 1]]; T = np.r_[T, Tt, Tt, Tm, Tm]
     lo = S.min(0) - 32; hi = S.max(0) + 32; G = SS.Grid(lo, hi, h)
     F = np.full(tuple(G.n), 1e3, np.float32)
     for lo_t in np.arange(0, 32, 2.0):      # (balls of like size together, so each splat call is one size)
         m = (T >= lo_t) & (T < lo_t + 2.0)
-        if m.any(): G.splat(F, S[m], T[m], 3.0)
-    F = np.clip(F, -3.0, 3.0); F = SS.smooth3(F, max(2, int(round(1.5 / h)) * 2))      # (clipped to the band the balls wrote, then blurred)
+        if m.any(): G.splat(F, S[m], T[m], 4.0)
+    F = np.clip(F, -4.0, 4.0); F = SS.smooth3(F, max(2, int(round(2 * (SMOOTH / h) ** 2))))      # (clipped to the band the balls wrote, then blurred)
     Vs, Qs = SS.surface_nets(F, G.lo, G.h)
     Vs, Qs = outer_shell(Vs, Qs)
     return dict(Vs=Vs, Qs=Qs, rows=rows, seconds=round(time.time() - t0, 1), G=G, F=F, T=T, S=S)
