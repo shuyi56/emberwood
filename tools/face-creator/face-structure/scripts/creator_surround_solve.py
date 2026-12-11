@@ -313,14 +313,14 @@ rep['spacing_before'] = spacing(V5); rep['spacing_after'] = spacing(V6); rep['re
 #     the untouched face (C1, tangent-continuous, at both; ibid.), solved on the raster, so no triangle shape enters it.
 # Every skin point in the band or the fill then takes the field's depth at its own place (cubic sampling), keeping the places
 # stages 3 and 6 gave it. Stages 2 to 6 now only decide where points sit; this stage decides the surface.
-P.setdefault('FRS', 0.2)
+P.setdefault('FRS', 0.2); P.setdefault('LIVE', 0); P.setdefault('ZW', 22.0); P.setdefault('OFS', 5.0)
 # EXPERIMENTAL, off by default (FRAME 0): the frame fit (John, Dec 11: 'fit the features to the eyes'). The eye is the Reference's, so the brow ridge, the nose root and the
 # under-eye that frame it must come from the same face: sculpting sets brow, nose and cheek as 'a strong setting' the eye sits in.
 # G is the large-form difference between the Reference's frame and this head's (Gaussian low-pass, FRAME_SIG mm: forms over about
 # twice that carry across, skin detail does not), known FRAME_IN mm inside the Reference's coverage, zero FRAME_OUT mm outside it
 # (the flat forehead, the cheek), bi-harmonic between; the raster ends on the midline, where its natural border mirrors the field.
 P.setdefault('FRAME', 0.0); P.setdefault('FRAME_SIG', 3.0); P.setdefault('FRAME_IN', 4.0); P.setdefault('FRAME_OUT', 12.0)
-k7 = fhash(f6, REF, {k: P[k] for k in ('D0', 'CORNER0', 'CORNER1', 'MED0', 'MED1', 'SOFT0', 'SOFT1', 'NB', 'NSKIN', 'FRS', 'FRAME', 'FRAME_SIG', 'FRAME_IN', 'FRAME_OUT')}, 'field7'); f7 = os.path.join(CACHE, 'field_' + k7 + '.npz'); t = time.time()
+k7 = fhash(f6, REF, {k: P[k] for k in ('D0', 'CORNER0', 'CORNER1', 'MED0', 'MED1', 'SOFT0', 'SOFT1', 'NB', 'NSKIN', 'FRS', 'FRAME', 'FRAME_SIG', 'FRAME_IN', 'FRAME_OUT', 'LIVE', 'ZW', 'OFS')}, 'field8'); f7 = os.path.join(CACHE, 'field_' + k7 + '.npz'); t = time.time()
 if os.path.exists(f7): d = np.load(f7); V7 = d['V7']; rep['field'] = json.loads(str(d['rep'])); rep['stages']['field'] = 'cached'
 else:
     Lw0 = (V0[lash[0]] - BALL[:3])[:, :2]; R1 = reference(REF, 1.0); kref = np.ptp(Lw0[:, 0]) / np.ptp(R1['lip'][:, 0]); Rf = reference(REF, kref)
@@ -375,12 +375,24 @@ else:
         band = (dd <= P['D0']) & cov; Zk = H0f.ravel().copy(); Zk[band] = (H0f.ravel() + (Zt - H0f.ravel()) * wc)[band]
         # the fill's zone: where stages 2 and 5 were free, outside the band, as a region of the raster
         svi = np.nonzero(sk & (Q5[:, 2] > -30) & (np.abs(Q5[:, 0]) < 50) & (np.abs(Q5[:, 1]) < 50) & (V5[:, 0] * s > -1e-6))[0]; fz = (free | freeA)[svi]
-        dn, nn = cKDTree(Q5[svi][:, :2]).query(GP); zone = (fz[nn] & (dn < 1.5) & ~band & ~inside & ok0.ravel()).reshape(Hf, Wf)
+        fz = np.ones_like(fz) if P['LIVE'] else fz; dn, nn = cKDTree(Q5[svi][:, :2]).query(GP); zone = (fz[nn] & (dn < 1.5) & ~band & ~inside & ok0.ravel()).reshape(Hf, Wf)
         zone = ndimage.binary_opening(ndimage.binary_closing(zone, iterations=3), iterations=3) & ~band.reshape(Hf, Wf) & ~inside.reshape(Hf, Wf) & ok0
         zone = ndimage.binary_fill_holes(zone | band.reshape(Hf, Wf) | inside.reshape(Hf, Wf)) & ~band.reshape(Hf, Wf) & ~inside.reshape(Hf, Wf) & ok0      # (no slivers of the old surface left between the band and the fill)
         zone[:4] = False; zone[-4:] = False; zone[:, :4] = False; zone[:, -4:] = False
-        zi = np.nonzero(zone.ravel())[0]; zk_ = np.nonzero(~zone.ravel())[0]; Zf = Zk.copy()
-        Zf[zi] = spl.splu(A3[zi][:, zi].tocsc()).solve(-A3[zi][:, zk_] @ Zk[zk_]); Zf = Zf.reshape(Hf, Wf)
+        if P['LIVE']:
+            # LIVE form (the page's runtime stage): no baked flags, no solve. Everything is a function of the distance to the lash line:
+            # lid band to D0 (Reference depth plus the lash offset, which is Gaussian-weighted from the lash points, not harmonic),
+            # then a smoothstep blend out to ZW onto the head's own depth (tangent-continuous at both ends, as the bi-harmonic fill was).
+            wzn = 1 - ss(P['D0'], P['ZW'], dd); Ofs = np.zeros(Hf * Wf); wsum = np.zeros(Hf * Wf); sg = P['OFS']
+            for ch in range(0, Hf * Wf, 20000):
+                q = GP[ch:ch + 20000]; dq_ = ((q[:, None, 0] - Ld[None, ::6, 0]) ** 2 + (q[:, None, 1] - Ld[None, ::6, 1]) ** 2); ww = np.exp(-dq_ / (2 * sg * sg)) + 1e-12
+                Ofs[ch:ch + 20000] = (ww * off[None, ::6]).sum(1) / ww.sum(1)
+            Ztl = samp(Rf['Z'], pr) * (1 - wl) + samp(Rf['Z2'], pr) * wl + Ofs
+            Zk = H0f.ravel() + (Ztl - H0f.ravel()) * wc * wzn
+            zone = (wzn > 0) & ~inside.reshape(Hf, Wf).ravel() & ok0.ravel(); zone = zone.reshape(Hf, Wf); band = ((dd <= P['D0']) & (wzn > 0)); Zf = Zk.reshape(Hf, Wf); Of = Ofs
+        else:
+          zi = np.nonzero(zone.ravel())[0]; zk_ = np.nonzero(~zone.ravel())[0]; Zf = Zk.copy()
+          Zf[zi] = spl.splu(A3[zi][:, zi].tocsc()).solve(-A3[zi][:, zk_] @ Zk[zk_]); Zf = Zf.reshape(Hf, Wf)
         # every skin point of the band or the zone takes the field's depth at its place
         act = (zone | band.reshape(Hf, Wf)).astype(float); pts = Q5[svi]; inA = ndimage.map_coordinates(act, cell(pts), order=0, mode='nearest') > 0.5
         d2, _ = cKDTree(Ld).query(pts[:, :2]); outl = ~mpath.Path(Lw).contains_points(pts[:, :2]); rg = ring_of[svi]
