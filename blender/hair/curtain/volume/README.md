@@ -533,3 +533,19 @@ set (Hermite from the hairline leave to Q, arriving plumb), hang only the length
   still heading out and back into the side layers. Next: one curve for the bang, the clothoid fall the sides use,
   with its turn aimed through Q instead of a separate set and tail.
 - Cache gap: bangs and sides hang in one stage, so a bang change re-hangs all 643 guides (430 s). Split it.
+
+## v32: curtain bangs as a brushed set and a cross-over cut
+
+John: "Read how it's actually modeled"; chose "Brushed set, cut to the guide". Sources and numbers are in
+smooth_sketch.py above BANG_BRUSH_R_MM: triangle section 50-75 mm (ours 57 mm, MEASURED), forward pull then a
+1-1.5 in round brush away from the face (radius 16 mm), cross-over cut at the nose bridge (sellion z 120, MEASURED),
+heading to the cheekbone (orbit centre z 117 less half the 35 mm orbit: z 100; face side |x| 63, MEASURED).
+
+- Each bang is one curve past the hairline: pure pursuit toward the cheekbone at curvature <= 1/16 mm, its length
+  the run combed to the cut point, then hung by hang_rods with that curve as its rest shape, lying on the sides.
+- Round 1: every tip on a line from the eye's corner to the cheekbone (z 104..118): a blunt fringe, no opening.
+- Round 2: length from the cross-over cut, heading to the cheekbone. The forehead opens in a V at the part; tips run
+  from z ~120 inside to z ~75 at the edge (longer outward). Bang S reversals p50/p90 2/6 (v30 2/5), total turn 168
+  deg (v30 183), 0 points inside the body, face gap below z 170 p10/p50 2.1/12.8 mm.
+- Stages: hang_sides and hang_bangs are separate and keyed on their own input strands, so a bang change re-hangs only
+  the bangs (55 s, sides from disk). Walk and lift are still keyed on the whole file (75 s on any edit).
