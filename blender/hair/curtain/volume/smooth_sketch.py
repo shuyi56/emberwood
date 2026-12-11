@@ -992,7 +992,12 @@ def chest_follow(S, curls, sdf):
             dx = np.maximum.accumulate(wk * np.interp(Pm[:, 2], zg, tr))
             # never in past the neck's side (52 mm, + 8 clear: FWD_X_MM's inner end), so the front hair does not gather
             # to one line at the middle
-            dx = np.minimum(dx, 0.5 * np.maximum(np.abs(Pm[:, 0]) - 60.0, 0.0))
+            # v45l: a soft limit (c tanh(dx / c)), smoothed along the strand: the hard min bent the grey at the collar
+            # (radius 6-9 mm at z -30..0, |x| 70-80, where v45c was straight), where the limit cut in
+            cap = np.maximum(0.5 * (np.abs(Pm[:, 0]) - 60.0), 1.0)
+            cap = np.convolve(np.pad(cap, len(kx) // 2, mode='edge'), ker, mode='valid')
+            dx = cap * np.tanh(dx / cap)
+            dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
             Xn = P.copy(); Xn[:, 0] += -sx * dx * MM
             d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
             Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
@@ -1020,7 +1025,7 @@ def layer_cut(S, sdf=None):
                 res.append(P); continue
             j = int(j[0]); f = (zs[j - 1] - zc) / max(zs[j - 1] - zs[j], 1e-9)
             Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]; cut.append(zc - zs[-1])
-            if LAYER_INSIDE_MM is not None:
+            if LAYER_INSET_X and LAYER_INSIDE_MM is not None:
                 # v45j (John: "It should fall slightly inside blue"): v45i's grey lay a median 11 (layer 1) and 23 mm
                 # (layer 2) inside the blue over it, up to 40. Each under layer is moved, as a whole below the shoulder
                 # (eased in from z 40 to -20), so its median lies k x LAYER_INSIDE_MM inside the outer layer (one bang
@@ -1034,6 +1039,20 @@ def layer_cut(S, sdf=None):
                     c_ = min(-k * LAYER_INSIDE_MM - ins, 0.0)
                     e_ = np.clip((40.0 - Qm[:, 2]) / 60.0, 0, 1); e_ = e_ * e_ * (3 - 2 * e_)
                     Qm[:, 0] += sx_ * c_ * e_; Q = Qm * MM; insets.append(ins)
+            if LAYER_UNDER_DEPTH:
+                # v45l (John: "Gray can go underneath blue on the collar so you can smoother continuity"): the grey keeps
+                # its own smooth inward fall and passes UNDER the blue where they meet, instead of being shifted
+                # sideways to stay beside it (v45j's inset, a 60 mm ease that bent it at the collar). Wherever it lies
+                # within LAYER_UNDER_NEAR_MM of the blue sideways, it is put k x LAYER_INSIDE_MM behind it (toward the
+                # body: +y), the push smoothed along the strand
+                P0m = ps[0] * MMS; o0 = np.argsort(P0m[:, 2]); Qm = Q * MMS
+                xb = np.interp(Qm[:, 2], P0m[o0, 2], P0m[o0, 0]); yb = np.interp(Qm[:, 2], P0m[o0, 2], P0m[o0, 1])
+                near = np.clip(1.0 - np.abs(Qm[:, 0] - xb) / LAYER_UNDER_NEAR_MM, 0, 1) * (Qm[:, 2] < P0m[:, 2].max())
+                need = np.maximum(yb + k * LAYER_INSIDE_MM - Qm[:, 1], 0.0) * near
+                sgk = 20.0 / (np.linalg.norm(np.diff(Qm, axis=0), axis=1).mean() + 1e-9); kx_ = np.arange(-int(3 * sgk), int(3 * sgk) + 1)
+                ke_ = np.exp(-0.5 * (kx_ / sgk) ** 2)
+                need = np.convolve(np.pad(need, len(kx_) // 2, mode='edge'), ke_ / ke_.max(), mode='valid')
+                Qm[:, 1] += np.minimum(need, k * LAYER_INSIDE_MM + 10.0); Q = Qm * MM
             if LAYER_END_TURN:
                 # v45i (John: "let the grey ends follow the inward curve of blue"): the cut end turns in as the blue curls'
                 # tips do: on the curls' worn radius (the 1.25-1.5 in barrel at the bangs' set, 61-73 mm), to the angle
@@ -1343,6 +1362,8 @@ LAYER_CUT_STEP_MM = 40.0
 LAYER_CUT_FRONT_Y_MM = -5.0   # v45k: was -30 (more of the grey cut and turned in)
 LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' tips
 LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
+LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
+LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0   # near: about two hair-layer thicknesses sideways (EXPERIMENTAL)
 CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
@@ -1685,7 +1706,7 @@ def main():
             if LAYER_CUT:
                 t1 = time.time()
                 lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM]
+                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM, LAYER_INSET_X, LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM]
                 LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}, sdf))
                 for i, ps in LC_[0].items():
                     S[i] = ps

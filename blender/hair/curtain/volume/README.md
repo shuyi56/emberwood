@@ -791,3 +791,13 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   blue, and it stood past the outline in the front view.
 - Grey on the front guides, median inset below the shoulder against the blue over it, p10 / 50 / 90: -42.5 / -25.6 /
   -8.2 mm (v45j -15.0 / -10.2 / -6.6). 0 points inside the body.
+
+## v45l: the grey passes under the blue at the collar, smoother (John: "Gray can go underneath blue on the collar so you can smoother continuity")
+
+- Section of the problem: the grey's tightest bends (radius 6-9 mm) sat at the collar, z -30..0, |x| 70-80, where v45c's
+  strands were straight. The cause was chest_follow's hard limit at the neck (min(dx, 0.5 (|x| - 60))): it cut in there.
+- Now a soft limit (c tanh(dx / c)), and the shift smoothed along the strand (Gaussian 25 mm). The sideways inset
+  (LAYER_INSET_X) is off; where the grey comes within 12 mm of the blue sideways it is put k x 6.6 mm behind it
+  (LAYER_UNDER_DEPTH), so it can run under the blue instead of being bent to stay beside it.
+- Tightest bends z 40..-130, p10 / p50: grey 12.6 / 18.5 -> 14.1 / 35.7 mm, blue 24.4 / 43.8 -> 24.7 / 54.5 mm. Grey inset
+  unchanged (p50 -24.6 mm). 0 points inside the body.
