@@ -973,7 +973,7 @@ def chest_follow(S, curls, sdf):
         # v45g round 2: only the hair lying in front of the body, the chest's (y < CHEST_FRONT_Y_MM, eased over 30 mm):
         # moved in, the side hair beside the curls bared the back hair behind it in the front view
         w = w * np.clip((CHEST_FRONT_Y_MM - P0[:, 1]) / 30.0, 0, 1)
-        if w.max() < 0.02:
+        if w.max() < 0.02 and (CHEST_FOLLOW * np.exp(-0.5 * (dist / CHEST_UNDER_SIGMA_MM) ** 2) * np.clip((CHEST_UNDER_FRONT_Y_MM - P0[:, 1]) / 30.0, 0, 1)).max() < 0.02:
             out[i] = ps; continue
         seg = np.linalg.norm(np.diff(P0, axis=0), axis=1).mean() + 1e-9
         sg = CHEST_FOLLOW_SIGMA_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
@@ -982,11 +982,13 @@ def chest_follow(S, curls, sdf):
         # below the curls and the hair went back out (front hair |x| p50 94 at z -40, 111 at z -120): in and out
         # again, not the V. Once in, a strand stays in to its tip: the shift only grows down the strand
         w = np.maximum.accumulate(w)
+        wu = CHEST_FOLLOW * np.exp(-0.5 * (dist / CHEST_UNDER_SIGMA_MM) ** 2) * np.clip((CHEST_UNDER_FRONT_Y_MM - P0[:, 1]) / 30.0, 0, 1)
+        wu = np.maximum.accumulate(np.convolve(np.pad(wu, len(kx) // 2, mode='edge'), ker, mode='valid'))
         z0 = P0[:, 2]; o0 = np.argsort(z0)
         res = []
         for k, P in enumerate(ps):
             Pm = P * MMS
-            wk = np.interp(Pm[:, 2], z0[o0], w[o0]) * CHEST_FOLLOW_LAYER[min(k, len(CHEST_FOLLOW_LAYER) - 1)]
+            wk = np.interp(Pm[:, 2], z0[o0], (w if k == 0 else wu)[o0]) * CHEST_FOLLOW_LAYER[min(k, len(CHEST_FOLLOW_LAYER) - 1)]
             dx = np.maximum.accumulate(wk * np.interp(Pm[:, 2], zg, tr))
             # never in past the neck's side (52 mm, + 8 clear: FWD_X_MM's inner end), so the front hair does not gather
             # to one line at the middle
@@ -1028,7 +1030,8 @@ def layer_cut(S, sdf=None):
                 if m_.sum() > 4:
                     sx_ = np.sign(Qm[0, 0]) or 1.0
                     ins = np.median(np.abs(Qm[m_, 0]) - np.interp(Qm[m_, 2], P0m[o0, 2], np.abs(P0m[o0, 0])))
-                    c_ = -k * LAYER_INSIDE_MM - ins
+                    # v45k: only ever in (John: "Let more grey fall inwards"); moved out, side grey stood 20 mm past the blue
+                    c_ = min(-k * LAYER_INSIDE_MM - ins, 0.0)
                     e_ = np.clip((40.0 - Qm[:, 2]) / 60.0, 0, 1); e_ = e_ * e_ * (3 - 2 * e_)
                     Qm[:, 0] += sx_ * c_ * e_; Q = Qm * MM; insets.append(ins)
             if LAYER_END_TURN:
@@ -1327,6 +1330,9 @@ CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM = 0.5, 25.0
 CHEST_FOLLOW_LAYER = (1.0, 2.0, 2.0)
 CHEST_EXTEND_MM = 80.0
 CHEST_FRONT_Y_MM = -30.0   # in front of the shoulder's middle (EXPERIMENTAL)
+# v45k (John: "Let more grey fall inwards"): the under layers' share reaches further: nearness sigma 25 -> 40 mm and
+# the front gate -30 -> -5 (the shoulder's top), for layers 1-2 only; the outer layer keeps v45g's gate. EXPERIMENTAL.
+CHEST_UNDER_SIGMA_MM, CHEST_UNDER_FRONT_Y_MM = 40.0, -5.0
 # v45h (John: "Cut grey ends for that layer effect should be shorter than blue"): on the front guides (outer tip in front
 # of y LAYER_CUT_FRONT_Y_MM) each under layer ends LAYER_CUT_STEP_MM above the one over it, less a seeded point cut
 # (0..FRAME_POINT_MM). The step is half layered2's tier spacing (-182 to -262: 80 mm, MEASURED), so the two under
@@ -1334,7 +1340,7 @@ CHEST_FRONT_Y_MM = -30.0   # in front of the shoulder's middle (EXPERIMENTAL)
 # and the under hair at the perimeter (Sam Villa, long layering), the other way round.
 LAYER_CUT = True
 LAYER_CUT_STEP_MM = 40.0
-LAYER_CUT_FRONT_Y_MM = -30.0
+LAYER_CUT_FRONT_Y_MM = -5.0   # v45k: was -30 (more of the grey cut and turned in)
 LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' tips
 LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
 CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
@@ -1671,7 +1677,7 @@ def main():
                 t1 = time.time()
                 curled = {i: S[i] for i in ub}
                 cf = [i for i in fw if i not in curled and SEC[i] != SEC_BANG]
-                ckey = [SC.arr_key(*[c for i in cf for c in S[i]]), SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(chest_follow), CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM, CHEST_FOLLOW_LAYER, CHEST_EXTEND_MM, CHEST_FRONT_Y_MM]
+                ckey = [SC.arr_key(*[c for i in cf for c in S[i]]), SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(chest_follow), CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM, CHEST_FOLLOW_LAYER, CHEST_EXTEND_MM, CHEST_FRONT_Y_MM, CHEST_UNDER_SIGMA_MM, CHEST_UNDER_FRONT_Y_MM]
                 CF_ = SC.cached(a.cache, 'chest_follow', ckey, lambda: chest_follow({i: S[i] for i in cf}, curled, sdf))
                 for i, ps in CF_[0].items():
                     S[i] = ps

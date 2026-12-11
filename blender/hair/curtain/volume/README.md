@@ -781,3 +781,13 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
 - v45j: v45i's grey lay a median 11 / 23 mm inside the blue (layers 1 / 2; up to 40). Each under layer is moved as a
   whole below the shoulder (eased in from z 40 to -20) so its median sits k x LAYER_INSIDE_MM (BANG_THICK_MM 6.6) inside
   the outer layer: now 6.7 / 13.2 mm (p10 9.6 / 16.9). 0 points inside the body.
+
+## v45k: more grey falls inward (John: "Let more grey fall inwards")
+
+- The under layers' share of the curls' turn reaches further than the outer layer's: nearness sigma 25 -> 40 mm and
+  the front gate -30 -> -5 (CHEST_UNDER_SIGMA_MM, CHEST_UNDER_FRONT_Y_MM); layer_cut's front gate -30 -> -5. 924 strands
+  move (v45j 675), 546 under ends cut and turned (508).
+- The inset fix only ever moves grey in: round 1 moved side grey out by up to 22 mm to sit 6.6 / 13.2 mm inside the
+  blue, and it stood past the outline in the front view.
+- Grey on the front guides, median inset below the shoulder against the blue over it, p10 / 50 / 90: -42.5 / -25.6 /
+  -8.2 mm (v45j -15.0 / -10.2 / -6.6). 0 points inside the body.
