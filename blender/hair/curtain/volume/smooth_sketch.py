@@ -795,13 +795,25 @@ def under_bang(S, sdf):
                      tip_z_mm=[round(float(v), 1) for v in np.percentile(tips[:, 2], [10, 50, 90])])
 
 
-def curl_set(S, sdf):
+def curl_set(S, sdf, bangs):
     """The layer right under the bangs, curled with an iron (UNDER_CURL): each lock is its own section, wound flat on
-    the barrel away from the face from the clamp height down, released and worn. The worn curl is a helix of the
-    barrel's worn radius stretched to its steepest (radius = pitch / 2 pi = R_worn / 2), about the lock's own hung
-    path, its ends left out. Seeded per root: barrel, clamp height, cut length."""
+    the barrel away from the face, released and worn: a helix of the barrel's worn radius stretched to its steepest
+    (radius = pitch / 2 pi = R_worn / 2), its ends left out. v45b: it lies under a bang end and carries on that bang's
+    curve: it joins the bang's path above the bang's end, takes the bang's place and heading there, and the curl's
+    phase starts where its slope is the bang's. Seeded per root: barrel, which bang end, tip height.
+    bangs: {depth layer: [bang strands]} after the bang hang."""
     import hashlib
     out = {}; info = []
+    ends = {}
+    for k, Bs in bangs.items():
+        for sxx in (-1.0, 1.0):
+            L = []
+            for B in Bs:
+                if np.sign(B[-1, 0]) != sxx or len(B) < 10:
+                    continue
+                T = B[-1] - B[-8]; T /= np.linalg.norm(T) + 1e-12
+                L.append((abs(B[-1, 0]), B, T))
+            L.sort(key=lambda e: e[0]); ends[(k, sxx)] = L
     for i, ps in S.items():
         r0 = ps[0][0]
         if _z_first(ps[0], 130.0, 1) > -30.0:
@@ -810,38 +822,51 @@ def curl_set(S, sdf):
         bd = CURL_BARREL_IN[0] + (CURL_BARREL_IN[1] - CURL_BARREL_IN[0]) * ur.random()
         Rw = bd * 25.4 / 2 / BANG_SET_RETENTION          # the worn radius of curvature (the bangs' rule)
         a = Rw / 2.0; lam = 2 * np.pi * a                # steepest helix of that curvature: a = c = Rw / 2
-        zc = CURL_CLAMP_Z_MM + CURL_CLAMP_JITTER_MM * (2 * ur.random() - 1)
-        zt = CURL_TIP_Z_MM[0] + (CURL_TIP_Z_MM[1] - CURL_TIP_Z_MM[0]) * ur.random()
+        q = CURL_BANG_Q[0] + (CURL_BANG_Q[1] - CURL_BANG_Q[0]) * ur.random()
+        th_end = np.radians(CURL_END_DEG[0] + (CURL_END_DEG[1] - CURL_END_DEG[0]) * ur.random())
         sx = np.sign(r0[0]) or 1.0
         res = []
-        for P in ps:
+        for k, P in enumerate(ps):
+            L = ends.get((k, sx)) or ends.get((0, sx))
+            _, Bp, T = L[min(int(q * len(L)), len(L) - 1)]
+            Bm = Bp * MMS; E = Bm[-1]; zb = E[2]
             zs = P[:, 2] * MMS
-            kc = np.where(zs < zc)[0]
-            if len(kc) == 0 or kc[0] < 3:
+            kl = np.where(zs < zb + CURL_LEAD_MM)[0]
+            if len(kl) == 0 or zs[min(3, len(zs) - 1)] < zb:
                 res.append(P); continue
-            kc = kc[0]; Q = P[:kc]
-            zz = np.arange(zs[kc], zt - 1e-6, -CURL_STEP_MM)
-            o = np.argsort(zs[kc:]); zh = zs[kc:][o]
-            ax_x = np.interp(zz, zh, P[kc:, 0][o] * MMS); ax_y = np.interp(zz, zh, P[kc:, 1][o] * MMS)
-            d = zs[kc] - zz                               # drop below the clamp
-            # the wrap: phase turns with the drop; over the last CURL_ENDS_MM (left out of the iron) it stops turning,
-            # so the end hangs on from where the wrap left it
-            de = (zs[kc] - zt) - CURL_ENDS_MM
-            u = np.clip((d - de) / CURL_ENDS_MM, 0, 1)
-            rate = 1.0 - u * u * (3 - 2 * u)
-            th = -np.pi / 2 + 2 * np.pi / lam * np.r_[0, np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(d))]
-            # the curl grows from nothing at the clamp over half a turn, where the section enters the barrel. (Round 1
-            # grew it over a quarter turn: the growth alone bent the lock at 11 mm radius, a * 6 / (lam / 4)^2; over half
-            # a turn that is about the worn radius.)
-            g = np.clip(d / (lam * CURL_GROW_TURNS), 0, 1); g = g * g * (3 - 2 * g)
-            x = ax_x - sx * a * g * np.cos(th)           # theta 0: toward the face; pi: away
-            y = ax_y - CURL_DEPTH * a * g * np.sin(th)   # pi/2: in front, on its way out (wound away from the face)
-            C = np.c_[x, y, zz] * MM
+            kl = max(int(kl[0]), 3); Q = P[:kl]     # a root lower than the lead's top: joins from just below the root
+            # where the bang heads at its end: its outward slope is the curl's, dx/dz = sin(theta) at a = c
+            sl = float(np.clip(sx * T[0] / max(-T[2], 1e-3), -0.95, 0.95)); th0 = np.arcsin(sl)
+            # v45b round 2 (John: "only one noticeable bend ... the subtler bend at the shoulder should be gone, get that
+            # full oval silhouette"): one bulge, from the bang's end round to the tip turned back in, no hang below it.
+            # The cut is where the curl has turned to th_end (CURL_END_DEG), the ends wound in, not left out.
+            zt = zb - (th_end - th0) / (2 * np.pi) * lam
+            ax_x = E[0] + sx * a * np.cos(th0)
+            ax_y = E[1] + CURL_BEHIND_MM + CURL_DEPTH * a * np.sin(th0)
+            # above the bang's end: from the hung path onto the bang's own path (its falling part), held behind it
+            top = int(np.argmax(Bm[:, 2])); Bd = Bm[top:]; o = np.argsort(Bd[:, 2])
+            zz1 = np.arange(zs[kl], zb, -CURL_STEP_MM)
+            o2 = np.argsort(zs[kl:]); hz = zs[kl:][o2]
+            hx = np.interp(zz1, hz, P[kl:, 0][o2] * MMS); hy = np.interp(zz1, hz, P[kl:, 1][o2] * MMS)
+            bx = np.interp(zz1, Bd[o, 2], Bd[o, 0]); by = np.interp(zz1, Bd[o, 2], Bd[o, 1]) + CURL_BEHIND_MM
+            w = np.clip((zs[kl] - zz1) / max(zs[kl] - zb, 1e-6), 0, 1); w = w * w * (3 - 2 * w)
+            C1 = np.c_[(1 - w) * hx + w * bx, (1 - w) * hy + w * by, zz1]
+            # below it: the curl, its phase starting at the bang's slope
+            zz = np.arange(zb, zt - 1e-6, -CURL_STEP_MM); d = zb - zz
+            th = th0 + 2 * np.pi / lam * d
+            x = ax_x - sx * a * np.cos(th)               # theta 0: toward the face; pi: away
+            y = ax_y - CURL_DEPTH * a * np.sin(th)       # pi/2: in front, on its way out (wound away from the face)
+            # round 2: the bang ends heading back; the curl's depth swing starts heading forward (a 6 mm bend at the
+            # join). Its depth is eased in from the bang's own heading over a quarter turn
+            yl = E[1] + CURL_BEHIND_MM + (T[1] / max(-T[2], 1e-3)) * d
+            gy = np.clip(d / (lam / 4), 0, 1); gy = gy * gy * (3 - 2 * gy)
+            y = yl + gy * (y - yl)
+            C = np.r_[C1, np.c_[x, y, zz]] * MM
             Xn = np.r_[Q, C]
             k0 = len(Q) - 1
             # off the skin (cheek, jaw, shoulder): pointwise pushes left corners (bend radius 5-8 mm at the jaw and
             # the shoulder). The push is spread along the lock (Gaussian, CURL_PUSH_SIGMA_MM, as FWD_PUSH_SIGMA_MM for
-            # the forward fall), so the curl rides over the body in a curve; the clamp end held
+            # the forward fall), so the curl rides over the body in a curve; the top end held
             sg = CURL_PUSH_SIGMA_MM / CURL_STEP_MM; kx = np.arange(-int(3 * sg), int(3 * sg) + 1)
             ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.max()
             for _ in range(CURL_RELAX):
@@ -857,14 +882,16 @@ def curl_set(S, sdf):
                 Xn[k0:] = Xn[k0:] + 0.5 * sp / max(1.0, float(np.linalg.norm(sp, axis=1).max() / (np.linalg.norm(pu, axis=1).max() + 1e-12)))
             d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
             Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
-            res.append(Xn)
-        out[i] = res; info.append((bd, Rw, a, lam, zc, zt))
+            res.append(Xn); info.append((bd, Rw, a, lam, zb, zt, np.degrees(th0)))
+        out[i] = res
     I = np.array(info)
-    return out, dict(locks=len(I), barrel_in=[round(float(I[:, 0].min()), 2), round(float(I[:, 0].max()), 2)],
+    return out, dict(locks=len(out), strands=len(I), barrel_in=[round(float(I[:, 0].min()), 2), round(float(I[:, 0].max()), 2)],
                      worn_r_mm=[round(float(I[:, 1].min()), 1), round(float(I[:, 1].max()), 1)],
                      curl_a_mm=[round(float(I[:, 2].min()), 1), round(float(I[:, 2].max()), 1)],
                      wave_mm=[round(float(I[:, 3].min())), round(float(I[:, 3].max()))],
-                     tip_z_mm=[round(float(I[:, 5].min())), round(float(I[:, 5].max()))])
+                     bang_end_z_mm=[round(float(v)) for v in np.percentile(I[:, 4], [10, 50, 90])],
+                     start_phase_deg=[round(float(v)) for v in np.percentile(I[:, 6], [10, 50, 90])],
+                     tip_z_mm=[round(float(v)) for v in np.percentile(I[:, 5], [10, 50, 90])])
 
 
 def _z_first(P, z, c):
@@ -1120,13 +1147,18 @@ UNDER_FAN_MM = 6.0       # each lock's own offset across the layer, +/- (EXPERIM
 #    wavy mass, 0.034 HH out to 0.040 sideways).
 #  - Seeded per lock: barrel, clamp height, tip height (point cutting). John's lines are the check, not the target.
 UNDER_CURL = True
-CURL_BARREL_IN = (1.0, 1.25)
-CURL_CLAMP_Z_MM, CURL_CLAMP_JITTER_MM = 120.0, 8.0   # wrap starts at the bangs' cut height, the nose bridge (EXPERIMENTAL jitter)
-CURL_TIP_Z_MM = (-64.0, -106.0)   # tips: John's lines end -64 / -93, layered2's layer -88 / -106 (MEASURED)
-CURL_ENDS_MM = 50.8               # 2 in left out of the iron (Sam Villa, flat wrap)
+CURL_BARREL_IN = (1.25, 1.5)   # round 2: 1.5 in is the barrel for loose waves on long hair (paulmitchell.com, Curling irons 101)
+# v45b (John: "Curve has to align with bangs"): v45 started each curl at z 120 swinging IN toward the face, while the bangs
+# end at z 81-109, |x| 67-105, heading OUT 18 deg (MEASURED, v45 guides): the layer turned against them. Now each lock
+# takes a bang end (CURL_BANG_Q: the outer half of that side's bang ends by |x|, seeded), joins that bang's path over
+# CURL_LEAD_MM above its end, held CURL_BEHIND_MM behind it (under the bang: the bang's thickness, BANG_THICK_MM), and
+# below the end curls on from the bang's place and slope.
+CURL_BANG_Q = (0.0, 0.5)     # EXPERIMENTAL: round 2, the outer half put the widest point 133-144 out (lines 116-133)
+CURL_LEAD_MM = 90.0          # EXPERIMENTAL (round 2: 60 bent the join onto the bang at 13 mm radius)
+CURL_BEHIND_MM = BANG_THICK_MM
+CURL_END_DEG = (320.0, 350.0)     # round 2: the tip still turning in (EXPERIMENTAL); lands z -45..-75 (John's lines end -64 / -93)
 CURL_DEPTH = 0.034 / 0.040        # the creator's wavy mass, out over sideways (SOURCED, creator)
 CURL_STEP_MM, CURL_RELAX = 0.5, 60
-CURL_GROW_TURNS = 0.5       # the curl grows in over this much of a turn below the clamp (DERIVED: bend >= worn radius)
 CURL_PUSH_SIGMA_MM = 12.0   # spread of a skin push along the lock (EXPERIMENTAL)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
@@ -1428,8 +1460,8 @@ def main():
                   and S[i][0][-1, 2] * MMS > UNDER_TIP_MM]
             ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
             if UNDER_CURL:
-                ukey += [SC.fn_key(curl_set), SC.fn_key(_z_first), CURL_BARREL_IN, CURL_CLAMP_Z_MM, CURL_CLAMP_JITTER_MM, CURL_TIP_Z_MM, CURL_ENDS_MM, CURL_DEPTH, CURL_STEP_MM, CURL_RELAX, CURL_PUSH_SIGMA_MM, CURL_GROW_TURNS, BANG_SET_RETENTION]
-                UB_ = SC.cached(a.cache, 'curl_set', ukey, lambda: curl_set({i: S[i] for i in ub}, sdf))
+                ukey += [SC.fn_key(curl_set), SC.fn_key(_z_first), SC.arr_key(*[c for i in bg for c in S[i]]), CURL_BARREL_IN, CURL_BANG_Q, CURL_LEAD_MM, CURL_BEHIND_MM, CURL_END_DEG, CURL_DEPTH, CURL_STEP_MM, CURL_RELAX, CURL_PUSH_SIGMA_MM, BANG_SET_RETENTION]
+                UB_ = SC.cached(a.cache, 'curl_set', ukey, lambda: curl_set({i: S[i] for i in ub}, sdf, {k: [S[i][k] for i in bg] for k in range(len(UNDER_F))}))
             elif UNDER_TRACE:
                 ukey += [SC.fn_key(under_trace), UNDER_TRACE_L, UNDER_TRACE_RO, UNDER_TRACE_RI, UNDER_LEAD_MM, UNDER_LOOK_MM, UNDER_FAN_MM, UNDER_RELAX, UNDER_X_SCALE]
                 UB_ = SC.cached(a.cache, 'under_trace', ukey, lambda: under_trace({i: S[i] for i in ub}, sdf))

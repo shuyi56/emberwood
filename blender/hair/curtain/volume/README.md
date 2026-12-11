@@ -704,3 +704,24 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   shoulder (the left one ends 47 mm out); the curl hangs about its own hung path and ends 78-83 mm out. The right
   inner lock to the neck has no counterpart yet. 0 guide points inside the body (diag/curl_layer.py,
   diag-v45-curl-layer.png).
+
+## v45b: the curl carries on from the bang ends, one oval bulge (John: "Curve has to align with bangs"; "There should be only noticeable bend the subtler bend at the shoulder should be gone get that full oval silhouette")
+
+- Measured on v45: the bangs end at z 81-109, |x| 67-105, heading out 18 deg (and a little back). v45's curl started
+  at z 120 swinging in toward the face: against the bangs. And the 2 in ends left out hung straight below the curl:
+  the second, subtler bend at the shoulder.
+- Now each lock takes a bang end of its side (CURL_BANG_Q 0-0.5 of the ends by |x|, seeded), joins that bang's path
+  over CURL_LEAD_MM 90 above its end, held BANG_THICK_MM behind it (under the bang), and curls on from the bang's place
+  with the curl's phase set where its outward slope equals the bang's (21 deg past toward-the-face). Its depth swing is
+  eased in from the bang's own heading over a quarter turn (the bang ends heading back; a 6 mm bend at the join before).
+- One bulge: the ends are wound in, not left out, and the lock is cut where the curl has turned to 320-350 deg, its tip
+  still turning in. No hang below it, so no shoulder bend.
+- Barrel 1.25-1.5 in (paulmitchell.com, Curling irons 101: 1.5 in for loose waves on medium to long hair): worn radius
+  61-73 mm, wave 192-230 mm, so the oval reaches the lines' length: tips z -92 / -72 / -56 (p10 / 50 / 90).
+- Rounds: 1, oval cut by phase on the 1-1.25 in barrel: tips only reached z -25..-63, widest 122 mm. 2, the 1.25-1.5 in
+  barrel, the inner bang ends, a 90 mm join: bends 14.1 / 20.8 / 26.5, but 50 of 192 strands with roots below the join's
+  top were left uncurled. 3, those join from just below their root: all 192 curled; bends p0 / p10 / p50 5.7 / 15.6 /
+  23.9 mm (v44c 14.3 / 17.4 / 19.9; the tight ones are the low-root joins at z 110-125, under the bang ends). Stopped.
+- Width |x| p50 left / right: z 60 106 / 105, z 20 130 / 129 (lines 106 / 121), z -20 112 / 110, z -60 82 / 81
+  (lines 84 / 86). The oval runs 10-25 mm wider than the lines at the chin. Side view: the curl's front swing stands
+  out to y -110 at z 85. 0 guide points inside the body (diag-v45b-curl-from-bangs.png).
