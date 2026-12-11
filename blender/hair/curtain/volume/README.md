@@ -681,3 +681,26 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
 - Round 1 took all 122 roots within 10 mm of the hairline and cut the longer ones back; round 2 takes only the 30 that were shorter than the layer.
 - Round 3 (John: "bad curves starts too early it needs to fanout and curve inwards at the shoulders"): re-measured on layered2, the layer turns in at z -39 (R) / -74 (L), leaning 29 / 35 deg, tips z -88 / -106. Now the hung lock keeps its fall (fall field) and is lengthened to UNDER_TURN_MM -56, then turns in at the worn radius to 32 deg, combed onto the chest, to z -97. 67 locks, tips |x| 64-95 (photo 8-24): the layer hangs at |x| ~105 where the photo's turns at 35-46 (diag-v44b-under-layer.png).
 - Round 4 (John drew the locks on layered2: "build those inner layer curving locks now", "the hair right below the bangs"): his three lines digitised off diag-v44b's mm axis (UNDER_TRACE_L, _RO, _RI; the right side has the S and an inner lock to the neck, the left only the S: his asymmetry). Stage `under_trace`: each lock eases in from its hung path over UNDER_LEAD_MM 100 and is laid on its trace (natural cubic spline through his points, |x| scaled 63/56 to this face, +/- 6 mm seeded fan), relaxed 200 passes off the skin. A pursuit at the worn radius lagged the trace by 30-40 mm and was dropped; straight segments between his points kinked (radius 1.5-5 mm), hence the spline. Result: 46 locks on the traces (deviation p50 4.6 mm), min bend radius at a 5 mm baseline 17-29 mm, 0 points inside the body (diag-v44c-traced-layer.png).
+
+## v45: the layer under the bangs curled with an iron (John: "Use a proper curling tool to make the curves more natural"; "My lines are for reference they are not the only ones")
+
+- How it is made (Sam Villa, "How to curl your hair, 6 different ways", flat wrap: 1 in iron, 1.5-2 in sections, wound
+  toward or away from the face, the last 2 in left out; tymestyle.com: 1.25 in for face framing). Stage `curl_set`
+  (UNDER_CURL, 0.7 s, cached after the hang): every lock of the layer is its own section, seeded per root: barrel 1 to
+  1.25 in, clamp at z 120 +/- 8 (the bangs' cut height), tip z -64 to -106 (John's lines and layered2).
+- Worn curl: curvature kept after release is BANG_SET_RETENTION 0.26, so a worn radius of 49-61 mm; hanging, the curl
+  is the steepest helix of that curvature (a = c = R_worn / 2: front swing +/- 24-31 mm, wave 154-191 mm). John's left
+  line measures a = 28, c = 27 (radius of curvature 55 mm): the same helix. Wound away from the face: in at the top, in
+  front on the way out, widest out, behind on the way back. Depth 0.85 of the width (the creator's wavy mass). It
+  grows in over half a turn below the clamp and stops turning over the 2 in left out, so the end hangs on.
+- Round 0: the same set hung as Kirchhoff rods (`tail_lock_rods.solve`, Lb 45 mm) fell straight: front swing p50
+  1.0 mm. Styled hair is not solved (CLAUDE.md), so the worn curl is drawn directly, as the bangs are.
+- Rounds on the bends (tightest bend at a 5 mm baseline, p0 / p10 / p50; v44c 14.3 / 17.4 / 19.9): round 1, skin
+  pushes spread along the lock (Gaussian 12 mm) 5.2 / 8.1 / 16.9 -> 5.8 / 15.2 / 17.4; round 2, the curl grows in over
+  half a turn (a quarter turn bent it at 11 mm by itself) -> 6.1 / 17.4 / 30.9; round 3, the push spread padded at the
+  tip (tips on the shoulder hooked up) -> 11.1 / 21.3 / 31.1. Stopped there.
+- Against John's lines (reference, |x| p50 left / right): z 60 72 / 72 (lines 75 / 77), z 20 105 / 104 (106 / 121),
+  z -20 121 / 121 (109 / 129), z -60 96 / 99 (84 / 86), z -90 83 / 78 (left line 47). Gap: the lines lean in at the
+  shoulder (the left one ends 47 mm out); the curl hangs about its own hung path and ends 78-83 mm out. The right
+  inner lock to the neck has no counterpart yet. 0 guide points inside the body (diag/curl_layer.py,
+  diag-v45-curl-layer.png).
