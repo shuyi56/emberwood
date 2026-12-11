@@ -654,3 +654,12 @@ John: "how do the bangs more curves now its so linear now". v39's low lift strai
 top's thickness at the apex (BANG_LIFT_BY_DEPTH) gave only 36 deg and a 13 mm root bend, so it is off. The front arch
 and the side hook are the same root rise seen from two views; next is to point that rise up and out instead of along
 the forward-facing scalp normal.
+
+## v42: bang root rise up and out, not forward
+
+John chose "Rise up and out, not forward". v38's lift is back (top thickness over the 19 mm brush) with the offset's
+forward part dropped (BANG_RISE_UP), so the root rises up and out from the part.
+- Front view: heading range along a bang 31 -> 123 deg (v38 146), bow 0.08 -> 0.20 (v38 0.17): the arch is back.
+- Side view: bangs stand 8-14 mm forward of the face at z 140-200 (v38 11-31, v40 -2-5).
+- Cost: a tight bend at the root (radius 9-12 mm, within 3 mm of the root) where the forward-running scalp path meets
+  the upward offset. Next if it shows: blend the offset's direction in over the first few mm.

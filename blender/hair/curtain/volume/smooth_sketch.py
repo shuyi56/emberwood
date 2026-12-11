@@ -547,7 +547,8 @@ BANG_OPEN_CUT, BANG_OPEN_Z_MM, BANG_OPEN_X_MM = False, (184.0, 120.0), 43.0   # 
 BANG_HEAD_FALL = True
 BANG_PART_SPLIT = True
 BANG_ROOT_BEND = True
-BANG_OWN_LIFT = True
+BANG_OWN_LIFT = False   # v42: back to v38's lift, pointed up and out (BANG_RISE_UP)
+BANG_RISE_UP = True
 BANG_LIFT_BY_DEPTH = False   # v41: tried, front arch 31 -> 36 deg only and a 13 mm root bend; off
 # v36: the comb lays the bang on the FOREHEAD only, above the eye meshes' top (z 129, MEASURED); below it the bang falls
 # free on the fall field (combed on down the face's side it was held in against the field's lean out)
@@ -721,6 +722,13 @@ def lift(S, k_leave, r0, L, dist_at, tr, part_end_y, sec):
     # out by the lock's height, so its shape (and its tangent at the join) is the field's. The old turn of the offset
     # from the scalp normal to the horizontal over BLEND_MM bent every guide at the leave point.
     off = N.copy(); off[k_off:] = N[k_off]
+    if sec == SEC_BANG and BANG_RISE_UP:
+        # v42 (John chose "Rise up and out, not forward"): v38's lift (the top's thickness over the 19 mm brush) gave the
+        # front view its arch (heading range 146 deg) but, at the front rows where the scalp faces forward, it rose
+        # along that forward normal into the side-view hook (30 mm, p90 41, off the forehead). The rise keeps its
+        # height and its brush arc but drops the normal's forward part: up and out from the part only
+        off = off.copy(); off[:, 1] = np.maximum(off[:, 1], 0.0)
+        off /= np.linalg.norm(off, axis=1)[:, None] + 1e-12
     # v08g (John: "Root curves looks wrong"): the root is the styled shape, not a steering trace. Base control sets the
     # angle the root is dried at (on-base 135 deg, half-off-base 90, off-base 45: Milady / Pivot Point roller and
     # blow-dry placement), and the hair then rounds over the brush (radius BRUSH_R_MM, a 1.5 in round brush) onto the
