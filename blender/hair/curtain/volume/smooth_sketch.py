@@ -657,6 +657,40 @@ def hang_bangs(S, Wd, sdf, under):
     return res, dict(solved=False, strands=len(out))
 
 
+def finish_frame(S, sdf):
+    """Point-cut and flick each face-frame lock's end (FRAME_FINISH), seeded by its root so both runs and both sides
+    keep their own ends."""
+    import hashlib
+    out = {}; trims = []; angs = []
+    for i, ps in S.items():
+        r0 = ps[0][0]
+        ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(r0) * 1e6).astype(np.int64).tobytes()).digest()[4:8], 'little'))
+        tr_ = ur.random() * FRAME_POINT_MM * MM
+        ga = np.radians(BANG_FLAIR_DEG * (FRAME_FLICK_SPREAD[0] + (FRAME_FLICK_SPREAD[1] - FRAME_FLICK_SPREAD[0]) * ur.random()))
+        res = []
+        for P in ps:
+            l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+            L = l[-1] - tr_
+            if L < 3 * BANG_FLAIR_MM * MM:
+                res.append(P); continue
+            keep = l <= L - BANG_FLAIR_MM * MM
+            Q = P[keep]; T = Q[-1] - Q[-2]; T /= np.linalg.norm(T) + 1e-12
+            sx = np.sign(Q[-1, 0]) or 1.0; Fd = np.array([sx, 1.0, 0.0]) / np.sqrt(2.0)
+            h = MM; kmax = h / (BANG_WORN_R_MM * MM); T0 = T.copy(); p = Q[-1].copy(); pts = []
+            for _ in range(int(BANG_FLAIR_MM)):
+                a = np.arccos(np.clip(T @ Fd, -1, 1))
+                if np.arccos(np.clip(T0 @ T, -1, 1)) < ga and a > 1e-6:
+                    ax = np.cross(T, Fd); ax /= np.linalg.norm(ax) + 1e-12; th = min(a, kmax)
+                    T = T * np.cos(th) + np.cross(ax, T) * np.sin(th) + ax * (ax @ T) * (1 - np.cos(th))
+                p = p + T * h; pts.append(p.copy())
+            Xn = np.r_[Q, np.array(pts)]
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            res.append(Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None])
+        out[i] = res; trims.append(tr_ * MMS); angs.append(np.degrees(ga))
+    return out, dict(locks=len(out), trim_mm=[round(float(np.min(trims)), 1), round(float(np.max(trims)), 1)],
+                     flick_deg=[round(float(np.min(angs)), 1), round(float(np.max(angs)), 1)])
+
+
 _JOB = None
 def _run_job(i):
     return _JOB(i)
@@ -834,6 +868,25 @@ UNDER_F = (1.0, 0.67, 0.33)   # v24: the outer guide and two under layers, evenl
                               # spreads its guides evenly through the section). EXPERIMENTAL count
 UNDER_SPREAD = 0.25           # v26: each under guide's own depth, +/- this about its layer's centre. EXPERIMENTAL
 Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, LONG_MM = 55.0, -220.0, 10.0, 600.0
+# v43: the V face frame (main). Z_FRAME_MM 55 -> 50: layered2.png's shortest face-frame tier ends 0.24 of the
+# hairline-to-chin unit above the chin (refmeasure, layered2.measure.json), 50 mm on this head (MEASURED). The photo's
+# tiers below it sit at -84, -182 and -262 (perimeter); Z_PERIM_MM stays at the model's -220 (gap: 42 mm shorter).
+FRAME_V_CUT = True
+# round 3: the face-frame band itself, FACE_FRAME_MM (v23): every front root lies within 34 mm of the front hairline
+# (p50 11.8, MEASURED), so round 2's 50 mm (two inch-wide sections) cut all 356 above z -182. Over the 20 mm band the
+# line reaches the perimeter at the band's back edge, where the sections behind keep their length (EXPERIMENTAL, as
+# FACE_FRAME_MM)
+FRAME_V_DEPTH_MM = 20.0
+Z_FRAME_MM = 50.0
+# v43 FINISH, the asymmetry (John chose it in the finish, centre part kept). Point cutting takes small notches out of
+# the ends; notching goes "1/2 inch to 1 inch from the tips" and point cutting is shallower (open-exam-prep, cosmetology
+# 5.3), so each face-frame lock loses 0..FRAME_POINT_MM, its own share drawn from its root: 13 mm, notching's shallow
+# end (DERIVED as an upper bound). layered2's tiers differ side to side by 5-9 mm (MEASURED), inside that range. Each
+# lock's end then takes the bangs' blow-dried flick out and back (BANG_FLAIR_MM at the worn radius), its angle scaled
+# by its own 0.5..1.5 (EXPERIMENTAL spread), and is not solved (styled, under 45 mm: CLAUDE.md, hair grooms).
+FRAME_FINISH = True
+FRAME_POINT_MM = 13.0
+FRAME_FLICK_SPREAD = (0.5, 1.5)
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
 
 
@@ -1003,6 +1056,18 @@ def main():
     # FRAME_DEPTH_MM EXPERIMENTAL.
     front_nb = (Rm[:, 1] < SM.EAR_Y_MM) & (SEC != SEC_BANG)
     ztip = np.where(front_nb, Z_FRAME_MM + (Z_PERIM_MM - Z_FRAME_MM) * np.clip(dh / FRAME_DEPTH_MM, 0, 1), np.nan)
+    if FRAME_V_CUT:
+        # v43 (John chose "V face frame, asymmetry in finish"): the face frame is cut on one straight line from its
+        # shortest point to the perimeter (Sam Villa, V-shaped face framing layers: "connect the V's shortest point to
+        # the longest point on the perimeter with a straight cut"), worked in mini guides front to back: the face-frame
+        # piece "between the cheekbone and jawline", and "the section behind the face frame is cut to about the base of
+        # the neck" (Sam Villa, long layering and face framing); the sections behind those keep the perimeter. So the tip
+        # height falls linearly with the root's distance behind the front hairline over two narrow sections,
+        # FRAME_V_DEPTH_MM. Round 1 ran the line over the root's depth to the ear line (95 mm) and cut 246 of the 356
+        # front guides above z -61, so the curtain lost its mass over the chest that layered2 keeps. Round 2 (50 mm)
+        # cut them all above z -182.
+        ztip = np.where(front_nb, Z_FRAME_MM + (Z_PERIM_MM - Z_FRAME_MM) * np.clip(dh / FRAME_V_DEPTH_MM, 0, 1), np.nan)
+        key.append(['v43', FRAME_V_DEPTH_MM])
     key.append(['v24', Z_FRAME_MM, Z_PERIM_MM, FRAME_DEPTH_MM, list(UNDER_F)])
 
     # v25 (John: "did you cache properly for the future"): three stages, each keyed on its own inputs.
@@ -1103,6 +1168,14 @@ def main():
             for i, ps in BG_[0].items():
                 S[i] = ps
             TM['hang_bangs'] = '%d guides x %d layers in %.0f s: %s' % (len(bg), len(UNDER_F), time.time() - t1, BG_[1])
+        if FRAME_FINISH:
+            # v43: a cheap stage of its own, keyed on the hung strands, its function and constants
+            t1 = time.time(); ff = [i for i in fw if np.isfinite(ztip[i])]
+            fkey = [SC.arr_key(*[c for i in ff for c in S[i]]), SC.fn_key(finish_frame), FRAME_POINT_MM, list(FRAME_FLICK_SPREAD), BANG_FLAIR_MM, BANG_WORN_R_MM, BANG_FLAIR_DEG]
+            FF_ = SC.cached(a.cache, 'finish_frame', fkey, lambda: finish_frame({i: S[i] for i in ff}, sdf))
+            for i, ps in FF_[0].items():
+                S[i] = ps
+            TM['finish_frame'] = '%.1f s: %s' % (time.time() - t1, FF_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):

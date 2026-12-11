@@ -663,3 +663,10 @@ forward part dropped (BANG_RISE_UP), so the root rises up and out from the part.
 - Side view: bangs stand 8-14 mm forward of the face at z 140-200 (v38 11-31, v40 -2-5).
 - Cost: a tight bend at the root (radius 9-12 mm, within 3 mm of the root) where the forward-running scalp path meets
   the upward offset. Next if it shows: blend the offset's direction in over the first few mm.
+
+## v43: V face frame and point-cut finish (John chose "V face frame, asymmetry in finish")
+
+- Reference measured with refmeasure: `ref/layered2.measure.json` (unit hairline to chin = 176 mm). Face-frame tiers at z 50 (jaw), -84 (collarbone), -182 (chest), -262 (perimeter); side-to-side tier gaps 5-9 mm.
+- Cut (FRAME_V_CUT): tip height falls on one straight line from Z_FRAME_MM 50 at the front hairline to the perimeter over FRAME_V_DEPTH_MM behind it (Sam Villa V face frame and long layering). Round 1 ran it over the depth to the ear line (too short), round 2 over 50 mm (every front lock above -182), round 3 over the 20 mm face-frame band.
+- Finish (FRAME_FINISH, stage `finish_frame`, 1.5 s, cached): each face-frame lock loses 0-13 mm (point cutting, shallower than notching's 13-25 mm), then gets the bangs' flick at 0.5-1.5 times its angle, seeded by its root.
+- Result: front tips spread 55 to -280 (v42 bunched at -240), 0 guide points inside the body. The locks hang at |x| 80-150, outside the neck, while layered2 stacks them on the inner edge at |x| 20-60: the V cannot read until the fall brings the inner edge in (diag-v43-tiers.png).
