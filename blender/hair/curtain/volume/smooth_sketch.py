@@ -1000,6 +1000,28 @@ def chest_follow(S, curls, sdf):
                      curl_turn_in_mm={str(int(k)): [round(float(np.interp(z, D[k][0], D[k][1])), 1) for z in (0, -40, -80, -120, -200)] for k in D})
 
 
+def layer_cut(S):
+    """v45h: a front guide's under layers are cut shorter than its outer layer, LAYER_CUT_STEP_MM more per layer down,
+    less a point cut of 0..FRAME_POINT_MM seeded per strand, so the ends step like layers."""
+    import hashlib
+    out = {}; cut = []
+    for i, ps in S.items():
+        zt0 = ps[0][-1, 2] * MMS
+        if ps[0][-1, 1] * MMS > LAYER_CUT_FRONT_Y_MM:
+            out[i] = ps; continue
+        res = [ps[0]]
+        for k, P in enumerate(ps[1:], 1):
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + k)
+            zc = zt0 + k * LAYER_CUT_STEP_MM + FRAME_POINT_MM * ur.random()
+            zs = P[:, 2] * MMS; j = np.where(zs < zc)[0]
+            if len(j) == 0 or j[0] < 4:
+                res.append(P); continue
+            j = int(j[0]); f = (zs[j - 1] - zc) / max(zs[j - 1] - zs[j], 1e-9)
+            res.append(np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]); cut.append(zc - zs[-1])
+        out[i] = res
+    return out, dict(strands_cut=len(cut), removed_mm=[round(float(v)) for v in np.percentile(cut, [10, 50, 90])] if cut else [])
+
+
 _JOB = None
 def _run_job(i):
     return _JOB(i)
@@ -1273,6 +1295,14 @@ CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM = 0.5, 25.0
 CHEST_FOLLOW_LAYER = (1.0, 2.0, 2.0)
 CHEST_EXTEND_MM = 80.0
 CHEST_FRONT_Y_MM = -30.0   # in front of the shoulder's middle (EXPERIMENTAL)
+# v45h (John: "Cut grey ends for that layer effect should be shorter than blue"): on the front guides (outer tip in front
+# of y LAYER_CUT_FRONT_Y_MM) each under layer ends LAYER_CUT_STEP_MM above the one over it, less a seeded point cut
+# (0..FRAME_POINT_MM). The step is half layered2's tier spacing (-182 to -262: 80 mm, MEASURED), so the two under
+# layers fill one tier. John's direct instruction; note that a long layered cut usually has its shorter layers on top
+# and the under hair at the perimeter (Sam Villa, long layering), the other way round.
+LAYER_CUT = True
+LAYER_CUT_STEP_MM = 40.0
+LAYER_CUT_FRONT_Y_MM = -30.0
 CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
@@ -1612,6 +1642,14 @@ def main():
                 for i, ps in CF_[0].items():
                     S[i] = ps
                 TM['chest_follow'] = '%.1f s: %s' % (time.time() - t1, CF_[1])
+            if LAYER_CUT:
+                t1 = time.time()
+                lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM]
+                LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}))
+                for i, ps in LC_[0].items():
+                    S[i] = ps
+                TM['layer_cut'] = '%.1f s: %s' % (time.time() - t1, LC_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):

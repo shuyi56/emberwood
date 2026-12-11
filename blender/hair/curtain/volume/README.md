@@ -764,3 +764,12 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
   eased out over CHEST_EXTEND_MM 80. Round 1 moved the side hair beside the curls too and bared the back hair in the
   front view; round 2 moves only hair in front of the body (y < CHEST_FRONT_Y_MM -30, eased over 30 mm): 675 strands,
   shift p50 / p90 / max 8.3 / 18.1 / 23.3 mm. 0 points inside the body.
+
+## v45h: the under layers cut shorter than the outer layer (John: "Cut grey ends for that layer effect should be shorter than blue")
+
+- Measured on v45g: on the 306 front guides the under layers ended level with or below the outer one (under minus
+  outer tip, p10 / 50 / 90: -17 / -1 / +5 mm for layer 1).
+- Stage `layer_cut` (cached, after chest_follow): each under layer ends LAYER_CUT_STEP_MM 40 above the layer over it
+  (half layered2's 80 mm tier spacing, MEASURED), less a seeded point cut of 0-13 mm (FRAME_POINT_MM). 508 strands cut,
+  43 / 74 / 105 mm removed (p10 / 50 / 90). Research note: a long layered cut usually puts the shorter layers on top and
+  the under hair at the perimeter (Sam Villa, long layering); this is John's direct instruction, the other way round.
