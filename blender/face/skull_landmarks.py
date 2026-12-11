@@ -181,7 +181,7 @@ def _polar(pts, c, n=2000):
     return lambda t: np.interp((np.asarray(t, float) - a[0]) % (2 * np.pi) + a[0], np.r_[a, a[0] + 2 * np.pi], np.r_[r, r[0]])
 
 
-VAULT_C = (0.0, 45.0, 0.0)      # the centre the vault's three outlines are drawn about (inside the brain case)
+VAULT_C = (0.0, 45.0, -15.0)      # the centre the vault's three outlines are drawn about (inside the brain case)
 
 
 def vault(L, nu=96, nv=64):
@@ -190,11 +190,11 @@ def vault(L, nu=96, nv=64):
     and the outline from the front. Between the outlines the surface is a weighted mean of the three: EXPERIMENTAL
     interpolation, the outlines themselves are the measurements. Returns (V, F, the three outline functions)."""
     C = np.array(VAULT_C); yz = lambda k: (L[k][2] - C[2], L[k][1] - C[1])      # side outline: angle from forward toward up
-    base = [(28.0, -27.0), (62.0, -17.0)]      # under the sella and the orbits' roofs, between basion and nasion (hidden inside the face; PROVISIONAL)
+    base = [(43.0, -27.0), (77.0, -17.0)]      # under the sella and the orbits' roofs, between basion and nasion (hidden inside the face; PROVISIONAL)
     side = _polar([yz(k) for k in ('n', 'g', 'frontal_arc', 'br', 'parietal_arc', 'la', 'occipital_arc', 'op', 'ba')] + base, (0, 0))
     rf, rb, rt, rd = float(side(0.0)), float(side(np.pi)), float(side(np.pi / 2)), float(side(-np.pi / 2))
     xz = lambda k: (L[k][2] - C[2], L[k][0])      # outline from above: angle from forward toward +x
-    pl = [(rf, 0.0), xz('ft'), xz('co'), xz('eu'), (L['ast'][2] + 0.0, L['ast'][0] + 4.0), (-rb, 0.0)]      # (at this height the skull is about 4 mm wider than at asterion: PROVISIONAL)
+    pl = [(rf, 0.0), xz('ft'), xz('co'), xz('eu'), (L['ast'][2] - C[2], L['ast'][0] + 4.0), (-rb, 0.0)]      # (at this height the skull is about 4 mm wider than at asterion: PROVISIONAL)
     top = _polar(pl + [(z, -x) for z, x in pl[-2:0:-1]], (0, 0)); rs = float(top(np.pi / 2))
     e = 2.4; q = np.pi / 4; r45 = ((math.cos(q) / rs) ** e + (math.sin(q) / rt) ** e) ** (-1 / e)      # the parietal's roundness between the side and the top
     fr = [(0.0, -rd), (L['au'][0], L['au'][1] - C[1]), (rs, 0.0), (r45 * math.cos(q), r45 * math.sin(q)), (0.0, rt)]      # outline from the front: angle from +x toward up
@@ -202,14 +202,17 @@ def vault(L, nu=96, nv=64):
     u = np.linspace(0, 2 * np.pi, nu, endpoint=False); v = np.linspace(0, np.pi, nv + 1)[1:-1]
     D = np.array([[math.sin(b) * math.cos(a), math.cos(b), math.sin(b) * math.sin(a)] for b in v for a in u] + [[0, 1, 0], [0, -1, 0]])      # (x, y, z) directions
     w = lambda c: (1 - c * c) ** 2 + 1e-9
-    r = (w(D[:, 0]) * side(np.arctan2(D[:, 1], D[:, 2])) + w(D[:, 1]) * top(np.arctan2(D[:, 0], D[:, 2])) + w(D[:, 2]) * front(np.arctan2(D[:, 1], D[:, 0]))) / (w(D[:, 0]) + w(D[:, 1]) + w(D[:, 2]))
-    V = C + D * r[:, None]; F = []; m = nv - 1; N, Sp = m * nu, m * nu + 1
+    rad = lambda D: (w(D[:, 0]) * side(np.arctan2(D[:, 1], D[:, 2])) + w(D[:, 1]) * top(np.arctan2(D[:, 0], D[:, 2])) + w(D[:, 2]) * front(np.arctan2(D[:, 1], D[:, 0]))) / (w(D[:, 0]) + w(D[:, 1]) + w(D[:, 2]))
+    def onto(P, inset=0.0):
+        """the vault's surface point on the line from its centre through each P, pulled in by `inset`"""
+        d = np.asarray(P, float) - C; d = d / np.linalg.norm(d, axis=1)[:, None]; return C + d * (rad(d) - inset)[:, None]
+    V = C + D * rad(D)[:, None]; F = []; m = nv - 1; N, Sp = m * nu, m * nu + 1
     for j in range(m - 1):
         for i in range(nu):
             a, b = j * nu + i, j * nu + (i + 1) % nu; F += [(a, b, b + nu), (a, b + nu, a + nu)]
     for i in range(nu):
         F += [(N, (i + 1) % nu, i), (Sp, (m - 1) * nu + i, (m - 1) * nu + (i + 1) % nu)]
-    return V, np.array(F), dict(side=side, top=top, front=front)
+    return V, np.array(F), dict(side=side, top=top, front=front, onto=onto)
 
 
 def orbit(L, H=HOWELLS, O=OTHER, n=48, rim_r=3.0, sup_front=4.6):
@@ -222,12 +225,12 @@ def orbit(L, H=HOWELLS, O=OTHER, n=48, rim_r=3.0, sup_front=4.6):
     th = np.linspace(0, 2 * np.pi, n, endpoint=False); c, s = np.cos(th), np.sin(th)
     ux = np.sign(c) * np.abs(c) ** (2 / e); uy = np.sign(s) * np.abs(s) ** (2 / e)
     fm_a = math.degrees(math.atan2(L['fm'][1] - cy, L['fm'][0] - cx))
-    ks = [0.0, fm_a, 90.0, 180.0, 270.0, 360.0]; zs = [L['ek'][2], L['fm'][2], L['cornea'][2] + sup_front - rim_r, L['d'][2], L['zo'][2] - rim_r, L['ek'][2]]
+    ks = [0.0, fm_a, 90.0, 180.0, 270.0, 360.0]; zs = [L['ek'][2] - rim_r, L['fm'][2] - rim_r, L['cornea'][2] + sup_front - rim_r, L['d'][2] - rim_r, L['zo'][2] - rim_r, L['ek'][2] - rim_r]      # (the landmarks lie on the rim's front edge)
     z = _cspline(np.radians(ks), zs, th, periodic=True)
     inner = np.c_[cx + a * ux, cy + b * uy, z]; rim = np.c_[cx + (a + rim_r) * ux, cy + (b + rim_r) * uy, z]
     # the cavity: the opening carried 14 mm forward (to clear whatever stands in front), widest 10 mm behind the rim, to the apex
     t = math.radians(O['orbit_axis']); apex = np.array([cx - O['orbit_depth'] * math.sin(t), cy, z.mean() - O['orbit_depth'] * math.cos(t)])
-    r0 = inner + [0, 0, 14.0]; r1 = inner.copy(); r2 = np.c_[cx + 1.1 * a * ux - 10 * math.sin(t), cy + 1.1 * b * uy, z - 10.0]
+    r0 = inner + [0, 0, 14.0]; r1 = inner + [0, 0, 0.0]; r2 = np.c_[cx + 1.1 * a * ux - 10 * math.sin(t), cy + 1.1 * b * uy, z - 10.0]
     V = np.r_[r0, r1, r2, [apex], [[cx, cy, z.mean() + 14.0]]]; F = []
     for k in range(2):
         for i in range(n):
@@ -254,7 +257,7 @@ def _curve(pts, n):
     return _cspline(d, p, np.linspace(0, d[-1], n))
 
 
-def face_plates(L, Ob, H=HOWELLS):
+def face_plates(L, Ob, onto=None, H=HOWELLS):
     """the face's bone as plates and bars over the landmarks, each a list of (centres, radii): the nasal bones, the
     upper jaw from the orbit's lower rim to the tooth row with the nose's opening left open, the cheekbone and its arch"""
     out = {}; n, rh, na, ss, pr, d, zo, zm, ek, fm = (L[k] for k in ('n', 'rh', 'na', 'ss', 'pr', 'd', 'zo', 'zm', 'ek', 'fm'))
@@ -267,17 +270,25 @@ def face_plates(L, Ob, H=HOWELLS):
     # the upper jaw's front: from the orbit's medial and lower rim down to the tooth row
     m1 = np.array([26.0, pr[1] + 3.0, math.sqrt(H['AVR'] ** 2 - (pr[1] + 3.0) ** 2)])      # the first molar's socket, on its radius (AVR); x PROVISIONAL
     m2 = np.array([H['MAB'] / 2, pr[1] + 4.0, m1[2] - 11.0])      # the second molar: the palate's outer breadth (MAB)
-    topc = _curve([n * [0, 1, 1] + [0, -4, -2.0], d + [-2.0, -6.0, 2.0], (d + zo) / 2 + [0, -14.0, 1.5], zo + [0, -3.0, -1.0], zm + [-3.0, 14.0, 1.0]], 36)
+    topc = _curve([n * [0, 1, 1] + [0, -4, -3.0], d + [-2.0, -6.0, -3.0], (d + zo) / 2 + [0, -14.0, -3.0], zo + [0, -3.0, -3.0], zm + [-3.0, 14.0, -2.0]], 36)
     botc = _curve([pr + [0, 2.0, -3.0], [9.0, pr[1] + 2.0, pr[2] - 4.5], [17.0, pr[1] + 2.5, pr[2] - 9.5], m1 + [0, 0, -3.0], m2 + [0, 0, -3.0]], 36)
     out['upper jaw'] = _loft(topc, botc, 30, 3.0, 4.0, skip=hole)
     out['tooth row'] = (_curve([pr + [0, 0, -3.5], [9.0, pr[1], pr[2] - 5.0], [17.0, pr[1], pr[2] - 10.0], m1 + [0, -3, -3.5], m2 + [0, -3, -3.5]], 30), np.full(30, 4.5))
     out['nose sill'] = (_curve([ss + [0, 1.0, -3.5], na + [H['NLB'] / 2 - 2, 1.0, -7.5]], 8), np.full(8, 2.5))
     # the cheekbone: a plate from the orbit's lateral and lower rim down to its lower border (WMH high), and the arch
     ju, zy, au = L['ju'], L['zy'], L['au']
-    zt = _curve([zo + [2.0, -3.0, -1.0], Ob['inner'][int(len(Ob['inner']) * 0.92)] + [3.0, -3.0, -2.0], ek + [3.0, -3.0, -2.0], fm + [2.0, -2.0, -2.5]], 24)
+    zt = _curve([zo + [2.0, -3.0, -3.0], Ob['inner'][int(len(Ob['inner']) * 0.92)] + [3.0, -3.0, 0.0], ek + [3.0, -3.0, -3.0], fm + [2.0, -2.0, -3.0]], 24)
     zb = _curve([zm + [-2.0, 3.0, -1.0], zm + [5.0, 4.0, -5.0], ju + [0.0, -8.0, 0.0], ju + [1.0, 6.0, -3.0]], 24)
     out['cheekbone'] = _loft(zt, zb, 12, 3.0, 3.2)
-    out['cheek arch'] = (_curve([ju + [0, -4.0, 0], zy, au + [2.0, 0, 8.0], au], 30), np.linspace(3.6, 3.0, 30))
+    out['cheek arch'] = (_curve([ju + [-3.5, -4.0, 0], zy + [-3.4, 0, 0], au + [-1.0, 0, 8.0], au + [-3.0, 0, 0]], 30), np.linspace(3.6, 3.0, 30))      # (the bar's outer face on the measured breadths)
+    if onto is not None:
+        # the frontal bone's lower edge: from the upper rim up onto the vault (the brow), and the orbit's outer wall
+        # back onto the vault at the temple. EXPERIMENTAL joins: flat plates, no brow ridge of their own yet.
+        m = len(Ob['rim']); up = Ob['rim'][[i for i in range(m) if Ob['rim'][i, 1] >= Ob['centre'][1] + Ob['half'][1] * 0.55]]
+        up = up[np.argsort(up[:, 0])]; out['brow'] = _loft(up, onto(up + [0, 16.0, 0.0], 3.0), 10, 3.0, 3.0)
+        mid = _curve([n + [0, -1.0, -3.0], up[0]], 10); out['root of the nose'] = _loft(mid, onto(mid + [0, 14.0, 0.0], 3.0), 9, 3.0, 3.0)
+        lat = Ob['rim'][[i for i in range(m) if Ob['rim'][i, 0] >= Ob['centre'][0] + Ob['half'][0] * 0.8]]; lat = lat[np.argsort(lat[:, 1])]
+        out['outer wall'] = _loft(lat, onto(lat + [6.0, 4.0, -26.0], 3.0), 14, 3.0, 2.5)
     return out
 
 
@@ -297,7 +308,7 @@ if __name__ == '__main__':
         V, F, out = vault(L); Ob = orbit(L); t = np.linspace(0, 2 * np.pi, 400); C = VAULT_C
         ax[0].plot(C[2] + out['side'](t) * np.cos(t), C[1] + out['side'](t) * np.sin(t), 'b-', lw=0.8); ax[1].plot(out['front'](t) * np.cos(t), C[1] + out['front'](t) * np.sin(t), 'b-', lw=0.8)
         ax[1].plot(np.r_[Ob['inner'][:, 0], Ob['inner'][0, 0]], np.r_[Ob['inner'][:, 1], Ob['inner'][0, 1]], 'r-'); ax[0].plot(Ob['inner'][:, 2], Ob['inner'][:, 1], 'r-')
-        for nm, (P, R) in face_plates(L, Ob).items(): ax[0].plot(P[:, 2], P[:, 1], '.', ms=1.5); ax[1].plot(P[:, 0], P[:, 1], '.', ms=1.5)
+        for nm, (P, R) in face_plates(L, Ob, out['onto']).items(): ax[0].plot(P[:, 2], P[:, 1], '.', ms=1.5); ax[1].plot(P[:, 0], P[:, 1], '.', ms=1.5)
         zz = C[2] + out['side'](t) * np.cos(t); yy = C[1] + out['side'](t) * np.sin(t)
         print('vault outline: length', round(float(zz.max() - zz.min()), 1), '(GOL %.1f)' % HOWELLS['GOL'], ' vertex radius', round(float(np.hypot(zz, yy).max()), 1), '(VRR %.1f)' % HOWELLS['VRR'], ' breadth', round(float(2 * V[:, 0].max()), 1), '(XCB %.1f)' % HOWELLS['XCB'])
         for a in ax: a.set_aspect('equal'); a.grid(alpha=0.3)

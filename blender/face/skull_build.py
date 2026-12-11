@@ -120,7 +120,7 @@ def tube(bm, pts, rad, closed=False):
 
 def balls(bm, P, R):
     for p, r in zip(to_b(P), R):
-        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=float(r), matrix=Matrix.Translation(Vector(p)))
+        bmesh.ops.create_icosphere(bm, subdivisions=1, radius=float(r) * 1.07, matrix=Matrix.Translation(Vector(p)))      # (1.07: a coarse ball's faces lie inside its radius)
 
 
 def add_mesh(bm, V, F, flip=False):
@@ -138,25 +138,27 @@ def evaluated(ob):
 def build_bone(S):
     """one fused bone mesh for both sides, the orbits cut out of it; returns (V, F) in the Blender frame"""
     bm = bmesh.new(); Ob = SL.orbit(LM, rim_r=S['rim_r'], sup_front=S['sup_front'])
-    V, F, _ = SL.vault(LM); add_mesh(bm, V + SHIFT, F)
-    plates = SL.face_plates(LM, Ob)
+    V, F, vf = SL.vault(LM); add_mesh(bm, V + SHIFT, F)
+    plates = SL.face_plates(LM, Ob, vf['onto']); t0 = time.time()
     for sx in (1, -1):
         m = np.array([sx, 1, 1.0])
         p, r = spline(Ob['rim'], np.full(len(Ob['rim']), Ob['rim_r']), closed=True); tube(bm, (p + SHIFT) * m, r, closed=True)
         for name, (P, R) in plates.items(): balls(bm, (P + SHIFT) * m, R)
         for name, (pts, rad) in S['bones'].items():
             p, r = spline(pts, rad); tube(bm, (p + OLD_SHIFT) * m, r)
+    print('skull_build: bone parts laid', round(time.time() - t0, 1), 's', flush=True); t0 = time.time()
     me = bpy.data.meshes.new('bone raw'); bm.to_mesh(me); bm.free()
     ob = bpy.data.objects.new('bone raw', me); bpy.context.scene.collection.objects.link(ob)
     md = ob.modifiers.new('fuse', 'REMESH'); md.mode = 'VOXEL'; md.voxel_size = args.voxel; md.adaptivity = 0.0; md.use_smooth_shade = True
     V, F = evaluated(ob); bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
+    print('skull_build: remesh', round(time.time() - t0, 1), 's', flush=True); t0 = time.time()
     # the orbits: cut the cavity out of the fused bone
     fused = mesh_object('bone fused', V, F); cuts = []
     for sx in (1, -1):
         cb = bmesh.new(); cv, cf = Ob['cut']; add_mesh(cb, (cv + SHIFT) * [sx, 1, 1], cf, flip=sx < 0); bmesh.ops.recalc_face_normals(cb, faces=cb.faces[:])
         cm = bpy.data.meshes.new('orbit cut'); cb.to_mesh(cm); cb.free(); co = bpy.data.objects.new('orbit cut', cm); bpy.context.scene.collection.objects.link(co); cuts.append(co)
         bo = fused.modifiers.new('orbit', 'BOOLEAN'); bo.operation = 'DIFFERENCE'; bo.object = co
-    V, F = evaluated(fused)
+    V, F = evaluated(fused); print('skull_build: orbits cut', round(time.time() - t0, 1), 's', flush=True)
     for o in cuts + [fused]:
         m_ = o.data; bpy.data.objects.remove(o); bpy.data.meshes.remove(m_)
     return V, F
@@ -184,17 +186,17 @@ def gauge(S, boneV, eye):
     """the built bone read back against the measurements it was built from and against ones it was not, and the eye's seat"""
     H = SL.HOWELLS; P = np.stack([boneV[:, 0], boneV[:, 2], -boneV[:, 1]], 1) - SHIFT; c = eye['centre'] - SHIFT; apex = float(LM['cornea'][2]); out = {}
     Ob = SL.orbit(LM, rim_r=S['rim_r'], sup_front=S['sup_front']); cx, cy = Ob['centre']; a, b = Ob['half']
-    mid = np.abs(P[:, 0]) < 3.0; up = P[:, 1] > 0
+    mid = np.abs(P[:, 0]) < 3.0; up = P[:, 1] > LM['n'][1] + 3.0      # (above the nose: the brain case alone)
     out['skull'] = {
         'length GOL': dict(built=round(float(P[mid & up, 2].max() - P[mid & up, 2].min()), 1), measured=H['GOL']),
-        'breadth XCB': dict(built=round(float(2 * P[up & (P[:, 2] < 40), 0].max()), 1), measured=H['XCB']),
-        'vertex above the ear axis VRR': dict(built=round(float(np.hypot(P[mid, 1], P[mid, 2]).max()), 1), measured=H['VRR']),
+        'breadth XCB': dict(built=round(float(2 * P[(P[:, 1] > 20) & (P[:, 2] < 40), 0].max()), 1), measured=H['XCB']),
+        'vertex above the ear axis VRR': dict(built=round(float(np.hypot(P[mid & up, 1], P[mid & up, 2]).max()), 1), measured=H['VRR']),
         'cheekbones across ZYB': dict(built=round(float(2 * P[(P[:, 1] < 15) & (P[:, 1] > -15) & (P[:, 2] > 10) & (P[:, 2] < 50), 0].max()), 1), measured=H['ZYB']),
         'forehead across at the temples WFB': dict(built=round(float(2 * P[(np.abs(P[:, 1] - 45) < 2) & (np.abs(P[:, 2] - 62) < 2), 0].max()), 1), measured=SL.OTHER['wfb']),
     }
     rim = {}
     for name, (dx, dy), src in (('lateral rim (ectoconchion)', (a, 0), LM['ek'][2] - apex), ('upper rim', (0, b), S['sup_front']), ('medial rim (dacryon)', (-a, 0), LM['d'][2] - apex), ('lower rim (zygoorbitale)', (0, -b), LM['zo'][2] - apex)):
-        m = (np.abs(P[:, 0] - (cx + dx * 1.08)) < 2.5) & (np.abs(P[:, 1] - (cy + dy * 1.08)) < 2.5) & (P[:, 2] > apex - 30)
+        m = (np.abs(P[:, 0] - (cx + dx + np.sign(dx) * 1.0)) < 1.0) & (np.abs(P[:, 1] - (cy + dy + np.sign(dy) * 1.0)) < 1.0) & (P[:, 2] > apex - 30)      # (the bone just outside the opening's edge)
         rim[name] = dict(built=round(float(P[m, 2].max() - apex), 2) if m.any() else None, landmark=round(float(src), 2))
     out['rim front against the cornea (+ in front)'] = rim
     row = P[(np.abs(P[:, 1] - cy) < 1.0) & (P[:, 0] > 0) & (P[:, 2] > apex - 22)]; col = P[(np.abs(P[:, 0] - cx) < 1.0) & (P[:, 2] > apex - 16)]
