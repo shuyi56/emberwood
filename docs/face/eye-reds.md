@@ -26,18 +26,24 @@ widens them).
 - PMC5811746: posterior conjunctival vessels come from the lids' circulation; anterior ones from the limbal arcades.
 - Murray's law for the widths at a fork.
 
-## The map against the photo (same gauge, map drawn front-on at 49.1 px/mm)
+## The map against the photo (same gauge, map drawn front-on at 49.1 px/mm, 1.2 px blur for the photo's optics)
 
-| ring | cover photo / map | vessel dL* photo / map | vessel da* photo / map |
+Two layers: the vessel trees (strong, a* over +4 against the white) and a fine faint network to the limbus (a* +1.5 to +4,
+which the first gauge did not count: the photo has it on 7 to 14 % of the nose side and 1 to 8 % of the temple side).
+
+| ring | strong cover photo / map | faint cover photo / map | vessel dL* photo / map |
 |---|---|---|---|
-| nose 7 to 8 | 1.7 / 2.4 % | -6.1 / -6.3 | 4.8 / 5.3 |
-| nose 8 to 9 | 3.7 / 5.2 % | -6.8 / -7.4 | 5.6 / 5.4 |
-| nose 9 to 10 | 4.4 / 6.4 % | -3.2 / -8.0 | 5.1 / 5.7 |
-| temple 7 to 9 | 0.3 / 0.1 to 0.5 % | -6.6 / -5.1 | 4.5 / 4.5 |
+| nose 6 to 7 | 0.8 / 0.0 % | 6.8 / 2.2 % | -10.2 / none |
+| nose 7 to 8 | 1.7 / 1.8 % | 9.7 / 6.2 % | -6.1 / -6.8 |
+| nose 8 to 9 | 3.7 / 3.9 % | 12.2 / 10.1 % | -6.8 / -7.1 |
+| nose 9 to 10 | 4.4 / 4.9 % | 14.0 / 12.1 % | -3.2 / -7.0 |
+| temple 7 to 8 | 0.3 / 0.1 % | 4.1 / 2.2 % | -6.6 / -5.2 |
+| temple 8 to 9 | 0.3 / 0.5 % | 8.3 / 4.4 % | none / -5.9 |
 
-Widths p50 41 um, p90 81 um (photo 58, 91). Gaps: the map's vessel cover on the nose side is about 1.4 times the
-photo's; the white at the limbus keeps the accepted cream (a* 0.5, b* 7.4 against the photo's 3.3 and 3.0), and only the
-photo's rise outward is added. Five calibration rounds; stopped there.
+Widths p50 41 um, p90 81 um (photo 58, 91). Gaps: the faint network is thinner than the photo's near the limbus (2.2
+against 6.8 %) and on the temple side (about half); the white at the limbus keeps the accepted cream (a* 0.5, b* 7.4
+against the photo's 3.3, 3.0) and only the photo's rise outward is added. Calibration stopped after five rounds on the
+trees and three on the fine network.
 
 EXPERIMENTAL values (set by eye against the photo): the tortuosity (wiggle 0.4 rad over 0.6 to 1.2 mm), forks per mm 0.45,
 how far branches stop (6.8 to 9.8 mm).

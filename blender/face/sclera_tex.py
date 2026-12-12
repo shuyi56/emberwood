@@ -42,6 +42,10 @@ VESSEL = dict(
     stop_spread=3.0,        # and up to this much further out, uniformly (matched to the photo's cover rising outward)
     dL=-24.0, da=24.0, db=10.0,    # a vessel's core against its white, CIELAB (calibrated: see calibrate())
 )
+# the fine network: thin, faint vessels over the whole white, to the limbus (the photo: a* 1.5 to 4 over the white on
+# 7.3, 9.8, 12.2, 14.0 % of the nose side's rings from 6.2 mm, 0.7, 4.1, 8.4 % on the temple side; sclera_reds.py faint)
+FINE = dict(VESSEL, root_d=0.035, tip_d=0.010, stop_rr=6.0, stop_spread=1.0, fork_per_mm=0.6, k=0.3)      # (k: its contrast against a full vessel's; a* up to 3.6, the photo's faint band)
+FINE_NASAL = [7.3, 9.8, 12.2, 14.0, 14.0, 14.0]; FINE_TEMP = [0.7, 4.1, 8.4, 8.4, 8.4, 8.4]
 SEED = 7
 
 
@@ -121,19 +125,19 @@ def raster(segs, n=N):
     return img
 
 
-def vessels(p, seed=SEED):
+def vessels(p, seed=SEED, nasal=None, temporal=None, thr=0.3, tries=25, r0=1):
     """grow trees sector by sector until each sector's ring cover reaches the photo's (greedy, measured on the chart)"""
     rng = np.random.default_rng(seed); X, Y, th, ph = chart(); rr = R * np.sin(np.minimum(th, np.pi / 2)); ring = np.clip(((rr - 6.2) // 1).astype(int), -1, 5); ring[rr < 6.2] = -1
     sect = ((ph + np.pi / 12) // (np.pi / 6)).astype(int) % 12; img = np.zeros((N, N), np.float32); segs_all = []
     tgt = np.zeros((12, 6)); vis = (th < np.radians(72))
     for s in range(12):
         phc = s * np.pi / 6
-        for k in range(6): tgt[s, k] = cover_target(6.7 + k, phc)
+        for k in range(6): tgt[s, k] = quadrant_weight(phc, np.interp(6.7 + k, RR, nasal or NASAL_COVER), np.interp(6.7 + k, RR, temporal or TEMP_COVER)) / 100.0
     for s in range(12):
         phc = s * np.pi / 6
-        for tries in range(25):
-            m = (sect == s) & vis & (ring >= 0); cov = np.array([(img[m & (ring == k)] > 0.3).mean() if (m & (ring == k)).any() else 0 for k in range(6)])
-            if np.all(cov[1:4] >= tgt[s, 1:4] * 0.9) or tgt[s, 1:4].max() < 1e-4: break      # (the 7 to 10 mm rings: the white an opening shows)
+        for _ in range(tries):
+            m = (sect == s) & vis & (ring >= 0); cov = np.array([(img[m & (ring == k)] > thr).mean() if (m & (ring == k)).any() else 0 for k in range(6)])
+            if np.all(cov[r0:4] >= tgt[s, r0:4] * 0.9) or tgt[s, 1:4].max() < 1e-4: break      # (the 7 to 10 mm rings: the white an opening shows)
             if tgt[s, 1:4].max() < 0.01 and rng.random() > tgt[s, 1:4].max() / 0.01: break      # (a sparse side: one tree covers more than its share, so it grows one only that often)
             segs, walk = grow(rng, p); walk(np.radians(75), phc + rng.uniform(-np.pi / 12, np.pi / 12), rng.normal(0, 0.25), p['root_d'] * rng.uniform(0.6, 1.0), 0)
             img = np.maximum(img, raster(segs)); segs_all += segs
@@ -142,6 +146,8 @@ def vessels(p, seed=SEED):
 
 def build(p=None):
     p = dict(VESSEL, **(p or {})); X, Y, th, ph = chart(); L, a, b = tint(th, ph); v, segs = vessels(p)
+    vf, _ = vessels(FINE, SEED + 1, FINE_NASAL, FINE_TEMP, thr=0.42, tries=60, r0=0); vf = vf * FINE['k']      # (the fine layer at its own, fainter contrast)
+    v = np.maximum(v, vf)
     col = lab2lin(L + p['dL'] * v, a + p['da'] * v, b + p['db'] * v)
     lim = math.degrees(math.asin(LIMBUS_R / R)); ring = np.exp(-((np.degrees(th) - lim) / 1.2) ** 2)[..., None]      # (the limbal ring, as ball_colours)
     col = col * (1 - 0.6 * ring) + srgb2lin(np.array([0.30, 0.26, 0.30]))[None, None] * 0.6 * ring
@@ -149,7 +155,7 @@ def build(p=None):
 
 
 def key(p=None):
-    src = inspect.getsource(inspect.getmodule(key)); return hashlib.sha1(json.dumps([dict(VESSEL, **(p or {})), N, SEED], sort_keys=True).encode() + src.encode()).hexdigest()[:12]
+    src = inspect.getsource(inspect.getmodule(key)); return hashlib.sha1(json.dumps([dict(VESSEL, **(p or {})), FINE, FINE_NASAL, FINE_TEMP, N, SEED], sort_keys=True).encode() + src.encode()).hexdigest()[:12]
 
 
 def cached(cache, p=None):

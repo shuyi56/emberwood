@@ -26,7 +26,8 @@ def measure(Lb, dx, rr, scl, mm=PX_MM):
             k = scl & (sg * dx > 0) & (rr >= r0) & (rr < r1)
             if k.sum() < 200: continue
             kv = k & ves
-            out['%s %.0f-%.0f' % (side, r0, r1)] = dict(a=round(float(np.median(bg[k])), 1), b=round(float(np.median(Lb[k & ~ves, 2])), 1), cover=round(100 * float(ves[k].mean()), 1),
+            dd = a[k] - bg[k]
+            out['%s %.0f-%.0f' % (side, r0, r1)] = dict(faint=round(100 * float(((dd > 1.5) & (dd <= 4)).mean()), 1), a=round(float(np.median(bg[k])), 1), b=round(float(np.median(Lb[k & ~ves, 2])), 1), cover=round(100 * float(ves[k].mean()), 1),
                                                         dL=round(float(np.median(Lb[kv, 0]) - np.median(Lb[k & ~ves, 0])), 1) if kv.sum() > 20 else None,
                                                         da=round(float(np.median(a[kv] - bg[kv])), 1) if kv.sum() > 20 else None)
     from skimage.morphology import skeletonize
