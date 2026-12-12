@@ -1115,7 +1115,7 @@ def front_cut(S, roots, sdf=None):
                     tv = np.array([sx * (abs(np.interp(zt_ - 1.0, tz, tx)) - abs(np.interp(zt_, tz, tx))), np.interp(zt_ - 1.0, tz, ty) - np.interp(zt_, tz, ty)])
                     dd = np.clip(dv[:2] - tv, -1.5, 1.5); sd_ = zt_ - zz; E_ = GROW_EASE_MM
                     ex = ex + dd[0] * E_ * (1 - np.exp(-sd_ / E_)); ey = ey + dd[1] * E_ * (1 - np.exp(-sd_ / E_))
-                    Q = np.r_[Pm, np.c_[ex, ey, zz]] * MM
+                    Q = smooth_tail(np.r_[Pm, np.c_[ex, ey, zz]], len(Pm) - 1) * MM
                     for _ in range(20):
                         d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
                         pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
@@ -1130,6 +1130,21 @@ def front_cut(S, roots, sdf=None):
             rem.append(Pm[-1, 2] - zc); res.append(Q); cut += 1
         out[i] = res
     return out, dict(cut=cut, left_short=short, grown=len(grown), grown_mm=[round(float(v)) for v in np.percentile(grown, [10, 50, 90])] if grown else [], removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
+
+
+def smooth_tail(Q, j0):
+    """v46f: a spliced or grown part (from index j0 on) smoothed sideways and in depth along its length (Gaussian,
+    SPLICE_SMOOTH_MM of arc), its start held, so it carries no wiggle from the path it copied. Q in mm."""
+    if len(Q) - j0 < 6:
+        return Q
+    seg = np.linalg.norm(np.diff(Q, axis=0), axis=1).mean() + 1e-9
+    sg = SPLICE_SMOOTH_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+    T_ = Q[j0:].copy()
+    for c in (0, 1):
+        sm = np.convolve(np.pad(T_[:, c], len(kx) // 2, mode='edge'), ker, mode='valid')
+        h = np.clip(np.arange(len(T_)) / max(sg, 1.0), 0, 1)
+        T_[:, c] = (1 - h) * T_[:, c] + h * sm
+    return np.r_[Q[:j0], T_]
 
 
 def forward_over(S, sdf, roots):
@@ -1149,12 +1164,20 @@ def forward_over(S, sdf, roots):
         ry = roots[i][1] * MMS
         if ry >= FWD_OVER_Y_MM[0]:
             continue
-        for k, P in enumerate(ps):
+        for k, P in enumerate(ps[:1]):   # v46f: the outer layer only (the grey carries line_follow's turns: wiggles)
             Pm = P * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
             if not len(j) or Pm[j[0], 1] > -20.0 or Pm[:, 2].min() > z1 - 60.0 or Pm[:, 2].max() < z0:
                 continue
             o = np.argsort(Pm[:, 2]); jt = np.where(Pm[:, 2] < z0)[0][0]
             T[np.sign(Pm[0, 0]) or 1.0].append((abs(Pm[jt, 0]), Pm[o, 2], Pm[o, 0], Pm[o, 1]))
+    RK = {-1.0: [], 1.0: []}   # the moved strands' |x| at the top height, sorted, per side
+    for i, ps in S.items():
+        if FWD_OVER_Y_MM[0] <= roots[i][1] * MMS < FWD_OVER_Y_MM[1]:
+            for P in ps:
+                Pm = P * MMS; jt = np.where(Pm[:, 2] < z0)[0]
+                if len(jt):
+                    RK[np.sign(Pm[0, 0]) or 1.0].append(abs(Pm[jt[0], 0]))
+    RK = {k_: np.sort(v) for k_, v in RK.items()}
     out = {}; n = 0
     for i, ps in S.items():
         ry = roots[i][1] * MMS
@@ -1170,8 +1193,12 @@ def forward_over(S, sdf, roots):
                 res.append(P); continue
             jt = int(jt[0]); ax_ = abs(Pm[jt, 0])
             ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 11 * k)
-            near = np.argsort([abs(t[0] - ax_) for t in T[sx]])[:FWD_OVER_PICK]
-            _, tz, tx, ty = T[sx][int(near[int(ur.integers(len(near)))])]
+            # v46f (John: "fronts are messy now": 15% of front strands reversed sideways 3+ times, v45r 2%): the pick
+            # keeps the order across the front: the strand's |x| rank among the moved strands maps to the same rank
+            # among the templates, so neighbours stay neighbours and none cross (the random pick of v46b crossed them)
+            q = float(np.searchsorted(RK[sx], ax_)) / max(len(RK[sx]) - 1, 1)
+            TS = sorted(T[sx], key=lambda t: t[0])
+            _, tz, tx, ty = TS[int(round(np.clip(q, 0, 1) * (len(TS) - 1)))]
             L0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))][-1]
             # below the top height: march down in z, blending own (held at its z-top point, then its own path) into the
             # template's path; own path is read by height while it lasts, the template after
@@ -1180,6 +1207,7 @@ def forward_over(S, sdf, roots):
             w = np.clip((z0 - zz) / (z0 - z1), 0, 1); w = w * w * (3 - 2 * w)
             nx = (1 - w) * ox + w * sx * np.abs(np.interp(zz, tz, tx)); ny = (1 - w) * oy + w * (np.interp(zz, tz, ty) + FWD_OVER_BEHIND_MM * (1 + k))
             Q = np.r_[Pm[:jt], np.c_[nx, ny, zz]]
+            Q = smooth_tail(Q, jt)
             sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
             Q = Q[sl <= L0]
             if len(Q) < 5:
@@ -1194,6 +1222,39 @@ def forward_over(S, sdf, roots):
             res.append(Xn); n += 1
         out[i] = res
     return out, dict(strands=n, templates={str(int(k)): len(v) for k, v in T.items()})
+
+
+def comb_front(S, sdf):
+    """v46f round 2 (John: "fronts are messy now"). Measured: 16% of the front strands turn sideways 3 or more times
+    below the jaw (v45r 2%), nearly all under layers rooted y -30..+15, at z -160..-80: three stages that each move
+    that hair in by their own profile (tier_follow, line_follow, forward_over) stack into an in-out-in. The finish a
+    stylist gives a cut, a comb-through, lays every strand straight along its fall: each front strand below the jaw
+    (z < COMB_Z_MM) is smoothed sideways and in depth (Gaussian, COMB_SIGMA_MM of arc, started gently at COMB_Z_MM),
+    then held off the body."""
+    out = {}; n = 0
+    for i, ps in S.items():
+        res = []
+        for P in ps:
+            Pm = P * MMS; j = np.where(Pm[:, 2] < COMB_Z_MM)[0]; j5 = np.where(Pm[:, 2] < -50.0)[0]
+            if len(j) < 8 or not len(j5) or Pm[j5[0], 1] > -20.0:
+                res.append(P); continue
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = COMB_SIGMA_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            T_ = Pm.copy()
+            for c in (0, 1):
+                sm = np.convolve(np.pad(Pm[:, c], len(kx) // 2, mode='edge'), ker, mode='valid')
+                h = np.clip((np.arange(len(Pm)) - j[0]) / max(sg, 1.0), 0, 1)
+                T_[:, c] = (1 - h) * Pm[:, c] + h * sm
+            Xn = T_ * MM
+            for _ in range(20):
+                d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+                if not pu.any():
+                    break
+                Xn = Xn + g_ * pu[:, None]
+            res.append(Xn); n += 1
+        out[i] = res
+    return out, dict(strands=n)
 
 
 def chest_follow(S, curls, sdf):
@@ -1729,6 +1790,8 @@ FWD_OVER = True   # v46b: hair rooted behind the face frame worn forward over th
 FWD_OVER_Y_MM = (-25.0, 10.0)   # roots from behind the face frame to the ear (MEASURED: 67 of 126 fell side or back)
 FWD_OVER_Z_MM = (70.0, -40.0)   # v46e (John: "its the green", sideL: draped diagonally over the shoulder top): forward from the ear lobe (z 70) to above the shoulder top (z -63 at |x| 60, -85..-101 at 80-120, MEASURED); was 20..-60
 FWD_OVER_PICK, FWD_OVER_BEHIND_MM = 6, BANG_THICK_MM
+SPLICE_SMOOTH_MM = 15.0   # v46f: about a brush radius (BANG_BRUSH_R_MM 16): no bend tighter is kept at a splice
+COMB_FRONT, COMB_Z_MM, COMB_SIGMA_MM = True, 0.0, 25.0   # v46f: comb-through below the jaw (sigma EXPERIMENTAL: the wiggles' half-wavelength, 40 mm)
 FRONT_CUT = True   # v46: one layered-cut line for the front
 FRONT_CUT_Y_MM, FRONT_CUT_Z_MM = (-75.0, 10.0), (40.0, -251.0)   # root depth: front hairline .. by the ear; curtain.jpg flick .. hem (MEASURED)
 GROW_TRIM_MM, GROW_EASE_MM = 40.0, 20.0   # v46d: a template's flick left out (FRAME/BANG flick 25 mm + margin); the join eased over about a brush radius
@@ -2121,15 +2184,23 @@ def main():
             if FWD_OVER:
                 t1 = time.time()
                 fo = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                okey = [SC.arr_key(*[c for i in fo for c in S[i]]), SC.arr_key(np.array([R[i] for i in fo])), SC.fn_key(forward_over), FWD_OVER_Y_MM, FWD_OVER_Z_MM, FWD_OVER_PICK, FWD_OVER_BEHIND_MM]
+                okey = [SC.arr_key(*[c for i in fo for c in S[i]]), SC.arr_key(np.array([R[i] for i in fo])), SC.fn_key(forward_over), SC.fn_key(smooth_tail), SPLICE_SMOOTH_MM, FWD_OVER_Y_MM, FWD_OVER_Z_MM, FWD_OVER_PICK, FWD_OVER_BEHIND_MM]
                 FO_ = SC.cached(a.cache, 'forward_over', okey, lambda: forward_over({i: S[i] for i in fo}, sdf, R))
                 for i, ps in FO_[0].items():
                     S[i] = ps
                 TM['forward_over'] = '%.1f s: %s' % (time.time() - t1, FO_[1])
+            if COMB_FRONT:
+                t1 = time.time()
+                cb = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                bkey2 = [SC.arr_key(*[c for i in cb for c in S[i]]), SC.fn_key(comb_front), COMB_Z_MM, COMB_SIGMA_MM]
+                CB_ = SC.cached(a.cache, 'comb_front', bkey2, lambda: comb_front({i: S[i] for i in cb}, sdf))
+                for i, ps in CB_[0].items():
+                    S[i] = ps
+                TM['comb_front'] = '%.1f s: %s' % (time.time() - t1, CB_[1])
             if FRONT_CUT:
                 t1 = time.time()
                 fc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), FRONT_CUT_GROW, GROW_TRIM_MM, GROW_EASE_MM, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
+                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), SC.fn_key(smooth_tail), SPLICE_SMOOTH_MM, FRONT_CUT_GROW, GROW_TRIM_MM, GROW_EASE_MM, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
                 FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R, sdf))
                 for i, ps in FC_[0].items():
                     S[i] = ps

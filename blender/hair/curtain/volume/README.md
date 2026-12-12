@@ -929,3 +929,15 @@ John: "fix the growth and kink", then "its the green" (sideL: the green hair dra
 - v46e: the forward blend ran from z 20 to -60, so the green crossed the shoulder top on a 45 deg diagonal. It now
   runs from the ear lobe (z 70) to above the shoulder top (MEASURED -63 at |x| 60, -85..-101 at 80-120): z 70 to -40.
   0 points inside the body. Front strands at z -200 / -240 went 112/35 -> 119/38.
+
+## v46f-g: the front combed through
+
+John: "fronts are messy now". Measured: 16% of the front strands turned sideways 3 or more times below the jaw
+(v45r 2%). Nearly all were under layers rooted y -30..+15 at z -160..-80, where three stages each move that hair in by
+their own profile (tier_follow, line_follow, forward_over) and stack into an in-out-in.
+- v46f, no gain (15 -> 16%): forward_over keeps the front's order (rank-mapped templates, outer layer only), and
+  spliced or grown parts are smoothed over SPLICE_SMOOTH_MM 15.
+- v46g, kept: a comb-through after the stacked stages. Every front strand below the jaw is smoothed sideways and in
+  depth (Gaussian, 25 mm of arc) and held off the body. Wiggly strands went 16% -> 5%; min bend p0/p10/p50 went
+  4.0/... -> 5.8/15.2/45.2 mm; 0 points inside the body.
+Upstream: the three inward stages should become one. They are kept for now because each answered one of John's asks.
