@@ -322,7 +322,7 @@ def scene(bone, eye, skin=None, colour=False):
     for sx in (1, -1):
         c = to_b([eye['centre'] * [sx, 1, 1]])[0]
         for name, mat in (('ball', mb), ('cornea', mc), ('iris', mi), ('pupil', mp)):
-            V, F = eye['meshes'][name]; o = mesh_object('%s %+d' % (name, sx), V + c, F); o.data.materials.append(mat)
+            V, F = eye['meshes'][name]; o = mesh_object('%s %+d' % (name, sx), V, F); o.location = tuple(c); o.data.materials.append(mat)      # (origin at the ball's centre: the iris shader reads object space, so the radius is from the pupil's centre)
             if colour and name == 'ball': set_vcol(o, ball_colours(V))
     for name, rot, e in (('key', (math.radians(55), 0, math.radians(-30)), 3.0), ('fill', (math.radians(80), 0, math.radians(25)), 1.0)):
         sun = bpy.data.lights.new(name, 'SUN'); sun.energy = e; sun.angle = math.radians(15); so = bpy.data.objects.new(name, sun); sc.collection.objects.link(so); so.rotation_euler = rot
