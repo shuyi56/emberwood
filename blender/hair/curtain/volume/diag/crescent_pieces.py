@@ -4,6 +4,9 @@ src,out=sys.argv[1],sys.argv[2]; NL=int(sys.argv[3])
 R=0.072; LMAX=0.112; ZB=-0.050; ZLOW=-0.110; YF=0.020
 HALF=0.0065   # half a piece: curtain.jpg's chest creases every 10-16 mm, median 13 (v20, MEASURED)
 TIP=0.0011    # the circled lock's tip spread (John's invariant)
+MIDFIX=len(sys.argv)>4 and sys.argv[4]=='mid'   # John reverted the middle changes ("revert keep those locks"): off by default
+DROP_TOP=int(sys.argv[5]) if len(sys.argv)>5 else 1   # "but not the one above": the topmost crescent left unrolled
+DROP_Z=-0.115
 MID_GAP=0.008 # no roll crosses within this of the middle (about one piece's half-width plus a little; EXPERIMENTAL)
 MID_X=0.060   # John: "too many locks in the middle": inside this |x| a piece is up to MID_SCALE x wider (EXPERIMENTAL)
 MID_SCALE=2.5
@@ -28,8 +31,14 @@ for i,g in enumerate(G):
     for _ in range(40):
         a=(sl[j0:]-sl[j0])/Rk
         q2[j0:]=q[j0]+Rk*np.sin(a)[:,None]*t0+Rk*(1-np.cos(a))[:,None]*nrm
-        if np.min(sx*q2[j0:,0]) >= MID_GAP: break
+        if not MIDFIX or np.min(sx*q2[j0:,0]) >= MID_GAP: break
         Rk*=1.15
+    # "not the one above": the topmost crescent, the dense grey band that reaches the middle (within 20 mm of it) above
+    # DROP_Z (measured: 158 guides cross the middle at z -90..-110, the next band at -130), is left hanging as combed
+    if DROP_TOP:
+        kx=int(np.argmin(np.abs(q2[j0:,0])))+j0
+        if abs(q2[kx,0])<0.020 and q2[kx,2]>DROP_Z:
+            continue
     rolled[i]=[q2,j0,ok,sl]
 keys=list(rolled); side=np.array([np.sign(rolled[k][0][0,0]) for k in keys])
 info=[]
@@ -57,7 +66,7 @@ for s in (-1,1):
         rms=lambda X,Y: np.linalg.norm((X-Y).reshape(-1,8,3),axis=2).mean(1)
         # a piece's spacing widens toward the middle (by the mean |x| of its roll)
         mx=np.array([np.mean(np.abs(rolled[k][0][rolled[k][1]:,0])) for k in ks])
-        sp=2*HALF*(1+(MID_SCALE-1)*np.clip(1-mx/MID_X,0,1))
+        sp=2*HALF*(1+(MID_SCALE-1)*np.clip(1-mx/MID_X,0,1)) if MIDFIX else np.full(len(ks),2*HALF)
         dmin=np.minimum(rms(S,S[A][None]),rms(S,S[B][None]))
         while (dmin/sp).max()>=1.0:
             m=int(np.argmax(dmin/sp)); pick.append(m); dmin=np.minimum(dmin,rms(S,S[m][None]))
@@ -65,7 +74,14 @@ for s in (-1,1):
       while len(pick)<NL:
         dd=np.min(np.linalg.norm(S[:,None]-S[pick][None],axis=2),axis=1); pick.append(int(np.argmax(dd)))
     _,cj=cKDTree(S[pick]).query(S)  # (Euclidean on the stacked points: the same order as the RMS for near paths)
+    # the pieces' crescents from the top: the DROP_TOP highest that reach the middle (tip within 30 mm of it) are left
+    # hanging as combed, unrolled
+    drop=set()
     for p in range(len(pick)):
+        if p in drop:
+            for k in [ks[m] for m in range(len(ks)) if cj[m]==p]:
+                G[k]=d['guides'][k]
+            info.append((s,p,-1,0.0)); continue
         mem=[ks[m] for m in range(len(ks)) if cj[m]==p]; c=ks[pick[p]]
         qc,jc,_,slc=rolled[c]
         for k in mem:
