@@ -12,19 +12,25 @@ def field_dir(p):
     ev = to3d(s, v + 0.04) - to3d(s, v - 0.04); ev -= (ev @ es) * es; ev /= np.linalg.norm(ev)
     nn = project(p)[1]; up = np.cross(nn, np.array([1.0, 0, 0])); up = up if up[1] > 0 else -up; up /= np.linalg.norm(up)
     a = math.radians(body_angle(s)); dl = math.cos(a) * es - math.sin(a) * ev
-    w = 1 - ss(5.0, 10.0, s); d = w * up + (1 - w) * dl; d -= (d @ nn) * nn; return d / np.linalg.norm(d)
+    w = 1 - ss(5.0, 10.0, s); d = w * up + (1 - w) * dl
+    # v50 edge pull (John: 'close end should feel more attraction to its sides'): near the top and bottom edges the hair turns
+    # to run along that edge, strongest at the head and easing out by the peak. EXPERIMENTAL: pull band 30 % of the height.
+    vr = _SV[_kd.query(p)[1]][1]; de = min(vr, 1 - vr); g = (1 - ss(0.0, 0.30, de)) * (0.85 - 0.45 * ss(6.0, 20.0, s))
+    edge = es if vr < 0.5 else es; d = d / np.linalg.norm(d); d = (1 - g) * d + g * edge
+    d -= (d @ nn) * nn; return d / np.linalg.norm(d)
 def trace_len(p, Lh, n=12):
     out = [p]
     for _ in range(n): out.append(project(out[-1] + field_dir(out[-1]) * Lh / n)[0])
     return out
 rng = np.random.default_rng(3); hairs = []
-while len(hairs) < 450:
+while len(hairs) < 800:
     s0 = rng.uniform(1.5, Ltot * 0.98); v0 = rng.uniform(0.02, 0.98)
     if rng.uniform() > 0.55 + 0.45 * v0: continue          # denser low in the brow
-    Lh = float(np.interp(s0 / Ltot, [0, 0.12, 0.35, 0.8, 1], [5, 5.5, 8, 7, 5.5])) * rng.uniform(0.85, 1.1)
+    if s0 / Ltot > 0.8 and rng.uniform() > 1 - 0.6 * ss(0.8, 1.0, s0 / Ltot): continue   # tail thins out to a combed point
+    Lh = float(np.interp(s0 / Ltot, [0, 0.12, 0.35, 0.8, 1], [5, 5.5, 8, 6.5, 4.0])) * rng.uniform(0.85, 1.1)
     P3 = trace_len(to3d(s0, v0), Lh); pts = []
     for k, q0 in enumerate(P3):
         t = k / (len(P3) - 1); q, nn = project(q0)
-        lift = 0.06 + 0.25 * math.sin(math.pi * t ** 0.7) * (1 - 0.3 * t); pts.append(((q + lift * nn) * MM).tolist())
+        lift = 0.05 + 0.18 * math.sin(math.pi * t ** 0.7) * (1 - 0.3 * t); pts.append(((q + lift * nn) * MM).tolist())
     hairs.append(pts)
-json.dump(hairs, open('hairs_v49.json', 'w')); print(len(hairs), 'hairs')
+json.dump(hairs, open('hairs_v50.json', 'w')); print(len(hairs), 'hairs')
