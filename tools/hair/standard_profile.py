@@ -53,6 +53,8 @@ PART_PUSH = 1.5                   # DRAFT (part_lift NAT_LAT): the push to the s
 PART_BACK = (-0.1, 0.45)          # DRAFT (part_lift PART['back']): the part fades out behind the crown (U_y)
 BACK_PUSH = 0.6                   # DRAFT (part_lift): behind the crown, the push back
 FACE_TH = 0.95                    # DRAFT (part_lift NAT_FACE_TH): rad round the head, the face's edge
+FACE_SPREAD = 0.9                 # DRAFT: the band behind the face's edge the front hair fans over, rad (0.95 to 1.85:
+                                  # to just behind the ear at 1.57), in root order (no crossing, as lambda)
 COMB_IN_MM = 12.0                 # DRAFT: the root's growth direction handed over to the comb over this length
 SMOOTH_MM = 6.0                   # TOOL: path smoothing (Gaussian, mm); well under the 45 mm bending length
 SMOOTH_IN_MM = 8.0                # TOOL: the smoothing grows in over this, so the root keeps its exit direction
@@ -127,6 +129,12 @@ def stage_guides(head, F, R, level, length_mm):
         side = 1.0 if r[0] >= SF.AXIS[0] else -1.0
         U = SF.unit(r - SF.CENTRE)
         wl = 1 - SF.sm(PART_BACK[0], PART_BACK[1], np.array([U[1]]))[0]     # behind the crown: no part, combed back
+        # where this hair may start to hang: hair rooted in front of the face's edge goes round past it, ranked by
+        # how far forward it is rooted (the furthest forward lands furthest back), so the front hair fans over a band
+        # behind the face's edge in root order instead of piling on one line (round 1: every front root hung at
+        # exactly FACE_TH, an 11-12 mm streak behind the ear; John 2026-12-12)
+        th0 = abs(float(SF.theta(r[None])[0]))
+        th_t = FACE_TH + FACE_SPREAD * max(0.0, 1 - th0 / FACE_TH) if th0 < FACE_TH else FACE_TH
         q = r.copy()
         base, nrm = [q], [R['N'][k]]
         s = 0.0
@@ -139,7 +147,7 @@ def stage_guides(head, F, R, level, length_mm):
                 thq = SF.theta(q[None])[0]
                 ra = SF.sm(0.12, 0.28, np.array([np.hypot(q[0] - SF.AXIS[0], q[1] - SF.AXIS[1])]))[0]
                 tx, ty = (1 - ra) + ra * np.cos(thq), ra * np.sin(thq)
-                pw = side * PART_PUSH * wl * (1 - SF.sm(FACE_TH, FACE_TH + 0.3, np.array([abs(thq)]))[0] * ra)
+                pw = side * PART_PUSH * wl * (1 - SF.sm(th_t, th_t + 0.3, np.array([abs(thq)]))[0] * ra)
                 comb = np.array([pw * tx, pw * ty + BACK_PUSH * (1 - wl), -1.0])
                 comb /= np.linalg.norm(comb)
                 c = SF.sm(0.0, COMB_IN_MM, np.array([s]))[0]
@@ -150,7 +158,7 @@ def stage_guides(head, F, R, level, length_mm):
                 U = SF.unit(q2 - SF.CENTRE)
                 q2 = surf.point(U[None])[0]
                 nq2 = surf.normals(U[None])[0]
-                past_face = q2[1] > SF.AXIS[1] or abs(SF.theta(q2[None])[0]) > FACE_TH
+                past_face = (q2[1] > SF.AXIS[1] and th0 >= FACE_TH) or abs(SF.theta(q2[None])[0]) > th_t
                 if nq2[2] < HANG_NZ and s > 5 and past_face:
                     hanging = True
                     hn = np.array([nq2[0], nq2[1], 0.0]); hn /= max(np.linalg.norm(hn), 1e-9)
@@ -321,7 +329,7 @@ def main():
     G, M = SC.cached(cache, 'guides', (hk, SC.arr_key(R['P']), a.level, a.length_mm, T_NAT_MM, BRUSH_R_MM, LIFT_ZONE_NZ,
                                         SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM, HANG_NZ, END_Z,
                                         SC.src_key(inspect.getsource(stage_guides)), SC.src_key(inspect.getsource(lift_curve)),
-                                        SC.src_key(inspect.getsource(level_TL)), PART_PUSH, PART_BACK, BACK_PUSH, FACE_TH,
+                                        SC.src_key(inspect.getsource(level_TL)), PART_PUSH, PART_BACK, BACK_PUSH, FACE_TH, FACE_SPREAD,
                                         COMB_IN_MM, SMOOTH_MM, SMOOTH_IN_MM, CLEAR_MM),
                      lambda: stage_guides(a.head, F, R, a.level, a.length_mm))
     rep = gauges(F, R, G, M, a.head)
