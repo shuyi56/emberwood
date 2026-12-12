@@ -182,6 +182,7 @@ def correspondences(t, skull):
         if k is None: continue
         q, n = B[k], BN[k]
         if name == 'Rhinion': n = np.array([0.0, 0.25, 1.0]) / np.linalg.norm([0.0, 0.25, 1.0])      # (the dorsum's normal: the slab's own corner normal is noisy)
+        elif how == 'front' and a == 0.0: n = n * [0, 1, 1] / np.linalg.norm(n[1:])      # (a midline landmark is probed in the midline plane: Labrale inferius's bone normal leaned 31 degrees sideways)
         th = first_hit(V, F, q, n)
         pegs.append((name, mu, sd, q, n))
         if th is None: continue
@@ -238,6 +239,7 @@ def warp(t, cp):
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
     V3, seat = seat_eyes(V2, t['F'], L)      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
+    V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips
     return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)))
 
 
@@ -260,7 +262,9 @@ def seat_eyes(V, F, L):
         dist = np.linalg.norm(V - c, axis=1) - GLOBE_R; need = MARGIN_GAP + (LID_THICK[0] - MARGIN_GAP) * np.clip(g / LID_THICK[1], 0, 1)
         u = np.zeros(len(V)); fixed = np.zeros(len(V), bool)
         # the margin on the globe, in and out, between the corners; at the corners (caruncle, lateral angle) only out
-        xs = V[mg, 0] * sx; lo, hi = xs.min() + 3.0, xs.max() - 2.0; mid = (xs > lo) & (xs < hi)
+        # (the outer corner too: the lateral canthal tendon holds the lids' corner on the globe; only the inner corner,
+        #  where the caruncle sits in the lacrimal lake, stays free. Render #453 showed a dark gap at the outer corner)
+        xs = V[mg, 0] * sx; lo = xs.min() + 3.0; mid = xs > lo
         u[mg[mid]] = need[mg[mid]] - dist[mg[mid]]; u[mg[~mid]] = np.maximum(0, need[mg[~mid]] - dist[mg[~mid]]); fixed[mg] = True
         push = near & (g < 1e8) & (dist < need) & ~fixed; u[push] = need[push] - dist[push]; fixed[push] = True
         # the rest of the region follows smoothly; zero at the region's edge (g past 14 mm)
@@ -274,6 +278,67 @@ def seat_eyes(V, F, L):
         report['right' if sx > 0 else 'left'] = dict(margin_gap_min=round(float(d2.min()), 2), margin_gap_median=round(float(np.median(d2)), 2), margin_gap_max=round(float(d2.max()), 2),
                                                      skin_inside_ball=int((np.linalg.norm(V[near] - c, axis=1) < GLOBE_R - 0.01).sum()), largest_move=round(float(np.abs(u[m]).max()), 2))
     return V, report
+
+
+LIPS = dict(
+    philtrum=11.7,     # philtrum width cph-cph, mm: women and men 20 to 29, 11.71 (SD 1.35), PMC7984336 table 3 (Skin Res Technol 2021)
+    upper=7.5,         # upper vermilion height at the midline, as built (the same table: 8.10, SD 1.40, at 20 to 29)
+    lower=9.5,         # lower vermilion height at the midline, as built (the same table: 9.79, SD 1.56)
+    bow=1.0,           # PROVISIONAL: the Cupid's bow, how far each peak (at the philtrum's columns) rises above the midline dip, mm
+    column=0.8,        # PROVISIONAL: the philtrum's columns, ridge height mm
+    column_top=3.5,    # PROVISIONAL: half the columns' spacing where they meet the nose (they converge upward)
+    roll=0.4,          # PROVISIONAL: the white roll along the upper vermilion border, ridge height mm
+    taper=0.7,         # EXPERIMENTAL: how the vermilion height falls to nothing at the corners, h = peak (1 - s^2)^taper
+)
+
+
+def sculpt_lips(V, F, L, J):
+    """replace the creator face's lip mass (a band of even height out to the corners) with lips shaped from the measured
+    outline: the vermilion heights at the midline, the Cupid's bow peaks over the philtrum's columns, both lips tapering
+    to nothing at the corners (MOUTH_W), the philtrum's columns rising to the nose. The mass is measured against a
+    smoothed face (the lips relaxed away) and moved along the normal (John 2026-12-11: the lips looked massive)"""
+    P = LIPS; V = V.copy(); E = edges(F); n = len(V); M = TM.mouth_parts(L, J); half = MOUTH_W / 2
+    reg = (np.abs(V[:, 0]) < half + 20) & (V[:, 1] > M['stomion'][1] - 30) & (V[:, 1] < M['stomion'][1] + 36) & (V[:, 2] > 70)
+    inner = (np.abs(V[:, 0]) < half + 11) & (V[:, 1] > M['stomion'][1] - 19) & (V[:, 1] < M['stomion'][1] + 26) & (V[:, 2] > 70)
+    Er = E[reg[E[:, 0]] & reg[E[:, 1]]]; cnt = np.zeros(n); np.add.at(cnt, Er[:, 0], 1); np.add.at(cnt, Er[:, 1], 1); B = V.copy()
+    for _ in range(400):
+        acc = np.zeros_like(V); np.add.at(acc, Er[:, 0], B[Er[:, 1]]); np.add.at(acc, Er[:, 1], B[Er[:, 0]]); B[inner] = acc[inner] / np.maximum(cnt[inner], 1)[:, None]
+    N = tri_normals(V, F); C = ((V - B) * N).sum(1)
+    # the lips' parting: where the mass is least, column by column
+    x, y = V[:, 0], V[:, 1]; ax = np.abs(x); ys = np.full(n, M['stomion'][1])
+    for xc in np.arange(0, half + 1, 1.0):
+        m = inner & (np.abs(ax - xc) < 0.6) & (np.abs(y - M['stomion'][1]) < 4)
+        if m.any(): ys[(np.abs(ax - xc) < 0.5)] = y[m][np.argmin(C[m])]
+    ys = np.where(ax > half, ys, ys)
+    # the outline
+    pk = P['philtrum'] / 2; s_ = np.clip((ax - pk) / (half - pk), 0, 1)
+    hu = np.where(ax < pk, P['upper'] + P['bow'] * (ax / pk) ** 2, (P['upper'] + P['bow']) * (1 - s_ ** 2) ** P['taper'])
+    hl = P['lower'] * np.clip(1 - (ax / half) ** 2, 0, 1) ** P['taper']
+    tap_u = np.sqrt(np.clip(hu / (P['upper'] + P['bow']), 0, 1)); tap_l = np.sqrt(np.clip(hl / P['lower'], 0, 1))
+    up = y - ys; dn = ys - y; T = np.zeros(n)
+    # the profile across each lip is the midline's own, as built (in range: Farkas lip heights, the pegs), mapped to each
+    # column's outline: t = 0 at the parting, 1 at the vermilion border, beyond 1 the skin lip
+    tu = up / np.maximum(hu, 1e-3); tl = dn / np.maximum(hl, 1e-3)
+    mid = inner & (ax < 1.0); tq = np.linspace(0, 3.0, 61)
+    def profile(t_mid, h0):
+        out = []
+        for a in tq:
+            m = mid & (np.abs(t_mid - a) < 0.6 / h0)
+            out.append(np.median(C[m]) if m.any() else 0.0)
+        return np.array(out)
+    pu = profile(tu, P['upper']); pl = profile(tl, P['lower'])
+    T += np.where(up >= 0, np.interp(np.clip(tu, 0, 3), tq, pu) * tap_u, 0)
+    T += np.where(dn > 0, np.interp(np.clip(tl, 0, 3), tq, pl) * tap_l, 0)
+    X = P['roll'] * tap_u * np.exp(-((up - hu) / 0.8) ** 2) * (up > 0)      # (the details laid on top: roll, columns)
+    # the philtrum's columns: from the bow's peaks up to the nose, converging
+    top = ys + hu + 0; sn_y = M['stomion'][1] + UPPER_LIP; f = np.clip((y - (ys + P['upper'])) / max(sn_y - M['stomion'][1] - P['upper'], 1), 0, 1)
+    colx = pk + (P['column_top'] - pk) * f; X += np.where((f > 0) & (f < 1), P['column'] * np.exp(-((ax - colx) / 1.4) ** 2) * np.sin(np.pi * np.clip(f * 1.1, 0, 1)) ** 0.5, 0)
+    # blend: the new mass inside the lips' zone, the old outside it
+    zone = np.clip((half + 8 - ax) / 6, 0, 1) * np.clip((up + hl + 10) / 4, 0, 1) * np.clip((sn_y - y) / 3, 0, 1) * inner
+    w = zone * np.clip((ax - 1.0) / 4.0, 0, 1)      # (the midline kept exactly as built: its profile and pegs are in range)
+    new = C * (1 - w) + T * w + X * zone
+    V[inner] = (B + N * new[:, None])[inner]
+    return V, dict(mouth_width=MOUTH_W, philtrum=P['philtrum'], upper=P['upper'], lower=P['lower'], largest_move=round(float(np.abs(new - C)[inner].max()), 2))
 
 
 def laplacian(n, F):
@@ -355,7 +420,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, sorted(LIPS.items()), REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
