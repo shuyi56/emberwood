@@ -1,0 +1,13 @@
+#!/bin/bash
+# usage: build_page.sh [GUIDE_FACE.npz]  -> face-creator.html
+# The Face Creator built around the Blender head (John 2026-12-11: "rebuild face creator model around this new model").
+# 1. the page of commit 6270139, the version the Blender head was built from (its Warden is the guide head, vertex for vertex);
+# 2. clean skin: no dirt, oil, spots or pore mottling by default (apply-clean-skin.py);
+# 3. the Blender head under every face, and the studio light (apply-blender-head.py, table blender-head/blender_head.json).
+# With GUIDE_FACE.npz (python3 blender/face/guide_face.py SKULL_DIR OUT) the table is rewritten from it first.
+set -e; cd "$(dirname "$0")"
+[ -n "$1" ] && python3 blender_head.py "$1" blender-head/blender_head.json
+git show 6270139:tools/face-creator/face-creator.html > face-creator.html
+python3 apply-clean-skin.py face-creator.html
+python3 apply-blender-head.py face-creator.html blender-head/blender_head.json
+python3 apply-strands.py face-creator.html
