@@ -14,24 +14,38 @@ import scalp_field as SF, stage_cache as SC, stack_field as SFD  # noqa
 MM = SF.MM
 
 
-def flatten(X, surf):
-    """Nodes moved onto one surface, so hair stacked at any height over a place counts there: over the head radially
-    onto the skin, below the head (z < NECK_Z) onto a cylinder of the head's side radius round its axis."""
+def flatten(X, surf, hang):
+    """Nodes moved onto the surface the hair lies on, so hair stacked at any height over a place counts there. Nodes on
+    the head go radially onto the skin. Hanging nodes (hang True: the guide's course is plumb from there on) go onto
+    the hang's own sheet: the median radius round the head's axis of all hanging nodes at that angle (0.1 rad bins).
+    (Round 1 cut the two at z 0.3 instead: hair hanging 0.43 HH out was pressed onto the 0.34 HH neck just above the
+    cut, which read 20% denser, a hot band at the jaw that is not in the hair; John 2026-12-12.)"""
     Q = surf.point(SF.unit(X - SF.CENTRE))
-    lo = X[:, 2] < NECK_Z
-    v = X[lo, :2] - np.array(SF.AXIS); v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
-    Q[lo] = np.c_[SF.AXIS[0] + SIDE_R * v[:, 0], SF.AXIS[1] + SIDE_R * v[:, 1], X[lo, 2]]
+    v = X[:, :2] - np.array(SF.AXIS); rho = np.linalg.norm(v, axis=1); v /= np.maximum(rho, 1e-9)[:, None]
+    th = SF.theta(X); b = np.floor((th + np.pi) / 0.1).astype(int)
+    rmed = np.zeros(b.max() + 2)
+    for k in np.unique(b[hang]):
+        rmed[k] = np.median(rho[hang & (b == k)])
+    h = hang
+    Q[h] = np.c_[SF.AXIS[0] + rmed[b[h]] * v[h, 0], SF.AXIS[1] + rmed[b[h]] * v[h, 1], X[h, 2]]
     return Q
 
 
-NECK_Z = 0.3
-SIDE_R = 0.41   # MEASURED on head-v14 guides: the hang's median radius round the axis below z 0.2 (HH)
+def hanging(G, cos_plumb=0.97):
+    """Per node: True from where the guide's course stays plumb to its end."""
+    out = []
+    for g in G:
+        t = np.diff(g, axis=0); t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+        down = np.r_[t[:, 2] < -cos_plumb, True]
+        tail = np.flip(np.cumprod(np.flip(down))).astype(bool)
+        out.append(tail)
+    return np.concatenate(out)
 
 
 def node_density(G, hpg, surf):
     from scipy.spatial import cKDTree
     X = np.concatenate(G); gid = np.concatenate([np.full(len(g), k) for k, g in enumerate(G)])
-    t = cKDTree(flatten(X, surf))
+    t = cKDTree(flatten(X, surf, hanging(G)))
     out = np.zeros(len(X))
     for i, nb in enumerate(t.query_ball_point(t.data, SFD.R_MM * MM)):
         out[i] = len(set(gid[nb])) * hpg / (2 * SFD.R_MM)
@@ -44,7 +58,7 @@ def main():
     a = ap.parse_args()
     F, R, G, M, hpg = SFD.load(a.out, a.level)
     surf = SF.Surface(SF.load_head(a.head))
-    D, gid = SC.cached(os.path.join(a.out, 'cache'), 'density-' + a.level, (SC.arr_key(*G), hpg, SFD.R_MM, SFD.PACKING, NECK_Z, SIDE_R, 2),
+    D, gid = SC.cached(os.path.join(a.out, 'cache'), 'density-' + a.level, (SC.arr_key(*G), hpg, SFD.R_MM, SFD.PACKING, SC.src_key(open(__file__).read())),
                        lambda: node_density(G, hpg, surf))
     # scalp painted by the flux over it: nearest node within 8 mm, else 0
     from scipy.spatial import cKDTree
