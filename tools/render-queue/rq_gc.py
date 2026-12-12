@@ -51,6 +51,7 @@ What goes (each rule keeps anything referenced; see "Kept" below):
 Nightly cap: at most --cap-mb (CAP_MB) and --cap-items per plan, oldest first; the rest is listed as "over the nightly
 cap" and goes on a later night. A list over CAP_SHARE of the whole folder is refused, nothing deleted.
 Kept, whatever its age:
+  * every path in cleanup/keep.txt (one per line, relative to the root; threads add live inputs there)
   * anything named in rejections.jsonl, in a pending, rendering or conflict request, in a text file of the project
     folder outside render-queue/, in the repo (main and every pushed branch), or in a --refs file
   * every final result of main's current commit, the newest result of each thread's view command, and the newest
@@ -765,6 +766,9 @@ def main():
         sys.exit('--apply is gone: it computed its own list. Run with --plan FILE, read the list, then --apply-plan FILE.')
     root = os.path.abspath(a.root)
     rq = os.path.abspath(a.rq or os.path.join(root, 'render-queue'))
+    keep = os.path.join(root, 'cleanup', 'keep.txt')   # files threads asked to keep: one path per line, relative to root
+    if os.path.exists(keep):
+        a.hold += [os.path.join(root, l.split('#')[0].strip()) for l in open(keep) if l.split('#')[0].strip()]
     now = time.time()
     global MERGED_GRACE_H
     if a.merged_grace_h is not None:

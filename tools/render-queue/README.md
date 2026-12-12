@@ -531,5 +531,5 @@ queue nightly tuning" scheduled task (3:47 AM Toronto, after the 2:41 AM sheet s
 `--apply-plan` of exactly that list. The manifest is `stats/gc-<date>.md` and `.json`. The rules and what is always
 kept are in the script's docstring. Since 2026-12-11 it also takes old work and stale caches (old data versions,
 iteration folders, commit snapshot folders, superseded stage cache runs), only after `STALE_DAYS` (3) untouched, and
-at most `CAP_MB` (1500 MB) and `CAP_ITEMS` per night, oldest first. Hold a working thread's folder with `--hold PATH`.
+at most `CAP_MB` (1500 MB) and `CAP_ITEMS` per night, oldest first. Hold a working thread's folder with `--hold PATH`; live inputs go in `cleanup/keep.txt` and are never deleted.
 uploads/ is never touched by the nightly run.
