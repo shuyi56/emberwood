@@ -523,3 +523,13 @@ Feature branches carry code only. Keep `blender/ranger/ranger-blender.png`, `ble
 `public/models/ranger.glb` at main's version (`git checkout origin/main -- <those files>`), so a merge never
 conflicts on binaries and no one re-renders after a rebase. The daily run refreshes them on `main` through a
 pull request from the render-queue thread, which John merges.
+
+## Garbage collection
+
+`rq_gc.py` cleans the shared project folder and the queue's results. It runs every night as step 6 of the "Render
+queue nightly tuning" scheduled task (3:47 AM Toronto, after the 2:41 AM sheet slot): one `--plan`, read, then one
+`--apply-plan` of exactly that list. The manifest is `stats/gc-<date>.md` and `.json`. The rules and what is always
+kept are in the script's docstring. Since 2026-12-11 it also takes old work and stale caches (old data versions,
+iteration folders, commit snapshot folders, superseded stage cache runs), only after `STALE_DAYS` (3) untouched, and
+at most `CAP_MB` (1500 MB) and `CAP_ITEMS` per night, oldest first. Hold a working thread's folder with `--hold PATH`; live inputs go in `cleanup/keep.txt` and are never deleted.
+uploads/ is never touched by the nightly run.
