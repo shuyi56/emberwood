@@ -6,7 +6,7 @@ import numpy as np, json
 from scipy.interpolate import UnivariateSpline
 exec(open('field.py').read().split('NV = 9')[0])
 R = 5.85
-low = []; stop = []
+low = []; stop = []; walked_ = []
 for i, p in enumerate(T):
     q = p.copy(); t = tg[i]; walked = 0.0; st = 0.1; hit = False
     while walked < h[i]:
@@ -14,9 +14,25 @@ for i, p in enumerate(T):
         q2 = project(q + dd * st)[0]
         if project(q2)[1][2] < 0.6: hit = True; break
         q = q2; walked += st
-    low.append(q); stop.append(hit)
+    low.append(q); stop.append(hit); walked_.append(walked)
 low = np.array(low)
-w = np.minimum(np.clip(S / 3.0, 0, 1), np.clip((Ltot - S) / 9.0, 0, 1)); w = w * w * (3 - 2 * w)      # pull the lower line onto the top line: 3 mm at the inner tip, a 9 mm taper at the tail
+# v60 (John: "fix the triangular look"): where the walk down meets the ridge's underside (stations 2 to 23, normals
+# facing down, n_y -0.71 to -0.76), the head lost up to 4 mm of its width and the brow ran to a spike. The head is
+# the broadest part (PMC7982014 Table 1), so the shortfall is taken upward: the top line is walked up the skin by it,
+# then faired. The lower line stays on the ridge's edge.
+short = np.clip(h - np.array(walked_), 0, None); short = np.convolve(np.r_[[short[0]] * 4, short, [short[-1]] * 4], np.ones(9) / 9, 'valid')
+short[S > Ltot - 9] = 0      # (the tail keeps its taper)
+top = []
+for i, p in enumerate(T):
+    q = p.copy(); t = tg[i]; wk = 0.0; st = 0.1
+    while wk < short[i]:
+        n = project(q)[1]; tt = t - (t @ n) * n; tt /= np.linalg.norm(tt); q = project(q - down_dir(q, tt) * st)[0]; wk += st
+    top.append(q)
+top = np.array(top); spt = [UnivariateSpline(S, top[:, k], k=3, s=len(S) * 0.15 ** 2) for k in range(3)]
+top = np.array([project(np.array([c(x) for c in spt]))[0] for x in S]); top[0] = T[0]; top[-1] = T[-1]
+print('top line raised by up to %.1f mm at s %.1f' % (short.max(), S[np.argmax(short)]))
+T0 = T; T = top
+w = np.clip((Ltot - S) / 9.0, 0, 1); w = w * w * (3 - 2 * w)      # v60: the inner end's round cap comes from the profile h, so no extra pull there; a 9 mm taper at the tail      # pull the lower line onto the top line: 3 mm at the inner tip, a 9 mm taper at the tail
 low = T + (low - T) * w[:, None]
 u = S; sp = [UnivariateSpline(u, low[:, k], k=3, s=len(u) * 0.15 ** 2) for k in range(3)]
 low = np.array([project(np.array([c(x) for c in sp]))[0] for x in u]); low[0] = T[0]; low[-1] = T[-1]

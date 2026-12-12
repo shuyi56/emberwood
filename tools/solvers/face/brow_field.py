@@ -25,7 +25,12 @@ _Hst = np.array(L['stations']['head']) / MM; s_ext = S[np.argmin(np.linalg.norm(
 # the measured profile runs over the rest of the brow as before. EXPERIMENTAL: 1 mm point, smoothstep growth.
 _fr = np.clip((S - s_ext) / max(Ltot - s_ext, 1e-6), 0, 1)
 _g = np.clip(S / max(s_ext, 1e-6), 0, 1); _g = _g * _g * (3 - 2 * _g)
-h = np.where(S < s_ext, 1.0 + (6.5 - 1.0) * _g, np.interp(_fr, fk, hk))
+# v60 (John: "fix the triangular look"): the head is the brow's broadest part and the taper starts at the arch
+# (PMC7982014 Table 1: head "the broadest, most medial part"; arch "where the brow starts to taper toward the tail").
+# The extension grew from a 1 mm point, so the brow ran to a spike at the inner end: it now holds the head's full
+# 6.5 mm and ends in a round cap (a half circle of the head's half width).
+CAP = 6.5 / 2; _c = np.clip(S / CAP, 0, 1)
+h = np.where(S < s_ext, 6.5 * np.sqrt(np.clip(1 - (1 - _c) ** 2, 0, 1)), np.interp(_fr, fk, hk))
 # frames along the top line: t toward the tail, d down the skin square to t
 tg = np.gradient(T, axis=0); tg /= np.linalg.norm(tg, axis=1)[:, None]
 def down_dir(p, t):
