@@ -67,7 +67,10 @@ def align(g, pegs):
     return dict(pitch=best[1], scale=best[2], cost=best[0], c0=c0, c1=c1, cost_unaligned=cost(0.0, 1.0))
 
 
-WARP_SMOOTH = float(os.environ.get('GUIDE_SMOOTH', '10'))   # EXPERIMENTAL: the smoothing-spline weight. 0 passes through every peg exactly, which dents the
+WARP_SMOOTH = float(os.environ.get('GUIDE_SMOOTH', '30'))   # John 2026-12-11 "gentle warp". At 10 one peg (Sub canina, 3.6 mm out at one point 20 mm
+                       # from the midline while its neighbours asked 0.4) raised a ridge from the mouth corner down the chin; at 30 the
+                       # pegs steer only the broad shape (bend added beside the chin 0.05 deg/mm against 0.14; face points bent more
+                       # than 1 deg/mm over the master 13 against 72; pegs within one SD 15 of 30, within two 27). EXPERIMENTAL weight. 0 passes through every peg exactly, which dents the
                        # guide's surface at each peg (preview 2026-12-11: dimples on the forehead, lower lip and cheeks, because the
                        # pegs are single points 10 to 30 mm apart asking for moves of up to 6 mm that their neighbours do not share).
                        # Each peg is allowed its own tolerance, weighted by its SD squared (De Greef 2006), so a peg the population
