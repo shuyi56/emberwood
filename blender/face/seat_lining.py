@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""The lids' lining laid on the eyeball (John 2026-12-12: "make the eye wider and occupy more of the volume, too much
+empty space").
+
+Measured on Blender's front render (skull_build request 480, 12.8 px per mm at the 61.1 mm pupil distance): the lid
+opening is 28 mm wide, which is right (Packiriswamy et al. 2012: palpebral fissure 29.6 mm at a 63.6 mm pupil distance,
+28.4 mm at ours). The inner corner sits 14.2 mm in from the pupil (norm 14.8 mm). Inside that opening the white of the
+eye shows over only 18.6 mm. Pink lining fills the last 7 mm on the inner side and 2.5 mm on the outer side. That
+lining is the creator's old wet surface and inner-corner web, made for its lid-hugging globe; it stands up to 4 mm in
+front of the 24.2 mm sphere.
+
+In the living eye the conjunctiva lines the globe and the back edge of each lid margin rests on it. The only tissue
+inside the opening that stands proud of the globe is the caruncle, about 3 mm broad (Nature Eye 2009, eye2008316:
+"about 5 mm high and 3 mm broad"). So every skin point that faces the eyeball's centre (the segment from the point to
+the centre crosses no other skin) and stands outside the globe is moved along its ray onto the globe, 0.05 mm proud.
+Points in the last 3 mm before the inner corner (the caruncle) are left as they are, with a 1.5 mm blend.
+
+    python3 blender/face/seat_lining.py GUIDE_FACE.npz OUT.npz
+"""
+import os, sys
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+R_GLOBE = 12.1        # Bekerman, Gottlieb and Vaiman 2014 (as face_pegs.GLOBE_R)
+PROUD = 0.05          # the tear film between lining and globe, mm (PROVISIONAL)
+CARUNCLE = 3.0        # its breadth, mm (Nature Eye 2009)
+BLEND = 1.5           # mm over which the caruncle keeps its own shape (EXPERIMENTAL)
+EXCESS = 5.0         # the most a lining point stands in front of the globe (the inner-corner web, 4.4 mm measured); more is a lid margin, mm
+SMOOTH = 6           # passes of neighbour averaging on the displacement, so the moved lining joins its rim without a step
+REACH = 8.0           # only points within this of the globe's surface are lining candidates, mm
+
+
+def _crosses(T, a, b):
+    """True where the segment a -> b (b the same point for all) crosses a triangle of T, for each row of a"""
+    A, e1, e2 = T[:, 0], T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]; out = np.zeros(len(a), bool)
+    for k, o in enumerate(a):
+        d = b - o; L = np.linalg.norm(d); d = d / L; h = np.cross(d, e2); det = (e1 * h).sum(1); ok = np.abs(det) > 1e-12
+        f = 1 / np.where(ok, det, 1); s = o - A; u = f * (s * h).sum(1); q = np.cross(s, e1); v = f * (q @ d); t = f * (e2 * q).sum(1)
+        out[k] = (ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-4) & (t < L - 1e-4)).any()
+    return out
+
+
+def _ray_any(T, a):
+    """True where the ray from a toward the viewer (+z) hits a triangle of T"""
+    A, e1, e2 = T[:, 0], T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]; d = np.array([0, 0, 1.0]); h = np.cross(d, e2); det = (e1 * h).sum(1); ok = np.abs(det) > 1e-12
+    f = 1 / np.where(ok, det, 1); out = np.zeros(len(a), bool)
+    for k, o in enumerate(a):
+        s = o - A; u = f * (s * h).sum(1); q = np.cross(s, e1); v = f * (q @ d); t = f * (e2 * q).sum(1)
+        out[k] = (ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-4)).any()
+    return out
+
+
+def _smooth(disp, F, idx, n):
+    """average the displacement over mesh neighbours n times, only inside a 2-ring of the moved points"""
+    E = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]; E = np.r_[E, E[:, ::-1]]
+    zone = np.zeros(len(disp), bool); zone[idx] = True
+    for _ in range(2): zone[E[zone[E[:, 0]], 1]] = True
+    keep = disp.copy()
+    for _ in range(n):
+        acc = np.zeros_like(disp); cnt = np.zeros(len(disp)); np.add.at(acc, E[:, 0], disp[E[:, 1]]); np.add.at(cnt, E[:, 0], 1)
+        avg = acc / np.maximum(cnt, 1)[:, None]; disp = np.where(zone[:, None], 0.5 * disp + 0.5 * avg, disp)
+    return disp
+
+
+def seat(V, F, ec, report=None):
+    V = V.copy(); rep = {}
+    for side in (1, -1):
+        c = ec * [side, 1, 1]; D = V - c; d = np.linalg.norm(D, axis=1)
+        cand = np.nonzero((d > R_GLOBE + PROUD) & (d < R_GLOBE + REACH) & (D[:, 2] > 0))[0]
+        near = np.isin(F, np.nonzero(d < R_GLOBE + REACH + 6)[0]).any(1); T = V[F[near]]
+        # a point faces the centre when its own triangles are not counted: nudge the start 0.02 mm toward the centre
+        a = V[cand] + (c - V[cand]) / d[cand, None] * 0.02
+        sees = ~_crosses(T, a, c)
+        # and is seen from the front (the opening, not the lining hidden under the lids or the lids' own backs)
+        fr = ~_crosses(T, V[cand] + [0, 0, 0.02], V[cand] + [0, 0, 300.0]) if False else ~_ray_any(T, V[cand] + [0, 0, 0.02])
+        idx = cand[sees & fr]
+        x_med = side * D[idx, 0]; canth = x_med.min()
+        w = np.clip((x_med - (canth + CARUNCLE)) / BLEND, 0, 1); w = w * w * (3 - 2 * w)
+        # straight back along the view onto the globe (a radial move slides the web toward the pupil and keeps it in
+        # front of the white); past the globe's outline, radially
+        rho2 = D[idx, 0] ** 2 + D[idx, 1] ** 2; inside = rho2 < (R_GLOBE - 0.3) ** 2; u = D[idx] / d[idx, None]
+        tgt = c + u * (R_GLOBE + PROUD); zb = np.sqrt(np.maximum((R_GLOBE + PROUD) ** 2 - rho2, 0))
+        tgt[inside] = np.c_[V[idx][inside, :2], c[2] + zb[inside]]
+        ex = np.linalg.norm(V[idx] - tgt, axis=1); w = w * np.clip((EXCESS - ex) / 1.0, 0, 1)      # (the lid margins and anything deeper are not lining)
+        disp = np.zeros_like(V); disp[idx] = (tgt - V[idx]) * w[:, None]
+        disp = _smooth(disp, F, idx, SMOOTH)
+        V = V + disp; mv = np.linalg.norm(disp, axis=1)
+        rep['side %+d' % side] = dict(candidates=int(len(cand)), facing_centre=int(sees.sum()), seen_from_front=int(len(idx)), moved=int((mv > 0.01).sum()),
+                                     moved_mm_p50=round(float(np.median(mv[mv > 0.01])), 2), moved_mm_max=round(float(mv.max()), 2),
+                                     canthus_mm_from_axis=round(float(-canth), 2))
+    if report is not None: report.update(rep)
+    return V
+
+
+def main(src, out):
+    import skull_landmarks as SL, tissue_sdf as TS
+    b = dict(np.load(src)); L, _ = SL.landmarks(); _, ec = TS.eyeballs(L); rep = {}
+    b['V'] = seat(b['V'], b['F'], ec, rep); print(rep)
+    np.savez_compressed(out, **b)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1], sys.argv[2])
