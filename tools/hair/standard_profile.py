@@ -1,0 +1,346 @@
+"""The standard hair profile: standard roots and standard lift, drawn as guide hairs (lines) on the clay head.
+
+    python3 tools/hair/standard_profile.py HEAD.json.gz OUT [--level half_off_base|on_base|natural] [--quick]
+                                           [--cache DIR] [--length-mm 250]
+
+Every hairstyle starts from this profile (guidelines: docs/hair/standard-profile.md). Nothing is solved or rendered
+as hair: the guides are the scalp field's growth, leaving each root at its exit angle and rising onto the lift curve,
+so John can see the roots and the lift as lines before any style is built on them.
+
+Stages, each cached on its own inputs (stage_cache): scalp (scalp_field.build on the head), roots (guide roots by hair
+count at GUIDE_MM spacing), guides (the walk over the skin plus the lift), then the drawings and gauges (never cached,
+cheap). --quick draws front, side and back only; the full set adds the 3/4 views, the top and the lift plot.
+
+Sources (the numbers; see the guidelines for the full table):
+  roots: scalp_field.py ([LS20] density, [P23]/[W25] exit angles, [W25] transition, [SDK08] whorl, [K25] skew).
+  GUIDE_MM: groom.py's budget, about 32 hairs per guide at 154 hairs/cm2 -> sqrt(32/1.54) = 4.6 mm.
+  Lift curve h(s) = T(1 - (1 - s/L)^2): pipeline README root_lift (loose family).
+  Natural T 6.6 mm: part_lift --natural's rod solve (packing 0.165), median height at 20 mm on top.
+  Natural L = 2T / tan(exit): the hair leaves at its follicle's exit angle. Check against the rod solve: 3.0/5.1/6.6 mm
+    at 5/10/20 mm against 3.2/5.1/6.6.
+  Base control (Zoltan base-control guide; eHair College lesson 5): off base 45 deg no lift, half off base 90 deg
+    moderate (the usual default), on base 135 deg maximum. T = T_nat + k r (k 1 and 2: the brush sits on the lower
+    parting, or on its own base), r = 19 mm (1.5 in round brush, BRUSH_R_MM in groom.py / bangs_flow.py).
+  Styled L = sqrt(2 T r): the tightest bend L^2/2T is the brush's radius, never tighter.
+  Lift zone: full above skin normal z 0.5, natural below 0.25 (DRAFT, no source: the top section a stylist lifts).
+"""
+import argparse
+import inspect
+import json
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scalp_field as SF  # noqa: E402
+import stage_cache as SC  # noqa: E402
+
+MM = SF.MM
+GUIDE_MM = 4.6                    # DERIVED: about 32 hairs per guide (groom.py) at 154 hairs/cm2
+T_NAT_MM = 6.6                    # MEASURED: part_lift --natural rod solve, height at 20 mm on top
+BRUSH_R_MM = 19.0                 # EXPERIMENTAL (as groom.py): a 1.5 in round brush
+LEVELS = {'natural': 0, 'half_off_base': 1, 'on_base': 2}    # k in T = T_nat + k r [Zoltan, eHair]
+LIFT_ZONE_NZ = (0.25, 0.5)        # DRAFT: natural below, full lift above (skin normal z)
+SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM = 2.5, 45.0, 5.0   # 2.5 mm steps over the set, then 5 mm
+HANG_NZ = 0.2                     # the walk leaves the skin and hangs plumb where the skin turns under
+END_Z = -0.36                     # MEASURED (part_lift NAT_END_Z): the shoulder's top; guides are cut there
+CLEAR_MM = 1.0
+# The standard part and comb (the natural part's rule, part_lift.natural_starts, NAT_AROUND on): each hair is pushed
+# away from a centre part round the head and down, behind the crown it is combed back, and hair rooted in front of the
+# ear keeps going round until it is past the face's edge, so it falls beside the face, not over it.
+PART_PUSH = 1.5                   # DRAFT (part_lift NAT_LAT): the push to the side against the pull down
+PART_BACK = (-0.1, 0.45)          # DRAFT (part_lift PART['back']): the part fades out behind the crown (U_y)
+BACK_PUSH = 0.6                   # DRAFT (part_lift): behind the crown, the push back
+FACE_TH = 0.95                    # DRAFT (part_lift NAT_FACE_TH): rad round the head, the face's edge
+FACE_SPREAD = 0.9                 # DRAFT: the band behind the face's edge the front hair fans over, rad (0.95 to 1.85:
+                                  # to just behind the ear at 1.57), in root order (no crossing, as lambda)
+COMB_IN_MM = 12.0                 # DRAFT: the root's growth direction handed over to the comb over this length
+SMOOTH_MM = 6.0                   # TOOL: path smoothing (Gaussian, mm); well under the 45 mm bending length
+SMOOTH_IN_MM = 8.0                # TOOL: the smoothing grows in over this, so the root keeps its exit direction
+
+
+def lift_curve(s_mm, T, L):
+    x = np.clip(s_mm / L, 0, 1)
+    return T * (1 - (1 - x) ** 2)
+
+
+def level_TL(level, exit_deg):
+    """T and L (mm) for a level and a root's exit angle."""
+    k = LEVELS[level]
+    if k == 0:
+        T = T_NAT_MM
+        return T, 2 * T / np.tan(np.radians(exit_deg))
+    T = T_NAT_MM + k * BRUSH_R_MM
+    return T, np.sqrt(2 * T * BRUSH_R_MM)
+
+
+def stage_scalp(head):
+    surf = SF.Surface(SF.load_head(head))
+    F = SF.build(surf)
+    F['area'] = SF.point_area(F)
+    F.pop('landmarks'); F.pop('knots')
+    return F
+
+
+def stage_roots(F):
+    """Guide roots evenly by hair count: dart throwing over the scalp samples, densest first, GUIDE_MM apart (scaled by
+    sqrt(154/density) so a guide carries the same share of hairs everywhere)."""
+    from scipy.spatial import cKDTree
+    m = np.where(F['mask'] & (F['density'] > 20))[0]
+    u = SC.unit_hash(SC.point_keys(F['P'][m]), 7)
+    order = m[np.argsort(u)]
+    rad = GUIDE_MM * MM * np.sqrt(154.0 / np.maximum(F['density'], 40))
+    keep, pts = [], []
+    tree = None
+    for i in order:
+        p = F['P'][i]
+        if pts and len(pts) % 200 == 0:
+            tree = cKDTree(np.array(pts))
+        near = False
+        if tree is not None and tree.query_ball_point(p, rad[i] * 0.9):
+            near = True
+        if not near:
+            lp = np.array(pts[(len(pts) // 200) * 200:]) if pts else np.zeros((0, 3))
+            if len(lp) and (np.linalg.norm(lp - p, axis=1) < rad[i] * 0.9).any():
+                near = True
+        if not near:
+            keep.append(i); pts.append(p)
+    keep = np.array(keep)
+    return dict(idx=keep, P=F['P'][keep], N=F['N'][keep], dir=F['dir'][keep], exit=F['exit_deg'][keep],
+                hairs=F['density'][keep] * 0 + 1)
+
+
+def stage_guides(head, F, R, level, length_mm):
+    """Each guide: leaves its root along the growth field, is combed over the skin away from the part and down
+    (COMB_IN_MM hands the root's own direction over to the comb), and hangs plumb once the skin turns under; the
+    path is smoothed (never tighter than a hair's own fall), then offset along the skin normal by the lift curve
+    (natural blended to the level by the lift zone) and kept CLEAR_MM outside the skin."""
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    surf = SF.Surface(SF.load_head(head))
+    tree = cKDTree(F['P'])
+    out, meta = [], []
+    for k in range(len(R['P'])):
+        r, ex = R['P'][k], float(R['exit'][k])
+        Tn, Ln = level_TL('natural', ex)
+        Ts, Ls = level_TL(level, ex)
+        w = SF.sm(LIFT_ZONE_NZ[0], LIFT_ZONE_NZ[1], np.array([R['N'][k][2]]))[0]
+        side = 1.0 if r[0] >= SF.AXIS[0] else -1.0
+        U = SF.unit(r - SF.CENTRE)
+        wl = 1 - SF.sm(PART_BACK[0], PART_BACK[1], np.array([U[1]]))[0]     # behind the crown: no part, combed back
+        # where this hair may start to hang: hair rooted in front of the face's edge goes round past it, ranked by
+        # how far forward it is rooted (the furthest forward lands furthest back), so the front hair fans over a band
+        # behind the face's edge in root order instead of piling on one line (round 1: every front root hung at
+        # exactly FACE_TH, an 11-12 mm streak behind the ear; John 2026-12-12)
+        th0 = abs(float(SF.theta(r[None])[0]))
+        th_t = FACE_TH + FACE_SPREAD * max(0.0, 1 - th0 / FACE_TH) if th0 < FACE_TH else FACE_TH
+        q = r.copy()
+        base, nrm = [q], [R['N'][k]]
+        s = 0.0
+        hanging = False
+        while s < length_mm:
+            if not hanging:
+                _, j = tree.query(q, k=6)
+                g = F['dir'][j].mean(0)
+                nq = surf.normals(U[None])[0]
+                thq = SF.theta(q[None])[0]
+                ra = SF.sm(0.12, 0.28, np.array([np.hypot(q[0] - SF.AXIS[0], q[1] - SF.AXIS[1])]))[0]
+                tx, ty = (1 - ra) + ra * np.cos(thq), ra * np.sin(thq)
+                pw = side * PART_PUSH * wl * (1 - SF.sm(th_t, th_t + 0.3, np.array([abs(thq)]))[0] * ra)
+                comb = np.array([pw * tx, pw * ty + BACK_PUSH * (1 - wl), -1.0])
+                comb /= np.linalg.norm(comb)
+                c = SF.sm(0.0, COMB_IN_MM, np.array([s]))[0]
+                d = (1 - c) * g / max(np.linalg.norm(g), 1e-9) + c * comb
+                d = d - (d @ nq) * nq
+                d /= max(np.linalg.norm(d), 1e-9)
+                q2 = q + d * MM
+                U = SF.unit(q2 - SF.CENTRE)
+                q2 = surf.point(U[None])[0]
+                nq2 = surf.normals(U[None])[0]
+                past_face = (q2[1] > SF.AXIS[1] and th0 >= FACE_TH) or abs(SF.theta(q2[None])[0]) > th_t
+                if nq2[2] < HANG_NZ and s > 5 and past_face:
+                    hanging = True
+                    hn = np.array([nq2[0], nq2[1], 0.0]); hn /= max(np.linalg.norm(hn), 1e-9)
+                q = q2
+                base.append(q); nrm.append(nq2 if not hanging else hn)
+            else:
+                q = q + np.array([0, 0, -MM])
+                base.append(q); nrm.append(hn)
+            s += 1.0
+            if q[2] < END_Z:
+                break
+        base, nrm = np.array(base), np.array(nrm)
+        sl = np.arange(len(base)) * 1.0
+        # smooth the path's course (the walk's corners and the turn into the hang); the root stays put and its first
+        # millimetres keep the growth direction (the smoothing grows in over SMOOTH_IN_MM)
+        bs = gaussian_filter1d(base, SMOOTH_MM, axis=0, mode='nearest')
+        a = SF.sm(0.0, SMOOTH_IN_MM, sl)[:, None]
+        base = (1 - a) * base + a * bs
+        nrm = SF.unit((1 - a) * nrm + a * gaussian_filter1d(nrm, SMOOTH_MM, axis=0, mode='nearest'))
+        h = (1 - w) * lift_curve(sl, Tn, Ln) + w * lift_curve(sl, Ts, Ls)
+        X = base + nrm * (h * MM)[:, None]
+        # never inside the skin: radially out to CLEAR_MM over it (head only, above the neck)
+        hd = X[:, 2] > 0.2
+        dep = np.zeros(len(X)); dep[hd] = surf.depth(X[hd])
+        bad = dep > -CLEAR_MM * MM
+        bad[0] = False
+        if bad.any():
+            v = SF.unit(X[bad] - SF.CENTRE)
+            X[bad] = X[bad] + v * (dep[bad] + CLEAR_MM * MM)[:, None]
+        t = np.r_[np.arange(0, min(NEAR_MM, sl[-1]), SEG_NEAR_MM), np.arange(NEAR_MM, sl[-1], SEG_FAR_MM), sl[-1]]
+        t = np.unique(t)
+        Xs = np.c_[[np.interp(t, sl, X[:, c]) for c in range(3)]].T
+        out.append(Xs)
+        meta.append(dict(T=(1 - w) * Tn + w * Ts, w=w, exit=ex, s=t, h=np.interp(t, sl, h)))
+    return out, meta
+
+
+def gauges(F, R, G, M, head):
+    surf = SF.Surface(SF.load_head(head))
+    rep = dict(guides=len(G))
+    total = float((F['density'] * F['area']).sum() * (SF.HH_MM / 10) ** 2)
+    rep['hairs_on_scalp'] = int(total); rep['hairs_per_guide'] = round(total / len(G), 1)
+    from scipy.spatial import cKDTree
+    d, _ = cKDTree(R['P']).query(R['P'], k=2)
+    rep['root_spacing_mm_median_p5_p95'] = [round(float(np.percentile(d[:, 1] / MM, p)), 2) for p in (50, 5, 95)]
+    nz = R['N'][:, 2]
+    regions = dict(top=nz > 0.5, side=(nz < 0.3) & (np.abs(R['P'][:, 0]) > 0.15), back=(nz < 0.5) & (R['P'][:, 1] > 0.12),
+                   hairline=np.array([m['exit'] < 20 for m in M]))
+    for nm, sel in regions.items():
+        ii = np.where(sel)[0]
+        if not len(ii):
+            continue
+        hs = [[float(np.interp(v, M[i]['s'], M[i]['h'])) for v in (5, 10, 20, 40)] for i in ii]
+        # measured off the skin, not the curve: the guide's distance outside the skin (depth < 0 outside)
+        ds = []
+        for i in ii:
+            Xs = G[i]; s = M[i]['s']
+            dd = -surf.depth(Xs) / MM
+            ds.append([float(np.interp(v, s, dd)) for v in (5, 10, 20, 40)])
+        ang = []
+        for i in ii:
+            v = G[i][1] - G[i][0]; v /= np.linalg.norm(v)
+            ang.append(np.degrees(np.arcsin(np.clip(v @ R['N'][i], -1, 1))))
+        rep['region_' + nm] = dict(n=len(ii), lift_curve_mm_at_5_10_20_40=np.round(np.median(hs, 0), 1).tolist(),
+                                   off_skin_mm_at_5_10_20_40=np.round(np.median(ds, 0), 1).tolist(),
+                                   leave_deg_median=round(float(np.median(ang)), 1),
+                                   exit_deg_median=round(float(np.median([M[i]['exit'] for i in ii])), 1))
+    inside = sum(int((surf.depth(g[1:][g[1:, 2] > 0.25]) > 0).sum()) for g in G)
+    rep['nodes_inside_skin'] = inside
+    # tightest bend over the first 45 mm (radius from three points)
+    rmin = []
+    for g, m in zip(G, M):
+        j = m['s'] <= NEAR_MM
+        P = g[j]
+        if len(P) < 3:
+            continue
+        a, b, c = P[:-2], P[1:-1], P[2:]
+        ab, bc, ca = np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1), np.linalg.norm(a - c, axis=1)
+        area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+        R_ = ab * bc * ca / np.maximum(4 * area, 1e-12) / MM
+        rmin.append(float(R_.min()))
+    rep['tightest_bend_mm_p5_median'] = [round(float(np.percentile(rmin, 5)), 1), round(float(np.median(rmin)), 1)]
+    rep['kinks_under_5mm'] = int((np.array(rmin) < 5).sum())
+    return rep
+
+
+def draw(head, R, G, M, out, quick, level):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+    import ponytail_flow as PF
+    surf = SF.Surface(SF.load_head(head))
+    Pc = SF.load_head(head)
+    Pc = Pc[Pc[:, 2] > 0.05]
+    views = [('front', 0, 8), ('side (her right)', -90, 8), ('back', 180, 8)]
+    if not quick:
+        views += [('3/4 front', -40, 15), ('3/4 back', -140, 15), ('top', 0, 80)]
+    cmap = plt.get_cmap('viridis')
+    fig, axs = plt.subplots(1, len(views), figsize=(5 * len(views), 5.8), dpi=120)
+    for ax, (title, az, el) in zip(axs, views):
+        right, up, fwd = PF.camera(az, el)
+        nrm = SF.unit(Pc - SF.CENTRE)
+        o = np.argsort(Pc @ fwd)
+        L = SF.unit(fwd + 0.5 * up - 0.4 * right)
+        sh = np.clip(0.72 + 0.28 * (nrm @ L), 0.5, 1.0)
+        vis = (nrm @ fwd) > -0.15
+        ax.scatter((Pc @ right)[o][vis[o]], (Pc @ up)[o][vis[o]], c=np.c_[sh, sh, sh][o][vis[o]] * [0.86, 0.84, 0.82],
+                   s=14, linewidths=0, zorder=1)
+        segs, cols, zs = [], [], []
+        for g, m in zip(G, M):
+            hid = PF.hidden(surf, g, fwd)
+            x, y = g @ right, g @ up
+            ok = np.where(~(hid[:-1] | hid[1:]))[0]
+            if not len(ok):
+                continue
+            segs.extend(np.stack([np.c_[x[ok], y[ok]], np.c_[x[ok + 1], y[ok + 1]]], axis=1))
+            hm = 0.5 * (m['h'][ok] + m['h'][ok + 1])
+            cols.extend(cmap(np.clip(hm / 45.0, 0, 1)))
+            zs.extend(0.5 * (g[ok] + g[ok + 1]) @ fwd)
+        oo = np.argsort(zs)
+        ax.add_collection(LineCollection([segs[j] for j in oo], colors=[cols[j] for j in oo], linewidths=0.55, zorder=3))
+        rv = (R['N'] @ fwd) > 0.1
+        ax.scatter(R['P'][rv] @ right, R['P'][rv] @ up, s=1.2, c='#7b1e1e', zorder=4, linewidths=0)
+        ax.set_aspect('equal'); ax.set_xlim(-0.62, 0.62)
+        ax.set_ylim(-0.45, 1.2) if el < 60 else ax.set_ylim(-0.75, 0.85)
+        ax.axis('off'); ax.set_title(title, fontsize=12)
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, 45))
+    fig.colorbar(sm, ax=axs, shrink=0.5, label='lift: mm off the skin')
+    fig.suptitle('Standard profile, %s: %d guide hairs (roots dark red), cut at the shoulder' % (level.replace('_', ' '), len(G)), fontsize=12)
+    fig.savefig(os.path.join(out, 'guides-%s.png' % level), bbox_inches='tight'); plt.close(fig)
+
+
+def draw_section(head, G, M, out, level):
+    """Section cuts: every guide node inside a 6 mm slab, side view (the hair's cross-section, the contour check),
+    at the midline and 0.15 / 0.25 HH to her right; coloured by lift."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    Pc = SF.load_head(head)
+    X = np.concatenate([g for g in G]); H = np.concatenate([m['h'] for m in M])
+    fig, axs = plt.subplots(1, 3, figsize=(18, 6), dpi=120)
+    for ax, xc in zip(axs, (0.0, -0.15, -0.25)):
+        sk = Pc[(np.abs(Pc[:, 0] - xc) < 0.004) & (Pc[:, 2] > 0.3)]
+        ax.scatter(sk[:, 1], sk[:, 2], s=2, c='#999')
+        j = (np.abs(X[:, 0] - xc) < 3 * MM) & (X[:, 2] > 0.3)
+        sc = ax.scatter(X[j, 1], X[j, 2], s=3, c=H[j], cmap='viridis', vmin=0, vmax=45)
+        ax.set_aspect('equal'); ax.set_xlim(-0.4, 0.5); ax.set_ylim(0.3, 1.15); ax.grid(alpha=0.3)
+        ax.set_title('cut at x = %+.2f HH (front to the left)' % xc)
+    fig.colorbar(sc, ax=axs, shrink=0.6, label='lift: mm off the skin')
+    fig.savefig(os.path.join(out, 'section-%s.png' % level), bbox_inches='tight'); plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('head'); ap.add_argument('out')
+    ap.add_argument('--level', default='half_off_base', choices=list(LEVELS))
+    ap.add_argument('--quick', action='store_true')
+    ap.add_argument('--cache', default=None)
+    ap.add_argument('--length-mm', type=float, default=250.0)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    cache = a.cache or os.path.join(a.out, 'cache')
+    hk = SC.arr_key(SF.load_head(a.head))
+    F = SC.cached(cache, 'scalp', (hk, SC.file_key(SF.__file__)), lambda: stage_scalp(a.head))
+    R = SC.cached(cache, 'roots', (hk, SC.arr_key(F['P'], F['density']), GUIDE_MM, SC.src_key(inspect.getsource(stage_roots))),
+                  lambda: stage_roots(F))
+    G, M = SC.cached(cache, 'guides', (hk, SC.arr_key(R['P']), a.level, a.length_mm, T_NAT_MM, BRUSH_R_MM, LIFT_ZONE_NZ,
+                                        SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM, HANG_NZ, END_Z,
+                                        SC.src_key(inspect.getsource(stage_guides)), SC.src_key(inspect.getsource(lift_curve)),
+                                        SC.src_key(inspect.getsource(level_TL)), PART_PUSH, PART_BACK, BACK_PUSH, FACE_TH, FACE_SPREAD,
+                                        COMB_IN_MM, SMOOTH_MM, SMOOTH_IN_MM, CLEAR_MM),
+                     lambda: stage_guides(a.head, F, R, a.level, a.length_mm))
+    rep = gauges(F, R, G, M, a.head)
+    rep['level'] = a.level
+    rep['stages'] = SC.report()
+    draw(a.head, R, G, M, a.out, a.quick, a.level)
+    draw_section(a.head, G, M, a.out, a.level)
+    rep['stages_with_draw'] = SC.report()
+    json.dump(rep, open(os.path.join(a.out, 'profile-%s.json' % a.level), 'w'), indent=1)
+    print(json.dumps(rep, indent=1))
+
+
+if __name__ == '__main__':
+    main()
