@@ -881,3 +881,8 @@ z -20 to -100), and cuts 12 mm off their tips, both EXPERIMENTAL for "slightly".
 Results: section |x| p50 at z -150 went 106 -> 99, min bend p0/p10 went 5.1/9.1 -> 7.0/10.0 mm, and 0 points are
 inside the body. (GREY_UP_MM and GREY_IN_MM moved the grey by mistake before the marked sheet came. They are set to
 0 and kept only for the record.)
+
+## v45s: more of the same
+
+John: "yes more". NUDGE_IN_MM is now 20 (was 10) and NUDGE_UP_MM 25 (was 12). 0 points are inside the body.
+Min bend p0/p10 went 7.0/10.0 -> 4.8/10.5 mm; the tightest bend is at the shoulder ease.
