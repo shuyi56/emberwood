@@ -541,7 +541,10 @@ CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, CRESCENT_RANDOM = 112.0, 7
 # rolled hair gathered first into pieces CRESCENT_PIECE_MM wide (curtain.jpg's chest creases every 10-16 mm, median 13,
 # MEASURED v20), so each piece rolls as one crescent
 CRESCENT_FRONT_Y_M = 0.020
-CRESCENT_DUP = 1
+CRESCENT_DUP = 0   # round 3 (John: "can you change thickness without growing more hair"): no doubling, CRESCENT_THICK instead
+# the rolled strands' radius x1.5: 120 um across, inside the range of real scalp hair (about 50-120 um; Robbins,
+# Chemical and Physical Behavior of Human Hair), so each strand covers half as much again (EXPERIMENTAL)
+CRESCENT_THICK = 1.5
 CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR = 13.0, 0.8
 
 
@@ -891,6 +894,12 @@ def hair_layers(bpy, d, P=LAYERS):
         o = store_len(N, Lk, o if PLAIN else fly_lift(N, Lk, o, (0.0, 0.0, HC_Z)))            # h83
         pr = N.new('GeometryNodeGroup'); pr.node_tree = groups['Set Hair Curve Profile']
         pr.inputs['Radius'].default_value = P['radius_mm'] * mm; pr.inputs['Shape'].default_value = 0.3
+        if HYBRID and CRESCENT_ROLL and CRESCENT_THICK != 1.0:
+            # v46j round 3: the rolled hair thicker, not more of it: radius x (1 + (CRESCENT_THICK - 1) chestw)
+            ta = N.new('ShaderNodeMath'); ta.operation = 'MULTIPLY_ADD'; Lk.new(nattr('chestw'), ta.inputs[0])
+            ta.inputs[1].default_value = CRESCENT_THICK - 1.0; ta.inputs[2].default_value = 1.0
+            tr_ = N.new('ShaderNodeMath'); tr_.operation = 'MULTIPLY'; Lk.new(ta.outputs[0], tr_.inputs[0]); tr_.inputs[1].default_value = P['radius_mm'] * mm
+            Lk.new(tr_.outputs[0], pr.inputs['Radius'])
         Lk.new(o, pr.inputs[0]); o = pr.outputs[0]
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
@@ -1020,7 +1029,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
