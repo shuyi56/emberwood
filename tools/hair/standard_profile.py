@@ -50,6 +50,7 @@ HANG_BEND_MM = 15.0               # the hang's turn is smoothed over this (Gauss
                                   # plumb over about its bending length, 45 mm (groom.py; GWB12 about 5 cm), not in a corner
 END_Z = -0.41                     # JOHN 2026-12-12 "increase the length slightly": 11 mm below the shoulder top (part_lift NAT_END_Z -0.36, MEASURED)
 CLEAR_MM = 1.0
+EAR_CLEAR_MM = 3.0                # DRAFT (ponytail_flow EAR_DELTA_MM): the hair's offset over the ear
 SPREAD_K = 0.7                    # DRAFT: how far packing pressure evens the hanging hair round the head (1: fully even)
 ARC_SOFT_MM = 5.0                 # TOOL: the soft step in lambda's order test (mm of course)
 # The standard part and comb (the natural part's rule, part_lift.natural_starts, NAT_AROUND on): each hair is pushed
@@ -208,6 +209,7 @@ def stage_guides(head, F, R, level, length_mm):
                                                                           #  at the root bent it in its first 5 mm, 638 kinks)
             base = (1 - ah) * base + ah * bh
         nrm = SF.unit((1 - a) * nrm + a * gaussian_filter1d(nrm, SMOOTH_MM, axis=0, mode='nearest'))
+        base = over_ear(base, sl)
         h = (1 - w) * lift_curve(sl, Tn, Ln) + w * lift_curve(sl, Ts, Ls)
         X = base + nrm * (h * MM)[:, None]
         # never inside the skin: radially out to CLEAR_MM over it (head only, above the neck)
@@ -227,6 +229,48 @@ def stage_guides(head, F, R, level, length_mm):
                          course_n=SF.unit(np.c_[[np.interp(t, sl, nrm[:, c]) for c in range(3)]].T),
                          shape_s=np.interp(t, sl, lift_curve(sl, Ts, Ls)) / max(Ts, 1e-9)))
     return out, meta
+
+
+def over_ear(base, sl):
+    """The hair goes over the ear, not through it (John 2026-12-12, "ear probably": the side streak). The skin surface
+    has no ear, so hair from above the ear hung plumb from z 0.71 at |x| 0.35 straight through the ear (ellipsoid out
+    to |x| 0.37, ponytail_flow.ear_depth) and the drawing hid it inside the ear, leaving a bright edge behind it.
+    Each node inside the ear (plus EAR_CLEAR_MM) is moved straight out from the head's axis until it clears; below
+    its first contact the hair keeps at least that radius (it hangs from the ear's rim, plumb); the moved stretch is
+    smoothed over the bending length and cleared again, so it drapes over the ear in a curve, not a corner."""
+    import ponytail_flow as PF
+    from scipy.ndimage import gaussian_filter1d
+
+    def push(B):
+        B = B.copy()
+        v = B[:, :2] - np.array(SF.AXIS); r = np.linalg.norm(v, axis=1); v /= np.maximum(r, 1e-9)[:, None]
+        dep = PF.ear_depth(B)
+        hit = np.where(dep > -EAR_CLEAR_MM * MM)[0]
+        if not len(hit):
+            return B, False
+        for i in hit:
+            lo, hi = r[i], r[i] + 0.12
+            for _ in range(20):
+                mid = 0.5 * (lo + hi)
+                q = np.r_[SF.AXIS[0] + mid * v[i, 0], SF.AXIS[1] + mid * v[i, 1], B[i, 2]]
+                if PF.ear_depth(q[None])[0] > -EAR_CLEAR_MM * MM:
+                    lo = mid
+                else:
+                    hi = mid
+            r[i] = hi
+        j0 = hit[0]
+        r[j0:] = np.maximum.accumulate(r[j0:]) * (B[j0:, 2] < B[j0, 2] + 1e-9) + r[j0:] * (B[j0:, 2] >= B[j0, 2] + 1e-9)
+        B[:, 0] = SF.AXIS[0] + r * v[:, 0]; B[:, 1] = SF.AXIS[1] + r * v[:, 1]
+        return B, True
+
+    B, moved = push(base)
+    if not moved:
+        return base
+    for _ in range(2):
+        a = SF.sm(0.0, 2 * HANG_BEND_MM, sl)[:, None]
+        B = (1 - a) * B + a * gaussian_filter1d(B, HANG_BEND_MM / 2, axis=0, mode='nearest')
+        B, _ = push(B)
+    return B
 
 
 def stage_spread(M):
@@ -371,6 +415,8 @@ def gauges(F, R, G, M, head):
                                    exit_deg_median=round(float(np.median([M[i]['exit'] for i in ii])), 1))
     inside = sum(int((surf.depth(g[1:][g[1:, 2] > 0.25]) > 0).sum()) for g in G)
     rep['nodes_inside_skin'] = inside
+    import ponytail_flow as PF
+    rep['nodes_inside_ear'] = int(sum((PF.ear_depth(g) > 0).sum() for g in G))
     # tightest bend over the first 45 mm (radius from three points)
     rmin = []
     for g, m in zip(G, M):
@@ -472,7 +518,7 @@ def main():
     R = SC.cached(cache, 'roots', (hk, SC.arr_key(F['P'], F['density']), GUIDE_MM, SC.src_key(inspect.getsource(stage_roots))),
                   lambda: stage_roots(F))
     G, M = SC.cached(cache, 'guides', (hk, SC.arr_key(R['P']), a.level, a.length_mm, T_NAT_MM, BRUSH_R_MM, LIFT_ZONE_NZ,
-                                        SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM, HANG_NZ, HANG_BEND_MM, END_Z,
+                                        SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM, HANG_NZ, HANG_BEND_MM, END_Z, EAR_CLEAR_MM, SC.src_key(inspect.getsource(over_ear)),
                                         SC.src_key(inspect.getsource(stage_guides)), SC.src_key(inspect.getsource(lift_curve)),
                                         SC.src_key(inspect.getsource(level_TL)), PART_PUSH, PART_BACK, BACK_PUSH, FACE_TH, FACE_SPREAD,
                                         COMB_IN_MM, TURN_R_MM, SMOOTH_MM, SMOOTH_IN_MM, CLEAR_MM),
