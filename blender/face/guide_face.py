@@ -98,6 +98,42 @@ def spline_apply(model, X, chunk=20000):
     return out
 
 
+PAINT_ICP = 8          # rounds of rigid nearest-point alignment of the painted creator head onto the guide before the paint moves
+
+
+def paint(g, Vfinal):
+    """the creator's own skin paint on the guide: reference_head_v32b carries the creator's per-vertex paint (sRGB) on a
+    face 1.2 mm (median) from the guide once aligned, the mouth 1.5 mm. Each guide vertex takes the colour of the nearest
+    painted point. The lips keep the creator's own red (the guide's mouth is the creator's, so no outline is imposed);
+    makeup is taken off and the skin smoothed with tissue_warp's bare-face passes (strip_makeup, smooth_skin_paint)"""
+    L, _ = SL.landmarks(); _, ec = TS.eyeballs(L); t = TW.load_template(); S = t['V'].copy(); G = g['V'] + (ec - g['eye_c']) * [0, 1, 1]
+    face = (G[:, 2] > 40) & (G[:, 1] > -70) & (G[:, 1] < 60); Gf = G[face]
+    for _ in range(PAINT_ICP):      # (translation and rotation, Kabsch, on the face only)
+        idx = _nearest(S, Gf); P = S[idx]; mp, mg = P.mean(0), Gf.mean(0); U, _, Wt = np.linalg.svd((P - mp).T @ (Gf - mg)); D = np.diag([1, 1, np.sign(np.linalg.det(Wt.T @ U.T))])
+        R = Wt.T @ D @ U.T; S = (S - mp) @ R.T + mg
+    idx = _nearest(S, G); d = np.linalg.norm(S[idx] - G, axis=1); col = np.asarray(t['col'], float)[idx]
+    V = Vfinal; r = col[:, 0] - col[:, 1]; box = (np.abs(V[:, 0]) < 36) & (V[:, 1] > -62) & (V[:, 1] < -28) & (V[:, 2] > 80)
+    lo_, hi_ = np.percentile(r[box], 60), np.percentile(r[box], 90); red = np.clip((r - lo_) / max(hi_ - lo_, 1e-6), 0, 1) * box
+    col = TW.smooth_skin_paint(TW.strip_makeup(col, V, g['F'], L, red), V, g['F'], red)
+    return col, dict(paint_distance_mm=dict(median=round(float(np.median(d[face])), 2), p90=round(float(np.percentile(d[face], 90)), 2)))
+
+
+def _nearest(S, Q, chunk=4000):
+    """index of the nearest point of S for each point of Q (numpy only: a coarse grid then exact distances)"""
+    h = 2.0; key = np.floor(S / h).astype(np.int64); order = np.lexsort(key.T[::-1]); ks = key[order]; out = np.empty(len(Q), np.int64)
+    cells = {}; 
+    for i, k in zip(order, map(tuple, ks)): cells.setdefault(k, []).append(i)
+    cells = {k: np.array(v) for k, v in cells.items()}
+    for j, q in enumerate(Q):
+        c = np.floor(q / h).astype(np.int64); best = None; rad = 1
+        while best is None:
+            cand = [cells[k] for k in ((c[0] + a, c[1] + b, c[2] + e) for a in range(-rad, rad + 1) for b in range(-rad, rad + 1) for e in range(-rad, rad + 1)) if k in cells]
+            if cand: cand = np.concatenate(cand); best = cand[np.argmin(((S[cand] - q) ** 2).sum(1))]
+            rad += 1
+        out[j] = best
+    return out
+
+
 def build(skull, cache=None, times=None):
     times = {} if times is None else times; L, _ = SL.landmarks(); _, ec = TS.eyeballs(L)
     os.makedirs(cache, exist_ok=True); g = load_guide(); kg = TW._key(TW._file_key(GUIDE), MM_PER_HH, TW._src_key(load_guide))
@@ -121,7 +157,10 @@ def build(skull, cache=None, times=None):
     rep = dict(align=dict(pitch_deg=round(float(al['pitch']), 2), scale=round(float(al['scale']), 4), cost=round(float(al['cost']), 1), cost_unaligned=round(float(al['cost_unaligned']), 1)),
                warp_move_mm=dict(median=round(float(np.median(w['moved'])), 2), p95=round(float(np.percentile(w['moved'], 95)), 2), max=round(float(w['moved'].max()), 2)),
                guide=dict(vertices=int(len(g['V'])), eye_radius=round(g['eye_r'], 2)))
-    return dict(V=w['V'], V0=w['V0'], F=g['F'], earV=w['earV'], earF=g['earF'], eyeV=w['eyeV'], eyeF=g['eyeF'], cp=cp, report=rep, moved=w['moved'])
+    pt = TW._cached(cache, 'guide-paint', TW._key(kg, ka, TW._file_key(TW.TEMPLATE), PAINT_ICP, TW.MAKEUP_FILL, TW.SKIN_PASSES, WARP_SMOOTH, TW._src_key(paint, _nearest, TW.strip_makeup, TW.smooth_skin_paint), 'v1'),
+                    lambda: (lambda c, rp: dict(col=c, rep=np.array(json.dumps(rp))))(*paint(g, w['V'])), times)
+    rep['paint'] = json.loads(str(pt['rep']))
+    return dict(col=pt['col'], V=w['V'], V0=w['V0'], F=g['F'], earV=w['earV'], earF=g['earF'], eyeV=w['eyeV'], eyeF=g['eyeF'], cp=cp, report=rep, moved=w['moved'])
 
 
 def main(skull_dir, out, cache=None):

@@ -201,7 +201,8 @@ def build_skin(bone):
     (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
     if GUIDE_FACE:      # (John 2026-12-11: "rebuild the face properly using that as a guide": the head the hair thread renders, one smooth move onto the skull)
         b = GF.build(bone, CACHE); V = np.r_[b['V'], b['earV']]; F = np.r_[b['F'], b['earF'] + len(b['V'])]
-        return dict(V=V, F=F, col=np.tile(np.array([[0.80, 0.62, 0.54]]), (len(V), 1)), carV=np.zeros((0, 3)), carU=np.zeros(0), carF=np.zeros((0, 3), np.int64),
+        col = np.r_[b['col'], np.tile(np.median(b['col'][b['V'][:, 2] > 40], axis=0)[None], (len(b['earV']), 1))]      # (the ears take the face's median skin)
+        return dict(V=V, F=F, col=col, carV=np.zeros((0, 3)), carU=np.zeros(0), carF=np.zeros((0, 3), np.int64),
                     gauge=np.array(json.dumps(TW.gauge(b['V'], b['F'], b['cp']))), feats=np.array(json.dumps([])), report=np.array(json.dumps(b['report'])))
     t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
     return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carU=w['carU'], carF=w['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
