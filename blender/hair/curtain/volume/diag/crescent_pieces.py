@@ -4,6 +4,9 @@ src,out=sys.argv[1],sys.argv[2]; NL=int(sys.argv[3])
 R=0.072; LMAX=0.112; ZB=-0.050; ZLOW=-0.110; YF=0.020
 HALF=0.0065   # half a piece: curtain.jpg's chest creases every 10-16 mm, median 13 (v20, MEASURED)
 TIP=0.0011    # the circled lock's tip spread (John's invariant)
+MID_GAP=0.008 # no roll crosses within this of the middle (about one piece's half-width plus a little; EXPERIMENTAL)
+MID_X=0.060   # John: "too many locks in the middle": inside this |x| a piece is up to MID_SCALE x wider (EXPERIMENTAL)
+MID_SCALE=2.5
 EASE=0.040    # the gather starts this far above the roll and eases in
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy()
 rolled={}
@@ -18,8 +21,15 @@ for i,g in enumerate(G):
     sx=np.sign(q[0,0]) or 1.0
     t0=q[min(j0+2,len(q)-1)]-q[j0]; t0/=np.linalg.norm(t0)
     inw=np.array([-sx,0,0.]); nrm=inw-t0*(inw@t0); nrm/=np.linalg.norm(nrm)
-    a=(sl[j0:]-sl[j0])/R; q2=q.copy()
-    q2[j0:]=q[j0]+R*np.sin(a)[:,None]*t0+R*(1-np.cos(a))[:,None]*nrm
+    # John: "angle the top most ones so they don't cross one another": a roll that would carry the hair past
+    # MID_GAP of the middle is opened out (radius up 15% a step, so it turns less and angles down) until it stays on
+    # its own side
+    Rk=R; q2=q.copy()
+    for _ in range(40):
+        a=(sl[j0:]-sl[j0])/Rk
+        q2[j0:]=q[j0]+Rk*np.sin(a)[:,None]*t0+Rk*(1-np.cos(a))[:,None]*nrm
+        if np.min(sx*q2[j0:,0]) >= MID_GAP: break
+        Rk*=1.15
     rolled[i]=[q2,j0,ok,sl]
 keys=list(rolled); side=np.array([np.sign(rolled[k][0][0,0]) for k in keys])
 info=[]
@@ -45,9 +55,12 @@ for s in (-1,1):
         # in path space (RMS distance of 8 points along the roll) at least a piece apart, the two anchors first; each
         # hair joins the nearest, so a piece holds hair already running beside it and nothing leaves the flow
         rms=lambda X,Y: np.linalg.norm((X-Y).reshape(-1,8,3),axis=2).mean(1)
+        # a piece's spacing widens toward the middle (by the mean |x| of its roll)
+        mx=np.array([np.mean(np.abs(rolled[k][0][rolled[k][1]:,0])) for k in ks])
+        sp=2*HALF*(1+(MID_SCALE-1)*np.clip(1-mx/MID_X,0,1))
         dmin=np.minimum(rms(S,S[A][None]),rms(S,S[B][None]))
-        while dmin.max()>=2*HALF:
-            m=int(np.argmax(dmin)); pick.append(m); dmin=np.minimum(dmin,rms(S,S[m][None]))
+        while (dmin/sp).max()>=1.0:
+            m=int(np.argmax(dmin/sp)); pick.append(m); dmin=np.minimum(dmin,rms(S,S[m][None]))
     else:
       while len(pick)<NL:
         dd=np.min(np.linalg.norm(S[:,None]-S[pick][None],axis=2),axis=1); pick.append(int(np.argmax(dd)))
