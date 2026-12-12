@@ -101,3 +101,37 @@ def main(src, out):
 
 if __name__ == '__main__':
     main(sys.argv[1], sys.argv[2])
+
+
+# ---- v2 (John 2026-12-12: "seamless fit with only a tiny triangle like this", photo; "the sclera is so uneven
+# because there is much space left on the inside") ----
+# Measured on John's photo (iris diameter D as the unit): white on the inner side 0.55 D, pink triangle 0.26 D,
+# white on the outer side 0.33 D (an oblique photo: the two whites average 0.44 D). Ours, Blender front: inner white
+# 0.14 D, pink 0.60 D, outer white 0.49 D. A horizontal section through the pupil shows why: the lid lining (the
+# creator's painted wet surface, dark in the paint) spans 12 mm either side of the pupil, as it should, but on the
+# inner side it ramps up out of the ball from 7.5 mm in to the inner corner, standing up to 8 mm in front of the
+# white. The lining is moved back under the eyeball's surface wherever it lies inside the ball's outline; past the
+# outline (the last 2 to 3 mm before the inner corner) it stays, and that is the tiny triangle.
+LINING_G = (0.55, 0.64)   # paint green channel: below the first the lining, above the second skin (bimodal, measured)
+UNDER = 0.15              # how far under the ball's surface the lining is laid, mm (PROVISIONAL)
+EDGE = 0.4                # the band inside the ball's outline over which the push fades out, mm (EXPERIMENTAL)
+
+
+def seat_paint(V, F, ec, col, report=None):
+    V = V.copy(); rep = {}; g = col[:, 1]; wl = 1 - np.clip((g - LINING_G[0]) / (LINING_G[1] - LINING_G[0]), 0, 1); wl = wl * wl * (3 - 2 * wl)
+    for side in (1, -1):
+        c = ec * [side, 1, 1]; D = V - c; rho = np.hypot(D[:, 0], D[:, 1])
+        m = (wl > 0) & (rho < R_GLOBE) & (D[:, 2] > 0) & (np.linalg.norm(D, axis=1) < R_GLOBE + 10)
+        zb = np.sqrt(np.maximum((R_GLOBE - UNDER) ** 2 - rho[m] ** 2, 0)); over = D[m, 2] - zb
+        w = wl[m] * np.clip((R_GLOBE - rho[m]) / EDGE, 0, 1); dz = -np.maximum(over, 0) * w
+        disp = np.zeros_like(V); disp[np.nonzero(m)[0], 2] = dz; disp = _smooth(disp, F, np.nonzero(m)[0][dz < -0.01], 3)
+        V = V + disp; mv = -disp[:, 2]
+        rep['side %+d' % side] = dict(lining_points=int(m.sum()), moved=int((mv > 0.01).sum()), back_mm_max=round(float(mv.max()), 2), back_mm_p50=round(float(np.median(mv[mv > 0.01])), 2) if (mv > 0.01).any() else 0)
+    if report is not None: report.update(rep)
+    return V
+
+
+def main_paint(src, out):
+    import skull_landmarks as SL, tissue_sdf as TS, guide_face as GF
+    b = dict(np.load(src)); L, _ = SL.landmarks(); _, ec = TS.eyeballs(L); col = np.load(GF.PAINT)['col'].astype(float) / 255.0; rep = {}
+    b['V'] = seat_paint(b['V'], b['F'], ec, col, rep); print(rep); np.savez_compressed(out, **b)
