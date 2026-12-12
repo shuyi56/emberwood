@@ -40,7 +40,7 @@ for l in json.load(open(lines_f)):
     k=(T[:-1,0]*T[1:,1]-T[:-1,1]*T[1:,0])/0.0005  # signed curvature 1/m
     lines.append((L,N,u,nL)); rep.append(dict(len_mm=round(sl[-1]*1e3,1),fit_dev_mm=round(err*1e3,2),
         radius_min_mm=round(1e3/np.abs(k).max(),1),curv_sign_changes=int((np.diff(np.sign(k[np.abs(k)>0.5]))!=0).sum())))
-stats=[]; ALL=set()
+stats=[]; ALL=set(); LC=[]; PER=[]
 for li,(Lp,N,u,nL) in enumerate(lines):
     mem=[]
     for i,g in enumerate(G):
@@ -62,15 +62,17 @@ for li,(Lp,N,u,nL) in enumerate(lines):
         o=cv*HALF*(1-2*r/max(n-1,1))
         j1=int(np.where(near)[0][0]); last=int(np.where(near)[0][-1])
         s_=np.r_[0,np.cumsum(np.linalg.norm(np.diff(q,axis=0),axis=1))]
-        k=k.copy(); k[j1:last+1]=np.clip(k[j1]+np.round((s_[j1:last+1]-s_[j1])/0.0005).astype(int),0,len(Lp)-1)
+        # the drawn line is the lock's cut: the hair from the join to its tip is laid along the line from the join
+        # to the line's end, so every member ends at the crescent tip (no tail runs past the end and hooks)
+        k=k.copy(); k1=min(int(k[j1]),nL-2); fr=(s_[j1:]-s_[j1])/(s_[-1]-s_[j1]); k[j1:]=np.round(k1+fr*(nL-1-k1)).astype(int); last=len(q)-1
         rem=u[nL-1]-u[k]; w=np.clip(rem/TAPER,0,1); w=w*w*(3-2*w); half=TIP/2+(HALF-TIP/2)*w
         tgt=Lp[k]+N[k]*(o/HALF*half)[:,None]
         s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(q,axis=0),axis=1))]
         e=np.clip((s-s[j1]+EASE)/EASE,0,1); e=e*e*(3-2*e)
         off=tgt-F; off[last+1:]=off[last]; off[:j1]=off[j1]
-        F2=F+smooth_off(s,e[:,None]*off)
+        F2=F+smooth_off(s,e[:,None]*off); LC.append((np.linalg.norm(np.diff(F2,axis=0),axis=1).sum()-np.linalg.norm(np.diff(F,axis=0),axis=1).sum())*1e3)
         q2=q.copy(); q2[:,0]=F2[:,0]; q2[:,2]=F2[:,1]; g2=G[i].copy(); g2[np.where(ok)[0]]=q2; G[i]=g2
-    stats.append(n); ALL.update(m[0] for m in mem)
+    stats.append(n); ALL.update(m[0] for m in mem); PER.append([int(m[0]) for m in mem])
 d['guides']=G; np.savez_compressed(out,**d)
 json.dump(dict(members=stats,lines=rep,smoothed=[[list(np.round(l[0][:l[3]:20]*1e3,2).tolist())] for l in lines]),open(out+'.json','w'))
-print('members',stats); np.save(out+'.members.npy',np.array(sorted(ALL))); [print(r) for r in rep]
+print('members',stats,'front-view length change mm p10/50/90',np.percentile(LC,[10,50,90]).round(1)); np.save(out+'.members.npy',np.array(sorted(ALL))); json.dump(PER,open(out+'.perline.json','w')); [print(r) for r in rep]
