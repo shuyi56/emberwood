@@ -43,6 +43,7 @@ import skull_landmarks as SL
 import skull_sdf as SS
 import face_pegs as FP
 import guide_face as GF
+import iris_tex as IT
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
@@ -271,149 +272,33 @@ def ball_colours(V):
     ring = np.exp(-((ang - limbus) / 1.2) ** 2)[:, None]; return c * (1 - 0.6 * ring) + lin(np.array([0.30, 0.26, 0.30]))[None] * 0.6 * ring
 
 
-IRIS_PAT = dict(      # the iris's surface patterns, mm (John 2026-12-11, "proper noise algorithms for the patterns")
-    R0=4.0,            # the radius of the unwrapped cylinder the noises are read on: arc lengths near the collarette come out in mm
-    fibre_wave=0.25,   # PROVISIONAL: the radial trabeculae's spacing (they read 0.1 to 0.2 mm wide in slit-lamp photos; no published norm found)
-    ruff_w=0.2,        # PROVISIONAL: the pupillary ruff's width at the margin (a thin scalloped dark rim)
-    collar_wobble=0.3, # PROVISIONAL: how far the collarette's zigzag swings in and out of its 1.5 mm radius
-    crypt=(0.6, 1.2),  # PROVISIONAL: a crypt's size across and along the radius (lens-shaped pits; Wikipedia gives no size)
-    crypt_band=1.1,    # crypts lie either side of the collarette, within this distance of it, and at the iris base
-    furrow_wave=0.45,  # PROVISIONAL: the spacing of the circular contraction folds in the outer ciliary zone
-)
-
-
 def _in(node, *names):
-    """a node input by the first name that exists (Blender renames sockets between versions)"""
+    """a node input by identifier or name, the first that exists and is enabled (Blender renames sockets between versions)"""
     for n in names:
         for i in node.inputs:
-            if i.identifier == n and i.enabled: return i
-        for i in node.inputs:
-            if i.name == n and i.enabled: return i
+            if (i.identifier == n or i.name == n) and i.enabled: return i
     raise KeyError('%s has none of %s; it has %s' % (node.bl_idname, names, [i.name for i in node.inputs]))
 
 
-def _out(node, *names):
-    for n in names:
-        if n in node.outputs: return node.outputs[n]
-    raise KeyError('%s has none of %s; it has %s' % (node.bl_idname, names, [o.name for o in node.outputs]))
-
-
 def iris_material():
-    """the iris painted in layers, the way an ocularist paints a prosthetic iris (Lefohn et al. 2003, "An ocularist's
-    approach to human iris synthesis": many semi-transparent layers over a base), each anatomical feature made with the
-    noise that fits its shape (Wikipedia, Iris (anatomy); John 2026-12-11, "proper noise algorithms for the patterns"):
-      stroma base    the Warden's violet ramp by distance from the pupil's centre, dark at the root
-      trabeculae     anisotropic Gabor noise (Lagae et al. 2009, "Procedural noise using sparse Gabor convolution"), its
-                     sinusoid running round the iris so the stripes run along the radius: fine radial fibres
-      Schwalbe folds the same Gabor, finer, inside the collarette (the radial folds from the margin to the collarette)
-      collarette     a ring 1.5 mm out whose radius swings in and out by Perlin fBm read on the direction: the zigzag ridge
-      crypts         Worley cellular noise (Worley 1996, "A cellular texture basis function"; Blender's Voronoi F1) on a
-                     space stretched along the radius, half the cells kept: lens-shaped dark pits either side of the
-                     collarette and at the iris base
-      furrows        Gabor with its sinusoid along the radius: circular contraction folds in the outer ciliary zone
-      ruff           a thin dark rim at the pupil margin, scalloped by high-frequency Perlin noise
-    Every noise is read on seamless coordinates (the unit direction from the centre, not an angle, so there is no seam),
-    and the same layers give a bump (fibres and collarette up, crypts and furrows down) that the cornea refracts."""
-    G = IRIS_PAT; p = PUPIL_R; lim = SPEC['limbus_r']
+    """the iris: albedo and height textures from iris_tex.py (layered noise: sparse Gabor strands, Worley crypts, fBm
+    collarette, ruff and furrows; John 2026-12-11, "proper noise algorithms for the patterns"), cached on disk, laid on
+    the iris's own plane (object space x, z: the eye parts have their origin at the ball's centre) and a bump from the
+    height map that the cornea refracts"""
+    tex, hit = IT.cached(CACHE, palette=IRIS); half = float(tex['half']); n = tex['albedo'].shape[0]
+    print('skull_build: iris texture', 'cached' if hit else 'built', flush=True)
+    def image(name, rgb):
+        im = bpy.data.images.new(name, n, n, float_buffer=True); im.colorspace_settings.name = 'Non-Color'
+        im.pixels.foreach_set(np.concatenate([rgb, np.ones((n, n, 1), np.float32)], -1).astype(np.float32).ravel()); im.pack(); return im
+    ia = image('iris albedo', tex['albedo']); ih = image('iris height', np.repeat(tex['height'][..., None], 3, -1))
     m = bpy.data.materials.new('iris'); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; Lk = nt.links.new; bs = N.get('Principled BSDF')
-
-    def node(kind, **kw):
-        n = N.new(kind)
-        for k, v in kw.items(): setattr(n, k, v)
-        return n
-
-    def math_(op, a, b=None, c=None, clamp=False):
-        n = node('ShaderNodeMath', operation=op, use_clamp=clamp)
-        for i, v in enumerate((a, b, c)):
-            if v is None: continue
-            if isinstance(v, (int, float)): n.inputs[i].default_value = v
-            else: Lk(v, n.inputs[i])
-        return n.outputs[0]
-
-    def vmath(op, a, b=None, scale=None):
-        n = node('ShaderNodeVectorMath', operation=op)
-        for i, v in enumerate((a, b)):
-            if v is None: continue
-            if isinstance(v, tuple): n.inputs[i].default_value = v
-            else: Lk(v, n.inputs[i])
-        if scale is not None:
-            if isinstance(scale, (int, float)): _in(n, 'Scale').default_value = scale
-            else: Lk(scale, _in(n, 'Scale'))
-        return _out(n, 'Value') if op in ('LENGTH', 'DOT_PRODUCT', 'DISTANCE') else _out(n, 'Vector')
-
-    def band(x, lo, hi):      # smoothstep from lo to hi
-        n = node('ShaderNodeMapRange', interpolation_type='SMOOTHSTEP'); Lk(x, _in(n, 'Value')); _in(n, 'From Min').default_value = lo; _in(n, 'From Max').default_value = hi
-        return _out(n, 'Result')
-
-    def mix(fac, a, b, blend='MIX'):
-        n = node('ShaderNodeMix', data_type='RGBA', blend_type=blend)
-        Lk(fac, n.inputs[0]) if not isinstance(fac, (int, float)) else setattr(n.inputs[0], 'default_value', fac)
-        for sock, v in ((n.inputs[6], a), (n.inputs[7], b)):
-            if isinstance(v, (tuple, list, np.ndarray)): sock.default_value = (*[float(x) for x in v][:3], 1.0)
-            else: Lk(v, sock)
-        return n.outputs[2]
-
-    # coordinates: the iris's own plane is x, z (forward is -y)
-    P = _out(node('ShaderNodeTexCoord'), 'Object'); XZ = vmath('MULTIPLY', P, (1.0, 0.0, 1.0))
-    r = vmath('LENGTH', XZ); n_ = vmath('NORMALIZE', XZ)
-    sep = node('ShaderNodeSeparateXYZ'); Lk(n_, sep.inputs[0]); tg = node('ShaderNodeCombineXYZ')      # the tangent, round the iris
-    Lk(math_('MULTIPLY', sep.outputs['Z'], -1.0), tg.inputs['X']); Lk(sep.outputs['X'], tg.inputs['Z']); T = tg.outputs[0]
-    ry = node('ShaderNodeCombineXYZ'); Lk(r, ry.inputs['Y'])
-    Q = vmath('ADD', vmath('SCALE', n_, scale=G['R0']), ry.outputs[0])      # the unwrapped cylinder: round the iris at R0, along it the radius
-    u = math_('DIVIDE', math_('SUBTRACT', r, p), lim - p)      # 0 at the pupil margin, 1 at the root
-
-    def gabor(vec, freq, orient, scale=1.0):
-        g = node('ShaderNodeTexGabor'); g.gabor_type = '3D'; Lk(vec, _in(g, 'Vector'))
-        _in(g, 'Scale').default_value = scale; _in(g, 'Frequency').default_value = freq; _in(g, 'Anisotropy').default_value = 1.0
-        o = _in(g, 'Orientation 3D', 'Orientation')
-        if isinstance(orient, tuple): o.default_value = orient
-        else: Lk(orient, o)
-        return _out(g, 'Value')
-
-    # trabeculae: Gabor whose sinusoid runs round the iris (orientation = tangent), wavelength fibre_wave
-    fib = gabor(Q, 1.0 / G['fibre_wave'], T)
-    fold = gabor(Q, 2.0 / G['fibre_wave'], T)      # Schwalbe's radial folds, finer, inside the collarette
-    furrow = gabor(Q, 1.0 / G['furrow_wave'], (0.0, 1.0, 0.0))      # circular folds: sinusoid along the radius
-    # collarette: radius 1.5 mm out, swung in and out by fBm on the direction
-    nz = node('ShaderNodeTexNoise'); Lk(vmath('SCALE', n_, scale=3.0), _in(nz, 'Vector')); _in(nz, 'Scale').default_value = 1.0; _in(nz, 'Detail').default_value = 4.0
-    rc = math_('ADD', p + IRIS_GEO['collarette'], math_('MULTIPLY', math_('SUBTRACT', _out(nz, 'Fac'), 0.5), 2 * G['collar_wobble']))
-    dcol = math_('ABSOLUTE', math_('SUBTRACT', r, rc))
-    collar = math_('SUBTRACT', 1.0, band(dcol, 0.05, 0.3))
-    inner = math_('SUBTRACT', 1.0, band(math_('SUBTRACT', r, rc), -0.2, 0.2))      # 1 inside the collarette (the pupillary zone)
-    # crypts: Worley F1 on space stretched along the radius; half the cells kept (by the cell's random colour)
-    cs = node('ShaderNodeCombineXYZ'); Lk(math_('DIVIDE', r, G['crypt'][1]), cs.inputs['Y'])
-    Qc = vmath('ADD', vmath('SCALE', n_, scale=G['R0'] / G['crypt'][0]), cs.outputs[0])
-    vo = node('ShaderNodeTexVoronoi', voronoi_dimensions='3D', feature='F1', distance='EUCLIDEAN'); Lk(Qc, _in(vo, 'Vector')); _in(vo, 'Scale').default_value = 1.0
-    sc = node('ShaderNodeSeparateColor'); Lk(_out(vo, 'Color'), sc.inputs[0]); keep = math_('GREATER_THAN', sc.outputs[0], 0.5)
-    pit = math_('SUBTRACT', 1.0, band(_out(vo, 'Distance'), 0.12, 0.38))
-    zone = math_('MAXIMUM', math_('SUBTRACT', 1.0, band(dcol, G['crypt_band'] * 0.6, G['crypt_band'])), band(u, 0.82, 0.92))
-    crypt = math_('MULTIPLY', math_('MULTIPLY', pit, keep), zone)
-    # ruff: a thin dark rim at the margin, scalloped
-    nr = node('ShaderNodeTexNoise'); Lk(vmath('SCALE', n_, scale=14.0), _in(nr, 'Vector')); _in(nr, 'Scale').default_value = 1.0; _in(nr, 'Detail').default_value = 2.0
-    rw = math_('ADD', G['ruff_w'] * 0.6, math_('MULTIPLY', _out(nr, 'Fac'), G['ruff_w'] * 0.8))
-    ruff = math_('SUBTRACT', 1.0, math_('DIVIDE', math_('SUBTRACT', r, p), rw, clamp=True))
-    # the layers
-    pal = [lin(np.array(c) / 255.0) for c in IRIS]      # rim (darkest) to pupil (palest)
-    ramp = node('ShaderNodeValToRGB'); Lk(u, ramp.inputs['Fac']); cr = ramp.color_ramp
-    stops = [(0.0, pal[3]), (0.3, pal[4]), (0.5, pal[3]), (0.78, pal[2]), (0.93, pal[1]), (1.0, pal[0] * 0.5)]
-    cr.elements[0].position, cr.elements[0].color = stops[0][0], (*stops[0][1], 1); cr.elements[1].position, cr.elements[1].color = stops[-1][0], (*stops[-1][1], 1)
-    for pos, col in stops[1:-1]: e = cr.elements.new(pos); e.color = (*np.clip(col, 0, 1), 1)
-    c = ramp.outputs['Color']
-    fibm = node('ShaderNodeMapRange'); Lk(math_('ADD', math_('MULTIPLY', fib, math_('SUBTRACT', 1.0, inner)), math_('MULTIPLY', fold, inner)), _in(fibm, 'Value'))
-    _in(fibm, 'From Min').default_value = -1.0; _in(fibm, 'From Max').default_value = 1.0; _in(fibm, 'To Min').default_value = 0.75; _in(fibm, 'To Max').default_value = 1.25
-    c = mix(1.0, c, _out(fibm, 'Result'), 'MULTIPLY')
-    c = mix(math_('MULTIPLY', collar, 0.55), c, pal[4] * 1.15)
-    fur = math_('MULTIPLY', math_('MULTIPLY', math_('ADD', furrow, 1.0), 0.5), math_('MULTIPLY', band(u, 0.6, 0.7), math_('SUBTRACT', 1.0, band(u, 0.88, 0.95))))
-    c = mix(math_('MULTIPLY', fur, 0.25), c, pal[0])
-    c = mix(math_('MULTIPLY', crypt, 0.85), c, pal[0] * 0.35)
-    c = mix(ruff, c, (0.05, 0.03, 0.025))
-    Lk(c, bs.inputs['Base Color'])
-    # relief: fibres and the collarette up, crypts and furrows down
-    h = math_('ADD', math_('MULTIPLY', fib, 0.15), math_('MULTIPLY', collar, 0.5))
-    h = math_('SUBTRACT', h, math_('ADD', math_('MULTIPLY', crypt, 0.6), math_('MULTIPLY', fur, 0.2)))
-    bp = node('ShaderNodeBump'); Lk(h, _in(bp, 'Height')); _in(bp, 'Strength').default_value = 0.35; _in(bp, 'Distance').default_value = 0.05
-    Lk(_out(bp, 'Normal'), bs.inputs['Normal'])
-    bs.inputs['Roughness'].default_value = 0.55; return m
+    tc = N.new('ShaderNodeTexCoord'); mp = N.new('ShaderNodeMapping'); Lk(tc.outputs['Object'], mp.inputs['Vector'])
+    mp.inputs['Scale'].default_value = (0.5 / half, 0.5 / half, 0.5 / half); mp.inputs['Location'].default_value = (0.5, 0.5, 0.5)
+    sp = N.new('ShaderNodeSeparateXYZ'); Lk(mp.outputs['Vector'], sp.inputs[0]); uv = N.new('ShaderNodeCombineXYZ'); Lk(sp.outputs['X'], uv.inputs['X']); Lk(sp.outputs['Z'], uv.inputs['Y'])
+    ta = N.new('ShaderNodeTexImage'); ta.image = ia; ta.interpolation = 'Cubic'; ta.extension = 'EXTEND'; Lk(uv.outputs[0], ta.inputs['Vector']); Lk(ta.outputs['Color'], bs.inputs['Base Color'])
+    th = N.new('ShaderNodeTexImage'); th.image = ih; th.interpolation = 'Cubic'; th.extension = 'EXTEND'; Lk(uv.outputs[0], th.inputs['Vector'])
+    bp = N.new('ShaderNodeBump'); Lk(th.outputs['Color'], _in(bp, 'Height')); _in(bp, 'Strength').default_value = 0.4; _in(bp, 'Distance').default_value = 0.08
+    Lk(bp.outputs['Normal'], bs.inputs['Normal']); bs.inputs['Roughness'].default_value = 0.55; return m
 
 
 def scene(bone, eye, skin=None, colour=False):
@@ -486,7 +371,7 @@ def main():
         REPORT['skin_gauge'] = json.loads(str(skin['gauge'])); REPORT['skin_features'] = json.loads(str(skin['feats']))
         print('skull_build: skin', 'cached' if hit else 'built', REPORT['stages']['skin']['seconds'], 's', flush=True)
     # stage 4: views
-    S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'ball_colours', 'vcol_material', 'set_vcol', 'lin', 'iris_material', '_cap', '_in', '_out') + repr(sorted(IRIS_PAT.items()))
+    S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'ball_colours', 'vcol_material', 'set_vcol', 'lin', 'iris_material', '_cap', '_in') + IT.key(palette=IRIS)
     names = (QUICK_SKIN if args.quick else tuple(n for n in VIEWS if n.startswith('skin_'))) if args.skin else (QUICK if args.quick else tuple(n for n in VIEWS if not n.startswith('skin_')))
     if args.only: names = tuple(n for n in args.only.split(',') if n in VIEWS)
     for name in names:
