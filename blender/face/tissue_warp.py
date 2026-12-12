@@ -44,6 +44,9 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'ref
 #  2026-12-11 cleanup; this one was restored from the warp's template cache, the same vertices and faces)
 T_SHIFT = (29.7, 22.4, 80.2)   # the template's +x corneal apex onto the landmark frame's (30.55, 22.35, 80.23); the warp's affine part does the rest
 VAULT_DEPTH = 5.5    # PROVISIONAL: scalp over the vault, mm (De Greef 2006 supraglabella 4.1, frontal eminence 3.9; scalp 5 to 7 mm)
+INION_Y = 5.0        # PROVISIONAL: the scalp pairs at the back stop here (mm above the Frankfurt plane), about the inion's height. Below
+                     # the inion the bone turns in under the nuchal muscles (20 to 40 mm thick), so the scalp's 5.5 mm does not
+                     # hold: pairs down to y -15 pulled the nape 16 mm in and folded the skin behind the ear (John 2026-12-11)
 VAULT_STEP = 14.0    # spacing of the extra vault pairs, mm (Kaehler: extra pairs only where the depth is near constant)
 REG = 1e-2           # EXPERIMENTAL: the warp's smoothing (lambda on the kernel's diagonal)
 EN_OFF, EX_OFF = 4.8, 4.5   # Stephan and Davidson 2008
@@ -189,7 +192,7 @@ def correspondences(t, skull):
         src.append(q + th * n); dst.append(q + mu * n); names.append(name)
     # the vault: bone facing out from the vault's centre, outside the temporal fossa and above the face
     C = np.array(SL.VAULT_C); Vc, Nc = skull['V'], SS.normals(skull['V'], skull['Q']); r = Vc - C; r /= np.linalg.norm(r, axis=1)[:, None]
-    m = ((Nc * r).sum(1) > 0.8) & (SS.temporal_depth(Vc, C) < 0.2) & ((Vc[:, 1] > 45) | ((Vc[:, 2] < -20) & (Vc[:, 1] > -15)))
+    m = ((Nc * r).sum(1) > 0.8) & (SS.temporal_depth(Vc, C) < 0.2) & ((Vc[:, 1] > 45) | ((Vc[:, 2] < -20) & (Vc[:, 1] > INION_Y)))
     idx = np.nonzero(m)[0]; idx = idx[TS.subsample(Vc[idx], VAULT_STEP)]
     for k in idx:
         q, n = Vc[k], Nc[k]; th = first_hit(V, F, q, n)
@@ -244,6 +247,7 @@ def warp(t, cp):
     V2 = tps_apply(m2, V1)
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
+    V2 = fair_sides(V2, t['F'])
     V3, seat = seat_eyes(V2, t['F'], L); Vseat = V3.copy()      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
     col = recolour_lips(t['col'], V3, t['F'], None); red = np.zeros(len(V3))
     if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; red = sculpt_lips.red; col = recolour_lips(t['col'], V3, t['F'], red)
@@ -386,6 +390,23 @@ SKIN_PASSES = 60     # smoothing passes over the creator's skin paint (each abou
 TEMPLATE_BALL_R = 14.041963626514313   # the creator eye's ball radius (reference_head_v32b.npz 'radius')
 CAR_TUCK = 0.4       # the caruncle kept this far behind the lid skin where it would stand in front of it, mm (the approved
                      # eye build's value, creator_caruncle_fit.py CAR_TUCK)
+
+
+FAIR_PASSES = 40     # Taubin fairing passes (lambda 0.5, mu -0.53: smooths without shrinking) over the side of the face and the neck:
+                     # the creator mesh carries a band of fine ridges there (0.13 mm, from in front of the ear down the jaw
+                     # into the neck) that the warp drew out into streaks (John 2026-12-11: "the strain from the top of the cheek down to the neck")
+
+
+def fair_sides(V, F):
+    V = V.copy(); E = edges(F); n = len(V); ax = np.abs(V[:, 0]); ss = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1))
+    # the side of the face behind the cheek's front, the jaw's underside and the neck; fading in over 8 mm; the ear's seat included
+    w = ss((ax - 22) / 8) * ss((62 - V[:, 2]) / 10) * ss((20 - V[:, 1]) / 10)
+    w = np.maximum(w, ss((-78 - V[:, 1]) / 8))      # (all of the neck and under the jaw)
+    cnt = np.zeros(n); np.add.at(cnt, E[:, 0], 1); np.add.at(cnt, E[:, 1], 1); cnt = np.maximum(cnt, 1)[:, None]
+    for _ in range(FAIR_PASSES):
+        for k in (0.5, -0.53):
+            acc = np.zeros_like(V); np.add.at(acc, E[:, 0], V[E[:, 1]]); np.add.at(acc, E[:, 1], V[E[:, 0]]); V = V + k * w[:, None] * (acc / cnt - V)
+    return V
 
 
 def ride_caruncle(cT, cW, V2, Vs, VT, F, L):
@@ -580,9 +601,9 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     sk_path = os.path.join(skull_dir, 'skull_sdf.npz'); skull = dict(np.load(sk_path))
     k_t = _key(_file_key(TEMPLATE), T_SHIFT, _src_key(load_template))
     t = _cached(cache, 'template', k_t, load_template, times)
-    k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
+    k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, INION_Y, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, ride_caruncle, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, ride_caruncle, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
