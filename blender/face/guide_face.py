@@ -160,11 +160,6 @@ def build(skull, cache=None, times=None):
         e = mv(g['eyeV']); side = np.sign(e[:, 0]); e = (e - c * np.c_[side, np.ones(len(e)), np.ones(len(e))]) * (FP.GLOBE_R / r) + ec * np.c_[side, np.ones(len(e)), np.ones(len(e))]
         return dict(V=V, V0=V0, earV=ear, eyeV=e, moved=np.linalg.norm(V - V0, axis=1))
     w = FP._cached(cache, 'guide-warp', FP._key(ka, WARP_SMOOTH, sorted(PAIR_TOL.items()), FP.GLOBE_R, JAW_STEP, JAW_PEGS, DROP_PAIRS, FP._src_key(spline_fit, spline_apply, pair_weights, jaw_border), 'v3'), warp, times)
-    # the lids rebuilt to the drawn margin lines (lid_margins.py, John 2026-12-12), on the warped head
-    import lid_margins as LM
-    lm = FP._cached(cache, 'guide-lids', FP._key(FP._src_key(LM.rebuild, LM.current_margin, LM.lid, LM.depth), LM.MED, LM.LAT, LM.UP_PEAK, LM.LO_LOW, LM.N_UP, LM.N_LO, LM.ANCHOR, LM.LAM, float(w['V'].sum()), 'v1'),
-                    lambda: dict(V=LM.rebuild(w['V'], g['F'], ec)), times)
-    w = dict(w); w['V'] = lm['V']
     rep = dict(align=dict(pitch_deg=round(float(al['pitch']), 2), scale=round(float(al['scale']), 4), cost=round(float(al['cost']), 1), cost_unaligned=round(float(al['cost_unaligned']), 1)),
                warp_move_mm=dict(median=round(float(np.median(w['moved'])), 2), p95=round(float(np.percentile(w['moved'], 95)), 2), max=round(float(w['moved'].max()), 2)),
                guide=dict(vertices=int(len(g['V'])), eye_radius=round(g['eye_r'], 2)))
