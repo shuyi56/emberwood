@@ -5,13 +5,13 @@ The guide is the Face Creator's own export, the head the hair thread renders in 
 copy of hair-rebuild/curtain-bangs/headmesh.json.gz: skin, two eyeballs, two ears, in head heights). Its lids are one
 closed skin that rolls over the margin and closes behind the eyeball; its mouth is closed with a soft lip line.
 
-What went wrong before (tissue_warp.py on reference_head_v32b): a cut-open head with a loose caruncle, then five stacked
+What went wrong before (the old tissue_warp.py on reference_head_v32b, both deleted 2026-12-11): a cut-open head with a loose caruncle, then five stacked
 repairs (feature warp, lid stretch, eyeball seating, lip sculpt, fairing), each trading the approved shape for an average.
 
 Here there is ONE smooth move and nothing after it:
   1. align: the guide set rigidly on the skull, turning and scaling about the eyeball's centre (no bending), to the
      pose and size that best agree with the depth pegs (De Greef 2006);
-  2. warp: one biharmonic warp (Kaehler 2003, tissue_warp.tps_fit) through the pegs, the vault, the eyes and the neck
+  2. warp: one smoothing biharmonic warp (Kaehler 2003; spline_fit below) through the pegs, the vault, the eyes and the neck
      base. No feature rules: the eye opening, lids, nose and mouth keep the guide's own shape and only ride the warp;
   3. the eyeballs are the guide's own, set on our measured centres at the measured radius (Bekerman 2014, 24.2 mm).
 Numpy only (it runs inside Blender). Stages cached on disk.
@@ -21,9 +21,10 @@ Numpy only (it runs inside Blender). Stages cached on disk.
 import gzip, json, os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import skull_landmarks as SL, skull_sdf as SS, tissue_sdf as TS, tissue_warp as TW
+import skull_landmarks as SL, skull_sdf as SS, tissue_sdf as TS, face_pegs as FP
 
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'guide_head_creator.json.gz')
+PAINT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'guide_head_paint.npz')
 MM_PER_HH = 219.0      # the creator's unit, mm per head height (blender/hair/curtain/guides.py M_PER_HH)
 ALIGN_PITCH = (-12.0, 12.0)   # degrees searched
 ALIGN_SCALE = (0.90, 1.12)
@@ -54,7 +55,7 @@ def align(g, pegs):
     def cost(p, s):
         V = similarity(g['V'], c0, c1, p, s); tot = 0.0
         for (mu, sd), q, n in zip(pegs['pegs'], pegs['pq'], pegs['pn']):
-            th = TW.first_hit(V, g['F'], q, n); tot += ALIGN_CLIP ** 2 if th is None else min(((th - mu) / sd) ** 2, ALIGN_CLIP ** 2)
+            th = FP.first_hit(V, g['F'], q, n); tot += ALIGN_CLIP ** 2 if th is None else min(((th - mu) / sd) ** 2, ALIGN_CLIP ** 2)
         return tot
     best = (1e18, 0.0, 1.0); trail = []
     P = np.linspace(*ALIGN_PITCH, 7); S = np.linspace(*ALIGN_SCALE, 7)
@@ -96,7 +97,7 @@ def jaw_border(cp, V0, F, skull):
         sl = np.abs((Vm - P) @ tng) < 1.0; sl &= np.linalg.norm(Vm - P, axis=1) < 15
         if not sl.any(): continue
         k = np.nonzero(sl)[0][np.argmin(Vm[sl, 1])]; q, n = Vm[k], Nm[k]
-        mu = np.interp(a, arc, MU); sd = np.interp(a, arc, SD); th = TW.first_hit(V0, F, q, n)
+        mu = np.interp(a, arc, MU); sd = np.interp(a, arc, SD); th = FP.first_hit(V0, F, q, n)
         if th is None: continue
         for sx in (1, -1):
             src.append((q + th * n) * [sx, 1, 1]); dst.append((q + mu * n) * [sx, 1, 1]); names.append('jaw border sd=%.2f' % sd)
@@ -129,81 +130,54 @@ def spline_apply(model, X, chunk=20000):
     return out
 
 
-PAINT_ICP = 8          # rounds of rigid nearest-point alignment of the painted creator head onto the guide before the paint moves
 
 
-def paint(g, Vfinal):
-    """the creator's own skin paint on the guide: reference_head_v32b carries the creator's per-vertex paint (sRGB) on a
-    face 1.2 mm (median) from the guide once aligned, the mouth 1.5 mm. Each guide vertex takes the colour of the nearest
-    painted point. The lips keep the creator's own red (the guide's mouth is the creator's, so no outline is imposed);
-    makeup is taken off and the skin smoothed with tissue_warp's bare-face passes (strip_makeup, smooth_skin_paint)"""
-    L, _ = SL.landmarks(); _, ec = TS.eyeballs(L); t = TW.load_template(); S = t['V'].copy(); G = g['V'] + (ec - g['eye_c']) * [0, 1, 1]
-    face = (G[:, 2] > 40) & (G[:, 1] > -70) & (G[:, 1] < 60); Gf = G[face]
-    for _ in range(PAINT_ICP):      # (translation and rotation, Kabsch, on the face only)
-        idx = _nearest(S, Gf); P = S[idx]; mp, mg = P.mean(0), Gf.mean(0); U, _, Wt = np.linalg.svd((P - mp).T @ (Gf - mg)); D = np.diag([1, 1, np.sign(np.linalg.det(Wt.T @ U.T))])
-        R = Wt.T @ D @ U.T; S = (S - mp) @ R.T + mg
-    idx = _nearest(S, G); d = np.linalg.norm(S[idx] - G, axis=1); col = np.asarray(t['col'], float)[idx]
-    V = Vfinal; r = col[:, 0] - col[:, 1]; box = (np.abs(V[:, 0]) < 36) & (V[:, 1] > -62) & (V[:, 1] < -28) & (V[:, 2] > 80)
-    lo_, hi_ = np.percentile(r[box], 60), np.percentile(r[box], 90); red = np.clip((r - lo_) / max(hi_ - lo_, 1e-6), 0, 1) * box
-    col = TW.smooth_skin_paint(TW.strip_makeup(col, V, g['F'], L, red), V, g['F'], red)
-    return col, dict(paint_distance_mm=dict(median=round(float(np.median(d[face])), 2), p90=round(float(np.percentile(d[face], 90)), 2)))
-
-
-def _nearest(S, Q, chunk=4000):
-    """index of the nearest point of S for each point of Q (numpy only: a coarse grid then exact distances)"""
-    h = 2.0; key = np.floor(S / h).astype(np.int64); order = np.lexsort(key.T[::-1]); ks = key[order]; out = np.empty(len(Q), np.int64)
-    cells = {}; 
-    for i, k in zip(order, map(tuple, ks)): cells.setdefault(k, []).append(i)
-    cells = {k: np.array(v) for k, v in cells.items()}
-    for j, q in enumerate(Q):
-        c = np.floor(q / h).astype(np.int64); best = None; rad = 1
-        while best is None:
-            cand = [cells[k] for k in ((c[0] + a, c[1] + b, c[2] + e) for a in range(-rad, rad + 1) for b in range(-rad, rad + 1) for e in range(-rad, rad + 1)) if k in cells]
-            if cand: cand = np.concatenate(cand); best = cand[np.argmin(((S[cand] - q) ** 2).sum(1))]
-            rad += 1
-        out[j] = best
-    return out
+def paint():
+    """the creator's own bare skin paint, read at each vertex's uv in the creator (data/guide_head_paint.npz, written by
+    tools/face-creator/skin_paint_table.py with the makeup and painted lashes off). The guide is the creator's mesh vertex
+    for vertex, so there is no transfer between meshes. sRGB, 0 to 1."""
+    return np.load(PAINT)['col'].astype(float) / 255.0, dict(source='creator bare skin map, per vertex')
 
 
 def build(skull, cache=None, times=None):
     times = {} if times is None else times; L, _ = SL.landmarks(); _, ec = TS.eyeballs(L)
-    os.makedirs(cache, exist_ok=True); g = load_guide(); kg = TW._key(TW._file_key(GUIDE), MM_PER_HH, TW._src_key(load_guide))
+    os.makedirs(cache, exist_ok=True); g = load_guide(); kg = FP._key(FP._file_key(GUIDE), MM_PER_HH, FP._src_key(load_guide))
     # the pegs' own places on the bone (any template gives the same: they are read off the skull)
     t0 = dict(V=g['V'] + (ec - g['eye_c']) * [0, 1, 1], F=g['F'], landmarks=dict(cornea=np.zeros(3), ball=np.zeros(3)))
-    ks = TW._key(skull['V'].shape, float(skull['V'].sum()), TW.VAULT_DEPTH, TW.INION_Y, TW.VAULT_STEP, TW.NECK_BAND, TW.RHINION, TW._src_key(TW.correspondences, TW.first_hit, TW.ray_hits, TS.anchors, TS.locate, SL.landmarks))
-    cp0 = TW._cached(cache, 'guide-pegs', TW._key(kg, ks), lambda: TW.correspondences(t0, skull), times)
-    ka = TW._key(kg, ks, ALIGN_PITCH, ALIGN_SCALE, ALIGN_CLIP, TW._src_key(align, similarity))
-    al = TW._cached(cache, 'guide-align', ka, lambda: {k: np.array(v) for k, v in align(g, cp0).items()}, times)
+    ks = FP._key(skull['V'].shape, float(skull['V'].sum()), FP.VAULT_DEPTH, FP.INION_Y, FP.VAULT_STEP, FP.NECK_BAND, FP.RHINION, FP._src_key(FP.correspondences, FP.first_hit, FP.ray_hits, TS.anchors, TS.locate, SL.landmarks))
+    cp0 = FP._cached(cache, 'guide-pegs', FP._key(kg, ks), lambda: FP.correspondences(t0, skull), times)
+    ka = FP._key(kg, ks, ALIGN_PITCH, ALIGN_SCALE, ALIGN_CLIP, FP._src_key(align, similarity))
+    al = FP._cached(cache, 'guide-align', ka, lambda: {k: np.array(v) for k, v in align(g, cp0).items()}, times)
     mv = lambda P: similarity(P, al['c0'], al['c1'], float(al['pitch']), float(al['scale']))
     V0 = mv(g['V']); c = mv(g['eye_c'][None])[0]; r = g['eye_r'] * float(al['scale'])
     cornea = c + [0, 0, r]
     t = dict(V=V0, F=g['F'], landmarks=dict(cornea=cornea, ball=c))
-    cp = TW._cached(cache, 'guide-pairs', TW._key(ka, 'v1'), lambda: TW.correspondences(t, skull), times)
+    cp = FP._cached(cache, 'guide-pairs', FP._key(ka, 'v1'), lambda: FP.correspondences(t, skull), times)
     cp = jaw_border(cp, V0, g['F'], skull)
     def warp():
         m1 = spline_fit(cp['S'], cp['D'], WARP_SMOOTH, pair_weights(cp)); V = spline_apply(m1, V0); ear = spline_apply(m1, mv(g['earV']))
         # the eyeballs: the guide's own, on our centres at the measured radius (not bent by the warp)
-        e = mv(g['eyeV']); side = np.sign(e[:, 0]); e = (e - c * np.c_[side, np.ones(len(e)), np.ones(len(e))]) * (TW.GLOBE_R / r) + ec * np.c_[side, np.ones(len(e)), np.ones(len(e))]
+        e = mv(g['eyeV']); side = np.sign(e[:, 0]); e = (e - c * np.c_[side, np.ones(len(e)), np.ones(len(e))]) * (FP.GLOBE_R / r) + ec * np.c_[side, np.ones(len(e)), np.ones(len(e))]
         return dict(V=V, V0=V0, earV=ear, eyeV=e, moved=np.linalg.norm(V - V0, axis=1))
-    w = TW._cached(cache, 'guide-warp', TW._key(ka, WARP_SMOOTH, sorted(PAIR_TOL.items()), TW.GLOBE_R, JAW_STEP, JAW_PEGS, DROP_PAIRS, TW._src_key(spline_fit, spline_apply, pair_weights, jaw_border), 'v3'), warp, times)
+    w = FP._cached(cache, 'guide-warp', FP._key(ka, WARP_SMOOTH, sorted(PAIR_TOL.items()), FP.GLOBE_R, JAW_STEP, JAW_PEGS, DROP_PAIRS, FP._src_key(spline_fit, spline_apply, pair_weights, jaw_border), 'v3'), warp, times)
     rep = dict(align=dict(pitch_deg=round(float(al['pitch']), 2), scale=round(float(al['scale']), 4), cost=round(float(al['cost']), 1), cost_unaligned=round(float(al['cost_unaligned']), 1)),
                warp_move_mm=dict(median=round(float(np.median(w['moved'])), 2), p95=round(float(np.percentile(w['moved'], 95)), 2), max=round(float(w['moved'].max()), 2)),
                guide=dict(vertices=int(len(g['V'])), eye_radius=round(g['eye_r'], 2)))
-    pt = TW._cached(cache, 'guide-paint', TW._key(kg, ka, TW._file_key(TW.TEMPLATE), PAINT_ICP, TW.MAKEUP_FILL, TW.SKIN_PASSES, WARP_SMOOTH, JAW_STEP, JAW_PEGS, DROP_PAIRS, TW._src_key(paint, _nearest, TW.strip_makeup, TW.smooth_skin_paint), 'v1'),
-                    lambda: (lambda c, rp: dict(col=c, rep=np.array(json.dumps(rp))))(*paint(g, w['V'])), times)
+    pt = FP._cached(cache, 'guide-paint', FP._key(FP._file_key(PAINT), FP._src_key(paint), 'v2'), lambda: (lambda c, rp: dict(col=c, rep=np.array(json.dumps(rp))))(*paint()), times)
     rep['paint'] = json.loads(str(pt['rep']))
-    return dict(col=pt['col'], V=w['V'], V0=w['V0'], F=g['F'], earV=w['earV'], earF=g['earF'], eyeV=w['eyeV'], eyeF=g['eyeF'], cp=cp, report=rep, moved=w['moved'])
+    return dict(col=pt['col'], V=w['V'], V0=w['V0'], F=g['F'], earV=w['earV'], earF=g['earF'], eyeV=w['eyeV'], eyeF=g['eyeF'], cp=cp, report=rep, moved=w['moved'], align=dict(c0=np.asarray(al['c0'], float), c1=np.asarray(al['c1'], float), pitch=float(al['pitch']), scale=float(al['scale'])))
 
 
 def main(skull_dir, out, cache=None):
     os.makedirs(out, exist_ok=True); times = {}; skull = dict(np.load(os.path.join(skull_dir, 'skull_sdf.npz')))
     cache = cache or os.path.join(out, 'cache'); os.makedirs(cache, exist_ok=True); b = build(skull, cache, times)
-    rows0 = TW.gauge(b['V0'], b['F'], b['cp']); rows = TW.gauge(b['V'], b['F'], b['cp'])
+    rows0 = FP.gauge(b['V0'], b['F'], b['cp']); rows = FP.gauge(b['V'], b['F'], b['cp'])
     print('%-24s %5s %4s  %9s %9s' % ('peg', 'mean', 'SD', 'aligned', 'warped'))
     for a, r in zip(rows0, rows): print('%-24s %5.1f %4.1f  %5s %-9s %5s %s' % (r[0], r[1], r[2], a[3], a[4], r[3], r[4]))
     z = np.array([(r[3] - r[1]) / r[2] for r in rows]); print('within one SD: aligned only %d of %d, warped %d of %d; within two SD %d; worst %.1f SD' % (sum(a[4] == 'OK' for a in rows0), len(rows0), sum(r[4] == 'OK' for r in rows), len(rows), int((np.abs(z) <= 2).sum()), float(np.abs(z).max())))
     print(json.dumps(b['report'])); print('times', times)
-    np.savez_compressed(os.path.join(out, 'guide_face.npz'), V=b['V'], V0=b['V0'], F=b['F'], earV=b['earV'], earF=b['earF'], eyeV=b['eyeV'], eyeF=b['eyeF'], moved=b['moved'])
+    np.savez_compressed(os.path.join(out, 'guide_face.npz'), V=b['V'], V0=b['V0'], F=b['F'], earV=b['earV'], earF=b['earF'], eyeV=b['eyeV'], eyeF=b['eyeF'], moved=b['moved'],
+                        align_c0=b['align']['c0'], align_c1=b['align']['c1'], align_pitch=b['align']['pitch'], align_scale=b['align']['scale'])      # (the rigid pose, so the creator can take the warp back into its own frame)
     json.dump(dict(report=b['report'], pegs_aligned=rows0, pegs=rows, times=times), open(os.path.join(out, 'guide_face.json'), 'w'), indent=1)
 
 

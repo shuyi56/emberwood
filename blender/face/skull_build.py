@@ -41,9 +41,8 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skull_landmarks as SL
 import skull_sdf as SS
-import tissue_warp as TW
+import face_pegs as FP
 import guide_face as GF
-GUIDE_FACE = True   # False: the old route (reference_head_v32b through tissue_warp.warp's feature rules and repairs)
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
@@ -199,15 +198,11 @@ QUICK_SKIN = ('skin_front', 'skin_three_quarter', 'skin_profile', 'skin_eye_thre
 
 
 def build_skin(bone):
-    """step 2: the creator-derived reference head warped onto the bone through the depth pegs and the feature rules
-    (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
-    if GUIDE_FACE:      # (John 2026-12-11: "rebuild the face properly using that as a guide": the head the hair thread renders, one smooth move onto the skull)
-        b = GF.build(bone, CACHE); V = np.r_[b['V'], b['earV']]; F = np.r_[b['F'], b['earF'] + len(b['V'])]
-        col = np.r_[b['col'], np.tile(np.median(b['col'][b['V'][:, 2] > 40], axis=0)[None], (len(b['earV']), 1))]      # (the ears take the face's median skin)
-        return dict(V=V, F=F, col=col, carV=np.zeros((0, 3)), carU=np.zeros(0), carF=np.zeros((0, 3), np.int64),
-                    gauge=np.array(json.dumps(TW.gauge(b['V'], b['F'], b['cp']))), feats=np.array(json.dumps([])), report=np.array(json.dumps(b['report'])))
-    t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
-    return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carU=w['carU'], carF=w['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
+    """step 2: the Face Creator's own head set on the bone by one gentle warp through the depth pegs (guide_face.py;
+    John 2026-12-11, "rebuild the face properly using that as a guide"), in the landmark frame, with its ears"""
+    b = GF.build(bone, CACHE); V = np.r_[b['V'], b['earV']]; F = np.r_[b['F'], b['earF'] + len(b['V'])]
+    col = np.r_[b['col'], np.tile(np.median(b['col'][b['V'][:, 2] > 40], axis=0)[None], (len(b['earV']), 1))]      # (the ears take the face's median skin)
+    return dict(V=V, F=F, col=col, gauge=np.array(json.dumps(FP.gauge(b['V'], b['F'], b['cp']))), feats=np.array(json.dumps([])), report=np.array(json.dumps(b['report'])))
 
 
 IRIS = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]]      # the Warden's violet iris, rim to pupil (blender/warden/warden.py M_EYE)
@@ -221,7 +216,7 @@ def lin(c):
 def vcol_material(name, rough=0.5, sss=0.0):
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; bs = nt.nodes.get('Principled BSDF')
     at = nt.nodes.new('ShaderNodeVertexColor'); at.layer_name = 'col'; nt.links.new(at.outputs['Color'], bs.inputs['Base Color'])
-    for k in ('Subsurface Weight', 'Subsurface'):      # (as eye_build.py material())
+    for k in ('Subsurface Weight', 'Subsurface'):
         if k in bs.inputs and sss: bs.inputs[k].default_value = sss; break
     if 'Subsurface Radius' in bs.inputs and sss: bs.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
     bs.inputs['Roughness'].default_value = rough; return m
@@ -253,24 +248,9 @@ def scene(bone, eye, skin=None, colour=False):
         ob = mesh_object(name, to_b(V + SHIFT), Q); ob.data.materials.append(m)
     if skin is not None:
         ms = material('skin clay', (0.74, 0.66, 0.60), 0.6)
-        for name, V, F in (('skin', skin['V'], skin['F']), ('caruncle', skin['carV'], skin['carF'])):
-            if not len(V): continue      # (the guide head has no separate caruncle: its inner corner is closed skin)
-            ob = mesh_object(name, to_b(V + SHIFT), F)
-            if colour and name == 'skin': set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (subsurface as eye_build.py's skin)
-            elif colour:      # (the caruncle's body pink, the plica pale over the white: the approved eye build's two colours, by the tint U)
-                # As eye_build.py build_scene, exactly: the blend runs over U 0.5 to 0.9, the two colours are written as they are
-                # (scene-linear; the first colour pass converted them as if sRGB, which turned the pale pink (0.78, 0.40, 0.38)
-                # into a saturated red (0.57, 0.13, 0.12): John 2026-12-11 "red wedges"), roughness 0.25, subsurface 0.2
-                cU = np.asarray(skin['carU'], float); tU = np.clip((cU - 0.5) / 0.4, 0, 1); tU = tU * tU * (3 - 2 * tU)
-                cc = np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None]
-                # John's Face Creator picture (2026-12-11) shows the sliver a saturated red-pink: the page reads these two colours
-                # as sRGB. Renders #462 to #465 wrote them scene-linear and came out pale. Converted, as the skin paint is.
-                cc = lin(cc)
-                # past the plica's free edge (U 1 to 2) the piece is bulbar conjunctiva lying on the white: the sclera's own colour,
-                # so its outer edge does not draw a line across the white (render #462 showed that line)
-                sU = np.clip(cU - 1, 0, 1)[:, None]; cc = cc * (1 - sU) + lin(np.array([0.80, 0.77, 0.72]))[None] * sU
-                set_vcol(ob, cc); ob.data.materials.append(vcol_material('caruncle paint', 0.25, sss=0.2))
-            else: ob.data.materials.append(ms)
+        ob = mesh_object('skin', to_b(skin['V'] + SHIFT), skin['F'])
+        if colour: set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (the creator's bare skin paint, subsurface 0.15)
+        else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     if colour:
         mb = vcol_material('eyeball paint', 0.35); mc = material('cornea', (1.0, 1.0, 1.0), 0.02); bsdf = mc.node_tree.nodes.get('Principled BSDF')
@@ -318,8 +298,8 @@ def main():
     # stage 3b: skin (step 2)
     skin = None; k5 = None
     if args.skin:
-        t = time.time(); tw_src = b''.join(open(m.__file__, 'rb').read() for m in (TW, GF, sys.modules['tissue_sdf'], sys.modules['tissue_manchester'])) + repr((GUIDE_FACE, GF.WARP_SMOOTH, TW._file_key(GF.GUIDE))).encode()
-        k5 = skey(k1, hashlib.sha1(tw_src).hexdigest(), TW._file_key(TW.TEMPLATE), code_key('build_skin'))
+        t = time.time(); tw_src = b''.join(open(m.__file__, 'rb').read() for m in (FP, GF, sys.modules['tissue_sdf'])) + repr((GF.WARP_SMOOTH, FP._file_key(GF.GUIDE), FP._file_key(GF.PAINT))).encode()
+        k5 = skey(k1, hashlib.sha1(tw_src).hexdigest(), code_key('build_skin'))
         f5 = os.path.join(CACHE, 'skin_%s.npz' % k5); hit = os.path.exists(f5)
         if hit: skin = dict(np.load(f5))
         else: skin = build_skin(bone); np.savez_compressed(f5, **skin)
