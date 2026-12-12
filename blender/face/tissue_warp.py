@@ -239,9 +239,11 @@ def warp(t, cp):
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
     V3, seat = seat_eyes(V2, t['F'], L)      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
-    col = recolour_lips(t['col'], V3, t['F'], None)
-    if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; col = recolour_lips(t['col'], V3, t['F'], sculpt_lips.red)
-    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)), col=col)
+    col = recolour_lips(t['col'], V3, t['F'], None); red = np.zeros(len(V3))
+    if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; red = sculpt_lips.red; col = recolour_lips(t['col'], V3, t['F'], red)
+    col = smooth_skin_paint(strip_makeup(col, V3, t['F'], L, red), V3, t['F'], red)
+    car, carU = seat_caruncle(t['carV'], t['centre'], TEMPLATE_BALL_R, car, V3, t['F'], L); seat['caruncle'] = seat_caruncle.report
+    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)), col=col, carU=carU)
 
 
 def edges(F):
@@ -370,6 +372,73 @@ def sculpt_lips(V, F, L, J):
     return V, dict(mouth_width=MOUTH_W, philtrum=P['philtrum'], upper=P['upper'], lower=P['lower'], largest_move=round(float(np.abs(D).max()), 2))
 
 
+SKIN_PASSES = 60     # smoothing passes over the creator's skin paint (each about 1 mm): John 2026-12-11 "stop rendering with
+                     # pores and creases, only smooth skin" (and the standing rule: smooth skin). Removes the pore mottling,
+                     # freckle dots and painted creases; the brows and the lip red are kept as they are
+
+
+TEMPLATE_BALL_R = 14.041963626514313   # the creator eye's ball radius (reference_head_v32b.npz 'radius')
+CAR_TUCK = 0.4       # the caruncle kept this far behind the lid skin where it would stand in front of it, mm (the approved
+                     # eye build's value, creator_caruncle_fit.py CAR_TUCK)
+
+
+def seat_caruncle(cT, ctT, rT, cW, V, F, L):
+    """the caruncle and plica refitted to our eyeball (John 2026-12-11, second correction). The approved piece lay on the
+    creator's 28 mm ball with a measured standoff (median 0.35 mm); the head warp carried it over at that ball's scale, so it
+    floated 3.7 mm (median) off our 24.2 mm ball. Each point keeps its direction from our ball's centre (where the warp put
+    it, following the lids) and takes its own standoff over our ball (the approved build's rule, creator_caruncle_fit.py);
+    any point left in front of the lid skin is tucked CAR_TUCK behind it. Returns the points and the tint U (0 caruncle,
+    1 the plica's free edge), rebuilt from the piece's medial-to-lateral position because the creator's own U was lost
+    in the 2026-12-11 cleanup (PROVISIONAL)"""
+    _, ec = TS.eyeballs(L); out = cW.copy(); U = np.zeros(len(cW))
+    for sx in (1, -1):
+        side = cW[:, 0] * sx > 0; c = ec * [sx, 1, 1]; ct = ctT * [sx, 1, 1] if sx < 0 else ctT
+        so = np.linalg.norm(cT[side] - ct, axis=1) - rT
+        u = cW[side] - c; u /= np.linalg.norm(u, axis=1)[:, None]; P = c + u * (GLOBE_R + so)[:, None]
+        # the lid skin by direction from the ball's centre: the nearest skin radius in each direction cell
+        near = (np.linalg.norm(V - c, axis=1) < GLOBE_R + 8) & (V[:, 2] > c[2]); S = V[near] - c; rs = np.linalg.norm(S, axis=1); us = S / rs[:, None]
+        cell = 0.35 / GLOBE_R; key = lambda w: (np.floor(np.arctan2(w[:, 0], w[:, 2]) / cell).astype(np.int64) * 100003 + np.floor(np.arcsin(np.clip(w[:, 1], -1, 1)) / cell).astype(np.int64))
+        ks = key(us); best = {}
+        for k_, r_ in zip(ks, rs):
+            if r_ < best.get(k_, 1e9): best[k_] = r_
+        kp = key(u); rp = np.linalg.norm(P - c, axis=1); rskin = np.array([min(best.get(k_ + d1 * 100003 + d2, 1e9) for d1 in (-1, 0, 1) for d2 in (-1, 0, 1)) for k_ in kp])
+        tuck = rp > rskin - CAR_TUCK; rp = np.where(tuck, rskin - CAR_TUCK, rp); P = c + u * rp[:, None]
+        out[side] = P; xs = P[:, 0] * sx; U[side] = np.clip((xs - xs.min()) / max(np.ptp(xs), 1e-6), 0, 1)
+        seat_caruncle.report = dict(standoff_median=round(float(np.median(np.linalg.norm(P - c, axis=1) - GLOBE_R)), 2), tucked_share=round(float(tuck.mean()), 2))
+    return out, U
+
+
+MAKEUP_FILL = 400    # passes of the harmonic fill that paints bare skin over the creator's lid paint, lash lines and blush
+
+
+def strip_makeup(col, V, F, L, red):
+    """no makeup (John 2026-12-11; the standing bare-face rule): the creator's paint carries lash lines along the lids, a
+    pale lid and under-eye patch, and a blush on the cheeks. Those regions are repainted with the skin around them
+    (a harmonic fill from the bare skin outside); the brows, the lips' red and the nostrils are kept"""
+    col = np.asarray(col, float).copy(); E = edges(F); n = len(V); _, ec = TS.eyeballs(L)
+    luma = col @ [0.2126, 0.7152, 0.0722]; ax = np.abs(V[:, 0]); front = V[:, 2] > 45
+    eye = front & (np.linalg.norm(np.c_[ax, V[:, 1:]] - ec, axis=1) < 22)
+    brow = front & (V[:, 1] > 24) & (V[:, 1] < 48) & (ax > 4) & (ax < 62) & (luma < 0.45) & ~(np.linalg.norm(np.c_[ax, V[:, 1:]] - ec, axis=1) < 13)
+    face = front & (V[:, 1] > -60) & (V[:, 1] < 60) & (ax < 60)
+    r = col[:, 0] - col[:, 1]; base_r = np.median(r[face & ~eye & (red < 0.1)])
+    cheek = front & (V[:, 1] > -35) & (V[:, 1] < 20) & (ax > 18) & (ax < 60) & (r > base_r + 0.03)
+    fill = (eye | cheek) & ~brow & (red < 0.1); out = col.copy(); cnt = np.zeros(n); np.add.at(cnt, E[:, 0], 1); np.add.at(cnt, E[:, 1], 1)
+    out[fill] = np.median(col[face & ~eye & ~cheek & (red < 0.1)], axis=0)
+    for _ in range(MAKEUP_FILL):
+        acc = np.zeros_like(out); np.add.at(acc, E[:, 0], out[E[:, 1]]); np.add.at(acc, E[:, 1], out[E[:, 0]]); out[fill] = (acc / np.maximum(cnt, 1)[:, None])[fill]
+    return out
+
+
+def smooth_skin_paint(col, V, F, red):
+    col = np.asarray(col, float); E = edges(F); n = len(V); luma = col @ [0.2126, 0.7152, 0.0722]
+    brow = (V[:, 1] > 24) & (V[:, 1] < 48) & (np.abs(V[:, 0]) > 4) & (np.abs(V[:, 0]) < 62) & (V[:, 2] > 50) & (luma < 0.45)
+    keep = brow | (red > 0.5); free = ~keep; out = col.copy(); cnt = np.zeros(n); np.add.at(cnt, E[:, 0], 1); np.add.at(cnt, E[:, 1], 1)
+    for _ in range(SKIN_PASSES):
+        acc = np.zeros_like(out); np.add.at(acc, E[:, 0], out[E[:, 1]]); np.add.at(acc, E[:, 1], out[E[:, 0]])
+        out[free] = (0.5 * out + 0.5 * acc / np.maximum(cnt, 1)[:, None])[free]
+    return out
+
+
 def recolour_lips(col, V, F, red):
     """the creator's painted skin (sRGB per vertex), its lip red moved to our lips' outline: the creator's own lip colour
     inside the outline, the skin around the mouth outside it (the creator's red band was wider and even to the corners)"""
@@ -462,7 +531,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, SKIN_PASSES, CAR_TUCK, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, seat_caruncle, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
