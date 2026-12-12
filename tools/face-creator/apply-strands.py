@@ -332,6 +332,7 @@ function buildStrands() {
     STRAND_U.uGround.value.set(hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b).multiplyScalar(hemi.intensity);
   };
   scene.add(m); STRANDS.mesh = m; STRANDS.count = list.length;
+  window.__strandPts = list.map(function (h) { return { k: h.kind, p: h.pts }; });
   window.__strands = { n: list.length, lash: list.filter(function (h) { return !h.kind; }).length, brow: list.filter(function (h) { return h.kind; }).length };
 }
 function strandsTick() {
