@@ -420,6 +420,8 @@ CARVE_BASIN = 2.5    # EXPERIMENTAL: the basin may lie this much deeper than CAR
 CARVE_RIM = 1.2      # EXPERIMENTAL: the basin rises to the lid margin over this width inside the opening, mm
 CARVE_SINK = 0.6      # EXPERIMENTAL: the lacus floor at the apex lies this far behind the corner's lid margin, mm (the approved cut: 0.5)
 CARVE_DIVE = 1.5      # EXPERIMENTAL: extra depth behind the lid skin at the piece's hidden edge, mm
+CARVE_PAST = 0.3      # the piece ends this far past the plica's free edge, at its foot on the globe, mm (approved: 1.0; on our ball that strip
+                      # showed as a grey band with an edge line across the white, render #464)
 CARVE_FLOOR = 3.0    # the lacus floor lies this far behind the lid skin where the globe is not in front, mm (as approved)
 
 
@@ -513,7 +515,7 @@ def carve_caruncle(V, F, L):
         lim = skin - CAR_TUCK - CARVE_DIVE * np.clip(-sd / P['under'], 0, 1); tuck = ~np.isnan(skin) & (Z > lim); Z = np.where(tuck, lim, Z)
         Zs = _gauss(Z, 3); sm = 1 - ss(-0.5, -0.2, s) * (1 - ss(0.1, 0.4, s)); Z = Z * (1 - sm) + Zs * sm      # (creases eased; the plica's free edge kept sharp)
         Z = np.maximum(Z, np.where(ball > C[2] + 0.5, ball + 0.05, -1e9)); Z = np.where(tuck, np.minimum(Z, lim), Z)
-        keep = (sd > -P['under']) & (X < xp + 1.0) & (X > cA[0] - 1.2)
+        keep = (sd > -P['under']) & (X < xp + CARVE_PAST) & (X > cA[0] - 1.2)
         idx = -np.ones((H, W), int); kk = np.argwhere(keep); idx[kk[:, 0], kk[:, 1]] = np.arange(len(kk))
         Vc = np.c_[X[keep] * sx, Y[keep], Z[keep]]
         a = idx[:-1, :-1]; b = idx[:-1, 1:]; c = idx[1:, 1:]; e = idx[1:, :-1]; ok = (a >= 0) & (b >= 0) & (c >= 0) & (e >= 0)
@@ -727,7 +729,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, INION_Y, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, sorted(CARVE.items()), CARVE_RES, CARVE_FLOOR, CARVE_BASIN, CARVE_RIM, CARVE_SINK, CARVE_DIVE, CAR_TUCK, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, carve_caruncle, _gauss, _front_depth, _signed_dist, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, sorted(CARVE.items()), CARVE_RES, CARVE_FLOOR, CARVE_BASIN, CARVE_RIM, CARVE_SINK, CARVE_DIVE, CARVE_PAST, CAR_TUCK, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, carve_caruncle, _gauss, _front_depth, _signed_dist, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
