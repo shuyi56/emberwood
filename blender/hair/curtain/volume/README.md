@@ -941,3 +941,11 @@ their own profile (tier_follow, line_follow, forward_over) and stack into an in-
   depth (Gaussian, 25 mm of arc) and held off the body. Wiggly strands went 16% -> 5%; min bend p0/p10/p50 went
   4.0/... -> 5.8/15.2/45.2 mm; 0 points inside the body.
 Upstream: the three inward stages should become one. They are kept for now because each answered one of John's asks.
+
+## Clay render settings (v46g)
+
+John: "fix the renderer too much clump". The v46g render had been made without the v-series settings, so it used the
+h-series lock clump (LAYERS: 24 mm locks gathered fully to a point). The v-series render settings (v25) are
+`HAIR_PLAIN=1 HAIR_LOCKS=1 HAIR_DEPTH=0`: the updo cap's 8 mm lock, gathered 0.35. On this 15 GB session the full hair
+count runs out of memory, so drafts add `HAIR_FRAC=0.5` (a seeded half of the child roots, each hair drawn the same).
+Render: clay-v46g-locks.png, 43 s a view.

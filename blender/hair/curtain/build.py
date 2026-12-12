@@ -505,6 +505,7 @@ def share_guides(d, sd, bidx, G):
 # v08 (John: "Render the groom without any styling now"): HAIR_PLAIN=1 draws the long hair as the interpolated guides
 # alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
+HAIR_FRAC = float(os.environ.get('HAIR_FRAC', '1'))   # v46g: draft share of the child roots
 DEPTH = os.environ.get('HAIR_DEPTH') == '1'      # v10: fill each lock's depth (depth_fill)
 LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
 # v08h (John: "fix the sharp locks"). Every 24 mm lock met in one 0.8 mm point with all its hairs the same length (PLAIN
@@ -599,6 +600,8 @@ def hair_layers(bpy, d, P=LAYERS):
         cr = d['layer_roots'][d['layer_side'] == sd]
         if PLAIN:                  # v08c: no bang system, so the bang's own roots grow plain hair in this one
             cr = np.r_[cr, d['child_roots'][d['child_side'] == sd]]
+        if HAIR_FRAC < 1.0:        # v46g: a draft with a share of the hair (fits the 15 GB session; hair look per strand unchanged)
+            cr = cr[np.random.default_rng(962 + int(sd > 0)).random(len(cr)) < HAIR_FRAC]
         # h73 (John chose "Share guides at the bang's edge" after h72's diagnosis). The bangs and the long hair were two
         # hair systems, each grown only from its own guides, so the long hair next to the bang took the mean of long
         # guides lying 10 to 20 mm further back and the temple showed through the seam in 3/4. A scalp has one root
@@ -874,7 +877,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
