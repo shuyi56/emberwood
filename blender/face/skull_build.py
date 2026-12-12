@@ -166,6 +166,7 @@ IRIS_GEO = dict(
     margin_fwd=0.3,    # the pupil margin rests on the lens, a little forward of the root: the iris is a shallow cone, not a flat disc
     collarette=1.5,    # the collarette, the iris's thickest ridge, about 1.5 mm out from the pupil margin (Wikipedia, Iris (anatomy))
     collar_h=0.15,     # PROVISIONAL: how far the collarette stands forward of the cone, mm
+    pupil_in=0.2,      # the iris mesh runs this far inside the nominal pupil, so the texture draws the pupil's own (not round) outline
     tuck=0.25,         # the iris runs this far under the sclera's cut edge, so no gap shows at the limbus
 )
 
@@ -182,7 +183,7 @@ def build_eye(S):
     out = {'ball': _cap(r, math.asin(lim / r), np.pi, 72, 192, 0.0, pole1=True),
            'cornea': _cap(Rc, 0.0, math.asin(lim / Rc), 40, 192, cc, pole0=True)}
     # the iris: rings from the pupil margin to just under the sclera's edge, forward distance from the ball's centre
-    p = PUPIL_R; rho = np.r_[np.linspace(p, lim + G['tuck'], 48)]; ns = 256; ph = np.linspace(0, 2 * np.pi, ns, endpoint=False)
+    p = PUPIL_R; rho = np.r_[np.linspace(p - G['pupil_in'], lim + G['tuck'], 50)]; ns = 256; ph = np.linspace(0, 2 * np.pi, ns, endpoint=False)
     u = np.clip((rho - p) / (lim - p), 0, 1); fwd = zl - G['root_back'] + G['margin_fwd'] * (1 - u) + G['collar_h'] * np.exp(-((rho - p - G['collarette']) / 0.5) ** 2)
     V = np.array([[q * math.cos(f), -z, q * math.sin(f)] for q, z in zip(rho, fwd) for f in ph])
     F = [[i * ns + j, (i + 1) * ns + (j + 1) % ns, i * ns + (j + 1) % ns] for i in range(len(rho) - 1) for j in range(ns)] + \

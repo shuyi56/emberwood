@@ -43,6 +43,7 @@ P = dict(
     crypt_n=34, crypt_len=0.95, crypt_wid=0.42, crypt_band=1.0,   # PROVISIONAL: number, size along and across the
                                                 # radius (mm), and how far either side of the collarette they lie
     furrow_wave=0.38, furrow_from=0.62, furrow_to=0.92,          # PROVISIONAL: spacing (mm) and the zone (0 margin, 1 root)
+    pupil_shape=0.06,                           # PROVISIONAL: the outline's low-order swing, mm (3 % of the radius; Wyatt's amplitudes not read)
     ruff_w=0.16, ruff_scallop=0.07,             # PROVISIONAL: the ruff's width and its scallop, mm
     fleck_n=6, fleck_r=0.09,                    # PROVISIONAL: a few pigment spots
     limbus_wobble=0.12, zone_warp=0.035,        # PROVISIONAL: how far the limbal ring's radius wanders (mm) and the zones' warp (of s)
@@ -162,8 +163,14 @@ def build(p=None, palette=None):
     zone = sstep(p['furrow_from'], p['furrow_from'] + 0.06, u) * (1 - sstep(p['furrow_to'] - 0.05, p['furrow_to'], u))
     furrow = np.clip(np.cos(ph), 0, 1) ** 4 * arcs * zone
     # ruff
+    # the pupil's outline (John 2026-12-12, "now the round black spot as well"): not a circle. Wyatt 1995 ("The form of the
+    # human pupil", Vision Research 35) describes the pupil's edge as a circular Fourier series: low orders give its
+    # slight oval and lopsidedness, and the high orders come from the ruff, scalloped by Schwalbe's radial folds
+    # (Wikipedia, Iris (anatomy)). Here: a Fourier series of orders 2 to 6 for the shape, and the ruff's own scallop
+    pe = pu + p['pupil_shape'] * periodic_fbm(th, rng, octaves=3, base=2, gain=0.6)
     rw = p['ruff_w'] + p['ruff_scallop'] * periodic_fbm(th, rng, octaves=3, base=40)
-    ruff = 1 - sstep(0.6, 1.0, (r - pu) / rw)
+    pe = pe + 0.5 * p['ruff_scallop'] * periodic_fbm(th, rng, octaves=2, base=48)      # (the margin follows the folds' ends)
+    ruff = (1 - sstep(0.6, 1.0, (r - pe) / rw)) * (r >= pe)
     # flecks
     fl = [(rr * math.cos(t), rr * math.sin(t)) for rr, t in zip(rng.uniform(pu + 1.0, li - 0.6, p['fleck_n']), rng.uniform(0, 2 * np.pi, p['fleck_n']))]
     ff, _ = worley_f1(X, Z, fl, p['fleck_r'], p['fleck_r'] * 1.4); fleck = 1 - sstep(0.7, 1.0, ff)
@@ -185,9 +192,9 @@ def build(p=None, palette=None):
     c = c * (1 - p['crypt_dark'] * crypt[..., None]) + (pal[0] * 0.3)[None, None] * p['crypt_dark'] * crypt[..., None]
     c = c * (1 - p['fleck_dark'] * fleck[..., None]) + np.array([0.09, 0.05, 0.03])[None, None] * p['fleck_dark'] * fleck[..., None]
     c = c * (1 - ruff[..., None]) + np.array([0.04, 0.025, 0.02])[None, None] * ruff[..., None]
-    c = np.where((r < pu)[..., None], 0.004, c)
+    c = np.where((r < pe)[..., None], 0.004, c)
     height = 0.5 + 0.1 * np.clip(strands, -2, 2) + 0.25 * white - 0.45 * crypt * (p['crypt_dark'] > 0) - 0.15 * furrow * (p['furrow_dark'] > 0) + 0.1 * ruff
-    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, zones=zs, rc=rc, rl=rl, layers=dict(strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
+    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, pupil_edge=pe, zones=zs, rc=rc, rl=rl, layers=dict(strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
 
 
 def cached(cache, p=None, palette=None):
