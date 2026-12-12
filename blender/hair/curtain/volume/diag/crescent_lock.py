@@ -5,7 +5,7 @@ fit), each with its end moved to the common tip by shifting the last two control
 curve fair). Members (the two lines' guides plus any guide that runs 20 mm or more inside the lock) are laid
 across the lock by rank, lime (outer layer) on the convex lower edge, greys above it; each member's hair from the
 join to its tip follows the lock to the tip (tip invariant 1.1 mm)."""
-import numpy as np, sys, json
+import numpy as np, sys, json, os
 from matplotlib.path import Path
 src,lines_f,out,skipf=sys.argv[1:5]
 EASE=0.040; TIP=0.0011; TAPER=0.040; INSIDE=0.020
@@ -28,6 +28,15 @@ else:
     T=np.gradient(Lo,axis=0); T/=np.linalg.norm(T,axis=1)[:,None]; N=np.c_[-T[:,1],T[:,0]]
     up=np.sign(((rs(bez(C3,np.linspace(0,1,400)))-Lo)*N).sum(1).mean()); U=Lo+up*N*wv[:,None]
     U=rs(U)
+EDGE_CURL=float(os.environ.get('EDGE_CURL','1'))
+if EDGE_CURL!=1.0:
+    # 'sharper inward' (John 08:32): both edges turn EDGE_CURL times as much (length kept), then close again on one tip
+    def _uc(P,k):
+        D=np.diff(P,axis=0); l=np.linalg.norm(D,axis=1); a=np.unwrap(np.arctan2(D[:,1],D[:,0])); a=a[0]+(a-a[0])*k
+        return np.r_[P[:1],P[0]+np.cumsum(np.c_[np.cos(a),np.sin(a)]*l[:,None],axis=0)]
+    U=_uc(U,EDGE_CURL); Lo=_uc(Lo,EDGE_CURL); tip=0.5*(U[-1]+Lo[-1]); t_=np.linspace(0,1,len(U))[:,None]**2
+    U=rs(U+(tip-U[-1])*t_); Lo=rs(Lo+(tip-Lo[-1])*t_)
+    wid=np.linalg.norm(U-Lo,axis=1)*1e3
 poly=Path(np.r_[U,Lo[::-1]])
 # lock width check
 wid=np.linalg.norm(U-Lo,axis=1)*1e3
