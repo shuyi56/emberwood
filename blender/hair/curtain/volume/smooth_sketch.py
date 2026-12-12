@@ -941,6 +941,95 @@ def _z_first(P, z, c):
     return P[k[0], c] * MMS if len(k) else np.inf
 
 
+def curl_travel(curls):
+    """The curl layer's inward travel from its widest point, by height, per side (as chest_follow measures it), carried
+    on below the curls' median tip at its last slope, eased out over CHEST_EXTEND_MM. Returns {side: (zg, travel)}."""
+    D = {}
+    for sxx in (-1.0, 1.0):
+        zg = np.arange(-320.0, 120.0, 2.5); tr = []; tips = []
+        for ps in curls.values():
+            for P in ps:
+                Pm = P * MMS
+                if np.sign(Pm[0, 0]) != sxx:
+                    continue
+                m_ = Pm[:, 2] < 110.0
+                if m_.sum() < 10:
+                    continue
+                Q = Pm[m_]; iw = int(np.argmax(np.abs(Q[:, 0]))); o = np.argsort(Q[:, 2])
+                ax = np.interp(zg, Q[o, 2], np.abs(Q[o, 0]), left=np.nan, right=np.nan)
+                t = np.abs(Q[iw, 0]) - ax; t[zg > Q[iw, 2]] = 0.0
+                tr.append(t); tips.append(Q[:, 2].min())
+        Dm = np.nanmedian(np.array(tr), 0); zt_ = float(np.median(tips))
+        ok_ = np.isfinite(Dm) & (zg >= zt_); Dm = np.interp(zg, zg[ok_], Dm[ok_])
+        sl = (np.interp(zt_, zg, Dm) - np.interp(zt_ + 20.0, zg, Dm)) / 20.0
+        sd = np.clip(zt_ - zg, 0, None); L_ = CHEST_EXTEND_MM
+        ext = np.interp(zt_, zg, Dm) + max(sl, 0.0) * np.where(sd < L_, sd - sd * sd / (2 * L_), L_ / 2)
+        D[sxx] = (zg, np.where(zg < zt_, ext, Dm))
+    return D
+
+
+def tier_follow(S, curls, sdf, roots):
+    """v45q (John: "repeat the pattern so farther layers hide the wisp", "that means the blue and marine and green all
+    follow the same idea"): the curl locks (blue roots) swept in across the neck alone, so they read as wisps; every
+    other hair was held 60 mm or more off the middle by chest_follow's neck limit. The rows behind them, by root depth
+    (the guide sheet's colours: marine roots y TIER_Y_MM[0]..[1], green [1]..[2]), now take the same sweep: each strand,
+    from the curls' widest height down, is drawn in to (its |x| there) less the curls' inward travel at that height,
+    as the blue locks are. Only ever in (soft, 8 mm); a soft floor LINE_FLOOR_MM off the middle; only hair in front of
+    the shoulder's middle (y < CHEST_FRONT_Y_MM, eased over 30 mm). The rows keep their own depth, so each lies behind
+    the one in front of it and fills the gaps between the wisps."""
+    D = curl_travel(curls)
+    # round 2: drawn in whole, the outer (coloured) layer of the marine and green rows narrowed the chest's front hair
+    # from |x| p50 106 to 71 at z -150, inside John's green outline. The outer layer now follows only where it lies
+    # near the curl locks (Gaussian of its distance to them, TIER_NEAR_MM), the layers behind it (the farther layers,
+    # grey) fully: they lie behind the wisps and fill them in
+    pts = {sxx: np.concatenate([P * MMS for ps in curls.values() for P in ps if np.sign(P[0, 0]) == sxx]) for sxx in (-1.0, 1.0)}
+    trees = {sxx: cKDTree(pts[sxx]) for sxx in pts}
+    zw = {sxx: float(D[sxx][0][np.where(D[sxx][1] > 0.5)[0].max()]) for sxx in D}   # where the travel starts: the widest
+    out = {}; moved = []
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        if not (TIER_Y_MM[0] <= ry < TIER_Y_MM[2]):
+            out[i] = ps; continue
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS; sx = np.sign(Pm[0, 0]) or 1.0; zg, tr = D[sx]
+            jr = np.where(Pm[:, 2] < zw[sx] + 2.5)[0]
+            if len(jr) < 4:
+                res.append(P); continue
+            a = abs(Pm[jr[0], 0])
+            tgt = a - np.interp(Pm[:, 2], zg, tr)
+            dx = 8.0 * np.logaddexp(0.0, (np.abs(Pm[:, 0]) - tgt) / 8.0); dx -= dx[jr[0]]; dx[:jr[0]] = 0.0
+            dx = np.maximum.accumulate(np.maximum(dx, 0.0))
+            dx = dx * np.clip((CHEST_FRONT_Y_MM - Pm[:, 1]) / 30.0, 0, 1)
+            if k == 0 and not TIER_OUTER:
+                res.append(P); continue
+            if k == 0:
+                wn = np.exp(-0.5 * (trees[sx].query(Pm)[0] / TIER_NEAR_MM) ** 2)
+                dx = dx * np.maximum.accumulate(np.where(np.arange(len(wn)) >= jr[0], wn, 0.0))
+            cap = np.maximum(np.abs(Pm[:, 0]) - LINE_FLOOR_MM, 1.0); dx = cap * np.tanh(dx / cap)
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = 20.0 / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
+            Xn = P.copy(); Xn[:, 0] -= sx * dx * MM
+            k0 = int(jr[0]); sgp = CURL_PUSH_SIGMA_MM / seg; kp = np.arange(-int(3 * sgp), int(3 * sgp) + 1)
+            kep = np.exp(-0.5 * (kp / sgp) ** 2); kep /= kep.max()
+            for _ in range(CURL_RELAX):
+                d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                if not pu.any():
+                    break
+                pp = np.pad(pu, ((len(kp) // 2, len(kp) // 2), (0, 0)), mode='edge')
+                sp = np.array([np.convolve(pp[:, c], kep, mode='valid') for c in range(3)]).T
+                nh = max(int(sgp), 1); sp[:nh] *= np.linspace(0, 1, len(sp[:nh]))[:, None]
+                Xn[k0:] = Xn[k0:] + 0.5 * sp / max(1.0, float(np.linalg.norm(sp, axis=1).max() / (np.linalg.norm(pu, axis=1).max() + 1e-12)))
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); moved.append(dx.max())
+        out[i] = res
+    return out, dict(strands=len(moved), shift_mm=[round(float(v), 1) for v in np.percentile(moved, [10, 50, 90, 100])] if moved else [],
+                     widest_z={str(int(k)): v for k, v in zw.items()})
+
+
 def chest_follow(S, curls, sdf):
     """v45e-g: the hair on the chest beside and below the curled layer takes that layer's inward turn, carried on below
     the curls' tips (CHEST_EXTEND_MM), so the turn continues into it. A guide's under layers (grey in the guide sheet)
@@ -1465,6 +1554,10 @@ LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further ins
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
 LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
 GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
+TIER_FOLLOW = True   # v45q: the marine and green rows repeat the curl locks' sweep
+TIER_OUTER = False   # round 3: the outer layer stays (round 2 still narrowed the chest front 106 -> 78); the farther layers follow
+TIER_NEAR_MM = 15.0   # round 2: the outer layer follows within about this of the curl locks (EXPERIMENTAL)
+TIER_Y_MM = (-55.0, -35.0, -10.0)   # root depth bands: marine, green (guide sheet colours, turbo((y + 100) / 210))
 LINE_MODE = 'shift'   # v45n: 'shift' moves the band in whole (keeps its trapezoid); 'scale' is v45m's fan
 LINE_FOLLOW = True   # v45m: the grey follows John's drawn line (john_line_v45l.json), mirrored
 LINE_REF_Z_MM = -10.0   # where the drawn line leaves the neck's side (|x| 87-89 from z 78 down to here)
@@ -1810,6 +1903,14 @@ def main():
                 for i, ps in CF_[0].items():
                     S[i] = ps
                 TM['chest_follow'] = '%.1f s: %s' % (time.time() - t1, CF_[1])
+                if TIER_FOLLOW:
+                    t1 = time.time()
+                    tf = [i for i in fw if i not in curled and SEC[i] != SEC_BANG]
+                    tkey = [SC.arr_key(*[c for i in tf for c in S[i]]), SC.arr_key(*[c for i in ub for c in S[i]]), SC.arr_key(np.array([R[i] for i in tf])), SC.fn_key(tier_follow), SC.fn_key(curl_travel), TIER_Y_MM, TIER_NEAR_MM, TIER_OUTER, CHEST_EXTEND_MM, CHEST_FRONT_Y_MM, LINE_FLOOR_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX]
+                    TF_ = SC.cached(a.cache, 'tier_follow', tkey, lambda: tier_follow({i: S[i] for i in tf}, curled, sdf, R))
+                    for i, ps in TF_[0].items():
+                        S[i] = ps
+                    TM['tier_follow'] = '%.1f s: %s' % (time.time() - t1, TF_[1])
             if LAYER_CUT:
                 t1 = time.time()
                 lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]

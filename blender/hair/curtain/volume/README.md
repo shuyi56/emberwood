@@ -856,3 +856,18 @@ now stands GREY_HOLD_MM = 4 mm further off the chest than the clearance. That is
 (BANG_THICK_MM 6.6). The extra standoff eases in over the set length (HANG set_mm, 45 mm) and the push is spread along
 the strand. Results: grey on the chest moved 3.9 mm forward (y p50 -73.6 -> -77.8), tight bends went 50 -> 47, and
 0 points are inside the body. EXPERIMENTAL value.
+
+## v45q: the rows behind the curl locks repeat their sweep
+
+John: "repeat the pattern so farther layers hide the wisp", "the blue and marine and green all follow the same idea".
+The wisps are the curl locks (blue roots), which sweep in across the neck front (|x| 25-60, z -20..-80) alone. Every
+other hair was held 60 mm or more off the middle by chest_follow's neck limit. `tier_follow` gives the marine
+(roots y -55..-35) and green (-35..-10) rows the curl locks' inward travel (`curl_travel`, the median from the curls'
+widest point at z 10-12), only ever in, with a 20 mm floor.
+
+Three rounds:
+- Round 1, outer and under layers: the front chest hair's |x| p50 at z -150 went 106 -> 71, inside John's green outline.
+- Round 2, outer layer only near the curls (15 mm): still 78, and the outer layer over the neck front was unchanged.
+- Round 3 (kept): only the farther (grey) layers follow. The outline is unchanged (106). Grey over the neck front went
+  232 -> 324 strands (marine 165 -> 219, green 37 -> 78), the outer layer stayed at 48, 0 points are inside the body,
+  and tight bends went 47 -> 46.
