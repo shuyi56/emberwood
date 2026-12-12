@@ -831,3 +831,20 @@ own scripts. Use the files in `/mnt/project-files/hair-rebuild/curtain-bangs/` a
 
 This takes about 2.5 min. Checked on 2026-12-11, after a cleanup deleted the file: with the rebuilt input,
 `smooth_sketch.py` hit the cache on every stage and its v45m output matched the original exactly (largest difference 0).
+
+## v45n: the grey band keeps its trapezoid and curves in
+
+John on v45m: "revert changes to the gray keep that trapezoidal shape but let it curve inwards". v45m's scaled copies
+of the line drew the grey to a V at the middle. `LINE_MODE = 'shift'` moves the whole band in by one shift per height
+instead, so its width and outline stay as in v45l. The shift is what the band's median strand needs, on top of its own
+inward travel, to take the drawn line's path. A soft limit 20 mm off the middle touches only the band's inner edge.
+The grey's shift is p50 27 mm and at most 39 mm.
+
+## v45o: the bang ends no longer sit on one line
+
+John on v45m: the bangs "form a line and not smooth curves" (red lines along the bang ends, front and front34L).
+Measured: the cross-over cut put every outer bang tip on one straight line (|x| 60-120, z 110-60), with a spread of
+2.6 mm sd about it and 59% of the tips in one 10 mm band. `BANG_POINT_MM` 43 is a point cut: each bang's length moves
+by -21..+21 mm, drawn from its root, so the mean length is kept. 43 mm is the spread of the bang's ends on curtain.jpg
+(measured in h75). After the cut the spread is 8.4 mm sd (p10/p90 -11/+12) and at most 39% of the tips fall in one band.
+Grey bends under 12 mm went 60 -> 50, with 0 points inside the body.

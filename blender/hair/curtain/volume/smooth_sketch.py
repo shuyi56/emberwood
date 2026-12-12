@@ -424,6 +424,7 @@ BANG_CUT_X_MM = (0.0, 63.0)           # midline; the face's side at the cheekbon
 # outward, the curtain's opening. Its SET then heads it toward the cheekbone (behindthechair.com: the cheekbones are
 # the curtain's guide) at no tighter than the brush's radius, and past that point it carries on out and back.
 BANG_GAP_MM = 16.0
+BANG_POINT_MM = 43.0   # v45n: point cut, the spread of the bang's ends on curtain.jpg (MEASURED in h75)
 BANG_DEPTH_KEEP = 0.5                 # share of the bangs' front-to-back spread at the hairline kept at the cut. EXPERIMENTAL
 
 
@@ -630,6 +631,15 @@ def hang_bangs(S, Wd, sdf, under):
         E = bang_cut_point(1.0, sx, BANG_DEPTH_KEEP * (X[kh, 1] - ly0), sdf)
         C = bang_cut_point(0.0, sx, 0.0, sdf)
         L = np.linalg.norm(C - X[kh])           # the cross-over cut: the length past the leave node, combed to C
+        if BANG_POINT_MM > 0:
+            # v45n (John, on guidelines-v45m: the bangs "form a line and not smooth curves"): the cross-over cut alone
+            # put every bang tip on one straight line (|x| 60-120 mm, z 110-60, spread off the line under 2 mm), read
+            # as a hard edge. Point cutting breaks a blunt line into a soft, uneven one (cosmetology: point cutting
+            # texturizes the ends). Each strand's length moves by -1/2..+1/2 of BANG_POINT_MM, drawn from its root, so
+            # the mean length is kept: 43 mm, the spread of the bang's ends on curtain.jpg (h75: 90 px at 0.475 mm/px)
+            import hashlib
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(X[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little'))
+            L = max(L + (ur.random() - 0.5) * BANG_POINT_MM * MM, 0.3 * L)
         out.append(brush_bang(X, kh, E, L, sdf=sdf, share=UNDER_F[k]))
     if BANG_SOLVE:
         return hang_solve(out, keys, S, sdf, under=under)
@@ -1090,6 +1100,28 @@ def line_follow(S, sdf, line):
     Lx = np.where(zg < lz[0], lx[0] - sl * np.where(sd < E, sd - sd * sd / (2 * E), E / 2), Lx)
     Lref = float(np.interp(LINE_REF_Z_MM, lz, lx)); F = LINE_FLOOR_MM
     r = np.clip((Lx - F) / (Lref - F), 0.02, 1.0); r[zg >= LINE_REF_Z_MM] = 1.0
+    Dl = np.where(zg < LINE_REF_Z_MM, np.maximum(Lref - Lx, 0.0), 0.0)   # the line's inward travel below the reference
+    if LINE_MODE == 'shift':
+        # v45n (John: "revert changes to the gray keep that trapezoidal shape but let it curve inwards"): v45m's scaled
+        # copies drew the band to a V at the middle. Instead the whole band moves in by one shift per height, so its
+        # width and outline (the trapezoid) are kept: the shift is what the band's median strand needs, on top of its
+        # own inward travel, to take the line's path
+        trv = {-1.0: [], 1.0: []}
+        for ps in S.values():
+            for P in ps[1:]:
+                Pm = P * MMS; jr = np.where(Pm[:, 2] < LINE_REF_Z_MM)[0]
+                if len(jr) < 4 or Pm[jr[0], 1] > CHEST_UNDER_FRONT_Y_MM - 15.0 or not (F + 5.0 < abs(Pm[jr[0], 0]) <= LINE_BAND_MM):
+                    continue
+                o_ = np.argsort(Pm[:, 2]); ax_ = np.interp(zg, Pm[o_, 2], np.abs(Pm[o_, 0]), left=np.nan, right=np.nan)
+                trv[np.sign(Pm[jr[0], 0]) or 1.0].append(abs(Pm[jr[0], 0]) - ax_)
+        ADD = {}
+        for sxx, tl in trv.items():
+            T = np.nanmedian(np.array(tl), 0) if tl else np.zeros_like(zg)
+            ok_ = np.isfinite(T); T = np.interp(zg, zg[ok_], T[ok_]) if ok_.any() else np.zeros_like(zg)
+            T = np.where(zg < LINE_REF_Z_MM, T, 0.0)
+            ad = np.maximum(Dl - T, 0.0); ad = np.maximum.accumulate(ad[::-1])[::-1]   # once in, stays in down the strand
+            ker_ = np.exp(-0.5 * (np.arange(-60, 61) / 20.0) ** 2); ker_ /= ker_.sum()
+            ADD[sxx] = np.convolve(np.pad(ad, 60, mode='edge'), ker_, mode='valid')
     out = {}; moved = []
     for i, ps in S.items():
         res = [ps[0]]
@@ -1104,11 +1136,16 @@ def line_follow(S, sdf, line):
             w = (1.0 if a <= LINE_BAND_MM else np.exp(-0.5 * ((a - LINE_BAND_MM) / 15.0) ** 2)) * np.clip((CHEST_UNDER_FRONT_Y_MM - yr) / 30.0, 0, 1)
             if w < 0.02 or a < F + 5.0:
                 res.append(P); continue
-            tgt = F + (a - F) * np.interp(Pm[:, 2], zg, r)
+            if LINE_MODE == 'shift':
+                dx = w * np.interp(Pm[:, 2], zg, ADD[sx]); dx[:jr[0]] = 0.0
+                # never in past the floor: a soft limit (c tanh(dx / c), c = |x| - floor) touches only the band's inner edge
+                cap = np.maximum(np.abs(Pm[:, 0]) - F, 1.0); dx = cap * np.tanh(dx / cap)
+            else:
+                tgt = F + (a - F) * np.interp(Pm[:, 2], zg, r)
             # a soft max (softplus, 8 mm wide), not a hard one: the hard max cornered each strand where the target
             # crossed its own path (grey bends under 12 mm went 33 -> 85 at z -120..-80 in round 1)
-            dx = w * 8.0 * np.logaddexp(0.0, (np.abs(Pm[:, 0]) - tgt) / 8.0); dx -= dx[jr[0]]; dx[:jr[0]] = 0.0; dx = np.maximum(dx, 0.0)
-            dx = np.maximum.accumulate(dx)
+                dx = w * 8.0 * np.logaddexp(0.0, (np.abs(Pm[:, 0]) - tgt) / 8.0); dx -= dx[jr[0]]; dx[:jr[0]] = 0.0; dx = np.maximum(dx, 0.0)
+                dx = np.maximum.accumulate(dx)
             seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
             sg = 20.0 / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
             dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
@@ -1423,6 +1460,7 @@ LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' t
 LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
 LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
+LINE_MODE = 'shift'   # v45n: 'shift' moves the band in whole (keeps its trapezoid); 'scale' is v45m's fan
 LINE_FOLLOW = True   # v45m: the grey follows John's drawn line (john_line_v45l.json), mirrored
 LINE_REF_Z_MM = -10.0   # where the drawn line leaves the neck's side (|x| 87-89 from z 78 down to here)
 LINE_FLOOR_MM = 20.0   # the fan's inner limit off the middle (the blue front locks' tips reach 10)
@@ -1707,7 +1745,7 @@ def main():
             t1 = time.time(); bg = [i for i in todo if SEC[i] == SEC_BANG]
             sv = HANG['hairs'] * HR.HAIR_AREA_MM2 * HANG['seg_mm']
             und = np.concatenate([c for i in fw for c in S[i]])
-            bkey = [skey, SC.arr_key(*[c for i in bg for c in S[i]]), SC.fn_key(hang_bangs), SC.fn_key(brush_bang), SC.fn_key(bang_cut_point), hr_key]
+            bkey = [skey, SC.arr_key(*[c for i in bg for c in S[i]]), SC.fn_key(hang_bangs), SC.fn_key(brush_bang), SC.fn_key(bang_cut_point), hr_key, BANG_POINT_MM]
             BG_ = SC.cached(a.cache, 'hang_bangs', bkey, lambda: hang_bangs({i: S[i] for i in bg}, {i: W[gk[i]] for i in bg}, sdf, (und, np.full(len(und), sv))))
             for i, ps in BG_[0].items():
                 S[i] = ps
@@ -1779,7 +1817,7 @@ def main():
                 t1 = time.time()
                 ln = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'john_line_v45l.json')))
                 lf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX]
+                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX, LINE_MODE]
                 LF_ = SC.cached(a.cache, 'line_follow', fkey, lambda: line_follow({i: S[i] for i in lf}, sdf, (ln['x_mm'], ln['z_mm'])))
                 for i, ps in LF_[0].items():
                     S[i] = ps
