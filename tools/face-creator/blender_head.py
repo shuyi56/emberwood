@@ -45,6 +45,10 @@ def main(npz, out):
                                d=base64.b64encode(q.astype('<i2').tobytes()).decode()))
         print('%-4s %6d points  moved mm: median %.2f p95 %.2f max %.2f' % (nm, len(a), np.median(m), np.percentile(m, 95), m.max()))
     T['scale'] = HH / MM_PER_HH      # (mm to page units)
+    # the pose Blender sets the head in (the rigid fit to the skull: pitch and scale about the eyeball's centre on the
+    # midline), so the creator can show the head as Blender does (John 2026-12-12, "chin position and lighting not the
+    # same, use the blender one"); the page turns its whole scene by it, not the vertices, so the hair turns with the head
+    T['pose'] = dict(pitch=float(b['align_pitch']), scale=float(b['align_scale']), pivot=[float(v) * HH / MM_PER_HH for v in b['align_c0']])
     T['key'] = hashlib.sha1(json.dumps(T['parts']).encode()).hexdigest()[:12]
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True); json.dump(T, open(out, 'w'))
     print('wrote', out, os.path.getsize(out) // 1024, 'KB', T['key'])
