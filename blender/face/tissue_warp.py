@@ -252,8 +252,8 @@ def warp(t, cp):
     col = recolour_lips(t['col'], V3, t['F'], None); red = np.zeros(len(V3))
     if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; red = sculpt_lips.red; col = recolour_lips(t['col'], V3, t['F'], red)
     col = smooth_skin_paint(strip_makeup(col, V3, t['F'], L, red), V3, t['F'], red)
-    car, carU = ride_caruncle(t['carV'], car, V2, Vseat, t['V'], t['F'], L); seat['caruncle'] = ride_caruncle.report
-    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)), col=col, carU=carU)
+    car, carF, carU = carve_caruncle(Vseat, t['F'], L); seat['caruncle'] = carve_caruncle.report      # (carved in our own lacus; ride_caruncle, rounds 1 to 3, is kept unused)
+    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, carF=carF, feats=feats, seat=np.array(json.dumps(seat)), col=col, carU=carU)
 
 
 def edges(F):
@@ -407,6 +407,119 @@ def fair_sides(V, F):
         for k in (0.5, -0.53):
             acc = np.zeros_like(V); np.add.at(acc, E[:, 0], V[E[:, 1]]); np.add.at(acc, E[:, 1], V[E[:, 0]]); V = V + k * w[:, None] * (acc / cnt - V)
     return V
+
+# The caruncle and plica carved in our own lacus (John 2026-12-11, fourth raise: "it was right before we decided to rebuild
+# the entire skull"). Diagnosis: the approved piece was never a free-standing part. ref_plica_carve.py built it as a depth
+# field over the inner corner of ONE eye: that eye's ball (28 mm), that eye's lid margin and that eye's lid skin. The skull
+# rebuild changed all three (24.2 mm ball, canthus from Stephan and Davidson, lids seated on the new globe), and rounds 1 to 3
+# bent the old finished piece to follow. This reruns the approved carve on the new inputs instead: same order, same ratios
+# (sizes are fractions of the iris, so they follow the ball), numpy only so it runs inside Blender.
+CARVE = dict(car_w=0.31, car_h=0.28, plica_w=0.065, plica_h=0.45, plica_bow=0.35, valley=0.35, car_lift=0.9, under=1.4)   # ref_plica_carve.py P, unchanged
+CARVE_RES = 0.05     # the carve's grid, mm (as approved)
+CARVE_BASIN = 2.5    # EXPERIMENTAL: the basin may lie this much deeper than CARVE_FLOOR to meet the globe at the plica's edge, mm
+CARVE_RIM = 0.8      # EXPERIMENTAL: the basin rises to the lid margin over this width inside the opening, mm
+CARVE_FLOOR = 3.0    # the lacus floor lies this far behind the lid skin where the globe is not in front, mm (as approved)
+
+
+def _gauss(a, sigma):
+    r = int(4 * sigma + 0.5); k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2); k /= k.sum()
+    for ax in (0, 1):
+        pad = [(0, 0), (0, 0)]; pad[ax] = (r, r); b = np.pad(a, pad, mode='symmetric')
+        a = np.apply_along_axis(lambda v: np.convolve(v, k, mode='valid'), ax, b)
+    return a
+
+
+def _front_depth(V, F, x0, x1, y0, y1, res, zmin=-1e9):
+    """the mesh's frontmost depth (z) on a grid seen from the front; nan where nothing"""
+    W = int((x1 - x0) / res); H = int((y1 - y0) / res); Z = np.full((H, W), -1e9)
+    T = V[F]; m = (T[:, :, 0].max(1) > x0) & (T[:, :, 0].min(1) < x1) & (T[:, :, 1].max(1) > y0) & (T[:, :, 1].min(1) < y1) & (T[:, :, 2].min(1) > zmin)
+    for P in T[m]:
+        xs = (P[:, 0] - x0) / res; ys = (y1 - P[:, 1]) / res
+        i0 = max(int(np.floor(xs.min())), 0); i1 = min(int(np.ceil(xs.max())), W - 1); j0 = max(int(np.floor(ys.min())), 0); j1 = min(int(np.ceil(ys.max())), H - 1)
+        if i1 < i0 or j1 < j0: continue
+        gx, gy = np.meshgrid(np.arange(i0, i1 + 1) + 0.5, np.arange(j0, j1 + 1) + 0.5); dd = (xs[1] - xs[0]) * (ys[2] - ys[0]) - (xs[2] - xs[0]) * (ys[1] - ys[0])
+        if abs(dd) < 1e-12: continue
+        l1 = ((gx - xs[0]) * (ys[2] - ys[0]) - (xs[2] - xs[0]) * (gy - ys[0])) / dd; l2 = ((xs[1] - xs[0]) * (gy - ys[0]) - (gx - xs[0]) * (ys[1] - ys[0])) / dd; l0 = 1 - l1 - l2
+        mk = (l0 >= -1e-6) & (l1 >= -1e-6) & (l2 >= -1e-6); zz = l0 * P[0, 2] + l1 * P[1, 2] + l2 * P[2, 2]; sub = Z[j0:j1 + 1, i0:i1 + 1]; sub[mk] = np.maximum(sub[mk], zz[mk])
+    return np.where(Z > -1e8, Z, np.nan)
+
+
+def _signed_dist(poly, X, Y):
+    """+ inside the closed polygon, - outside, mm"""
+    q = np.c_[X.ravel(), Y.ravel()]; a = poly; b = np.roll(poly, -1, 0); best = np.full(len(q), 1e18); inside = np.zeros(len(q), bool)
+    for p0, p1 in zip(a, b):
+        e = p1 - p0; t = np.clip(((q - p0) @ e) / max(e @ e, 1e-12), 0, 1); best = np.minimum(best, ((q - (p0 + t[:, None] * e)) ** 2).sum(1))
+        cr = ((p0[1] > q[:, 1]) != (p1[1] > q[:, 1])); xi = p0[0] + (q[:, 1] - p0[1]) * (p1[0] - p0[0]) / (p1[1] - p0[1] + 1e-30); inside ^= cr & (q[:, 0] < xi)
+    return (np.sqrt(best) * np.where(inside, 1, -1)).reshape(X.shape)
+
+
+def carve_caruncle(V, F, L):
+    """ref_plica_carve.py on the seated head: the caruncle blocked as one soft mound in the lacus, the plica carved as a
+    crescent ridge with a sharp free edge facing the cornea, a valley between. A depth field over the inner corner seen
+    from the front, offset from a smooth floor (the globe where it is in front, else CARVE_FLOOR behind the lid skin),
+    kept `under` mm beneath the lids and CAR_TUCK behind any lid skin it would stand in front of."""
+    P = CARVE; _, ec = TS.eyeballs(L); R = GLOBE_R; IRIS = 2 * R * np.sin(np.radians(29.2)); res = CARVE_RES; rep = {}
+    ss = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    Eb = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ub, cb = np.unique(Eb, axis=0, return_counts=True); bvs = np.unique(ub[cb == 1])
+    CW, CH, PW = P['car_w'] * IRIS, P['car_h'] * IRIS, P['plica_w'] * IRIS; outV, outF, outU = [], [], []; n0 = 0
+    for sx in (1, -1):
+        Vm = V * [sx, 1, 1]; C = ec.astype(float)      # (worked on the +x side; the other eye mirrored in and out)
+        bv = bvs[(Vm[bvs, 0] > 5) & (np.linalg.norm(Vm[bvs] - C, axis=1) < 26)]; m = Vm[bv, :2]
+        inb = np.zeros(len(V), bool); inb[bv] = True; be = ub[cb == 1]; be = be[inb[be[:, 0]] & inb[be[:, 1]]]; nxt = {}      # (the margin walked edge by edge: sorting by angle zigzags at the corners)
+        for p0, p1 in be: nxt.setdefault(int(p0), []).append(int(p1)); nxt.setdefault(int(p1), []).append(int(p0))
+        chain = [int(be[0, 0])]; prev = None
+        while True:
+            nx = [q for q in nxt[chain[-1]] if q != prev]
+            if not nx or nx[0] == chain[0]: break
+            prev = chain[-1]; chain.append(nx[0])
+        m = Vm[chain, :2]; cA = m[np.argmin(m[:, 0])]
+        x0, x1, y0, y1 = cA[0] - 1.5, cA[0] + CW + PW + 3.0, cA[1] - 4.0, cA[1] + 7.0
+        W = int((x1 - x0) / res); H = int((y1 - y0) / res); X, Y = np.meshgrid(x0 + (np.arange(W) + 0.5) * res, y1 - (np.arange(H) + 0.5) * res)
+        Ff = F if sx > 0 else F[:, ::-1]; skin = _front_depth(Vm, Ff, x0, x1, y0, y1, res, zmin=C[2] - 5.0);      # (the face's front only: the back of the head shows through the opening)
+        sd = _signed_dist(m, X, Y)
+        rho2 = (X - C[0]) ** 2 + (Y - C[1]) ** 2; ball = C[2] + np.sqrt(np.maximum(R * R - rho2, 0))
+        sk = _gauss(np.where(np.isnan(skin), np.nanmedian(skin), skin), 12); u = (X - cA[0]) / (CW + PW)
+        cy = cA[1] + 0.35 * CH; yc = (Y - cy) / (0.55 * CH); xc = (X - (cA[0] + 0.55 * CW)) / (0.55 * CW)
+        mound = P['car_lift'] * np.exp(-(xc ** 2 + yc ** 2) ** 1.5)
+        xp = cA[0] + CW + PW + P['plica_bow'] * (((Y - cy) / (0.9 * CH)) ** 2 - 1); s = X - xp
+        # the floor. Approved: the globe where it is in front, else CARVE_FLOOR behind the lid skin. Under the approved 28 mm ball
+        # the globe was in front across the whole corner. Ours ends ball_edge_from_corner (3.1 mm) short of the corner, so that rule
+        # left the plica on a shelf 2 mm in front of the globe with a cliff at its edge (cut, 2026-12-11). The plica is a fold of
+        # the bulbar conjunctiva, continuous with the globe's surface, so the basin is held no shallower than the globe's depth
+        # at the plica's free edge, row by row (EXPERIMENTAL: CARVE_BASIN bounds how deep that may go past the ball's rim)
+        B = C[2] + np.sqrt(np.maximum(R * R - (xp - C[0]) ** 2 - (Y - C[1]) ** 2, 0)); B = np.maximum(B, sk - CARVE_FLOOR - CARVE_BASIN)
+        floor = _gauss(np.maximum(ball, np.minimum(sk - CARVE_FLOOR, B)), 6)
+        plica = P['plica_h'] * ss(-PW - 0.25, -0.15, s) * (1 - ss(-0.05, 0.12, s)); valley = P['valley'] * np.exp(-((s + PW + 0.3) / 0.3) ** 2)
+        lat = ss(-0.05, 0.25, s)
+        Z = (1 - lat) * (floor + mound + plica - valley) + lat * np.maximum(ball, floor)
+        Z = np.where(lat > 0.99, np.maximum(ball, floor) + 0.02, Z)
+        Z = np.maximum(Z, np.where(ball > C[2] + 0.5, ball + 0.05, -1e9))
+        # the rim. Under the approved ball the lid margins at the corner lay on the piece (both rested on the globe). Here the
+        # margins stand 2 to 3 mm in front of the basin, which would show as a slot behind the lid's edge in the 3/4 view. The
+        # lid's lining (palpebral conjunctiva) is continuous with the basin, so within CARVE_RIM of the margin the piece rises
+        # to meet the margin from behind (EXPERIMENTAL width)
+        mz = Vm[chain, 2]; q = np.c_[X.ravel(), Y.ravel()]; near_i = np.empty(len(q), int)
+        for i0 in range(0, len(q), 20000): near_i[i0:i0 + 20000] = np.argmin(((q[i0:i0 + 20000, None, :] - m[None]) ** 2).sum(2), axis=1)
+        zl = _gauss(mz[near_i].reshape(X.shape), 4) - CAR_TUCK; wl = (1 - ss(0.0, CARVE_RIM, sd)) * (1 - lat)
+        Z = Z * (1 - wl) + np.maximum(Z, zl) * wl
+        tuck = ~np.isnan(skin) & (Z > skin - CAR_TUCK); Z = np.where(tuck, skin - CAR_TUCK, Z)
+        keep = (sd > -P['under']) & (X < xp + 1.0) & (X > cA[0] - 1.2)
+        idx = -np.ones((H, W), int); kk = np.argwhere(keep); idx[kk[:, 0], kk[:, 1]] = np.arange(len(kk))
+        Vc = np.c_[X[keep] * sx, Y[keep], Z[keep]]
+        a = idx[:-1, :-1]; b = idx[:-1, 1:]; c = idx[1:, 1:]; e = idx[1:, :-1]; ok = (a >= 0) & (b >= 0) & (c >= 0) & (e >= 0)
+        Fc = np.r_[np.c_[a[ok], e[ok], c[ok]], np.c_[a[ok], c[ok], b[ok]]]
+        if sx < 0: Fc = Fc[:, ::-1]
+        vis = keep & (sd > 0); so = (Z - ball)[keep & (rho2 < (R - 1.0) ** 2)]
+        rep['right' if sx > 0 else 'left'] = dict(
+            caruncle_mm=[round(CW, 2), round(CH, 2)], plica_mm=round(PW, 2), corner=[round(float(cA[0]), 2), round(float(cA[1]), 2)],
+            ball_edge_from_corner=round(float(C[0] - R - cA[0]), 2), opening=[round(float(np.ptp(m[:, 0])), 2), round(float(np.ptp(m[:, 1])), 2)],
+            visible_mm=[round(float(np.ptp(X[vis])), 2), round(float(np.ptp(Y[vis])), 2)] if vis.any() else None,
+            visible_share_of_opening=round(float(np.ptp(X[vis]) / np.ptp(m[:, 0])), 3) if vis.any() else None,
+            hidden_share=round(float(1 - vis.sum() / keep.sum()), 2), tucked=int((tuck & keep).sum()), verts=int(keep.sum()),
+            over_ball_standoff_median=round(float(np.median(so)), 2) if len(so) else None, floor_behind_corner=round(float(np.nanmedian(skin) - np.median(floor[keep])), 2))
+        outV.append(Vc); outF.append(Fc + n0); outU.append(np.clip(u[keep], 0, 1)); n0 += len(Vc)
+    carve_caruncle.report = rep
+    return np.concatenate(outV), np.concatenate(outF), np.concatenate(outU)
 
 
 def ride_caruncle(cT, cW, V2, Vs, VT, F, L):
@@ -603,7 +716,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, INION_Y, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, ride_caruncle, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, sorted(CARVE.items()), CARVE_RES, CARVE_FLOOR, CARVE_BASIN, CARVE_RIM, CAR_TUCK, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, carve_caruncle, _gauss, _front_depth, _signed_dist, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
@@ -615,7 +728,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     if do_fit: preview(f['V'], t['F'], os.path.join(out, 'fitted.png'), 'fitted (Gietzen)', quick)
     sections(f['V'], t['F'], skull, os.path.join(out, 'sections.png'), 'fitted' if do_fit else 'warped')
     times['gauge and pictures'] = round(time.time() - t0, 1)
-    np.savez_compressed(os.path.join(out, 'skin.npz'), V=f['V'], F=t['F'], ballV=w['ballV'], ballF=t['ballF'], carV=w['carV'], carF=t['carF'])
+    np.savez_compressed(os.path.join(out, 'skin.npz'), V=f['V'], F=t['F'], ballV=w['ballV'], ballF=t['ballF'], carV=w['carV'], carF=w['carF'])
     print('%-22s %5s %4s  %7s %-9s %7s %s' % ('peg', 'mean', 'sd', 'warped', '', 'fitted', ''))
     for a, b in zip(g_w, g_f): print('%-22s %5.1f %4.1f  %7s %-9s %7s %s' % (a[0], a[1], a[2], a[3], a[4], b[3], b[4]))
     within = lambda g: sum(r[4] == 'OK' for r in g)

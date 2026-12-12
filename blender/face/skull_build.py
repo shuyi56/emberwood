@@ -51,6 +51,7 @@ ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--colour', action='store_true', help='with --skin: the colour pass (creator skin paint, lip red on our outline, the Warden violet iris)')
+ap.add_argument('--only', default=None, help='comma-separated view names: draw only these (a cheap crop instead of the whole quick set)')
 ap.add_argument('--skin', action='store_true', help='step 2: the reference head warped onto the skull (tissue_warp.py), skin views')
 ap.add_argument('--h', type=float, default=0.6, help='grid step of the bone field, mm (0.8 for a draft)')
 args, _ = ap.parse_known_args(argv)
@@ -187,6 +188,9 @@ VIEWS['skin_back'] = dict(az=180, el=0, at=(0.0, 95.0, 0.0), w=280)
 VIEWS['skin_eye_three_quarter'] = dict(az=35, el=0, at=(SPEC['pupil'][0] - 12, SPEC['pupil'][1] - 15, SPEC['cornea_z'] + 5), w=110)
 VIEWS['skin_mouth_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
 VIEWS['skin_mouth_three_quarter'] = dict(az=35, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
+VIEWS['skin_eyes_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1], SPEC['cornea_z']), w=84)      # both eyes, for the inner corners
+VIEWS['skin_corner_front'] = dict(az=0, el=0, at=(SPEC['pupil'][0] - 11, SPEC['pupil'][1] - 2, SPEC['cornea_z'] - 6), w=34)
+VIEWS['skin_corner_three_quarter'] = dict(az=30, el=0, at=(SPEC['pupil'][0] - 11, SPEC['pupil'][1] - 2, SPEC['cornea_z'] - 6), w=34)
 QUICK_SKIN = ('skin_front', 'skin_three_quarter', 'skin_profile', 'skin_eye_three_quarter', 'skin_mouth_front', 'skin_mouth_three_quarter')
 
 
@@ -194,7 +198,7 @@ def build_skin(bone):
     """step 2: the creator-derived reference head warped onto the bone through the depth pegs and the feature rules
     (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
     t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
-    return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carU=w['carU'], carF=t['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
+    return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carU=w['carU'], carF=w['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
 
 
 IRIS = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]]      # the Warden's violet iris, rim to pupil (blender/warden/warden.py M_EYE)
@@ -205,9 +209,12 @@ def lin(c):
     c = np.asarray(c, float); return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def vcol_material(name, rough=0.5):
+def vcol_material(name, rough=0.5, sss=0.0):
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; bs = nt.nodes.get('Principled BSDF')
     at = nt.nodes.new('ShaderNodeVertexColor'); at.layer_name = 'col'; nt.links.new(at.outputs['Color'], bs.inputs['Base Color'])
+    for k in ('Subsurface Weight', 'Subsurface'):      # (as eye_build.py material())
+        if k in bs.inputs and sss: bs.inputs[k].default_value = sss; break
+    if 'Subsurface Radius' in bs.inputs and sss: bs.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
     bs.inputs['Roughness'].default_value = rough; return m
 
 
@@ -239,10 +246,13 @@ def scene(bone, eye, skin=None, colour=False):
         ms = material('skin clay', (0.74, 0.66, 0.60), 0.6)
         for name, V, F in (('skin', skin['V'], skin['F']), ('caruncle', skin['carV'], skin['carF'])):
             ob = mesh_object(name, to_b(V + SHIFT), F)
-            if colour and name == 'skin': set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55))
+            if colour and name == 'skin': set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (subsurface as eye_build.py's skin)
             elif colour:      # (the caruncle's body pink, the plica pale over the white: the approved eye build's two colours, by the tint U)
-                tU = np.asarray(skin['carU'], float); tU = tU * tU * (3 - 2 * tU)
-                set_vcol(ob, lin(np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None])); ob.data.materials.append(vcol_material('caruncle paint', 0.35))
+                # As eye_build.py build_scene, exactly: the blend runs over U 0.5 to 0.9, the two colours are written as they are
+                # (scene-linear; the first colour pass converted them as if sRGB, which turned the pale pink (0.78, 0.40, 0.38)
+                # into a saturated red (0.57, 0.13, 0.12): John 2026-12-11 "red wedges"), roughness 0.25, subsurface 0.2
+                tU = np.clip((np.asarray(skin['carU'], float) - 0.5) / 0.4, 0, 1); tU = tU * tU * (3 - 2 * tU)
+                set_vcol(ob, np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None]); ob.data.materials.append(vcol_material('caruncle paint', 0.25, sss=0.2))
             else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     if colour:
@@ -302,6 +312,7 @@ def main():
     # stage 4: views
     S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'ball_colours', 'vcol_material', 'set_vcol', 'lin')
     names = (QUICK_SKIN if args.quick else tuple(n for n in VIEWS if n.startswith('skin_'))) if args.skin else (QUICK if args.quick else tuple(n for n in VIEWS if not n.startswith('skin_')))
+    if args.only: names = tuple(n for n in args.only.split(',') if n in VIEWS)
     for name in names:
         t = time.time(); k4 = skey(k1, k2, k5, args.colour, name, VIEWS[name], args.size, args.samples, kcode); f4 = os.path.join(CACHE, 'skull_%s_%s.png' % (name, k4)); hit = os.path.exists(f4)
         if not hit:
