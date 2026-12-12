@@ -566,6 +566,9 @@ def ride_caruncle(cT, cW, V2, Vs, VT, F, L):
         rho = np.hypot(P[:, 0] - c[0], P[:, 1] - c[1]); z_ball = c[2] + np.sqrt(np.maximum(GLOBE_R ** 2 - rho ** 2, 0)) + np.maximum(so, PLICA_GAP)
         z_body = zc + (T[:, 2] - zcT)
         u = np.clip((T[:, 0] * sx - x0T - 2.0) / 2.5, 0, 1)      # (approved: visible from the corner 4.5 mm out; body the first 2, plica the rest)
+        if CANTHI_FROM_CREATOR:      # (the tint as ref_plica_carve.py defines it: 0 at the lacus's apex, 1 at the plica's free edge, (car_w + plica_w) = 0.375 iris
+            # widths out. My rebuilt tint above started 2 mm out, which kept the piece red across its whole visible width, render #466)
+            u = np.clip((T[:, 0] * sx - x0T) / (0.375 * 2 * TEMPLATE_BALL_R * np.sin(np.radians(29.2))), 0, 1)
         wb = np.maximum(1 - ss((u - 0.1) / 0.6), ss((rho - (GLOBE_R - 3.0)) / 2.5))      # (body rule medially, and wherever the ball's edge is near)
         if CANTHI_FROM_CREATOR: wb = ss((rho - (GLOBE_R - 1.2)) / 1.0)      # (creator_caruncle_fit.py: the standoff over the ball; the lids' depth only from 1.2 mm inside the ball's rim outward. The fit's 2.5 mm blend left a shelf 1.5 mm proud of our ball beside the corner, cut 2026-12-11)
         P[:, 2] = np.maximum(z_body * wb + z_ball * (1 - wb), np.where(rho < GLOBE_R, c[2] + np.sqrt(np.maximum(GLOBE_R ** 2 - rho ** 2, 0)) + PLICA_GAP, -1e9))
