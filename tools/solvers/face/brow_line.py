@@ -85,7 +85,9 @@ yT = H[1] + 1.5; xT = e[0] + sx * 3.3 * R_IRIS; T = drop(xT, yT)      # v55: tai
 # inner end carried on down beside the nose along his line, from the old head to 3.4R medial and 0.7R above the iris
 # centre (read off his drawing with the iris as the ruler). The extension is laid straight on the skin; the bending solve
 # below rounds the join. Positions follow John's drawing, not the photo or the literature.
-xE, yE = e[0] - sx * 3.4 * R_IRIS, e[1] + 0.7 * R_IRIS
+# v58 (John: 'shorten the overall brow to 20% before the inner end of the lid'): the tip stops on his line where it is
+# 20 % of the lid's width (inner to outer corner, 4.6R) past the inner corner: 2.2R + 0.92R = 3.1R in, 1.06R up.
+xE, yE = e[0] - sx * 3.12 * R_IRIS, e[1] + 1.06 * R_IRIS
 EXT = drop(xE, yE); n0 = 12
 ext = np.array([project(EXT + (H - EXT) * i / n0)[0] for i in range(n0)])
 c = np.vstack([ext, tg1, np.linspace(Pk, T, n2)]); c = np.array([project(p)[0] for p in c]); fix = {0, len(c) - 1}

@@ -11,8 +11,11 @@ def field_dir(p):
     es = to3d(s + 0.2, v) - to3d(s - 0.2, v); es /= np.linalg.norm(es)
     ev = to3d(s, v + 0.04) - to3d(s, v - 0.04); ev -= (ev @ es) * es; ev /= np.linalg.norm(ev)
     nn = project(p)[1]; up = np.cross(nn, np.array([1.0, 0, 0])); up = up if up[1] > 0 else -up; up /= np.linalg.norm(up)
-    a = math.radians(body_angle(s)); dl = math.cos(a) * es - math.sin(a) * ev
-    w = 1 - ss(5.0, 10.0, s); d = w * up + (1 - w) * dl
+    a = math.radians(body_angle(s - s_ext + 6.0)); dl = math.cos(a) * es - math.sin(a) * ev
+    # v58: on the inner extension the hairs lie along it, rising into the brow (no switch to 'straight up' mid-way, which
+    # made the crease); straight up only over the 5 mm past the old head, then the body's up-and-out as before.
+    wa = 1 - ss(s_ext - 3.0, s_ext + 1.0, s); wu = (1 - wa) * (1 - ss(s_ext + 5.0, s_ext + 10.0, s))
+    d = wa * es + wu * up + (1 - wa - wu) * dl
     # v50 edge pull (John: 'close end should feel more attraction to its sides'): near the top and bottom edges the hair turns
     # to run along that edge, strongest at the head and easing out by the peak. EXPERIMENTAL: pull band 30 % of the height.
     vr = _SV[_kd.query(p)[1]][1]; de = min(vr, 1 - vr); g = (1 - ss(0.0, 0.30, de)) * (0.85 - 0.45 * ss(6.0, 20.0, s))
