@@ -43,7 +43,7 @@ for i,g in enumerate(G):
     s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(q,axis=0),axis=1))]
     if ins.sum()<2 or np.diff(s)[ins[1:]].sum()<INSIDE:
         if i not in M34: continue
-        dm=np.linalg.norm(q[:,[0,2]][:,None]-MID[None],axis=2).min(1); dm[:j[0]]=9; j1=int(dm.argmin()); ins=np.zeros(len(q),bool); ins[j1:j1+1]=True
+        j1=int(j[0]); ins=np.zeros(len(q),bool); ins[j1:j1+1]=True   # a drawn lock's member joins from the shoulder
     else: j1=int(np.where(ins)[0][0])
     if s[-1]-s[j1]<0.01: continue
     # where across the lock the guide sits (0 upper edge, 1 lower edge), averaged inside
