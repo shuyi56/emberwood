@@ -13,12 +13,21 @@ s_=open('/tmp/ends2/john_locks3.py').read(); exec(s_[s_.index('def smooth_off'):
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy(); Ly=d['depth_layer']; skip=set(np.load(skipf).tolist())
 ln=[np.array(l)/1000 for l in json.load(open(lines_f))]
 C3,_=fit(ln[0]); C4,_=fit(ln[1])
-tip=0.5*(C3[3]+C4[3])                                          # one tip between the two drawn ends
 def move_end(C,p): C=C.copy(); dlt=p-C[3]; C[2]+=dlt*0.6; C[3]=p; return C
-U=bez(move_end(C3,tip),np.linspace(0,1,400)); Lo=bez(move_end(C4,tip),np.linspace(0,1,400))
 def rs(B,n=400):
     s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(B,axis=0),axis=1))]; t=np.linspace(0,s[-1],n); return np.c_[np.interp(t,s,B[:,0]),np.interp(t,s,B[:,1])]
-U,Lo=rs(U),rs(Lo)
+SEAT=len(sys.argv)>6 and sys.argv[6]=='seat'
+if not SEAT:
+    tip=0.5*(C3[3]+C4[3])                                      # one tip between the two drawn ends
+    U=rs(bez(move_end(C3,tip),np.linspace(0,1,400))); Lo=rs(bez(move_end(C4,tip),np.linspace(0,1,400)))
+else:
+    # 'seated at the bottom' (John 06:21): the lower line is the lock's lower edge; the upper edge rises from it by
+    # the width profile of the right crescent lock (from John's outline), so the two neck locks match in size
+    Lo=rs(bez(C4,np.linspace(0,1,400))); tip=Lo[-1]
+    wp=np.array(json.load(open(sys.argv[7])))/1000; wv=np.interp(np.linspace(0,1,400),np.linspace(0,1,len(wp)),wp)
+    T=np.gradient(Lo,axis=0); T/=np.linalg.norm(T,axis=1)[:,None]; N=np.c_[-T[:,1],T[:,0]]
+    up=np.sign(((rs(bez(C3,np.linspace(0,1,400)))-Lo)*N).sum(1).mean()); U=Lo+up*N*wv[:,None]
+    U=rs(U)
 poly=Path(np.r_[U,Lo[::-1]])
 # lock width check
 wid=np.linalg.norm(U-Lo,axis=1)*1e3
@@ -53,4 +62,4 @@ for r,(i,v0,ok,q,j1,s) in enumerate(mem):
     off=np.zeros_like(q); off[:,[0,2]]=tgt-F; off[:j1]=off[j1]
     G[i][ok]=q+smooth_off(s,e[:,None]*off)
 d['guides']=G; np.savez_compressed(out,**d); json.dump([int(m[0]) for m in mem],open(out+'.members.json','w'))
-print('crescent members',n,'(lime',sum(Ly[m[0]]==0 for m in mem),') width mm at 0/25/50/75/100%',np.round(wid[[0,99,199,299,398]],1),'tip mm',np.round(tip*1e3,1))
+np.save(out+'.width.npy',wid); print('crescent members',n,'(lime',sum(Ly[m[0]]==0 for m in mem),') width mm at 0/25/50/75/100%',np.round(wid[[0,99,199,299,398]],1),'tip mm',np.round(tip*1e3,1))
