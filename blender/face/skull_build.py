@@ -253,6 +253,9 @@ def scene(bone, eye, skin=None, colour=False):
                 # into a saturated red (0.57, 0.13, 0.12): John 2026-12-11 "red wedges"), roughness 0.25, subsurface 0.2
                 cU = np.asarray(skin['carU'], float); tU = np.clip((cU - 0.5) / 0.4, 0, 1); tU = tU * tU * (3 - 2 * tU)
                 cc = np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None]
+                # John's Face Creator picture (2026-12-11) shows the sliver a saturated red-pink: the page reads these two colours
+                # as sRGB. Renders #462 to #465 wrote them scene-linear and came out pale. Converted, as the skin paint is.
+                cc = lin(cc)
                 # past the plica's free edge (U 1 to 2) the piece is bulbar conjunctiva lying on the white: the sclera's own colour,
                 # so its outer edge does not draw a line across the white (render #462 showed that line)
                 sU = np.clip(cU - 1, 0, 1)[:, None]; cc = cc * (1 - sU) + lin(np.array([0.80, 0.77, 0.72]))[None] * sU
