@@ -44,6 +44,7 @@ import skull_sdf as SS
 import face_pegs as FP
 import guide_face as GF
 import iris_tex as IT
+import sclera_tex as STX
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
@@ -273,6 +274,25 @@ def ball_colours(V):
     ring = np.exp(-((ang - limbus) / 1.2) ** 2)[:, None]; return c * (1 - 0.6 * ring) + lin(np.array([0.30, 0.26, 0.30]))[None] * 0.6 * ring
 
 
+def sclera_material():
+    """the white: the red map from sclera_tex.py (tint rising outward and the conjunctival vessels, matched to John's
+    reference photo with tools/gauges/face/sclera_reds.py; John 2026-12-12, "proper shader map for reds in the eye"),
+    cached on disk, read through each ball's own uv (set_sclera_uv: the chart about the gaze axis, nose to +u)"""
+    tex, hit = STX.cached(CACHE); n = tex['albedo'].shape[0]
+    print('skull_build: sclera texture', 'cached' if hit else 'built', flush=True)
+    im = bpy.data.images.new('sclera albedo', n, n, float_buffer=True); im.colorspace_settings.name = 'Non-Color'
+    im.pixels.foreach_set(np.concatenate([tex['albedo'], np.ones((n, n, 1), np.float32)], -1).astype(np.float32).ravel()); im.pack()
+    m = bpy.data.materials.new('sclera'); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; bs = N.get('Principled BSDF')
+    uvn = N.new('ShaderNodeUVMap'); uvn.uv_map = 'chart'; ti = N.new('ShaderNodeTexImage'); ti.image = im; ti.interpolation = 'Cubic'; ti.extension = 'EXTEND'
+    nt.links.new(uvn.outputs['UV'], ti.inputs['Vector']); nt.links.new(ti.outputs['Color'], bs.inputs['Base Color']); bs.inputs['Roughness'].default_value = 0.35; return m
+
+
+def set_sclera_uv(ob, V, side):
+    """the sclera chart's uv on one ball (side +1 for the eye on +x: its nose is toward -x)"""
+    me = ob.data; uvl = me.uv_layers.new(name='chart'); UV = STX.uv(np.asarray(V, float), side)
+    vi = np.zeros(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', vi); uvl.data.foreach_set('uv', UV[vi].astype(np.float32).ravel())
+
+
 def _in(node, *names):
     """a node input by identifier or name, the first that exists and is enabled (Blender renames sockets between versions)"""
     for n in names:
@@ -317,7 +337,7 @@ def scene(bone, eye, skin=None, colour=False):
         else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     if colour:
-        mb = vcol_material('eyeball paint', 0.35); mc = material('cornea', (1.0, 1.0, 1.0), 0.02); bsdf = mc.node_tree.nodes.get('Principled BSDF')
+        mb = sclera_material(); mc = material('cornea', (1.0, 1.0, 1.0), 0.02); bsdf = mc.node_tree.nodes.get('Principled BSDF')
         for k in ('Transmission Weight', 'Transmission'):
             if k in bsdf.inputs: bsdf.inputs[k].default_value = 1.0; break
         bsdf.inputs['IOR'].default_value = 1.376      # (the cornea's refractive index)
@@ -326,7 +346,7 @@ def scene(bone, eye, skin=None, colour=False):
         c = to_b([eye['centre'] * [sx, 1, 1]])[0]
         for name, mat in (('ball', mb), ('cornea', mc), ('iris', mi), ('pupil', mp)):
             V, F = eye['meshes'][name]; o = mesh_object('%s %+d' % (name, sx), V, F); o.location = tuple(c); o.data.materials.append(mat)      # (origin at the ball's centre: the iris shader reads object space, so the radius is from the pupil's centre)
-            if colour and name == 'ball': set_vcol(o, ball_colours(V))
+            if colour and name == 'ball': set_sclera_uv(o, V, sx)
     for name, rot, e in (('key', (math.radians(55), 0, math.radians(-30)), 3.0), ('fill', (math.radians(80), 0, math.radians(25)), 1.0)):
         sun = bpy.data.lights.new(name, 'SUN'); sun.energy = e; sun.angle = math.radians(15); so = bpy.data.objects.new(name, sun); sc.collection.objects.link(so); so.rotation_euler = rot
     cam = bpy.data.cameras.new('view'); cam.type = 'ORTHO'; co = bpy.data.objects.new('view', cam); sc.collection.objects.link(co); sc.camera = co; cam.clip_end = 3000
