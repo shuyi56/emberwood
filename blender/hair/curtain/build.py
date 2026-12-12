@@ -563,6 +563,17 @@ CRESCENT_SEL_Z = -0.085
 # layers share a root; 1.2 mm = UNDER_DUP_MM). BAKED_LOCK: the chest gather, 0.9 (EXPERIMENTAL; the soft lock's 0.35
 # left the locks as one sheet in the section cuts).
 BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK = 3.0, 1.2, 0.9
+BAKED_SINGLE = os.environ.get('BAKED_SINGLE') == '1'
+# Lock-end shaping with Blender's own hair tools (John: "figure out how to use blender tools to shape lock ends").
+# Clump Hair Curves (Blender manual, Geometry Nodes > Hair > Guides): Shape = the influence along the hair (0 constant,
+# 0.5 linear; higher holds the root and gathers the end), Tip Spread = random spread at the tips, Distance Falloff and
+# Threshold = hairs farther than Threshold from the lock's centre hair clump less, fading over Falloff (soft lock edges,
+# a gathered core). Trim Hair Curves with a per-hair length = point cutting: the lock's hairs cut back in a staggered
+# way so the end narrows to a point (XGen Cut; h32's cut_frac recipe). Each knob from the environment for the variant sheet.
+LOCK_SHAPE = float(os.environ.get('LOCK_SHAPE', '0.6'))
+LOCK_FALLOFF_MM = float(os.environ.get('LOCK_FALLOFF_MM', '0'))
+LOCK_THRESH_MM = float(os.environ.get('LOCK_THRESH_MM', '0'))
+LOCK_CUT_FRAC = float(os.environ.get('LOCK_CUT_FRAC', '-1'))      # <0: the hybrid's own cut
 if BAKED:
     CRESCENT_DUP = int(os.environ.get('HAIR_BAKED_DUP', '1')); CRESCENT_PIECE_FACTOR = 0.0
 
@@ -582,6 +593,7 @@ LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (l
 # free 90 mm, r^2) and its tip stays about one 4.75 mm grid tick wide (h76, curtain.jpg 0.475 mm/px). So with LOCKS the
 # stagger is on and the lock's tip spread is LOCK_TIP_MM.
 LOCK_TIP_MM = 4.75
+LOCK_TIP_ENV = float(os.environ.get('LOCK_TIP_MM', '4.75'))
 
 
 # v10 (John chose "Fill depth per lock"). The guides trace the photo's outline (v08h); a guide is a lock's outer
@@ -776,9 +788,10 @@ def hair_layers(bpy, d, P=LAYERS):
             if len(fi):
                 pr_ = np.array(list(_KD3(gtip[fi]).query_pairs(BAKED_TIP_MM / 1000)) or [(0, 0)])
                 _, lab_ = _cc(_coo((np.ones(len(pr_)), (pr_[:, 0], pr_[:, 1])), shape=(len(fi), len(fi))), directed=False)
-                # round 2: every front chest guide is in a lock, a lone one its own (round 1 left the 285 lone guides in
-                # the mass, and the hairs between them still blended tips 80 mm apart)
-                lid[fi] = lab_ + 1
+                # round 2 made every lone chest guide its own lock (C); John: "B is better" (its softer sides), so locks of 5
+                # or more only (BAKED_SINGLE=1 brings C back)
+                sz = np.bincount(lab_); keep_ = (sz[lab_] >= 5) | BAKED_SINGLE
+                lid[fi[keep_]] = lab_[keep_] + 1
             trb = _KD3(g0b); _, n0 = trb.query(cr)
             near = trb.query_ball_point(g0b[n0], BAKED_PICK_MM / 1000)
             rp = np.random.default_rng(964)          # h67: one seed, mirrored sides
@@ -845,6 +858,7 @@ def hair_layers(bpy, d, P=LAYERS):
                 for gv in np.unique(lock_of_root[lock_of_root > 0]):
                     jx = np.where(lock_of_root == gv)[0]
                     cs[jx] = jx[np.linalg.norm(cr[jx] - np.median(cr[jx], 0), axis=1).argmin()]   # one centre per lock
+                    cut[cs[jx][0]] = 0.0     # the lock's centre hair keeps its length (the point of a point cut)
             at = me.attributes.new('cidx_soft', 'INT', 'POINT'); at.data.foreach_set('value', cs.astype(np.int32))
             defw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20's gather
             if lock_of_root is not None:
@@ -861,6 +875,10 @@ def hair_layers(bpy, d, P=LAYERS):
         lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
         if PLAIN and LOCKS:
             lockw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20
+        if lock_of_root is not None and LOCK_CUT_FRAC >= 0:
+            # point cut on the lock's hair: staggered by r^2 over the free end (centre hairs keep their length below)
+            cut = np.where(lock_of_root > 0, LOCK_CUT_FRAC * P['free_mm'] * rr.random(len(cr)) ** P['cut_pow'] / 1000, cut)
+            cut[np.unique(cs[lock_of_root > 0])] = 0.0
         if lock_of_root is not None:
             # John: "soften the main bottom lock along the sides": the old 24 mm lock above the shoulder is held to the
             # back's soft BACK_LOCK on the hair that ends in a chest lock
@@ -900,7 +918,8 @@ def hair_layers(bpy, d, P=LAYERS):
             # v46h round 3: the v25 soft lock (8 mm, Shape 0.6, tip LOCK_TIP_MM), gathered by v20's front/back weight
             # (defw) times the share below the shoulder line
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
-            for kk, v in {'Shape': 0.6, 'Tip Spread': LOCK_TIP_MM * mm, 'Guide Distance': PLAIN_LOCK_MM * mm,
+            for kk, v in {'Shape': LOCK_SHAPE if BAKED else 0.6, 'Tip Spread': (LOCK_TIP_ENV if BAKED else LOCK_TIP_MM) * mm, 'Guide Distance': PLAIN_LOCK_MM * mm,
+                          'Distance Falloff': (LOCK_FALLOFF_MM if BAKED else 0.0) * mm, 'Distance Threshold': (LOCK_THRESH_MM if BAKED else 0.0) * mm,
                           'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 929}.items():
                 cn.inputs[kk].default_value = v
             Lk.new(o, cn.inputs[0])
@@ -1102,7 +1121,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, BAKED, CRESCENT_SEL_Z, BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK, 'locks3')     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, BAKED, CRESCENT_SEL_Z, BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK, 'locks4', BAKED_SINGLE, LOCK_SHAPE, LOCK_TIP_ENV, LOCK_FALLOFF_MM, LOCK_THRESH_MM, LOCK_CUT_FRAC)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
