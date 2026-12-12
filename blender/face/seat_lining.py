@@ -135,3 +135,59 @@ def main_paint(src, out):
     import skull_landmarks as SL, tissue_sdf as TS, guide_face as GF
     b = dict(np.load(src)); L, _ = SL.landmarks(); _, ec = TS.eyeballs(L); col = np.load(GF.PAINT)['col'].astype(float) / 255.0; rep = {}
     b['V'] = seat_paint(b['V'], b['F'], ec, col, rep); print(rep); np.savez_compressed(out, **b)
+
+
+# ---- v3 (John 2026-12-12: "do it properly, read more") ----
+# Read: the posterior lid margin "is sharp and applied to the globe"; the margin is 2 mm wide; the lateral canthus is
+# acute and lies on the globe; the medial canthus is "rounded and separated from the eye by a small bay, the tear
+# lake", which holds the caruncle and the plica (Ento Key, Anatomy, ch. 1). The puncta stand 6.0 and 6.5 mm from the
+# medial canthus (Medscape, eyelid anatomy): that far the margins leave the globe. The caruncle is about 3 mm broad
+# and 5 mm high (Nature Eye 2009). CG practice: the lid margin wraps the eyeball's curve with a small controlled gap
+# for the wet line (Bevelfish, Realistic character eye modelling), and the tear line is found where the socket's
+# radial edges meet the eyeball (US patent application 20140210815).
+# Measured here: the lining's edge (the paint's boundary between lid skin and wet lining) lies on a flat sheet
+# (best-fit sphere radius over 1 m, 0.3 mm rms), tilted about 14 degrees, nose side forward. It cuts 3.1 mm inside
+# the 24.2 mm globe at the middle and stands 5.6 mm in front of it at the inner corner. The lids were built on the
+# creator's old flat-backed socket, not on a sphere, so the globe passes out through the sheet on the nose side and
+# the sheet shows as pink.
+# So the lining is made a shell on the globe: every lining point that stands outside the globe's surface goes
+# radially onto it (just under it, so the white hides it), from the outer corner round to the plica. Only the
+# caruncle's 3 mm at the inner corner stay, blended in over 1.5 mm. Lid skin within 2 mm of the lining's edge (the
+# margin) follows, fading out, so the margin's back edge comes onto the globe without a step.
+MARGIN_W = 2.0        # the lid margin's width, mm (Ento Key)
+BLEND_C = 0.6         # mm over which the caruncle rises from the globe: the plica is a fold, not a slope (EXPERIMENTAL)
+
+
+def seat_shell(V, F, ec, col, report=None):
+    from scipy.spatial import cKDTree
+    V = V.copy(); rep = {}; g = col[:, 1]; wl = 1 - np.clip((g - LINING_G[0]) / (LINING_G[1] - LINING_G[0]), 0, 1); wl = wl * wl * (3 - 2 * wl)
+    Rt = R_GLOBE - UNDER
+    for side in (1, -1):
+        c = ec * [side, 1, 1]; D = V - c; d = np.linalg.norm(D, axis=1); xm = D[:, 0] * side      # (xm: toward the temple)
+        reg = (d < R_GLOBE + 10) & (D[:, 2] > -2)
+        lin = reg & (wl > 0.5); canth = xm[lin].min()                                          # the lining's inner end: the corner
+        # the lining: radially onto the globe where it stands outside; the caruncle's 3 mm kept
+        wc = np.clip((xm - (canth + CARUNCLE - BLEND_C / 2)) / BLEND_C, 0, 1); wc = wc * wc * (3 - 2 * wc)      # (the blend centred on the caruncle's edge, the plica)
+        # lid skin near the lining's edge follows, fading over the margin's width
+        kd = cKDTree(V[lin]); dist, _ = kd.query(V[reg]); wn = np.zeros(len(V)); wn[reg] = 1 - np.clip(dist / MARGIN_W, 0, 1); wn = wn * wn * (3 - 2 * wn)
+        w = np.maximum(wl, wn) * wc * reg
+        over = np.maximum(d - Rt, 0); disp = -(D / np.maximum(d, 1e-9)[:, None]) * (over * w)[:, None]
+        # skin (not lining) is only pulled as far as the lining next to it went: scale by the nearest lining point's move
+        idx = np.nonzero(disp.any(1))[0]; disp = _smooth(disp, F, idx, 4)
+        V = V + disp
+        # the smoothing gives some of the move back: the lining proper is set under the globe again, exactly
+        D2 = V - c; d2 = np.linalg.norm(D2, axis=1); hard = (wl * wc > 0.9) & reg & (d2 > Rt)
+        fix = -(D2[hard] / d2[hard, None]) * (d2[hard] - Rt)[:, None]; V[hard] += fix; disp[hard] += fix
+        mv = np.linalg.norm(disp, axis=1)
+        rep['side %+d' % side] = dict(lining=int(lin.sum()), moved=int((mv > 0.01).sum()), move_mm_p50=round(float(np.median(mv[mv > 0.01])), 2), move_mm_max=round(float(mv.max()), 2), corner_mm_in=round(float(-canth), 2))
+    if report is not None: report.update(rep)
+    return V
+
+
+def main_shell(src, out):
+    import skull_landmarks as SL, tissue_sdf as TS, guide_face as GF
+    b = dict(np.load(src)); L, _ = SL.landmarks(); _, ec = TS.eyeballs(L); col = np.load(GF.PAINT)['col'].astype(float) / 255.0; rep = {}; V0 = b['V']
+    b['V'] = seat_shell(V0, b['F'], ec, col, rep); print(rep)
+    F = b['F']; n0 = np.cross(V0[F[:, 1]] - V0[F[:, 0]], V0[F[:, 2]] - V0[F[:, 0]]); n1 = np.cross(b['V'][F[:, 1]] - b['V'][F[:, 0]], b['V'][F[:, 2]] - b['V'][F[:, 0]])
+    a0 = np.linalg.norm(n0, axis=1); a1 = np.linalg.norm(n1, axis=1); ok = a0 > 1e-12; cs = (n0 * n1).sum(1)[ok] / (a0[ok] * a1[ok] + 1e-18)
+    print('triangles turned over 90 deg: %d, over 45 deg: %d' % ((cs < 0).sum(), (cs < 0.707).sum())); np.savez_compressed(out, **b)

@@ -147,6 +147,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Face flow (brow-to-mouth lines against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/face_flow.py` |
 | Shadow trace (the shade's line from brow to wing against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/shadow_trace.py` |
 | Eye seat (the creator's eyeball against Blender's: lid crossings, opening and pupil height in front projection) | gauge | face | numpy | this branch: `gauges/face/eye_seat.py` |
+| Lid junction (gap between the eyeball and the lining edge behind the lids, across the eye) | gauge | face | numpy | this branch: `gauges/face/lid_junction.py` |
 | Brow band (the brow's lower line walked square to the solved top line, faired, field rebuilt between the two) | solver | face | numpy, scipy | this branch: `solvers/face/brow_band.py` |
 | Plane breaks (the chisel read from tone: corner place, edge width, climb onto the cheek) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/plane_breaks.py` |
 | Eye depth (cornea against the brow, the under-eye rim and the outer rim, with the published soft-tissue numbers; globe size) | gauge | face | numpy, scipy | PR #112: `gauges/face/eye_depth_gauge.py` |
