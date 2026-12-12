@@ -957,7 +957,9 @@ h-series look is kept (h82 comb bands, h52's 24 mm lock with h67's lockw); below
 8 mm lock and plain strands; linear blend between. The band sits on the measured shoulder top (−63 at |x| 60,
 −85..−101 at |x| 80–120), the line John circled. Render (half-density draft):
 
-    HAIR_PLAIN=1 HAIR_LOCKS=1 HAIR_DEPTH=0 HAIR_FRAC=0.5 HAIR_HYBRID=1 python3 blender/hair/curtain/build.py \
-      /tmp/v46g/guides.npz OUT --mode hair --size 640 --samples 16
+    HAIR_HYBRID=1 python3 blender/hair/curtain/build.py /tmp/v46g/guides.npz OUT --mode hair --size 640 --samples 16
 
-Output: foundations-v/clay-v46h-hybrid.png. About 45–51 s per view.
+Round 3 (John: "the previous render is far sharper", the shadow by her cheek read as hair): round 2 built the old
+look on the PLAIN path at half count, which is not the old render. The hybrid now runs the old render's own path at the
+full count (2 min 32 s for four views) and only fades its 24 mm lock and comb bands out below the shoulder line, where
+the v25 8 mm soft lock (gathered FRONT_LOCK at the front) fades in. Output: foundations-v/clay-v46h-hybrid-r3.png.

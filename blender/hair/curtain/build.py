@@ -519,11 +519,13 @@ def share_guides(d, sd, bidx, G):
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
 HAIR_FRAC = float(os.environ.get('HAIR_FRAC', '1'))
 # v46h (John: "make it partial, I like the old defined lines for the crown up to the shoulder but the fronts this new
-# one"): HAIR_HYBRID=1 with PLAIN and LOCKS gives every hair whose nearest guide does not fall in front (y > -20 mm at
-# z -50) the old look, h82's comb bands and h52's 24 mm lock gathered as before (h67's lockw), and the front hair the
-# v25 look (8 mm lock gathered FRONT_LOCK, no comb bands).
+# one"; then "keep all of this", the old render circled from the crown to the shoulder line). HAIR_HYBRID=1 (without
+# HAIR_PLAIN) is the old render's own path (h82 comb bands, h52's 24 mm lock, noise, flyaways, the bang system, the
+# full hair count) with the lock and the comb bands faded out below the shoulder line, where the v25 soft lock (8 mm
+# gathered FRONT_LOCK) takes over. Round 3: round 2 built the old look on the PLAIN path at half count; John: "the
+# previous render is far sharper", and the shadow by her cheek read as hair.
 HYBRID = os.environ.get('HAIR_HYBRID') == '1'
-OLD_LOCK_MM = 24.0   # h52's lock (LAYERS clump1), MEASURED on layered2.png
+
 HYBRID_Z_M = (-0.110, -0.050)   # round 2: John's circle ends at the shoulder line: the old look above -50 mm, the new below -110 (the shoulder top -63..-101, MEASURED)
 DEPTH = os.environ.get('HAIR_DEPTH') == '1'      # v10: fill each lock's depth (depth_fill)
 LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
@@ -702,20 +704,16 @@ def hair_layers(bpy, d, P=LAYERS):
                 c0[ix] = ix[clump_index(cr[ix], P['clump1']['mm'], 911)]
                 c1[ix] = ix[clump_index(cr[ix], P['clump2']['mm'], 921)]
         defw = np.zeros(len(cr))
-        if HYBRID and PLAIN and LOCKS:
-            def _front(g):
-                j = np.where(g[:, 2] < -0.05)[0]
-                return len(j) > 0 and g[j[0], 1] < -0.02
-            # round 2 (John circled the old render from the crown down to the shoulder line, front included: "keep all
-            # of this"): the old look by height, not by root. Every hair takes the old lock (its own 24 mm index) and the
-            # comb bands above HYBRID_Z_M, the new 8 mm lock below, eased over the band between (a field on the points)
-            cold = np.arange(len(cr))
+        if HYBRID and not PLAIN:
+            # round 3: the old path as it was; below the shoulder line the v25 soft lock (its own 8 mm index within each
+            # guide group) with v20's front/back gather, eased in over HYBRID_Z_M (a field on the points)
+            cs = np.arange(len(cr))
             grp = pl if use_layer and 'depth_layer' in d and 'layer' not in d else np.zeros(len(cr), int)
             for gv in np.unique(grp):
                 jx = np.where(grp == gv)[0]
-                cold[jx] = jx[clump_index(cr[jx], OLD_LOCK_MM, 913)]
-            at = me.attributes.new('cidx_old', 'INT', 'POINT'); at.data.foreach_set('value', cold.astype(np.int32))
-            defw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # h67's lockw, the old gather
+                cs[jx] = jx[clump_index(cr[jx], PLAIN_LOCK_MM, 913)]
+            at = me.attributes.new('cidx_soft', 'INT', 'POINT'); at.data.foreach_set('value', cs.astype(np.int32))
+            defw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20's gather
         cut[np.unique(c0)] = 0.0
         for k, key in enumerate(('clump1', 'clump2')):
             at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
@@ -750,20 +748,21 @@ def hair_layers(bpy, d, P=LAYERS):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
         if use_layer:
             Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
-        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if (not PLAIN or HYBRID) else ic.outputs['Curves']   # h82; v46h
+        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82 (faded below the shoulder with HYBRID)
         if PLAIN and DEPTH:
             o = depth_fill(N, Lk, o, mm)                                     # v10
-        if HYBRID and PLAIN and LOCKS:
-            # v46h: the old lock pass (h52: 24 mm, Shape 0.6, tip 0.8 mm), gathered by h67's lockw (stored as defw) times
-            # the height share
+        if HYBRID and not PLAIN:
+            # v46h round 3: the v25 soft lock (8 mm, Shape 0.6, tip LOCK_TIP_MM), gathered by v20's front/back weight
+            # (defw) times the share below the shoulder line
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
-            for kk, v in {'Shape': 0.6, 'Tip Spread': 0.8 * mm, 'Guide Distance': OLD_LOCK_MM * mm,
+            for kk, v in {'Shape': 0.6, 'Tip Spread': LOCK_TIP_MM * mm, 'Guide Distance': PLAIN_LOCK_MM * mm,
                           'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 929}.items():
                 cn.inputs[kk].default_value = v
             Lk.new(o, cn.inputs[0])
+            inv0 = N.new('ShaderNodeMath'); inv0.operation = 'SUBTRACT'; inv0.inputs[0].default_value = 1.0; Lk.new(height_w(N, Lk), inv0.inputs[1])
             f1 = N.new('ShaderNodeMath'); f1.operation = 'MULTIPLY'; Lk.new(nattr('keep'), f1.inputs[0]); Lk.new(nattr('defw'), f1.inputs[1])
-            f2 = N.new('ShaderNodeMath'); f2.operation = 'MULTIPLY'; Lk.new(f1.outputs[0], f2.inputs[0]); Lk.new(height_w(N, Lk), f2.inputs[1])
-            Lk.new(f2.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx_old', 'INT'), cn.inputs['Guide Index'])
+            f2 = N.new('ShaderNodeMath'); f2.operation = 'MULTIPLY'; Lk.new(f1.outputs[0], f2.inputs[0]); Lk.new(inv0.outputs[0], f2.inputs[1])
+            Lk.new(f2.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx_soft', 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
         for k, key in enumerate(() if PLAIN and not LOCKS else ('clump1', 'clump2')):
             c = P[key]
@@ -776,9 +775,8 @@ def hair_layers(bpy, d, P=LAYERS):
             fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = c['factor']; Lk.new(nattr('keep'), fm.inputs[1])
             if k == 0:
                 fw = N.new('ShaderNodeMath'); fw.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fw.inputs[0]); Lk.new(nattr('lockw'), fw.inputs[1]); fm = fw
-                if HYBRID and PLAIN and LOCKS:
-                    inv = N.new('ShaderNodeMath'); inv.operation = 'SUBTRACT'; inv.inputs[0].default_value = 1.0; Lk.new(height_w(N, Lk), inv.inputs[1])
-                    fx = N.new('ShaderNodeMath'); fx.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fx.inputs[0]); Lk.new(inv.outputs[0], fx.inputs[1]); fm = fx
+                if HYBRID and not PLAIN:        # v46h round 3: the old lock only above the shoulder line
+                    fx = N.new('ShaderNodeMath'); fx.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fx.inputs[0]); Lk.new(height_w(N, Lk), fx.inputs[1]); fm = fx
             Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
         if PLAIN and 'section' in d:
