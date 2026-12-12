@@ -242,7 +242,7 @@ def warp(t, cp):
     col = recolour_lips(t['col'], V3, t['F'], None); red = np.zeros(len(V3))
     if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; red = sculpt_lips.red; col = recolour_lips(t['col'], V3, t['F'], red)
     col = smooth_skin_paint(strip_makeup(col, V3, t['F'], L, red), V3, t['F'], red)
-    car, carU = seat_caruncle(t['carV'], t['centre'], TEMPLATE_BALL_R, car, V3, t['F'], L); seat['caruncle'] = seat_caruncle.report
+    car, carU = seat_caruncle(t['carV'], t['centre'], TEMPLATE_BALL_R, car, V3, t['F'], L, VT=t['V']); seat['caruncle'] = seat_caruncle.report
     return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)), col=col, carU=carU)
 
 
@@ -382,7 +382,7 @@ CAR_TUCK = 0.4       # the caruncle kept this far behind the lid skin where it w
                      # eye build's value, creator_caruncle_fit.py CAR_TUCK)
 
 
-def seat_caruncle(cT, ctT, rT, cW, V, F, L):
+def seat_caruncle(cT, ctT, rT, cW, V, F, L, VT=None):
     """the caruncle and plica refitted to our eyeball (John 2026-12-11, second correction). The approved piece lay on the
     creator's 28 mm ball with a measured standoff (median 0.35 mm); the head warp carried it over at that ball's scale, so it
     floated 3.7 mm (median) off our 24.2 mm ball. Each point keeps its direction from our ball's centre (where the warp put
@@ -395,6 +395,17 @@ def seat_caruncle(cT, ctT, rT, cW, V, F, L):
         side = cW[:, 0] * sx > 0; c = ec * [sx, 1, 1]; ct = ctT * [sx, 1, 1] if sx < 0 else ctT
         so = np.linalg.norm(cT[side] - ct, axis=1) - rT
         u = cW[side] - c; u /= np.linalg.norm(u, axis=1)[:, None]; P = c + u * (GLOBE_R + so)[:, None]
+        # the caruncle's body keeps its place against the inner lid corner, not against the ball: our ball is smaller, so
+        # its medial edge lies further out and the lacrimal lake is wider; seated on the ball alone the body left a 2 to 3 mm
+        # hole at the corner (cut v26). Shift the medial part so its inner edge sits as far past the lids' inner corner as
+        # in the approved build, fading out toward the plica's free edge (tint U 0 to 0.6)
+        if VT is not None:
+            Eb = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ub, cb = np.unique(Eb, axis=0, return_counts=True); bv = np.unique(ub[cb == 1])
+            def corner(VV): B = VV[bv]; B = B[B[:, 0] * sx > 5]; return B[np.argmin(B[:, 0] * sx)]
+            body = cT[side] + (corner(V) - corner(VT))      # (the body moved with the lids' inner corner, its shape kept)
+            xs0 = P[:, 0] * sx; Ut = np.clip((xs0 - xs0.min()) / max(np.ptp(xs0), 1e-6), 0, 1)
+            k = np.clip((Ut - 0.3) / 0.35, 0, 1); wgt = 1 - k * k * (3 - 2 * k)      # (1 on the body, 0 on the plica past U 0.65)
+            P = body * wgt[:, None] + P * (1 - wgt[:, None]); u = P - c; u /= np.linalg.norm(u, axis=1)[:, None]
         # the lid skin by direction from the ball's centre: the nearest skin radius in each direction cell
         near = (np.linalg.norm(V - c, axis=1) < GLOBE_R + 8) & (V[:, 2] > c[2]); S = V[near] - c; rs = np.linalg.norm(S, axis=1); us = S / rs[:, None]
         cell = 0.35 / GLOBE_R; key = lambda w: (np.floor(np.arctan2(w[:, 0], w[:, 2]) / cell).astype(np.int64) * 100003 + np.floor(np.arcsin(np.clip(w[:, 1], -1, 1)) / cell).astype(np.int64))
