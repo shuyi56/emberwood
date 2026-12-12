@@ -1047,7 +1047,7 @@ def front_nudge(S, sdf):
         Qm = Pm.copy(); Qm[:, 0] -= sx * NUDGE_IN_MM * e
         sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
         keep = sl <= sl[-1] - NUDGE_UP_MM
-        if keep.sum() > 4:
+        if NUDGE_UP_MM > 0 and keep.sum() > 4:
             k_ = int(keep.sum()); f = (sl[-1] - NUDGE_UP_MM - sl[k_ - 1]) / max(sl[k_] - sl[k_ - 1], 1e-9)
             Qm = np.r_[Qm[:k_], (Qm[k_ - 1] + f * (Qm[k_] - Qm[k_ - 1]))[None]]
         Q = Qm * MM
@@ -1055,6 +1055,40 @@ def front_nudge(S, sdf):
         Q = Q + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
         out[i] = [Q] + list(ps[1:]); n += 1
     return out, dict(locks=n)
+
+
+def front_cut(S, roots):
+    """v46 (John chose "Rebuild from one cut line"; the line shown on cutline-proposal.png). A layered cut takes each
+    section forward to the face: the shortest point between the cheekbone and the jaw, the length growing along one
+    diagonal down and back to the perimeter (Sam Villa, "Long Layering and Face Framing"; Red Seal 5.3: long layers at
+    135-180 deg, the top only slightly shorter than the bottom, a defined bottom line). Measured on curtain.jpg (hair top
+    to chin 461 px = 253 mm on the model, 0.55 mm/px): the flick, z 26-55 (mean 40), and the hem, z -248..-253 (-251);
+    the tiers between (-55, -109, -177) lie on or near the line. Each strand that falls in front (y < -20 at z -50) is
+    cut where it first passes below CUT_LINE(root depth): FRONT_CUT_Z_MM[0] for a root at FRONT_CUT_Y_MM[0] (the front
+    hairline) to FRONT_CUT_Z_MM[1] at FRONT_CUT_Y_MM[1] (by the ear), held beyond. A guide's under layer k is cut
+    k x FRONT_CUT_UNDER_MM lower, so each end rests on longer hair; each end is point cut within +-FRAME_POINT_MM / 2,
+    drawn from its root. Hair can only be cut, not grown: a strand already ending above its line is left."""
+    import hashlib
+    (y0, y1), (z0, z1) = FRONT_CUT_Y_MM, FRONT_CUT_Z_MM
+    out = {}; cut = 0; short = 0; rem = []
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        zl = z0 + (z1 - z0) * float(np.clip((ry - y0) / (y1 - y0), 0, 1))
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS; j5 = np.where(Pm[:, 2] < -50.0)[0]
+            if not len(j5) or Pm[j5[0], 1] > -20.0:
+                res.append(P); continue
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 7 * k)
+            zc = zl - k * FRONT_CUT_UNDER_MM + FRAME_POINT_MM * (ur.random() - 0.5)
+            j = np.where(Pm[:, 2] < zc)[0]
+            if not len(j):
+                res.append(P); short += 1; continue
+            j = int(max(j[0], 4)); f = (Pm[j - 1, 2] - zc) / max(Pm[j - 1, 2] - Pm[j, 2], 1e-9); f = float(np.clip(f, 0, 1))
+            Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]
+            rem.append(Pm[-1, 2] - zc); res.append(Q); cut += 1
+        out[i] = res
+    return out, dict(cut=cut, left_short=short, removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
 
 
 def chest_follow(S, curls, sdf):
@@ -1146,6 +1180,8 @@ def layer_cut(S, sdf=None):
         for k, P in enumerate(ps[1:], 1):
             ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + k)
             zc = zt0 + k * LAYER_CUT_STEP_MM + FRAME_POINT_MM * ur.random() + GREY_UP_MM   # v45r: the grey ends higher
+            if FRONT_CUT:
+                zc = -np.inf   # v46: lengths come from the one cut line (front_cut), not from a step under the outer layer
             zs = P[:, 2] * MMS; j = np.where(zs < zc)[0]
             if len(j) == 0 or j[0] < 4:
                 res.append(P); continue
@@ -1584,7 +1620,10 @@ LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further ins
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
 LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
 GREY_UP_MM, GREY_IN_MM = 0.0, 0.0   # v45r: tried on the grey by mistake (John meant the coloured front lock); off
-NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 12.0   # v45s (20, 25) reverted to v45r at John's request. v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
+FRONT_CUT = True   # v46: one layered-cut line for the front
+FRONT_CUT_Y_MM, FRONT_CUT_Z_MM = (-75.0, 10.0), (40.0, -251.0)   # root depth: front hairline .. by the ear; curtain.jpg flick .. hem (MEASURED)
+FRONT_CUT_UNDER_MM = 12.0   # each under layer this much longer (EXPERIMENTAL, inside the 10-15 shown)
+NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 0.0   # v46: the 12 mm cut is now the cut line's job;   # v45s (20, 25) reverted to v45r at John's request. v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
 GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
 TIER_FOLLOW = True   # v45q: the marine and green rows repeat the curl locks' sweep
 TIER_OUTER = False   # round 3: the outer layer stays (round 2 still narrowed the chest front 106 -> 78); the farther layers follow
@@ -1946,7 +1985,7 @@ def main():
             if LAYER_CUT:
                 t1 = time.time()
                 lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM, LAYER_INSET_X, LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM, GREY_UP_MM]
+                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM, LAYER_INSET_X, LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM, GREY_UP_MM, FRONT_CUT]
                 LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}, sdf))
                 for i, ps in LC_[0].items():
                     S[i] = ps
@@ -1968,6 +2007,14 @@ def main():
                 for i, ps in NF_[0].items():
                     S[i] = ps
                 TM['front_nudge'] = '%.1f s: %s' % (time.time() - t1, NF_[1])
+            if FRONT_CUT:
+                t1 = time.time()
+                fc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
+                FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R))
+                for i, ps in FC_[0].items():
+                    S[i] = ps
+                TM['front_cut'] = '%.1f s: %s' % (time.time() - t1, FC_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):

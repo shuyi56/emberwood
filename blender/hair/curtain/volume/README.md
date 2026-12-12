@@ -886,3 +886,17 @@ inside the body. (GREY_UP_MM and GREY_IN_MM moved the grey by mistake before the
 
 John: "yes more". NUDGE_IN_MM is now 20 (was 10) and NUDGE_UP_MM 25 (was 12). 0 points are inside the body.
 Min bend p0/p10 went 7.0/10.0 -> 4.8/10.5 mm; the tightest bend is at the shoulder ease.
+
+## v46: the front cut to one layered-cut line
+
+John chose "Rebuild from one cut line" and approved the line on cutline-proposal.png. The flick on curtain.jpg is at
+z 40, the hem at -251; hair top to chin is 461 px, which is 253 mm on the model. `front_cut` cuts every strand that
+falls in front (y < -20 at z -50). The cut height runs along one line by root depth: z 40 for a root at the front
+hairline (y -75), down to -251 by the ear (y +10). A guide's under layer k is cut k x 12 mm lower, and each end is
+point cut within +-6.5 mm. The old length sources are off: layer_cut's step under the outer layer (FRONT_CUT) and the
+front nudge's 12 mm.
+Results: 570 strands cut (median 106 mm removed), and 65 were already shorter than their line and left. Tip minus line
+p10/50/90 is -13/0/+23 mm, with 74% within 10 mm.
+Consequence (measured): front strands by height went 858 -> 894 at z 0, 579 -> 409 at -120, 170 -> 95 at -200, and
+42 -> 10 at -240. The chest's front hair came from roots at the front hairline, and the line cuts those at the cheek
+and jaw. In a real cut the chest hair is rooted further back and directed forward. The flow does not do that yet.
