@@ -871,3 +871,13 @@ Three rounds:
 - Round 3 (kept): only the farther (grey) layers follow. The outline is unchanged (106). Grey over the neck front went
   232 -> 324 strands (marine 165 -> 219, green 37 -> 78), the outer layer stayed at 48, 0 points are inside the body,
   and tight bends went 47 -> 46.
+
+## v45r: the coloured front lock on the chest, slightly up and in
+
+John drew a loop round the coloured front lock on the chest (|x| 82-127, z -25 to -255): "this entire section needs
+to be slightly more up and in". `front_nudge` takes the outer layer of the 152 guides whose strand lies in that section
+(in front of the chest, |x| 80-128 at z -150). It moves them in by 10 mm, eased in over the shoulder (smoothstep from
+z -20 to -100), and cuts 12 mm off their tips, both EXPERIMENTAL for "slightly". The grey is unchanged.
+Results: section |x| p50 at z -150 went 106 -> 99, min bend p0/p10 went 5.1/9.1 -> 7.0/10.0 mm, and 0 points are
+inside the body. (GREY_UP_MM and GREY_IN_MM moved the grey by mistake before the marked sheet came. They are set to
+0 and kept only for the record.)

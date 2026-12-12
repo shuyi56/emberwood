@@ -1030,6 +1030,33 @@ def tier_follow(S, curls, sdf, roots):
                      widest_z={str(int(k)): v for k, v in zw.items()})
 
 
+def front_nudge(S, sdf):
+    """v45r (John, a loop drawn round the coloured front lock on the chest, |x| 82-127 from z -25 to -255:
+    "this entire section needs to be slightly more up and in"): the outer layer of the guides whose strand lies in that
+    section (in front of the chest, y < -30, |x| at z -150 inside NUDGE_X_MM) is moved in by NUDGE_IN_MM, eased in over
+    the shoulder (smoothstep from z -20 to -100, where the lock leaves the collar), and its end raised by cutting
+    NUDGE_UP_MM off its tip. Both mirrored."""
+    out = {}; n = 0
+    for i, ps in S.items():
+        P = ps[0]; Pm = P * MMS
+        j = np.where(Pm[:, 2] < -150.0)[0]
+        if not len(j) or Pm[j[0], 1] > -30.0 or not (NUDGE_X_MM[0] <= abs(Pm[j[0], 0]) <= NUDGE_X_MM[1]):
+            out[i] = ps; continue
+        sx = np.sign(Pm[0, 0]) or 1.0
+        e = np.clip((-20.0 - Pm[:, 2]) / 80.0, 0, 1); e = e * e * (3 - 2 * e)
+        Qm = Pm.copy(); Qm[:, 0] -= sx * NUDGE_IN_MM * e
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
+        keep = sl <= sl[-1] - NUDGE_UP_MM
+        if keep.sum() > 4:
+            k_ = int(keep.sum()); f = (sl[-1] - NUDGE_UP_MM - sl[k_ - 1]) / max(sl[k_] - sl[k_ - 1], 1e-9)
+            Qm = np.r_[Qm[:k_], (Qm[k_ - 1] + f * (Qm[k_] - Qm[k_ - 1]))[None]]
+        Q = Qm * MM
+        d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+        Q = Q + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+        out[i] = [Q] + list(ps[1:]); n += 1
+    return out, dict(locks=n)
+
+
 def chest_follow(S, curls, sdf):
     """v45e-g: the hair on the chest beside and below the curled layer takes that layer's inward turn, carried on below
     the curls' tips (CHEST_EXTEND_MM), so the turn continues into it. A guide's under layers (grey in the guide sheet)
@@ -1118,7 +1145,7 @@ def layer_cut(S, sdf=None):
         res = [ps[0]]
         for k, P in enumerate(ps[1:], 1):
             ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + k)
-            zc = zt0 + k * LAYER_CUT_STEP_MM + FRAME_POINT_MM * ur.random()
+            zc = zt0 + k * LAYER_CUT_STEP_MM + FRAME_POINT_MM * ur.random() + GREY_UP_MM   # v45r: the grey ends higher
             zs = P[:, 2] * MMS; j = np.where(zs < zc)[0]
             if len(j) == 0 or j[0] < 4:
                 res.append(P); continue
@@ -1183,13 +1210,16 @@ def line_follow(S, sdf, line):
     one inside follows a narrower copy, and none cross. Below the line's end the turn eases to straight down over
     LINE_EASE_MM. Only ever in; mirrored to the other side. line: (x_mm, z_mm) from john_line_v45l.json."""
     lx, lz = np.asarray(line[0], float), np.asarray(line[1], float); o = np.argsort(lz); lx, lz = lx[o], lz[o]
+    lz = lz + GREY_UP_MM   # v45r (John: "this entire section needs to be slightly more up and in"): the turn starts higher
     zg = np.arange(-330.0, 120.0, 1.0); Lx = np.interp(zg, lz, lx)
     sl = (lx[min(6, len(lx) - 1)] - lx[0]) / max(lz[min(6, len(lx) - 1)] - lz[0], 1e-9)   # dx/dz at the line's end
     sd = np.clip(lz[0] - zg, 0, None); E = LINE_EASE_MM
     Lx = np.where(zg < lz[0], lx[0] - sl * np.where(sd < E, sd - sd * sd / (2 * E), E / 2), Lx)
-    Lref = float(np.interp(LINE_REF_Z_MM, lz, lx)); F = LINE_FLOOR_MM
+    Lref = float(np.interp(LINE_REF_Z_MM + GREY_UP_MM, lz, lx)); F = LINE_FLOOR_MM
     r = np.clip((Lx - F) / (Lref - F), 0.02, 1.0); r[zg >= LINE_REF_Z_MM] = 1.0
-    Dl = np.where(zg < LINE_REF_Z_MM, np.maximum(Lref - Lx, 0.0), 0.0)   # the line's inward travel below the reference
+    Dl = np.where(zg < LINE_REF_Z_MM + GREY_UP_MM, np.maximum(Lref - Lx, 0.0), 0.0)
+    # v45r: and in by GREY_IN_MM more, in proportion to the line's own travel (none where the line is still plumb)
+    Dl = Dl + GREY_IN_MM * Dl / max(Dl.max(), 1e-9)   # the line's inward travel below the reference
     if LINE_MODE == 'shift':
         # v45n (John: "revert changes to the gray keep that trapezoidal shape but let it curve inwards"): v45m's scaled
         # copies drew the band to a V at the middle. Instead the whole band moves in by one shift per height, so its
@@ -1553,6 +1583,8 @@ LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' t
 LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
 LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
+GREY_UP_MM, GREY_IN_MM = 0.0, 0.0   # v45r: tried on the grey by mistake (John meant the coloured front lock); off
+NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 12.0   # v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
 GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
 TIER_FOLLOW = True   # v45q: the marine and green rows repeat the curl locks' sweep
 TIER_OUTER = False   # round 3: the outer layer stays (round 2 still narrowed the chest front 106 -> 78); the farther layers follow
@@ -1914,7 +1946,7 @@ def main():
             if LAYER_CUT:
                 t1 = time.time()
                 lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM, LAYER_INSET_X, LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM]
+                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM, LAYER_INSET_X, LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM, GREY_UP_MM]
                 LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}, sdf))
                 for i, ps in LC_[0].items():
                     S[i] = ps
@@ -1923,11 +1955,19 @@ def main():
                 t1 = time.time()
                 ln = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'john_line_v45l.json')))
                 lf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX, LINE_MODE, GREY_HOLD_MM, HANG['set_mm']]
+                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX, LINE_MODE, GREY_HOLD_MM, GREY_UP_MM, GREY_IN_MM, HANG['set_mm']]
                 LF_ = SC.cached(a.cache, 'line_follow', fkey, lambda: line_follow({i: S[i] for i in lf}, sdf, (ln['x_mm'], ln['z_mm'])))
                 for i, ps in LF_[0].items():
                     S[i] = ps
                 TM['line_follow'] = '%.1f s: %s' % (time.time() - t1, LF_[1])
+            if NUDGE_IN_MM or NUDGE_UP_MM:
+                t1 = time.time()
+                nf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                nkey = [SC.arr_key(*[c for i in nf for c in S[i]]), SC.fn_key(front_nudge), list(NUDGE_X_MM), NUDGE_IN_MM, NUDGE_UP_MM]
+                NF_ = SC.cached(a.cache, 'front_nudge', nkey, lambda: front_nudge({i: S[i] for i in nf}, sdf))
+                for i, ps in NF_[0].items():
+                    S[i] = ps
+                TM['front_nudge'] = '%.1f s: %s' % (time.time() - t1, NF_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):
