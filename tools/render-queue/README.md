@@ -465,6 +465,12 @@ nothing watches it. The queue cannot see it either, because it only watches the 
   thread runs `keepserve.py` as a daemon, which starts serve whenever a request has waited 15 s with none running
   (a watcher that expires every 30 min lapsed once for 18 min, and #410 waited that long). The watcher is only for
   telling threads and refreshing the dashboard.
+- **Wake the renderer after every `add`:** the renderer thread's container restarts and its background programs die
+  with it, and a scheduled task cannot run more often than hourly. Nothing in the queue can start itself, so a request
+  waits (8.7 min on 2026-12-11, and the two restarts on 2026-12-11 left #447 and #448 waiting) until something wakes
+  that thread. After `rq.py add`, send one line to the render queue thread (cmsg_01CnnKqGvuWEUi2G9X9cb9nBSQLhQLoJJHsp7fdxZwKVin):
+  the request number and what it is. That wake starts serve and keeps it alive until the request is done. The hourly
+  check at :13 is only the backstop.
 
 ## John's desktop (GPU worker)
 
