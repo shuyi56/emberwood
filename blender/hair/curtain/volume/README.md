@@ -963,3 +963,23 @@ Round 3 (John: "the previous render is far sharper", the shadow by her cheek rea
 look on the PLAIN path at half count, which is not the old render. The hybrid now runs the old render's own path at the
 full count (2 min 32 s for four views) and only fades its 24 mm lock and comb bands out below the shoulder line, where
 the v25 8 mm soft lock (gathered FRONT_LOCK at the front) fades in. Output: foundations-v/clay-v46h-hybrid-r3.png.
+
+## v46i: trapezoid chest ends and crescents (John: "work on the trapezoidal cuts", "read how you get crescents")
+
+Diagnosis (diag-v46h-ends.png): the chest ends were an inverted wedge. The front cut keyed length on the root, so the
+long hair from behind the ear lay on the outside of the panel and the inner hair ended at z -120..-150; tips spread
+over 180 mm. curtain.jpg: outer edge |x| 145 at z -150 to 55 at the hem -252, concave, longest hair toward the middle.
+
+- `front_cut` cuts hair whose root line is below CHEST_FROM_Z_MM (-100) where it crosses `chest_z(|x|)` in the front
+  view (the photo's line, x scaled 127/145 to our panel). The deepest layer ends on the line, each layer above 12 mm
+  shorter. Short strands are grown to it (their own end turn trimmed first: a flicked tip grown on made a hairpin).
+- `crescent`: the ends roll in toward the middle over the last 40 mm, turn growing as t^2 to 21 / 34 / 62 deg at
+  z -165 / -202 / -232 (structure tensor on curtain.jpg 10-25 mm above the line). Concave short-to-long line
+  (hairfinder "Basic Concave Layer"), ends rolled on a round brush (Estetica, butterfly layers). The cut is longer by
+  the roll's rise so the end shows on the line. The rolled end never goes back toward the body (bridges the hollow).
+- Numbers: tip |x| p50 by height -150: 131 (line 127), -210: 88-98, -240: 34-83; inner edge 11-18 (photo 15-30);
+  min bend p0/p10/p50 6.9 / 11.9 / 22.1 mm (v46g 5.8 / 13.4 / 26.0); 0 points inside the body.
+- Render (`HAIR_HYBRID=1`): the old path interpolated across the three depth layers (they share roots), so the grey's
+  chest ends were averaged into the outer layer and the trapezoid vanished. HYBRID now groups by depth layer (no root
+  doubling: out of memory at the full count), lays each under-layer guide onto its outer guide above the shoulder band,
+  and keeps the old 24 mm lock centres shared across layers. Open: the crown reads a little softer than v46h r3.

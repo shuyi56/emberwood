@@ -637,16 +637,39 @@ def hair_layers(bpy, d, P=LAYERS):
             A = share_guides(d, sd, bsel[dist < SHARE_MM / 1000], G)[0]
             m = max(G.shape[1], A.shape[1]); Gp = np.full((len(G) + len(A), m, 3), np.nan)
             Gp[:len(G), :G.shape[1]] = G; Gp[len(G):, :A.shape[1]] = A; G = Gp
+        if HYBRID and 'src' in d and 'depth_layer' in d:
+            # v46i: above the shoulder line each under-layer guide is laid onto its outer guide (same root, same arc
+            # length), eased by the old look's height share, so the layers split apart only below the shoulder, where
+            # the chest's trapezoid is the grey's (above it the grey stood up to 15 mm outside the outer at the crown,
+            # a halo once the layers were kept apart)
+            sidx = np.where(sel)[0]; outer = {int(d['src'][q]): q for q in sidx if d['depth_layer'][q] == 0}
+            for r_, q in enumerate(sidx):
+                if d['depth_layer'][q] == 0 or int(d['src'][q]) not in outer:
+                    continue
+                g = G[r_]; ok = ~np.isnan(g[:, 0]); go = d['guides'][outer[int(d['src'][q])]]; go = go[~np.isnan(go[:, 0])]
+                if ok.sum() < 3 or len(go) < 3:
+                    continue
+                gg = g[ok]
+                sg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(gg, axis=0), axis=1))]
+                so = np.r_[0, np.cumsum(np.linalg.norm(np.diff(go, axis=0), axis=1))]
+                po = np.c_[[np.interp(np.minimum(sg, so[-1]), so, go[:, c]) for c in range(3)]].T
+                w = np.clip((gg[:, 2] - HYBRID_Z_M[0]) / (HYBRID_Z_M[1] - HYBRID_Z_M[0]), 0, 1)
+                # once a strand has gone below the band it stays its own (w never rises again along it)
+                w = np.minimum.accumulate(w)
+                G[r_, np.where(ok)[0]] = w[:, None] * po + (1 - w[:, None]) * gg
         gob = curves(bpy, nm, G, 0.00004, hm)
         lay = None
-        if PLAIN and 'depth_layer' in d and 'layer' not in d:
+        if (PLAIN or HYBRID) and 'depth_layer' in d and 'layer' not in d:
+            # v46i: the hybrid too (on the old path the three depth layers share roots, so every hair was the mean of the
+            # outer layer and the grey under it, and the grey's longer chest ends were averaged away)
             # v25 (John: "Fix these clumping problems"; chose "Updo locks plus soft seams"): each child root takes a depth
             # layer at random, and an under-layer root is doubled within UNDER_DUP_MM (the updo's under layer: dup 5 within
             # 1.2 mm, blender/hair/updo/build.py REF['under']), so the layers under the outline are filled, not striped.
             nl = int(d['depth_layer'].max()) + 1
             rl = np.random.default_rng(961); lay = rl.integers(0, nl, len(cr))
             ex = cr[lay > 0] + rl.normal(0, UNDER_DUP_MM / 1000 / 2, (int((lay > 0).sum()), 3))
-            cr = np.r_[cr, ex]; lay = np.r_[lay, lay[lay > 0]]
+            if PLAIN:       # v46i: the hybrid at the full count leaves out the doubling (the 15 GB session ran out with it)
+                cr = np.r_[cr, ex]; lay = np.r_[lay, lay[lay > 0]]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
         # v05 (volume/compose.py, John chose "Field mass plus styled layers"): the styled pieces are their own layer.
         # Each guide carries its layer (shared bang guides take their nearest long guide's) and each root the layer of
@@ -655,7 +678,7 @@ def hair_layers(bpy, d, P=LAYERS):
         # v23 (John chose "Build by these sections"): each section (smooth_sketch's d['section']: bang, top, crown, face
         # frame, back, nape) is its own guide group, as a stylist dries one clipped section at a time, so no hair is the
         # mean of two sections' guides (Interpolate Curves' group IDs).
-        use_layer = 'layer' in d or (PLAIN and 'section' in d)
+        use_layer = 'layer' in d or ((PLAIN or HYBRID) and 'section' in d)   # v46i: HYBRID
         if use_layer:
             from scipy.spatial import cKDTree as _KD
             lsel = d['layer'][sel] if 'layer' in d else d['section'][sel]
@@ -696,7 +719,10 @@ def hair_layers(bpy, d, P=LAYERS):
             fidx = np.where(frame)[0]
             c0[fidx] = fidx[clump_index(cr[frame], FRAME_PIECE_MM, 912)]     # indices back into cr
         c1 = clump_index(cr, P['clump2']['mm'], 921)
-        if use_layer and 'depth_layer' in d and 'layer' not in d:
+        if use_layer and 'depth_layer' in d and 'layer' not in d and not HYBRID:
+            # v46i: not in the hybrid: its old locks act above the shoulder only, where the layers lie together, and
+            # locks drawn per layer there were three offset sets (the crown read fuzzy); the soft lock below has its own
+            # per-layer index (cidx_soft)
             # v24: a lock gathers only hairs of its own group (section and depth layer); a centre hair in another layer
             # pulled hairs across the stack and closed the under layer back into the outline
             for gv in np.unique(pl):

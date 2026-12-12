@@ -1057,6 +1057,32 @@ def front_nudge(S, sdf):
     return out, dict(locks=n)
 
 
+def chest_z(ax):
+    """v46i: the chest's end line in the front view (mm), z at |x| = ax: curtain.jpg's outer edge (CHEST_LINE_MM)
+    with its x scaled by CHEST_LINE_SCALE to our panel's width."""
+    xs, zs = np.array(CHEST_LINE_MM).T * np.array([[CHEST_LINE_SCALE], [1.0]])
+    o = np.argsort(xs)
+    return np.interp(ax, xs[o], zs[o])
+
+
+def crescent(Pm, sx):
+    """v46i: the end rolled in toward the middle (a round brush's bevel): over the last CRESCENT_MM of arc the heading
+    turns in the front view toward -sx, the turn growing as (t / L)^2 to CRESCENT_DEG at the tip (interpolated by the
+    tip's height over CRESCENT_Z_MM). Pm in mm; returns the new points."""
+    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))]
+    j0 = int(np.searchsorted(sl, sl[-1] - CRESCENT_MM))
+    if len(Pm) - j0 < 4:
+        return Pm
+    th_end = np.radians(np.interp(Pm[-1, 2], CRESCENT_Z_MM[::-1], CRESCENT_DEG[::-1]))
+    D = np.diff(Pm[j0:], axis=0); t = (sl[j0 + 1:] - sl[j0]) / CRESCENT_MM
+    th = th_end * np.clip(t, 0, 1) ** 2 * (-sx)   # positive turns +x (toward the middle on her right, sx -1)
+    c, s_ = np.cos(th), np.sin(th)
+    # turn in the x-z plane: a downward step (dx, dz<0) turned by th about y
+    Dx = c * D[:, 0] - s_ * D[:, 2]; Dz = s_ * D[:, 0] + c * D[:, 2]
+    T_ = np.c_[Dx, D[:, 1], Dz]
+    return np.r_[Pm[:j0 + 1], Pm[j0] + np.cumsum(T_, axis=0)]
+
+
 def front_cut(S, roots, sdf=None):
     """v46 (John chose "Rebuild from one cut line"; the line shown on cutline-proposal.png). A layered cut takes each
     section forward to the face: the shortest point between the cheekbone and the jaw, the length growing along one
@@ -1070,7 +1096,28 @@ def front_cut(S, roots, sdf=None):
     drawn from its root. Hair can only be cut, not grown: a strand already ending above its line is left."""
     import hashlib
     (y0, y1), (z0, z1) = FRONT_CUT_Y_MM, FRONT_CUT_Z_MM
-    out = {}; cut = 0; short = 0; rem = []; grown = []
+    out = {}; cut = 0; short = 0; rem = []; grown = []; ncres = []
+
+    def _push(Q):
+        for _ in range(20):
+            d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+            if not pu.any():
+                break
+            Q = Q + g_ * pu[:, None]
+        return Q
+
+    def _roll(Q, Pm):
+        # the crescent, pushed off the body, then the rolled part smoothed (a push on the bust's curve left 1-2 mm kinks)
+        Qm = crescent(Q * MMS, np.sign(Pm[0, 0]) or 1.0)
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
+        j0 = int(np.searchsorted(sl, sl[-1] - CRESCENT_MM - SPLICE_SMOOTH_MM))
+        for _ in range(3):
+            Qm = smooth_tail(_push(Qm * MM) * MMS, j0)
+            # the rolled end bridges a hollow (between the breasts at |x| < 30, z -240: the push followed it in and
+            # left 1 mm bends): from j0 on the end never goes back toward the body, only forward where the body pushes it
+            Qm[j0:, 1] = np.minimum.accumulate(Qm[j0:, 1])
+        return _push(Qm * MM)
     T = {-1.0: [], 1.0: []}   # the front-falling outer strands, uncut: the paths grown hair carries on along
     for ps in S.values():
         Pm = ps[0] * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
@@ -1095,13 +1142,39 @@ def front_cut(S, roots, sdf=None):
             if not len(j5) or Pm[j5[0], 1] > -20.0:
                 res.append(P); continue
             ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 7 * k)
-            zc = zl - k * FRONT_CUT_UNDER_MM + FRAME_POINT_MM * (ur.random() - 0.5)
-            j = np.where(Pm[:, 2] < zc)[0]
+            off = - k * FRONT_CUT_UNDER_MM + FRAME_POINT_MM * (ur.random() - 0.5)
+            zc = zl + off
+            chest = CHEST_LINE and zl < CHEST_FROM_Z_MM
+            if chest:
+                # v46i: hair that lands on the chest is cut where it crosses the end line in the front view, not by its
+                # root: so the outer hair is shorter and the longest lies to the middle (curtain.jpg, Sam Villa's V cut)
+                # the photo's outline is the longest hair, the grey's: the line is the deepest layer's, each layer above
+                # FRONT_CUT_UNDER_MM shorter
+                off = off + (len(ps) - 1) * FRONT_CUT_UNDER_MM
+                if CRESCENT:
+                    # the line is where the end shows, after the roll: cut longer by the height the roll takes up,
+                    # int_0^L (1 - cos(th (s/L)^2)) ds at the end's turn there
+                    th_ = np.radians(np.interp(chest_z(abs(Pm[-1, 0])), CRESCENT_Z_MM[::-1], CRESCENT_DEG[::-1]))
+                    u_ = np.linspace(0, 1, 41)
+                    off = off - CRESCENT_MM * np.trapezoid(1 - np.cos(th_ * u_ ** 2), u_)
+                zc = chest_z(abs(Pm[-1, 0])) + off
+                j = np.where(Pm[:, 2] < chest_z(np.abs(Pm[:, 0])) + off)[0]
+            else:
+                j = np.where(Pm[:, 2] < zc)[0]
             if not len(j) and FRONT_CUT_GROW and T[np.sign(Pm[0, 0]) or 1.0]:
                 # v46c: a cut starts from uncut hair, so a strand that ends above its line (cut short by an earlier
                 # stage, or the photo tiers of h83) is first grown on down to it: it carries on along the path of a
                 # front-falling strand of its side (nearest in |x| at its tip), moved to start at its tip, then is cut
-                sx = np.sign(Pm[0, 0]) or 1.0; zt_ = Pm[-1, 2]
+                sx = np.sign(Pm[0, 0]) or 1.0
+                if chest:
+                    # v46i: the strand's own end turn is left out before it grows (as the paths' are, GROW_TRIM_MM): grown
+                    # on from a flicked tip, the new length started by going back up (a hairpin, bend 1 mm at z -240)
+                    slp = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))]
+                    kp = slp <= slp[-1] - GROW_TRIM_MM
+                    if kp.sum() >= 10:
+                        Pm = Pm[kp]
+                    Pm = Pm[:int(np.argmin(Pm[:, 2])) + 1]
+                zt_ = Pm[-1, 2]
                 cands = [t for t in T[sx] if t[1].min() < zc and t[1].max() > zt_]
                 if cands:
                     _, tz, tx, ty = min(cands, key=lambda t: abs(abs(np.interp(zt_, t[1], t[2])) - abs(Pm[-1, 0])))
@@ -1122,14 +1195,24 @@ def front_cut(S, roots, sdf=None):
                         if not pu.any():
                             break
                         Q = Q + g_ * pu[:, None]
+                    if chest:
+                        Qm = Q * MMS; jx = np.where(Qm[:, 2] < chest_z(np.abs(Qm[:, 0])) + off)[0]
+                        if len(jx):
+                            Q = Q[:max(jx[0], 4) + 1]
+                        if CRESCENT:
+                            Q = _roll(Q, Pm); ncres.append(1)
+                        else:
+                            Q = _push(Q)
                     res.append(Q); grown.append(zt_ - zc); continue
             if not len(j):
                 res.append(P); short += 1; continue
             j = int(max(j[0], 4)); f = (Pm[j - 1, 2] - zc) / max(Pm[j - 1, 2] - Pm[j, 2], 1e-9); f = float(np.clip(f, 0, 1))
             Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]
+            if chest and CRESCENT:
+                Q = _roll(Q, Pm); ncres.append(1)
             rem.append(Pm[-1, 2] - zc); res.append(Q); cut += 1
         out[i] = res
-    return out, dict(cut=cut, left_short=short, grown=len(grown), grown_mm=[round(float(v)) for v in np.percentile(grown, [10, 50, 90])] if grown else [], removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
+    return out, dict(cut=cut, crescents=len(ncres), left_short=short, grown=len(grown), grown_mm=[round(float(v)) for v in np.percentile(grown, [10, 50, 90])] if grown else [], removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
 
 
 def smooth_tail(Q, j0):
@@ -1797,6 +1880,20 @@ FRONT_CUT_Y_MM, FRONT_CUT_Z_MM = (-75.0, 10.0), (40.0, -251.0)   # root depth: f
 GROW_TRIM_MM, GROW_EASE_MM = 40.0, 20.0   # v46d: a template's flick left out (FRAME/BANG flick 25 mm + margin); the join eased over about a brush radius
 FRONT_CUT_GROW = True   # v46c: hair shorter than its line is grown to it first (a cut starts from uncut hair)
 FRONT_CUT_UNDER_MM = 12.0   # each under layer this much longer (EXPERIMENTAL, inside the 10-15 shown)
+# v46i (John: "work on the trapezoidal cuts", "read how you get crescents"). curtain.jpg's chest ends (0.55 mm/px, chin
+# z 7.8): the outer edge |x| 145 at z -150 to 55 at the hem -252, concave (MEASURED, rows every 15 mm); our panel is
+# 127 wide at -150 where the photo is 145, so the line's x is scaled 0.876 (volume and length kept, John). Hair whose
+# root line is below CHEST_FROM_Z_MM is cut on this line where it lands. The crescent: a concave short-to-long line
+# (hairfinder "Basic Concave Layer") and the ends rolled in on a round brush (Estetica, butterfly layers); measured on
+# curtain.jpg by structure tensor 10-25 mm above the line: ends turned in 21 deg at z -150..-180, 34 at -195..-210, 62
+# at -225..-240, about 5 deg 40 mm up (so the turn grows as t^2 over 40 mm).
+CHEST_LINE = True
+CHEST_LINE_MM = [(145, -150), (142, -165), (140, -180), (130, -195), (121, -210), (104, -225), (91, -240), (55, -252), (25, -242), (0, -235), (400, -150)]   # inside the hem point the photo's inner edge stands at |x| 25 to z -240 (MEASURED), so the line rises there
+CHEST_LINE_SCALE = 127.0 / 145.0
+CHEST_FROM_Z_MM = -100.0   # the root lines that reach the chest (tier1 -109 and below); above stays the face frame's
+CRESCENT = True
+CRESCENT_MM = 40.0
+CRESCENT_Z_MM, CRESCENT_DEG = (-165.0, -202.0, -232.0), (21.0, 34.0, 62.0)
 NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 0.0   # v46: the 12 mm cut is now the cut line's job;   # v45s (20, 25) reverted to v45r at John's request. v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
 GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
 TIER_FOLLOW = True   # v45q: the marine and green rows repeat the curl locks' sweep
@@ -2200,7 +2297,7 @@ def main():
             if FRONT_CUT:
                 t1 = time.time()
                 fc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), SC.fn_key(smooth_tail), SPLICE_SMOOTH_MM, FRONT_CUT_GROW, GROW_TRIM_MM, GROW_EASE_MM, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
+                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), SC.fn_key(smooth_tail), SPLICE_SMOOTH_MM, FRONT_CUT_GROW, GROW_TRIM_MM, GROW_EASE_MM, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM, SC.fn_key(chest_z), SC.fn_key(crescent), CHEST_LINE, CHEST_LINE_MM, CHEST_LINE_SCALE, CHEST_FROM_Z_MM, CRESCENT, CRESCENT_MM, CRESCENT_Z_MM, CRESCENT_DEG]
                 FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R, sdf))
                 for i, ps in FC_[0].items():
                     S[i] = ps
