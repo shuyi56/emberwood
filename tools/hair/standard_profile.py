@@ -50,12 +50,16 @@ HANG_BEND_MM = 15.0               # the hang's turn is smoothed over this (Gauss
                                   # plumb over about its bending length, 45 mm (groom.py; GWB12 about 5 cm), not in a corner
 END_Z = -0.36                     # MEASURED (part_lift NAT_END_Z): the shoulder's top; guides are cut there
 CLEAR_MM = 1.0
+SPREAD_K = 0.7                    # DRAFT: how far packing pressure evens the hanging hair round the head (1: fully even)
 ARC_SOFT_MM = 5.0                 # TOOL: the soft step in lambda's order test (mm of course)
 # The standard part and comb (the natural part's rule, part_lift.natural_starts, NAT_AROUND on): each hair is pushed
 # away from a centre part round the head and down, behind the crown it is combed back, and hair rooted in front of the
 # ear keeps going round until it is past the face's edge, so it falls beside the face, not over it.
 PART_PUSH = 1.5                   # DRAFT (part_lift NAT_LAT): the push to the side against the pull down
-PART_BACK = (-0.1, 0.45)          # DRAFT (part_lift PART['back']): the part fades out behind the crown (U_y)
+PART_BACK = (-0.04, 0.06)         # CREATOR: the part fades out at the top of the head, point y (groom.py PART_END_Y 0.02
+                                  # -0.06 / +0.04: 'the creator's part stops at the top of the head'); behind it the hair is
+                                  # brushed back. (Round 1: part_lift's (-0.1, 0.45) in U_y ran the part's sideways push on
+                                  # behind the crown, and the crown hair drifted 15-30 deg off the back centre: two streaks)
 BACK_PUSH = 0.6                   # DRAFT (part_lift): behind the crown, the push back
 FACE_TH = 0.95                    # DRAFT (part_lift NAT_FACE_TH): rad round the head, the face's edge
 FACE_SPREAD = 0.9                 # DRAFT: the band behind the face's edge the front hair fans over, rad (0.95 to 1.85:
@@ -135,7 +139,7 @@ def stage_guides(head, F, R, level, length_mm):
         w = SF.sm(LIFT_ZONE_NZ[0], LIFT_ZONE_NZ[1], np.array([R['N'][k][2]]))[0]
         side = 1.0 if r[0] >= SF.AXIS[0] else -1.0
         U = SF.unit(r - SF.CENTRE)
-        wl = 1 - SF.sm(PART_BACK[0], PART_BACK[1], np.array([U[1]]))[0]     # behind the crown: no part, combed back
+        wl = 1 - SF.sm(PART_BACK[0], PART_BACK[1], np.array([r[1]]))[0]     # behind the top of the head: no part, brushed back
         # where this hair may start to hang: hair rooted in front of the face's edge goes round past it, ranked by
         # how far forward it is rooted (the furthest forward lands furthest back), so the front hair fans over a band
         # behind the face's edge in root order instead of piling on one line (round 1: every front root hung at
@@ -223,6 +227,49 @@ def stage_guides(head, F, R, level, length_mm):
                          course_n=SF.unit(np.c_[[np.interp(t, sl, nrm[:, c]) for c in range(3)]].T),
                          shape_s=np.interp(t, sl, lift_curve(sl, Ts, Ls)) / max(Ts, 1e-9)))
     return out, meta
+
+
+def stage_spread(M):
+    """Packing pressure on the hanging hair (John 2026-12-12, after the back streaks returned): hair is not a set of
+    independent lines; where paths converge it pushes its neighbours aside until its thickness evens out (the swelling
+    pressure of a fibre bundle, Goldstein, Warren & Ball 2012: Pi(R) = Pi0 (1 - R/R*)). Here: each guide's hang angle
+    round the head is moved toward the angle that spaces all hanging guides evenly by hair count (SPREAD_K of the way),
+    by a monotone map, so the order round the head is kept (no hair crosses another). The move grows in over the turn
+    into the hang and holds below it; the radius at the new angle is the hang's own radius there (median of the
+    hanging guides in that 0.1 rad bin), so the hair lands on the sheet, not inside or off it."""
+    hs, ang, rad = [], [], []
+    for m in M:
+        c = m['course']
+        t = np.diff(c, axis=0); t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+        down = np.r_[t[:, 2] < -0.97, True]
+        tail = np.flip(np.cumprod(np.flip(down))).astype(bool)
+        j = int(np.argmax(tail)) if tail.any() else len(c) - 1
+        hs.append(j)
+        q = c[min(j + 1, len(c) - 1)]
+        ang.append(np.arctan2(q[0] - SF.AXIS[0], -(q[1] - SF.AXIS[1])) % (2 * np.pi))
+        rad.append(np.hypot(q[0] - SF.AXIS[0], q[1] - SF.AXIS[1]))
+    ang, rad, hs = np.array(ang), np.array(rad), np.array(hs)
+    o = np.argsort(ang)
+    lo, hi = np.percentile(ang, 0.5), np.percentile(ang, 99.5)
+    tgt = np.empty_like(ang); tgt[o] = lo + (hi - lo) * (np.arange(len(ang)) + 0.5) / len(ang)
+    new = ang + SPREAD_K * (tgt - ang)
+    bins = np.floor(ang / 0.1).astype(int)
+    rmed = {b: np.median(rad[bins == b]) for b in np.unique(bins)}
+    out = []
+    for k, m in enumerate(M):
+        c = m['course'].copy(); s_ = m['s']; j = hs[k]
+        sh = s_[j]
+        wgt = SF.sm(sh - 2 * HANG_BEND_MM, sh + HANG_BEND_MM, s_) * SF.sm(0.0, 2 * HANG_BEND_MM, s_)
+        b2 = int(np.floor(new[k] / 0.1))
+        r_new = rmed.get(b2, rad[k])
+        a0 = np.arctan2(c[:, 0] - SF.AXIS[0], -(c[:, 1] - SF.AXIS[1]))
+        r0 = np.hypot(c[:, 0] - SF.AXIS[0], c[:, 1] - SF.AXIS[1])
+        da = np.angle(np.exp(1j * (new[k] - ang[k])))
+        a1 = a0 + wgt * da
+        r1 = r0 + wgt * (r_new - rad[k]) * (r0 > 0.5 * rad[k])
+        c[:, 0] = SF.AXIS[0] + r1 * np.sin(a1); c[:, 1] = SF.AXIS[1] - r1 * np.cos(a1)
+        mm = dict(m); mm['course'] = c; mm['spread_deg'] = float(np.degrees(da)); out.append(mm)
+    return out
 
 
 def stage_stack(head, G, M, level, hpg):
@@ -433,7 +480,9 @@ def main():
     if a.lay == 'stack':
         tot = float((F['density'] * F['area']).sum() * (SF.HH_MM / 10) ** 2)
         hpg = tot / len(G)
-        G, M = SC.cached(cache, 'stack', (SC.arr_key(*G), a.level, round(hpg, 3), SC.src_key(inspect.getsource(stage_stack)), ARC_SOFT_MM,
+        M = SC.cached(cache, 'spread', (SC.arr_key(*[m['course'] for m in M]), SPREAD_K, HANG_BEND_MM,
+                                         SC.src_key(inspect.getsource(stage_spread))), lambda: stage_spread(M))
+        G, M = SC.cached(cache, 'stack', (SC.arr_key(*[m['course'] for m in M]), a.level, round(hpg, 3), SC.src_key(inspect.getsource(stage_stack)), ARC_SOFT_MM,
                                           SC.file_key(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack_field.py'))),
                          lambda: stage_stack(a.head, G, M, a.level, hpg))
     rep = gauges(F, R, G, M, a.head)
