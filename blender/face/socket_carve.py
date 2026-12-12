@@ -8,7 +8,7 @@ posterior limb holds it against the globe (Hibbert Medical); the skin over dacry
 
 One smooth warp (guide_face.spline_fit) over the whole nose side of the socket, so the wall, the corner and the nose
 half of both lids go back together (a corner moved alone left the wall standing and made a pit, rejection 691):
-  corner  CORNER: 2.5 mm toward the nose (7.25 - 4.8, Stephan and Davidson 2008) and 4.5 mm back (EXPERIMENTAL: no
+  corner  CORNER: round 2 (John: the triangle between eye and top lid): 1.5 mm toward the nose (5.8 mm from the wall; Stephan and Davidson 2008 give 4.8) and 6.5 mm back (EXPERIMENTAL: no
           measured depth found; it brings the corner to 8 mm forward of the ball's centre, behind dacryon's 8.8)
   wall    the skin in front of dacryon WALL mm back (EXPERIMENTAL: 6.9 to 3.9 mm of skin over the bone)
   held    the lids where they rest on the ball (more than HOLD_FROM mm from the corner), the temple half of the eye,
@@ -21,8 +21,8 @@ import json, os, sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-CORNER = (-2.5, 0.0, -4.5)
-WALL = -3.0; WALL_R = 3.0
+CORNER = (-1.5, 0.0, -6.5)
+WALL = -4.0; WALL_R = 3.0
 HOLD_FROM = 7.5
 RING = (25.0, 31.0); LAM = 0.5
 
