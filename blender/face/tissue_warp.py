@@ -239,7 +239,7 @@ def warp(t, cp):
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
     V3, seat = seat_eyes(V2, t['F'], L)      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
-    V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips
+    if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips
     return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)))
 
 
@@ -280,6 +280,10 @@ def seat_eyes(V, F, L):
     return V, report
 
 
+SCULPT_LIPS = False  # OFF: round 1 (render #455, 2026-12-11) crumpled the skin around the mouth. Cause, a method error: the skin
+                     # beyond the vermilion border was mapped in units of each column's lip height, so where the lips taper to
+                     # nothing at the corners that skin was stretched into ridges, and above t = 3 the mass was held constant
+                     # up to the zone's edge, leaving a step. To redo in mm with a smooth mask, checked on the mass map first.
 LIPS = dict(
     philtrum=11.7,     # philtrum width cph-cph, mm: women and men 20 to 29, 11.71 (SD 1.35), PMC7984336 table 3 (Skin Res Technol 2021)
     upper=7.5,         # upper vermilion height at the midline, as built (the same table: 8.10, SD 1.40, at 20 to 29)
@@ -420,7 +424,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, sorted(LIPS.items()), REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, SCULPT_LIPS, sorted(LIPS.items()), REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
