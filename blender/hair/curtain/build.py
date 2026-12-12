@@ -536,6 +536,10 @@ HYB_LAYERS = HYBRID and os.environ.get('HAIR_HYBRID_LAYERS') == '1'
 # rolls each hair from the tip: length and radius MEASURED, taper (the tightening at the tip) and random EXPERIMENTAL.
 CRESCENT_ROLL = os.environ.get('HAIR_CRESCENT', '1') == '1'
 CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, CRESCENT_RANDOM = 112.0, 72.0, 0.5, 0.1
+# round 4 (John: "ends need a big sweep", the round-1 crop: small tight arcs at the collarbone): the photo's long outer
+# pieces, 180 deg over about 200 mm at radius 58-68 (traced, 6 strands): each hair rolls over its whole length below the
+# shoulder top, up to 200 mm, at radius 65 (MEASURED); no taper (the tight tip read as small curls)
+CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER = 200.0, 65.0, 0.0
 # round 2 (John: "do the same for the shoulder hair as well, carve"; "too thin"): the shoulder hair rolls too (its guide
 # at z -50 in front of y +20 mm, so all but the back), its roots doubled CRESCENT_DUP times (EXPERIMENTAL), and the
 # rolled hair gathered first into pieces CRESCENT_PIECE_MM wide (curtain.jpg's chest creases every 10-16 mm, median 13,
@@ -753,12 +757,19 @@ def hair_layers(bpy, d, P=LAYERS):
         gl = [g[~np.isnan(g[:, 0])] for g in G]
         _, gi = cKDTree(np.array([g[0] for g in gl])).query(cr)
         frame = np.array([gl[k][-1, 2] for k in gi]) > FRAME_END_Z
-        chestw = np.zeros(len(cr))
+        chestw = np.zeros(len(cr)); roll_len = np.zeros(len(cr))
         if HYBRID and CRESCENT_ROLL:
             # v46j: the hair rolled into crescents: its guide falls in front (y < -20 mm at z -50) and ends below the
             # shoulder band (HYBRID_Z_M[0])
             cg = np.array([_roll_sel(g) for g in gl])
             chestw = cg[gi].astype(float)
+            # round 4 (John: "ends need a big sweep"): each hair rolls over its whole length below the shoulder top
+            # (z -50 mm), up to CRESCENT_ROLL_MM: the guide's arc below it
+            def _below(g):
+                sl_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+                j = np.where(g[:, 2] < HYBRID_Z_M[1])[0]
+                return sl_[-1] - sl_[j[0]] if len(j) else 0.0
+            roll_len = np.minimum(np.array([_below(g) for g in gl])[gi], CRESCENT_ROLL_MM / 1000)
         if frame.any() and FRAME_PIECES:
             fidx = np.where(frame)[0]
             c0[fidx] = fidx[clump_index(cr[frame], FRAME_PIECE_MM, 912)]     # indices back into cr
@@ -804,7 +815,7 @@ def hair_layers(bpy, d, P=LAYERS):
                 # an index into the rolled hair alone (the node sees it after Separate Geometry, order kept)
                 cri[ix_] = clump_index(cr[ix_], CRESCENT_PIECE_MM, 914)
             at = me.attributes.new('cidx_roll', 'INT', 'POINT'); at.data.foreach_set('value', cri.astype(np.int32))
-        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw), ('defw', defw), ('chestw', chestw)):
+        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw), ('defw', defw), ('chestw', chestw), ('roll_len', roll_len)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         comb_attrs(me, cr, 955)                                              # h82 (one seed: mirrored sides)
         nfly = fly_attrs(me, cr, 830 + (sd > 0), HC_Z)                       # h83
@@ -873,7 +884,7 @@ def hair_layers(bpy, d, P=LAYERS):
                           'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 971}.items():
                 pc_.inputs[kk].default_value = v
             Lk.new(sp_.outputs['Selection'], pc_.inputs[0]); Lk.new(nattr('cidx_roll', 'INT'), pc_.inputs['Guide Index'])
-            Lk.new(pc_.outputs[0], rn.inputs[0])
+            Lk.new(pc_.outputs[0], rn.inputs[0]); Lk.new(nattr('roll_len'), rn.inputs['Roll Length'])   # round 4: per hair
             jn_ = N.new('GeometryNodeJoinGeometry'); Lk.new(push_out(N, Lk, rn.outputs[0], mm), jn_.inputs[0])   # the roll sits on the chest
             Lk.new(sp_.outputs['Inverted'], jn_.inputs[0])
             o = jn_.outputs[0]
@@ -1029,7 +1040,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
