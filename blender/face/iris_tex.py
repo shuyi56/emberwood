@@ -36,7 +36,8 @@ P = dict(
     pupil=2.0, limbus=5.85,   # pupil radius (skull_build PUPIL_R) and the limbus (corneal diameter 11.7 mm)
     collarette=1.5,           # out from the pupil margin (Wikipedia, Iris (anatomy))
     collar_wobble=0.28, collar_w=0.22,          # PROVISIONAL: the zigzag's swing and the ridge's half-width, mm
-    fibre_wave=0.22, fibre_len=1.6, fibre_wid=0.30, fibre_density=34.0,   # PROVISIONAL: Gabor wavelength, envelope length
+    fibre_octaves=4, fibre_lac=1.87, fibre_gain=0.8,   # PROVISIONAL: the stroma strands as fBm of Gabor noise (octave 0 the coarsest)
+    fibre_wave=0.5, fibre_len=2.4, fibre_wid=0.55, fibre_density=8.0,   # PROVISIONAL: Gabor wavelength, envelope length
                                                 # along and across the radius (mm), impulses per mm2 (slit-lamp photos
                                                 # show strands 0.1 to 0.2 mm wide; no published norm found)
     fold_wave=0.12, fold_len=0.7, fold_wid=0.18,  # PROVISIONAL: Schwalbe's radial folds, finer
@@ -72,13 +73,14 @@ def periodic_fbm(theta, rng, octaves=5, base=3, gain=0.55):
     return out / tot
 
 
-def gabor(X, Z, rng, lam, wave, length, width, region):
+def gabor(X, Z, rng, lam, wave, length, width, region, jitter=0.0):
     """sparse Gabor convolution (Lagae et al. 2009): Poisson impulses of random weight, each kernel
     exp(-pi((x.r/length)^2 + (x.t/width)^2)) * cos(2 pi (x.t) / wave), with r the radial and t the tangential direction at
     the impulse, so the cosine runs round the iris and the strands run along the radius. Normalised to unit variance."""
     h = X[0, 1] - X[0, 0]; x0 = X[0, 0]; n = X.shape[0]; out = np.zeros_like(X)
     lo, hi = region; area = np.pi * (hi * hi - lo * lo); N = rng.poisson(lam * area)
     rr = np.sqrt(rng.uniform(lo * lo, hi * hi, N)); th = rng.uniform(0, 2 * np.pi, N); w = rng.choice([-1.0, 1.0], N)
+    wv = wave * np.exp(rng.uniform(-jitter, jitter, N))      # (each impulse its own wavelength: Lagae's random frequency, a broader band)
     R = max(length, width) * 1.6; m = int(math.ceil(R / h))
     for k in range(N):
         cx, cz = rr[k] * math.cos(th[k]), rr[k] * math.sin(th[k]); i0 = int(round((cz - x0) / h)); j0 = int(round((cx - x0) / h))
@@ -86,8 +88,20 @@ def gabor(X, Z, rng, lam, wave, length, width, region):
         if a0 >= a1 or b0 >= b1: continue
         dx = X[a0:a1, b0:b1] - cx; dz = Z[a0:a1, b0:b1] - cz
         ur, uz = math.cos(th[k]), math.sin(th[k]); pr = dx * ur + dz * uz; pt = -dx * uz + dz * ur
-        out[a0:a1, b0:b1] += w[k] * np.exp(-np.pi * ((pr / length) ** 2 + (pt / width) ** 2)) * np.cos(2 * np.pi * pt / wave)
+        out[a0:a1, b0:b1] += w[k] * np.exp(-np.pi * ((pr / length) ** 2 + (pt / width) ** 2)) * np.cos(2 * np.pi * pt / wv[k])
     s = out.std(); return out / (s if s > 0 else 1.0)
+
+
+def gabor_fbm(X, Z, rng, lam, wave, length, width, region, octaves, lac, gain, patch=None, jitter=0.3):
+    """multi-octave sparse Gabor noise (fBm of Lagae's noise; John 2026-12-12, "the outermost pattern is too regular, you
+    need multi-octave noise"): octave k has its wavelength and envelope divided by lac^k, its impulse density multiplied
+    by lac^2k (the same coverage), and amplitude gain^k, each octave normalised first. A non-integer lacunarity keeps the
+    octaves from lining up. `patch` (a list of fields) lets each octave's strength wander over the iris on its own."""
+    out = np.zeros_like(X); tot = 0.0
+    for k in range(octaves):
+        s_ = lac ** k; g = gabor(X, Z, rng, lam * s_ * s_, wave / s_, length / s_, width / s_, region, jitter)
+        a = gain ** k; out += a * g * (patch[k] if patch is not None else 1.0); tot += a * a
+    o = out / math.sqrt(tot); return o / (o.std() or 1.0)
 
 
 def worley_f1(X, Z, pts, along, across):
@@ -138,7 +152,9 @@ def build(p=None, palette=None):
     rc = pu + p['collarette'] + p['collar_wobble'] * periodic_fbm(th, rng, octaves=4, base=5)
     dcol = r - rc; collar = np.exp(-(dcol / p['collar_w']) ** 2); inner = 1 - sstep(-0.15, 0.15, dcol)
     # trabeculae and Schwalbe's folds
-    fib = gabor(Xw, Zw, rng, p['fibre_density'], p['fibre_wave'], p['fibre_len'], p['fibre_wid'], (pu + 0.3, li + 0.2))
+    oct_patch = [0.5 + 0.5 * (1 + value_fbm(n, p['half'], rng, cell=1.6 / p['fibre_lac'] ** k, octaves=3)) for k in range(p['fibre_octaves'])]
+    fib = gabor_fbm(Xw, Zw, rng, p['fibre_density'], p['fibre_wave'], p['fibre_len'], p['fibre_wid'], (pu + 0.3, li + 0.2),
+                    p['fibre_octaves'], p['fibre_lac'], p['fibre_gain'], oct_patch)
     fold = gabor(Xw, Zw, rng, p['fibre_density'] * 1.6, p['fold_wave'], p['fold_len'], p['fold_wid'], (pu, pu + p['collarette'] + 0.6))
     strands = (fib * (1 - inner) + fold * inner) * patchy
     # the white fibrous section (John 2026-12-12: "model the fibrous white section properly"; the strand diagram "looks
