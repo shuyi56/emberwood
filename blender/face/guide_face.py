@@ -160,6 +160,12 @@ def build(skull, cache=None, times=None):
         e = mv(g['eyeV']); side = np.sign(e[:, 0]); e = (e - c * np.c_[side, np.ones(len(e)), np.ones(len(e))]) * (FP.GLOBE_R / r) + ec * np.c_[side, np.ones(len(e)), np.ones(len(e))]
         return dict(V=V, V0=V0, earV=ear, eyeV=e, moved=np.linalg.norm(V - V0, axis=1))
     w = FP._cached(cache, 'guide-warp', FP._key(ka, WARP_SMOOTH, sorted(PAIR_TOL.items()), FP.GLOBE_R, JAW_STEP, JAW_PEGS, DROP_PAIRS, FP._src_key(spline_fit, spline_apply, pair_weights, jaw_border), 'v3'), warp, times)
+    # the inner corner's bay rebuilt and the lining seated on the globe (inner_corner.py, John 2026-12-12), on the warped head
+    import inner_corner as IC, seat_lining as SLn
+    pt0 = np.load(PAINT)['col'].astype(float) / 255.0
+    ic = FP._cached(cache, 'guide-corner', FP._key(FP._src_key(IC.rebuild, IC.move_corner, SLn.seat_shell, SLn._smooth), IC.MOVE, IC.LAKE, IC.ANCHOR, IC.LAM, SLn.CARUNCLE, SLn.BLEND_C, SLn.MARGIN_W, SLn.UNDER, SLn.LINING_G, FP._file_key(PAINT), float(w['V'].sum()), 'v1'),
+                    lambda: dict(V=IC.rebuild(w['V'], g['F'], ec, pt0)), times)
+    w = dict(w); w['V'] = ic['V']
     rep = dict(align=dict(pitch_deg=round(float(al['pitch']), 2), scale=round(float(al['scale']), 4), cost=round(float(al['cost']), 1), cost_unaligned=round(float(al['cost_unaligned']), 1)),
                warp_move_mm=dict(median=round(float(np.median(w['moved'])), 2), p95=round(float(np.percentile(w['moved'], 95)), 2), max=round(float(w['moved'].max()), 2)),
                guide=dict(vertices=int(len(g['V'])), eye_radius=round(g['eye_r'], 2)))
