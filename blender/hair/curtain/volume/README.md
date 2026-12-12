@@ -983,3 +983,14 @@ over 180 mm. curtain.jpg: outer edge |x| 145 at z -150 to 55 at the hem -252, co
   chest ends were averaged into the outer layer and the trapezoid vanished. HYBRID now groups by depth layer (no root
   doubling: out of memory at the full count), lays each under-layer guide onto its outer guide above the shoulder band,
   and keeps the old 24 mm lock centres shared across layers. Open: the crown reads a little softer than v46h r3.
+
+## v46j: crescent ends (guides only so far; John: "keep this flow", "pieces side by side in the flow")
+
+- Photo traced along the grain (`diag/photo_flow_trace.py`): chest strands turn a median 94 deg over 112 mm (radius ~72),
+  outer long pieces 180 deg over ~200 mm; pieces 10-16 mm wide (creases).
+- Blender's Roll Hair Curves (build.py, `HAIR_CRESCENT`) coils from the tip and lifts the ends 60-130 mm: rejected for
+  the big sweep (guidelines-v46j-implied*.png). The 112 mm / 72 mm roll gave the flow John kept.
+- Locks: pulling the hair onto a few centres lost the outer edge and the neck greys (John: both a must). Chosen:
+  `diag/crescent_pieces.py GUIDES OUT 0`: 13 mm pieces in path space (RMS over 8 points of the roll), the outer edge and
+  the grey's neck crescent as anchors, each piece's hair eased together over 40 mm to 6.5 mm half-width, then to a
+  1.1 mm tip (the tip spread of the lock John circled: the invariant). guidelines-v46j-pieces.png.
