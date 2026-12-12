@@ -190,6 +190,16 @@ def comb_attrs(me, cr, seed):
     at = me.attributes.new('band', 'FLOAT', 'POINT'); at.data.foreach_set('value', u[ci].astype(np.float32))
 
 
+def height_w(N, Lk):
+    """v46h: 1 above HYBRID_Z_M[1], 0 below HYBRID_Z_M[0], linear between: the old look's share at a point."""
+    pos = N.new('GeometryNodeInputPosition'); sp = N.new('ShaderNodeSeparateXYZ'); Lk.new(pos.outputs[0], sp.inputs[0])
+    mr = N.new('ShaderNodeMapRange'); mr.clamp = True
+    mr.inputs['From Min'].default_value = HYBRID_Z_M[0]; mr.inputs['From Max'].default_value = HYBRID_Z_M[1]
+    mr.inputs['To Min'].default_value = 0.0; mr.inputs['To Max'].default_value = 1.0
+    Lk.new(sp.outputs['Z'], mr.inputs['Value'])
+    return mr.outputs['Result']
+
+
 def comb_lines(N, Lk, groups, o, mm):
     """After Interpolate Curves: keep each hair's band tone on the curve, and gather it onto its comb band."""
     def nattr(name, typ='FLOAT'):
@@ -202,6 +212,8 @@ def comb_lines(N, Lk, groups, o, mm):
         cn.inputs[kk].default_value = v
     Lk.new(o, cn.inputs[0])
     fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = COMB_FACTOR; Lk.new(nattr('keep'), fm.inputs[1])
+    if HYBRID:
+        fh = N.new('ShaderNodeMath'); fh.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fh.inputs[0]); Lk.new(height_w(N, Lk), fh.inputs[1]); fm = fh
     Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('comb_idx', 'INT'), cn.inputs['Guide Index'])
     return cn.outputs[0]
 
@@ -505,7 +517,14 @@ def share_guides(d, sd, bidx, G):
 # v08 (John: "Render the groom without any styling now"): HAIR_PLAIN=1 draws the long hair as the interpolated guides
 # alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
-HAIR_FRAC = float(os.environ.get('HAIR_FRAC', '1'))   # v46g: draft share of the child roots
+HAIR_FRAC = float(os.environ.get('HAIR_FRAC', '1'))
+# v46h (John: "make it partial, I like the old defined lines for the crown up to the shoulder but the fronts this new
+# one"): HAIR_HYBRID=1 with PLAIN and LOCKS gives every hair whose nearest guide does not fall in front (y > -20 mm at
+# z -50) the old look, h82's comb bands and h52's 24 mm lock gathered as before (h67's lockw), and the front hair the
+# v25 look (8 mm lock gathered FRONT_LOCK, no comb bands).
+HYBRID = os.environ.get('HAIR_HYBRID') == '1'
+OLD_LOCK_MM = 24.0   # h52's lock (LAYERS clump1), MEASURED on layered2.png
+HYBRID_Z_M = (-0.110, -0.050)   # round 2: John's circle ends at the shoulder line: the old look above -50 mm, the new below -110 (the shoulder top -63..-101, MEASURED)
 DEPTH = os.environ.get('HAIR_DEPTH') == '1'      # v10: fill each lock's depth (depth_fill)
 LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
 # v08h (John: "fix the sharp locks"). Every 24 mm lock met in one 0.8 mm point with all its hairs the same length (PLAIN
@@ -682,6 +701,21 @@ def hair_layers(bpy, d, P=LAYERS):
                 ix = np.where(pl == gv)[0]
                 c0[ix] = ix[clump_index(cr[ix], P['clump1']['mm'], 911)]
                 c1[ix] = ix[clump_index(cr[ix], P['clump2']['mm'], 921)]
+        defw = np.zeros(len(cr))
+        if HYBRID and PLAIN and LOCKS:
+            def _front(g):
+                j = np.where(g[:, 2] < -0.05)[0]
+                return len(j) > 0 and g[j[0], 1] < -0.02
+            # round 2 (John circled the old render from the crown down to the shoulder line, front included: "keep all
+            # of this"): the old look by height, not by root. Every hair takes the old lock (its own 24 mm index) and the
+            # comb bands above HYBRID_Z_M, the new 8 mm lock below, eased over the band between (a field on the points)
+            cold = np.arange(len(cr))
+            grp = pl if use_layer and 'depth_layer' in d and 'layer' not in d else np.zeros(len(cr), int)
+            for gv in np.unique(grp):
+                jx = np.where(grp == gv)[0]
+                cold[jx] = jx[clump_index(cr[jx], OLD_LOCK_MM, 913)]
+            at = me.attributes.new('cidx_old', 'INT', 'POINT'); at.data.foreach_set('value', cold.astype(np.int32))
+            defw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # h67's lockw, the old gather
         cut[np.unique(c0)] = 0.0
         for k, key in enumerate(('clump1', 'clump2')):
             at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
@@ -694,8 +728,9 @@ def hair_layers(bpy, d, P=LAYERS):
         lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
         if PLAIN and LOCKS:
             lockw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20
+
         dw = np.random.default_rng(907).random(len(cr))                        # v10: each hair's depth in its lock
-        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw)):
+        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw), ('defw', defw)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         comb_attrs(me, cr, 955)                                              # h82 (one seed: mirrored sides)
         nfly = fly_attrs(me, cr, 830 + (sd > 0), HC_Z)                       # h83
@@ -715,9 +750,21 @@ def hair_layers(bpy, d, P=LAYERS):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
         if use_layer:
             Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
-        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82
+        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if (not PLAIN or HYBRID) else ic.outputs['Curves']   # h82; v46h
         if PLAIN and DEPTH:
             o = depth_fill(N, Lk, o, mm)                                     # v10
+        if HYBRID and PLAIN and LOCKS:
+            # v46h: the old lock pass (h52: 24 mm, Shape 0.6, tip 0.8 mm), gathered by h67's lockw (stored as defw) times
+            # the height share
+            cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
+            for kk, v in {'Shape': 0.6, 'Tip Spread': 0.8 * mm, 'Guide Distance': OLD_LOCK_MM * mm,
+                          'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 929}.items():
+                cn.inputs[kk].default_value = v
+            Lk.new(o, cn.inputs[0])
+            f1 = N.new('ShaderNodeMath'); f1.operation = 'MULTIPLY'; Lk.new(nattr('keep'), f1.inputs[0]); Lk.new(nattr('defw'), f1.inputs[1])
+            f2 = N.new('ShaderNodeMath'); f2.operation = 'MULTIPLY'; Lk.new(f1.outputs[0], f2.inputs[0]); Lk.new(height_w(N, Lk), f2.inputs[1])
+            Lk.new(f2.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx_old', 'INT'), cn.inputs['Guide Index'])
+            o = cn.outputs[0]
         for k, key in enumerate(() if PLAIN and not LOCKS else ('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
@@ -729,6 +776,9 @@ def hair_layers(bpy, d, P=LAYERS):
             fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = c['factor']; Lk.new(nattr('keep'), fm.inputs[1])
             if k == 0:
                 fw = N.new('ShaderNodeMath'); fw.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fw.inputs[0]); Lk.new(nattr('lockw'), fw.inputs[1]); fm = fw
+                if HYBRID and PLAIN and LOCKS:
+                    inv = N.new('ShaderNodeMath'); inv.operation = 'SUBTRACT'; inv.inputs[0].default_value = 1.0; Lk.new(height_w(N, Lk), inv.inputs[1])
+                    fx = N.new('ShaderNodeMath'); fx.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fx.inputs[0]); Lk.new(inv.outputs[0], fx.inputs[1]); fm = fx
             Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
         if PLAIN and 'section' in d:
@@ -877,7 +927,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
