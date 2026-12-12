@@ -43,7 +43,7 @@ def lambdas(G, surf):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('head'); ap.add_argument('out')
-    ap.add_argument('--layer', default='inner', choices=('inner', 'outer'))
+    ap.add_argument('--layer', default='inner', choices=('inner', 'outer', 'all'))
     ap.add_argument('--level', default='half_off_base'); ap.add_argument('--size', type=int, default=600)
     a = ap.parse_args()
     F, R, G, M, hpg = SFD.load(a.out, a.level)
@@ -51,7 +51,7 @@ def main():
     lam, per = SC.cached(os.path.join(a.out, 'cache'), 'lambda-' + a.level, (SC.arr_key(*G), SFD.R_MM, SC.src_key(open(__file__).read())),
                          lambda: lambdas(G, surf))
     inner = per < LAMBDA_SPLIT
-    sel = np.where(inner if a.layer == 'inner' else ~inner & np.isfinite(per))[0]
+    sel = np.where(inner if a.layer == 'inner' else (np.ones(len(G), bool) if a.layer == 'all' else ~inner & np.isfinite(per)))[0]
     from PIL import Image
     import render as RD
     import ponytail_render as PR
