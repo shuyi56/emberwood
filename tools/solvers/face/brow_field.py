@@ -20,7 +20,12 @@ e = np.load('aux.npy')[:3]; R = 5.85
 S = np.r_[0, np.cumsum(np.linalg.norm(np.diff(T, axis=0), axis=1))]; Ltot = S[-1]; f = S / Ltot
 # thickness profile (photo), and the rounded ends
 fk = np.array([0.0, 0.03, 0.25, 0.55, 0.75, 0.94, 1.0]); hk = np.array([4.5, 6.5, 6.0, 5.7, 5.2, 3.4, 0.8])
-h = np.interp(f, fk, hk)
+_Hst = np.array(L['stations']['head']) / MM; s_ext = S[np.argmin(np.linalg.norm(T - _Hst, axis=1))]
+# v57: the inner extension down beside the nose (John's drawn line) grows from a 1 mm point to the old head's 6.5 mm;
+# the measured profile runs over the rest of the brow as before. EXPERIMENTAL: 1 mm point, smoothstep growth.
+_fr = np.clip((S - s_ext) / max(Ltot - s_ext, 1e-6), 0, 1)
+_g = np.clip(S / max(s_ext, 1e-6), 0, 1); _g = _g * _g * (3 - 2 * _g)
+h = np.where(S < s_ext, 1.0 + (6.5 - 1.0) * _g, np.interp(_fr, fk, hk))
 # frames along the top line: t toward the tail, d down the skin square to t
 tg = np.gradient(T, axis=0); tg /= np.linalg.norm(tg, axis=1)[:, None]
 def down_dir(p, t):
