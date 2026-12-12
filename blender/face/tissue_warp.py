@@ -517,7 +517,8 @@ def carve_caruncle(V, F, L):
             visible_share_of_opening=round(float(np.ptp(X[vis]) / np.ptp(m[:, 0])), 3) if vis.any() else None,
             hidden_share=round(float(1 - vis.sum() / keep.sum()), 2), tucked=int((tuck & keep).sum()), verts=int(keep.sum()),
             over_ball_standoff_median=round(float(np.median(so)), 2) if len(so) else None, floor_behind_corner=round(float(np.nanmedian(skin) - np.median(floor[keep])), 2))
-        outV.append(Vc); outF.append(Fc + n0); outU.append(np.clip(u[keep], 0, 1)); n0 += len(Vc)
+        outV.append(Vc); outF.append(Fc + n0); outU.append(np.clip(u[keep], 0, 1) + lat[keep]);      # (0 the apex, 1 the plica's free edge, 1 to 2 the strip of bulbar conjunctiva past it, lying on the white)
+        n0 += len(Vc)
     carve_caruncle.report = rep
     return np.concatenate(outV), np.concatenate(outF), np.concatenate(outU)
 

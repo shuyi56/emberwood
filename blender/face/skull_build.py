@@ -251,8 +251,12 @@ def scene(bone, eye, skin=None, colour=False):
                 # As eye_build.py build_scene, exactly: the blend runs over U 0.5 to 0.9, the two colours are written as they are
                 # (scene-linear; the first colour pass converted them as if sRGB, which turned the pale pink (0.78, 0.40, 0.38)
                 # into a saturated red (0.57, 0.13, 0.12): John 2026-12-11 "red wedges"), roughness 0.25, subsurface 0.2
-                tU = np.clip((np.asarray(skin['carU'], float) - 0.5) / 0.4, 0, 1); tU = tU * tU * (3 - 2 * tU)
-                set_vcol(ob, np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None]); ob.data.materials.append(vcol_material('caruncle paint', 0.25, sss=0.2))
+                cU = np.asarray(skin['carU'], float); tU = np.clip((cU - 0.5) / 0.4, 0, 1); tU = tU * tU * (3 - 2 * tU)
+                cc = np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None]
+                # past the plica's free edge (U 1 to 2) the piece is bulbar conjunctiva lying on the white: the sclera's own colour,
+                # so its outer edge does not draw a line across the white (render #462 showed that line)
+                sU = np.clip(cU - 1, 0, 1)[:, None]; cc = cc * (1 - sU) + lin(np.array([0.80, 0.77, 0.72]))[None] * sU
+                set_vcol(ob, cc); ob.data.materials.append(vcol_material('caruncle paint', 0.25, sss=0.2))
             else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     if colour:
