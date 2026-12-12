@@ -883,6 +883,9 @@ def hair_layers(bpy, d, P=LAYERS):
             # John: "soften the main bottom lock along the sides": the old 24 mm lock above the shoulder is held to the
             # back's soft BACK_LOCK on the hair that ends in a chest lock
             lockw = np.where(lock_of_root > 0, np.minimum(lockw, BACK_LOCK), lockw)
+            # John (09:12, side view): "the early clumping here": the front hair beside the neck that is not in a chest
+            # lock still took the old 24 mm lock from the jaw down; all front chest hair (chestw) is held soft the same way
+            lockw = np.where(chestw > 0.5, np.minimum(lockw, BACK_LOCK), lockw)
 
         dw = np.random.default_rng(907).random(len(cr))                        # v10: each hair's depth in its lock
         if HYBRID and CRESCENT_ROLL:
@@ -1121,7 +1124,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, BAKED, CRESCENT_SEL_Z, BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK, 'locks4', BAKED_SINGLE, LOCK_SHAPE, LOCK_TIP_ENV, LOCK_FALLOFF_MM, LOCK_THRESH_MM, LOCK_CUT_FRAC)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, BAKED, CRESCENT_SEL_Z, BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK, 'locks5', BAKED_SINGLE, LOCK_SHAPE, LOCK_TIP_ENV, LOCK_FALLOFF_MM, LOCK_THRESH_MM, LOCK_CUT_FRAC)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
