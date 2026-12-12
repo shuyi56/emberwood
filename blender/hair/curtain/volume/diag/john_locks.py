@@ -40,12 +40,14 @@ for l in json.load(open(lines_f)):
     k=(T[:-1,0]*T[1:,1]-T[:-1,1]*T[1:,0])/0.0005  # signed curvature 1/m
     lines.append((L,N,u,nL)); rep.append(dict(len_mm=round(sl[-1]*1e3,1),fit_dev_mm=round(err*1e3,2),
         radius_min_mm=round(1e3/np.abs(k).max(),1),curv_sign_changes=int((np.diff(np.sign(k[np.abs(k)>0.5]))!=0).sum())))
+import os; ONLY_SIDE=int(os.environ.get('ONLY_SIDE','0'))
 stats=[]; ALL=set(); LC=[]; PER=[]
 for li,(Lp,N,u,nL) in enumerate(lines):
     mem=[]
     for i,g in enumerate(G):
         ok=np.isfinite(g[:,0]); q=g[ok]
         if len(q)<5: continue
+        if ONLY_SIDE and d['side'][i]!=ONLY_SIDE: continue   # a lock drawn on one side takes only that side's hair
         j=np.where(q[:,2]<-0.05)[0]
         if not len(j) or q[j[0],1]>=0.02: continue
         F=q[:,[0,2]]; D=np.linalg.norm(F[:,None]-Lp[None],axis=2); k=D.argmin(1); dmin=D.min(1)

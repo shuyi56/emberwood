@@ -45,7 +45,9 @@ gap=np.abs(((B-A)*N).sum(1))
 sA=np.r_[0,np.cumsum(np.linalg.norm(np.diff(A,axis=0),axis=1))]; rem=sA[-1]-sA
 w=np.clip(rem/TAPER,0,1); w=w*w*(3-2*w); width=TIP+(gap+PIECE-TIP)*w
 Lo=A-up*N*(PIECE/2)*w[:,None]; U=Lo+up*N*width[:,None]          # lower edge half a piece below the lower lock's centre
-mem=locks[0]+locks[1]; mem.sort(key=lambda i:(0 if Ly[i]==0 else 1, info(i)[1][-1,2]))
+import os
+EX=[i for i in (json.load(open(os.environ['EXTRA'])) if os.environ.get('EXTRA') else []) if info(i) is not None]
+mem=locks[0]+locks[1]+[i for i in EX if i not in locks[0]+locks[1]]; mem.sort(key=lambda i:(0 if Ly[i]==0 else 1, info(i)[1][-1,2]))
 n=len(mem)
 for r,i in enumerate(mem):
     v=r/max(n-1,1); ok,q,j0,s=info(i); f=np.clip((s-s[j0])/(s[-1]-s[j0]),0,1); F=np.linspace(0,1,NF)
