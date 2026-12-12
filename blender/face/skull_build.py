@@ -50,6 +50,7 @@ ap.add_argument('--quick', action='store_true')
 ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
+ap.add_argument('--colour', action='store_true', help='with --skin: the colour pass (creator skin paint, lip red on our outline, the Warden violet iris)')
 ap.add_argument('--skin', action='store_true', help='step 2: the reference head warped onto the skull (tissue_warp.py), skin views')
 ap.add_argument('--h', type=float, default=0.6, help='grid step of the bone field, mm (0.8 for a draft)')
 args, _ = ap.parse_known_args(argv)
@@ -193,10 +194,40 @@ def build_skin(bone):
     """step 2: the creator-derived reference head warped onto the bone through the depth pegs and the feature rules
     (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
     t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
-    return dict(V=w['V'], F=t['F'], carV=w['carV'], carF=t['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
+    return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carF=t['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
 
 
-def scene(bone, eye, skin=None):
+IRIS = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]]      # the Warden's violet iris, rim to pupil (blender/warden/warden.py M_EYE)
+PUPIL_R = 2.0      # PROVISIONAL: pupil radius at rest in indoor light, mm (2 to 4 mm)
+
+
+def lin(c):
+    c = np.asarray(c, float); return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def vcol_material(name, rough=0.5):
+    m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; bs = nt.nodes.get('Principled BSDF')
+    at = nt.nodes.new('ShaderNodeVertexColor'); at.layer_name = 'col'; nt.links.new(at.outputs['Color'], bs.inputs['Base Color'])
+    bs.inputs['Roughness'].default_value = rough; return m
+
+
+def set_vcol(ob, rgb_lin):
+    a = ob.data.color_attributes.new('col', 'FLOAT_COLOR', 'POINT'); a.data.foreach_set('color', np.c_[rgb_lin, np.ones(len(rgb_lin))].astype(np.float32).ravel())
+
+
+def ball_colours(V):
+    """sclera, a soft limbal ring, the violet iris (rim dark, paler toward the pupil), the pupil; by the angle off the
+    gaze axis (forward is -y in Blender), the limbus at the cornea's edge (SPEC limbus_r)"""
+    r = SPEC['globe_d'] / 2; d = V / np.linalg.norm(V, axis=1)[:, None]; ang = np.degrees(np.arccos(np.clip(-d[:, 1], -1, 1)))
+    limbus = math.degrees(math.asin(SPEC['limbus_r'] / r)); pupil = math.degrees(math.asin(PUPIL_R / r))
+    t = np.clip((ang - pupil) / (limbus - pupil), 0, 1); pal = lin(np.array(IRIS[::-1]) / 255.0); k = np.linspace(0, 1, len(pal))
+    iris = np.stack([np.interp(t, k, pal[:, j]) for j in range(3)], 1)
+    c = np.where((ang < limbus)[:, None], iris, lin(np.array([0.80, 0.77, 0.72]))[None])
+    ring = np.exp(-((ang - limbus) / 0.9) ** 2)[:, None]; c = c * (1 - ring) + lin(np.array([0.10, 0.08, 0.10]))[None] * ring
+    return np.where((ang < pupil)[:, None], 0.0004, c)
+
+
+def scene(bone, eye, skin=None, colour=False):
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = args.samples; sc.cycles.use_denoising = False      # (a draft: low samples, no denoise)
     w = bpy.data.worlds.new('grey'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (0.5, 0.5, 0.5, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 0.5; sc.world = w
@@ -207,12 +238,21 @@ def scene(bone, eye, skin=None):
     if skin is not None:
         ms = material('skin clay', (0.74, 0.66, 0.60), 0.6)
         for name, V, F in (('skin', skin['V'], skin['F']), ('caruncle', skin['carV'], skin['carF'])):
-            ob = mesh_object(name, to_b(V + SHIFT), F); ob.data.materials.append(ms)
+            ob = mesh_object(name, to_b(V + SHIFT), F)
+            if colour and name == 'skin': set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55))
+            elif colour: ob.data.materials.append(material('caruncle pink', tuple(lin([0.78, 0.40, 0.38])), 0.35))
+            else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
+    if colour:
+        mb = vcol_material('eyeball paint', 0.35); mc = material('cornea', (1.0, 1.0, 1.0), 0.02); bsdf = mc.node_tree.nodes.get('Principled BSDF')
+        for k in ('Transmission Weight', 'Transmission'):
+            if k in bsdf.inputs: bsdf.inputs[k].default_value = 1.0; break
+        bsdf.inputs['IOR'].default_value = 1.376      # (the cornea's refractive index)
     for sx in (1, -1):
         c = to_b([eye['centre'] * [sx, 1, 1]])[0]
         for name, mat in (('ball', mb), ('cornea', mc)):
             V, F = eye['meshes'][name]; o = mesh_object('%s %+d' % (name, sx), V + c, F); o.data.materials.append(mat)
+            if colour and name == 'ball': set_vcol(o, ball_colours(V))
     for name, rot, e in (('key', (math.radians(55), 0, math.radians(-30)), 3.0), ('fill', (math.radians(80), 0, math.radians(25)), 1.0)):
         sun = bpy.data.lights.new(name, 'SUN'); sun.energy = e; sun.angle = math.radians(15); so = bpy.data.objects.new(name, sun); sc.collection.objects.link(so); so.rotation_euler = rot
     cam = bpy.data.cameras.new('view'); cam.type = 'ORTHO'; co = bpy.data.objects.new('view', cam); sc.collection.objects.link(co); sc.camera = co; cam.clip_end = 3000
@@ -258,14 +298,14 @@ def main():
         REPORT['skin_gauge'] = json.loads(str(skin['gauge'])); REPORT['skin_features'] = json.loads(str(skin['feats']))
         print('skull_build: skin', 'cached' if hit else 'built', REPORT['stages']['skin']['seconds'], 's', flush=True)
     # stage 4: views
-    S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object')
+    S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'ball_colours', 'vcol_material', 'set_vcol', 'lin')
     names = (QUICK_SKIN if args.quick else tuple(n for n in VIEWS if n.startswith('skin_'))) if args.skin else (QUICK if args.quick else tuple(n for n in VIEWS if not n.startswith('skin_')))
     for name in names:
-        t = time.time(); k4 = skey(k1, k2, k5, name, VIEWS[name], args.size, args.samples, kcode); f4 = os.path.join(CACHE, 'skull_%s_%s.png' % (name, k4)); hit = os.path.exists(f4)
+        t = time.time(); k4 = skey(k1, k2, k5, args.colour, name, VIEWS[name], args.size, args.samples, kcode); f4 = os.path.join(CACHE, 'skull_%s_%s.png' % (name, k4)); hit = os.path.exists(f4)
         if not hit:
-            if S is None: S = scene(bone, eye, skin)
+            if S is None: S = scene(bone, eye, skin, colour=args.colour)
             render_view(S, name, f4)
-        shutil.copy(f4, os.path.join(args.out, '%s_clay.png' % name))
+        shutil.copy(f4, os.path.join(args.out, '%s_%s.png' % (name, 'colour' if args.colour else 'clay')))
         REPORT['stages']['view ' + name] = dict(cached=hit, seconds=round(time.time() - t, 2))
         print('skull_build: view', name, 'cached' if hit else 'rendered', round(time.time() - t, 2), 's', flush=True)
     if S is not None:

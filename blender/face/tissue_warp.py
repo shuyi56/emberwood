@@ -239,8 +239,9 @@ def warp(t, cp):
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
     V3, seat = seat_eyes(V2, t['F'], L)      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
-    if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips
-    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)))
+    col = recolour_lips(t['col'], V3, t['F'], None)
+    if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; col = recolour_lips(t['col'], V3, t['F'], sculpt_lips.red)
+    return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)), col=col)
 
 
 def edges(F):
@@ -362,7 +363,24 @@ def sculpt_lips(V, F, L, J):
     for _ in range(4):      # (a light relax of the details too, so no single row of vertices carries an edge)
         acc = np.zeros(n); np.add.at(acc, Ei[:, 0], D[Ei[:, 1]]); np.add.at(acc, Ei[:, 1], D[Ei[:, 0]]); D = np.where(inner, 0.5 * D + 0.5 * acc / np.maximum(ci, 1), 0)
     V = V + N * D[:, None]
+    # how much of each vertex is lip red: the new outline, with a soft 0.5 mm edge (for the colour pass)
+    eu = np.where(ax <= half, hu - up, -1.0); el_ = np.where(ax <= half, hl - dn, -1.0)
+    red = np.where(up >= 0, np.clip(eu / 0.5 + 0.5, 0, 1), np.clip(el_ / 0.5 + 0.5, 0, 1)) * inner
+    sculpt_lips.red = red
     return V, dict(mouth_width=MOUTH_W, philtrum=P['philtrum'], upper=P['upper'], lower=P['lower'], largest_move=round(float(np.abs(D).max()), 2))
+
+
+def recolour_lips(col, V, F, red):
+    """the creator's painted skin (sRGB per vertex), its lip red moved to our lips' outline: the creator's own lip colour
+    inside the outline, the skin around the mouth outside it (the creator's red band was wider and even to the corners)"""
+    col = np.asarray(col, float).copy()
+    if red is None: return col
+    r = col[:, 0] - col[:, 1]; box = (np.abs(V[:, 0]) < 36) & (V[:, 1] > -62) & (V[:, 1] < -28) & (V[:, 2] > 80)
+    lo_, hi_ = np.percentile(r[box], 60), np.percentile(r[box], 90)
+    lipc = np.median(col[box & (r > hi_)], axis=0); skinc = np.median(col[box & (r < np.percentile(r[box], 30))], axis=0)
+    was = np.clip((r - lo_) / max(hi_ - lo_, 1e-6), 0, 1) * box      # (only the creator's lip band, not the skin around it)
+    base = col * (1 - was[:, None]) + skinc[None] * was[:, None]      # (the old red band taken back to skin)
+    return base * (1 - red[:, None]) + lipc[None] * red[:, None]
 
 
 def laplacian(n, F):
@@ -444,7 +462,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
