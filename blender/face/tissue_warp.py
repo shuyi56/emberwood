@@ -417,7 +417,9 @@ def fair_sides(V, F):
 CARVE = dict(car_w=0.31, car_h=0.28, plica_w=0.065, plica_h=0.45, plica_bow=0.35, valley=0.35, car_lift=0.9, under=1.4)   # ref_plica_carve.py P, unchanged
 CARVE_RES = 0.05     # the carve's grid, mm (as approved)
 CARVE_BASIN = 2.5    # EXPERIMENTAL: the basin may lie this much deeper than CARVE_FLOOR to meet the globe at the plica's edge, mm
-CARVE_RIM = 0.8      # EXPERIMENTAL: the basin rises to the lid margin over this width inside the opening, mm
+CARVE_RIM = 1.2      # EXPERIMENTAL: the basin rises to the lid margin over this width inside the opening, mm
+CARVE_SINK = 0.6      # EXPERIMENTAL: the lacus floor at the apex lies this far behind the corner's lid margin, mm (the approved cut: 0.5)
+CARVE_DIVE = 1.5      # EXPERIMENTAL: extra depth behind the lid skin at the piece's hidden edge, mm
 CARVE_FLOOR = 3.0    # the lacus floor lies this far behind the lid skin where the globe is not in front, mm (as approved)
 
 
@@ -487,8 +489,12 @@ def carve_caruncle(V, F, L):
         # left the plica on a shelf 2 mm in front of the globe with a cliff at its edge (cut, 2026-12-11). The plica is a fold of
         # the bulbar conjunctiva, continuous with the globe's surface, so the basin is held no shallower than the globe's depth
         # at the plica's free edge, row by row (EXPERIMENTAL: CARVE_BASIN bounds how deep that may go past the ball's rim)
-        B = C[2] + np.sqrt(np.maximum(R * R - (xp - C[0]) ** 2 - (Y - C[1]) ** 2, 0)); B = np.maximum(B, sk - CARVE_FLOOR - CARVE_BASIN)
-        floor = _gauss(np.maximum(ball, np.minimum(sk - CARVE_FLOOR, B)), 6)
+        # Round 2 (render #463: the piece read as a faceted block, a flat basin 2 mm deep with steep walls up to the lids).
+        # In the approved cut the caruncle's body lies at the corner lids' own depth and runs out onto the globe. So the floor
+        # is a ramp: CARVE_SINK behind the corner's margin at the apex, down or up to the globe's depth at the plica's free edge.
+        zA = float(np.median(Vm[chain, 2][m[:, 0] < cA[0] + 2.0])) - CARVE_SINK
+        B = C[2] + np.sqrt(np.maximum(R * R - (xp - C[0]) ** 2 - (Y - C[1]) ** 2, 0)); B = np.maximum(B, zA - CARVE_BASIN)
+        uu = np.clip(u, 0, 1); floor = _gauss(np.maximum(ball, zA + (B - zA) * uu * uu * (3 - 2 * uu)), 6)
         plica = P['plica_h'] * ss(-PW - 0.25, -0.15, s) * (1 - ss(-0.05, 0.12, s)); valley = P['valley'] * np.exp(-((s + PW + 0.3) / 0.3) ** 2)
         lat = ss(-0.05, 0.25, s)
         Z = (1 - lat) * (floor + mound + plica - valley) + lat * np.maximum(ball, floor)
@@ -500,9 +506,13 @@ def carve_caruncle(V, F, L):
         # to meet the margin from behind (EXPERIMENTAL width)
         mz = Vm[chain, 2]; q = np.c_[X.ravel(), Y.ravel()]; near_i = np.empty(len(q), int)
         for i0 in range(0, len(q), 20000): near_i[i0:i0 + 20000] = np.argmin(((q[i0:i0 + 20000, None, :] - m[None]) ** 2).sum(2), axis=1)
-        zl = _gauss(mz[near_i].reshape(X.shape), 4) - CAR_TUCK; wl = (1 - ss(0.0, CARVE_RIM, sd)) * (1 - lat)
+        zl = _gauss(mz[near_i].reshape(X.shape), 4) - 0.15; wl = (1 - ss(0.0, CARVE_RIM, sd)) * (1 - lat)
         Z = Z * (1 - wl) + np.maximum(Z, zl) * wl
-        tuck = ~np.isnan(skin) & (Z > skin - CAR_TUCK); Z = np.where(tuck, skin - CAR_TUCK, Z)
+        # under the lids the piece dives away from the skin (CAR_TUCK at the margin, CARVE_DIVE more by `under` mm in): the skin
+        # of the nose wall is steep, and a constant tuck in depth let the piece's edge poke through it in the 3/4 view (#463)
+        lim = skin - CAR_TUCK - CARVE_DIVE * np.clip(-sd / P['under'], 0, 1); tuck = ~np.isnan(skin) & (Z > lim); Z = np.where(tuck, lim, Z)
+        Zs = _gauss(Z, 3); sm = 1 - ss(-0.5, -0.2, s) * (1 - ss(0.1, 0.4, s)); Z = Z * (1 - sm) + Zs * sm      # (creases eased; the plica's free edge kept sharp)
+        Z = np.maximum(Z, np.where(ball > C[2] + 0.5, ball + 0.05, -1e9)); Z = np.where(tuck, np.minimum(Z, lim), Z)
         keep = (sd > -P['under']) & (X < xp + 1.0) & (X > cA[0] - 1.2)
         idx = -np.ones((H, W), int); kk = np.argwhere(keep); idx[kk[:, 0], kk[:, 1]] = np.arange(len(kk))
         Vc = np.c_[X[keep] * sx, Y[keep], Z[keep]]
@@ -717,7 +727,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, INION_Y, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, sorted(CARVE.items()), CARVE_RES, CARVE_FLOOR, CARVE_BASIN, CARVE_RIM, CAR_TUCK, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, carve_caruncle, _gauss, _front_depth, _signed_dist, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, sorted(CARVE.items()), CARVE_RES, CARVE_FLOOR, CARVE_BASIN, CARVE_RIM, CARVE_SINK, CARVE_DIVE, CAR_TUCK, MOUTH_W, FAIR_PASSES, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, carve_caruncle, _gauss, _front_depth, _signed_dist, fair_sides, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
