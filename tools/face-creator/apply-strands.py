@@ -63,7 +63,7 @@ import sys
 MARK = '/* strands (apply-strands.py) */'
 
 JS = r"""
-%(M)s var STRANDS = { key: null, mesh: null, gen: 0, POWDER: 0.35 }, BROW_HAIRS = [], LASH_RINGS_TMP = null;
+%(M)s var STRANDS = { key: null, mesh: null, gen: 0, POWDER: (window.__browHairs ? 0 : 0.35) }, BROW_HAIRS = [], LASH_RINGS_TMP = null;
 function strandLin(c) { return c.map(function (v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); }
 function strandSurface(geo) {      // (the head round the eyes and brows: nearest points in space, and in the front view's uv)
   var pa = geo.attributes.position.array, na = geo.attributes.normal.array, ua = geo.attributes.uv.array, n = pa.length / 3;
@@ -178,7 +178,8 @@ function sAdd(a, b, k) { return [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] *
 function growLashStrands(geo, S, EF, out) {
   if (!EF.length) return;
   var MM = BLENDER_HEAD.scale, pa = geo.attributes.position.array, r = rng(P.seed * 613 + 17), stats = [];
-  var marg = new Float32Array(pa.length);      // (the margin's own coordinates for the skin shader: across 0..1, along in mm, lower lid 1)
+  var marg = new Float32Array(pa.length);
+  var lin = new Float32Array(pa.length / 3 * 4), na = geo.attributes.normal ? geo.attributes.normal.array : null, lt = hex(P.linerTone || '#140d0e'), ltl = [strandLin(lt)[0], strandLin(lt)[1], strandLin(lt)[2]];      // (the liner on the lid's own skin: apply-strands.py)      // (the margin's own coordinates for the skin shader: across 0..1, along in mm, lower lid 1)
   EF.forEach(function (E) {
     var LL = lidLines(geo, S, E, MM), sx = LL.sx;
     [[true, LL.up], [false, LL.lo]].forEach(function (pair) {
@@ -190,6 +191,26 @@ function growLashStrands(geo, S, EF, out) {
       function at(s) { var j = 1; while (j < sAcc.length - 1 && sAcc[j] < s) j++; var f = Math.max(0, Math.min(1, (s - sAcc[j - 1]) / Math.max(1e-9, sAcc[j] - sAcc[j - 1]))), a = path[j - 1], b = path[j];
         function L(u, v) { return [u[0] + (v[0] - u[0]) * f, u[1] + (v[1] - u[1]) * f, u[2] + (v[2] - u[2]) * f]; }
         return { w: L(a.w, b.w), dn: sNorm(L(a.dn, b.dn)), width: a.width + (b.width - a.width) * f, lash: L(a.lash, b.lash), out: sNorm(L(a.out, b.out)) }; }
+      // (the upper liner laid on the skin, not painted from the front: a band that starts at the measured lash line and runs
+      // outward along the lid, never onto the margin or the eye. Width as the painted liner's (apply-eye-makeup.py):
+      // 0.8 mm in the inner third to 2.4 mm at the outer corner at liner 1, fading in from the inner corner.)
+      if (top && P.liner > 0 && na) {
+        var la = Math.min(0.92, 0.45 + 0.6 * P.liner);
+        for (var i2 = 0; i2 < pa.length / 3; i2++) {
+          var v2 = [pa[i2 * 3], pa[i2 * 3 + 1], pa[i2 * 3 + 2]], dc = Math.hypot(v2[0] - E.c[0], v2[1] - E.c[1], v2[2] - E.c[2]); if (dc > 25 * MM) continue;
+          var bj2 = -1, bd2 = 4 * MM;
+          for (var j2 = 0; j2 < path.length; j2++) { var L2 = path[j2].lash, dd2 = Math.hypot(L2[0] - v2[0], L2[1] - v2[1], L2[2] - v2[2]); if (dd2 < bd2) { bd2 = dd2; bj2 = j2; } }
+          if (bj2 < 0) continue;
+          var Lj = path[bj2].lash, oj = path[bj2].out, o2 = (v2[0] - Lj[0]) * oj[0] + (v2[1] - Lj[1]) * oj[1] + (v2[2] - Lj[2]) * oj[2];
+          if (o2 < -0.05 * MM) continue;                                       // (the margin side of the lash line: no liner)
+          var nz = na[i2 * 3 + 2]; if (nz < 0.25) continue;                     // (only skin that faces forward, never the shelf facing the eye)
+          var aa2 = sAcc[bj2] / SL, uu2 = -1 + 2 * aa2, smf = function (e0, e1, x) { var t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+          var wmm = Math.max(0.3, P.liner * (0.04 + 0.08 * smf(-0.3, 1.0, uu2)) * 20) * smf(-0.62, -0.3, uu2);
+          if (wmm <= 0) continue;
+          var k2 = 1 - smf(0.75 * wmm, wmm, bd2 / MM);
+          if (k2 * la > lin[i2 * 4 + 3]) { lin[i2 * 4] = ltl[0]; lin[i2 * 4 + 1] = ltl[1]; lin[i2 * 4 + 2] = ltl[2]; lin[i2 * 4 + 3] = k2 * la; }
+        }
+      }
       // (the lower lid's margin coordinates for its texture: each vertex on the strip between the wet and lash lines)
       if (!top) {
         var dirs = path.map(function (p) { return p.dn; });
@@ -233,9 +254,12 @@ function growLashStrands(geo, S, EF, out) {
     });
   });
   geo.setAttribute('aMarg', new THREE.BufferAttribute(marg, 3));
+  geo.setAttribute('aLiner', new THREE.BufferAttribute(lin, 4));
   window.__lidLines = stats;
 }
 function growBrowStrands(S, out) {
+  // (a preview hook: brow hairs grown outside the page, tools/solvers/face/brow_grow.py, replace the painted ones)
+  if (window.__browHairs) { var mm0 = BLENDER_HEAD.scale; window.__browHairs.forEach(function (pts) { out.push({ pts: pts, rad: function (t) { return 0.05 * mm0 * (1 - 0.8 * t) + 0.003 * mm0; }, col: [strandLin([28, 20, 17]), strandLin([74, 56, 46])], alpha: 1, kind: 1 }); }); return; }
   var MM = BLENDER_HEAD.scale;
   BROW_HAIRS.forEach(function (H) {
     if (H.length < 2) return;
@@ -336,18 +360,19 @@ function buildStrands() {
   window.__strands = { n: list.length, lash: list.filter(function (h) { return !h.kind; }).length, brow: list.filter(function (h) { return h.kind; }).length };
 }
 function strandsTick() {
-  var k = (state.geoVersion || 0) + '|' + STRANDS.gen + '|' + keyFor(['strands', 'lashUp', 'lashLow', 'lashLen', 'lashLean', 'lashCurl', 'lashThick', 'seed'], 0);
+  var k = (state.geoVersion || 0) + '|' + STRANDS.gen + '|' + keyFor(['strands', 'lashUp', 'lashLow', 'lashLen', 'lashLean', 'lashCurl', 'lashThick', 'seed', 'liner', 'linerTone'], 0);
   if (k === STRANDS.key || !head.geometry || !head.geometry.attributes.position) return false;
   STRANDS.key = k; buildStrands(); return true;
 }
 // (the lower lid margin's own texture, in the skin's shader: apply-strands.py)
 (function () { var obc = skinMat.onBeforeCompile; skinMat.onBeforeCompile = function (sh) {
   obc(sh);
-  sh.vertexShader = 'attribute vec3 aMarg;\nvarying vec3 vMarg;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vMarg = aMarg;');
-  sh.fragmentShader = ['varying vec3 vMarg;', 'float mHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
+  sh.vertexShader = 'attribute vec3 aMarg;\nattribute vec4 aLiner;\nvarying vec3 vMarg;\nvarying vec4 vLiner;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vMarg = aMarg; vLiner = aLiner;');
+  sh.fragmentShader = ['varying vec3 vMarg;', 'varying vec4 vLiner;', 'float mHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
     'float mBand(float f, float c, float w) { return exp(-pow((f - c) / w, 2.0)); }', ''].join('\n') +
     sh.fragmentShader.replace('#include <color_fragment>', ['#include <color_fragment>',
     '  float mWet = 0.0;',
+    '  diffuseColor.rgb = mix(diffuseColor.rgb, vLiner.rgb, vLiner.a);',
     '  if (vMarg.z > 0.5) {',
     '    float f = clamp(vMarg.x, 0.0, 1.0), al = vMarg.y;',
     '    vec3 base = diffuseColor.rgb; float lum = dot(base, vec3(0.3, 0.55, 0.15));',
@@ -394,6 +419,8 @@ EDITS = [
      "      if (P.strands) BROW_HAIRS.push(REC);\n"),
     ("'tilt'], geoVersion);", "'tilt', 'strands'], geoVersion);"),
     ("'wing', 'seed'], geoVersion);", "'wing', 'seed', 'strands'], geoVersion);"),
+    ("    if (P.liner > 0) {\n      var lt = hex(", "    if (P.liner > 0 && !P.strands) {      %s\n      var lt = hex(" % MARK),
+    ("    if (P.wing > 0) {\n", "    if (P.wing > 0 && !P.strands) {      %s\n" % MARK),
     ("MESH_KEYS.push('blenderHead');", "MESH_KEYS.push('blenderHead');\n%s Object.assign(DEFAULTS, { strands: 1 }); if (typeof P !== 'undefined') P.strands = 1;" % MARK),
 ]
 
