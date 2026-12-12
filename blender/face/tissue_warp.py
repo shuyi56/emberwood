@@ -285,11 +285,14 @@ SCULPT_LIPS = True   # round 2 (in mm). Round 1 (render #455, 2026-12-11) crumpl
                      # nothing at the corners that skin was stretched into ridges, and above t = 3 the mass was held constant
                      # up to the zone's edge, leaving a step. To redo in mm with a smooth mask, checked on the mass map first.
 LIPS = dict(
-    philtrum=11.7,     # philtrum width cph-cph, mm: women and men 20 to 29, 11.71 (SD 1.35), PMC7984336 table 3 (Skin Res Technol 2021)
+    philtrum=10.2,     # philtrum width cph-cph, mm, women: 10.21 (SD 1.80), 200 young adults (Surg Radiol Anat 2017, doi 10.1007/s00276-017-1840-0);
+                       # was 11.7 from PMC7984336 table 3, which pools both sexes (20 to 29)
     upper=7.5,         # upper vermilion height at the midline, as built (the same table: 8.10, SD 1.40, at 20 to 29)
     lower=9.5,         # lower vermilion height at the midline, as built (the same table: 9.79, SD 1.56)
     bow=1.0,           # PROVISIONAL: the Cupid's bow, how far each peak (at the philtrum's columns) rises above the midline dip, mm
-    column=0.8,        # PROVISIONAL: the philtrum's columns, ridge height mm
+    column=1.0,        # PROVISIONAL: the philtrum's columns, ridge height mm (0.8 read as a thin line in #456, John: "too thin")
+    column_in=0.9,     # EXPERIMENTAL: the column's slope toward the groove (sigma, mm): a crisp inner edge
+    column_out=2.2,    # EXPERIMENTAL: its slope out toward the cheek (sigma, mm): a soft outer side; together about 3.6 mm across at half height
     column_top=3.5,    # PROVISIONAL: half the columns' spacing where they meet the nose (they converge upward)
     roll=0.4,          # PROVISIONAL: the white roll along the upper vermilion border, ridge height mm
     taper=0.7,         # EXPERIMENTAL: how the vermilion height falls to nothing at the corners, h = peak (1 - s^2)^taper
@@ -348,13 +351,16 @@ def sculpt_lips(V, F, L, J):
     # the details: the white roll along the upper border, the philtrum's columns rising to the nose
     X = P['roll'] * tap_u * np.exp(-((up - hu) / 0.8) ** 2) * (ax <= half + 2)
     sn_y = s0 + UPPER_LIP; f = np.clip((y - (ys + P['upper'])) / max(UPPER_LIP - P['upper'], 1), 0, 1); colx = pk + (P['column_top'] - pk) * f
-    X += np.where((f > 0) & (f < 1), P['column'] * np.exp(-((ax - colx) / 1.4) ** 2) * np.sin(np.pi * f) ** 0.5, 0)
+    sig = np.where(ax < colx, P['column_in'], P['column_out'])
+    X += np.where((f > 0) & (f < 1), P['column'] * np.exp(-0.5 * ((ax - colx) / sig) ** 2) * np.sin(np.pi * f) ** 0.5, 0)
     D = D * inner
     # relax the change over the mesh (keeps every edge soft), the region's rim held at zero
     Ei = E[inner[E[:, 0]] & inner[E[:, 1]]]; ci = np.zeros(n); np.add.at(ci, Ei[:, 0], 1); np.add.at(ci, Ei[:, 1], 1)
     for _ in range(LIP_RELAX):
         acc = np.zeros(n); np.add.at(acc, Ei[:, 0], D[Ei[:, 1]]); np.add.at(acc, Ei[:, 1], D[Ei[:, 0]]); D = np.where(inner, 0.5 * D + 0.5 * acc / np.maximum(ci, 1), 0)
-    D = D * lock + X * inner      # (the lock again after relaxing, then the roll and the columns, smooth by construction)
+    D = D * lock + X * inner      # (the lock again after relaxing, then the roll and the columns)
+    for _ in range(4):      # (a light relax of the details too, so no single row of vertices carries an edge)
+        acc = np.zeros(n); np.add.at(acc, Ei[:, 0], D[Ei[:, 1]]); np.add.at(acc, Ei[:, 1], D[Ei[:, 0]]); D = np.where(inner, 0.5 * D + 0.5 * acc / np.maximum(ci, 1), 0)
     V = V + N * D[:, None]
     return V, dict(mouth_width=MOUTH_W, philtrum=P['philtrum'], upper=P['upper'], lower=P['lower'], largest_move=round(float(np.abs(D).max()), 2))
 
