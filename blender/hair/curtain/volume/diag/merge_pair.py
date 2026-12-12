@@ -32,6 +32,13 @@ def centre(m):
         P.append(np.c_[np.interp(F,f,q[j0:,0]),np.interp(F,f,q[j0:,2])])
     return np.median(P,axis=0)
 A=centre(locks[0]); B=centre(locks[1])
+CURL=float(sys.argv[5]) if len(sys.argv)>5 else 1.0
+def uncurl(P,k):
+    # let the lock fall: scale its turning (tangent angle change from its start) by k, keeping its length
+    # (less curl = shorter roll, the round-brush set relaxing under gravity)
+    D=np.diff(P,axis=0); l=np.linalg.norm(D,axis=1); a=np.unwrap(np.arctan2(D[:,1],D[:,0])); a=a[0]+(a-a[0])*k
+    return np.r_[P[:1],P[0]+np.cumsum(np.c_[np.cos(a),np.sin(a)]*l[:,None],axis=0)]
+if CURL!=1.0: A=uncurl(A,CURL); B=uncurl(B,CURL)
 T=np.gradient(A,axis=0); T/=np.linalg.norm(T,axis=1)[:,None]; N=np.c_[-T[:,1],T[:,0]]
 up=np.sign(((B-A)*N).sum(1).mean()) or 1.0
 gap=np.abs(((B-A)*N).sum(1))
@@ -47,4 +54,4 @@ for r,i in enumerate(mem):
     off=np.zeros_like(q); off[:,[0,2]]=tgt-q[:,[0,2]]; off[:j0]=off[j0]
     G[i][ok]=q+smooth_off(s,e[:,None]*off)
 d['guides']=G; np.savez_compressed(out,**d)
-print('locks',[len(m) for m in locks],'merged',n,'width mm start/mid/tip',np.round(width[[0,NF//2,-1]]*1e3,1),'tip',np.round(A[-1]*1e3,1))
+np.save(out+'.edges.npy',np.stack([Lo,U])); print('curl',CURL,'locks',[len(m) for m in locks],'merged',n,'width mm start/mid/tip',np.round(width[[0,NF//2,-1]]*1e3,1),'tip',np.round(A[-1]*1e3,1))
