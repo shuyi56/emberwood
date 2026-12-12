@@ -919,3 +919,13 @@ Front strands by height (z 0 / -80 / -120 / -160 / -200 / -240):
 | v46c | 914 | 765 | 508 | 288 | 112 | 35 |
 
 There are 0 points inside the body, but min bend p0 is 1.7 mm (a kink, at a grow or forward splice, still to find).
+
+## v46d-e: the grown hair's join, and the green worn forward from higher up
+
+John: "fix the growth and kink", then "its the green" (sideL: the green hair draped diagonally over the shoulder top).
+- v46d: the kinks (bend 1.5-2.6 mm at z -245..-251) were the templates' tip flicks copied onto the grown hair. The
+  templates now leave out their last GROW_TRIM_MM (40) and carry on straight. A grown strand leaves its tip on its
+  own heading and eases into the path over GROW_EASE_MM (20). Min bend p0 went 1.5 -> 4.0 mm.
+- v46e: the forward blend ran from z 20 to -60, so the green crossed the shoulder top on a 45 deg diagonal. It now
+  runs from the ear lobe (z 70) to above the shoulder top (MEASURED -63 at |x| 60, -85..-101 at 80-120): z 70 to -40.
+  0 points inside the body. Front strands at z -200 / -240 went 112/35 -> 119/38.

@@ -1075,7 +1075,17 @@ def front_cut(S, roots, sdf=None):
     for ps in S.values():
         Pm = ps[0] * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
         if len(j) and Pm[j[0], 1] < -20.0 and Pm[:, 2].min() < z1:
-            o = np.argsort(Pm[:, 2]); T[np.sign(Pm[0, 0]) or 1.0].append((0.0, Pm[o, 2], Pm[o, 0], Pm[o, 1]))
+            # v46d: without its last GROW_TRIM_MM (the tip's flick: copied, it hooked the grown hair at the hem, bend
+            # 1.5-2.6 mm at z -245..-251), then on straight along its last 20 mm, so a path never ends above the hem
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))]
+            Qt = Pm[sl <= sl[-1] - GROW_TRIM_MM]
+            if len(Qt) < 10:
+                continue
+            j2 = np.where(np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qt, axis=0), axis=1))[::-1]][::-1] <= 20.0)[0]
+            dv = Qt[-1] - Qt[j2[0] if len(j2) else -5]; dv = dv / max(-dv[2], 1e-3)   # per mm of drop
+            dz = np.arange(1.0, max(Qt[-1, 2] - z1 + 80.0, 2.0), 1.0)
+            Qt = np.r_[Qt, Qt[-1] + dz[:, None] * dv[None] * np.array([1, 1, 1])]
+            o = np.argsort(Qt[:, 2]); T[np.sign(Pm[0, 0]) or 1.0].append((0.0, Qt[o, 2], Qt[o, 0], Qt[o, 1]))
     for i, ps in S.items():
         ry = roots[i][1] * MMS
         zl = z0 + (z1 - z0) * float(np.clip((ry - y0) / (y1 - y0), 0, 1))
@@ -1098,6 +1108,13 @@ def front_cut(S, roots, sdf=None):
                     zz = np.arange(zt_ - 1.0, zc - 1.0, -1.0)
                     ex = Pm[-1, 0] + sx * (np.abs(np.interp(zz, tz, tx)) - abs(np.interp(zt_, tz, tx)))
                     ey = Pm[-1, 1] + (np.interp(zz, tz, ty) - np.interp(zt_, tz, ty))
+                    # v46d: leave the tip on the strand's own heading (per mm of drop, over its last 10 mm; the strand's
+                    # own end turn left out), easing into the path's over GROW_EASE_MM: copied straight, the join kinked
+                    js = np.where(np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))[::-1]][::-1] <= 10.0)[0]
+                    dv = Pm[-1] - Pm[js[0] if len(js) and js[0] < len(Pm) - 1 else -3]; dv = dv / max(-dv[2], 0.3)
+                    tv = np.array([sx * (abs(np.interp(zt_ - 1.0, tz, tx)) - abs(np.interp(zt_, tz, tx))), np.interp(zt_ - 1.0, tz, ty) - np.interp(zt_, tz, ty)])
+                    dd = np.clip(dv[:2] - tv, -1.5, 1.5); sd_ = zt_ - zz; E_ = GROW_EASE_MM
+                    ex = ex + dd[0] * E_ * (1 - np.exp(-sd_ / E_)); ey = ey + dd[1] * E_ * (1 - np.exp(-sd_ / E_))
                     Q = np.r_[Pm, np.c_[ex, ey, zz]] * MM
                     for _ in range(20):
                         d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
@@ -1710,10 +1727,11 @@ LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
 GREY_UP_MM, GREY_IN_MM = 0.0, 0.0   # v45r: tried on the grey by mistake (John meant the coloured front lock); off
 FWD_OVER = True   # v46b: hair rooted behind the face frame worn forward over the shoulder
 FWD_OVER_Y_MM = (-25.0, 10.0)   # roots from behind the face frame to the ear (MEASURED: 67 of 126 fell side or back)
-FWD_OVER_Z_MM = (20.0, -60.0)   # the blend: from the jaw's height to below the shoulder top (EXPERIMENTAL)
+FWD_OVER_Z_MM = (70.0, -40.0)   # v46e (John: "its the green", sideL: draped diagonally over the shoulder top): forward from the ear lobe (z 70) to above the shoulder top (z -63 at |x| 60, -85..-101 at 80-120, MEASURED); was 20..-60
 FWD_OVER_PICK, FWD_OVER_BEHIND_MM = 6, BANG_THICK_MM
 FRONT_CUT = True   # v46: one layered-cut line for the front
 FRONT_CUT_Y_MM, FRONT_CUT_Z_MM = (-75.0, 10.0), (40.0, -251.0)   # root depth: front hairline .. by the ear; curtain.jpg flick .. hem (MEASURED)
+GROW_TRIM_MM, GROW_EASE_MM = 40.0, 20.0   # v46d: a template's flick left out (FRAME/BANG flick 25 mm + margin); the join eased over about a brush radius
 FRONT_CUT_GROW = True   # v46c: hair shorter than its line is grown to it first (a cut starts from uncut hair)
 FRONT_CUT_UNDER_MM = 12.0   # each under layer this much longer (EXPERIMENTAL, inside the 10-15 shown)
 NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 0.0   # v46: the 12 mm cut is now the cut line's job;   # v45s (20, 25) reverted to v45r at John's request. v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
@@ -2111,7 +2129,7 @@ def main():
             if FRONT_CUT:
                 t1 = time.time()
                 fc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), FRONT_CUT_GROW, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
+                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), FRONT_CUT_GROW, GROW_TRIM_MM, GROW_EASE_MM, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
                 FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R, sdf))
                 for i, ps in FC_[0].items():
                     S[i] = ps
