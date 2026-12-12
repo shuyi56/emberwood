@@ -55,7 +55,10 @@ for y in np.arange(e[1] - 50, e[1] - 28, 1.0):
         if best is None or k2 > best[2]: best = (xs[j], y, k2)
 ALA = np.array([best[0], best[1]])
 # --- stations ---
-xH = ALA[0]
+# v53 (John: 'begin at the bone', the brow frames nearly the whole lid): ends from his photo measured with the iris as the
+# ruler: head 2.9R medial of the iris centre (0.7R inside the inner corner), tail 3.3R lateral (3.1R and 4.0R on his two eyes,
+# the turned one longer). These override the alar-base rules (PMC5587258), which put the head on the inner corner on this head.
+xH = e[0] - sx * 2.9 * R_IRIS
 xP = e[0] + sx * 0.5 * (R_IRIS + 2.4 * R_IRIS)      # halfway from the lateral limbus to the lateral canthus
 dl = LC - ALA
 # --- the crest smoothed as a 3D curve over its angle round the eye (cubic smoothing splines, about 0.5 mm) ---
@@ -77,7 +80,7 @@ n1, n2 = 24, 30
 def offs(t): return 1.0 + 2.0 * (3 * t * t - 2 * t ** 3)
 tg1 = np.array([off_pt(aH + (aP - aH) * i / n1, offs(i / n1)) for i in range(n1)])
 H, Pk = tg1[0], off_pt(aP, 3.0)
-yT = H[1] + 1.5; xT = ALA[0] + dl[0] * (yT - ALA[1]) / dl[1]; T = drop(xT, yT)
+yT = H[1] + 1.5; xT = e[0] + sx * 3.3 * R_IRIS; T = drop(xT, yT)
 c = np.vstack([tg1, np.linspace(Pk, T, n2)]); c = np.array([project(p)[0] for p in c]); fix = {0, len(c) - 1}
 tgt_soft = {i: tg1[i] for i in range(n1)}; tgt_soft[n1] = Pk
 for it in range(300):
