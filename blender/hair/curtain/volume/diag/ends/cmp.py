@@ -1,5 +1,6 @@
 import numpy as np, matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
-E=np.load('eval.npz'); d=np.load('/tmp/v46j-locks.npz',allow_pickle=True); G=d['guides']
+import sys
+E=np.load(sys.argv[2]); d=np.load(sys.argv[1],allow_pickle=True)  # GUIDES.npz EVAL.npz (from export_eval.py); G=d['guides']
 def curves(name):
     P=E[name+'__P']; off=E[name+'__off']; return [P[off[i]:off[i+1]] for i in range(len(off)-1)]
 R=[]

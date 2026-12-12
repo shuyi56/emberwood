@@ -9,7 +9,7 @@ import numpy as np, sys, json, os
 from matplotlib.path import Path
 src,lines_f,out,skipf=sys.argv[1:5]
 EASE=0.040; TIP=0.0011; TAPER=0.040; INSIDE=0.020
-s_=open('/tmp/ends2/john_locks3.py').read(); exec(s_[s_.index('def smooth_off'):s_.index('d=dict(')])
+s_=open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)),'john_locks.py')).read(); exec(s_[s_.index('def smooth_off'):s_.index('d=dict(')])
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy(); Ly=d['depth_layer']; skip=set(np.load(skipf).tolist())
 ln=[np.array(l)/1000 for l in json.load(open(lines_f))]
 C3,_=fit(ln[0]); C4,_=fit(ln[1])

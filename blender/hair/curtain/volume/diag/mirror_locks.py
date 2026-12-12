@@ -6,7 +6,7 @@ keeps its own root and scalp run. Displacement smoothed along length as in john_
 import numpy as np, sys, json
 src,out,perline=sys.argv[1],sys.argv[2],sys.argv[3]
 EASE=0.040; ZC=-0.05
-s_=open('/tmp/ends2/gather.py').read(); exec(s_[s_.index('def smooth_off'):s_.index('def chest')])
+s_=open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)),'gather_locks.py')).read(); exec(s_[s_.index('def smooth_off'):s_.index('def chest')])
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy(); L=d['depth_layer']; SD=d['side']; R=d['roots']
 neck=set(sum(json.load(open(perline))[:4],[]))
 def chest(i):

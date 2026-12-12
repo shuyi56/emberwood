@@ -11,7 +11,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 src,out=sys.argv[1],sys.argv[2]; SIG_MM=float(sys.argv[3]) if len(sys.argv)>3 else 12.0; MIN=5
 PIECE=0.013; TIP=0.0011; TAPER=0.040; EASE=0.040; NF=120
-s_=open('/tmp/ends2/john_locks3.py').read(); exec(s_[s_.index('def smooth_off'):s_.index('def bez')])
+s_=open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)),'john_locks.py')).read(); exec(s_[s_.index('def smooth_off'):s_.index('def bez')])
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy(); SD=d['side']; Ly=d['depth_layer']
 def info(i):
     ok=np.where(np.isfinite(G[i][:,0]))[0]; q=G[i][ok]

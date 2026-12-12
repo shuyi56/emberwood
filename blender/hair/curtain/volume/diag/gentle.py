@@ -5,7 +5,7 @@ lies (mean |x| below z -110); k falls from 1 at the 70th percentile to K_OUT at 
 left neck lock's members, k = K_LOCK. Displacement smoothed along length."""
 import numpy as np, sys, json
 src,out,neck=sys.argv[1],sys.argv[2],sys.argv[3]; K_OUT=float(sys.argv[4]); K_LOCK=float(sys.argv[5])
-s_=open('/tmp/ends2/john_locks3.py').read(); exec(s_[s_.index('def smooth_off'):s_.index('def bez')])
+s_=open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)),'john_locks.py')).read(); exec(s_[s_.index('def smooth_off'):s_.index('def bez')])
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy(); SD=d['side']
 def info(i):
     ok=np.where(np.isfinite(G[i][:,0]))[0]; q=G[i][ok]

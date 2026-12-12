@@ -1,5 +1,5 @@
 import numpy as np,sys
-d=np.load(sys.argv[1],allow_pickle=True); G=d['guides']; mem=set(np.load('jlocks3.npz.members.npy').tolist()); L=d['depth_layer']
+d=np.load(sys.argv[1],allow_pickle=True); G=d['guides']; mem=set(np.load(sys.argv[2]).tolist()) if len(sys.argv)>2 else set(); L=d['depth_layer']
 rows=[]
 for i,g in enumerate(G):
     q=g[np.isfinite(g[:,0])]

@@ -1,6 +1,7 @@
 import numpy as np
 from scipy.spatial import cKDTree
-E=np.load('eval.npz'); d=np.load('/tmp/v46j-locks.npz',allow_pickle=True); G=d['guides']; L=d['depth_layer']
+import sys
+E=np.load(sys.argv[2]); d=np.load(sys.argv[1],allow_pickle=True)  # GUIDES.npz EVAL.npz (from export_eval.py); G=d['guides']; L=d['depth_layer']
 gl=[g[np.isfinite(g[:,0])] for g in G]
 ok=np.array([len(q)>4 for q in gl]); idx=np.where(ok)[0]
 R0=np.array([gl[i][0] for i in idx]); T=np.array([gl[i][-1] for i in idx]); Ly=L[idx]

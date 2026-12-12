@@ -7,7 +7,7 @@ start to its tip, eased in over 40 mm, displacement smoothed along length."""
 import numpy as np, sys, json
 src,out=sys.argv[1],sys.argv[2]; boxes=json.loads(sys.argv[3])   # [[xmin,xmax,zmin,zmax] mm, ...] lower lock first
 PIECE=0.013; TIP=0.0011; TAPER=0.040; EASE=0.040; ZC=-0.05; NF=200
-s_=open('/tmp/ends2/john_locks3.py').read(); exec(s_[s_.index('def smooth_off'):s_.index('def bez')])
+s_=open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)),'john_locks.py')).read(); exec(s_[s_.index('def smooth_off'):s_.index('def bez')])
 d=dict(np.load(src,allow_pickle=True)); G=d['guides'].copy(); Ly=d['depth_layer']; SD=d['side']; side=int(sys.argv[4])
 def info(i):
     ok=np.where(np.isfinite(G[i][:,0]))[0]; q=G[i][ok]

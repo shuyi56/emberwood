@@ -2,7 +2,8 @@ import numpy as np, matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot 
 from scipy.spatial import cKDTree
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse import coo_matrix
-E=np.load('eval.npz'); d=np.load('/tmp/v46j-locks.npz',allow_pickle=True); G=d['guides']; L=d['depth_layer']
+import sys
+E=np.load(sys.argv[2]); d=np.load(sys.argv[1],allow_pickle=True)  # GUIDES.npz EVAL.npz (from export_eval.py); G=d['guides']; L=d['depth_layer']
 gl=[g[np.isfinite(g[:,0])] for g in G]
 def fc(q):
     if len(q)<5: return False
