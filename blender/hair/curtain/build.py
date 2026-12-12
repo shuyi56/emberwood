@@ -550,13 +550,23 @@ CRESCENT_DUP = 0   # round 3 (John: "can you change thickness without growing mo
 # Chemical and Physical Behavior of Human Hair), so each strand covers half as much again (EXPERIMENTAL)
 CRESCENT_THICK = 1.5
 CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR = 13.0, 0.8
+# v46j locks (John: "show the render now, probably with boosting the density of these locks"): the crescents, locks and
+# the grey gathered under the lime are now in the guides (diag/john_locks, crescent_lock, gather_locks, mirror_locks,
+# merge_pair), so HAIR_BAKED=1 keeps the chest selection but leaves out the render-time roll and the 13 mm re-clump
+# (either would reshape what the guides already hold); the chest hair's roots are doubled once (v25's under-layer
+# doubling, CRESCENT_DUP) and its strands kept 1.5x thick, so the locks read as mass. The selection reaches the neck
+# locks, which end at z -94..-107 mm (CRESCENT_SEL_Z).
+BAKED = os.environ.get('HAIR_BAKED') == '1'
+CRESCENT_SEL_Z = -0.085
+if BAKED:
+    CRESCENT_DUP = int(os.environ.get('HAIR_BAKED_DUP', '1')); CRESCENT_PIECE_FACTOR = 0.0
 
 
 def _roll_sel(g):
     """v46j: a guide whose hair rolls: it falls in front of the back (y < CRESCENT_FRONT_Y_M at z -50 mm) and ends
     below the shoulder band."""
     j = np.where(g[:, 2] < -0.05)[0]
-    return len(j) > 0 and g[j[0], 1] < CRESCENT_FRONT_Y_M and g[-1, 2] < HYBRID_Z_M[0]
+    return len(j) > 0 and g[j[0], 1] < CRESCENT_FRONT_Y_M and g[-1, 2] < (CRESCENT_SEL_Z if BAKED else HYBRID_Z_M[0])
 
 HYBRID_Z_M = (-0.110, -0.050)   # round 2: John's circle ends at the shoulder line: the old look above -50 mm, the new below -110 (the shoulder top -63..-101, MEASURED)
 DEPTH = os.environ.get('HAIR_DEPTH') == '1'      # v10: fill each lock's depth (depth_fill)
@@ -885,7 +895,11 @@ def hair_layers(bpy, d, P=LAYERS):
                 pc_.inputs[kk].default_value = v
             Lk.new(sp_.outputs['Selection'], pc_.inputs[0]); Lk.new(nattr('cidx_roll', 'INT'), pc_.inputs['Guide Index'])
             Lk.new(pc_.outputs[0], rn.inputs[0]); Lk.new(nattr('roll_len'), rn.inputs['Roll Length'])   # round 4: per hair
-            jn_ = N.new('GeometryNodeJoinGeometry'); Lk.new(push_out(N, Lk, rn.outputs[0], mm), jn_.inputs[0])   # the roll sits on the chest
+            jn_ = N.new('GeometryNodeJoinGeometry')
+            if BAKED:       # the guides hold the crescents: no roll, no re-clump
+                Lk.new(push_out(N, Lk, sp_.outputs['Selection'], mm), jn_.inputs[0])
+            else:
+                Lk.new(push_out(N, Lk, rn.outputs[0], mm), jn_.inputs[0])   # the roll sits on the chest
             Lk.new(sp_.outputs['Inverted'], jn_.inputs[0])
             o = jn_.outputs[0]
         if PLAIN and 'section' in d:
@@ -1040,7 +1054,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, BAKED, CRESCENT_SEL_Z)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):
