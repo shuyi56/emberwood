@@ -231,6 +231,24 @@ def stage_guides(head, F, R, level, length_mm):
     return out, meta
 
 
+EAR_MESH = None                   # set in main from the head file's 'ears' (blender_head.py): the real ear meshes
+
+
+def ear_depth(X):
+    """Depth inside the ear (HH, > 0 inside). With the head's own ear meshes (EAR_MESH): along the nearest ear vertex's
+    normal, within 15 mm of the ear; otherwise ponytail_flow's ellipsoid (the creator export has no ear mesh)."""
+    X = np.atleast_2d(X)
+    if EAR_MESH is None:
+        import ponytail_flow as PF
+        return PF.ear_depth(X)
+    out = -np.ones(len(X))
+    for P, N, tree in EAR_MESH:
+        d, i = tree.query(X)
+        dep = ((P[i] - X) * N[i]).sum(1)
+        out = np.where(d < 15 * MM, np.maximum(out, dep), out)
+    return out
+
+
 def over_ear(base, sl):
     """The hair goes over the ear, not through it (John 2026-12-12, "ear probably": the side streak). The skin surface
     has no ear, so hair from above the ear hung plumb from z 0.71 at |x| 0.35 straight through the ear (ellipsoid out
@@ -238,13 +256,12 @@ def over_ear(base, sl):
     Each node inside the ear (plus EAR_CLEAR_MM) is moved straight out from the head's axis until it clears; below
     its first contact the hair keeps at least that radius (it hangs from the ear's rim, plumb); the moved stretch is
     smoothed over the bending length and cleared again, so it drapes over the ear in a curve, not a corner."""
-    import ponytail_flow as PF
     from scipy.ndimage import gaussian_filter1d
 
     def push(B):
         B = B.copy()
         v = B[:, :2] - np.array(SF.AXIS); r = np.linalg.norm(v, axis=1); v /= np.maximum(r, 1e-9)[:, None]
-        dep = PF.ear_depth(B)
+        dep = ear_depth(B)
         hit = np.where(dep > -EAR_CLEAR_MM * MM)[0]
         if not len(hit):
             return B, False
@@ -253,7 +270,7 @@ def over_ear(base, sl):
             for _ in range(20):
                 mid = 0.5 * (lo + hi)
                 q = np.r_[SF.AXIS[0] + mid * v[i, 0], SF.AXIS[1] + mid * v[i, 1], B[i, 2]]
-                if PF.ear_depth(q[None])[0] > -EAR_CLEAR_MM * MM:
+                if ear_depth(q[None])[0] > -EAR_CLEAR_MM * MM:
                     lo = mid
                 else:
                     hi = mid
@@ -415,8 +432,7 @@ def gauges(F, R, G, M, head):
                                    exit_deg_median=round(float(np.median([M[i]['exit'] for i in ii])), 1))
     inside = sum(int((surf.depth(g[1:][g[1:, 2] > 0.25]) > 0).sum()) for g in G)
     rep['nodes_inside_skin'] = inside
-    import ponytail_flow as PF
-    rep['nodes_inside_ear'] = int(sum((PF.ear_depth(g) > 0).sum() for g in G))
+    rep['nodes_inside_ear'] = int(sum((ear_depth(g) > 0).sum() for g in G))
     # tightest bend over the first 45 mm (radius from three points)
     rmin = []
     for g, m in zip(G, M):
@@ -514,6 +530,16 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     hk = SC.arr_key(SF.load_head(a.head))
+    import gzip
+    global EAR_MESH
+    hd_ = json.load(gzip.open(a.head))
+    if 'ears' in hd_:
+        from scipy.spatial import cKDTree
+        EAR_MESH = []
+        for e in hd_['ears']:
+            P = np.array(e['p'], float).reshape(-1, 3); N = np.array(e['n'], float).reshape(-1, 3)
+            EAR_MESH.append((P, N, cKDTree(P)))
+        hk = (hk, SC.arr_key(*[m[0] for m in EAR_MESH]))
     F = SC.cached(cache, 'scalp', (hk, SC.file_key(SF.__file__)), lambda: stage_scalp(a.head))
     R = SC.cached(cache, 'roots', (hk, SC.arr_key(F['P'], F['density']), GUIDE_MM, SC.src_key(inspect.getsource(stage_roots))),
                   lambda: stage_roots(F))
