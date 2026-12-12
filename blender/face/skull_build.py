@@ -194,7 +194,7 @@ def build_skin(bone):
     """step 2: the creator-derived reference head warped onto the bone through the depth pegs and the feature rules
     (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
     t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
-    return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carF=t['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
+    return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carU=w['carU'], carF=t['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
 
 
 IRIS = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]]      # the Warden's violet iris, rim to pupil (blender/warden/warden.py M_EYE)
@@ -240,7 +240,9 @@ def scene(bone, eye, skin=None, colour=False):
         for name, V, F in (('skin', skin['V'], skin['F']), ('caruncle', skin['carV'], skin['carF'])):
             ob = mesh_object(name, to_b(V + SHIFT), F)
             if colour and name == 'skin': set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55))
-            elif colour: ob.data.materials.append(material('caruncle pink', tuple(lin([0.78, 0.40, 0.38])), 0.35))
+            elif colour:      # (the caruncle's body pink, the plica pale over the white: the approved eye build's two colours, by the tint U)
+                tU = np.asarray(skin['carU'], float); tU = tU * tU * (3 - 2 * tU)
+                set_vcol(ob, lin(np.array([0.78, 0.40, 0.38])[None] * (1 - tU[:, None]) + np.array([0.80, 0.64, 0.60])[None] * tU[:, None])); ob.data.materials.append(vcol_material('caruncle paint', 0.35))
             else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     if colour:

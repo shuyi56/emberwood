@@ -219,8 +219,12 @@ def feature_pairs(T1, L, J):
     a = T1['al'].copy(); a[0] = TM.ALAR / 2; out.append(('alare', T1['al'], a))
     c = T1['ch'].copy(); c[0] = MOUTH_W / 2; c[1] = M['stomion'][1]; out.append(('cheilion', T1['ch'], c))
     s = T1['sto'].copy(); s[1] = M['stomion'][1]; out.append(('stomion', T1['sto'], s))
-    e = T1['en'].copy(); e[0] = d[0] + EN_OFF; out.append(('endocanthion', T1['en'], e))
-    x = T1['ex'].copy(); x[0] = ek[0] - EX_OFF; out.append(('exocanthion', T1['ex'], x))
+    # the canthi: the WHOLE lid margin stretched evenly between the two targets. Moving only the two corner points
+    # (rounds 1 to 3) dragged the inner corner 4 mm into a narrow beak and tore the caruncle's seat (John 2026-12-11, third
+    # correction of the caruncle: its visible width was 0.30 of the opening against the approved 0.19)
+    xe, xx = d[0] + EN_OFF, ek[0] - EX_OFF; a0, a1 = T1['en'][0], T1['ex'][0]
+    for i, q in enumerate(T1['loop']):
+        tq = q.copy(); tq[0] = xe + (q[0] - a0) / (a1 - a0) * (xx - xe); out.append(('lid margin %d' % i, q, tq))
     return out
 
 
@@ -229,6 +233,8 @@ def warp(t, cp):
     L, _ = SL.landmarks(); J = SS.mandible_landmarks(L)
     m1 = tps_fit(cp['S'], cp['D']); V1 = tps_apply(m1, t['V'])
     T0 = template_landmarks(t); T1 = {k: tps_apply(m1, v[None])[0] for k, v in T0.items()}
+    Eb = np.sort(np.r_[t['F'][:, [0, 1]], t['F'][:, [1, 2]], t['F'][:, [2, 0]]], 1); ub, cb = np.unique(Eb, axis=0, return_counts=True); bv = np.unique(ub[cb == 1]); bv = bv[t['V'][bv, 0] > 5]
+    bv = bv[np.argsort(np.arctan2(t['V'][bv, 1] - t['V'][bv, 1].mean(), t['V'][bv, 0] - t['V'][bv, 0].mean()))][::12]; T1['loop'] = V1[bv]
     fp = feature_pairs(T1, L, J)
     S2 = [cp['D']]; D2 = [cp['D']]
     for name, a, b in fp:
@@ -238,11 +244,11 @@ def warp(t, cp):
     V2 = tps_apply(m2, V1)
     ball = tps_apply(m2, tps_apply(m1, t['ballV'])); car = tps_apply(m2, tps_apply(m1, t['carV']))
     feats = np.array([(n, *np.round(a, 2), *np.round(b, 2)) for n, a, b in fp], dtype=object)
-    V3, seat = seat_eyes(V2, t['F'], L)      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
+    V3, seat = seat_eyes(V2, t['F'], L); Vseat = V3.copy()      # (the lids laid on our eyeball: John 2026-12-11 "seat the eyeballs")
     col = recolour_lips(t['col'], V3, t['F'], None); red = np.zeros(len(V3))
     if SCULPT_LIPS: V3, lips = sculpt_lips(V3, t['F'], L, J); seat['lips'] = lips; red = sculpt_lips.red; col = recolour_lips(t['col'], V3, t['F'], red)
     col = smooth_skin_paint(strip_makeup(col, V3, t['F'], L, red), V3, t['F'], red)
-    car, carU = seat_caruncle(t['carV'], t['centre'], TEMPLATE_BALL_R, car, V3, t['F'], L, VT=t['V']); seat['caruncle'] = seat_caruncle.report
+    car, carU = ride_caruncle(t['carV'], car, V2, Vseat, t['V'], t['F'], L); seat['caruncle'] = ride_caruncle.report
     return dict(V=V3, Vunseated=V2, ballV=ball, carV=car, feats=feats, seat=np.array(json.dumps(seat)), col=col, carU=carU)
 
 
@@ -380,6 +386,40 @@ SKIN_PASSES = 60     # smoothing passes over the creator's skin paint (each abou
 TEMPLATE_BALL_R = 14.041963626514313   # the creator eye's ball radius (reference_head_v32b.npz 'radius')
 CAR_TUCK = 0.4       # the caruncle kept this far behind the lid skin where it would stand in front of it, mm (the approved
                      # eye build's value, creator_caruncle_fit.py CAR_TUCK)
+
+
+def ride_caruncle(cT, cW, V2, Vs, VT, F, L):
+    """the caruncle and plica on our eyeball, without reprojecting point by point (round 2 did that and tore the piece
+    into strips). Across the face (x, y) each point is where the two warps put it, so it follows the lids. In depth it is
+    a smooth blend of two rules, by where the point lies:
+      the body (medial, in the lacrimal lake beside the ball): its depth against the lids' inner corner, as approved
+      the plica (lateral, on the ball): its own standoff over the approved ball, put over ours (creator_caruncle_fit.py)
+    Our ball is 24.2 mm against the creator's 28, so its medial edge lies 3 to 5 mm lateral of the inner corner: the body
+    fills that gap (anatomy: the caruncle sits in the lacus lacrimalis medial to the globe, the plica on the globe).
+    The tint U (0 the body, 1 the plica's free edge) is rebuilt from the approved piece's medial-to-lateral position
+    (PROVISIONAL: the creator's own U was lost in the 2026-12-11 cleanup)"""
+    _, ec = TS.eyeballs(L); out = cW.copy(); U = np.zeros(len(cW)); rep = {}; ss = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1))
+    Eb = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ub, cb = np.unique(Eb, axis=0, return_counts=True); bv = np.unique(ub[cb == 1])
+    ctT = np.array(T_SHIFT) + [0, 0, -15.344469]      # the approved ball's centre (reference_head_v32b.npz 'centre')
+    def corner(VV, sx):      # the lids' inner corner: its x, and the margin's median depth within 2.5 mm of it
+        B = VV[bv]; B = B[B[:, 0] * sx > 5]; x0 = (B[:, 0] * sx).min(); return x0, float(np.median(B[B[:, 0] * sx < x0 + 2.5, 2]))
+    for sx in (1, -1):
+        side = cW[:, 0] * sx > 0; c = ec * [sx, 1, 1]; ct = ctT * [sx, 1, 1]; P = cW[side].copy(); T = cT[side]
+        x0T, zcT = corner(VT, sx); x0, zc = corner(Vs, sx)
+        rhoT = np.hypot(T[:, 0] - ct[0], T[:, 1] - ct[1]); so = T[:, 2] - (ct[2] + np.sqrt(np.maximum(TEMPLATE_BALL_R ** 2 - rhoT ** 2, 0)))
+        rho = np.hypot(P[:, 0] - c[0], P[:, 1] - c[1]); z_ball = c[2] + np.sqrt(np.maximum(GLOBE_R ** 2 - rho ** 2, 0)) + np.maximum(so, PLICA_GAP)
+        z_body = zc + (T[:, 2] - zcT)
+        u = np.clip((T[:, 0] * sx - x0T - 2.0) / 2.5, 0, 1)      # (approved: visible from the corner 4.5 mm out; body the first 2, plica the rest)
+        wb = np.maximum(1 - ss((u - 0.1) / 0.6), ss((rho - (GLOBE_R - 3.0)) / 2.5))      # (body rule medially, and wherever the ball's edge is near)
+        P[:, 2] = np.maximum(z_body * wb + z_ball * (1 - wb), np.where(rho < GLOBE_R, c[2] + np.sqrt(np.maximum(GLOBE_R ** 2 - rho ** 2, 0)) + PLICA_GAP, -1e9))
+        out[side] = P; U[side] = u
+        over = rho < GLOBE_R - 1.0; sob = P[over, 2] - (c[2] + np.sqrt(GLOBE_R ** 2 - rho[over] ** 2))
+        rep['right' if sx > 0 else 'left'] = dict(over_ball_share=round(float(over.mean()), 2), over_ball_standoff_median=round(float(np.median(sob)), 2) if over.any() else None, corner_x=round(float(x0), 2), corner_z=round(zc, 2))
+    ride_caruncle.report = rep
+    return out, U
+
+
+PLICA_GAP = 0.15     # PROVISIONAL: the plica's least standoff over the globe, mm (the approved build's least was 0.03, its median 0.35)
 
 
 def seat_caruncle(cT, ctT, rT, cW, V, F, L, VT=None):
@@ -542,7 +582,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, SKIN_PASSES, CAR_TUCK, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, seat_caruncle, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, SKIN_PASSES, PLICA_GAP, MAKEUP_FILL, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, recolour_lips, smooth_skin_paint, strip_makeup, ride_caruncle, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
