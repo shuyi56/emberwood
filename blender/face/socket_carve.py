@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The nose side of the eye socket carved (John 2026-12-12: "read more about the eye and eye socket and how it's carved
-and seated", chose the clay preview). EXPERIMENTAL preview: not wired into guide_face.py.
+and seated", chose the clay preview). A stage of guide_face.py (guide-socket) since John accepted the preview ("in a good way"). Depths are EXPERIMENTAL.
 
 Reading and measured gaps: docs/face/eye-socket-seating.md. The ball is seated to the sources; the inner corner is
 7.25 mm from the medial wall (Stephan and Davidson 2008: 4.8 mm) and stands at the cornea's depth although the tendon's
