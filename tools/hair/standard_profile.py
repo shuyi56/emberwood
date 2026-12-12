@@ -43,9 +43,14 @@ BRUSH_R_MM = 19.0                 # EXPERIMENTAL (as groom.py): a 1.5 in round b
 LEVELS = {'natural': 0, 'half_off_base': 1, 'on_base': 2}    # k in T = T_nat + k r [Zoltan, eHair]
 LIFT_ZONE_NZ = (0.25, 0.5)        # DRAFT: natural below, full lift above (skin normal z)
 SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM = 2.5, 45.0, 5.0   # 2.5 mm steps over the set, then 5 mm
-HANG_NZ = 0.2                     # the walk leaves the skin and hangs plumb where the skin turns under
+HANG_NZ = 0.0                     # the walk leaves the skin and hangs where the skin faces down: contact can only push
+                                  # outward, so past the widest point (normal z < 0) gravity pulls the hair off the skin
+                                  # (round 1 left at n_z 0.2, above the widest point)
+HANG_BEND_MM = 15.0               # the hang's turn is smoothed over this (Gaussian sigma): a hair turns from the skin to
+                                  # plumb over about its bending length, 45 mm (groom.py; GWB12 about 5 cm), not in a corner
 END_Z = -0.36                     # MEASURED (part_lift NAT_END_Z): the shoulder's top; guides are cut there
 CLEAR_MM = 1.0
+ARC_SOFT_MM = 5.0                 # TOOL: the soft step in lambda's order test (mm of course)
 # The standard part and comb (the natural part's rule, part_lift.natural_starts, NAT_AROUND on): each hair is pushed
 # away from a centre part round the head and down, behind the crown it is combed back, and hair rooted in front of the
 # ear keeps going round until it is past the face's edge, so it falls beside the face, not over it.
@@ -55,7 +60,9 @@ BACK_PUSH = 0.6                   # DRAFT (part_lift): behind the crown, the pus
 FACE_TH = 0.95                    # DRAFT (part_lift NAT_FACE_TH): rad round the head, the face's edge
 FACE_SPREAD = 0.9                 # DRAFT: the band behind the face's edge the front hair fans over, rad (0.95 to 1.85:
                                   # to just behind the ear at 1.57), in root order (no crossing, as lambda)
-COMB_IN_MM = 12.0                 # DRAFT: the root's growth direction handed over to the comb over this length
+COMB_IN_MM = 12.0                 # (unused since the turn limit; kept for old cache keys)
+TURN_R_MM = 19.0                  # EXPERIMENTAL: the tightest turn the comb gives a hair off its growth direction, the round
+                                  # brush's radius (BRUSH_R_MM, the lift's own bend limit)
 SMOOTH_MM = 6.0                   # TOOL: path smoothing (Gaussian, mm); well under the 45 mm bending length
 SMOOTH_IN_MM = 8.0                # TOOL: the smoothing grows in over this, so the root keeps its exit direction
 
@@ -139,6 +146,7 @@ def stage_guides(head, F, R, level, length_mm):
         base, nrm = [q], [R['N'][k]]
         s = 0.0
         hanging = False
+        dcur = None
         while s < length_mm:
             if not hanging:
                 _, j = tree.query(q, k=6)
@@ -150,10 +158,20 @@ def stage_guides(head, F, R, level, length_mm):
                 pw = side * PART_PUSH * wl * (1 - SF.sm(th_t, th_t + 0.3, np.array([abs(thq)]))[0] * ra)
                 comb = np.array([pw * tx, pw * ty + BACK_PUSH * (1 - wl), -1.0])
                 comb /= np.linalg.norm(comb)
-                c = SF.sm(0.0, COMB_IN_MM, np.array([s]))[0]
-                d = (1 - c) * g / max(np.linalg.norm(g), 1e-9) + c * comb
-                d = d - (d @ nq) * nq
-                d /= max(np.linalg.norm(d), 1e-9)
+                # the comb turns the hair from its growth direction no tighter than TURN_R_MM (round 1 blended the
+                # two over COMB_IN_MM: up to 90 degrees in 12 mm, 25 degrees between the first two 2.5 mm steps)
+                tgt = comb - (comb @ nq) * nq
+                tgt /= max(np.linalg.norm(tgt), 1e-9)
+                if dcur is None:
+                    dcur = g - (g @ nq) * nq
+                    dcur /= max(np.linalg.norm(dcur), 1e-9)
+                dcur = dcur - (dcur @ nq) * nq
+                dcur /= max(np.linalg.norm(dcur), 1e-9)
+                ang = np.arccos(np.clip(dcur @ tgt, -1, 1))
+                if ang > 1e-6:
+                    t_ = min(1.0, (1.0 / TURN_R_MM) / ang)
+                    dcur = np.sin((1 - t_) * ang) / np.sin(ang) * dcur + np.sin(t_ * ang) / np.sin(ang) * tgt
+                d = dcur / max(np.linalg.norm(dcur), 1e-9)
                 q2 = q + d * MM
                 U = SF.unit(q2 - SF.CENTRE)
                 q2 = surf.point(U[None])[0]
@@ -177,6 +195,14 @@ def stage_guides(head, F, R, level, length_mm):
         bs = gaussian_filter1d(base, SMOOTH_MM, axis=0, mode='nearest')
         a = SF.sm(0.0, SMOOTH_IN_MM, sl)[:, None]
         base = (1 - a) * base + a * bs
+        jh = np.where(np.r_[[False], np.linalg.norm(np.diff(base[:, :2], axis=0), axis=1) < 0.05 * MM])[0]
+        if len(jh):                                  # the turn into the hang, over the bending length
+            s_h = sl[jh[0]]
+            bh = gaussian_filter1d(base, HANG_BEND_MM, axis=0, mode='nearest')
+            ah = (SF.sm(s_h - 3 * HANG_BEND_MM, s_h - HANG_BEND_MM, sl) * (1 - SF.sm(s_h + 3 * HANG_BEND_MM, s_h + 5 * HANG_BEND_MM, sl))
+                  * SF.sm(0.0, 2 * HANG_BEND_MM, sl))[:, None]     # (the root keeps its own course: a hang that starts
+                                                                          #  at the root bent it in its first 5 mm, 638 kinks)
+            base = (1 - ah) * base + ah * bh
         nrm = SF.unit((1 - a) * nrm + a * gaussian_filter1d(nrm, SMOOTH_MM, axis=0, mode='nearest'))
         h = (1 - w) * lift_curve(sl, Tn, Ln) + w * lift_curve(sl, Ts, Ls)
         X = base + nrm * (h * MM)[:, None]
@@ -216,29 +242,51 @@ def stage_stack(head, G, M, level, hpg):
     arc = np.concatenate([m['s'] for m in M]); wsh = np.concatenate([m['w'] * m['shape_s'] for m in M])
     tree = cKDTree(C)
     T = np.zeros(len(C)); lam = np.zeros(len(C)); lift = np.zeros(len(C))
-    for i, nb in enumerate(tree.query_ball_point(C, SFD.R_MM * MM)):
+    # smooth kernels (round 1 counted guides in a disc: lambda came in steps of one guide, 321 bends under 5 mm):
+    # each neighbour guide counts by a Gaussian of its nearest node's distance (R_MM), and lies under this one by a
+    # sigmoid of how much shorter its course to here is (ARC_SOFT_MM); T from the same weights (effective width
+    # R sqrt(pi)); the lift under a node is the lift of the hair under it, weighted the same way
+    Rk = SFD.R_MM * MM
+    for i, nb in enumerate(tree.query_ball_point(C, 2.5 * Rk)):
         nb = np.asarray(nb); g = gid[nb]
-        first, wmax = {}, {}
-        for gg, aa, ww in zip(g, arc[nb], wsh[nb]):
-            if aa < first.get(gg, 1e9):
-                first[gg] = aa; wmax[gg] = ww
-        n = len(first)
-        T[i] = n * hpg / (2 * SFD.R_MM) * SFD.A_HAIR_MM2 / SFD.PACKING
-        under = [gg for gg, aa in first.items() if gg != gid[i] and aa < arc[i]]
-        lam[i] = len(under) / max(n - 1, 1)
-        lift[i] = max([wmax[gg] for gg in under] + [wsh[i]])
+        d = np.linalg.norm(C[nb] - C[i], axis=1)
+        o = np.lexsort((d, g)); g, d2, nbo = g[o], d[o], nb[o]
+        first = np.r_[True, g[1:] != g[:-1]]
+        g, d2, nbo = g[first], d2[first], nbo[first]
+        wd = np.exp(-(d2 / Rk) ** 2)
+        T[i] = wd.sum() * hpg / (SFD.R_MM * np.sqrt(np.pi)) * SFD.A_HAIR_MM2 / SFD.PACKING
+        oth = g != gid[i]
+        sig = 1 / (1 + np.exp(-(arc[i] - arc[nbo]) / ARC_SOFT_MM))
+        ww = wd * sig * oth
+        lam[i] = ww.sum() / max((wd * oth).sum(), 1e-9)
+        lift[i] = (ww * wsh[nbo]).sum() / max(ww.sum(), 1e-9)      # the lift of the hair under it
     out, meta = [], []
     st = np.r_[0, np.cumsum([len(m['s']) for m in M])]
     for k, m in enumerate(M):
         a, b = st[k], st[k + 1]
-        h = gaussian_filter1d(lam[a:b] * T[a:b], 2.0, mode='nearest') + k_lift * gaussian_filter1d(lift[a:b], 2.0, mode='nearest')
+        h_stack = gaussian_filter1d(lam[a:b] * T[a:b], 2.0, mode='nearest')
+        h_under = k_lift * gaussian_filter1d(lift[a:b], 2.0, mode='nearest')    # riding on lifted hair under it
+        h_own = k_lift * wsh[a:b]                                               # its own lift, on the level's curve
+        h = h_stack + np.maximum(h_under, h_own)
+        # a root cannot rise steeper than it leaves the skin: its exit angle, or its level's styled angle where its
+        # root is lifted (round 1: temple hair over lifted roots rose 11 mm within a few mm of its own root, a loop)
+        Ts, Ls = level_TL(level, m['exit'])
+        ang = (1 - m['w']) * m['exit'] + m['w'] * (np.degrees(np.arctan(2 * Ts / Ls)) if LEVELS[level] else m['exit'])
+        # the rise from the root is the guidelines' curve: it leaves at ang and reaches the stack's height Hs over
+        # L = 2 Hs / tan(ang), tangent there (round 2 capped h at s tan(ang): a straight ramp, then flat, a corner)
+        near = m['s'] <= 30.0
+        Hs = max(float((h_stack + h_under)[near].max()) if near.any() else 0.0, CLEAR_MM)
+        L = 2 * Hs / np.tan(np.radians(ang))
+        rho = lift_curve(m['s'], 1.0, L)
+        h = h_stack * rho + np.maximum(h_under * rho, h_own)
         h[0] = 0.0
         X = m['course'] + m['course_n'] * (h * MM)[:, None]
         hd = X[:, 2] > 0.2
         dep = np.zeros(len(X)); dep[hd] = surf.depth(X[hd])
-        bad = dep > -CLEAR_MM * MM; bad[0] = False
+        clr = CLEAR_MM * rho * MM                     # the clearance grows in along the same curve
+        bad = dep > -clr; bad[0] = False
         if bad.any():
-            X[bad] += SF.unit(X[bad] - SF.CENTRE) * (dep[bad] + CLEAR_MM * MM)[:, None]
+            X[bad] += SF.unit(X[bad] - SF.CENTRE) * (dep[bad] + clr[bad])[:, None]
         out.append(X)
         mm = dict(m); mm.update(h=h, lam=lam[a:b], T_here=T[a:b], lift=lift[a:b]); meta.append(mm)
     return out, meta
@@ -377,15 +425,15 @@ def main():
     R = SC.cached(cache, 'roots', (hk, SC.arr_key(F['P'], F['density']), GUIDE_MM, SC.src_key(inspect.getsource(stage_roots))),
                   lambda: stage_roots(F))
     G, M = SC.cached(cache, 'guides', (hk, SC.arr_key(R['P']), a.level, a.length_mm, T_NAT_MM, BRUSH_R_MM, LIFT_ZONE_NZ,
-                                        SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM, HANG_NZ, END_Z,
+                                        SEG_NEAR_MM, NEAR_MM, SEG_FAR_MM, HANG_NZ, HANG_BEND_MM, END_Z,
                                         SC.src_key(inspect.getsource(stage_guides)), SC.src_key(inspect.getsource(lift_curve)),
                                         SC.src_key(inspect.getsource(level_TL)), PART_PUSH, PART_BACK, BACK_PUSH, FACE_TH, FACE_SPREAD,
-                                        COMB_IN_MM, SMOOTH_MM, SMOOTH_IN_MM, CLEAR_MM),
+                                        COMB_IN_MM, TURN_R_MM, SMOOTH_MM, SMOOTH_IN_MM, CLEAR_MM),
                      lambda: stage_guides(a.head, F, R, a.level, a.length_mm))
     if a.lay == 'stack':
         tot = float((F['density'] * F['area']).sum() * (SF.HH_MM / 10) ** 2)
         hpg = tot / len(G)
-        G, M = SC.cached(cache, 'stack', (SC.arr_key(*G), a.level, round(hpg, 3), SC.src_key(inspect.getsource(stage_stack)),
+        G, M = SC.cached(cache, 'stack', (SC.arr_key(*G), a.level, round(hpg, 3), SC.src_key(inspect.getsource(stage_stack)), ARC_SOFT_MM,
                                           SC.file_key(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack_field.py'))),
                          lambda: stage_stack(a.head, G, M, a.level, hpg))
     rep = gauges(F, R, G, M, a.head)
