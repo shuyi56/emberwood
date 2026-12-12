@@ -50,12 +50,21 @@ The order matters: Duplicate or Interpolate first, then Trim, Clump, Noise and P
 - **Interpolate keeps the points' roots.** Use it to restyle hair that already exists (no new hair) by passing the
   existing roots as the points.
 
+- **Group by lock, not only by part** (curtain bangs v46j, `docs/hair/curtain-bangs-lessons.md` section 4). When the guides
+  carry locks that end in different places, a child blended from its 4 nearest roots ends between locks (tips a median
+  80 mm apart there). Give each guide its lock (tips within 3 mm, at least 5) as the Group ID, and give each child the
+  lock of one guide at its root.
+- **Diagnose on evaluated hair**: build the scene and read the evaluated curves (`curtain/volume/diag/ends/export_eval.py`),
+  then compare the rendered tips and section cuts against the guides.
+
 ### Clump Hair Curves
 
 - `Guide Distance` is the clump size. `Factor` is how far hairs pull in: two levels together should pull about 0.65
   at the tip. 0.6 then 0.5 made one 5 mm strand (b51); 0.35 then 0.45 at 12 mm and 4.5 mm worked.
 - `Shape` 0.5 or more keeps roots loose and gathers toward the tip.
 - `Tip Spread` keeps a clump's tips from meeting at one point.
+- **Lock ends (curtain bangs V3):** Tip Spread 1.1 mm, Shape 1.0, Distance Falloff 6.5 mm and Threshold 3 mm, one clump
+  centre per guide lock, factor raised only below the shoulder. This gives pointed pieces with soft edges and sides.
 - **`Preserve Length` off.** On, a hair pulled sideways buckles into a zigzag, which read as braids at the temple
   (b04 to b06).
 - **`Existing Guide Map` on after Interpolate.** It clumps to the interpolation's own guides, which respect the
@@ -98,9 +107,15 @@ The order matters: Duplicate or Interpolate first, then Trim, Clump, Noise and P
 - Use a real shaft: 80 um, radius 0.04 mm. At 0.11 mm (b43 to b46) locks read as paper; at 0.09 mm an 80k-hair
   inner layer covered the side of the head 2.25 times over (b12). Loose wisps and the bun at 0.09 mm are fine.
 
+### Roll Hair Curves
+
+- It coils each hair from the tip, and it lifted chest ends 60 to 130 mm (curtain bangs v46j). A 200 mm / 65 mm roll
+  curled the hair back up to the shoulder. It makes curls, not crescents: draw crescents into the guides. With
+  Subdivision 1 it ran out of memory, so use 0, and roll only the selected curves (Separate Geometry first).
+
 ### Other bundled groups we have not needed yet
 
-Blend, Displace, Shrinkwrap, Smooth, Straighten, Curl, Braid, Roll, Rotate, Redistribute Curve Points, Restore
+Blend, Displace, Shrinkwrap, Smooth, Straighten, Curl, Braid, Rotate, Redistribute Curve Points, Restore
 Curve Segment Length, Attach Hair Curves to Surface and Generate Hair Curves. List them, with their inputs, from
 the asset file:
 
