@@ -1,7 +1,7 @@
 """The standard hair profile: standard roots and standard lift, drawn as guide hairs (lines) on the clay head.
 
     python3 tools/hair/standard_profile.py HEAD.json.gz OUT [--level half_off_base|on_base|natural] [--quick]
-                                           [--cache DIR] [--length-mm 250]
+                                           [--cache DIR] [--length-mm 300]
 
 Every hairstyle starts from this profile (guidelines: docs/hair/standard-profile.md). Nothing is solved or rendered
 as hair: the guides are the scalp field's growth, leaving each root at its exit angle and rising onto the lift curve,
@@ -48,7 +48,7 @@ HANG_NZ = 0.0                     # the walk leaves the skin and hangs where the
                                   # (round 1 left at n_z 0.2, above the widest point)
 HANG_BEND_MM = 15.0               # the hang's turn is smoothed over this (Gaussian sigma): a hair turns from the skin to
                                   # plumb over about its bending length, 45 mm (groom.py; GWB12 about 5 cm), not in a corner
-END_Z = -0.36                     # MEASURED (part_lift NAT_END_Z): the shoulder's top; guides are cut there
+END_Z = -0.41                     # JOHN 2026-12-12 "increase the length slightly": 11 mm below the shoulder top (part_lift NAT_END_Z -0.36, MEASURED)
 CLEAR_MM = 1.0
 SPREAD_K = 0.7                    # DRAFT: how far packing pressure evens the hanging hair round the head (1: fully even)
 ARC_SOFT_MM = 5.0                 # TOOL: the soft step in lambda's order test (mm of course)
@@ -461,7 +461,7 @@ def main():
     ap.add_argument('--level', default='half_off_base', choices=list(LEVELS))
     ap.add_argument('--quick', action='store_true')
     ap.add_argument('--cache', default=None)
-    ap.add_argument('--length-mm', type=float, default=250.0)
+    ap.add_argument('--length-mm', type=float, default=300.0)
     ap.add_argument('--lay', default='stack', choices=('stack', 'curve'),
                     help='stack: heights from the stack (lambda x T, the default); curve: the first fixed lift curve')
     a = ap.parse_args()
