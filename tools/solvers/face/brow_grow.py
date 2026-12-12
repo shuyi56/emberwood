@@ -1,0 +1,30 @@
+"""Brow hairs grown along the v49 field (render of the guides). EXPERIMENTAL counts and lengths: 450 hairs per brow
+(about 190/cm2 over the 2.4 cm2 brow), visible length 5 mm at the head, 8 mm in the body, 6.5 mm at the tail, roots
+denser low in the brow; exit flat (PMC5561712: 'as flat as possible'), lifted 0.06-0.3 mm off the skin."""
+import json, numpy as np, math
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__file__),'brow_field_red.py')).read().split("for s0 in np.arange(2.0")[0])
+from scipy.spatial import cKDTree as _KD
+_SV = np.array([(a_, b_) for a_ in np.linspace(0, Ltot, 240) for b_ in np.linspace(0, 1, 25)])
+_XYZ = np.array([to3d(a_, b_) for a_, b_ in _SV]); _kd = _KD(_XYZ)
+def field_dir(p):
+    s, v = _SV[_kd.query(p)[1]]; v = float(np.clip(v, 0.04, 0.96)); s = float(np.clip(s, 0.3, Ltot - 0.3))
+    es = to3d(s + 0.2, v) - to3d(s - 0.2, v); es /= np.linalg.norm(es)
+    ev = to3d(s, v + 0.04) - to3d(s, v - 0.04); ev -= (ev @ es) * es; ev /= np.linalg.norm(ev)
+    nn = project(p)[1]; up = np.cross(nn, np.array([1.0, 0, 0])); up = up if up[1] > 0 else -up; up /= np.linalg.norm(up)
+    a = math.radians(body_angle(s)); dl = math.cos(a) * es - math.sin(a) * ev
+    w = 1 - ss(5.0, 10.0, s); d = w * up + (1 - w) * dl; d -= (d @ nn) * nn; return d / np.linalg.norm(d)
+def trace_len(p, Lh, n=12):
+    out = [p]
+    for _ in range(n): out.append(project(out[-1] + field_dir(out[-1]) * Lh / n)[0])
+    return out
+rng = np.random.default_rng(3); hairs = []
+while len(hairs) < 450:
+    s0 = rng.uniform(1.5, Ltot * 0.98); v0 = rng.uniform(0.02, 0.98)
+    if rng.uniform() > 0.55 + 0.45 * v0: continue          # denser low in the brow
+    Lh = float(np.interp(s0 / Ltot, [0, 0.12, 0.35, 0.8, 1], [5, 5.5, 8, 7, 5.5])) * rng.uniform(0.85, 1.1)
+    P3 = trace_len(to3d(s0, v0), Lh); pts = []
+    for k, q0 in enumerate(P3):
+        t = k / (len(P3) - 1); q, nn = project(q0)
+        lift = 0.06 + 0.25 * math.sin(math.pi * t ** 0.7) * (1 - 0.3 * t); pts.append(((q + lift * nn) * MM).tolist())
+    hairs.append(pts)
+json.dump(hairs, open('hairs_v49.json', 'w')); print(len(hairs), 'hairs')
