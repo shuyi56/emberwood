@@ -1157,7 +1157,11 @@ def line_follow(S, sdf, line):
             kep = np.exp(-0.5 * (kp / sgp) ** 2); kep /= kep.max()
             for _ in range(CURL_RELAX):
                 d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
-                pu = g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                # v45p (John: "very slightly more hold"): the grey stands GREY_HOLD_MM further off the chest than the
+                # clearance, eased in over the set length (HANG set_mm, 45 mm) below the reference height, as a lock
+                # held by its set rests on a thin cushion instead of lying flat on the skin
+                hz = np.clip(np.r_[0, np.cumsum(np.linalg.norm(np.diff(Xn[k0:], axis=0), axis=1))] * MMS / HANG['set_mm'], 0, 1)
+                pu = g_ * np.maximum((HANG['clear_mm'] + GREY_HOLD_MM * hz) * MM - d_, 0.0)[:, None]
                 if not pu.any():
                     break
                 pp = np.pad(pu, ((len(kp) // 2, len(kp) // 2), (0, 0)), mode='edge')
@@ -1460,6 +1464,7 @@ LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' t
 LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
 LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
+GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
 LINE_MODE = 'shift'   # v45n: 'shift' moves the band in whole (keeps its trapezoid); 'scale' is v45m's fan
 LINE_FOLLOW = True   # v45m: the grey follows John's drawn line (john_line_v45l.json), mirrored
 LINE_REF_Z_MM = -10.0   # where the drawn line leaves the neck's side (|x| 87-89 from z 78 down to here)
@@ -1817,7 +1822,7 @@ def main():
                 t1 = time.time()
                 ln = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'john_line_v45l.json')))
                 lf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX, LINE_MODE]
+                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX, LINE_MODE, GREY_HOLD_MM, HANG['set_mm']]
                 LF_ = SC.cached(a.cache, 'line_follow', fkey, lambda: line_follow({i: S[i] for i in lf}, sdf, (ln['x_mm'], ln['z_mm'])))
                 for i, ps in LF_[0].items():
                     S[i] = ps

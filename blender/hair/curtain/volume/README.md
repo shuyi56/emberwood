@@ -848,3 +848,11 @@ Measured: the cross-over cut put every outer bang tip on one straight line (|x| 
 by -21..+21 mm, drawn from its root, so the mean length is kept. 43 mm is the spread of the bang's ends on curtain.jpg
 (measured in h75). After the cut the spread is 8.4 mm sd (p10/p90 -11/+12) and at most 39% of the tips fall in one band.
 Grey bends under 12 mm went 60 -> 50, with 0 points inside the body.
+
+## v45p: very slightly more hold on the grey
+
+John: "very slightly more hold". A set lock rests on a thin cushion instead of lying flat. Below the collar the grey
+now stands GREY_HOLD_MM = 4 mm further off the chest than the clearance. That is a little over half a hair layer
+(BANG_THICK_MM 6.6). The extra standoff eases in over the set length (HANG set_mm, 45 mm) and the push is spread along
+the strand. Results: grey on the chest moved 3.9 mm forward (y p50 -73.6 -> -77.8), tight bends went 50 -> 47, and
+0 points are inside the body. EXPERIMENTAL value.
