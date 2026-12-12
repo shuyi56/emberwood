@@ -45,6 +45,11 @@ P = dict(
     furrow_wave=0.38, furrow_from=0.62, furrow_to=0.92,          # PROVISIONAL: spacing (mm) and the zone (0 margin, 1 root)
     ruff_w=0.16, ruff_scallop=0.07,             # PROVISIONAL: the ruff's width and its scallop, mm
     fleck_n=6, fleck_r=0.09,                    # PROVISIONAL: a few pigment spots
+    limbus_wobble=0.12, zone_warp=0.035,        # PROVISIONAL: how far the limbal ring's radius wanders (mm) and the zones' warp (of s)
+    crypt_dark=0.0, furrow_dark=0.0, fleck_dark=0.0,   # John 2026-12-12 "474 patterns were better": 474 had no crypts, furrows or flecks; off
+    fibre_amp=0.12,                             # stroma strand contrast: render 474 measured 2.7 to 5 % round the iris, 476 6 to 10 %
+    white_amt=0.75, white_out=0.3,              # PROVISIONAL: how white a crest turns inside the fine field, and outside it (as a share)
+    white_tone=[228, 218, 242],                 # PROVISIONAL: the trabeculae's pale lavender-white (sRGB)
     warp=0.12, crypt_warp=0.16,                 # PROVISIONAL: domain-warp amplitudes, mm
     seed=11,
 )
@@ -135,6 +140,12 @@ def build(p=None, palette=None):
     fib = gabor(Xw, Zw, rng, p['fibre_density'], p['fibre_wave'], p['fibre_len'], p['fibre_wid'], (pu + 0.3, li + 0.2))
     fold = gabor(Xw, Zw, rng, p['fibre_density'] * 1.6, p['fold_wave'], p['fold_len'], p['fold_wid'], (pu, pu + p['collarette'] + 0.6))
     strands = (fib * (1 - inner) + fold * inner) * patchy
+    # the white fibrous section (John 2026-12-12: "model the fibrous white section properly"; the strand diagram "looks
+    # correct, why did you draw the band"): no band is painted. The anterior border layer's pale trabeculae are the
+    # strands' own crests, whitened, most strongly in the inner field of fine folds, so the section's edge is wherever the
+    # fine strands give way to the coarse ones (the collarette's zigzag), not a drawn ring
+    crest = np.clip(strands, 0, None) / 2.0
+    white = np.clip(crest * (p['white_out'] + (1 - p['white_out']) * inner), 0, 1) ** 1.1
     # crypts: Worley F1 around the collarette and at the base
     pts = []
     while len(pts) < p['crypt_n']:
@@ -157,17 +168,26 @@ def build(p=None, palette=None):
     fl = [(rr * math.cos(t), rr * math.sin(t)) for rr, t in zip(rng.uniform(pu + 1.0, li - 0.6, p['fleck_n']), rng.uniform(0, 2 * np.pi, p['fleck_n']))]
     ff, _ = worley_f1(X, Z, fl, p['fleck_r'], p['fleck_r'] * 1.4); fleck = 1 - sstep(0.7, 1.0, ff)
     # the layers, base first (Lefohn: semi-transparent layers over a base)
-    k = np.array([0.0, 0.28, 0.5, 0.78, 0.93, 1.0]); cols = np.array([pal[3], pal[4], pal[3], pal[2], pal[1], pal[0] * 0.5])
-    c = np.stack([np.interp(u, k, cols[:, j]) for j in range(3)], -1)
-    c = c * (1 + 0.22 * np.clip(strands, -2, 2)[..., None])                                  # strands: lighter ridges, darker valleys
-    c = c * (1 - 0.55 * collar[..., None]) + (pal[4] * 1.2)[None, None] * 0.55 * collar[..., None]
-    c = c * (1 - 0.25 * furrow[..., None]) + pal[0][None, None] * 0.25 * furrow[..., None]
-    c = c * (1 - 0.85 * crypt[..., None]) + (pal[0] * 0.3)[None, None] * 0.85 * crypt[..., None]
-    c = c * (1 - 0.8 * fleck[..., None]) + np.array([0.09, 0.05, 0.03])[None, None] * 0.8 * fleck[..., None]
+    # the zones' coordinate s (John 2026-12-12, "fix the circles"): the colour zones are not circles round the pupil. The
+    # pupillary zone ends at the collarette, so inside it s runs from the margin to the collarette's own zigzag radius;
+    # outside it runs from the collarette to a limbus whose radius wanders by its own periodic fBm; and the whole of s
+    # is domain-warped by value fBm, so no zone boundary is a circle
+    rl = li + p['limbus_wobble'] * periodic_fbm(th, rng, octaves=4, base=7)
+    sc = p['collarette'] / (li - pu)
+    zs = np.where(r < rc, sc * (r - pu) / (rc - pu), sc + (1 - sc) * (r - rc) / (rl - rc))
+    zs = np.clip(zs + p['zone_warp'] * value_fbm(n, p['half'], rng, cell=0.9, octaves=3), 0, 1)
+    k = np.array([0.0, sc, 0.55, 0.8, 0.93, 1.0]); cols = np.array([pal[3], pal[3] * 0.85 + pal[4] * 0.15, pal[2] * 0.5 + pal[3] * 0.5, pal[2], pal[1], pal[0] * 0.5])      # (no pale band: a smooth fall from pupil to root)
+    c = np.stack([np.interp(zs, k, cols[:, j]) for j in range(3)], -1)
+    c = c * (1 + p['fibre_amp'] * np.clip(strands, -2, 2)[..., None])                         # stroma strands: lighter ridges, darker valleys
+    W = srgb_to_lin(np.array(p['white_tone']) / 255.0)
+    a = np.clip(p['white_amt'] * white, 0, 0.9)[..., None]; c = c * (1 - a) + W[None, None] * a      # the white fibres
+    c = c * (1 - p['furrow_dark'] * furrow[..., None]) + pal[0][None, None] * p['furrow_dark'] * furrow[..., None]
+    c = c * (1 - p['crypt_dark'] * crypt[..., None]) + (pal[0] * 0.3)[None, None] * p['crypt_dark'] * crypt[..., None]
+    c = c * (1 - p['fleck_dark'] * fleck[..., None]) + np.array([0.09, 0.05, 0.03])[None, None] * p['fleck_dark'] * fleck[..., None]
     c = c * (1 - ruff[..., None]) + np.array([0.04, 0.025, 0.02])[None, None] * ruff[..., None]
     c = np.where((r < pu)[..., None], 0.004, c)
-    height = 0.5 + 0.12 * np.clip(strands, -2, 2) + 0.35 * collar - 0.45 * crypt - 0.15 * furrow + 0.1 * ruff
-    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), layers=dict(strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
+    height = 0.5 + 0.1 * np.clip(strands, -2, 2) + 0.25 * white - 0.45 * crypt * (p['crypt_dark'] > 0) - 0.15 * furrow * (p['furrow_dark'] > 0) + 0.1 * ruff
+    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, zones=zs, rc=rc, rl=rl, layers=dict(strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
 
 
 def cached(cache, p=None, palette=None):
