@@ -464,7 +464,10 @@ def stage_solve(head, G, M, hpg, sdf):
     wset = wset * (d0 > 0)
     Lp = LH.LOOSE
     fill = SFD.PACKING * HR.HAIR_AREA_MM2 / SFD.A_HAIR_MM2
-    X, rep = HR.solve(X0, n, sdf, sg, hairs=np.full(S, hpg), passes=SOLVE_PASSES, gravity=Lp['gravity'], bend=Lp['bend'],
+    # rest shape = the laid lines (John 2026-12-12, round 3; Takahashi and Batty 2024, arXiv 2409.12362: the rest shape
+    # is what holds a groom against gravity). Rounds 1-2 hung them with a straight rest shape: gravity folded every root
+    # flat one node past the pin (430 bends under 5 mm at node 1, the top's lift 21 -> 8 mm at 40 mm)
+    X, rep = HR.solve(X0, n, sdf, sg, hairs=np.full(S, hpg), rest=X0, passes=SOLVE_PASSES, gravity=Lp['gravity'], bend=Lp['bend'],
                       bend_tip=Lp['bend_tip'], clear=CLEAR_MM * MM, friction=Lp['friction'], fill_rest=fill,
                       fill_voxel=Lp['fill_voxel_mm'] * MM, mm=MM, styled=(X0, wset * SOLVE_SET_W),
                       floor=(np.maximum(d0, 0) * wset, 1.0), final_lengths=3, log=lambda m: print(m, file=sys.stderr))
