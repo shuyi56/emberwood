@@ -54,6 +54,7 @@ ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--colour', action='store_true', help='with --skin: the colour pass (creator skin paint, lip red on our outline, the Warden violet iris)')
+ap.add_argument('--sclera-gain', type=float, default=1.0, help='a check view: the white\'s reds (tint and vessels) this many times stronger, multiplied in against the plain white (1 = as built)')
 ap.add_argument('--only', default=None, help='comma-separated view names: draw only these (a cheap crop instead of the whole quick set)')
 ap.add_argument('--skin', action='store_true', help='step 2: the reference head warped onto the skull (tissue_warp.py), skin views')
 ap.add_argument('--h', type=float, default=0.6, help='grid step of the bone field, mm (0.8 for a draft)')
@@ -280,6 +281,7 @@ def sclera_material():
     cached on disk, read through each ball's own uv (set_sclera_uv: the chart about the gaze axis, nose to +u)"""
     tex, hit = STX.cached(CACHE); n = tex['albedo'].shape[0]
     print('skull_build: sclera texture', 'cached' if hit else 'built', flush=True)
+    if args.sclera_gain != 1.0: tex = dict(tex, albedo=STX.gain(tex['albedo'], args.sclera_gain))
     im = bpy.data.images.new('sclera albedo', n, n, float_buffer=True); im.colorspace_settings.name = 'Non-Color'
     im.pixels.foreach_set(np.concatenate([tex['albedo'], np.ones((n, n, 1), np.float32)], -1).astype(np.float32).ravel()); im.pack()
     m = bpy.data.materials.new('sclera'); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; bs = N.get('Principled BSDF')

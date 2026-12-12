@@ -154,6 +154,15 @@ def build(p=None):
     return dict(albedo=col.astype(np.float32), vessels=v, segments=len(segs))
 
 
+def gain(albedo, g):
+    """a check view: every departure from the plain white (the tint and the vessels) made g times as strong in CIELAB, away
+    from the limbal ring (left as built)"""
+    X, Y, th, ph = chart(); lim = math.asin(LIMBUS_R / R); m = np.clip((th - lim - np.radians(3)) / np.radians(2), 0, 1)
+    L0, a0, b0 = lin2lab(srgb2lin(np.array(BASE))); L, a, b = lin2lab(albedo.astype(float))
+    out = lab2lin(L0 + g * (L - L0) * m + (L - L0) * (1 - m), a0 + g * (a - a0) * m + (a - a0) * (1 - m), b0 + g * (b - b0) * m + (b - b0) * (1 - m))
+    return np.clip(out, 0, 1).astype(np.float32)
+
+
 def key(p=None):
     src = inspect.getsource(inspect.getmodule(key)); return hashlib.sha1(json.dumps([dict(VESSEL, **(p or {})), FINE, FINE_NASAL, FINE_TEMP, N, SEED], sort_keys=True).encode() + src.encode()).hexdigest()[:12]
 
