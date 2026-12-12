@@ -75,10 +75,38 @@ WARP_SMOOTH = float(os.environ.get('GUIDE_SMOOTH', '10'))   # EXPERIMENTAL: the 
 PAIR_TOL = dict(eye=0.01, vault=1.0, neck=0.25)   # tolerances (mm squared) of the pairs that are not pegs: the eyes are held tight
 
 
+JAW_STEP = 6.0         # the mandible's lower border sampled this often, mm (John 2026-12-11: two pegs left bone showing between them)
+JAW_PEGS = ('Beneath chin', 'Mid mandibular', 'Gonion')   # De Greef 2006: 5.6 (SD 1.3), 11.4 (2.4), 14.4 (2.6); the border's depth runs between them
+DROP_PAIRS = ('Labrale inferius',)   # John 2026-12-11: the master's lower lip is kept (the lip's shape is the design, not a bone fact); still gauged
+
+
+def jaw_border(cp, V0, F, skull):
+    """pairs along the mandible's lower border: at each JAW_STEP along the path chin, mid mandible, angle, the lowest bone
+    point in the slice across the path, its skin along the bone's normal sent to the depth interpolated between the pegs"""
+    nm = [str(n) for n in cp['pname']]; Q = []; MU = []; SD = []
+    for p in JAW_PEGS:
+        k = nm.index(p); Q.append(cp['pq'][k] * [1 if cp['pq'][k][0] >= 0 else -1, 1, 1]); MU.append(cp['pegs'][k][0]); SD.append(cp['pegs'][k][1])
+    Q = np.array(Q); Q[0, 0] = 0.0; seg = np.linalg.norm(np.diff(Q, axis=0), axis=1); arc = np.r_[0, np.cumsum(seg)]
+    Vm = skull['Vm']; Nm = SS.normals(skull['Vm'], skull['Qm']); src, dst, names = [], [], []
+    for a in np.arange(JAW_STEP, arc[-1] - JAW_STEP / 2, JAW_STEP):
+        i = min(np.searchsorted(arc, a) - 1, len(seg) - 1); f = (a - arc[i]) / seg[i]; P = Q[i] + f * (Q[i + 1] - Q[i]); tng = (Q[i + 1] - Q[i]) / seg[i]
+        sl = np.abs((Vm - P) @ tng) < 1.0; sl &= np.linalg.norm(Vm - P, axis=1) < 15
+        if not sl.any(): continue
+        k = np.nonzero(sl)[0][np.argmin(Vm[sl, 1])]; q, n = Vm[k], Nm[k]
+        mu = np.interp(a, arc, MU); sd = np.interp(a, arc, SD); th = TW.first_hit(V0, F, q, n)
+        if th is None: continue
+        for sx in (1, -1):
+            src.append((q + th * n) * [sx, 1, 1]); dst.append((q + mu * n) * [sx, 1, 1]); names.append('jaw border sd=%.2f' % sd)
+    keep = np.array([str(n).replace(' (mirror)', '') not in DROP_PAIRS for n in cp['names']])
+    out = dict(cp); out['S'] = np.r_[cp['S'][keep], np.array(src)]; out['D'] = np.r_[cp['D'][keep], np.array(dst)]; out['names'] = np.r_[cp['names'][keep], np.array(names)]
+    return out
+
+
 def pair_weights(cp):
     sd = {str(n): float(v[1]) for n, v in zip(cp['pname'], cp['pegs'])}; w = []
     for n in cp['names']:
         b = str(n).replace(' (mirror)', '')
+        if b.startswith('jaw border sd='): w.append(float(b.split('=')[1]) ** 2); continue
         w.append(sd[b] ** 2 if b in sd else PAIR_TOL['eye'] if b in ('cornea', 'eyeball centre') else PAIR_TOL['vault'] if b == 'vault' else PAIR_TOL['neck'])
     return np.array(w)
 
@@ -148,16 +176,17 @@ def build(skull, cache=None, times=None):
     cornea = c + [0, 0, r]
     t = dict(V=V0, F=g['F'], landmarks=dict(cornea=cornea, ball=c))
     cp = TW._cached(cache, 'guide-pairs', TW._key(ka, 'v1'), lambda: TW.correspondences(t, skull), times)
+    cp = jaw_border(cp, V0, g['F'], skull)
     def warp():
         m1 = spline_fit(cp['S'], cp['D'], WARP_SMOOTH, pair_weights(cp)); V = spline_apply(m1, V0); ear = spline_apply(m1, mv(g['earV']))
         # the eyeballs: the guide's own, on our centres at the measured radius (not bent by the warp)
         e = mv(g['eyeV']); side = np.sign(e[:, 0]); e = (e - c * np.c_[side, np.ones(len(e)), np.ones(len(e))]) * (TW.GLOBE_R / r) + ec * np.c_[side, np.ones(len(e)), np.ones(len(e))]
         return dict(V=V, V0=V0, earV=ear, eyeV=e, moved=np.linalg.norm(V - V0, axis=1))
-    w = TW._cached(cache, 'guide-warp', TW._key(ka, WARP_SMOOTH, sorted(PAIR_TOL.items()), TW.GLOBE_R, TW._src_key(spline_fit, spline_apply, pair_weights), 'v2'), warp, times)
+    w = TW._cached(cache, 'guide-warp', TW._key(ka, WARP_SMOOTH, sorted(PAIR_TOL.items()), TW.GLOBE_R, JAW_STEP, JAW_PEGS, DROP_PAIRS, TW._src_key(spline_fit, spline_apply, pair_weights, jaw_border), 'v3'), warp, times)
     rep = dict(align=dict(pitch_deg=round(float(al['pitch']), 2), scale=round(float(al['scale']), 4), cost=round(float(al['cost']), 1), cost_unaligned=round(float(al['cost_unaligned']), 1)),
                warp_move_mm=dict(median=round(float(np.median(w['moved'])), 2), p95=round(float(np.percentile(w['moved'], 95)), 2), max=round(float(w['moved'].max()), 2)),
                guide=dict(vertices=int(len(g['V'])), eye_radius=round(g['eye_r'], 2)))
-    pt = TW._cached(cache, 'guide-paint', TW._key(kg, ka, TW._file_key(TW.TEMPLATE), PAINT_ICP, TW.MAKEUP_FILL, TW.SKIN_PASSES, WARP_SMOOTH, TW._src_key(paint, _nearest, TW.strip_makeup, TW.smooth_skin_paint), 'v1'),
+    pt = TW._cached(cache, 'guide-paint', TW._key(kg, ka, TW._file_key(TW.TEMPLATE), PAINT_ICP, TW.MAKEUP_FILL, TW.SKIN_PASSES, WARP_SMOOTH, JAW_STEP, JAW_PEGS, DROP_PAIRS, TW._src_key(paint, _nearest, TW.strip_makeup, TW.smooth_skin_paint), 'v1'),
                     lambda: (lambda c, rp: dict(col=c, rep=np.array(json.dumps(rp))))(*paint(g, w['V'])), times)
     rep['paint'] = json.loads(str(pt['rep']))
     return dict(col=pt['col'], V=w['V'], V0=w['V0'], F=g['F'], earV=w['earV'], earF=g['earF'], eyeV=w['eyeV'], eyeF=g['eyeF'], cp=cp, report=rep, moved=w['moved'])

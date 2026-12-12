@@ -190,6 +190,8 @@ VIEWS['skin_back'] = dict(az=180, el=0, at=(0.0, 95.0, 0.0), w=280)
 VIEWS['skin_eye_three_quarter'] = dict(az=35, el=0, at=(SPEC['pupil'][0] - 12, SPEC['pupil'][1] - 15, SPEC['cornea_z'] + 5), w=110)
 VIEWS['skin_mouth_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
 VIEWS['skin_mouth_three_quarter'] = dict(az=35, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
+VIEWS['skin_jaw_three_quarter'] = dict(az=35, el=-12, at=(0.0, SPEC['pupil'][1] - 80, SPEC['cornea_z'] + 5), w=110)      # (chin and jaw from below the side)
+VIEWS['skin_jaw_profile'] = dict(az=90, el=-12, at=(0.0, SPEC['pupil'][1] - 80, SPEC['cornea_z'] - 15), w=110)
 VIEWS['skin_eyes_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1], SPEC['cornea_z']), w=84)      # both eyes, for the inner corners
 VIEWS['skin_corner_front'] = dict(az=0, el=0, at=(SPEC['pupil'][0] - 11, SPEC['pupil'][1] - 2, SPEC['cornea_z'] - 6), w=34)
 VIEWS['skin_corner_three_quarter'] = dict(az=30, el=0, at=(SPEC['pupil'][0] - 11, SPEC['pupil'][1] - 2, SPEC['cornea_z'] - 6), w=34)
