@@ -142,22 +142,58 @@ def build_bone(S):
     return dict(V=V, Q=Q, Vm=Vm, Qm=Qm, Vt=Vt, Qt=Qt)
 
 
+def _cap(rad, th0, th1, nr, ns, ahead, pole0=False, pole1=False):
+    """a band of a sphere between polar angles th0 and th1 (0 is straight ahead, -y in Blender), its centre `ahead` mm
+    in front of the ball's; nr rings by ns segments. pole0 (th0 = 0) or pole1 (th1 = pi) closes that end with one point.
+    Built here, not as a UV sphere, so the edge lies exactly on the limbus and no ring crosses the pupil."""
+    th = np.linspace(th0, th1, nr)
+    if pole0: th = th[1:]
+    if pole1: th = th[:-1]
+    ph = np.linspace(0, 2 * np.pi, ns, endpoint=False); n = len(th)
+    V = [[rad * math.sin(t) * math.cos(f), -(ahead + rad * math.cos(t)), rad * math.sin(t) * math.sin(f)] for t in th for f in ph]
+    F = [[i * ns + j, i * ns + (j + 1) % ns, (i + 1) * ns + (j + 1) % ns] for i in range(n - 1) for j in range(ns)] + \
+        [[i * ns + j, (i + 1) * ns + (j + 1) % ns, (i + 1) * ns + j] for i in range(n - 1) for j in range(ns)]
+    if pole0: k = len(V); V.append([0.0, -(ahead + rad), 0.0]); F += [[k, (j + 1) % ns, j] for j in range(ns)]
+    if pole1: k = len(V); V.append([0.0, -(ahead - rad), 0.0]); F += [[k, (n - 1) * ns + j, (n - 1) * ns + (j + 1) % ns] for j in range(ns)]
+    return np.array(V, float), np.array(F, np.int64)[:, ::-1].copy()      # (wound so the normals face outward)
+
+
+IRIS_GEO = dict(
+    root_back=0.6,     # PROVISIONAL: the iris root sits this far behind the limbus plane (it springs from the ciliary body, behind the
+                       # corneoscleral junction). Chosen so the anterior chamber is 2.95 mm deep at the pupil: the Tehran Eye Study (Hashemi
+                       # 2009, PMID 19470087) and later population studies put the mean central ACD near 2.9 to 3.1 mm, women below men
+    margin_fwd=0.3,    # the pupil margin rests on the lens, a little forward of the root: the iris is a shallow cone, not a flat disc
+    collarette=1.5,    # the collarette, the iris's thickest ridge, about 1.5 mm out from the pupil margin (Wikipedia, Iris (anatomy))
+    collar_h=0.15,     # PROVISIONAL: how far the collarette stands forward of the cone, mm
+    tuck=0.25,         # the iris runs this far under the sclera's cut edge, so no gap shows at the limbus
+)
+
+
 def build_eye(S):
-    """the eyeball (a sphere of the measured diameter) and its cornea (a cap of the corneal radius through the limbus),
-    the corneal apex at the spec's place; returns the ball's centre and radius and the two meshes' (V, F), Blender frame"""
-    r = S['globe_d'] / 2; Rc = S['cornea_r']; lim = S['limbus_r']
+    """the eye as its parts (John 2026-12-11, "rebuild the iris properly"): the sclera (a sphere of the measured diameter,
+    open at the limbus, where the white really ends), the cornea (a cap of the corneal radius through the limbus), the
+    iris (a shallow cone in the anterior chamber, behind the cornea, its pupil an exact circle) and the dark pupil behind
+    it. The old ball was a 64 x 32 UV sphere with the iris painted on as vertex colours: the 2 mm pupil fell between its
+    first two rings, so the pupil edge followed the triangles and read square. Corneal apex at the spec's place; returns
+    the ball's centre and radius and the meshes' (V, F), Blender frame"""
+    r = S['globe_d'] / 2; Rc = S['cornea_r']; lim = S['limbus_r']; G = IRIS_GEO
     zl = math.sqrt(r * r - lim * lim); cc = zl - math.sqrt(Rc * Rc - lim * lim); bulge = cc + Rc - r      # (how far the cornea stands out of the ball)
-    out = {}
-    for name, rad, dz in (('ball', r, 0.0), ('cornea', Rc, cc)):
-        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=rad)
-        me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); me.calc_loop_triangles()
-        V = np.array([v.co[:] for v in me.vertices]); F = np.array([t.vertices[:] for t in me.loop_triangles]); bpy.data.meshes.remove(me)
-        V = V + np.array([0, -dz, 0])      # (forward is -y in Blender)
-        if name == 'cornea':      # keep the cap in front of the limbus plane
-            keep = V[:, 1] <= -zl + 1e-6; idx = -np.ones(len(V), int); idx[keep] = np.arange(keep.sum()); F = F[keep[F].all(1)]; F = idx[F]; V = V[keep]
-        out[name] = (V, F)
+    out = {'ball': _cap(r, math.asin(lim / r), np.pi, 72, 192, 0.0, pole1=True),
+           'cornea': _cap(Rc, 0.0, math.asin(lim / Rc), 40, 192, cc, pole0=True)}
+    # the iris: rings from the pupil margin to just under the sclera's edge, forward distance from the ball's centre
+    p = PUPIL_R; rho = np.r_[np.linspace(p, lim + G['tuck'], 48)]; ns = 256; ph = np.linspace(0, 2 * np.pi, ns, endpoint=False)
+    u = np.clip((rho - p) / (lim - p), 0, 1); fwd = zl - G['root_back'] + G['margin_fwd'] * (1 - u) + G['collar_h'] * np.exp(-((rho - p - G['collarette']) / 0.5) ** 2)
+    V = np.array([[q * math.cos(f), -z, q * math.sin(f)] for q, z in zip(rho, fwd) for f in ph])
+    F = [[i * ns + j, (i + 1) * ns + (j + 1) % ns, i * ns + (j + 1) % ns] for i in range(len(rho) - 1) for j in range(ns)] + \
+        [[i * ns + j, (i + 1) * ns + j, (i + 1) * ns + (j + 1) % ns] for i in range(len(rho) - 1) for j in range(ns)]
+    out['iris'] = (V, np.array(F, np.int64))
+    # the pupil: a dark disc a little behind the margin (the lens and the eye's dark inside), wider than the pupil
+    ph = np.linspace(0, 2 * np.pi, 128, endpoint=False); zb = zl - G['root_back'] - 0.4
+    Vp = np.r_[[[0.0, -zb, 0.0]], np.c_[(p + 0.6) * np.cos(ph), np.full(128, -zb), (p + 0.6) * np.sin(ph)]]
+    out['pupil'] = (Vp, np.array([[0, 1 + j, 1 + (j + 1) % 128] for j in range(128)], np.int64))
     centre = np.array([S['pupil'][0], S['pupil'][1], S['cornea_z'] - r - bulge])
-    return dict(centre=centre, r=r, bulge=bulge, meshes=out)
+    acd = r + bulge - (zl - G['root_back'] + G['margin_fwd'])
+    return dict(centre=centre, r=r, bulge=bulge, meshes=out, acd=acd)
 
 
 def mesh_object(name, V, F):
@@ -191,6 +227,8 @@ VIEWS['skin_mouth_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPE
 VIEWS['skin_mouth_three_quarter'] = dict(az=35, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
 VIEWS['skin_jaw_three_quarter'] = dict(az=35, el=-12, at=(0.0, SPEC['pupil'][1] - 80, SPEC['cornea_z'] + 5), w=110)      # (chin and jaw from below the side)
 VIEWS['skin_jaw_profile'] = dict(az=90, el=-12, at=(0.0, SPEC['pupil'][1] - 80, SPEC['cornea_z'] - 15), w=110)
+VIEWS['skin_iris_front'] = dict(az=0, el=0, at=(SPEC['pupil'][0], SPEC['pupil'][1], SPEC['cornea_z']), w=26)      # one eye, for the iris
+VIEWS['skin_iris_three_quarter'] = dict(az=30, el=0, at=(SPEC['pupil'][0], SPEC['pupil'][1], SPEC['cornea_z'] - 4), w=26)
 VIEWS['skin_eyes_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1], SPEC['cornea_z']), w=84)      # both eyes, for the inner corners
 VIEWS['skin_corner_front'] = dict(az=0, el=0, at=(SPEC['pupil'][0] - 11, SPEC['pupil'][1] - 2, SPEC['cornea_z'] - 6), w=34)
 VIEWS['skin_corner_three_quarter'] = dict(az=30, el=0, at=(SPEC['pupil'][0] - 11, SPEC['pupil'][1] - 2, SPEC['cornea_z'] - 6), w=34)
@@ -227,15 +265,38 @@ def set_vcol(ob, rgb_lin):
 
 
 def ball_colours(V):
-    """sclera, a soft limbal ring, the violet iris (rim dark, paler toward the pupil), the pupil; by the angle off the
-    gaze axis (forward is -y in Blender), the limbus at the cornea's edge (SPEC limbus_r)"""
+    """the sclera, darkening into a soft limbal ring at its cut edge (the limbus): by the angle off the gaze axis"""
     r = SPEC['globe_d'] / 2; d = V / np.linalg.norm(V, axis=1)[:, None]; ang = np.degrees(np.arccos(np.clip(-d[:, 1], -1, 1)))
-    limbus = math.degrees(math.asin(SPEC['limbus_r'] / r)); pupil = math.degrees(math.asin(PUPIL_R / r))
-    t = np.clip((ang - pupil) / (limbus - pupil), 0, 1); pal = lin(np.array(IRIS[::-1]) / 255.0); k = np.linspace(0, 1, len(pal))
-    iris = np.stack([np.interp(t, k, pal[:, j]) for j in range(3)], 1)
-    c = np.where((ang < limbus)[:, None], iris, lin(np.array([0.80, 0.77, 0.72]))[None])
-    ring = np.exp(-((ang - limbus) / 0.9) ** 2)[:, None]; c = c * (1 - ring) + lin(np.array([0.10, 0.08, 0.10]))[None] * ring
-    return np.where((ang < pupil)[:, None], 0.0004, c)
+    limbus = math.degrees(math.asin(SPEC['limbus_r'] / r)); c = np.tile(lin(np.array([0.80, 0.77, 0.72]))[None], (len(V), 1))
+    ring = np.exp(-((ang - limbus) / 1.2) ** 2)[:, None]; return c * (1 - 0.6 * ring) + lin(np.array([0.30, 0.26, 0.30]))[None] * 0.6 * ring
+
+
+def iris_material():
+    """the iris painted in the shader by its distance from the pupil's centre (object space), so the pupil margin and the
+    rings are exact circles at any mesh size. Zones (Wikipedia, Iris (anatomy); Gray's Anatomy): the dark pupillary
+    ruff at the margin; the paler pupillary zone; the collarette, a pale ridge 1.5 mm out; the ciliary zone darkening
+    outward; a dark limbal rim at the root. Radial stroma fibres as noise read by direction. The Warden's violet ramp."""
+    m = bpy.data.materials.new('iris'); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; Lk = nt.links.new; bs = N.get('Principled BSDF')
+    tc = N.new('ShaderNodeTexCoord'); xz = N.new('ShaderNodeVectorMath'); xz.operation = 'MULTIPLY'; xz.inputs[1].default_value = (1, 0, 1)
+    Lk(tc.outputs['Object'], xz.inputs[0]); ln = N.new('ShaderNodeVectorMath'); ln.operation = 'LENGTH'; Lk(xz.outputs[0], ln.inputs[0])
+    mr = N.new('ShaderNodeMapRange'); mr.inputs['From Min'].default_value = PUPIL_R; mr.inputs['From Max'].default_value = SPEC['limbus_r']; Lk(ln.outputs['Value'], mr.inputs['Value'])
+    ramp = N.new('ShaderNodeValToRGB'); Lk(mr.outputs['Result'], ramp.inputs['Fac']); cr = ramp.color_ramp
+    pal = [lin(np.array(c) / 255.0) for c in IRIS]      # rim (darkest) to pupil (palest)
+    tc_ = IRIS_GEO['collarette'] / (SPEC['limbus_r'] - PUPIL_R)
+    stops = [(0.0, pal[0] * 0.6), (0.06, pal[3]), (0.25, pal[4]), (tc_ - 0.06, pal[3]), (tc_, pal[4] * 1.1), (tc_ + 0.08, pal[3]), (0.75, pal[2]), (0.92, pal[1]), (1.0, pal[0] * 0.5)]
+    cr.elements[0].position, cr.elements[0].color = stops[0][0], (*stops[0][1], 1); cr.elements[1].position, cr.elements[1].color = stops[-1][0], (*stops[-1][1], 1)
+    for pos, col in stops[1:-1]: e = cr.elements.new(pos); e.color = (*np.clip(col, 0, 1), 1)
+    # radial fibres: noise on the direction from the centre (continuous all round), barely changing along the radius
+    nrm = N.new('ShaderNodeVectorMath'); nrm.operation = 'NORMALIZE'; Lk(xz.outputs[0], nrm.inputs[0])
+    sc_ = N.new('ShaderNodeVectorMath'); sc_.operation = 'SCALE'; sc_.inputs['Scale'].default_value = 9.0; Lk(nrm.outputs[0], sc_.inputs[0])
+    add = N.new('ShaderNodeVectorMath'); add.operation = 'ADD'; Lk(sc_.outputs[0], add.inputs[0])
+    rv = N.new('ShaderNodeCombineXYZ'); Lk(ln.outputs['Value'], rv.inputs['Y']); Lk(rv.outputs[0], add.inputs[1])
+    nz = N.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 2.5; nz.inputs['Detail'].default_value = 6.0; Lk(add.outputs[0], nz.inputs['Vector'])
+    fib = N.new('ShaderNodeMapRange'); fib.inputs['From Min'].default_value = 0.3; fib.inputs['From Max'].default_value = 0.7; fib.inputs['To Min'].default_value = 0.72; fib.inputs['To Max'].default_value = 1.18
+    Lk(nz.outputs['Fac'], fib.inputs['Value'])
+    mul = N.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'; mul.inputs['Factor'].default_value = 1.0
+    Lk(ramp.outputs['Color'], mul.inputs[6]); Lk(fib.outputs['Result'], mul.inputs[7]); Lk(mul.outputs[2], bs.inputs['Base Color'])
+    bs.inputs['Roughness'].default_value = 0.55; return m
 
 
 def scene(bone, eye, skin=None, colour=False):
@@ -257,9 +318,10 @@ def scene(bone, eye, skin=None, colour=False):
         for k in ('Transmission Weight', 'Transmission'):
             if k in bsdf.inputs: bsdf.inputs[k].default_value = 1.0; break
         bsdf.inputs['IOR'].default_value = 1.376      # (the cornea's refractive index)
+    mi = iris_material() if colour else material('iris clay', (0.45, 0.47, 0.55)); mp = material('pupil', (0.004, 0.004, 0.005), 0.3)
     for sx in (1, -1):
         c = to_b([eye['centre'] * [sx, 1, 1]])[0]
-        for name, mat in (('ball', mb), ('cornea', mc)):
+        for name, mat in (('ball', mb), ('cornea', mc), ('iris', mi), ('pupil', mp)):
             V, F = eye['meshes'][name]; o = mesh_object('%s %+d' % (name, sx), V + c, F); o.data.materials.append(mat)
             if colour and name == 'ball': set_vcol(o, ball_colours(V))
     for name, rot, e in (('key', (math.radians(55), 0, math.radians(-30)), 3.0), ('fill', (math.radians(80), 0, math.radians(25)), 1.0)):
@@ -289,7 +351,7 @@ def main():
         bone = build_bone(SPEC); np.savez_compressed(f1, **bone)
     REPORT['stages']['bone'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=k1, vertices=int(len(bone['V']) + len(bone['Vm'])))
     # stage 2: eye
-    t = time.time(); eye = build_eye(SPEC); k2 = skey(SPEC['pupil'], SPEC['cornea_z'], SPEC['globe_d'], SPEC['cornea_r'], SPEC['limbus_r'], code_key('build_eye'))
+    t = time.time(); eye = build_eye(SPEC); k2 = skey(SPEC['pupil'], SPEC['cornea_z'], SPEC['globe_d'], SPEC['cornea_r'], SPEC['limbus_r'], repr(sorted(IRIS_GEO.items())), PUPIL_R, code_key('build_eye', '_cap'))
     REPORT['stages']['eye'] = dict(cached=False, seconds=round(time.time() - t, 2), key=k2)
     # stage 3: gauge (the landmark frame)
     t = time.time(); REPORT['gauge'] = SS.gauge(bone['V'], bone['Vm'], LM); REPORT['missing'] = list(MISSING)
@@ -307,7 +369,7 @@ def main():
         REPORT['skin_gauge'] = json.loads(str(skin['gauge'])); REPORT['skin_features'] = json.loads(str(skin['feats']))
         print('skull_build: skin', 'cached' if hit else 'built', REPORT['stages']['skin']['seconds'], 's', flush=True)
     # stage 4: views
-    S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'ball_colours', 'vcol_material', 'set_vcol', 'lin')
+    S = None; kcode = code_key('scene', 'render_view', 'material', 'mesh_object', 'ball_colours', 'vcol_material', 'set_vcol', 'lin', 'iris_material', '_cap')
     names = (QUICK_SKIN if args.quick else tuple(n for n in VIEWS if n.startswith('skin_'))) if args.skin else (QUICK if args.quick else tuple(n for n in VIEWS if not n.startswith('skin_')))
     if args.only: names = tuple(n for n in args.only.split(',') if n in VIEWS)
     for name in names:
