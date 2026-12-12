@@ -29,6 +29,9 @@ def load(out, level):
     newest = lambda n: max(glob.glob(os.path.join(cache, n + '-*.pkl')), key=os.path.getmtime)
     F = pickle.load(open(newest('scalp'), 'rb')); R = pickle.load(open(newest('roots'), 'rb'))
     rep = json.load(open(os.path.join(out, 'profile-%s.json' % level)))
+    if rep.get('lay') == 'stack' and glob.glob(os.path.join(cache, 'stack-*.pkl')):
+        G, M = pickle.load(open(newest('stack'), 'rb'))
+        return F, R, G, M, rep['hairs_per_guide']
     # the guides cache holding this level: pick the one whose top lift matches the report
     best = None
     for f in glob.glob(os.path.join(cache, 'guides-*.pkl')):

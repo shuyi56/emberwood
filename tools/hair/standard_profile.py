@@ -192,7 +192,55 @@ def stage_guides(head, F, R, level, length_mm):
         t = np.unique(t)
         Xs = np.c_[[np.interp(t, sl, X[:, c]) for c in range(3)]].T
         out.append(Xs)
-        meta.append(dict(T=(1 - w) * Tn + w * Ts, w=w, exit=ex, s=t, h=np.interp(t, sl, h)))
+        meta.append(dict(T=(1 - w) * Tn + w * Ts, w=w, exit=ex, s=t, h=np.interp(t, sl, h),
+                         course=np.c_[[np.interp(t, sl, base[:, c]) for c in range(3)]].T,
+                         course_n=SF.unit(np.c_[[np.interp(t, sl, nrm[:, c]) for c in range(3)]].T),
+                         shape_s=np.interp(t, sl, lift_curve(sl, Ts, Ls)) / max(Ts, 1e-9)))
+    return out, meta
+
+
+def stage_stack(head, G, M, level, hpg):
+    """The guides re-laid on the stack (stack_field.py's model; John 2026-12-12, the inner layer floated):
+    at every node, T = the hair passing there per mm of width x A_hair / PACKING, and lambda = the share of it rooted
+    between this guide's root and here (it lies under this guide: hair enters the stack at the skin, the count is
+    conserved and hairs do not pass through each other). Height = lambda x T, so the innermost hair lies on the skin
+    and the hair from furthest up the flow is the outer surface. The styled lift is a raised floor: a node rides
+    k r higher wherever a lifted root lies under it or is its own (its share of the lift zone w, grown in along the
+    level's curve from that root), so the lift stands under the outer hair and never in the inner layer."""
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    import stack_field as SFD
+    surf = SF.Surface(SF.load_head(head))
+    k_lift = LEVELS[level] * BRUSH_R_MM
+    C = np.concatenate([m['course'] for m in M]); gid = np.concatenate([np.full(len(m['s']), k) for k, m in enumerate(M)])
+    arc = np.concatenate([m['s'] for m in M]); wsh = np.concatenate([m['w'] * m['shape_s'] for m in M])
+    tree = cKDTree(C)
+    T = np.zeros(len(C)); lam = np.zeros(len(C)); lift = np.zeros(len(C))
+    for i, nb in enumerate(tree.query_ball_point(C, SFD.R_MM * MM)):
+        nb = np.asarray(nb); g = gid[nb]
+        first, wmax = {}, {}
+        for gg, aa, ww in zip(g, arc[nb], wsh[nb]):
+            if aa < first.get(gg, 1e9):
+                first[gg] = aa; wmax[gg] = ww
+        n = len(first)
+        T[i] = n * hpg / (2 * SFD.R_MM) * SFD.A_HAIR_MM2 / SFD.PACKING
+        under = [gg for gg, aa in first.items() if gg != gid[i] and aa < arc[i]]
+        lam[i] = len(under) / max(n - 1, 1)
+        lift[i] = max([wmax[gg] for gg in under] + [wsh[i]])
+    out, meta = [], []
+    st = np.r_[0, np.cumsum([len(m['s']) for m in M])]
+    for k, m in enumerate(M):
+        a, b = st[k], st[k + 1]
+        h = gaussian_filter1d(lam[a:b] * T[a:b], 2.0, mode='nearest') + k_lift * gaussian_filter1d(lift[a:b], 2.0, mode='nearest')
+        h[0] = 0.0
+        X = m['course'] + m['course_n'] * (h * MM)[:, None]
+        hd = X[:, 2] > 0.2
+        dep = np.zeros(len(X)); dep[hd] = surf.depth(X[hd])
+        bad = dep > -CLEAR_MM * MM; bad[0] = False
+        if bad.any():
+            X[bad] += SF.unit(X[bad] - SF.CENTRE) * (dep[bad] + CLEAR_MM * MM)[:, None]
+        out.append(X)
+        mm = dict(m); mm.update(h=h, lam=lam[a:b], T_here=T[a:b], lift=lift[a:b]); meta.append(mm)
     return out, meta
 
 
@@ -319,6 +367,8 @@ def main():
     ap.add_argument('--quick', action='store_true')
     ap.add_argument('--cache', default=None)
     ap.add_argument('--length-mm', type=float, default=250.0)
+    ap.add_argument('--lay', default='stack', choices=('stack', 'curve'),
+                    help='stack: heights from the stack (lambda x T, the default); curve: the first fixed lift curve')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
@@ -332,7 +382,14 @@ def main():
                                         SC.src_key(inspect.getsource(level_TL)), PART_PUSH, PART_BACK, BACK_PUSH, FACE_TH, FACE_SPREAD,
                                         COMB_IN_MM, SMOOTH_MM, SMOOTH_IN_MM, CLEAR_MM),
                      lambda: stage_guides(a.head, F, R, a.level, a.length_mm))
+    if a.lay == 'stack':
+        tot = float((F['density'] * F['area']).sum() * (SF.HH_MM / 10) ** 2)
+        hpg = tot / len(G)
+        G, M = SC.cached(cache, 'stack', (SC.arr_key(*G), a.level, round(hpg, 3), SC.src_key(inspect.getsource(stage_stack)),
+                                          SC.file_key(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack_field.py'))),
+                         lambda: stage_stack(a.head, G, M, a.level, hpg))
     rep = gauges(F, R, G, M, a.head)
+    rep['lay'] = a.lay
     rep['level'] = a.level
     rep['stages'] = SC.report()
     draw(a.head, R, G, M, a.out, a.quick, a.level)
