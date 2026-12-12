@@ -2,7 +2,7 @@
 (about 190/cm2 over the 2.4 cm2 brow), visible length 5 mm at the head, 8 mm in the body, 6.5 mm at the tail, roots
 denser low in the brow; exit flat (PMC5561712: 'as flat as possible'), lifted 0.06-0.3 mm off the skin."""
 import json, numpy as np, math
-exec(open(__import__('os').path.join(__import__('os').path.dirname(__file__),'brow_field_red.py')).read().split("for s0 in np.arange(2.0")[0])
+exec(open('guides_v49.py').read().split("for s0 in np.arange(2.0")[0])
 from scipy.spatial import cKDTree as _KD
 _SV = np.array([(a_, b_) for a_ in np.linspace(0, Ltot, 240) for b_ in np.linspace(0, 1, 25)])
 _XYZ = np.array([to3d(a_, b_) for a_, b_ in _SV]); _kd = _KD(_XYZ)

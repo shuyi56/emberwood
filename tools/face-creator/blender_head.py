@@ -29,6 +29,25 @@ def unpose(P, c0, c1, pitch, scale):
     return ((P - c1) / scale) @ R + c0
 
 
+def blender_eye(P):
+    """the eye's points set on Blender's own eyeball (skull_build.build_eye, John 2026-12-12: "fix the eye seating,
+    blender is correct"): each point keeps its direction from Blender's centre (tissue_sdf.eyeballs, mirrored per side,
+    forward +z, the skull frame) and takes Blender's radius in that direction: the sclera a sphere of 24.2 mm
+    (Bekerman 2014, SS.EYE globe_d) and, inside the limbus (5.85 mm), the cornea's cap of radius 7.8 mm (Gullstrand's
+    schematic eye) standing 1.13 mm proud. The guide's ball was the creator's old lid-hugging globe: 11.6 to 14.3 mm
+    from that centre, no cornea, so the lids sat on a different ball in the creator than in Blender."""
+    sys.path.insert(0, os.path.join(HERE, '..', '..', 'blender', 'face'))
+    import skull_landmarks as SL, tissue_sdf as TS
+    L, _ = SL.landmarks(); _, c = TS.eyeballs(L)
+    r = TS.SS.EYE['globe_d'] / 2; Rc = 7.8; lim = 5.85
+    zl = np.sqrt(r * r - lim * lim); cc = zl - np.sqrt(Rc * Rc - lim * lim)
+    side = np.sign(P[:, 0].mean()); C = c * [side, 1, 1]
+    D = P - C; D /= np.linalg.norm(D, axis=1)[:, None]; ct = D[:, 2]
+    R = np.full(len(P), r); m = ct > zl / r      # (inside the limbus: the ray meets the cornea's sphere, centre cc ahead)
+    R[m] = cc * ct[m] + np.sqrt(cc * cc * ct[m] ** 2 - (cc * cc - Rc * Rc))
+    return C + D * R[:, None]
+
+
 def main(npz, out):
     b = np.load(npz); d = json.load(gzip.open(GUIDE))
     cv = lambda o: (lambda P: np.c_[P[:, 0], P[:, 2], -P[:, 1]] * MM_PER_HH)(np.array(o['p'], float).reshape(-1, 3))
@@ -36,7 +55,7 @@ def main(npz, out):
     back = lambda P: unpose(P, b['align_c0'], b['align_c1'], float(b['align_pitch']), float(b['align_scale']))
     V0 = back(b['V0']); assert np.abs(V0 - parts[0]).max() < 1e-6, 'guide_face.npz was not built on this guide'
     new = [back(b['V'])]; n1 = len(parts[1]); n3 = len(parts[3])
-    new += [back(b['eyeV'][:n1]), back(b['eyeV'][n1:]), back(b['earV'][:n3]), back(b['earV'][n3:])]
+    new += [back(blender_eye(b['eyeV'][:n1])), back(blender_eye(b['eyeV'][n1:])), back(b['earV'][:n3]), back(b['earV'][n3:])]
     names = ['skin', 'eye', 'eye', 'ear', 'ear']; T = dict(dq=DQ, unit='page', parts=[])
     for nm, a, c in zip(names, parts, new):
         D = c - a; q = np.round(D / DQ).astype(np.int64); assert np.abs(q).max() < 32767, nm
