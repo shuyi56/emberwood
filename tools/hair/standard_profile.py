@@ -400,6 +400,87 @@ def stage_stack(head, G, M, level, hpg):
     return out, meta
 
 
+SOLVE_SEG_MM = 2.5                # part_lift NAT_SEG_MM: the lift rises over its first 5-10 mm, held by more than one step
+SOLVE_SET_MM = (20.0, 45.0)       # Iben et al. 2019 (hang_rods, part_lift NAT_SET_MM): the set holds 20 mm, gone by 45
+SOLVE_SET_W = 0.3                 # part_lift NAT_SET_W (DRAFT there): the set's pull per pass
+SOLVE_PASSES = 800                # loose_hang LOOSE
+SOLVE_VOXEL_MM = 1.5              # the colliders' grid. Round 1 used loose_hang's 3 mm: the ear is 2.6-6.5 mm thick
+                                  # (p10-p90, measured on the Blender ear mesh) and the field, smoothed 0.7 voxel, read
+                                  # 1-2 mm of extra skin and ear, so contact pushed node 2 out against the pinned node 1:
+                                  # 379 bends under 5 mm at the root. A grid samples a feature only at half its size or finer
+
+
+def solve_inside(surf, body, X):
+    """The colliders: the head's skin, the mannequin (neck, shoulders, chest, back) and the ears' meshes."""
+    import loose_hang as LH
+    out = np.zeros(len(X), bool)
+    hd = X[:, 2] > 0.05
+    out[hd] = surf.depth(X[hd]) > 0
+    out |= LH.body_inside(body, X)
+    near = (np.abs(np.abs(X[:, 0]) - 0.34) < 0.15) & (X[:, 2] > 0.2) & (X[:, 2] < 0.75)
+    if near.any():
+        out[near] |= ear_depth(X[near]) > 0
+    return out
+
+
+def stage_sdf(head):
+    import json as _j, gzip as _g
+    import loose_hang as LH
+    surf = SF.Surface(SF.load_head(head))
+    body = _j.load(_g.open(head))['bodies']['mannequin']
+    return LH.RS.HR.body_field(lambda X: solve_inside(surf, body, X), (-0.75, -0.75, -0.9), (0.75, 0.8, 1.2),
+                               SOLVE_VOXEL_MM * MM)
+
+
+def stage_solve(head, G, M, hpg, sdf):
+    """The stack-laid guides hung as rods (hang_rods.solve, John 2026-12-12 "hang solver now with new lines"): each guide
+    resampled to SOLVE_SEG_MM steps, pinned at its root and leaving direction, the first 20 mm held to its laid place as
+    a set (Iben et al. 2019: weight 1 to 20 mm, 0 by 45 mm, part_lift's root set) and kept at least its laid height off
+    the skin there (floor), the rest free under gravity, bending, contact with the head, ears and body, and the hair's
+    fill of space: where hair packs past the rest fill the nodes move down its gradient, so the guides push each other
+    apart (the packing the drawn lay could only fake with stage_spread). The rest fill is the profile's PACKING in
+    hang_rods' units (it counts a 70 um hair, stack_field an 80 um one): the same thickness T as the stack."""
+    import loose_hang as LH
+    import ponytail_flow as PF
+    HR = LH.RS.HR
+    import stack_field as SFD
+    sg = SOLVE_SEG_MM * MM
+    Xs, ns = [], []
+    for g in G:
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+        t = np.arange(0, sl[-1] + 1e-9, sg)
+        Xs.append(np.c_[[np.interp(t, sl, g[:, c]) for c in range(3)]].T); ns.append(len(t))
+    N = max(ns); S = len(G)
+    X0 = np.zeros((S, N, 3))
+    for k, x in enumerate(Xs):
+        X0[k, :len(x)] = x; X0[k, len(x):] = x[-1]
+    n = np.array(ns)
+    arc = np.arange(N)[None] * sg * np.ones((S, 1))
+    wset = 1 - PF.sm(SOLVE_SET_MM[0] * MM, SOLVE_SET_MM[1] * MM, arc)
+    d0 = HR._sample(sdf, X0.reshape(-1, 3))[0].reshape(S, N)
+    # a set holds the hair where it was laid, and nothing is laid inside the ear: where the lay ran into a collider (the
+    # roots in the fold behind the ear, round 1: the set held them 1.4 mm inside the ear against contact, 92% stretch),
+    # that node is left to the solve
+    wset = wset * (d0 > 0)
+    Lp = LH.LOOSE
+    fill = SFD.PACKING * HR.HAIR_AREA_MM2 / SFD.A_HAIR_MM2
+    X, rep = HR.solve(X0, n, sdf, sg, hairs=np.full(S, hpg), passes=SOLVE_PASSES, gravity=Lp['gravity'], bend=Lp['bend'],
+                      bend_tip=Lp['bend_tip'], clear=CLEAR_MM * MM, friction=Lp['friction'], fill_rest=fill,
+                      fill_voxel=Lp['fill_voxel_mm'] * MM, mm=MM, styled=(X0, wset * SOLVE_SET_W),
+                      floor=(np.maximum(d0, 0) * wset, 1.0), final_lengths=3, log=lambda m: print(m, file=sys.stderr))
+    Go, Mo = [], []
+    for k, m in enumerate(M):
+        s_new = np.arange(n[k]) * SOLVE_SEG_MM
+        mm_ = dict(m)
+        for key, v in m.items():
+            if isinstance(v, np.ndarray) and v.ndim == 1 and len(v) == len(m['s']) and key != 's':
+                mm_[key] = np.interp(s_new, m['s'], v)
+        mm_['s'] = s_new
+        mm_['course'] = X0[k, :n[k]]; mm_.pop('course_n', None)
+        Go.append(X[k, :n[k]].copy()); Mo.append(mm_)
+    return Go, Mo, rep
+
+
 def gauges(F, R, G, M, head):
     surf = SF.Surface(SF.load_head(head))
     rep = dict(guides=len(G))
@@ -526,6 +607,7 @@ def main():
     ap.add_argument('--length-mm', type=float, default=300.0)
     ap.add_argument('--lay', default='stack', choices=('stack', 'curve'),
                     help='stack: heights from the stack (lambda x T, the default); curve: the first fixed lift curve')
+    ap.add_argument('--solve', action='store_true', help='hang the stack-laid guides with hang_rods (head, ears, body, packing)')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
@@ -557,7 +639,21 @@ def main():
         G, M = SC.cached(cache, 'stack', (SC.arr_key(*[m['course'] for m in M]), a.level, round(hpg, 3), SC.src_key(inspect.getsource(stage_stack)), ARC_SOFT_MM,
                                           SC.file_key(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack_field.py'))),
                          lambda: stage_stack(a.head, G, M, a.level, hpg))
+    solve_rep = None
+    if a.solve:
+        import loose_hang as LH
+        sdf = SC.cached(cache, 'sdf', (hk, SC.src_key(inspect.getsource(solve_inside)), SC.src_key(inspect.getsource(ear_depth)),
+                                       EAR_CLEAR_MM, SOLVE_VOXEL_MM, SC.src_key(inspect.getsource(stage_sdf))),
+                        lambda: stage_sdf(a.head))
+        G0 = G
+        G, M, solve_rep = SC.cached(cache, 'solve', (SC.arr_key(*G0), round(hpg, 3), SOLVE_SEG_MM, SOLVE_SET_MM, SOLVE_SET_W, SOLVE_PASSES, CLEAR_MM,
+                                                     sorted(LH.LOOSE.items()), SC.src_key(inspect.getsource(stage_solve)),
+                                                     SC.file_key(LH.RS.HR.__file__)),
+                                    lambda: stage_solve(a.head, G0, M, hpg, sdf))
     rep = gauges(F, R, G, M, a.head)
+    rep['solved'] = bool(a.solve)
+    if solve_rep:
+        rep['solve'] = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in solve_rep.items()}
     rep['lay'] = a.lay
     rep['level'] = a.level
     rep['stages'] = SC.report()
