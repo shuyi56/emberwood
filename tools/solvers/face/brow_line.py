@@ -81,8 +81,14 @@ def offs(t): return 1.0 + 2.0 * (3 * t * t - 2 * t ** 3)
 tg1 = np.array([off_pt(aH + (aP - aH) * i / n1, offs(i / n1)) for i in range(n1)])
 H, Pk = tg1[0], off_pt(aP, 3.0)
 yT = H[1] + 1.5; xT = e[0] + sx * 3.3 * R_IRIS; T = drop(xT, yT)      # v55: tail back to the photo's 3.3R, past the outer corner
-c = np.vstack([tg1, np.linspace(Pk, T, n2)]); c = np.array([project(p)[0] for p in c]); fix = {0, len(c) - 1}
+# v56 (John: 'keep on going down the flow of the ridge'): past the peak the line follows the rim crest round and down
+# toward the temple, at an offset easing from 3 mm at the peak to 1 mm, to the crest angle A_TAIL. EXPERIMENTAL: 35 deg, where the measured crest is furthest out; below it the measured crest turns back toward the eye.
+A_TAIL = 35.0
+tg2 = np.array([off_pt(aP + (A_TAIL - aP) * i / n2, 3.0 - 2.0 * (3 * (i / n2) ** 2 - 2 * (i / n2) ** 3)) for i in range(1, n2 + 1)])
+T = tg2[-1]
+c = np.vstack([tg1, Pk[None], tg2[:-1]]); c = np.vstack([c, T[None]]); c = np.array([project(p)[0] for p in c]); fix = {0, len(c) - 1}
 tgt_soft = {i: tg1[i] for i in range(n1)}; tgt_soft[n1] = Pk
+for i in range(n2): tgt_soft[n1 + 1 + i] = tg2[i]
 for it in range(300):
     c2 = c.copy()
     for i in range(1, len(c) - 1):
