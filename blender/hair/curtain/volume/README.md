@@ -900,3 +900,22 @@ p10/50/90 is -13/0/+23 mm, with 74% within 10 mm.
 Consequence (measured): front strands by height went 858 -> 894 at z 0, 579 -> 409 at -120, 170 -> 95 at -200, and
 42 -> 10 at -240. The chest's front hair came from roots at the front hairline, and the line cuts those at the cheek
 and jaw. In a real cut the chest hair is rooted further back and directed forward. The flow does not do that yet.
+
+## v46b-c: the hair behind the face frame worn forward, and grown to its line
+
+John: "yes" (bring hair rooted further back forward onto the chest).
+- v46b, `forward_over`: of the guides rooted y -25..+10, the 67 that hung side or back are blended into a
+  front-falling strand's path between z 20 and -60, one bang thickness behind it, and capped at their own length.
+  The front at z -200 went 95 -> 74: they were too short to reach their line (186 strands left short).
+- v46c, FRONT_CUT_GROW: a cut starts from uncut hair, so a front strand ending above its line is first grown on down
+  to it, along the nearest front-falling strand's path, then cut. 182 strands were grown (median 45 mm) and 4 are
+  left short.
+Front strands by height (z 0 / -80 / -120 / -160 / -200 / -240):
+
+| Version | z 0 | -80 | -120 | -160 | -200 | -240 |
+|---|---|---|---|---|---|---|
+| v45r | 858 | 709 | 579 | 361 | 170 | 42 |
+| v46 | 894 | 652 | 409 | 210 | 95 | 10 |
+| v46c | 914 | 765 | 508 | 288 | 112 | 35 |
+
+There are 0 points inside the body, but min bend p0 is 1.7 mm (a kink, at a grow or forward splice, still to find).

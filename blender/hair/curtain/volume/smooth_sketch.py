@@ -1057,7 +1057,7 @@ def front_nudge(S, sdf):
     return out, dict(locks=n)
 
 
-def front_cut(S, roots):
+def front_cut(S, roots, sdf=None):
     """v46 (John chose "Rebuild from one cut line"; the line shown on cutline-proposal.png). A layered cut takes each
     section forward to the face: the shortest point between the cheekbone and the jaw, the length growing along one
     diagonal down and back to the perimeter (Sam Villa, "Long Layering and Face Framing"; Red Seal 5.3: long layers at
@@ -1070,7 +1070,12 @@ def front_cut(S, roots):
     drawn from its root. Hair can only be cut, not grown: a strand already ending above its line is left."""
     import hashlib
     (y0, y1), (z0, z1) = FRONT_CUT_Y_MM, FRONT_CUT_Z_MM
-    out = {}; cut = 0; short = 0; rem = []
+    out = {}; cut = 0; short = 0; rem = []; grown = []
+    T = {-1.0: [], 1.0: []}   # the front-falling outer strands, uncut: the paths grown hair carries on along
+    for ps in S.values():
+        Pm = ps[0] * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
+        if len(j) and Pm[j[0], 1] < -20.0 and Pm[:, 2].min() < z1:
+            o = np.argsort(Pm[:, 2]); T[np.sign(Pm[0, 0]) or 1.0].append((0.0, Pm[o, 2], Pm[o, 0], Pm[o, 1]))
     for i, ps in S.items():
         ry = roots[i][1] * MMS
         zl = z0 + (z1 - z0) * float(np.clip((ry - y0) / (y1 - y0), 0, 1))
@@ -1082,13 +1087,96 @@ def front_cut(S, roots):
             ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 7 * k)
             zc = zl - k * FRONT_CUT_UNDER_MM + FRAME_POINT_MM * (ur.random() - 0.5)
             j = np.where(Pm[:, 2] < zc)[0]
+            if not len(j) and FRONT_CUT_GROW and T[np.sign(Pm[0, 0]) or 1.0]:
+                # v46c: a cut starts from uncut hair, so a strand that ends above its line (cut short by an earlier
+                # stage, or the photo tiers of h83) is first grown on down to it: it carries on along the path of a
+                # front-falling strand of its side (nearest in |x| at its tip), moved to start at its tip, then is cut
+                sx = np.sign(Pm[0, 0]) or 1.0; zt_ = Pm[-1, 2]
+                cands = [t for t in T[sx] if t[1].min() < zc and t[1].max() > zt_]
+                if cands:
+                    _, tz, tx, ty = min(cands, key=lambda t: abs(abs(np.interp(zt_, t[1], t[2])) - abs(Pm[-1, 0])))
+                    zz = np.arange(zt_ - 1.0, zc - 1.0, -1.0)
+                    ex = Pm[-1, 0] + sx * (np.abs(np.interp(zz, tz, tx)) - abs(np.interp(zt_, tz, tx)))
+                    ey = Pm[-1, 1] + (np.interp(zz, tz, ty) - np.interp(zt_, tz, ty))
+                    Q = np.r_[Pm, np.c_[ex, ey, zz]] * MM
+                    for _ in range(20):
+                        d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                        pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+                        if not pu.any():
+                            break
+                        Q = Q + g_ * pu[:, None]
+                    res.append(Q); grown.append(zt_ - zc); continue
             if not len(j):
                 res.append(P); short += 1; continue
             j = int(max(j[0], 4)); f = (Pm[j - 1, 2] - zc) / max(Pm[j - 1, 2] - Pm[j, 2], 1e-9); f = float(np.clip(f, 0, 1))
             Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]
             rem.append(Pm[-1, 2] - zc); res.append(Q); cut += 1
         out[i] = res
-    return out, dict(cut=cut, left_short=short, removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
+    return out, dict(cut=cut, left_short=short, grown=len(grown), grown_mm=[round(float(v)) for v in np.percentile(grown, [10, 50, 90])] if grown else [], removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
+
+
+def forward_over(S, sdf, roots):
+    """v46b (John: "yes", to bringing hair rooted further back forward onto the chest). In a layered cut the hair
+    behind the face frame is overdirected forward to the face before it is cut (Sam Villa; Red Seal 5.3: forward
+    over-direction for face framing) and worn forward over the shoulder, so the hair on the chest is rooted back toward
+    the ear and is long enough to reach the hem; the hair at the front hairline frames the face. Ours fell beside and
+    behind the shoulder: of 126 guides rooted y -25..+10, 67 hang side or back (y > -20 at z -50). Those (roots
+    FWD_OVER_Y_MM) are drawn forward: from z FWD_OVER_Z_MM[0] to [1] each strand blends (smoothstep, by height) into
+    the path of a front-falling strand of its side, picked among the FWD_OVER_PICK nearest in |x| at the top height,
+    set FWD_OVER_BEHIND_MM behind it (toward the body: one bang thickness, so the hair from further back lies under
+    the hair in front of it), and follows it down; never longer than its own length. Then off the body as elsewhere."""
+    import hashlib
+    z0, z1 = FWD_OVER_Z_MM
+    T = {-1.0: [], 1.0: []}
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        if ry >= FWD_OVER_Y_MM[0]:
+            continue
+        for k, P in enumerate(ps):
+            Pm = P * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
+            if not len(j) or Pm[j[0], 1] > -20.0 or Pm[:, 2].min() > z1 - 60.0 or Pm[:, 2].max() < z0:
+                continue
+            o = np.argsort(Pm[:, 2]); jt = np.where(Pm[:, 2] < z0)[0][0]
+            T[np.sign(Pm[0, 0]) or 1.0].append((abs(Pm[jt, 0]), Pm[o, 2], Pm[o, 0], Pm[o, 1]))
+    out = {}; n = 0
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        if not (FWD_OVER_Y_MM[0] <= ry < FWD_OVER_Y_MM[1]):
+            out[i] = ps; continue
+        P0 = ps[0] * MMS; j = np.where(P0[:, 2] < -50.0)[0]
+        if not len(j) or P0[j[0], 1] < -20.0:
+            out[i] = ps; continue
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS; sx = np.sign(Pm[0, 0]) or 1.0; jt = np.where(Pm[:, 2] < z0)[0]
+            if not len(jt) or not T[sx]:
+                res.append(P); continue
+            jt = int(jt[0]); ax_ = abs(Pm[jt, 0])
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 11 * k)
+            near = np.argsort([abs(t[0] - ax_) for t in T[sx]])[:FWD_OVER_PICK]
+            _, tz, tx, ty = T[sx][int(near[int(ur.integers(len(near)))])]
+            L0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))][-1]
+            # below the top height: march down in z, blending own (held at its z-top point, then its own path) into the
+            # template's path; own path is read by height while it lasts, the template after
+            o = np.argsort(Pm[:, 2]); zz = np.arange(Pm[jt, 2], tz.min(), -1.0)
+            ox = np.interp(zz, Pm[o, 2], Pm[o, 0]); oy = np.interp(zz, Pm[o, 2], Pm[o, 1])
+            w = np.clip((z0 - zz) / (z0 - z1), 0, 1); w = w * w * (3 - 2 * w)
+            nx = (1 - w) * ox + w * sx * np.abs(np.interp(zz, tz, tx)); ny = (1 - w) * oy + w * (np.interp(zz, tz, ty) + FWD_OVER_BEHIND_MM * (1 + k))
+            Q = np.r_[Pm[:jt], np.c_[nx, ny, zz]]
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+            Q = Q[sl <= L0]
+            if len(Q) < 5:
+                res.append(P); continue
+            Xn = Q * MM
+            for _ in range(20):
+                d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+                if not pu.any():
+                    break
+                Xn = Xn + g_ * pu[:, None]
+            res.append(Xn); n += 1
+        out[i] = res
+    return out, dict(strands=n, templates={str(int(k)): len(v) for k, v in T.items()})
 
 
 def chest_follow(S, curls, sdf):
@@ -1620,8 +1708,13 @@ LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further ins
 LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
 LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
 GREY_UP_MM, GREY_IN_MM = 0.0, 0.0   # v45r: tried on the grey by mistake (John meant the coloured front lock); off
+FWD_OVER = True   # v46b: hair rooted behind the face frame worn forward over the shoulder
+FWD_OVER_Y_MM = (-25.0, 10.0)   # roots from behind the face frame to the ear (MEASURED: 67 of 126 fell side or back)
+FWD_OVER_Z_MM = (20.0, -60.0)   # the blend: from the jaw's height to below the shoulder top (EXPERIMENTAL)
+FWD_OVER_PICK, FWD_OVER_BEHIND_MM = 6, BANG_THICK_MM
 FRONT_CUT = True   # v46: one layered-cut line for the front
 FRONT_CUT_Y_MM, FRONT_CUT_Z_MM = (-75.0, 10.0), (40.0, -251.0)   # root depth: front hairline .. by the ear; curtain.jpg flick .. hem (MEASURED)
+FRONT_CUT_GROW = True   # v46c: hair shorter than its line is grown to it first (a cut starts from uncut hair)
 FRONT_CUT_UNDER_MM = 12.0   # each under layer this much longer (EXPERIMENTAL, inside the 10-15 shown)
 NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 0.0   # v46: the 12 mm cut is now the cut line's job;   # v45s (20, 25) reverted to v45r at John's request. v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
 GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
@@ -2007,11 +2100,19 @@ def main():
                 for i, ps in NF_[0].items():
                     S[i] = ps
                 TM['front_nudge'] = '%.1f s: %s' % (time.time() - t1, NF_[1])
+            if FWD_OVER:
+                t1 = time.time()
+                fo = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                okey = [SC.arr_key(*[c for i in fo for c in S[i]]), SC.arr_key(np.array([R[i] for i in fo])), SC.fn_key(forward_over), FWD_OVER_Y_MM, FWD_OVER_Z_MM, FWD_OVER_PICK, FWD_OVER_BEHIND_MM]
+                FO_ = SC.cached(a.cache, 'forward_over', okey, lambda: forward_over({i: S[i] for i in fo}, sdf, R))
+                for i, ps in FO_[0].items():
+                    S[i] = ps
+                TM['forward_over'] = '%.1f s: %s' % (time.time() - t1, FO_[1])
             if FRONT_CUT:
                 t1 = time.time()
                 fc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
-                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
-                FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R))
+                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), FRONT_CUT_GROW, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM]
+                FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R, sdf))
                 for i, ps in FC_[0].items():
                     S[i] = ps
                 TM['front_cut'] = '%.1f s: %s' % (time.time() - t1, FC_[1])
