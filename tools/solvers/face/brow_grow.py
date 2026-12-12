@@ -23,14 +23,19 @@ def trace_len(p, Lh, n=12):
     for _ in range(n): out.append(project(out[-1] + field_dir(out[-1]) * Lh / n)[0])
     return out
 rng = np.random.default_rng(3); hairs = []
-while len(hairs) < 800:
-    s0 = rng.uniform(1.5, Ltot * 0.98); v0 = rng.uniform(0.02, 0.98)
+while len(hairs) < 600:
+    s0 = rng.uniform(0.3, Ltot * 0.93); v0 = rng.uniform(0.02, 0.98)
     if rng.uniform() > 0.55 + 0.45 * v0: continue          # denser low in the brow
+    # v51 rounded, feathered head (John: 'ends read as flat on front'): over the first 7 mm the rooted height closes to a
+    # rounded end (half-width ~ sqrt of distance) and the density fades in. EXPERIMENTAL 7 mm.
+    if s0 < 7.0 and (abs(v0 - 0.6) > 0.45 * math.sqrt(s0 / 7.0) or rng.uniform() > 0.35 + 0.65 * ss(0.0, 7.0, s0)): continue
+    fz = s0 / Ltot   # pointed tail: rooted height closes toward the brow's middle line over the last 25 %
+    if fz > 0.75 and abs(v0 - 0.5) > 0.5 * (1 - ss(0.75, 1.0, fz)) + 0.06: continue
     if s0 / Ltot > 0.8 and rng.uniform() > 1 - 0.6 * ss(0.8, 1.0, s0 / Ltot): continue   # tail thins out to a combed point
-    Lh = float(np.interp(s0 / Ltot, [0, 0.12, 0.35, 0.8, 1], [5, 5.5, 8, 6.5, 4.0])) * rng.uniform(0.85, 1.1)
+    Lh = float(np.interp(s0 / Ltot, [0, 0.12, 0.35, 0.8, 1], [5, 5.5, 8, 6.5, 4.0])) * rng.uniform(0.85, 1.1) * (0.45 + 0.55 * ss(0.0, 7.0, s0))
     P3 = trace_len(to3d(s0, v0), Lh); pts = []
     for k, q0 in enumerate(P3):
         t = k / (len(P3) - 1); q, nn = project(q0)
         lift = 0.05 + 0.18 * math.sin(math.pi * t ** 0.7) * (1 - 0.3 * t); pts.append(((q + lift * nn) * MM).tolist())
     hairs.append(pts)
-json.dump(hairs, open('hairs_v50.json', 'w')); print(len(hairs), 'hairs')
+json.dump(hairs, open('hairs_v51.json', 'w')); print(len(hairs), 'hairs')
