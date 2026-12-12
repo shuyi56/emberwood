@@ -280,7 +280,7 @@ def seat_eyes(V, F, L):
     return V, report
 
 
-SCULPT_LIPS = False  # OFF: round 1 (render #455, 2026-12-11) crumpled the skin around the mouth. Cause, a method error: the skin
+SCULPT_LIPS = True   # round 2 (in mm). Round 1 (render #455, 2026-12-11) crumpled the skin around the mouth. Cause, a method error: the skin
                      # beyond the vermilion border was mapped in units of each column's lip height, so where the lips taper to
                      # nothing at the corners that skin was stretched into ridges, and above t = 3 the mass was held constant
                      # up to the zone's edge, leaving a step. To redo in mm with a smooth mask, checked on the mass map first.
@@ -294,55 +294,69 @@ LIPS = dict(
     roll=0.4,          # PROVISIONAL: the white roll along the upper vermilion border, ridge height mm
     taper=0.7,         # EXPERIMENTAL: how the vermilion height falls to nothing at the corners, h = peak (1 - s^2)^taper
 )
+LIP_FADE = 5.0       # EXPERIMENTAL: how far beyond the red's border the change fades out, mm
+LIP_RELAX = 20       # smoothing passes over the change (each about half a vertex spacing, 1 mm)
 
 
 def sculpt_lips(V, F, L, J):
-    """replace the creator face's lip mass (a band of even height out to the corners) with lips shaped from the measured
-    outline: the vermilion heights at the midline, the Cupid's bow peaks over the philtrum's columns, both lips tapering
-    to nothing at the corners (MOUTH_W), the philtrum's columns rising to the nose. The mass is measured against a
-    smoothed face (the lips relaxed away) and moved along the normal (John 2026-12-11: the lips looked massive)"""
-    P = LIPS; V = V.copy(); E = edges(F); n = len(V); M = TM.mouth_parts(L, J); half = MOUTH_W / 2
-    reg = (np.abs(V[:, 0]) < half + 20) & (V[:, 1] > M['stomion'][1] - 30) & (V[:, 1] < M['stomion'][1] + 36) & (V[:, 2] > 70)
-    inner = (np.abs(V[:, 0]) < half + 11) & (V[:, 1] > M['stomion'][1] - 19) & (V[:, 1] < M['stomion'][1] + 26) & (V[:, 2] > 70)
+    """reshape the lips' red (vermilion) from the measured outline, working in mm (round 2; round 1 worked in units of
+    each column's lip height and crumpled the corners). The lips' mass is measured against a smoothed face; inside the
+    new outline each column takes the midline's own profile (as built, in range), compressed to that column's height and
+    scaled down toward the corners; outside the outline the change fades out over LIP_FADE mm; the whole change is then
+    relaxed over the mesh so no edge or kink is left. John 2026-12-11: the lips looked massive"""
+    P = LIPS; V = V.copy(); E = edges(F); n = len(V); M = TM.mouth_parts(L, J); half = MOUTH_W / 2; s0 = M['stomion'][1]
+    reg = (np.abs(V[:, 0]) < half + 22) & (V[:, 1] > s0 - 32) & (V[:, 1] < s0 + 36) & (V[:, 2] > 70)
+    inner = (np.abs(V[:, 0]) < half + 12) & (V[:, 1] > s0 - 20) & (V[:, 1] < s0 + 26) & (V[:, 2] > 70)
     Er = E[reg[E[:, 0]] & reg[E[:, 1]]]; cnt = np.zeros(n); np.add.at(cnt, Er[:, 0], 1); np.add.at(cnt, Er[:, 1], 1); B = V.copy()
     for _ in range(400):
         acc = np.zeros_like(V); np.add.at(acc, Er[:, 0], B[Er[:, 1]]); np.add.at(acc, Er[:, 1], B[Er[:, 0]]); B[inner] = acc[inner] / np.maximum(cnt[inner], 1)[:, None]
-    N = tri_normals(V, F); C = ((V - B) * N).sum(1)
-    # the lips' parting: where the mass is least, column by column
-    x, y = V[:, 0], V[:, 1]; ax = np.abs(x); ys = np.full(n, M['stomion'][1])
-    for xc in np.arange(0, half + 1, 1.0):
-        m = inner & (np.abs(ax - xc) < 0.6) & (np.abs(y - M['stomion'][1]) < 4)
-        if m.any(): ys[(np.abs(ax - xc) < 0.5)] = y[m][np.argmin(C[m])]
-    ys = np.where(ax > half, ys, ys)
-    # the outline
-    pk = P['philtrum'] / 2; s_ = np.clip((ax - pk) / (half - pk), 0, 1)
-    hu = np.where(ax < pk, P['upper'] + P['bow'] * (ax / pk) ** 2, (P['upper'] + P['bow']) * (1 - s_ ** 2) ** P['taper'])
+    N = tri_normals(V, F); C = ((V - B) * N).sum(1); x, y = V[:, 0], V[:, 1]; ax = np.abs(x)
+    # the parting line: the least mass in each 1 mm column, then a smooth even curve through those (no per-column noise)
+    xc, yc = [], []
+    for c in np.arange(0, half + 0.5, 1.0):
+        m = inner & (np.abs(ax - c) < 0.6) & (np.abs(y - s0) < 4)
+        if m.sum() > 3: xc.append(c); yc.append(y[m][np.argmin(C[m])])
+    co = np.polyfit(np.r_[xc, -np.array(xc)], np.r_[yc, yc], 4); ys = np.polyval(co, np.clip(ax, 0, half))
+    # the outline (mm): heights at each column; the bow's peaks over the philtrum's columns; both lips to nothing at the corners
+    pk = P['philtrum'] / 2; sx = np.clip((ax - pk) / (half - pk), 0, 1)
+    hu = np.where(ax < pk, P['upper'] + P['bow'] * (ax / pk) ** 2, (P['upper'] + P['bow']) * np.clip(1 - sx ** 2, 0, 1) ** P['taper'])
     hl = P['lower'] * np.clip(1 - (ax / half) ** 2, 0, 1) ** P['taper']
     tap_u = np.sqrt(np.clip(hu / (P['upper'] + P['bow']), 0, 1)); tap_l = np.sqrt(np.clip(hl / P['lower'], 0, 1))
-    up = y - ys; dn = ys - y; T = np.zeros(n)
-    # the profile across each lip is the midline's own, as built (in range: Farkas lip heights, the pegs), mapped to each
-    # column's outline: t = 0 at the parting, 1 at the vermilion border, beyond 1 the skin lip
-    tu = up / np.maximum(hu, 1e-3); tl = dn / np.maximum(hl, 1e-3)
-    mid = inner & (ax < 1.0); tq = np.linspace(0, 3.0, 61)
-    def profile(t_mid, h0):
-        out = []
-        for a in tq:
-            m = mid & (np.abs(t_mid - a) < 0.6 / h0)
-            out.append(np.median(C[m]) if m.any() else 0.0)
-        return np.array(out)
-    pu = profile(tu, P['upper']); pl = profile(tl, P['lower'])
-    T += np.where(up >= 0, np.interp(np.clip(tu, 0, 3), tq, pu) * tap_u, 0)
-    T += np.where(dn > 0, np.interp(np.clip(tl, 0, 3), tq, pl) * tap_l, 0)
-    X = P['roll'] * tap_u * np.exp(-((up - hu) / 0.8) ** 2) * (up > 0)      # (the details laid on top: roll, columns)
-    # the philtrum's columns: from the bow's peaks up to the nose, converging
-    top = ys + hu + 0; sn_y = M['stomion'][1] + UPPER_LIP; f = np.clip((y - (ys + P['upper'])) / max(sn_y - M['stomion'][1] - P['upper'], 1), 0, 1)
-    colx = pk + (P['column_top'] - pk) * f; X += np.where((f > 0) & (f < 1), P['column'] * np.exp(-((ax - colx) / 1.4) ** 2) * np.sin(np.pi * np.clip(f * 1.1, 0, 1)) ** 0.5, 0)
-    # blend: the new mass inside the lips' zone, the old outside it
-    zone = np.clip((half + 8 - ax) / 6, 0, 1) * np.clip((up + hl + 10) / 4, 0, 1) * np.clip((sn_y - y) / 3, 0, 1) * inner
-    w = zone * np.clip((ax - 1.0) / 4.0, 0, 1)      # (the midline kept exactly as built: its profile and pegs are in range)
-    new = C * (1 - w) + T * w + X * zone
-    V[inner] = (B + N * new[:, None])[inner]
-    return V, dict(mouth_width=MOUTH_W, philtrum=P['philtrum'], upper=P['upper'], lower=P['lower'], largest_move=round(float(np.abs(new - C)[inner].max()), 2))
+    up = y - ys; dn = ys - y
+    # the midline's own profiles, in mm from the parting, inside the red
+    mid = inner & (ax < 1.0); qu = np.linspace(0, P['upper'], 31); ql = np.linspace(0, P['lower'], 31)
+    def prof(d, q):
+        return np.array([np.median(C[mid & (np.abs(d - a) < 0.5)]) if (mid & (np.abs(d - a) < 0.5)).any() else 0.0 for a in q])
+    pu = prof(up, qu); pl = prof(dn, ql)
+    in_u = (up >= 0) & (up <= hu) & (ax <= half); in_l = (dn > 0) & (dn <= hl) & (ax <= half)
+    T = C.copy()
+    T[in_u] = np.interp(up[in_u] * P['upper'] / np.maximum(hu[in_u], 0.3), qu, pu) * tap_u[in_u]
+    T[in_l] = np.interp(dn[in_l] * P['lower'] / np.maximum(hl[in_l], 0.3), ql, pl) * tap_l[in_l]
+    D = np.zeros(n); D[in_u | in_l] = np.minimum(T - C, 0)[in_u | in_l]      # (only take away: round 2a added mass where the creator's lips dip beside the midline)
+    # outside the red: the change at the nearest border (same column) fading out over LIP_FADE mm
+    bu, bl = np.zeros(n), np.zeros(n)
+    for c in np.arange(0, half + 12.5, 1.0):
+        col = np.abs(ax - c) < 0.5; cc = min(c, half)
+        mu_ = inner & (np.abs(ax - cc) < 0.6) & in_u & (up > hu - 1.2); ml_ = inner & (np.abs(ax - cc) < 0.6) & in_l & (dn > hl - 1.2)
+        bu[col] = np.median(D[mu_]) if mu_.any() else 0.0; bl[col] = np.median(D[ml_]) if ml_.any() else 0.0
+    fade = lambda d: 1 - np.clip(d / LIP_FADE, 0, 1) ** 2 * (3 - 2 * np.clip(d / LIP_FADE, 0, 1))      # (smoothstep from 1 at the border to 0)
+    out_u = inner & ~in_u & ~in_l & (up > 0); out_l = inner & ~in_u & ~in_l & (dn > 0)
+    du = np.where(ax <= half, up - hu, np.hypot(np.clip(up, 0, None), ax - half)); dl = np.where(ax <= half, dn - hl, np.hypot(np.clip(dn, 0, None), ax - half))
+    D[out_u] = bu[out_u] * fade(np.clip(du[out_u], 0, None)); D[out_l] = bl[out_l] * fade(np.clip(dl[out_l], 0, None))
+    lock = np.clip((ax - 1.0) / 4.0, 0, 1)      # (the midline kept as built: its profile and pegs are in range)
+    D *= lock
+    # the details: the white roll along the upper border, the philtrum's columns rising to the nose
+    X = P['roll'] * tap_u * np.exp(-((up - hu) / 0.8) ** 2) * (ax <= half + 2)
+    sn_y = s0 + UPPER_LIP; f = np.clip((y - (ys + P['upper'])) / max(UPPER_LIP - P['upper'], 1), 0, 1); colx = pk + (P['column_top'] - pk) * f
+    X += np.where((f > 0) & (f < 1), P['column'] * np.exp(-((ax - colx) / 1.4) ** 2) * np.sin(np.pi * f) ** 0.5, 0)
+    D = D * inner
+    # relax the change over the mesh (keeps every edge soft), the region's rim held at zero
+    Ei = E[inner[E[:, 0]] & inner[E[:, 1]]]; ci = np.zeros(n); np.add.at(ci, Ei[:, 0], 1); np.add.at(ci, Ei[:, 1], 1)
+    for _ in range(LIP_RELAX):
+        acc = np.zeros(n); np.add.at(acc, Ei[:, 0], D[Ei[:, 1]]); np.add.at(acc, Ei[:, 1], D[Ei[:, 0]]); D = np.where(inner, 0.5 * D + 0.5 * acc / np.maximum(ci, 1), 0)
+    D = D * lock + X * inner      # (the lock again after relaxing, then the roll and the columns, smooth by construction)
+    V = V + N * D[:, None]
+    return V, dict(mouth_width=MOUTH_W, philtrum=P['philtrum'], upper=P['upper'], lower=P['lower'], largest_move=round(float(np.abs(D).max()), 2))
 
 
 def laplacian(n, F):
@@ -424,7 +438,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, MOUTH_W, SCULPT_LIPS, sorted(LIPS.items()), REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, SCULPT_LIPS, sorted(LIPS.items()), LIP_FADE, LIP_RELAX, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, sculpt_lips, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
