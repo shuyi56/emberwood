@@ -42,6 +42,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skull_landmarks as SL
 import skull_sdf as SS
 import tissue_warp as TW
+import guide_face as GF
+GUIDE_FACE = True   # False: the old route (reference_head_v32b through tissue_warp.warp's feature rules and repairs)
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
@@ -197,6 +199,10 @@ QUICK_SKIN = ('skin_front', 'skin_three_quarter', 'skin_profile', 'skin_eye_thre
 def build_skin(bone):
     """step 2: the creator-derived reference head warped onto the bone through the depth pegs and the feature rules
     (tissue_warp.py: Kaehler 2003 warp, De Greef 2006 depths), in the landmark frame"""
+    if GUIDE_FACE:      # (John 2026-12-11: "rebuild the face properly using that as a guide": the head the hair thread renders, one smooth move onto the skull)
+        b = GF.build(bone, CACHE); V = np.r_[b['V'], b['earV']]; F = np.r_[b['F'], b['earF'] + len(b['V'])]
+        return dict(V=V, F=F, col=np.tile(np.array([[0.80, 0.62, 0.54]]), (len(V), 1)), carV=np.zeros((0, 3)), carU=np.zeros(0), carF=np.zeros((0, 3), np.int64),
+                    gauge=np.array(json.dumps(TW.gauge(b['V'], b['F'], b['cp']))), feats=np.array(json.dumps([])), report=np.array(json.dumps(b['report'])))
     t = TW.load_template(); cp = TW.correspondences(t, bone); w = TW.warp(t, cp)
     return dict(V=w['V'], F=t['F'], col=w['col'], carV=w['carV'], carU=w['carU'], carF=w['carF'], gauge=np.array(json.dumps(TW.gauge(w['V'], t['F'], cp))), feats=np.array(json.dumps([[str(x) for x in r] for r in w['feats'].tolist()])))
 
@@ -245,6 +251,7 @@ def scene(bone, eye, skin=None, colour=False):
     if skin is not None:
         ms = material('skin clay', (0.74, 0.66, 0.60), 0.6)
         for name, V, F in (('skin', skin['V'], skin['F']), ('caruncle', skin['carV'], skin['carF'])):
+            if not len(V): continue      # (the guide head has no separate caruncle: its inner corner is closed skin)
             ob = mesh_object(name, to_b(V + SHIFT), F)
             if colour and name == 'skin': set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (subsurface as eye_build.py's skin)
             elif colour:      # (the caruncle's body pink, the plica pale over the white: the approved eye build's two colours, by the tint U)
@@ -308,7 +315,7 @@ def main():
     # stage 3b: skin (step 2)
     skin = None; k5 = None
     if args.skin:
-        t = time.time(); tw_src = b''.join(open(m.__file__, 'rb').read() for m in (TW, sys.modules['tissue_sdf'], sys.modules['tissue_manchester']))
+        t = time.time(); tw_src = b''.join(open(m.__file__, 'rb').read() for m in (TW, GF, sys.modules['tissue_sdf'], sys.modules['tissue_manchester'])) + repr((GUIDE_FACE, GF.WARP_SMOOTH, TW._file_key(GF.GUIDE))).encode()
         k5 = skey(k1, hashlib.sha1(tw_src).hexdigest(), TW._file_key(TW.TEMPLATE), code_key('build_skin'))
         f5 = os.path.join(CACHE, 'skin_%s.npz' % k5); hit = os.path.exists(f5)
         if hit: skin = dict(np.load(f5))

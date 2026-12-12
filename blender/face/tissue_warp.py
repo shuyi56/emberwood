@@ -205,7 +205,7 @@ def correspondences(t, skull):
         if th is None: continue
         src.append(q + th * n); dst.append(q + VAULT_DEPTH * n); names.append('vault')
     # the eyes: the corneal apex and the ball's centre on ours
-    T = template_landmarks(t); _, ec = TS.eyeballs(L)
+    T = t['landmarks'] if 'landmarks' in t else template_landmarks(t); _, ec = TS.eyeballs(L)
     src += [T['cornea'], T['ball']]; dst += [np.array(L['cornea'], float), ec]; names += ['cornea', 'eyeball centre']
     # the neck: the creator's own neck held where it is at its base (PROVISIONAL until the body is measured), so the
     # warp has no free end to swing below the occiput (round 1 kinked the back of the neck at the skull's base)
