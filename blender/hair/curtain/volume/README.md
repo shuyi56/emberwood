@@ -681,3 +681,316 @@ v43 reverted (John: "revert I mean the bangs"): FRAME_V_CUT and FRAME_FINISH off
 - Round 1 took all 122 roots within 10 mm of the hairline and cut the longer ones back; round 2 takes only the 30 that were shorter than the layer.
 - Round 3 (John: "bad curves starts too early it needs to fanout and curve inwards at the shoulders"): re-measured on layered2, the layer turns in at z -39 (R) / -74 (L), leaning 29 / 35 deg, tips z -88 / -106. Now the hung lock keeps its fall (fall field) and is lengthened to UNDER_TURN_MM -56, then turns in at the worn radius to 32 deg, combed onto the chest, to z -97. 67 locks, tips |x| 64-95 (photo 8-24): the layer hangs at |x| ~105 where the photo's turns at 35-46 (diag-v44b-under-layer.png).
 - Round 4 (John drew the locks on layered2: "build those inner layer curving locks now", "the hair right below the bangs"): his three lines digitised off diag-v44b's mm axis (UNDER_TRACE_L, _RO, _RI; the right side has the S and an inner lock to the neck, the left only the S: his asymmetry). Stage `under_trace`: each lock eases in from its hung path over UNDER_LEAD_MM 100 and is laid on its trace (natural cubic spline through his points, |x| scaled 63/56 to this face, +/- 6 mm seeded fan), relaxed 200 passes off the skin. A pursuit at the worn radius lagged the trace by 30-40 mm and was dropped; straight segments between his points kinked (radius 1.5-5 mm), hence the spline. Result: 46 locks on the traces (deviation p50 4.6 mm), min bend radius at a 5 mm baseline 17-29 mm, 0 points inside the body (diag-v44c-traced-layer.png).
+
+## v45: the layer under the bangs curled with an iron (John: "Use a proper curling tool to make the curves more natural"; "My lines are for reference they are not the only ones")
+
+- How it is made (Sam Villa, "How to curl your hair, 6 different ways", flat wrap: 1 in iron, 1.5-2 in sections, wound
+  toward or away from the face, the last 2 in left out; tymestyle.com: 1.25 in for face framing). Stage `curl_set`
+  (UNDER_CURL, 0.7 s, cached after the hang): every lock of the layer is its own section, seeded per root: barrel 1 to
+  1.25 in, clamp at z 120 +/- 8 (the bangs' cut height), tip z -64 to -106 (John's lines and layered2).
+- Worn curl: curvature kept after release is BANG_SET_RETENTION 0.26, so a worn radius of 49-61 mm; hanging, the curl
+  is the steepest helix of that curvature (a = c = R_worn / 2: front swing +/- 24-31 mm, wave 154-191 mm). John's left
+  line measures a = 28, c = 27 (radius of curvature 55 mm): the same helix. Wound away from the face: in at the top, in
+  front on the way out, widest out, behind on the way back. Depth 0.85 of the width (the creator's wavy mass). It
+  grows in over half a turn below the clamp and stops turning over the 2 in left out, so the end hangs on.
+- Round 0: the same set hung as Kirchhoff rods (`tail_lock_rods.solve`, Lb 45 mm) fell straight: front swing p50
+  1.0 mm. Styled hair is not solved (CLAUDE.md), so the worn curl is drawn directly, as the bangs are.
+- Rounds on the bends (tightest bend at a 5 mm baseline, p0 / p10 / p50; v44c 14.3 / 17.4 / 19.9): round 1, skin
+  pushes spread along the lock (Gaussian 12 mm) 5.2 / 8.1 / 16.9 -> 5.8 / 15.2 / 17.4; round 2, the curl grows in over
+  half a turn (a quarter turn bent it at 11 mm by itself) -> 6.1 / 17.4 / 30.9; round 3, the push spread padded at the
+  tip (tips on the shoulder hooked up) -> 11.1 / 21.3 / 31.1. Stopped there.
+- Against John's lines (reference, |x| p50 left / right): z 60 72 / 72 (lines 75 / 77), z 20 105 / 104 (106 / 121),
+  z -20 121 / 121 (109 / 129), z -60 96 / 99 (84 / 86), z -90 83 / 78 (left line 47). Gap: the lines lean in at the
+  shoulder (the left one ends 47 mm out); the curl hangs about its own hung path and ends 78-83 mm out. The right
+  inner lock to the neck has no counterpart yet. 0 guide points inside the body (diag/curl_layer.py,
+  diag-v45-curl-layer.png).
+
+## v45b: the curl carries on from the bang ends, one oval bulge (John: "Curve has to align with bangs"; "There should be only noticeable bend the subtler bend at the shoulder should be gone get that full oval silhouette")
+
+- Measured on v45: the bangs end at z 81-109, |x| 67-105, heading out 18 deg (and a little back). v45's curl started
+  at z 120 swinging in toward the face: against the bangs. And the 2 in ends left out hung straight below the curl:
+  the second, subtler bend at the shoulder.
+- Now each lock takes a bang end of its side (CURL_BANG_Q 0-0.5 of the ends by |x|, seeded), joins that bang's path
+  over CURL_LEAD_MM 90 above its end, held BANG_THICK_MM behind it (under the bang), and curls on from the bang's place
+  with the curl's phase set where its outward slope equals the bang's (21 deg past toward-the-face). Its depth swing is
+  eased in from the bang's own heading over a quarter turn (the bang ends heading back; a 6 mm bend at the join before).
+- One bulge: the ends are wound in, not left out, and the lock is cut where the curl has turned to 320-350 deg, its tip
+  still turning in. No hang below it, so no shoulder bend.
+- Barrel 1.25-1.5 in (paulmitchell.com, Curling irons 101: 1.5 in for loose waves on medium to long hair): worn radius
+  61-73 mm, wave 192-230 mm, so the oval reaches the lines' length: tips z -92 / -72 / -56 (p10 / 50 / 90).
+- Rounds: 1, oval cut by phase on the 1-1.25 in barrel: tips only reached z -25..-63, widest 122 mm. 2, the 1.25-1.5 in
+  barrel, the inner bang ends, a 90 mm join: bends 14.1 / 20.8 / 26.5, but 50 of 192 strands with roots below the join's
+  top were left uncurled. 3, those join from just below their root: all 192 curled; bends p0 / p10 / p50 5.7 / 15.6 /
+  23.9 mm (v44c 14.3 / 17.4 / 19.9; the tight ones are the low-root joins at z 110-125, under the bang ends). Stopped.
+- Width |x| p50 left / right: z 60 106 / 105, z 20 130 / 129 (lines 106 / 121), z -20 112 / 110, z -60 82 / 81
+  (lines 84 / 86). The oval runs 10-25 mm wider than the lines at the chin. Side view: the curl's front swing stands
+  out to y -110 at z 85. 0 guide points inside the body (diag-v45b-curl-from-bangs.png).
+
+## v45c: the curl kept inside the outer hair (John: "Fan out too wide"; "Bounded by the green")
+
+- The green in the guide sheet is the outer hair from the mid scalp. v45b's oval stood 10-25 mm outside it at the chin
+  (front and back views, guidelines-v45b.png).
+- The outline is measured all round: every outer-layer guide that is neither a bang nor in this layer, radius about
+  the head's axis (the middle of the hair's depth at z 150, y 25), p99 per 5 mm of height and 10 deg of angle. The
+  curl's swing away from its bang end (sideways and in depth) is scaled down until every point is CURL_INSIDE_MM
+  (BANG_THICK_MM 6.6) inside that outline, eased in over a quarter turn so the join keeps the bang's slope. In front of
+  the face, where no outer hair stands, nothing bounds it; a bang end already past the line bounds its own curl at its
+  own radius.
+- Round 1 bounded |x| only: front and back inside, but the depth swing still stood out in the 3/4 view. Round 2 is the
+  all-round bound. Swing kept p10 / 50 / 90: 0.20 / 0.44 / 0.78. Width |x| p50 at z 20: left 100, right 87 (v45b 130 /
+  129; the outline 124). Front swing p50 8.5 mm (v45b 20). Bends 5.7 / 15.6 / 23.4 mm. 0 points inside the body.
+- Cost: the oval is shallower. The full oval John asked for and the outline cannot both hold at the bang ends' width:
+  a fuller oval inside the green needs the curl to start further in (under the inner bang ends or at the cheek).
+
+## v45d-e: the inward turn carried on into the chest (John: "Subtle adjustments to the chest for a more inward bend that follows the curves of the locks"; "I mean the curve of the lock we just built"; "We want continuity of that inward bend")
+
+- v45d: the curl's lower half is drawn in by CURL_CHEST_IN_MM 24 (John's left line ends 24 mm further in than it
+  starts, MEASURED), growing from the widest point to the tip: tips |x| p50 77-79 -> 51-54 at z -60.
+- v45e, stage `chest_follow` (0.5 s, cached after the curl): the curl layer's inward travel from its widest point is
+  measured by height (median: left 35 / 55 mm, right 27 / 46 mm at z -40 / -80, held below the tips), and the front hair
+  on the chest takes CHEST_FOLLOW 0.5 of it, weighted per point by nearness to the curls (Gaussian 25 mm, smoothed
+  along the strand), never in past the neck's side (60 mm). Round 1 weighted whole strands by their closest approach:
+  the outer side hair came in 23-28 mm and bared the hair behind it. Round 2: shift p50 / p90 / max 11.9 / 17.2 / 22.2
+  mm on 1127 strands; their tightest bends p0 / p10 / p50 3.4 / 10.0 / 21.1 mm (before 3.3 / 13.0 / 27.7). 0 points
+  inside the body. CHEST_FOLLOW and its sigma are EXPERIMENTAL ("subtle").
+
+## v45f-g: the V kept, and the grey under layers take the curls' turn (John: "Curves should preserve that V shape of the locks"; "is mainly the flat lines on the gray"; "Grey should follow the blue locks same curves but extended")
+
+- v45f: weighted by nearness, v45e's shift faded below the curls and the front hair went back out (|x| p50 94 at z -40,
+  111 at z -120). Now a strand's shift only grows down it (running maximum), so the V carries on to the tips (p50 93 /
+  96 / 101 / 100 / 93 / 92 at z -40 to -240).
+- v45g: a guide's under layers (grey in the guide sheet) take its outer layer's shift by height, at
+  CHEST_FOLLOW_LAYER 2x (the curls' turn in full); the turn runs on below the curls' median tip at its last slope,
+  eased out over CHEST_EXTEND_MM 80. Round 1 moved the side hair beside the curls too and bared the back hair in the
+  front view; round 2 moves only hair in front of the body (y < CHEST_FRONT_Y_MM -30, eased over 30 mm): 675 strands,
+  shift p50 / p90 / max 8.3 / 18.1 / 23.3 mm. 0 points inside the body.
+
+## v45h: the under layers cut shorter than the outer layer (John: "Cut grey ends for that layer effect should be shorter than blue")
+
+- Measured on v45g: on the 306 front guides the under layers ended level with or below the outer one (under minus
+  outer tip, p10 / 50 / 90: -17 / -1 / +5 mm for layer 1).
+- Stage `layer_cut` (cached, after chest_follow): each under layer ends LAYER_CUT_STEP_MM 40 above the layer over it
+  (half layered2's 80 mm tier spacing, MEASURED), less a seeded point cut of 0-13 mm (FRAME_POINT_MM). 508 strands cut,
+  43 / 74 / 105 mm removed (p10 / 50 / 90). Research note: a long layered cut usually puts the shorter layers on top and
+  the under hair at the perimeter (Sam Villa, long layering); this is John's direct instruction, the other way round.
+
+## v45i-j: grey ends turn in like the curls, and fall slightly inside the blue (John: "let the grey ends follow the inward curve of blue"; "It should fall slightly inside blue")
+
+- v45i: each cut under-layer end turns in on the curls' worn radius (1.25-1.5 in barrel at the bangs' set, 61-73 mm)
+  to the angle a curl's tip heads in at its cut (theta_end 320-350 deg: 13 / 25 / 37 deg, p10 / 50 / 90), seeded.
+- v45j: v45i's grey lay a median 11 / 23 mm inside the blue (layers 1 / 2; up to 40). Each under layer is moved as a
+  whole below the shoulder (eased in from z 40 to -20) so its median sits k x LAYER_INSIDE_MM (BANG_THICK_MM 6.6) inside
+  the outer layer: now 6.7 / 13.2 mm (p10 9.6 / 16.9). 0 points inside the body.
+
+## v45k: more grey falls inward (John: "Let more grey fall inwards")
+
+- The under layers' share of the curls' turn reaches further than the outer layer's: nearness sigma 25 -> 40 mm and
+  the front gate -30 -> -5 (CHEST_UNDER_SIGMA_MM, CHEST_UNDER_FRONT_Y_MM); layer_cut's front gate -30 -> -5. 924 strands
+  move (v45j 675), 546 under ends cut and turned (508).
+- The inset fix only ever moves grey in: round 1 moved side grey out by up to 22 mm to sit 6.6 / 13.2 mm inside the
+  blue, and it stood past the outline in the front view.
+- Grey on the front guides, median inset below the shoulder against the blue over it, p10 / 50 / 90: -42.5 / -25.6 /
+  -8.2 mm (v45j -15.0 / -10.2 / -6.6). 0 points inside the body.
+
+## v45l: the grey passes under the blue at the collar, smoother (John: "Gray can go underneath blue on the collar so you can smoother continuity")
+
+- Section of the problem: the grey's tightest bends (radius 6-9 mm) sat at the collar, z -30..0, |x| 70-80, where v45c's
+  strands were straight. The cause was chest_follow's hard limit at the neck (min(dx, 0.5 (|x| - 60))): it cut in there.
+- Now a soft limit (c tanh(dx / c)), and the shift smoothed along the strand (Gaussian 25 mm). The sideways inset
+  (LAYER_INSET_X) is off; where the grey comes within 12 mm of the blue sideways it is put k x 6.6 mm behind it
+  (LAYER_UNDER_DEPTH), so it can run under the blue instead of being bent to stay beside it.
+- Tightest bends z 40..-130, p10 / p50: grey 12.6 / 18.5 -> 14.1 / 35.7 mm, blue 24.4 / 43.8 -> 24.7 / 54.5 mm. Grey inset
+  unchanged (p50 -24.6 mm). 0 points inside the body.
+
+## v45m: the grey follows John's drawn line
+
+John drew a line on guidelines-v45l's front view ("Follow the lines", "of the blue there"): down beside the neck at
+|x| 87-89 mm from z 78 to z -10, then in over the collar to |x| 39 at z -118, the path the blue strands there take.
+It is digitised in `john_line_v45l.json` (calibrated on the sheet's panel titles, 1.2053 px/mm).
+
+`line_follow` (cached stage after `layer_cut`): each grey under-layer strand in front of the shoulder (y < -5) with
+|x| up to 95 mm at z -10 (fading over 15 mm beyond) keeps its place in the fan: its distance from a 20 mm floor off
+the middle is scaled by the line's at each height (ratio 0.93 at z -40, 0.70 at -80, 0.25 at -120), so a strand on
+the line follows it and none cross. Below the line's end the turn eases to straight down over 20 mm (EXPERIMENTAL).
+Only ever in (soft max, 8 mm), mirrored to the left side. Skin pushes spread along the strand as in `curl_set`.
+
+Numbers, v45l -> v45m: grey bends under 12 mm 64 -> 61, grey bend p10/p50 12.1/29.0 -> 12.3/31.2 mm (a hard max
+and a pointwise push in round 1 had made it 106 and 10.8/19.0); front width |x| p50 at z -90 72 -> 61 (R); 0 points
+inside the body. The remaining tight bends (30) are at the collarbone, z -120..-80, and were there in v45l.
+
+## Rebuilding the input, foundations-v/h83-guides.npz
+
+This file is the build's live input. If it goes missing, rebuild it from h83 (commit 9eef819) with the curtain folder's
+own scripts. Use the files in `/mnt/project-files/hair-rebuild/curtain-bangs/` and `pip install trimesh rtree`:
+
+    git worktree add /tmp/h83wt 9eef819 && cd /tmp/h83wt
+    R=blender/hair/curtain; C=/mnt/project-files/hair-rebuild/curtain-bangs
+    python3 $R/nested.py $C/headmesh.json.gz $C/body.npz $R/ref-curtain.measure.json $R/ref/traced_lines_g09.json /tmp/h83n --cache /tmp/h83c
+    python3 $R/layers.py $C/headmesh.json.gz $C/body.npz $R/ref-curtain.measure.json $R/ref/traced_lines_g09.json /tmp/h83n/guides.npz /tmp/h83l --cache /tmp/h83c
+    cp /tmp/h83l/guides.npz $C/foundations-v/h83-guides.npz
+
+This takes about 2.5 min. Checked on 2026-12-11, after a cleanup deleted the file: with the rebuilt input,
+`smooth_sketch.py` hit the cache on every stage and its v45m output matched the original exactly (largest difference 0).
+
+## v45n: the grey band keeps its trapezoid and curves in
+
+John on v45m: "revert changes to the gray keep that trapezoidal shape but let it curve inwards". v45m's scaled copies
+of the line drew the grey to a V at the middle. `LINE_MODE = 'shift'` moves the whole band in by one shift per height
+instead, so its width and outline stay as in v45l. The shift is what the band's median strand needs, on top of its own
+inward travel, to take the drawn line's path. A soft limit 20 mm off the middle touches only the band's inner edge.
+The grey's shift is p50 27 mm and at most 39 mm.
+
+## v45o: the bang ends no longer sit on one line
+
+John on v45m: the bangs "form a line and not smooth curves" (red lines along the bang ends, front and front34L).
+Measured: the cross-over cut put every outer bang tip on one straight line (|x| 60-120, z 110-60), with a spread of
+2.6 mm sd about it and 59% of the tips in one 10 mm band. `BANG_POINT_MM` 43 is a point cut: each bang's length moves
+by -21..+21 mm, drawn from its root, so the mean length is kept. 43 mm is the spread of the bang's ends on curtain.jpg
+(measured in h75). After the cut the spread is 8.4 mm sd (p10/p90 -11/+12) and at most 39% of the tips fall in one band.
+Grey bends under 12 mm went 60 -> 50, with 0 points inside the body.
+
+## v45p: very slightly more hold on the grey
+
+John: "very slightly more hold". A set lock rests on a thin cushion instead of lying flat. Below the collar the grey
+now stands GREY_HOLD_MM = 4 mm further off the chest than the clearance. That is a little over half a hair layer
+(BANG_THICK_MM 6.6). The extra standoff eases in over the set length (HANG set_mm, 45 mm) and the push is spread along
+the strand. Results: grey on the chest moved 3.9 mm forward (y p50 -73.6 -> -77.8), tight bends went 50 -> 47, and
+0 points are inside the body. EXPERIMENTAL value.
+
+## v45q: the rows behind the curl locks repeat their sweep
+
+John: "repeat the pattern so farther layers hide the wisp", "the blue and marine and green all follow the same idea".
+The wisps are the curl locks (blue roots), which sweep in across the neck front (|x| 25-60, z -20..-80) alone. Every
+other hair was held 60 mm or more off the middle by chest_follow's neck limit. `tier_follow` gives the marine
+(roots y -55..-35) and green (-35..-10) rows the curl locks' inward travel (`curl_travel`, the median from the curls'
+widest point at z 10-12), only ever in, with a 20 mm floor.
+
+Three rounds:
+- Round 1, outer and under layers: the front chest hair's |x| p50 at z -150 went 106 -> 71, inside John's green outline.
+- Round 2, outer layer only near the curls (15 mm): still 78, and the outer layer over the neck front was unchanged.
+- Round 3 (kept): only the farther (grey) layers follow. The outline is unchanged (106). Grey over the neck front went
+  232 -> 324 strands (marine 165 -> 219, green 37 -> 78), the outer layer stayed at 48, 0 points are inside the body,
+  and tight bends went 47 -> 46.
+
+## v45r: the coloured front lock on the chest, slightly up and in
+
+John drew a loop round the coloured front lock on the chest (|x| 82-127, z -25 to -255): "this entire section needs
+to be slightly more up and in". `front_nudge` takes the outer layer of the 152 guides whose strand lies in that section
+(in front of the chest, |x| 80-128 at z -150). It moves them in by 10 mm, eased in over the shoulder (smoothstep from
+z -20 to -100), and cuts 12 mm off their tips, both EXPERIMENTAL for "slightly". The grey is unchanged.
+Results: section |x| p50 at z -150 went 106 -> 99, min bend p0/p10 went 5.1/9.1 -> 7.0/10.0 mm, and 0 points are
+inside the body. (GREY_UP_MM and GREY_IN_MM moved the grey by mistake before the marked sheet came. They are set to
+0 and kept only for the record.)
+
+## v45s: more of the same
+
+John: "yes more". NUDGE_IN_MM is now 20 (was 10) and NUDGE_UP_MM 25 (was 12). 0 points are inside the body.
+Min bend p0/p10 went 7.0/10.0 -> 4.8/10.5 mm; the tightest bend is at the shoulder ease.
+
+## v46: the front cut to one layered-cut line
+
+John chose "Rebuild from one cut line" and approved the line on cutline-proposal.png. The flick on curtain.jpg is at
+z 40, the hem at -251; hair top to chin is 461 px, which is 253 mm on the model. `front_cut` cuts every strand that
+falls in front (y < -20 at z -50). The cut height runs along one line by root depth: z 40 for a root at the front
+hairline (y -75), down to -251 by the ear (y +10). A guide's under layer k is cut k x 12 mm lower, and each end is
+point cut within +-6.5 mm. The old length sources are off: layer_cut's step under the outer layer (FRONT_CUT) and the
+front nudge's 12 mm.
+Results: 570 strands cut (median 106 mm removed), and 65 were already shorter than their line and left. Tip minus line
+p10/50/90 is -13/0/+23 mm, with 74% within 10 mm.
+Consequence (measured): front strands by height went 858 -> 894 at z 0, 579 -> 409 at -120, 170 -> 95 at -200, and
+42 -> 10 at -240. The chest's front hair came from roots at the front hairline, and the line cuts those at the cheek
+and jaw. In a real cut the chest hair is rooted further back and directed forward. The flow does not do that yet.
+
+## v46b-c: the hair behind the face frame worn forward, and grown to its line
+
+John: "yes" (bring hair rooted further back forward onto the chest).
+- v46b, `forward_over`: of the guides rooted y -25..+10, the 67 that hung side or back are blended into a
+  front-falling strand's path between z 20 and -60, one bang thickness behind it, and capped at their own length.
+  The front at z -200 went 95 -> 74: they were too short to reach their line (186 strands left short).
+- v46c, FRONT_CUT_GROW: a cut starts from uncut hair, so a front strand ending above its line is first grown on down
+  to it, along the nearest front-falling strand's path, then cut. 182 strands were grown (median 45 mm) and 4 are
+  left short.
+Front strands by height (z 0 / -80 / -120 / -160 / -200 / -240):
+
+| Version | z 0 | -80 | -120 | -160 | -200 | -240 |
+|---|---|---|---|---|---|---|
+| v45r | 858 | 709 | 579 | 361 | 170 | 42 |
+| v46 | 894 | 652 | 409 | 210 | 95 | 10 |
+| v46c | 914 | 765 | 508 | 288 | 112 | 35 |
+
+There are 0 points inside the body, but min bend p0 is 1.7 mm (a kink, at a grow or forward splice, still to find).
+
+## v46d-e: the grown hair's join, and the green worn forward from higher up
+
+John: "fix the growth and kink", then "its the green" (sideL: the green hair draped diagonally over the shoulder top).
+- v46d: the kinks (bend 1.5-2.6 mm at z -245..-251) were the templates' tip flicks copied onto the grown hair. The
+  templates now leave out their last GROW_TRIM_MM (40) and carry on straight. A grown strand leaves its tip on its
+  own heading and eases into the path over GROW_EASE_MM (20). Min bend p0 went 1.5 -> 4.0 mm.
+- v46e: the forward blend ran from z 20 to -60, so the green crossed the shoulder top on a 45 deg diagonal. It now
+  runs from the ear lobe (z 70) to above the shoulder top (MEASURED -63 at |x| 60, -85..-101 at 80-120): z 70 to -40.
+  0 points inside the body. Front strands at z -200 / -240 went 112/35 -> 119/38.
+
+## v46f-g: the front combed through
+
+John: "fronts are messy now". Measured: 16% of the front strands turned sideways 3 or more times below the jaw
+(v45r 2%). Nearly all were under layers rooted y -30..+15 at z -160..-80, where three stages each move that hair in by
+their own profile (tier_follow, line_follow, forward_over) and stack into an in-out-in.
+- v46f, no gain (15 -> 16%): forward_over keeps the front's order (rank-mapped templates, outer layer only), and
+  spliced or grown parts are smoothed over SPLICE_SMOOTH_MM 15.
+- v46g, kept: a comb-through after the stacked stages. Every front strand below the jaw is smoothed sideways and in
+  depth (Gaussian, 25 mm of arc) and held off the body. Wiggly strands went 16% -> 5%; min bend p0/p10/p50 went
+  4.0/... -> 5.8/15.2/45.2 mm; 0 points inside the body.
+Upstream: the three inward stages should become one. They are kept for now because each answered one of John's asks.
+
+## Clay render settings (v46g)
+
+John: "fix the renderer too much clump". The v46g render had been made without the v-series settings, so it used the
+h-series lock clump (LAYERS: 24 mm locks gathered fully to a point). The v-series render settings (v25) are
+`HAIR_PLAIN=1 HAIR_LOCKS=1 HAIR_DEPTH=0`: the updo cap's 8 mm lock, gathered 0.35. On this 15 GB session the full hair
+count runs out of memory, so drafts add `HAIR_FRAC=0.5` (a seeded half of the child roots, each hair drawn the same).
+Render: clay-v46g-locks.png, 43 s a view.
+
+## v46h: hybrid clay look (John: "old defined lines for the crown up to the shoulder, the fronts this new one")
+
+`HAIR_HYBRID=1` in `build.py` switches the strand look by height instead of by root. Above z −50 mm the
+h-series look is kept (h82 comb bands, h52's 24 mm lock with h67's lockw); below z −110 mm the v-series
+8 mm lock and plain strands; linear blend between. The band sits on the measured shoulder top (−63 at |x| 60,
+−85..−101 at |x| 80–120), the line John circled. Render (half-density draft):
+
+    HAIR_HYBRID=1 python3 blender/hair/curtain/build.py /tmp/v46g/guides.npz OUT --mode hair --size 640 --samples 16
+
+Round 3 (John: "the previous render is far sharper", the shadow by her cheek read as hair): round 2 built the old
+look on the PLAIN path at half count, which is not the old render. The hybrid now runs the old render's own path at the
+full count (2 min 32 s for four views) and only fades its 24 mm lock and comb bands out below the shoulder line, where
+the v25 8 mm soft lock (gathered FRONT_LOCK at the front) fades in. Output: foundations-v/clay-v46h-hybrid-r3.png.
+
+## v46i: trapezoid chest ends and crescents (John: "work on the trapezoidal cuts", "read how you get crescents")
+
+Diagnosis (diag-v46h-ends.png): the chest ends were an inverted wedge. The front cut keyed length on the root, so the
+long hair from behind the ear lay on the outside of the panel and the inner hair ended at z -120..-150; tips spread
+over 180 mm. curtain.jpg: outer edge |x| 145 at z -150 to 55 at the hem -252, concave, longest hair toward the middle.
+
+- `front_cut` cuts hair whose root line is below CHEST_FROM_Z_MM (-100) where it crosses `chest_z(|x|)` in the front
+  view (the photo's line, x scaled 127/145 to our panel). The deepest layer ends on the line, each layer above 12 mm
+  shorter. Short strands are grown to it (their own end turn trimmed first: a flicked tip grown on made a hairpin).
+- `crescent`: the ends roll in toward the middle over the last 40 mm, turn growing as t^2 to 21 / 34 / 62 deg at
+  z -165 / -202 / -232 (structure tensor on curtain.jpg 10-25 mm above the line). Concave short-to-long line
+  (hairfinder "Basic Concave Layer"), ends rolled on a round brush (Estetica, butterfly layers). The cut is longer by
+  the roll's rise so the end shows on the line. The rolled end never goes back toward the body (bridges the hollow).
+- Numbers: tip |x| p50 by height -150: 131 (line 127), -210: 88-98, -240: 34-83; inner edge 11-18 (photo 15-30);
+  min bend p0/p10/p50 6.9 / 11.9 / 22.1 mm (v46g 5.8 / 13.4 / 26.0); 0 points inside the body.
+- Render (`HAIR_HYBRID=1`): the old path interpolated across the three depth layers (they share roots), so the grey's
+  chest ends were averaged into the outer layer and the trapezoid vanished. HYBRID now groups by depth layer (no root
+  doubling: out of memory at the full count), lays each under-layer guide onto its outer guide above the shoulder band,
+  and keeps the old 24 mm lock centres shared across layers. Open: the crown reads a little softer than v46h r3.
+
+## v46j: crescent ends (guides only so far; John: "keep this flow", "pieces side by side in the flow")
+
+- Photo traced along the grain (`diag/photo_flow_trace.py`): chest strands turn a median 94 deg over 112 mm (radius ~72),
+  outer long pieces 180 deg over ~200 mm; pieces 10-16 mm wide (creases).
+- Blender's Roll Hair Curves (build.py, `HAIR_CRESCENT`) coils from the tip and lifts the ends 60-130 mm: rejected for
+  the big sweep (guidelines-v46j-implied*.png). The 112 mm / 72 mm roll gave the flow John kept.
+- Locks: pulling the hair onto a few centres lost the outer edge and the neck greys (John: both a must). Chosen:
+  `diag/crescent_pieces.py GUIDES OUT 0`: 13 mm pieces in path space (RMS over 8 points of the roll), the outer edge and
+  the grey's neck crescent as anchors, each piece's hair eased together over 40 mm to 6.5 mm half-width, then to a
+  1.1 mm tip (the tip spread of the lock John circled: the invariant). guidelines-v46j-pieces.png.

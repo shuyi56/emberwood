@@ -190,6 +190,16 @@ def comb_attrs(me, cr, seed):
     at = me.attributes.new('band', 'FLOAT', 'POINT'); at.data.foreach_set('value', u[ci].astype(np.float32))
 
 
+def height_w(N, Lk):
+    """v46h: 1 above HYBRID_Z_M[1], 0 below HYBRID_Z_M[0], linear between: the old look's share at a point."""
+    pos = N.new('GeometryNodeInputPosition'); sp = N.new('ShaderNodeSeparateXYZ'); Lk.new(pos.outputs[0], sp.inputs[0])
+    mr = N.new('ShaderNodeMapRange'); mr.clamp = True
+    mr.inputs['From Min'].default_value = HYBRID_Z_M[0]; mr.inputs['From Max'].default_value = HYBRID_Z_M[1]
+    mr.inputs['To Min'].default_value = 0.0; mr.inputs['To Max'].default_value = 1.0
+    Lk.new(sp.outputs['Z'], mr.inputs['Value'])
+    return mr.outputs['Result']
+
+
 def comb_lines(N, Lk, groups, o, mm):
     """After Interpolate Curves: keep each hair's band tone on the curve, and gather it onto its comb band."""
     def nattr(name, typ='FLOAT'):
@@ -202,6 +212,8 @@ def comb_lines(N, Lk, groups, o, mm):
         cn.inputs[kk].default_value = v
     Lk.new(o, cn.inputs[0])
     fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = COMB_FACTOR; Lk.new(nattr('keep'), fm.inputs[1])
+    if HYBRID:
+        fh = N.new('ShaderNodeMath'); fh.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fh.inputs[0]); Lk.new(height_w(N, Lk), fh.inputs[1]); fm = fh
     Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('comb_idx', 'INT'), cn.inputs['Guide Index'])
     return cn.outputs[0]
 
@@ -327,7 +339,7 @@ def lock_weights(d, sd, cr, L):
 
 def load_hair_groups(bpy):
     """Blender's essentials hair node groups, appended once."""
-    want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
+    want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves', 'Roll Hair Curves']
     if all(w in bpy.data.node_groups for w in want):
         return
     lib = os.path.normpath(os.path.join(os.path.dirname(bpy.__file__), '..', '..', '..', 'datafiles', 'assets', 'nodes', HAIR_LIB))
@@ -505,6 +517,74 @@ def share_guides(d, sd, bidx, G):
 # v08 (John: "Render the groom without any styling now"): HAIR_PLAIN=1 draws the long hair as the interpolated guides
 # alone: no comb bands, lock clumps, noise, random trim, flyaway lift, flyaways or bang guides shared in.
 PLAIN = os.environ.get('HAIR_PLAIN') == '1'
+HAIR_FRAC = float(os.environ.get('HAIR_FRAC', '1'))
+# v46h (John: "make it partial, I like the old defined lines for the crown up to the shoulder but the fronts this new
+# one"; then "keep all of this", the old render circled from the crown to the shoulder line). HAIR_HYBRID=1 (without
+# HAIR_PLAIN) is the old render's own path (h82 comb bands, h52's 24 mm lock, noise, flyaways, the bang system, the
+# full hair count) with the lock and the comb bands faded out below the shoulder line, where the v25 soft lock (8 mm
+# gathered FRONT_LOCK) takes over. Round 3: round 2 built the old look on the PLAIN path at half count; John: "the
+# previous render is far sharper", and the shadow by her cheek read as hair.
+HYBRID = os.environ.get('HAIR_HYBRID') == '1'
+# v46i's layered hybrid (depth layers apart, grey laid on the outer above the shoulder): John, "46 r3 is better", so off
+# by default (HAIR_HYBRID_LAYERS=1 turns it on)
+HYB_LAYERS = HYBRID and os.environ.get('HAIR_HYBRID_LAYERS') == '1'
+# v46j (John: "read more about how to shape ends to crescent shapes for hair", "in hair nodes"). Traced on curtain.jpg
+# along the hair's grain (structure tensor, 25 strands from z -110 down): the chest hair turns a median 94 deg inward
+# over its last 112 mm, mean radius 72 mm, ending pointed in and slightly up; the outer long pieces 180 deg over 200 mm
+# (radius ~65); the last 30 mm tighter (radius ~35). A roll of the lower section, as a large round brush sets it
+# (Estetica's butterfly layers: rolled on a round brush; hairfinder "Basic Concave Layer"). Blender's Roll Hair Curves
+# rolls each hair from the tip: length and radius MEASURED, taper (the tightening at the tip) and random EXPERIMENTAL.
+CRESCENT_ROLL = os.environ.get('HAIR_CRESCENT', '1') == '1'
+CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, CRESCENT_RANDOM = 112.0, 72.0, 0.5, 0.1
+# round 4 (John: "ends need a big sweep", the round-1 crop: small tight arcs at the collarbone): the photo's long outer
+# pieces, 180 deg over about 200 mm at radius 58-68 (traced, 6 strands): each hair rolls over its whole length below the
+# shoulder top, up to 200 mm, at radius 65 (MEASURED); no taper (the tight tip read as small curls)
+CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER = 200.0, 65.0, 0.0
+# round 2 (John: "do the same for the shoulder hair as well, carve"; "too thin"): the shoulder hair rolls too (its guide
+# at z -50 in front of y +20 mm, so all but the back), its roots doubled CRESCENT_DUP times (EXPERIMENTAL), and the
+# rolled hair gathered first into pieces CRESCENT_PIECE_MM wide (curtain.jpg's chest creases every 10-16 mm, median 13,
+# MEASURED v20), so each piece rolls as one crescent
+CRESCENT_FRONT_Y_M = 0.020
+CRESCENT_DUP = 0   # round 3 (John: "can you change thickness without growing more hair"): no doubling, CRESCENT_THICK instead
+# the rolled strands' radius x1.5: 120 um across, inside the range of real scalp hair (about 50-120 um; Robbins,
+# Chemical and Physical Behavior of Human Hair), so each strand covers half as much again (EXPERIMENTAL)
+CRESCENT_THICK = 1.5
+CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR = 13.0, 0.8
+# v46j locks (John: "show the render now, probably with boosting the density of these locks"): the crescents, locks and
+# the grey gathered under the lime are now in the guides (diag/john_locks, crescent_lock, gather_locks, mirror_locks,
+# merge_pair), so HAIR_BAKED=1 keeps the chest selection but leaves out the render-time roll and the 13 mm re-clump
+# (either would reshape what the guides already hold); the chest hair's roots are doubled once (v25's under-layer
+# doubling, CRESCENT_DUP) and its strands kept 1.5x thick, so the locks read as mass. The selection reaches the neck
+# locks, which end at z -94..-107 mm (CRESCENT_SEL_Z).
+BAKED = os.environ.get('HAIR_BAKED') == '1'
+CRESCENT_SEL_Z = -0.085
+# BAKED_TIP_MM: tips within it are one lock (the guides' tip invariant is 1.1 mm; 3 mm chains a lock's members).
+# BAKED_PICK_MM: a hair picks its lock among the guides rooted within this of its nearest guide root (the three depth
+# layers share a root; 1.2 mm = UNDER_DUP_MM). BAKED_LOCK: the chest gather, 0.9 (EXPERIMENTAL; the soft lock's 0.35
+# left the locks as one sheet in the section cuts).
+BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK = 3.0, 1.2, 0.9
+BAKED_SINGLE = os.environ.get('BAKED_SINGLE') == '1'
+# Lock-end shaping with Blender's own hair tools (John: "figure out how to use blender tools to shape lock ends").
+# Clump Hair Curves (Blender manual, Geometry Nodes > Hair > Guides): Shape = the influence along the hair (0 constant,
+# 0.5 linear; higher holds the root and gathers the end), Tip Spread = random spread at the tips, Distance Falloff and
+# Threshold = hairs farther than Threshold from the lock's centre hair clump less, fading over Falloff (soft lock edges,
+# a gathered core). Trim Hair Curves with a per-hair length = point cutting: the lock's hairs cut back in a staggered
+# way so the end narrows to a point (XGen Cut; h32's cut_frac recipe). Each knob from the environment for the variant sheet.
+LOCK_SHAPE = float(os.environ.get('LOCK_SHAPE', '0.6'))
+LOCK_FALLOFF_MM = float(os.environ.get('LOCK_FALLOFF_MM', '0'))
+LOCK_THRESH_MM = float(os.environ.get('LOCK_THRESH_MM', '0'))
+LOCK_CUT_FRAC = float(os.environ.get('LOCK_CUT_FRAC', '-1'))      # <0: the hybrid's own cut
+if BAKED:
+    CRESCENT_DUP = int(os.environ.get('HAIR_BAKED_DUP', '1')); CRESCENT_PIECE_FACTOR = 0.0
+
+
+def _roll_sel(g):
+    """v46j: a guide whose hair rolls: it falls in front of the back (y < CRESCENT_FRONT_Y_M at z -50 mm) and ends
+    below the shoulder band."""
+    j = np.where(g[:, 2] < -0.05)[0]
+    return len(j) > 0 and g[j[0], 1] < CRESCENT_FRONT_Y_M and g[-1, 2] < (CRESCENT_SEL_Z if BAKED else HYBRID_Z_M[0])
+
+HYBRID_Z_M = (-0.110, -0.050)   # round 2: John's circle ends at the shoulder line: the old look above -50 mm, the new below -110 (the shoulder top -63..-101, MEASURED)
 DEPTH = os.environ.get('HAIR_DEPTH') == '1'      # v10: fill each lock's depth (depth_fill)
 LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (locks, strands) on the plain groom
 # v08h (John: "fix the sharp locks"). Every 24 mm lock met in one 0.8 mm point with all its hairs the same length (PLAIN
@@ -513,6 +593,7 @@ LOCKS = os.environ.get('HAIR_LOCKS') == '1'      # v08e: the two clump levels (l
 # free 90 mm, r^2) and its tip stays about one 4.75 mm grid tick wide (h76, curtain.jpg 0.475 mm/px). So with LOCKS the
 # stagger is on and the lock's tip spread is LOCK_TIP_MM.
 LOCK_TIP_MM = 4.75
+LOCK_TIP_ENV = float(os.environ.get('LOCK_TIP_MM', '4.75'))
 
 
 # v10 (John chose "Fill depth per lock"). The guides trace the photo's outline (v08h); a guide is a lock's outer
@@ -588,7 +669,7 @@ def hair_layers(bpy, d, P=LAYERS):
         # dark creases every 10-16 mm (median 13, ten rows) and no background between locks below z -80: an unbroken
         # mass. So the lock is PLAIN_LOCK_MM (MEASURED) and gathers FRONT_LOCK of the way (EXPERIMENTAL), as the back.
         P = dict(P, clump1=dict(P['clump1'], mm=PLAIN_LOCK_MM))
-    want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves']
+    want = ['Clump Hair Curves', 'Hair Curves Noise', 'Set Hair Curve Profile', 'Trim Hair Curves', 'Roll Hair Curves']
     groups = {g.name: g for g in bpy.data.node_groups if g.name in want}
     mm = 0.001
     hm = bpy.data.materials['hairclay'] if 'hairclay' in bpy.data.materials else material(bpy, 'hairclay', CLAY, 0.5)
@@ -599,6 +680,8 @@ def hair_layers(bpy, d, P=LAYERS):
         cr = d['layer_roots'][d['layer_side'] == sd]
         if PLAIN:                  # v08c: no bang system, so the bang's own roots grow plain hair in this one
             cr = np.r_[cr, d['child_roots'][d['child_side'] == sd]]
+        if HAIR_FRAC < 1.0:        # v46g: a draft with a share of the hair (fits the 15 GB session; hair look per strand unchanged)
+            cr = cr[np.random.default_rng(962 + int(sd > 0)).random(len(cr)) < HAIR_FRAC]
         # h73 (John chose "Share guides at the bang's edge" after h72's diagnosis). The bangs and the long hair were two
         # hair systems, each grown only from its own guides, so the long hair next to the bang took the mean of long
         # guides lying 10 to 20 mm further back and the temple showed through the seam in 3/4. A scalp has one root
@@ -613,16 +696,49 @@ def hair_layers(bpy, d, P=LAYERS):
             A = share_guides(d, sd, bsel[dist < SHARE_MM / 1000], G)[0]
             m = max(G.shape[1], A.shape[1]); Gp = np.full((len(G) + len(A), m, 3), np.nan)
             Gp[:len(G), :G.shape[1]] = G; Gp[len(G):, :A.shape[1]] = A; G = Gp
+        if HYB_LAYERS and 'src' in d and 'depth_layer' in d:
+            # v46i: above the shoulder line each under-layer guide is laid onto its outer guide (same root, same arc
+            # length), eased by the old look's height share, so the layers split apart only below the shoulder, where
+            # the chest's trapezoid is the grey's (above it the grey stood up to 15 mm outside the outer at the crown,
+            # a halo once the layers were kept apart)
+            sidx = np.where(sel)[0]; outer = {int(d['src'][q]): q for q in sidx if d['depth_layer'][q] == 0}
+            for r_, q in enumerate(sidx):
+                if d['depth_layer'][q] == 0 or int(d['src'][q]) not in outer:
+                    continue
+                g = G[r_]; ok = ~np.isnan(g[:, 0]); go = d['guides'][outer[int(d['src'][q])]]; go = go[~np.isnan(go[:, 0])]
+                if ok.sum() < 3 or len(go) < 3:
+                    continue
+                gg = g[ok]
+                sg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(gg, axis=0), axis=1))]
+                so = np.r_[0, np.cumsum(np.linalg.norm(np.diff(go, axis=0), axis=1))]
+                po = np.c_[[np.interp(np.minimum(sg, so[-1]), so, go[:, c]) for c in range(3)]].T
+                w = np.clip((gg[:, 2] - HYBRID_Z_M[0]) / (HYBRID_Z_M[1] - HYBRID_Z_M[0]), 0, 1)
+                # once a strand has gone below the band it stays its own (w never rises again along it)
+                w = np.minimum.accumulate(w)
+                G[r_, np.where(ok)[0]] = w[:, None] * po + (1 - w[:, None]) * gg
         gob = curves(bpy, nm, G, 0.00004, hm)
         lay = None
-        if PLAIN and 'depth_layer' in d and 'layer' not in d:
+        if (PLAIN or HYB_LAYERS) and 'depth_layer' in d and 'layer' not in d:
+            # v46i: the hybrid too (on the old path the three depth layers share roots, so every hair was the mean of the
+            # outer layer and the grey under it, and the grey's longer chest ends were averaged away)
             # v25 (John: "Fix these clumping problems"; chose "Updo locks plus soft seams"): each child root takes a depth
             # layer at random, and an under-layer root is doubled within UNDER_DUP_MM (the updo's under layer: dup 5 within
             # 1.2 mm, blender/hair/updo/build.py REF['under']), so the layers under the outline are filled, not striped.
             nl = int(d['depth_layer'].max()) + 1
             rl = np.random.default_rng(961); lay = rl.integers(0, nl, len(cr))
             ex = cr[lay > 0] + rl.normal(0, UNDER_DUP_MM / 1000 / 2, (int((lay > 0).sum()), 3))
-            cr = np.r_[cr, ex]; lay = np.r_[lay, lay[lay > 0]]
+            if PLAIN:       # v46i: the hybrid at the full count leaves out the doubling (the 15 GB session ran out with it)
+                cr = np.r_[cr, ex]; lay = np.r_[lay, lay[lay > 0]]
+        if HYBRID and CRESCENT_ROLL and CRESCENT_DUP > 0 and lay is None:
+            # v46j round 2 (John: "interpolate so those hairs read as dark", "right now they are too thin"): the rolled
+            # hair's roots are doubled within UNDER_DUP_MM (v25's under-layer doubling) so the crescents read as mass
+            from scipy.spatial import cKDTree as _KD2
+            _gl = [g[~np.isnan(g[:, 0])] for g in G]
+            _cg = np.array([_roll_sel(g) for g in _gl])
+            _ch = _cg[_KD2(np.array([g[0] for g in _gl])).query(cr)[1]]
+            _rd = np.random.default_rng(963 + int(sd > 0))
+            if _ch.any():
+                cr = np.r_[cr, np.concatenate([cr[_ch] + _rd.normal(0, UNDER_DUP_MM / 1000 / 2, (int(_ch.sum()), 3)) for _ in range(CRESCENT_DUP)])]
         me = bpy.data.meshes.new(nm + '_roots'); me.from_pydata([tuple(p) for p in cr], [], []); me.update()
         # v05 (volume/compose.py, John chose "Field mass plus styled layers"): the styled pieces are their own layer.
         # Each guide carries its layer (shared bang guides take their nearest long guide's) and each root the layer of
@@ -631,7 +747,7 @@ def hair_layers(bpy, d, P=LAYERS):
         # v23 (John chose "Build by these sections"): each section (smooth_sketch's d['section']: bang, top, crown, face
         # frame, back, nape) is its own guide group, as a stylist dries one clipped section at a time, so no hair is the
         # mean of two sections' guides (Interpolate Curves' group IDs).
-        use_layer = 'layer' in d or (PLAIN and 'section' in d)
+        use_layer = 'layer' in d or ((PLAIN or HYB_LAYERS) and 'section' in d)   # v46i: HYBRID
         if use_layer:
             from scipy.spatial import cKDTree as _KD
             lsel = d['layer'][sel] if 'layer' in d else d['section'][sel]
@@ -651,6 +767,40 @@ def hair_layers(bpy, d, P=LAYERS):
                 ga.data.foreach_set('value', glay.astype(np.int32))
                 pl = lay
             pa = me.attributes.new('layer', 'INT', 'POINT'); pa.data.foreach_set('value', pl.astype(np.int32))
+        lock_of_root = None
+        if BAKED:
+            # v46j locks, ends diagnosis (diag/ends, John: "figure out why ends don't hold"): the guides end in 41 tight
+            # locks, but every hair was the blend of its 4 nearest guides by root, and those ended a median 80 mm apart
+            # (the three depth layers share roots; only 28% of a lock member's root neighbours are in its lock), so the
+            # rendered tips smeared between the locks. Fix: each guide carries its lock (front chest guides whose tips lie
+            # within BAKED_TIP_MM of each other, chained, at least 5 of them; every other guide is lock 0, the mass), each
+            # hair takes the lock of one guide rooted at its spot (picked at random among the guides within
+            # BAKED_PICK_MM of its nearest root, as v25 picks a depth layer), and Interpolate Curves blends only within a
+            # lock (its group IDs). Then the lock gathers by lock, not by root cell, only below the shoulder (John: "soften
+            # the main bottom lock along the sides, only clump at the chest").
+            from scipy.spatial import cKDTree as _KD3
+            from scipy.sparse import coo_matrix as _coo
+            from scipy.sparse.csgraph import connected_components as _cc
+            g0b = np.array([g[~np.isnan(g[:, 0])][0] for g in G])
+            gtip = np.array([g[~np.isnan(g[:, 0])][-1] for g in G])
+            fcg = np.array([_roll_sel(g[~np.isnan(g[:, 0])]) for g in G]); fcg[sel.sum():] = False
+            lid = np.zeros(len(G), int); fi = np.where(fcg)[0]
+            if len(fi):
+                pr_ = np.array(list(_KD3(gtip[fi]).query_pairs(BAKED_TIP_MM / 1000)) or [(0, 0)])
+                _, lab_ = _cc(_coo((np.ones(len(pr_)), (pr_[:, 0], pr_[:, 1])), shape=(len(fi), len(fi))), directed=False)
+                # round 2 made every lone chest guide its own lock (C); John: "B is better" (its softer sides), so locks of 5
+                # or more only (BAKED_SINGLE=1 brings C back)
+                sz = np.bincount(lab_); keep_ = (sz[lab_] >= 5) | BAKED_SINGLE
+                lid[fi[keep_]] = lab_[keep_] + 1
+            trb = _KD3(g0b); _, n0 = trb.query(cr)
+            near = trb.query_ball_point(g0b[n0], BAKED_PICK_MM / 1000)
+            rp = np.random.default_rng(964)          # h67: one seed, mirrored sides
+            pick = np.array([nb[rp.integers(len(nb))] for nb in near])
+            pl = lid[pick]
+            ga = gob.data.attributes.new('layer', 'INT', 'CURVE'); ga.data.foreach_set('value', lid.astype(np.int32))
+            pa = me.attributes.new('layer', 'INT', 'POINT'); pa.data.foreach_set('value', pl.astype(np.int32))
+            use_layer = True; lock_of_root = pl
+            print('baked locks side %d: %d locks, %d of %d hairs in a lock' % (sd, len(np.unique(lid)) - 1, int((pl > 0).sum()), len(pl)))
         # h67: one seed for both sides. layers.py builds her right as her left's mirror (h65), roots in the same order,
         # so the same draws give each hair the same trim, stray and lock centre as its mirror. Per-side seeds left her
         # right 41% thinner at x 40 to 70 mm in front of the shoulder (z -60 to -180) with mirrored guides.
@@ -668,17 +818,51 @@ def hair_layers(bpy, d, P=LAYERS):
         gl = [g[~np.isnan(g[:, 0])] for g in G]
         _, gi = cKDTree(np.array([g[0] for g in gl])).query(cr)
         frame = np.array([gl[k][-1, 2] for k in gi]) > FRAME_END_Z
+        chestw = np.zeros(len(cr)); roll_len = np.zeros(len(cr))
+        if HYBRID and CRESCENT_ROLL:
+            # v46j: the hair rolled into crescents: its guide falls in front (y < -20 mm at z -50) and ends below the
+            # shoulder band (HYBRID_Z_M[0])
+            cg = np.array([_roll_sel(g) for g in gl])
+            chestw = cg[gi].astype(float)
+            # round 4 (John: "ends need a big sweep"): each hair rolls over its whole length below the shoulder top
+            # (z -50 mm), up to CRESCENT_ROLL_MM: the guide's arc below it
+            def _below(g):
+                sl_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+                j = np.where(g[:, 2] < HYBRID_Z_M[1])[0]
+                return sl_[-1] - sl_[j[0]] if len(j) else 0.0
+            roll_len = np.minimum(np.array([_below(g) for g in gl])[gi], CRESCENT_ROLL_MM / 1000)
         if frame.any() and FRAME_PIECES:
             fidx = np.where(frame)[0]
             c0[fidx] = fidx[clump_index(cr[frame], FRAME_PIECE_MM, 912)]     # indices back into cr
         c1 = clump_index(cr, P['clump2']['mm'], 921)
-        if use_layer and 'depth_layer' in d and 'layer' not in d:
+        if use_layer and 'depth_layer' in d and 'layer' not in d and not HYBRID:
+            # v46i: not in the hybrid: its old locks act above the shoulder only, where the layers lie together, and
+            # locks drawn per layer there were three offset sets (the crown read fuzzy); the soft lock below has its own
+            # per-layer index (cidx_soft)
             # v24: a lock gathers only hairs of its own group (section and depth layer); a centre hair in another layer
             # pulled hairs across the stack and closed the under layer back into the outline
             for gv in np.unique(pl):
                 ix = np.where(pl == gv)[0]
                 c0[ix] = ix[clump_index(cr[ix], P['clump1']['mm'], 911)]
                 c1[ix] = ix[clump_index(cr[ix], P['clump2']['mm'], 921)]
+        defw = np.zeros(len(cr))
+        if HYBRID and not PLAIN:
+            # round 3: the old path as it was; below the shoulder line the v25 soft lock (its own 8 mm index within each
+            # guide group) with v20's front/back gather, eased in over HYBRID_Z_M (a field on the points)
+            cs = np.arange(len(cr))
+            grp = pl if use_layer and 'depth_layer' in d and 'layer' not in d else np.zeros(len(cr), int)
+            for gv in np.unique(grp):
+                jx = np.where(grp == gv)[0]
+                cs[jx] = jx[clump_index(cr[jx], PLAIN_LOCK_MM, 913)]
+            if lock_of_root is not None:
+                for gv in np.unique(lock_of_root[lock_of_root > 0]):
+                    jx = np.where(lock_of_root == gv)[0]
+                    cs[jx] = jx[np.linalg.norm(cr[jx] - np.median(cr[jx], 0), axis=1).argmin()]   # one centre per lock
+                    cut[cs[jx][0]] = 0.0     # the lock's centre hair keeps its length (the point of a point cut)
+            at = me.attributes.new('cidx_soft', 'INT', 'POINT'); at.data.foreach_set('value', cs.astype(np.int32))
+            defw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20's gather
+            if lock_of_root is not None:
+                defw = np.where(lock_of_root > 0, BAKED_LOCK, defw)
         cut[np.unique(c0)] = 0.0
         for k, key in enumerate(('clump1', 'clump2')):
             at = me.attributes.new('cidx%d' % k, 'INT', 'POINT')
@@ -691,8 +875,26 @@ def hair_layers(bpy, d, P=LAYERS):
         lockw = BACK_LOCK + (1 - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)
         if PLAIN and LOCKS:
             lockw = BACK_LOCK + (FRONT_LOCK - BACK_LOCK) * np.clip((0.070 - cr[:, 1]) / 0.030, 0, 1)   # v20
+        if lock_of_root is not None and LOCK_CUT_FRAC >= 0:
+            # point cut on the lock's hair: staggered by r^2 over the free end (centre hairs keep their length below)
+            cut = np.where(lock_of_root > 0, LOCK_CUT_FRAC * P['free_mm'] * rr.random(len(cr)) ** P['cut_pow'] / 1000, cut)
+            cut[np.unique(cs[lock_of_root > 0])] = 0.0
+        if lock_of_root is not None:
+            # John: "soften the main bottom lock along the sides": the old 24 mm lock above the shoulder is held to the
+            # back's soft BACK_LOCK on the hair that ends in a chest lock
+            lockw = np.where(lock_of_root > 0, np.minimum(lockw, BACK_LOCK), lockw)
+            # John (09:12, side view): "the early clumping here": the front hair beside the neck that is not in a chest
+            # lock still took the old 24 mm lock from the jaw down; all front chest hair (chestw) is held soft the same way
+            lockw = np.where(chestw > 0.5, np.minimum(lockw, BACK_LOCK), lockw)
+
         dw = np.random.default_rng(907).random(len(cr))                        # v10: each hair's depth in its lock
-        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw)):
+        if HYBRID and CRESCENT_ROLL:
+            cri = np.arange(len(cr)); ix_ = np.where(chestw > 0.5)[0]
+            if len(ix_):
+                # an index into the rolled hair alone (the node sees it after Separate Geometry, order kept)
+                cri[ix_] = clump_index(cr[ix_], CRESCENT_PIECE_MM, 914)
+            at = me.attributes.new('cidx_roll', 'INT', 'POINT'); at.data.foreach_set('value', cri.astype(np.int32))
+        for an, vals in (('cut', cut), ('keep', keep), ('lockw', lockw), ('depth_w', dw), ('defw', defw), ('chestw', chestw), ('roll_len', roll_len)):
             at = me.attributes.new(an, 'FLOAT', 'POINT'); at.data.foreach_set('value', vals.astype(np.float32))
         comb_attrs(me, cr, 955)                                              # h82 (one seed: mirrored sides)
         nfly = fly_attrs(me, cr, 830 + (sd > 0), HC_Z)                       # h83
@@ -712,9 +914,23 @@ def hair_layers(bpy, d, P=LAYERS):
             na = N.new('GeometryNodeInputNamedAttribute'); na.data_type = typ; na.inputs['Name'].default_value = name; return na.outputs['Attribute']
         if use_layer:
             Lk.new(nattr('layer', 'INT'), ic.inputs['Guide Group ID']); Lk.new(nattr('layer', 'INT'), ic.inputs['Point Group ID'])
-        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82
+        o = comb_lines(N, Lk, groups, ic.outputs['Curves'], mm) if not PLAIN else ic.outputs['Curves']   # h82 (faded below the shoulder with HYBRID)
         if PLAIN and DEPTH:
             o = depth_fill(N, Lk, o, mm)                                     # v10
+        if HYBRID and not PLAIN:
+            # v46h round 3: the v25 soft lock (8 mm, Shape 0.6, tip LOCK_TIP_MM), gathered by v20's front/back weight
+            # (defw) times the share below the shoulder line
+            cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
+            for kk, v in {'Shape': LOCK_SHAPE if BAKED else 0.6, 'Tip Spread': (LOCK_TIP_ENV if BAKED else LOCK_TIP_MM) * mm, 'Guide Distance': PLAIN_LOCK_MM * mm,
+                          'Distance Falloff': (LOCK_FALLOFF_MM if BAKED else 0.0) * mm, 'Distance Threshold': (LOCK_THRESH_MM if BAKED else 0.0) * mm,
+                          'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 929}.items():
+                cn.inputs[kk].default_value = v
+            Lk.new(o, cn.inputs[0])
+            inv0 = N.new('ShaderNodeMath'); inv0.operation = 'SUBTRACT'; inv0.inputs[0].default_value = 1.0; Lk.new(height_w(N, Lk), inv0.inputs[1])
+            f1 = N.new('ShaderNodeMath'); f1.operation = 'MULTIPLY'; Lk.new(nattr('keep'), f1.inputs[0]); Lk.new(nattr('defw'), f1.inputs[1])
+            f2 = N.new('ShaderNodeMath'); f2.operation = 'MULTIPLY'; Lk.new(f1.outputs[0], f2.inputs[0]); Lk.new(inv0.outputs[0], f2.inputs[1])
+            Lk.new(f2.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx_soft', 'INT'), cn.inputs['Guide Index'])
+            o = cn.outputs[0]
         for k, key in enumerate(() if PLAIN and not LOCKS else ('clump1', 'clump2')):
             c = P[key]
             cn = N.new('GeometryNodeGroup'); cn.node_tree = groups['Clump Hair Curves']
@@ -726,8 +942,36 @@ def hair_layers(bpy, d, P=LAYERS):
             fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'; fm.inputs[0].default_value = c['factor']; Lk.new(nattr('keep'), fm.inputs[1])
             if k == 0:
                 fw = N.new('ShaderNodeMath'); fw.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fw.inputs[0]); Lk.new(nattr('lockw'), fw.inputs[1]); fm = fw
+                if HYBRID and not PLAIN:        # v46h round 3: the old lock only above the shoulder line
+                    fx = N.new('ShaderNodeMath'); fx.operation = 'MULTIPLY'; Lk.new(fm.outputs[0], fx.inputs[0]); Lk.new(height_w(N, Lk), fx.inputs[1]); fm = fx
             Lk.new(fm.outputs[0], cn.inputs['Factor']); Lk.new(nattr('cidx%d' % k, 'INT'), cn.inputs['Guide Index'])
             o = cn.outputs[0]
+        if HYBRID and CRESCENT_ROLL:
+            # v46j: the chest's crescents, rolled from the tip toward the middle (Blender's Roll Hair Curves)
+            rn = N.new('GeometryNodeGroup'); rn.node_tree = groups['Roll Hair Curves']
+            for kk, v in {'Roll Length': CRESCENT_ROLL_MM * mm, 'Roll Radius': CRESCENT_RADIUS_MM * mm,
+                          'Subdivision': 0, 'Roll Taper': CRESCENT_TAPER, 'Random Orientation': CRESCENT_RANDOM, 'Retain Overall Shape': 0.0,   # Subdivision 0: 1 doubled every hair's points (out of memory)
+                          'Roll Direction': (-float(sd), 0.0, 0.0), 'Preserve Length': True, 'Seed': 970}.items():
+                rn.inputs[kk].default_value = v
+            # only the chest hair goes through the roll (the whole head through it ran out of memory)
+            sp_ = N.new('GeometryNodeSeparateGeometry'); sp_.domain = 'CURVE'
+            cmp_ = N.new('FunctionNodeCompare'); cmp_.data_type = 'FLOAT'; cmp_.operation = 'GREATER_THAN'
+            Lk.new(nattr('chestw'), cmp_.inputs['A']); cmp_.inputs['B'].default_value = 0.5
+            Lk.new(o, sp_.inputs['Geometry']); Lk.new(cmp_.outputs['Result'], sp_.inputs['Selection'])
+            # the pieces first (each rolls as one crescent): its own index over the rolled hair, Shape 0.6, tip 1 mm
+            pc_ = N.new('GeometryNodeGroup'); pc_.node_tree = groups['Clump Hair Curves']
+            for kk, v in {'Shape': 0.6, 'Tip Spread': 1.0 * mm, 'Guide Distance': CRESCENT_PIECE_MM * mm, 'Factor': CRESCENT_PIECE_FACTOR,
+                          'Existing Guide Map': False, 'Preserve Length': False, 'Seed': 971}.items():
+                pc_.inputs[kk].default_value = v
+            Lk.new(sp_.outputs['Selection'], pc_.inputs[0]); Lk.new(nattr('cidx_roll', 'INT'), pc_.inputs['Guide Index'])
+            Lk.new(pc_.outputs[0], rn.inputs[0]); Lk.new(nattr('roll_len'), rn.inputs['Roll Length'])   # round 4: per hair
+            jn_ = N.new('GeometryNodeJoinGeometry')
+            if BAKED:       # the guides hold the crescents: no roll, no re-clump
+                Lk.new(push_out(N, Lk, sp_.outputs['Selection'], mm), jn_.inputs[0])
+            else:
+                Lk.new(push_out(N, Lk, rn.outputs[0], mm), jn_.inputs[0])   # the roll sits on the chest
+            Lk.new(sp_.outputs['Inverted'], jn_.inputs[0])
+            o = jn_.outputs[0]
         if PLAIN and 'section' in d:
             o = push_out(N, Lk, o, mm)                                       # v23
         nz = N.new('GeometryNodeGroup'); nz.node_tree = groups['Hair Curves Noise']
@@ -745,6 +989,12 @@ def hair_layers(bpy, d, P=LAYERS):
         o = store_len(N, Lk, o if PLAIN else fly_lift(N, Lk, o, (0.0, 0.0, HC_Z)))            # h83
         pr = N.new('GeometryNodeGroup'); pr.node_tree = groups['Set Hair Curve Profile']
         pr.inputs['Radius'].default_value = P['radius_mm'] * mm; pr.inputs['Shape'].default_value = 0.3
+        if HYBRID and CRESCENT_ROLL and CRESCENT_THICK != 1.0:
+            # v46j round 3: the rolled hair thicker, not more of it: radius x (1 + (CRESCENT_THICK - 1) chestw)
+            ta = N.new('ShaderNodeMath'); ta.operation = 'MULTIPLY_ADD'; Lk.new(nattr('chestw'), ta.inputs[0])
+            ta.inputs[1].default_value = CRESCENT_THICK - 1.0; ta.inputs[2].default_value = 1.0
+            tr_ = N.new('ShaderNodeMath'); tr_.operation = 'MULTIPLY'; Lk.new(ta.outputs[0], tr_.inputs[0]); tr_.inputs[1].default_value = P['radius_mm'] * mm
+            Lk.new(tr_.outputs[0], pr.inputs['Radius'])
         Lk.new(o, pr.inputs[0]); o = pr.outputs[0]
         sm = N.new('GeometryNodeSetMaterial'); sm.inputs['Material'].default_value = hm
         Lk.new(o, sm.inputs['Geometry']); Lk.new(sm.outputs[0], gout.inputs[0])
@@ -874,7 +1124,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'cache'); os.makedirs(cache, exist_ok=True)
     d = dict(np.load(a.guides))
     parts = None if a.parts is None else [int(v) for v in a.parts.split(',')]
-    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH)     # SHARP is in this file's bytes
+    skey = h(open(a.guides, 'rb').read(), open(__file__, 'rb').read(), a.mode, parts, HAIR, LAYERS, PLAIN, LOCKS, DEPTH, HAIR_FRAC, HYBRID, HYB_LAYERS, CRESCENT_ROLL, CRESCENT_DUP, CRESCENT_FRONT_Y_M, CRESCENT_PIECE_MM, CRESCENT_PIECE_FACTOR, CRESCENT_THICK, CRESCENT_ROLL_MM, CRESCENT_RADIUS_MM, CRESCENT_TAPER, BAKED, CRESCENT_SEL_Z, BAKED_TIP_MM, BAKED_PICK_MM, BAKED_LOCK, 'locks5', BAKED_SINGLE, LOCK_SHAPE, LOCK_TIP_ENV, LOCK_FALLOFF_MM, LOCK_THRESH_MM, LOCK_CUT_FRAC)     # SHARP is in this file's bytes
     blend = os.path.join(cache, 'scene-%s.blend' % skey)
     t0 = time.time(); times = {}
     if os.path.exists(blend):

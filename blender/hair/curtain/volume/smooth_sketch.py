@@ -424,6 +424,7 @@ BANG_CUT_X_MM = (0.0, 63.0)           # midline; the face's side at the cheekbon
 # outward, the curtain's opening. Its SET then heads it toward the cheekbone (behindthechair.com: the cheekbones are
 # the curtain's guide) at no tighter than the brush's radius, and past that point it carries on out and back.
 BANG_GAP_MM = 16.0
+BANG_POINT_MM = 43.0   # v45n: point cut, the spread of the bang's ends on curtain.jpg (MEASURED in h75)
 BANG_DEPTH_KEEP = 0.5                 # share of the bangs' front-to-back spread at the hairline kept at the cut. EXPERIMENTAL
 
 
@@ -630,6 +631,15 @@ def hang_bangs(S, Wd, sdf, under):
         E = bang_cut_point(1.0, sx, BANG_DEPTH_KEEP * (X[kh, 1] - ly0), sdf)
         C = bang_cut_point(0.0, sx, 0.0, sdf)
         L = np.linalg.norm(C - X[kh])           # the cross-over cut: the length past the leave node, combed to C
+        if BANG_POINT_MM > 0:
+            # v45n (John, on guidelines-v45m: the bangs "form a line and not smooth curves"): the cross-over cut alone
+            # put every bang tip on one straight line (|x| 60-120 mm, z 110-60, spread off the line under 2 mm), read
+            # as a hard edge. Point cutting breaks a blunt line into a soft, uneven one (cosmetology: point cutting
+            # texturizes the ends). Each strand's length moves by -1/2..+1/2 of BANG_POINT_MM, drawn from its root, so
+            # the mean length is kept: 43 mm, the spread of the bang's ends on curtain.jpg (h75: 90 px at 0.475 mm/px)
+            import hashlib
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(X[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little'))
+            L = max(L + (ur.random() - 0.5) * BANG_POINT_MM * MM, 0.3 * L)
         out.append(brush_bang(X, kh, E, L, sdf=sdf, share=UNDER_F[k]))
     if BANG_SOLVE:
         return hang_solve(out, keys, S, sdf, under=under)
@@ -793,6 +803,781 @@ def under_bang(S, sdf):
     tips = np.array(tips)
     return out, dict(locks=len(out), tip_abs_x_mm=[round(float(v), 1) for v in np.percentile(np.abs(tips[:, 0]), [10, 50, 90])],
                      tip_z_mm=[round(float(v), 1) for v in np.percentile(tips[:, 2], [10, 50, 90])])
+
+
+def curl_set(S, sdf, bangs, env=None):
+    """The layer right under the bangs, curled with an iron (UNDER_CURL): each lock is its own section, wound flat on
+    the barrel away from the face, released and worn: a helix of the barrel's worn radius stretched to its steepest
+    (radius = pitch / 2 pi = R_worn / 2), its ends left out. v45b: it lies under a bang end and carries on that bang's
+    curve: it joins the bang's path above the bang's end, takes the bang's place and heading there, and the curl's
+    phase starts where its slope is the bang's. Seeded per root: barrel, which bang end, tip height.
+    bangs: {depth layer: [bang strands]} after the bang hang. env: (heights, angles, radius [height, angle], axis y),
+    the outer hair's outline round the head's axis (v45c: the curl stays CURL_INSIDE_MM inside it)."""
+    import hashlib
+    out = {}; info = []; scales = []
+    ends = {}
+    for k, Bs in bangs.items():
+        for sxx in (-1.0, 1.0):
+            L = []
+            for B in Bs:
+                if np.sign(B[-1, 0]) != sxx or len(B) < 10:
+                    continue
+                T = B[-1] - B[-8]; T /= np.linalg.norm(T) + 1e-12
+                L.append((abs(B[-1, 0]), B, T))
+            L.sort(key=lambda e: e[0]); ends[(k, sxx)] = L
+    for i, ps in S.items():
+        r0 = ps[0][0]
+        if _z_first(ps[0], 130.0, 1) > -30.0:
+            out[i] = ps; continue                      # behind the ear (y > -30 at z 130): not under the bangs
+        ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(r0) * 1e6).astype(np.int64).tobytes()).digest()[12:16], 'little'))
+        bd = CURL_BARREL_IN[0] + (CURL_BARREL_IN[1] - CURL_BARREL_IN[0]) * ur.random()
+        Rw = bd * 25.4 / 2 / BANG_SET_RETENTION          # the worn radius of curvature (the bangs' rule)
+        a = Rw / 2.0; lam = 2 * np.pi * a                # steepest helix of that curvature: a = c = Rw / 2
+        q = CURL_BANG_Q[0] + (CURL_BANG_Q[1] - CURL_BANG_Q[0]) * ur.random()
+        th_end = np.radians(CURL_END_DEG[0] + (CURL_END_DEG[1] - CURL_END_DEG[0]) * ur.random())
+        sx = np.sign(r0[0]) or 1.0
+        res = []
+        for k, P in enumerate(ps):
+            L = ends.get((k, sx)) or ends.get((0, sx))
+            _, Bp, T = L[min(int(q * len(L)), len(L) - 1)]
+            Bm = Bp * MMS; E = Bm[-1]; zb = E[2]
+            zs = P[:, 2] * MMS
+            kl = np.where(zs < zb + CURL_LEAD_MM)[0]
+            if len(kl) == 0 or zs[min(3, len(zs) - 1)] < zb:
+                res.append(P); continue
+            kl = max(int(kl[0]), 3); Q = P[:kl]     # a root lower than the lead's top: joins from just below the root
+            # where the bang heads at its end: its outward slope is the curl's, dx/dz = sin(theta) at a = c
+            sl = float(np.clip(sx * T[0] / max(-T[2], 1e-3), -0.95, 0.95)); th0 = np.arcsin(sl)
+            # v45b round 2 (John: "only one noticeable bend ... the subtler bend at the shoulder should be gone, get that
+            # full oval silhouette"): one bulge, from the bang's end round to the tip turned back in, no hang below it.
+            # The cut is where the curl has turned to th_end (CURL_END_DEG), the ends wound in, not left out.
+            zt = zb - (th_end - th0) / (2 * np.pi) * lam
+            ax_x = E[0] + sx * a * np.cos(th0)
+            ax_y = E[1] + CURL_BEHIND_MM + CURL_DEPTH * a * np.sin(th0)
+            # above the bang's end: from the hung path onto the bang's own path (its falling part), held behind it
+            top = int(np.argmax(Bm[:, 2])); Bd = Bm[top:]; o = np.argsort(Bd[:, 2])
+            zz1 = np.arange(zs[kl], zb, -CURL_STEP_MM)
+            o2 = np.argsort(zs[kl:]); hz = zs[kl:][o2]
+            hx = np.interp(zz1, hz, P[kl:, 0][o2] * MMS); hy = np.interp(zz1, hz, P[kl:, 1][o2] * MMS)
+            bx = np.interp(zz1, Bd[o, 2], Bd[o, 0]); by = np.interp(zz1, Bd[o, 2], Bd[o, 1]) + CURL_BEHIND_MM
+            w = np.clip((zs[kl] - zz1) / max(zs[kl] - zb, 1e-6), 0, 1); w = w * w * (3 - 2 * w)
+            C1 = np.c_[(1 - w) * hx + w * bx, (1 - w) * hy + w * by, zz1]
+            # below it: the curl, its phase starting at the bang's slope
+            zz = np.arange(zb, zt - 1e-6, -CURL_STEP_MM); d = zb - zz
+            th = th0 + 2 * np.pi / lam * d
+            x = ax_x - sx * a * np.cos(th)               # theta 0: toward the face; pi: away
+            y = ax_y - CURL_DEPTH * a * np.sin(th)       # pi/2: in front, on its way out (wound away from the face)
+            # round 2: the bang ends heading back; the curl's depth swing starts heading forward (a 6 mm bend at the
+            # join). Its depth is eased in from the bang's own heading over a quarter turn
+            yl = E[1] + CURL_BEHIND_MM + (T[1] / max(-T[2], 1e-3)) * d
+            gy = np.clip(d / (lam / 4), 0, 1); gy = gy * gy * (3 - 2 * gy)
+            y = yl + gy * (y - yl)
+            if env is not None:
+                # v45c (John: "Fan out too wide"; "Bounded by the green"): the oval stood 10-25 mm outside the outer
+                # hair's outline (the green, mid-scalp roots) at the chin. The outline is taken all round, per height
+                # and angle about the head's axis (round 1 bounded only |x|: the curl's depth swing still stood out in
+                # the 3/4 view). The curl's swing away from the bang end (sideways and in depth) is scaled down until
+                # every point lies CURL_INSIDE_MM inside it, the scale eased in over a quarter turn so the join keeps
+                # the bang's slope
+                ez, ea, er, cy, cov = env
+                ge = np.clip(d / (lam / 4), 0, 1); ge = ge * ge * (3 - 2 * ge)
+                def fits(sc_):
+                    f = 1 + (sc_ - 1) * ge
+                    xx_, yy_ = E[0] + f * (x - E[0]), yl + f * (y - yl)
+                    ph = np.arctan2(yy_ - cy, xx_)
+                    zi = np.clip(np.searchsorted(ez, zz), 0, len(ez) - 1); ai = np.clip(np.searchsorted(ea, ph), 0, len(ea) - 1)
+                    # only where outer hair stands (cov): in front of the face there is none to bound by
+                    # (a bang end already past that line, at the front corner, bounds its own curl at its own radius)
+                    lim = np.maximum(er[zi, ai] - CURL_INSIDE_MM, np.hypot(E[0], E[1] + CURL_BEHIND_MM - cy))
+                    return np.all((np.hypot(xx_, yy_ - cy) <= lim) | ~cov[zi, ai])
+                sc = 1.0
+                while sc > 0.2 and not fits(sc):
+                    sc -= 0.02
+                f = 1 + (sc - 1) * ge
+                x = E[0] + f * (x - E[0]); y = yl + f * (y - yl)
+                scales.append(sc)
+            # v45d (John: "Subtle adjustments to the chest for a more inward bend"): below its widest point the curl
+            # returns only to about the bang end's |x| (tips 77-79 out). John's left line ends CURL_CHEST_IN_MM further
+            # in than it starts (inner points 64 at z 79 and 40 at z -93, x 63/56: MEASURED); the lower half of the
+            # oval is drawn in by that much, growing from nothing at the widest point (theta pi) to all of it at the tip
+            uc = np.clip((th - np.pi) / max(th_end - np.pi, 1e-6), 0, 1); uc = uc * uc * (3 - 2 * uc)
+            x = x - sx * CURL_CHEST_IN_MM * uc
+            C = np.r_[C1, np.c_[x, y, zz]] * MM
+            Xn = np.r_[Q, C]
+            k0 = len(Q) - 1
+            # off the skin (cheek, jaw, shoulder): pointwise pushes left corners (bend radius 5-8 mm at the jaw and
+            # the shoulder). The push is spread along the lock (Gaussian, CURL_PUSH_SIGMA_MM, as FWD_PUSH_SIGMA_MM for
+            # the forward fall), so the curl rides over the body in a curve; the top end held
+            sg = CURL_PUSH_SIGMA_MM / CURL_STEP_MM; kx = np.arange(-int(3 * sg), int(3 * sg) + 1)
+            ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.max()
+            for _ in range(CURL_RELAX):
+                d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                if not pu.any():
+                    break
+                # edge-padded, so the tip resting on the shoulder is carried over it whole (unpadded, the last 5-15 mm
+                # hooked up at 6-12 mm radius)
+                pp = np.pad(pu, ((len(kx) // 2, len(kx) // 2), (0, 0)), mode='edge')
+                sp = np.array([np.convolve(pp[:, c], ker, mode='valid') for c in range(3)]).T
+                sp[:int(sg)] *= np.linspace(0, 1, len(sp[:int(sg)]))[:, None]
+                Xn[k0:] = Xn[k0:] + 0.5 * sp / max(1.0, float(np.linalg.norm(sp, axis=1).max() / (np.linalg.norm(pu, axis=1).max() + 1e-12)))
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); info.append((bd, Rw, a, lam, zb, zt, np.degrees(th0)))
+        out[i] = res
+    I = np.array(info)
+    return out, dict(locks=len(out), strands=len(I), barrel_in=[round(float(I[:, 0].min()), 2), round(float(I[:, 0].max()), 2)],
+                     worn_r_mm=[round(float(I[:, 1].min()), 1), round(float(I[:, 1].max()), 1)],
+                     curl_a_mm=[round(float(I[:, 2].min()), 1), round(float(I[:, 2].max()), 1)],
+                     wave_mm=[round(float(I[:, 3].min())), round(float(I[:, 3].max()))],
+                     bang_end_z_mm=[round(float(v)) for v in np.percentile(I[:, 4], [10, 50, 90])],
+                     start_phase_deg=[round(float(v)) for v in np.percentile(I[:, 6], [10, 50, 90])],
+                     tip_z_mm=[round(float(v)) for v in np.percentile(I[:, 5], [10, 50, 90])],
+                     swing_scale=[round(float(v), 2) for v in np.percentile(scales, [10, 50, 90])] if scales else None)
+
+
+def _z_first(P, z, c):
+    k = np.where(P[:, 2] * MMS < z)[0]
+    return P[k[0], c] * MMS if len(k) else np.inf
+
+
+def curl_travel(curls):
+    """The curl layer's inward travel from its widest point, by height, per side (as chest_follow measures it), carried
+    on below the curls' median tip at its last slope, eased out over CHEST_EXTEND_MM. Returns {side: (zg, travel)}."""
+    D = {}
+    for sxx in (-1.0, 1.0):
+        zg = np.arange(-320.0, 120.0, 2.5); tr = []; tips = []
+        for ps in curls.values():
+            for P in ps:
+                Pm = P * MMS
+                if np.sign(Pm[0, 0]) != sxx:
+                    continue
+                m_ = Pm[:, 2] < 110.0
+                if m_.sum() < 10:
+                    continue
+                Q = Pm[m_]; iw = int(np.argmax(np.abs(Q[:, 0]))); o = np.argsort(Q[:, 2])
+                ax = np.interp(zg, Q[o, 2], np.abs(Q[o, 0]), left=np.nan, right=np.nan)
+                t = np.abs(Q[iw, 0]) - ax; t[zg > Q[iw, 2]] = 0.0
+                tr.append(t); tips.append(Q[:, 2].min())
+        Dm = np.nanmedian(np.array(tr), 0); zt_ = float(np.median(tips))
+        ok_ = np.isfinite(Dm) & (zg >= zt_); Dm = np.interp(zg, zg[ok_], Dm[ok_])
+        sl = (np.interp(zt_, zg, Dm) - np.interp(zt_ + 20.0, zg, Dm)) / 20.0
+        sd = np.clip(zt_ - zg, 0, None); L_ = CHEST_EXTEND_MM
+        ext = np.interp(zt_, zg, Dm) + max(sl, 0.0) * np.where(sd < L_, sd - sd * sd / (2 * L_), L_ / 2)
+        D[sxx] = (zg, np.where(zg < zt_, ext, Dm))
+    return D
+
+
+def tier_follow(S, curls, sdf, roots):
+    """v45q (John: "repeat the pattern so farther layers hide the wisp", "that means the blue and marine and green all
+    follow the same idea"): the curl locks (blue roots) swept in across the neck alone, so they read as wisps; every
+    other hair was held 60 mm or more off the middle by chest_follow's neck limit. The rows behind them, by root depth
+    (the guide sheet's colours: marine roots y TIER_Y_MM[0]..[1], green [1]..[2]), now take the same sweep: each strand,
+    from the curls' widest height down, is drawn in to (its |x| there) less the curls' inward travel at that height,
+    as the blue locks are. Only ever in (soft, 8 mm); a soft floor LINE_FLOOR_MM off the middle; only hair in front of
+    the shoulder's middle (y < CHEST_FRONT_Y_MM, eased over 30 mm). The rows keep their own depth, so each lies behind
+    the one in front of it and fills the gaps between the wisps."""
+    D = curl_travel(curls)
+    # round 2: drawn in whole, the outer (coloured) layer of the marine and green rows narrowed the chest's front hair
+    # from |x| p50 106 to 71 at z -150, inside John's green outline. The outer layer now follows only where it lies
+    # near the curl locks (Gaussian of its distance to them, TIER_NEAR_MM), the layers behind it (the farther layers,
+    # grey) fully: they lie behind the wisps and fill them in
+    pts = {sxx: np.concatenate([P * MMS for ps in curls.values() for P in ps if np.sign(P[0, 0]) == sxx]) for sxx in (-1.0, 1.0)}
+    trees = {sxx: cKDTree(pts[sxx]) for sxx in pts}
+    zw = {sxx: float(D[sxx][0][np.where(D[sxx][1] > 0.5)[0].max()]) for sxx in D}   # where the travel starts: the widest
+    out = {}; moved = []
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        if not (TIER_Y_MM[0] <= ry < TIER_Y_MM[2]):
+            out[i] = ps; continue
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS; sx = np.sign(Pm[0, 0]) or 1.0; zg, tr = D[sx]
+            jr = np.where(Pm[:, 2] < zw[sx] + 2.5)[0]
+            if len(jr) < 4:
+                res.append(P); continue
+            a = abs(Pm[jr[0], 0])
+            tgt = a - np.interp(Pm[:, 2], zg, tr)
+            dx = 8.0 * np.logaddexp(0.0, (np.abs(Pm[:, 0]) - tgt) / 8.0); dx -= dx[jr[0]]; dx[:jr[0]] = 0.0
+            dx = np.maximum.accumulate(np.maximum(dx, 0.0))
+            dx = dx * np.clip((CHEST_FRONT_Y_MM - Pm[:, 1]) / 30.0, 0, 1)
+            if k == 0 and not TIER_OUTER:
+                res.append(P); continue
+            if k == 0:
+                wn = np.exp(-0.5 * (trees[sx].query(Pm)[0] / TIER_NEAR_MM) ** 2)
+                dx = dx * np.maximum.accumulate(np.where(np.arange(len(wn)) >= jr[0], wn, 0.0))
+            cap = np.maximum(np.abs(Pm[:, 0]) - LINE_FLOOR_MM, 1.0); dx = cap * np.tanh(dx / cap)
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = 20.0 / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
+            Xn = P.copy(); Xn[:, 0] -= sx * dx * MM
+            k0 = int(jr[0]); sgp = CURL_PUSH_SIGMA_MM / seg; kp = np.arange(-int(3 * sgp), int(3 * sgp) + 1)
+            kep = np.exp(-0.5 * (kp / sgp) ** 2); kep /= kep.max()
+            for _ in range(CURL_RELAX):
+                d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                if not pu.any():
+                    break
+                pp = np.pad(pu, ((len(kp) // 2, len(kp) // 2), (0, 0)), mode='edge')
+                sp = np.array([np.convolve(pp[:, c], kep, mode='valid') for c in range(3)]).T
+                nh = max(int(sgp), 1); sp[:nh] *= np.linspace(0, 1, len(sp[:nh]))[:, None]
+                Xn[k0:] = Xn[k0:] + 0.5 * sp / max(1.0, float(np.linalg.norm(sp, axis=1).max() / (np.linalg.norm(pu, axis=1).max() + 1e-12)))
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); moved.append(dx.max())
+        out[i] = res
+    return out, dict(strands=len(moved), shift_mm=[round(float(v), 1) for v in np.percentile(moved, [10, 50, 90, 100])] if moved else [],
+                     widest_z={str(int(k)): v for k, v in zw.items()})
+
+
+def front_nudge(S, sdf):
+    """v45r (John, a loop drawn round the coloured front lock on the chest, |x| 82-127 from z -25 to -255:
+    "this entire section needs to be slightly more up and in"): the outer layer of the guides whose strand lies in that
+    section (in front of the chest, y < -30, |x| at z -150 inside NUDGE_X_MM) is moved in by NUDGE_IN_MM, eased in over
+    the shoulder (smoothstep from z -20 to -100, where the lock leaves the collar), and its end raised by cutting
+    NUDGE_UP_MM off its tip. Both mirrored."""
+    out = {}; n = 0
+    for i, ps in S.items():
+        P = ps[0]; Pm = P * MMS
+        j = np.where(Pm[:, 2] < -150.0)[0]
+        if not len(j) or Pm[j[0], 1] > -30.0 or not (NUDGE_X_MM[0] <= abs(Pm[j[0], 0]) <= NUDGE_X_MM[1]):
+            out[i] = ps; continue
+        sx = np.sign(Pm[0, 0]) or 1.0
+        e = np.clip((-20.0 - Pm[:, 2]) / 80.0, 0, 1); e = e * e * (3 - 2 * e)
+        Qm = Pm.copy(); Qm[:, 0] -= sx * NUDGE_IN_MM * e
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
+        keep = sl <= sl[-1] - NUDGE_UP_MM
+        if NUDGE_UP_MM > 0 and keep.sum() > 4:
+            k_ = int(keep.sum()); f = (sl[-1] - NUDGE_UP_MM - sl[k_ - 1]) / max(sl[k_] - sl[k_ - 1], 1e-9)
+            Qm = np.r_[Qm[:k_], (Qm[k_ - 1] + f * (Qm[k_] - Qm[k_ - 1]))[None]]
+        Q = Qm * MM
+        d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+        Q = Q + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+        out[i] = [Q] + list(ps[1:]); n += 1
+    return out, dict(locks=n)
+
+
+def chest_z(ax):
+    """v46i: the chest's end line in the front view (mm), z at |x| = ax: curtain.jpg's outer edge (CHEST_LINE_MM)
+    with its x scaled by CHEST_LINE_SCALE to our panel's width."""
+    xs, zs = np.array(CHEST_LINE_MM).T * np.array([[CHEST_LINE_SCALE], [1.0]])
+    o = np.argsort(xs)
+    return np.interp(ax, xs[o], zs[o])
+
+
+def crescent(Pm, sx):
+    """v46i: the end rolled in toward the middle (a round brush's bevel): over the last CRESCENT_MM of arc the heading
+    turns in the front view toward -sx, the turn growing as (t / L)^2 to CRESCENT_DEG at the tip (interpolated by the
+    tip's height over CRESCENT_Z_MM). Pm in mm; returns the new points."""
+    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))]
+    j0 = int(np.searchsorted(sl, sl[-1] - CRESCENT_MM))
+    if len(Pm) - j0 < 4:
+        return Pm
+    th_end = np.radians(np.interp(Pm[-1, 2], CRESCENT_Z_MM[::-1], CRESCENT_DEG[::-1]))
+    D = np.diff(Pm[j0:], axis=0); t = (sl[j0 + 1:] - sl[j0]) / CRESCENT_MM
+    th = th_end * np.clip(t, 0, 1) ** 2 * (-sx)   # positive turns +x (toward the middle on her right, sx -1)
+    c, s_ = np.cos(th), np.sin(th)
+    # turn in the x-z plane: a downward step (dx, dz<0) turned by th about y
+    Dx = c * D[:, 0] - s_ * D[:, 2]; Dz = s_ * D[:, 0] + c * D[:, 2]
+    T_ = np.c_[Dx, D[:, 1], Dz]
+    return np.r_[Pm[:j0 + 1], Pm[j0] + np.cumsum(T_, axis=0)]
+
+
+def front_cut(S, roots, sdf=None):
+    """v46 (John chose "Rebuild from one cut line"; the line shown on cutline-proposal.png). A layered cut takes each
+    section forward to the face: the shortest point between the cheekbone and the jaw, the length growing along one
+    diagonal down and back to the perimeter (Sam Villa, "Long Layering and Face Framing"; Red Seal 5.3: long layers at
+    135-180 deg, the top only slightly shorter than the bottom, a defined bottom line). Measured on curtain.jpg (hair top
+    to chin 461 px = 253 mm on the model, 0.55 mm/px): the flick, z 26-55 (mean 40), and the hem, z -248..-253 (-251);
+    the tiers between (-55, -109, -177) lie on or near the line. Each strand that falls in front (y < -20 at z -50) is
+    cut where it first passes below CUT_LINE(root depth): FRONT_CUT_Z_MM[0] for a root at FRONT_CUT_Y_MM[0] (the front
+    hairline) to FRONT_CUT_Z_MM[1] at FRONT_CUT_Y_MM[1] (by the ear), held beyond. A guide's under layer k is cut
+    k x FRONT_CUT_UNDER_MM lower, so each end rests on longer hair; each end is point cut within +-FRAME_POINT_MM / 2,
+    drawn from its root. Hair can only be cut, not grown: a strand already ending above its line is left."""
+    import hashlib
+    (y0, y1), (z0, z1) = FRONT_CUT_Y_MM, FRONT_CUT_Z_MM
+    out = {}; cut = 0; short = 0; rem = []; grown = []; ncres = []
+
+    def _push(Q):
+        for _ in range(20):
+            d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+            if not pu.any():
+                break
+            Q = Q + g_ * pu[:, None]
+        return Q
+
+    def _roll(Q, Pm):
+        # the crescent, pushed off the body, then the rolled part smoothed (a push on the bust's curve left 1-2 mm kinks)
+        Qm = crescent(Q * MMS, np.sign(Pm[0, 0]) or 1.0)
+        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
+        j0 = int(np.searchsorted(sl, sl[-1] - CRESCENT_MM - SPLICE_SMOOTH_MM))
+        for _ in range(3):
+            Qm = smooth_tail(_push(Qm * MM) * MMS, j0)
+            # the rolled end bridges a hollow (between the breasts at |x| < 30, z -240: the push followed it in and
+            # left 1 mm bends): from j0 on the end never goes back toward the body, only forward where the body pushes it
+            Qm[j0:, 1] = np.minimum.accumulate(Qm[j0:, 1])
+        return _push(Qm * MM)
+    T = {-1.0: [], 1.0: []}   # the front-falling outer strands, uncut: the paths grown hair carries on along
+    for ps in S.values():
+        Pm = ps[0] * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
+        if len(j) and Pm[j[0], 1] < -20.0 and Pm[:, 2].min() < z1:
+            # v46d: without its last GROW_TRIM_MM (the tip's flick: copied, it hooked the grown hair at the hem, bend
+            # 1.5-2.6 mm at z -245..-251), then on straight along its last 20 mm, so a path never ends above the hem
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))]
+            Qt = Pm[sl <= sl[-1] - GROW_TRIM_MM]
+            if len(Qt) < 10:
+                continue
+            j2 = np.where(np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qt, axis=0), axis=1))[::-1]][::-1] <= 20.0)[0]
+            dv = Qt[-1] - Qt[j2[0] if len(j2) else -5]; dv = dv / max(-dv[2], 1e-3)   # per mm of drop
+            dz = np.arange(1.0, max(Qt[-1, 2] - z1 + 80.0, 2.0), 1.0)
+            Qt = np.r_[Qt, Qt[-1] + dz[:, None] * dv[None] * np.array([1, 1, 1])]
+            o = np.argsort(Qt[:, 2]); T[np.sign(Pm[0, 0]) or 1.0].append((0.0, Qt[o, 2], Qt[o, 0], Qt[o, 1]))
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        zl = z0 + (z1 - z0) * float(np.clip((ry - y0) / (y1 - y0), 0, 1))
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS; j5 = np.where(Pm[:, 2] < -50.0)[0]
+            if not len(j5) or Pm[j5[0], 1] > -20.0:
+                res.append(P); continue
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 7 * k)
+            off = - k * FRONT_CUT_UNDER_MM + FRAME_POINT_MM * (ur.random() - 0.5)
+            zc = zl + off
+            chest = CHEST_LINE and zl < CHEST_FROM_Z_MM
+            if chest:
+                # v46i: hair that lands on the chest is cut where it crosses the end line in the front view, not by its
+                # root: so the outer hair is shorter and the longest lies to the middle (curtain.jpg, Sam Villa's V cut)
+                # the photo's outline is the longest hair, the grey's: the line is the deepest layer's, each layer above
+                # FRONT_CUT_UNDER_MM shorter
+                off = off + (len(ps) - 1) * FRONT_CUT_UNDER_MM
+                if CRESCENT:
+                    # the line is where the end shows, after the roll: cut longer by the height the roll takes up,
+                    # int_0^L (1 - cos(th (s/L)^2)) ds at the end's turn there
+                    th_ = np.radians(np.interp(chest_z(abs(Pm[-1, 0])), CRESCENT_Z_MM[::-1], CRESCENT_DEG[::-1]))
+                    u_ = np.linspace(0, 1, 41)
+                    off = off - CRESCENT_MM * np.trapezoid(1 - np.cos(th_ * u_ ** 2), u_)
+                zc = chest_z(abs(Pm[-1, 0])) + off
+                j = np.where(Pm[:, 2] < chest_z(np.abs(Pm[:, 0])) + off)[0]
+            else:
+                j = np.where(Pm[:, 2] < zc)[0]
+            if not len(j) and FRONT_CUT_GROW and T[np.sign(Pm[0, 0]) or 1.0]:
+                # v46c: a cut starts from uncut hair, so a strand that ends above its line (cut short by an earlier
+                # stage, or the photo tiers of h83) is first grown on down to it: it carries on along the path of a
+                # front-falling strand of its side (nearest in |x| at its tip), moved to start at its tip, then is cut
+                sx = np.sign(Pm[0, 0]) or 1.0
+                if chest:
+                    # v46i: the strand's own end turn is left out before it grows (as the paths' are, GROW_TRIM_MM): grown
+                    # on from a flicked tip, the new length started by going back up (a hairpin, bend 1 mm at z -240)
+                    slp = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))]
+                    kp = slp <= slp[-1] - GROW_TRIM_MM
+                    if kp.sum() >= 10:
+                        Pm = Pm[kp]
+                    Pm = Pm[:int(np.argmin(Pm[:, 2])) + 1]
+                zt_ = Pm[-1, 2]
+                cands = [t for t in T[sx] if t[1].min() < zc and t[1].max() > zt_]
+                if cands:
+                    _, tz, tx, ty = min(cands, key=lambda t: abs(abs(np.interp(zt_, t[1], t[2])) - abs(Pm[-1, 0])))
+                    zz = np.arange(zt_ - 1.0, zc - 1.0, -1.0)
+                    ex = Pm[-1, 0] + sx * (np.abs(np.interp(zz, tz, tx)) - abs(np.interp(zt_, tz, tx)))
+                    ey = Pm[-1, 1] + (np.interp(zz, tz, ty) - np.interp(zt_, tz, ty))
+                    # v46d: leave the tip on the strand's own heading (per mm of drop, over its last 10 mm; the strand's
+                    # own end turn left out), easing into the path's over GROW_EASE_MM: copied straight, the join kinked
+                    js = np.where(np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))[::-1]][::-1] <= 10.0)[0]
+                    dv = Pm[-1] - Pm[js[0] if len(js) and js[0] < len(Pm) - 1 else -3]; dv = dv / max(-dv[2], 0.3)
+                    tv = np.array([sx * (abs(np.interp(zt_ - 1.0, tz, tx)) - abs(np.interp(zt_, tz, tx))), np.interp(zt_ - 1.0, tz, ty) - np.interp(zt_, tz, ty)])
+                    dd = np.clip(dv[:2] - tv, -1.5, 1.5); sd_ = zt_ - zz; E_ = GROW_EASE_MM
+                    ex = ex + dd[0] * E_ * (1 - np.exp(-sd_ / E_)); ey = ey + dd[1] * E_ * (1 - np.exp(-sd_ / E_))
+                    Q = smooth_tail(np.r_[Pm, np.c_[ex, ey, zz]], len(Pm) - 1) * MM
+                    for _ in range(20):
+                        d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                        pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+                        if not pu.any():
+                            break
+                        Q = Q + g_ * pu[:, None]
+                    if chest:
+                        Qm = Q * MMS; jx = np.where(Qm[:, 2] < chest_z(np.abs(Qm[:, 0])) + off)[0]
+                        if len(jx):
+                            Q = Q[:max(jx[0], 4) + 1]
+                        if CRESCENT:
+                            Q = _roll(Q, Pm); ncres.append(1)
+                        else:
+                            Q = _push(Q)
+                    res.append(Q); grown.append(zt_ - zc); continue
+            if not len(j):
+                res.append(P); short += 1; continue
+            j = int(max(j[0], 4)); f = (Pm[j - 1, 2] - zc) / max(Pm[j - 1, 2] - Pm[j, 2], 1e-9); f = float(np.clip(f, 0, 1))
+            Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]
+            if chest and CRESCENT:
+                Q = _roll(Q, Pm); ncres.append(1)
+            rem.append(Pm[-1, 2] - zc); res.append(Q); cut += 1
+        out[i] = res
+    return out, dict(cut=cut, crescents=len(ncres), left_short=short, grown=len(grown), grown_mm=[round(float(v)) for v in np.percentile(grown, [10, 50, 90])] if grown else [], removed_mm=[round(float(-v)) for v in np.percentile(rem, [10, 50, 90])] if rem else [])
+
+
+def smooth_tail(Q, j0):
+    """v46f: a spliced or grown part (from index j0 on) smoothed sideways and in depth along its length (Gaussian,
+    SPLICE_SMOOTH_MM of arc), its start held, so it carries no wiggle from the path it copied. Q in mm."""
+    if len(Q) - j0 < 6:
+        return Q
+    seg = np.linalg.norm(np.diff(Q, axis=0), axis=1).mean() + 1e-9
+    sg = SPLICE_SMOOTH_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+    T_ = Q[j0:].copy()
+    for c in (0, 1):
+        sm = np.convolve(np.pad(T_[:, c], len(kx) // 2, mode='edge'), ker, mode='valid')
+        h = np.clip(np.arange(len(T_)) / max(sg, 1.0), 0, 1)
+        T_[:, c] = (1 - h) * T_[:, c] + h * sm
+    return np.r_[Q[:j0], T_]
+
+
+def forward_over(S, sdf, roots):
+    """v46b (John: "yes", to bringing hair rooted further back forward onto the chest). In a layered cut the hair
+    behind the face frame is overdirected forward to the face before it is cut (Sam Villa; Red Seal 5.3: forward
+    over-direction for face framing) and worn forward over the shoulder, so the hair on the chest is rooted back toward
+    the ear and is long enough to reach the hem; the hair at the front hairline frames the face. Ours fell beside and
+    behind the shoulder: of 126 guides rooted y -25..+10, 67 hang side or back (y > -20 at z -50). Those (roots
+    FWD_OVER_Y_MM) are drawn forward: from z FWD_OVER_Z_MM[0] to [1] each strand blends (smoothstep, by height) into
+    the path of a front-falling strand of its side, picked among the FWD_OVER_PICK nearest in |x| at the top height,
+    set FWD_OVER_BEHIND_MM behind it (toward the body: one bang thickness, so the hair from further back lies under
+    the hair in front of it), and follows it down; never longer than its own length. Then off the body as elsewhere."""
+    import hashlib
+    z0, z1 = FWD_OVER_Z_MM
+    T = {-1.0: [], 1.0: []}
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        if ry >= FWD_OVER_Y_MM[0]:
+            continue
+        for k, P in enumerate(ps[:1]):   # v46f: the outer layer only (the grey carries line_follow's turns: wiggles)
+            Pm = P * MMS; j = np.where(Pm[:, 2] < -50.0)[0]
+            if not len(j) or Pm[j[0], 1] > -20.0 or Pm[:, 2].min() > z1 - 60.0 or Pm[:, 2].max() < z0:
+                continue
+            o = np.argsort(Pm[:, 2]); jt = np.where(Pm[:, 2] < z0)[0][0]
+            T[np.sign(Pm[0, 0]) or 1.0].append((abs(Pm[jt, 0]), Pm[o, 2], Pm[o, 0], Pm[o, 1]))
+    RK = {-1.0: [], 1.0: []}   # the moved strands' |x| at the top height, sorted, per side
+    for i, ps in S.items():
+        if FWD_OVER_Y_MM[0] <= roots[i][1] * MMS < FWD_OVER_Y_MM[1]:
+            for P in ps:
+                Pm = P * MMS; jt = np.where(Pm[:, 2] < z0)[0]
+                if len(jt):
+                    RK[np.sign(Pm[0, 0]) or 1.0].append(abs(Pm[jt[0], 0]))
+    RK = {k_: np.sort(v) for k_, v in RK.items()}
+    out = {}; n = 0
+    for i, ps in S.items():
+        ry = roots[i][1] * MMS
+        if not (FWD_OVER_Y_MM[0] <= ry < FWD_OVER_Y_MM[1]):
+            out[i] = ps; continue
+        P0 = ps[0] * MMS; j = np.where(P0[:, 2] < -50.0)[0]
+        if not len(j) or P0[j[0], 1] < -20.0:
+            out[i] = ps; continue
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS; sx = np.sign(Pm[0, 0]) or 1.0; jt = np.where(Pm[:, 2] < z0)[0]
+            if not len(jt) or not T[sx]:
+                res.append(P); continue
+            jt = int(jt[0]); ax_ = abs(Pm[jt, 0])
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + 11 * k)
+            # v46f (John: "fronts are messy now": 15% of front strands reversed sideways 3+ times, v45r 2%): the pick
+            # keeps the order across the front: the strand's |x| rank among the moved strands maps to the same rank
+            # among the templates, so neighbours stay neighbours and none cross (the random pick of v46b crossed them)
+            q = float(np.searchsorted(RK[sx], ax_)) / max(len(RK[sx]) - 1, 1)
+            TS = sorted(T[sx], key=lambda t: t[0])
+            _, tz, tx, ty = TS[int(round(np.clip(q, 0, 1) * (len(TS) - 1)))]
+            L0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))][-1]
+            # below the top height: march down in z, blending own (held at its z-top point, then its own path) into the
+            # template's path; own path is read by height while it lasts, the template after
+            o = np.argsort(Pm[:, 2]); zz = np.arange(Pm[jt, 2], tz.min(), -1.0)
+            ox = np.interp(zz, Pm[o, 2], Pm[o, 0]); oy = np.interp(zz, Pm[o, 2], Pm[o, 1])
+            w = np.clip((z0 - zz) / (z0 - z1), 0, 1); w = w * w * (3 - 2 * w)
+            nx = (1 - w) * ox + w * sx * np.abs(np.interp(zz, tz, tx)); ny = (1 - w) * oy + w * (np.interp(zz, tz, ty) + FWD_OVER_BEHIND_MM * (1 + k))
+            Q = np.r_[Pm[:jt], np.c_[nx, ny, zz]]
+            Q = smooth_tail(Q, jt)
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+            Q = Q[sl <= L0]
+            if len(Q) < 5:
+                res.append(P); continue
+            Xn = Q * MM
+            for _ in range(20):
+                d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+                if not pu.any():
+                    break
+                Xn = Xn + g_ * pu[:, None]
+            res.append(Xn); n += 1
+        out[i] = res
+    return out, dict(strands=n, templates={str(int(k)): len(v) for k, v in T.items()})
+
+
+def comb_front(S, sdf):
+    """v46f round 2 (John: "fronts are messy now"). Measured: 16% of the front strands turn sideways 3 or more times
+    below the jaw (v45r 2%), nearly all under layers rooted y -30..+15, at z -160..-80: three stages that each move
+    that hair in by their own profile (tier_follow, line_follow, forward_over) stack into an in-out-in. The finish a
+    stylist gives a cut, a comb-through, lays every strand straight along its fall: each front strand below the jaw
+    (z < COMB_Z_MM) is smoothed sideways and in depth (Gaussian, COMB_SIGMA_MM of arc, started gently at COMB_Z_MM),
+    then held off the body."""
+    out = {}; n = 0
+    for i, ps in S.items():
+        res = []
+        for P in ps:
+            Pm = P * MMS; j = np.where(Pm[:, 2] < COMB_Z_MM)[0]; j5 = np.where(Pm[:, 2] < -50.0)[0]
+            if len(j) < 8 or not len(j5) or Pm[j5[0], 1] > -20.0:
+                res.append(P); continue
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = COMB_SIGMA_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            T_ = Pm.copy()
+            for c in (0, 1):
+                sm = np.convolve(np.pad(Pm[:, c], len(kx) // 2, mode='edge'), ker, mode='valid')
+                h = np.clip((np.arange(len(Pm)) - j[0]) / max(sg, 1.0), 0, 1)
+                T_[:, c] = (1 - h) * Pm[:, c] + h * sm
+            Xn = T_ * MM
+            for _ in range(20):
+                d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                pu = np.maximum(HANG['clear_mm'] * MM - d_, 0.0)
+                if not pu.any():
+                    break
+                Xn = Xn + g_ * pu[:, None]
+            res.append(Xn); n += 1
+        out[i] = res
+    return out, dict(strands=n)
+
+
+def chest_follow(S, curls, sdf):
+    """v45e-g: the hair on the chest beside and below the curled layer takes that layer's inward turn, carried on below
+    the curls' tips (CHEST_EXTEND_MM), so the turn continues into it. A guide's under layers (grey in the guide sheet)
+    take its outer layer's shift, by height, at CHEST_FOLLOW_LAYER times. curls: {guide: [strands]} from curl_set."""
+    D = {}
+    for sxx in (-1.0, 1.0):
+        # the curl layer's inward travel from its widest point, by height: |x| at the widest less |x| at z (median)
+        zg = np.arange(-320.0, 120.0, 2.5); tr = []; tips = []
+        for ps in curls.values():
+            for P in ps:
+                Pm = P * MMS
+                if np.sign(Pm[0, 0]) != sxx:
+                    continue
+                m_ = Pm[:, 2] < 110.0
+                if m_.sum() < 10:
+                    continue
+                Q = Pm[m_]; iw = int(np.argmax(np.abs(Q[:, 0]))); o = np.argsort(Q[:, 2])
+                ax = np.interp(zg, Q[o, 2], np.abs(Q[o, 0]), left=np.nan, right=np.nan)
+                t = np.abs(Q[iw, 0]) - ax; t[zg > Q[iw, 2]] = 0.0
+                tr.append(t); tips.append(Q[:, 2].min())
+        Dm = np.nanmedian(np.array(tr), 0); zt_ = float(np.median(tips))
+        # v45g (John: "Grey should follow the blue locks same curves but extended"): below the curls' median tip the
+        # turn carries on at the slope it had over its last 20 mm, that slope easing to nothing over CHEST_EXTEND_MM
+        ok_ = np.isfinite(Dm) & (zg >= zt_); Dm = np.interp(zg, zg[ok_], Dm[ok_])
+        sl = (np.interp(zt_, zg, Dm) - np.interp(zt_ + 20.0, zg, Dm)) / 20.0
+        sd = np.clip(zt_ - zg, 0, None); L_ = CHEST_EXTEND_MM
+        ext = np.interp(zt_, zg, Dm) + max(sl, 0.0) * np.where(sd < L_, sd - sd * sd / (2 * L_), L_ / 2)
+        D[sxx] = (zg, np.where(zg < zt_, ext, Dm))
+    pts = {sxx: np.concatenate([P * MMS for ps in curls.values() for P in ps if np.sign(P[0, 0]) == sxx]) for sxx in (-1.0, 1.0)}
+    trees = {sxx: cKDTree(pts[sxx]) for sxx in pts}
+    out = {}; moved = []
+    for i, ps in S.items():
+        P0 = ps[0] * MMS; sx = np.sign(P0[0, 0]) or 1.0
+        zg, tr = D[sx]
+        dist = trees[sx].query(P0)[0]
+        # nearness to the curled layer at each point of the guide's outer strand (round 1 took the strand's closest
+        # approach and moved whole strands: the outer side hair came in 23-28 mm and bared the hair behind it),
+        # smoothed along the strand (Gaussian, CHEST_FOLLOW_SIGMA_MM of length) so it bends, not steps
+        w = CHEST_FOLLOW * np.exp(-0.5 * (dist / CHEST_FOLLOW_SIGMA_MM) ** 2)
+        # v45g round 2: only the hair lying in front of the body, the chest's (y < CHEST_FRONT_Y_MM, eased over 30 mm):
+        # moved in, the side hair beside the curls bared the back hair behind it in the front view
+        w = w * np.clip((CHEST_FRONT_Y_MM - P0[:, 1]) / 30.0, 0, 1)
+        if w.max() < 0.02 and (CHEST_FOLLOW * np.exp(-0.5 * (dist / CHEST_UNDER_SIGMA_MM) ** 2) * np.clip((CHEST_UNDER_FRONT_Y_MM - P0[:, 1]) / 30.0, 0, 1)).max() < 0.02:
+            out[i] = ps; continue
+        seg = np.linalg.norm(np.diff(P0, axis=0), axis=1).mean() + 1e-9
+        sg = CHEST_FOLLOW_SIGMA_MM / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+        w = np.convolve(np.pad(w, len(kx) // 2, mode='edge'), ker, mode='valid')
+        # round 3 (John: "Curves should preserve that V shape of the locks"): weighted by nearness, the shift faded
+        # below the curls and the hair went back out (front hair |x| p50 94 at z -40, 111 at z -120): in and out
+        # again, not the V. Once in, a strand stays in to its tip: the shift only grows down the strand
+        w = np.maximum.accumulate(w)
+        wu = CHEST_FOLLOW * np.exp(-0.5 * (dist / CHEST_UNDER_SIGMA_MM) ** 2) * np.clip((CHEST_UNDER_FRONT_Y_MM - P0[:, 1]) / 30.0, 0, 1)
+        wu = np.maximum.accumulate(np.convolve(np.pad(wu, len(kx) // 2, mode='edge'), ker, mode='valid'))
+        z0 = P0[:, 2]; o0 = np.argsort(z0)
+        res = []
+        for k, P in enumerate(ps):
+            Pm = P * MMS
+            wk = np.interp(Pm[:, 2], z0[o0], (w if k == 0 else wu)[o0]) * CHEST_FOLLOW_LAYER[min(k, len(CHEST_FOLLOW_LAYER) - 1)]
+            dx = np.maximum.accumulate(wk * np.interp(Pm[:, 2], zg, tr))
+            # never in past the neck's side (52 mm, + 8 clear: FWD_X_MM's inner end), so the front hair does not gather
+            # to one line at the middle
+            # v45l: a soft limit (c tanh(dx / c)), smoothed along the strand: the hard min bent the grey at the collar
+            # (radius 6-9 mm at z -30..0, |x| 70-80, where v45c was straight), where the limit cut in
+            cap = np.maximum(0.5 * (np.abs(Pm[:, 0]) - 60.0), 1.0)
+            cap = np.convolve(np.pad(cap, len(kx) // 2, mode='edge'), ker, mode='valid')
+            dx = cap * np.tanh(dx / cap)
+            dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
+            Xn = P.copy(); Xn[:, 0] += -sx * dx * MM
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); moved.append(dx.max())
+        out[i] = res
+    return out, dict(strands=len(moved), max_shift_mm=[round(float(v), 1) for v in np.percentile(moved, [50, 90, 100])] if moved else [],
+                     curl_turn_in_mm={str(int(k)): [round(float(np.interp(z, D[k][0], D[k][1])), 1) for z in (0, -40, -80, -120, -200)] for k in D})
+
+
+def layer_cut(S, sdf=None):
+    """v45h: a front guide's under layers are cut shorter than its outer layer, LAYER_CUT_STEP_MM more per layer down,
+    less a point cut of 0..FRAME_POINT_MM seeded per strand, so the ends step like layers."""
+    import hashlib
+    out = {}; cut = []; turns = []; insets = []
+    for i, ps in S.items():
+        zt0 = ps[0][-1, 2] * MMS
+        if ps[0][-1, 1] * MMS > LAYER_CUT_FRONT_Y_MM:
+            out[i] = ps; continue
+        res = [ps[0]]
+        for k, P in enumerate(ps[1:], 1):
+            ur = np.random.default_rng(int.from_bytes(hashlib.md5(np.round(np.asarray(P[0]) * 1e6).astype(np.int64).tobytes()).digest()[:4], 'little') + k)
+            zc = zt0 + k * LAYER_CUT_STEP_MM + FRAME_POINT_MM * ur.random() + GREY_UP_MM   # v45r: the grey ends higher
+            if FRONT_CUT:
+                zc = -np.inf   # v46: lengths come from the one cut line (front_cut), not from a step under the outer layer
+            zs = P[:, 2] * MMS; j = np.where(zs < zc)[0]
+            if len(j) == 0 or j[0] < 4:
+                res.append(P); continue
+            j = int(j[0]); f = (zs[j - 1] - zc) / max(zs[j - 1] - zs[j], 1e-9)
+            Q = np.r_[P[:j], (P[j - 1] + f * (P[j] - P[j - 1]))[None]]; cut.append(zc - zs[-1])
+            if LAYER_INSET_X and LAYER_INSIDE_MM is not None:
+                # v45j (John: "It should fall slightly inside blue"): v45i's grey lay a median 11 (layer 1) and 23 mm
+                # (layer 2) inside the blue over it, up to 40. Each under layer is moved, as a whole below the shoulder
+                # (eased in from z 40 to -20), so its median lies k x LAYER_INSIDE_MM inside the outer layer (one bang
+                # thickness per layer, BANG_THICK_MM)
+                P0m = ps[0] * MMS; o0 = np.argsort(P0m[:, 2]); Qm = Q * MMS
+                m_ = Qm[:, 2] < -20.0
+                if m_.sum() > 4:
+                    sx_ = np.sign(Qm[0, 0]) or 1.0
+                    ins = np.median(np.abs(Qm[m_, 0]) - np.interp(Qm[m_, 2], P0m[o0, 2], np.abs(P0m[o0, 0])))
+                    # v45k: only ever in (John: "Let more grey fall inwards"); moved out, side grey stood 20 mm past the blue
+                    c_ = min(-k * LAYER_INSIDE_MM - ins, 0.0)
+                    e_ = np.clip((40.0 - Qm[:, 2]) / 60.0, 0, 1); e_ = e_ * e_ * (3 - 2 * e_)
+                    Qm[:, 0] += sx_ * c_ * e_; Q = Qm * MM; insets.append(ins)
+            if LAYER_UNDER_DEPTH:
+                # v45l (John: "Gray can go underneath blue on the collar so you can smoother continuity"): the grey keeps
+                # its own smooth inward fall and passes UNDER the blue where they meet, instead of being shifted
+                # sideways to stay beside it (v45j's inset, a 60 mm ease that bent it at the collar). Wherever it lies
+                # within LAYER_UNDER_NEAR_MM of the blue sideways, it is put k x LAYER_INSIDE_MM behind it (toward the
+                # body: +y), the push smoothed along the strand
+                P0m = ps[0] * MMS; o0 = np.argsort(P0m[:, 2]); Qm = Q * MMS
+                xb = np.interp(Qm[:, 2], P0m[o0, 2], P0m[o0, 0]); yb = np.interp(Qm[:, 2], P0m[o0, 2], P0m[o0, 1])
+                near = np.clip(1.0 - np.abs(Qm[:, 0] - xb) / LAYER_UNDER_NEAR_MM, 0, 1) * (Qm[:, 2] < P0m[:, 2].max())
+                need = np.maximum(yb + k * LAYER_INSIDE_MM - Qm[:, 1], 0.0) * near
+                sgk = 20.0 / (np.linalg.norm(np.diff(Qm, axis=0), axis=1).mean() + 1e-9); kx_ = np.arange(-int(3 * sgk), int(3 * sgk) + 1)
+                ke_ = np.exp(-0.5 * (kx_ / sgk) ** 2)
+                need = np.convolve(np.pad(need, len(kx_) // 2, mode='edge'), ke_ / ke_.max(), mode='valid')
+                Qm[:, 1] += np.minimum(need, k * LAYER_INSIDE_MM + 10.0); Q = Qm * MM
+            if LAYER_END_TURN:
+                # v45i (John: "let the grey ends follow the inward curve of blue"): the cut end turns in as the blue curls'
+                # tips do: on the curls' worn radius (the 1.25-1.5 in barrel at the bangs' set, 61-73 mm), to the angle
+                # the curl's tip heads in at its cut (theta_end 320-350 deg: asin of 0.17-0.64, 10-40 deg), seeded
+                R_ = (CURL_BARREL_IN[0] + (CURL_BARREL_IN[1] - CURL_BARREL_IN[0]) * ur.random()) * 25.4 / 2 / BANG_SET_RETENTION
+                te = np.radians(CURL_END_DEG[0] + (CURL_END_DEG[1] - CURL_END_DEG[0]) * ur.random())
+                al = abs(np.arcsin(np.sin(te)))
+                Qm = Q * MMS; sl_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Qm, axis=0), axis=1))]
+                s0 = sl_[-1] - R_ * al; sx_ = np.sign(Qm[0, 0]) or 1.0
+                u_ = np.clip(sl_ - s0, 0, None) / R_
+                Qm[:, 0] -= sx_ * R_ * (1 - np.cos(np.minimum(u_, al)))
+                Q = Qm * MM
+                if sdf is not None:
+                    d_, g_ = HR._sample(sdf, Q); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                    Q = Q + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+                turns.append(np.degrees(al))
+            res.append(Q)
+        out[i] = res
+    return out, dict(strands_cut=len(cut), removed_mm=[round(float(v)) for v in np.percentile(cut, [10, 50, 90])] if cut else [],
+                     end_turn_deg=[round(float(v)) for v in np.percentile(turns, [10, 50, 90])] if turns else [],
+                     inset_before_mm=[round(float(v), 1) for v in np.percentile(insets, [10, 50, 90])] if insets else [])
+
+
+def line_follow(S, sdf, line):
+    """v45m (John, on guidelines-v45l: a line drawn beside the neck and in over the collar, "Follow the lines" / "of the
+    blue there"): the grey under layers in front of the chest take the path of the drawn line, the path the blue strands
+    there take: down beside the neck, then in over the collar. Each strand keeps its place in the fan: its distance from
+    the floor (LINE_FLOOR_MM off the middle) is scaled by the line's at each height, so a strand on the line follows it,
+    one inside follows a narrower copy, and none cross. Below the line's end the turn eases to straight down over
+    LINE_EASE_MM. Only ever in; mirrored to the other side. line: (x_mm, z_mm) from john_line_v45l.json."""
+    lx, lz = np.asarray(line[0], float), np.asarray(line[1], float); o = np.argsort(lz); lx, lz = lx[o], lz[o]
+    lz = lz + GREY_UP_MM   # v45r (John: "this entire section needs to be slightly more up and in"): the turn starts higher
+    zg = np.arange(-330.0, 120.0, 1.0); Lx = np.interp(zg, lz, lx)
+    sl = (lx[min(6, len(lx) - 1)] - lx[0]) / max(lz[min(6, len(lx) - 1)] - lz[0], 1e-9)   # dx/dz at the line's end
+    sd = np.clip(lz[0] - zg, 0, None); E = LINE_EASE_MM
+    Lx = np.where(zg < lz[0], lx[0] - sl * np.where(sd < E, sd - sd * sd / (2 * E), E / 2), Lx)
+    Lref = float(np.interp(LINE_REF_Z_MM + GREY_UP_MM, lz, lx)); F = LINE_FLOOR_MM
+    r = np.clip((Lx - F) / (Lref - F), 0.02, 1.0); r[zg >= LINE_REF_Z_MM] = 1.0
+    Dl = np.where(zg < LINE_REF_Z_MM + GREY_UP_MM, np.maximum(Lref - Lx, 0.0), 0.0)
+    # v45r: and in by GREY_IN_MM more, in proportion to the line's own travel (none where the line is still plumb)
+    Dl = Dl + GREY_IN_MM * Dl / max(Dl.max(), 1e-9)   # the line's inward travel below the reference
+    if LINE_MODE == 'shift':
+        # v45n (John: "revert changes to the gray keep that trapezoidal shape but let it curve inwards"): v45m's scaled
+        # copies drew the band to a V at the middle. Instead the whole band moves in by one shift per height, so its
+        # width and outline (the trapezoid) are kept: the shift is what the band's median strand needs, on top of its
+        # own inward travel, to take the line's path
+        trv = {-1.0: [], 1.0: []}
+        for ps in S.values():
+            for P in ps[1:]:
+                Pm = P * MMS; jr = np.where(Pm[:, 2] < LINE_REF_Z_MM)[0]
+                if len(jr) < 4 or Pm[jr[0], 1] > CHEST_UNDER_FRONT_Y_MM - 15.0 or not (F + 5.0 < abs(Pm[jr[0], 0]) <= LINE_BAND_MM):
+                    continue
+                o_ = np.argsort(Pm[:, 2]); ax_ = np.interp(zg, Pm[o_, 2], np.abs(Pm[o_, 0]), left=np.nan, right=np.nan)
+                trv[np.sign(Pm[jr[0], 0]) or 1.0].append(abs(Pm[jr[0], 0]) - ax_)
+        ADD = {}
+        for sxx, tl in trv.items():
+            T = np.nanmedian(np.array(tl), 0) if tl else np.zeros_like(zg)
+            ok_ = np.isfinite(T); T = np.interp(zg, zg[ok_], T[ok_]) if ok_.any() else np.zeros_like(zg)
+            T = np.where(zg < LINE_REF_Z_MM, T, 0.0)
+            ad = np.maximum(Dl - T, 0.0); ad = np.maximum.accumulate(ad[::-1])[::-1]   # once in, stays in down the strand
+            ker_ = np.exp(-0.5 * (np.arange(-60, 61) / 20.0) ** 2); ker_ /= ker_.sum()
+            ADD[sxx] = np.convolve(np.pad(ad, 60, mode='edge'), ker_, mode='valid')
+    out = {}; moved = []
+    for i, ps in S.items():
+        res = [ps[0]]
+        for k, P in enumerate(ps[1:], 1):
+            Pm = P * MMS
+            jr = np.where(Pm[:, 2] < LINE_REF_Z_MM)[0]
+            if len(jr) < 4:
+                res.append(P); continue
+            sx = np.sign(Pm[jr[0], 0]) or 1.0; a = abs(Pm[jr[0], 0]); yr = Pm[jr[0], 1]
+            # the band the line stands for: full up to LINE_BAND_MM out, fading beyond (sigma 15 mm); only the hair in
+            # front of the shoulder's middle (y < CHEST_UNDER_FRONT_Y_MM, eased over 30 mm), as in chest_follow
+            w = (1.0 if a <= LINE_BAND_MM else np.exp(-0.5 * ((a - LINE_BAND_MM) / 15.0) ** 2)) * np.clip((CHEST_UNDER_FRONT_Y_MM - yr) / 30.0, 0, 1)
+            if w < 0.02 or a < F + 5.0:
+                res.append(P); continue
+            if LINE_MODE == 'shift':
+                dx = w * np.interp(Pm[:, 2], zg, ADD[sx]); dx[:jr[0]] = 0.0
+                # never in past the floor: a soft limit (c tanh(dx / c), c = |x| - floor) touches only the band's inner edge
+                cap = np.maximum(np.abs(Pm[:, 0]) - F, 1.0); dx = cap * np.tanh(dx / cap)
+            else:
+                tgt = F + (a - F) * np.interp(Pm[:, 2], zg, r)
+            # a soft max (softplus, 8 mm wide), not a hard one: the hard max cornered each strand where the target
+            # crossed its own path (grey bends under 12 mm went 33 -> 85 at z -120..-80 in round 1)
+                dx = w * 8.0 * np.logaddexp(0.0, (np.abs(Pm[:, 0]) - tgt) / 8.0); dx -= dx[jr[0]]; dx[:jr[0]] = 0.0; dx = np.maximum(dx, 0.0)
+                dx = np.maximum.accumulate(dx)
+            seg = np.linalg.norm(np.diff(Pm, axis=0), axis=1).mean() + 1e-9
+            sg = 20.0 / seg; kx = np.arange(-int(3 * sg), int(3 * sg) + 1); ker = np.exp(-0.5 * (kx / sg) ** 2); ker /= ker.sum()
+            dx = np.convolve(np.pad(dx, len(kx) // 2, mode='edge'), ker, mode='valid')
+            Xn = P.copy(); Xn[:, 0] -= sx * dx * MM
+            # off the chest and collarbone with the push spread along the strand, as curl_set does (Gaussian,
+            # CURL_PUSH_SIGMA_MM, edge-padded, CURL_RELAX rounds), the part above the reference height held: a pointwise
+            # push creased the grey over the collarbone (bend radius under 12 mm at z -120..-80)
+            k0 = int(jr[0]); sgp = CURL_PUSH_SIGMA_MM / seg; kp = np.arange(-int(3 * sgp), int(3 * sgp) + 1)
+            kep = np.exp(-0.5 * (kp / sgp) ** 2); kep /= kep.max()
+            for _ in range(CURL_RELAX):
+                d_, g_ = HR._sample(sdf, Xn[k0:]); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+                # v45p (John: "very slightly more hold"): the grey stands GREY_HOLD_MM further off the chest than the
+                # clearance, eased in over the set length (HANG set_mm, 45 mm) below the reference height, as a lock
+                # held by its set rests on a thin cushion instead of lying flat on the skin
+                hz = np.clip(np.r_[0, np.cumsum(np.linalg.norm(np.diff(Xn[k0:], axis=0), axis=1))] * MMS / HANG['set_mm'], 0, 1)
+                pu = g_ * np.maximum((HANG['clear_mm'] + GREY_HOLD_MM * hz) * MM - d_, 0.0)[:, None]
+                if not pu.any():
+                    break
+                pp = np.pad(pu, ((len(kp) // 2, len(kp) // 2), (0, 0)), mode='edge')
+                sp = np.array([np.convolve(pp[:, c], kep, mode='valid') for c in range(3)]).T
+                nh = max(int(sgp), 1); sp[:nh] *= np.linspace(0, 1, len(sp[:nh]))[:, None]
+                Xn[k0:] = Xn[k0:] + 0.5 * sp / max(1.0, float(np.linalg.norm(sp, axis=1).max() / (np.linalg.norm(pu, axis=1).max() + 1e-12)))
+            d_, g_ = HR._sample(sdf, Xn); g_ = g_ / (np.linalg.norm(g_, axis=1, keepdims=True) + 1e-12)
+            Xn = Xn + g_ * np.maximum(HANG['clear_mm'] * MM - d_, 0.0)[:, None]
+            res.append(Xn); moved.append(dx.max())
+        out[i] = res
+    return out, dict(strands=len(moved), shift_mm=[round(float(v), 1) for v in np.percentile(moved, [10, 50, 90, 100])] if moved else [],
+                     ratio={str(z): round(float(np.interp(z, zg, r)), 2) for z in (-40, -80, -120, -160, -200)})
 
 
 _JOB = None
@@ -1023,6 +1808,105 @@ UNDER_X_SCALE = 63.0 / 56.0
 UNDER_LOOK_MM = 15.0     # pursuit lookahead along the trace (EXPERIMENTAL)
 UNDER_RELAX = 200       # smoothing passes on the redrawn part (0.5 mm nodes: about 10 mm of reach; EXPERIMENTAL)
 UNDER_FAN_MM = 6.0       # each lock's own offset across the layer, +/- (EXPERIMENTAL), seeded by its root
+# v45 (John: "Use a proper curling tool to make the curves more natural"; "My lines are for reference they are not the
+# only ones"). v44c laid the locks on his three lines with a spline: every lock the same flat S in the front plane. A
+# curl is made with an iron, one section at a time, and the S is what a worn curl looks like from the front:
+#  - THE IRON: a 1 to 1.25 in barrel (Sam Villa, "How to curl your hair, 6 different ways": the flat wrap on a 1 in iron;
+#    tymestyle.com: 1.25 in for face-framing and bangs), seeded per lock (each section is curled on its own).
+#  - THE WRAP: flat wrap, sections 1.5-2 in, wound AWAY from the face, the last 2 in of the ends left out of the iron
+#    (Sam Villa, flat wrap). Wound away from the face, the curl's front swings outward: toward the face at the top,
+#    in front on the way out, widest out, behind on the way back in.
+#  - THE SET: the curvature kept after release is the bangs' BANG_SET_RETENTION (0.26 after an hour, the bangs' worn
+#    radius rule): worn radius of curvature 49-62 mm for the 1-1.25 in barrel (DERIVED).
+#  - THE HANG: a hanging curl is stretched by its weight to the steepest helix of that curvature, radius a = pitch / 2 pi
+#    = R_worn / 2 (a helix's curvature is a / (a^2 + c^2), largest drop per turn at a = c). Checked against John's
+#    lines: his left S has a front amplitude of about 28 mm over a 172 mm wave (MEASURED off UNDER_TRACE_L, x 63/56),
+#    a = 28, c = 27: the 45 deg helix, radius of curvature 55 mm. So the wave is 154-195 mm, the swing +/- 24-31 mm.
+#    A rod solve with that set (tools/solvers/hair/tail_lock_rods.py, Kirchhoff, Lb 45 mm) let the curl fall straight
+#    (front swing under 2 mm, round 0): styled hair is not solved (CLAUDE.md, hair grooms).
+#  - THE AXIS: the curl hangs about the lock's own hung path; its depth is CURL_DEPTH of its width (the creator's
+#    wavy mass, 0.034 HH out to 0.040 sideways).
+#  - Seeded per lock: barrel, clamp height, tip height (point cutting). John's lines are the check, not the target.
+UNDER_CURL = True
+CURL_BARREL_IN = (1.25, 1.5)   # round 2: 1.5 in is the barrel for loose waves on long hair (paulmitchell.com, Curling irons 101)
+# v45b (John: "Curve has to align with bangs"): v45 started each curl at z 120 swinging IN toward the face, while the bangs
+# end at z 81-109, |x| 67-105, heading OUT 18 deg (MEASURED, v45 guides): the layer turned against them. Now each lock
+# takes a bang end (CURL_BANG_Q: the outer half of that side's bang ends by |x|, seeded), joins that bang's path over
+# CURL_LEAD_MM above its end, held CURL_BEHIND_MM behind it (under the bang: the bang's thickness, BANG_THICK_MM), and
+# below the end curls on from the bang's place and slope.
+CURL_BANG_Q = (0.0, 0.5)     # EXPERIMENTAL: round 2, the outer half put the widest point 133-144 out (lines 116-133)
+CURL_LEAD_MM = 90.0          # EXPERIMENTAL (round 2: 60 bent the join onto the bang at 13 mm radius)
+CURL_BEHIND_MM = BANG_THICK_MM
+CURL_END_DEG = (320.0, 350.0)     # round 2: the tip still turning in (EXPERIMENTAL); lands z -45..-75 (John's lines end -64 / -93)
+CURL_DEPTH = 0.034 / 0.040        # the creator's wavy mass, out over sideways (SOURCED, creator)
+CURL_STEP_MM, CURL_RELAX = 0.5, 60
+CURL_PUSH_SIGMA_MM = 12.0   # spread of a skin push along the lock (EXPERIMENTAL)
+CURL_CHEST_IN_MM = 24.0   # v45d: John's left line, bottom inner point inside the top one (MEASURED)
+# v45e (John: "Subtle adjustments to the chest for a more inward bend that follows the curves of the locks"; "I mean
+# the curve of the lock we just built"; "We want continuity of that inward bend"): the front hair on the chest takes
+# CHEST_FOLLOW of the curled layer's inward travel from its widest point (measured on the curls, by height, held below
+# their tips), weighted by how near it passes the curls (Gaussian, CHEST_FOLLOW_SIGMA_MM). Both EXPERIMENTAL ("subtle").
+CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM = 0.5, 25.0
+# v45g (John: "is mainly the flat lines on the gray"; "Grey should follow the blue locks same curves but extended"):
+# the under layers take the curls' own turn in full (2 x the outer layer's half share), and the turn runs on below the
+# curls' tips over CHEST_EXTEND_MM. EXPERIMENTAL.
+CHEST_FOLLOW_LAYER = (1.0, 2.0, 2.0)
+CHEST_EXTEND_MM = 80.0
+CHEST_FRONT_Y_MM = -30.0   # in front of the shoulder's middle (EXPERIMENTAL)
+# v45k (John: "Let more grey fall inwards"): the under layers' share reaches further: nearness sigma 25 -> 40 mm and
+# the front gate -30 -> -5 (the shoulder's top), for layers 1-2 only; the outer layer keeps v45g's gate. EXPERIMENTAL.
+CHEST_UNDER_SIGMA_MM, CHEST_UNDER_FRONT_Y_MM = 40.0, -5.0
+# v45h (John: "Cut grey ends for that layer effect should be shorter than blue"): on the front guides (outer tip in front
+# of y LAYER_CUT_FRONT_Y_MM) each under layer ends LAYER_CUT_STEP_MM above the one over it, less a seeded point cut
+# (0..FRAME_POINT_MM). The step is half layered2's tier spacing (-182 to -262: 80 mm, MEASURED), so the two under
+# layers fill one tier. John's direct instruction; note that a long layered cut usually has its shorter layers on top
+# and the under hair at the perimeter (Sam Villa, long layering), the other way round.
+LAYER_CUT = True
+LAYER_CUT_STEP_MM = 40.0
+LAYER_CUT_FRONT_Y_MM = -5.0   # v45k: was -30 (more of the grey cut and turned in)
+LAYER_END_TURN = True   # v45i: the cut grey ends turn in like the blue curls' tips
+LAYER_INSIDE_MM = BANG_THICK_MM   # v45j: each under layer this much further inside the outer one
+LAYER_INSET_X = False   # v45l: off; the grey goes under the blue instead (LAYER_UNDER_DEPTH)
+LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM = True, 12.0
+GREY_UP_MM, GREY_IN_MM = 0.0, 0.0   # v45r: tried on the grey by mistake (John meant the coloured front lock); off
+FWD_OVER = True   # v46b: hair rooted behind the face frame worn forward over the shoulder
+FWD_OVER_Y_MM = (-25.0, 10.0)   # roots from behind the face frame to the ear (MEASURED: 67 of 126 fell side or back)
+FWD_OVER_Z_MM = (70.0, -40.0)   # v46e (John: "its the green", sideL: draped diagonally over the shoulder top): forward from the ear lobe (z 70) to above the shoulder top (z -63 at |x| 60, -85..-101 at 80-120, MEASURED); was 20..-60
+FWD_OVER_PICK, FWD_OVER_BEHIND_MM = 6, BANG_THICK_MM
+SPLICE_SMOOTH_MM = 15.0   # v46f: about a brush radius (BANG_BRUSH_R_MM 16): no bend tighter is kept at a splice
+COMB_FRONT, COMB_Z_MM, COMB_SIGMA_MM = True, 0.0, 25.0   # v46f: comb-through below the jaw (sigma EXPERIMENTAL: the wiggles' half-wavelength, 40 mm)
+FRONT_CUT = True   # v46: one layered-cut line for the front
+FRONT_CUT_Y_MM, FRONT_CUT_Z_MM = (-75.0, 10.0), (40.0, -251.0)   # root depth: front hairline .. by the ear; curtain.jpg flick .. hem (MEASURED)
+GROW_TRIM_MM, GROW_EASE_MM = 40.0, 20.0   # v46d: a template's flick left out (FRAME/BANG flick 25 mm + margin); the join eased over about a brush radius
+FRONT_CUT_GROW = True   # v46c: hair shorter than its line is grown to it first (a cut starts from uncut hair)
+FRONT_CUT_UNDER_MM = 12.0   # each under layer this much longer (EXPERIMENTAL, inside the 10-15 shown)
+# v46i (John: "work on the trapezoidal cuts", "read how you get crescents"). curtain.jpg's chest ends (0.55 mm/px, chin
+# z 7.8): the outer edge |x| 145 at z -150 to 55 at the hem -252, concave (MEASURED, rows every 15 mm); our panel is
+# 127 wide at -150 where the photo is 145, so the line's x is scaled 0.876 (volume and length kept, John). Hair whose
+# root line is below CHEST_FROM_Z_MM is cut on this line where it lands. The crescent: a concave short-to-long line
+# (hairfinder "Basic Concave Layer") and the ends rolled in on a round brush (Estetica, butterfly layers); measured on
+# curtain.jpg by structure tensor 10-25 mm above the line: ends turned in 21 deg at z -150..-180, 34 at -195..-210, 62
+# at -225..-240, about 5 deg 40 mm up (so the turn grows as t^2 over 40 mm).
+CHEST_LINE = True
+CHEST_LINE_MM = [(145, -150), (142, -165), (140, -180), (130, -195), (121, -210), (104, -225), (91, -240), (55, -252), (25, -242), (0, -235), (400, -150)]   # inside the hem point the photo's inner edge stands at |x| 25 to z -240 (MEASURED), so the line rises there
+CHEST_LINE_SCALE = 127.0 / 145.0
+CHEST_FROM_Z_MM = -100.0   # the root lines that reach the chest (tier1 -109 and below); above stays the face frame's
+CRESCENT = True
+CRESCENT_MM = 40.0
+CRESCENT_Z_MM, CRESCENT_DEG = (-165.0, -202.0, -232.0), (21.0, 34.0, 62.0)
+NUDGE_X_MM, NUDGE_IN_MM, NUDGE_UP_MM = (80.0, 128.0), 10.0, 0.0   # v46: the 12 mm cut is now the cut line's job;   # v45s (20, 25) reverted to v45r at John's request. v45r: John's loop; 'slightly' (EXPERIMENTAL, about one and a half bang thicknesses)
+GREY_HOLD_MM = 4.0   # v45p: "very slightly more hold": a little over half a hair layer's thickness (BANG_THICK_MM 6.6) off the chest (EXPERIMENTAL)
+TIER_FOLLOW = True   # v45q: the marine and green rows repeat the curl locks' sweep
+TIER_OUTER = False   # round 3: the outer layer stays (round 2 still narrowed the chest front 106 -> 78); the farther layers follow
+TIER_NEAR_MM = 15.0   # round 2: the outer layer follows within about this of the curl locks (EXPERIMENTAL)
+TIER_Y_MM = (-55.0, -35.0, -10.0)   # root depth bands: marine, green (guide sheet colours, turbo((y + 100) / 210))
+LINE_MODE = 'shift'   # v45n: 'shift' moves the band in whole (keeps its trapezoid); 'scale' is v45m's fan
+LINE_FOLLOW = True   # v45m: the grey follows John's drawn line (john_line_v45l.json), mirrored
+LINE_REF_Z_MM = -10.0   # where the drawn line leaves the neck's side (|x| 87-89 from z 78 down to here)
+LINE_FLOOR_MM = 20.0   # the fan's inner limit off the middle (the blue front locks' tips reach 10)
+LINE_BAND_MM = 95.0   # the band of grey the line stands for: |x| at LINE_REF_Z_MM up to here
+LINE_EASE_MM = 20.0   # below the line's end the turn eases to straight down over this length (EXPERIMENTAL)   # near: about two hair-layer thicknesses sideways (EXPERIMENTAL)
+CURL_INSIDE_MM = BANG_THICK_MM   # v45c: the layer lies under the outer hair by one bang thickness (6.6 mm, DERIVED)
 FRAME_POINT_MM = 13.0
 FRAME_FLICK_SPREAD = (0.5, 1.5)
 FACE_FRAME_MM = 20.0    # v23: a front root within this of the front hairline is face frame (EXPERIMENTAL)
@@ -1301,7 +2185,7 @@ def main():
             t1 = time.time(); bg = [i for i in todo if SEC[i] == SEC_BANG]
             sv = HANG['hairs'] * HR.HAIR_AREA_MM2 * HANG['seg_mm']
             und = np.concatenate([c for i in fw for c in S[i]])
-            bkey = [skey, SC.arr_key(*[c for i in bg for c in S[i]]), SC.fn_key(hang_bangs), SC.fn_key(brush_bang), SC.fn_key(bang_cut_point), hr_key]
+            bkey = [skey, SC.arr_key(*[c for i in bg for c in S[i]]), SC.fn_key(hang_bangs), SC.fn_key(brush_bang), SC.fn_key(bang_cut_point), hr_key, BANG_POINT_MM]
             BG_ = SC.cached(a.cache, 'hang_bangs', bkey, lambda: hang_bangs({i: S[i] for i in bg}, {i: W[gk[i]] for i in bg}, sdf, (und, np.full(len(und), sv))))
             for i, ps in BG_[0].items():
                 S[i] = ps
@@ -1322,7 +2206,29 @@ def main():
             ub = [i for i in fw if np.isfinite(ztip[i]) and dh[i] < FRAME_DEPTH_MM and R[i][1] * MMS < -30.0
                   and S[i][0][-1, 2] * MMS > UNDER_TIP_MM]
             ukey = [SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(under_bang), UNDER_TURN_MM, UNDER_TIP_MM, UNDER_IN_DEG, BANG_COMB_GAIN, BANG_WORN_R_MM, BANG_THICK_MM, list(UNDER_F)]
-            if UNDER_TRACE:
+            if UNDER_CURL:
+                # v45c: the outer hair's outline (John's "green": the outer layer of every guide that is neither a bang
+                # nor in this layer), per side, |x| p99 in 5 mm height bands, smoothed over 25 mm
+                skip = set(ub) | set(bg)
+                pts = np.concatenate([S[i][0] for i in S if i not in skip]) * MMS
+                m_ = np.abs(pts[:, 2] - 150.0) < 5.0          # the head's axis: the middle of the hair's depth at z 150
+                cy = float(0.5 * (pts[m_, 1].min() + pts[m_, 1].max()))
+                ez = np.arange(-150.0, 200.0, 5.0); ea = np.radians(np.arange(-180.0, 181.0, 10.0))
+                ph = np.arctan2(pts[:, 1] - cy, pts[:, 0]); rr = np.hypot(pts[:, 0], pts[:, 1] - cy)
+                er = np.zeros((len(ez), len(ea)))
+                for j, z_ in enumerate(ez):
+                    m_ = np.abs(pts[:, 2] - z_) < 5.0
+                    for q_, a_ in enumerate(ea):
+                        mm_ = m_ & (np.abs(np.angle(np.exp(1j * (ph - a_)))) < np.radians(10.0))
+                        er[j, q_] = np.percentile(rr[mm_], 99) if mm_.sum() > 10 else np.nan
+                cov = np.isfinite(er)
+                for q_ in range(len(ea)):               # gaps in a column: the nearest height that has hair
+                    ok_ = np.isfinite(er[:, q_]); er[:, q_] = np.interp(ez, ez[ok_], er[ok_, q_]) if ok_.any() else 0.0
+                env = (ez, ea, er, cy, cov)
+                ukey += [SC.arr_key(er), cy, CURL_INSIDE_MM, CURL_CHEST_IN_MM]
+                ukey += [SC.fn_key(curl_set), SC.fn_key(_z_first), SC.arr_key(*[c for i in bg for c in S[i]]), CURL_BARREL_IN, CURL_BANG_Q, CURL_LEAD_MM, CURL_BEHIND_MM, CURL_END_DEG, CURL_DEPTH, CURL_STEP_MM, CURL_RELAX, CURL_PUSH_SIGMA_MM, BANG_SET_RETENTION]
+                UB_ = SC.cached(a.cache, 'curl_set', ukey, lambda: curl_set({i: S[i] for i in ub}, sdf, {k: [S[i][k] for i in bg] for k in range(len(UNDER_F))}, env))
+            elif UNDER_TRACE:
                 ukey += [SC.fn_key(under_trace), UNDER_TRACE_L, UNDER_TRACE_RO, UNDER_TRACE_RI, UNDER_LEAD_MM, UNDER_LOOK_MM, UNDER_FAN_MM, UNDER_RELAX, UNDER_X_SCALE]
                 UB_ = SC.cached(a.cache, 'under_trace', ukey, lambda: under_trace({i: S[i] for i in ub}, sdf))
             else:
@@ -1330,6 +2236,72 @@ def main():
             for i, ps in UB_[0].items():
                 S[i] = ps
             TM['under_bang'] = '%.1f s: %s' % (time.time() - t1, UB_[1])
+            if UNDER_CURL and CHEST_FOLLOW > 0:
+                t1 = time.time()
+                curled = {i: S[i] for i in ub}
+                cf = [i for i in fw if i not in curled and SEC[i] != SEC_BANG]
+                ckey = [SC.arr_key(*[c for i in cf for c in S[i]]), SC.arr_key(*[c for i in ub for c in S[i]]), SC.fn_key(chest_follow), CHEST_FOLLOW, CHEST_FOLLOW_SIGMA_MM, CHEST_FOLLOW_LAYER, CHEST_EXTEND_MM, CHEST_FRONT_Y_MM, CHEST_UNDER_SIGMA_MM, CHEST_UNDER_FRONT_Y_MM]
+                CF_ = SC.cached(a.cache, 'chest_follow', ckey, lambda: chest_follow({i: S[i] for i in cf}, curled, sdf))
+                for i, ps in CF_[0].items():
+                    S[i] = ps
+                TM['chest_follow'] = '%.1f s: %s' % (time.time() - t1, CF_[1])
+                if TIER_FOLLOW:
+                    t1 = time.time()
+                    tf = [i for i in fw if i not in curled and SEC[i] != SEC_BANG]
+                    tkey = [SC.arr_key(*[c for i in tf for c in S[i]]), SC.arr_key(*[c for i in ub for c in S[i]]), SC.arr_key(np.array([R[i] for i in tf])), SC.fn_key(tier_follow), SC.fn_key(curl_travel), TIER_Y_MM, TIER_NEAR_MM, TIER_OUTER, CHEST_EXTEND_MM, CHEST_FRONT_Y_MM, LINE_FLOOR_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX]
+                    TF_ = SC.cached(a.cache, 'tier_follow', tkey, lambda: tier_follow({i: S[i] for i in tf}, curled, sdf, R))
+                    for i, ps in TF_[0].items():
+                        S[i] = ps
+                    TM['tier_follow'] = '%.1f s: %s' % (time.time() - t1, TF_[1])
+            if LAYER_CUT:
+                t1 = time.time()
+                lc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                lkey = [SC.arr_key(*[c for i in lc for c in S[i]]), SC.fn_key(layer_cut), LAYER_CUT_STEP_MM, LAYER_CUT_FRONT_Y_MM, FRAME_POINT_MM, LAYER_END_TURN, CURL_BARREL_IN, CURL_END_DEG, BANG_SET_RETENTION, LAYER_INSIDE_MM, LAYER_INSET_X, LAYER_UNDER_DEPTH, LAYER_UNDER_NEAR_MM, GREY_UP_MM, FRONT_CUT]
+                LC_ = SC.cached(a.cache, 'layer_cut', lkey, lambda: layer_cut({i: S[i] for i in lc}, sdf))
+                for i, ps in LC_[0].items():
+                    S[i] = ps
+                TM['layer_cut'] = '%.1f s: %s' % (time.time() - t1, LC_[1])
+            if LINE_FOLLOW:
+                t1 = time.time()
+                ln = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'john_line_v45l.json')))
+                lf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                fkey = [SC.arr_key(*[c for i in lf for c in S[i]]), SC.fn_key(line_follow), ln['x_mm'], ln['z_mm'], LINE_REF_Z_MM, LINE_FLOOR_MM, LINE_BAND_MM, LINE_EASE_MM, CHEST_UNDER_FRONT_Y_MM, CURL_PUSH_SIGMA_MM, CURL_RELAX, LINE_MODE, GREY_HOLD_MM, GREY_UP_MM, GREY_IN_MM, HANG['set_mm']]
+                LF_ = SC.cached(a.cache, 'line_follow', fkey, lambda: line_follow({i: S[i] for i in lf}, sdf, (ln['x_mm'], ln['z_mm'])))
+                for i, ps in LF_[0].items():
+                    S[i] = ps
+                TM['line_follow'] = '%.1f s: %s' % (time.time() - t1, LF_[1])
+            if NUDGE_IN_MM or NUDGE_UP_MM:
+                t1 = time.time()
+                nf = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                nkey = [SC.arr_key(*[c for i in nf for c in S[i]]), SC.fn_key(front_nudge), list(NUDGE_X_MM), NUDGE_IN_MM, NUDGE_UP_MM]
+                NF_ = SC.cached(a.cache, 'front_nudge', nkey, lambda: front_nudge({i: S[i] for i in nf}, sdf))
+                for i, ps in NF_[0].items():
+                    S[i] = ps
+                TM['front_nudge'] = '%.1f s: %s' % (time.time() - t1, NF_[1])
+            if FWD_OVER:
+                t1 = time.time()
+                fo = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                okey = [SC.arr_key(*[c for i in fo for c in S[i]]), SC.arr_key(np.array([R[i] for i in fo])), SC.fn_key(forward_over), SC.fn_key(smooth_tail), SPLICE_SMOOTH_MM, FWD_OVER_Y_MM, FWD_OVER_Z_MM, FWD_OVER_PICK, FWD_OVER_BEHIND_MM]
+                FO_ = SC.cached(a.cache, 'forward_over', okey, lambda: forward_over({i: S[i] for i in fo}, sdf, R))
+                for i, ps in FO_[0].items():
+                    S[i] = ps
+                TM['forward_over'] = '%.1f s: %s' % (time.time() - t1, FO_[1])
+            if COMB_FRONT:
+                t1 = time.time()
+                cb = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                bkey2 = [SC.arr_key(*[c for i in cb for c in S[i]]), SC.fn_key(comb_front), COMB_Z_MM, COMB_SIGMA_MM]
+                CB_ = SC.cached(a.cache, 'comb_front', bkey2, lambda: comb_front({i: S[i] for i in cb}, sdf))
+                for i, ps in CB_[0].items():
+                    S[i] = ps
+                TM['comb_front'] = '%.1f s: %s' % (time.time() - t1, CB_[1])
+            if FRONT_CUT:
+                t1 = time.time()
+                fc = [i for i in fw if i not in ub and SEC[i] != SEC_BANG]
+                ckey2 = [SC.arr_key(*[c for i in fc for c in S[i]]), SC.arr_key(np.array([R[i] for i in fc])), SC.fn_key(front_cut), SC.fn_key(smooth_tail), SPLICE_SMOOTH_MM, FRONT_CUT_GROW, GROW_TRIM_MM, GROW_EASE_MM, FRONT_CUT_Y_MM, FRONT_CUT_Z_MM, FRONT_CUT_UNDER_MM, FRAME_POINT_MM, SC.fn_key(chest_z), SC.fn_key(crescent), CHEST_LINE, CHEST_LINE_MM, CHEST_LINE_SCALE, CHEST_FROM_Z_MM, CRESCENT, CRESCENT_MM, CRESCENT_Z_MM, CRESCENT_DEG]
+                FC_ = SC.cached(a.cache, 'front_cut', ckey2, lambda: front_cut({i: S[i] for i in fc}, R, sdf))
+                for i, ps in FC_[0].items():
+                    S[i] = ps
+                TM['front_cut'] = '%.1f s: %s' % (time.time() - t1, FC_[1])
     nl = len(UNDER_F); m = max(len(c) for v in S.values() for c in v)
     A = np.full((nl * len(G), m, 3), np.nan)
     for i in range(len(G)):
