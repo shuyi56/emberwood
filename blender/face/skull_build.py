@@ -184,7 +184,9 @@ for _n in ('front', 'three_quarter', 'profile'):
     VIEWS['skin_' + _n] = dict(VIEWS[_n], at=(0.0, 95.0, 0.0), w=280)
 VIEWS['skin_back'] = dict(az=180, el=0, at=(0.0, 95.0, 0.0), w=280)
 VIEWS['skin_eye_three_quarter'] = dict(az=35, el=0, at=(SPEC['pupil'][0] - 12, SPEC['pupil'][1] - 15, SPEC['cornea_z'] + 5), w=110)
-QUICK_SKIN = ('skin_front', 'skin_three_quarter', 'skin_profile', 'skin_back', 'skin_eye_three_quarter')
+VIEWS['skin_mouth_front'] = dict(az=0, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
+VIEWS['skin_mouth_three_quarter'] = dict(az=35, el=0, at=(0.0, SPEC['pupil'][1] - 58, SPEC['cornea_z'] + 10), w=110)
+QUICK_SKIN = ('skin_front', 'skin_three_quarter', 'skin_profile', 'skin_eye_three_quarter', 'skin_mouth_front', 'skin_mouth_three_quarter')
 
 
 def build_skin(bone):

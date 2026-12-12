@@ -19,8 +19,8 @@ Feature rules (step 1, second warp):
   nose tip   Manchester method: where the line of the nasal bones' last part meets the line of the nasal spine
              (tissue_manchester.nose_parts)
   alae       Farkas 1994, women al-al 31.4 mm (Krogman's aperture + 10 mm gives more: FLAGGED, Farkas used)
-  mouth      Stephan and Henneberg 2003: intercanine distance is 75% of the mouth's width; the lips' parting
-             2.5 mm above the upper incisors' edge (PROVISIONAL, tissue_manchester.INCISOR_SHOW)
+  mouth      Farkas, North American white women: width 50.2 mm (upper lip height 20.1 mm checked, not forced); the
+             lips' parting 2.5 mm above the upper incisors' edge (PROVISIONAL, tissue_manchester.INCISOR_SHOW)
 
     python3 blender/face/tissue_warp.py SKULL_DIR OUT_DIR [--quick] [--cache DIR] [--fit]
 """
@@ -50,6 +50,11 @@ EN_OFF, EX_OFF = 4.8, 4.5   # Stephan and Davidson 2008
 GLOBE_R = 12.1       # the eyeball's radius: Bekerman, Gottlieb and Vaiman 2014, transverse diameter 24.2 mm (as skull_build SPEC)
 MARGIN_GAP = 0.2     # PROVISIONAL: the lid margin rests on the globe, only the tear film between (a few microns of film; 0.2 mm keeps the meshes apart)
 LID_THICK = (1.5, 2.0)   # PROVISIONAL: the lid's skin stands this far off the globe, mm, reached this far from the margin, mm (the margin is about 2 mm wide; the tarsus about 1 mm thick)
+MOUTH_W = 50.2       # mouth width ch-ch, Farkas North American white women 50.2 (SD 3.5), as cited in Kenyan facial norms
+                     # (PMC6384287). Replaces the canine rule (Stephan and Henneberg: intercanine = 75% of mouth width), which
+                     # gave 43.9 on this skull: FLAGGED, the direct measurement used (John 2026-12-11: "why do the lips look massive")
+UPPER_LIP = 20.1     # upper lip height sn-sto, same source, women 20.1 (SD 2.0): a CHECK, not a pair; built 21 mm (subnasale where
+                     # the columella meets the lip, about 1 mm below the nasal spine)
 RHINION = (2.5, 0.8)   # PROVISIONAL: skin over the nasal bones' tip, mean and SD, mm (published tables give 2 to 3 mm; a female
                        # table still to find). Added 2026-12-11: without it the template's thin dorsum let the bone's square
                        # front at rhinion show through the skin in render #452
@@ -211,7 +216,7 @@ def feature_pairs(T1, L, J):
     out = []
     out.append(('pronasale', T1['prn'], N['tip']))
     a = T1['al'].copy(); a[0] = TM.ALAR / 2; out.append(('alare', T1['al'], a))
-    c = T1['ch'].copy(); c[0] = M['width'] / 2; c[1] = M['stomion'][1]; out.append(('cheilion', T1['ch'], c))
+    c = T1['ch'].copy(); c[0] = MOUTH_W / 2; c[1] = M['stomion'][1]; out.append(('cheilion', T1['ch'], c))
     s = T1['sto'].copy(); s[1] = M['stomion'][1]; out.append(('stomion', T1['sto'], s))
     e = T1['en'].copy(); e[0] = d[0] + EN_OFF; out.append(('endocanthion', T1['en'], e))
     x = T1['ex'].copy(); x[0] = ek[0] - EX_OFF; out.append(('exocanthion', T1['ex'], x))
@@ -350,7 +355,7 @@ def main(skull_dir, out, quick=False, cache=None, do_fit=False):
     t = _cached(cache, 'template', k_t, load_template, times)
     k_c = _key(k_t, _file_key(sk_path), VAULT_DEPTH, VAULT_STEP, NECK_BAND, RHINION, _src_key(correspondences, template_landmarks, first_hit, ray_hits, TS.anchors, TS.locate, SL.landmarks))
     cp = _cached(cache, 'pairs', k_c, lambda: correspondences(t, skull), times)
-    k_w = _key(k_c, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, edges, TM.nose_parts, TM.mouth_parts))
+    k_w = _key(k_c, MOUTH_W, REG, EN_OFF, EX_OFF, GLOBE_R, MARGIN_GAP, LID_THICK, TM.ALAR, TM.INCISOR_SHOW, _src_key(warp, feature_pairs, tps_fit, tps_apply, seat_eyes, edges, TM.nose_parts, TM.mouth_parts))
     w = _cached(cache, 'warp', k_w, lambda: warp(t, cp), times)
     k_f = _key(k_w, FIT_BEND, FIT_ROUNDS, FIT_K, TS.SIGMA, TS.DEFAULT, TS.LID, _src_key(fit, depth_targets, laplacian, TS.depth_field))
     if do_fit: f = _cached(cache, 'fit', k_f, lambda: fit(w, t, skull, cp), times)
