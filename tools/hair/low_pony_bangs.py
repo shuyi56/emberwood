@@ -770,11 +770,158 @@ def tail_stage(settled, rest_dir, out, quick):
     os.replace(os.path.join(out, 'rest-views.png'), os.path.join(out, 'tail-views.png'))
 
 
+# --------------------------------------------------------------------------------------------- round 5: the front locks
+# John 2026-12-13: "Fix the twists on the front locks". Measured on the rest lines of the 145 fringe strands: roots in
+# the same row (within 6 mm, heights within 2 mm) swap their order across the head 0 / 5 / 16 / 43 % of the time at
+# 60 / 100 / 150 / 200 mm, while each side's panel narrows from 57 mm to 18 mm: the strands wind round each other.
+# Cause, upstream: the rest field was settled in Blender's Hair Dynamics, which has no hair-on-hair contact (the
+# standard profile's retrospective), so a panel that gathers over the collarbone collapses through itself. The fix is
+# the solve the tail thread uses for its tail (clamped_rods: a rod's bending at the hair's 5 cm bending length, gravity,
+# the hair's fill of space against itself and against the pulled-back hair as a fixed fill, Goldstein, Warren & Ball
+# 2012), started from the rest lines untwisted (front_start). (A first try started each strand straight down from its
+# exit: the strands fell through the face, 67 nodes inside, and hung as a sheet over it. Not kept.)
+FRONT_KEEP_MM = 12.5        # DERIVED: 5 rod segments; the root's exit and lift (standard profile root rule, 2.5 mm steps)
+FRONT_BOX = ((-0.62, -0.78, -1.0), (0.62, 1.0, 1.2))   # the field's box (HH): the whole head, face included
+
+
+def front_start(bangs, seg):
+    """The rest lines untwisted, as the start of the hang. Each strand is resampled to rod segments; then on each side
+    of the part, at every step along the length, the positions the strands hold are handed back out in the order of
+    their roots round the head (a hanging panel is a sheet: its order across stays its roots' order, the ponytail
+    recipe's "0 rank swaps"). The displacement this makes is smoothed along each strand (Gaussian, 8 mm: the curtain
+    bangs lesson, smooth the displacement, never the positions), and the root's first FRONT_KEEP_MM is left as it lies."""
+    from scipy.ndimage import gaussian_filter1d
+    out = []
+    for b in bangs:
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(b, axis=0), axis=1))]
+        t = np.arange(0, s[-1] + 1e-9, seg)
+        out.append(np.c_[[np.interp(t, s, b[:, k]) for k in range(3)]].T)
+    N = max(len(q) for q in out)
+    nn = np.array([len(q) for q in out])
+    X0 = np.zeros((len(out), N, 3))
+    for i, q in enumerate(out):
+        X0[i, :len(q)] = q; X0[i, len(q):] = q[-1]
+    roots = X0[:, 0]
+    th0 = SF.theta(roots)
+    Y = X0.copy()
+    k0 = int(round(FRONT_KEEP_MM * MM / seg)) + 1
+    for side in (-1, 1):
+        idx = np.where(np.sign(th0) == side)[0]
+        order = idx[np.argsort(th0[idx])]
+        for j in range(k0, N):
+            live = order[nn[order] > j]
+            if len(live) < 2:
+                continue
+            lat = SF.theta(X0[live, j])
+            Y[live, j] = X0[live[np.argsort(lat)], j]
+    D = Y - X0
+    sig = 8.0 * MM / seg
+    for i in range(len(nn)):
+        d = gaussian_filter1d(D[i, :nn[i]], sig, axis=0, mode='nearest')
+        d[:k0] *= np.linspace(0, 1, k0)[:, None]
+        Y[i, :nn[i]] = X0[i, :nn[i]] + d
+        # segment lengths back to the rod's step (the hand-out moves nodes between strands of different shapes)
+        for j in range(1, nn[i]):
+            v = Y[i, j] - Y[i, j - 1]
+            Y[i, j] = Y[i, j - 1] + v * (seg / max(np.linalg.norm(v), 1e-12))
+        Y[i, nn[i]:] = Y[i, nn[i] - 1]
+    return Y, nn
+
+
+def swaps(lines, roots, smm_list=(60, 100, 150, 200)):
+    """Same-row neighbours (roots within 6 mm, heights within 2 mm) whose order across the head is swapped at each
+    length along the strand: the twist gauge."""
+    from scipy.spatial import cKDTree
+    th = SF.theta(roots)
+    pairs = [(a, b) for a, b in cKDTree(roots).query_pairs(6 * MM) if abs(roots[a, 2] - roots[b, 2]) < 2 * MM]
+
+    def at(l, smm):
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))] / MM
+        return None if s[-1] < smm else np.array([np.interp(smm, s, l[:, k]) for k in range(3)])
+    out = {}
+    for smm in smm_list:
+        f = t = 0
+        for a, b in pairs:
+            pa, pb = at(lines[a], smm), at(lines[b], smm)
+            if pa is None or pb is None:
+                continue
+            t += 1; f += ((th[b] - th[a]) * (SF.theta(pb[None])[0] - SF.theta(pa[None])[0]) < 0)
+        out[str(smm)] = '%d of %d' % (f, t)
+    return out
+
+
+def front_stage(rest_dir, tie_settled, headmesh, body, out, cache, quick):
+    import pony_hang as PH
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair'))
+    import clamped_rods as CR
+    import hang_rods as HR
+    t0 = time.time()
+    R = np.load(os.path.join(rest_dir, 'rest-pony-lines.npz'))
+    bst = np.r_[0, np.cumsum(R['bang_n'])]
+    bangs = [R['bang_P'][bst[i]:bst[i + 1]].astype(float) for i in range(len(R['bang_n']))]
+    roots = np.array([b[0] for b in bangs])
+    S = np.load(tie_settled); Xp, npp = S['X'].astype(float), S['n']
+    meshes = PH.load_meshes(headmesh, body)
+    PH.BOX = FRONT_BOX
+    sdf = SC.cached(cache, 'front-sdf', (SC.arr_key(*[x for m in meshes for x in m]), PH.VOXEL_MM, FRONT_BOX, SC.fn_key(PH.stage_field)),
+                    lambda: PH.stage_field(meshes), keep=1)
+    seg = PH.SEG_MM * MM
+    X0, nn = front_start(bangs, seg)
+    hp = PH.TOTAL_HAIRS / 2014.0                         # hairs per guide of the standard profile
+    ps = np.r_[0, np.cumsum(npp)]
+    under = PH.under_fill([Xp[ps[i]:ps[i + 1]] for i in range(len(npp))], hp)
+    hairs = np.full(len(nn), hp)
+    kw = dict(PH.HANG)
+    key = (SC.arr_key(X0, nn, hairs, under[0][::7]), sorted(kw.items()), PH.FILL_REST, CR.BEND_LEN_MM,
+           SC.file_key(CR.__file__), SC.file_key(HR.__file__), float(sdf['d'].sum()), FRONT_KEEP_MM)
+    if NO_HANG:
+        X, rep = X0, dict(note='untwisted rest lines, not hung')
+    else:
+      X, rep = SC.cached(cache, 'front-hang', key, lambda: CR.solve(
+        X0, nn, sdf, seg, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend_len=CR.BEND_LEN_MM * MM,
+        clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=PH.FILL_REST, fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=4)
+    lines = [X[i, :nn[i]] for i in range(len(nn))]
+    Pl = np.concatenate([l[int(round(FRONT_KEEP_MM * MM / seg)) + 1:] for l in lines])
+    ix = np.clip(((Pl - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
+    dsk = sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]]
+    G = dict(nodes_in_skin_past_root=int((dsk < 0).sum()), clearance_mm_min=round(float(dsk.min() / MM), 2), strands=len(lines), before=swaps(bangs, roots), after=swaps(lines, roots),
+             solve={k: (round(v, 4) if isinstance(v, float) else v) for k, v in rep.items() if not isinstance(v, (list, dict, np.ndarray))})
+    eye = SF.landmarks(SF.Surface(SF.load_head(SF_HEAD)))['pupil'][2] if os.path.exists(SF_HEAD) else 0.532
+    tips = np.array([l[-1] for l in lines])
+    G['tip_below_eye_mm'] = np.round(np.percentile((eye - tips[:, 2]) / MM, [10, 50, 90])).tolist()
+    G['panel_width_mm'] = {}
+    for zc in (0.45, 0.3, 0.15, 0.0):
+        for side in (-1, 1):
+            P = np.concatenate([l[np.abs(l[:, 2] - zc) < 0.006] for l in lines if np.sign(l[0, 0]) == side] or [np.zeros((0, 3))])
+            if len(P):
+                G['panel_width_mm']['z%.2f %s' % (zc, 'R' if side < 0 else 'L')] = round(float(np.ptp(P[:, 0]) / MM), 1)
+    rep_rest = json.load(open(os.path.join(rest_dir, 'rest.json')))
+    tj = json.load(open(os.path.join(os.path.dirname(os.path.abspath(tie_settled)), 'tie.json')))
+    T = dict(Tc=np.array(tj['band_centre']), r_b=tj['bundle_r_mm'] * MM, axis=np.array(tj['axis']))
+    os.makedirs(out, exist_ok=True)
+    SC.cached(None, 'draw-front', None, lambda: draw_rest(Xp, npp, dict(edge=[]), lines, T, rep_rest, out, quick, every=2,
+              label='pulled back, tail hung (the tail thread\'s chain); every 2nd strand',
+              title=('Front locks untwisted (rest lines, order across kept)' if NO_HANG else 'Front locks re-hung with the rod solver and hair-on-hair fill') + ': same-row swaps %s (before %s) at 60/100/150/200 mm'
+                    % (' / '.join(v.split(' ')[0] for v in G['after'].values()), ' / '.join(v.split(' ')[0] for v in G['before'].values()))))
+    os.replace(os.path.join(out, 'rest-views.png'), os.path.join(out, 'front-views.png'))
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'front.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'front-lines.npz'), P=np.concatenate(lines), n=nn)
+    print(json.dumps(G, indent=1, default=float))
+
+
+SF_HEAD = '/mnt/project-files/mannequin/head.json.gz'
+NO_HANG = '--no-hang' in sys.argv
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
     quick = '--quick' in a
     stage = a[a.index('--stage') + 1] if '--stage' in a else 'section'
+    if stage == 'front':                   # REST_DIR TIE_SETTLED.npz OUT --stage front --headmesh H --body B
+        return front_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
+                           a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'tail':                    # SETTLED.npz REST_DIR OUT --stage tail (draws the hung tail with the bangs)
         return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'rest':                    # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest
