@@ -954,6 +954,89 @@ def rootturn_stage(rehang_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 16b (John 2026-12-13, decision card: "Keep r16 and re-hang it"). The turned roots are settled as clamped rods
+# (clamped_rods.solve, the hang's own solver and settings): the root's first segment is clamped along its growth, the
+# hair past ROOTSETTLE_FREE_MM is held on its brushed path (the hold grows in over ROOTSETTLE_EASE_MM), and between
+# them each hair is free under its bending stiffness, gravity, the skin and the stack of the other hair (fill).
+ROOTSETTLE_MM = 95.0       # TOOL: the head of each line that is solved (the arc, up to 24 mm, the 45 mm merge, and a held run)
+ROOTSETTLE_FREE_MM = 30.0  # DRAFT: free up to here: the longest arc (pi x 7.5 mm = 24 mm) and two segments
+ROOTSETTLE_EASE_MM = 30.0  # DRAFT: the hold grows from 0 to 1 over this run
+
+
+def rootsettle_stage(rootturn_dir, headmesh, body, out, cache, quick):
+    import pony_hang as PH
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair'))
+    import clamped_rods as CR
+    import hang_rods as HR
+    t0 = time.time()
+    Z = np.load(os.path.join(rootturn_dir, 'rootturn-lines.npz'))
+    X, n, grp, front, turned = Z['P'].astype(float), Z['n'], Z['grp'], Z['front'], Z['turned']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    ti = np.where(turned)[0]
+    meshes = PH.load_meshes(headmesh, body)
+    PH.BOX = FRONT_BOX
+    sdf = SC.cached(cache, 'front-sdf', (SC.arr_key(*[x for m in meshes for x in m]), PH.VOXEL_MM, FRONT_BOX, SC.fn_key(PH.stage_field)),
+                    lambda: PH.stage_field(meshes), keep=1)
+    seg = PH.SEG_MM * MM
+    heads, cut = [], []
+    for i in ti:
+        l = lines0[i]; s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+        k = min(int(np.searchsorted(s, ROOTSETTLE_MM * MM)) + 1, len(l))
+        heads.append(l[:k]); cut.append(k)
+    X0, nn = front_start(heads, seg, untwist=False)
+    arc = np.arange(X0.shape[1])[None] * seg / MM
+    W = np.clip((arc - ROOTSETTLE_FREE_MM) / ROOTSETTLE_EASE_MM, 0, 1) ** 2 * np.ones((len(nn), 1))
+    hp = PH.TOTAL_HAIRS / 2014.0
+    rest_i = np.where(~turned)[0]
+    under = PH.under_fill([lines0[i] for i in rest_i] + [lines0[i][c - 1:] for i, c in zip(ti, cut)], hp)
+    hairs = np.full(len(nn), hp)
+    kw = dict(PH.HANG)
+    key = (SC.arr_key(X0, nn, hairs, under[0][::7], W), sorted(kw.items()), PH.FILL_REST, CR.BEND_LEN_MM,
+           SC.file_key(CR.__file__), SC.file_key(HR.__file__), float(sdf['d'].sum()), 'rootsettle')
+    Xh, rep = SC.cached(cache, 'rootsettle', key, lambda: CR.solve(
+        X0, nn, sdf, seg, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend_len=CR.BEND_LEN_MM * MM,
+        clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=PH.FILL_REST, fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM,
+        styled=(X0.copy(), W)), keep=3)
+    lines = list(lines0)
+    for j, i in enumerate(ti):
+        tail = lines0[i][cut[j]:]
+        hd = Xh[j, :nn[j]]
+        if len(tail) and np.linalg.norm(tail[0] - hd[-1]) < 0.5 * seg:      # (no stub segment at the splice)
+            hd = hd[:-1]
+        lines[i] = np.r_[hd, tail] if len(tail) else hd
+    os.makedirs(out, exist_ok=True)
+    G = dict(solved=int(len(ti)), solve={k: (round(v, 4) if isinstance(v, float) else v) for k, v in rep.items()
+                                         if not isinstance(v, (list, dict, np.ndarray))})
+    mv = np.concatenate([np.linalg.norm(Xh[j, :nn[j]] - X0[j, :nn[j]], axis=1) for j in range(len(ti))]) / MM
+    G['moved_mm_p50_p90_max'] = np.round(np.percentile(mv, [50, 90, 100]), 2).tolist()
+
+    def gauges(LL):
+        h = np.array([(-surf.depth(LL[i][:14]) / MM).max() for i in ti])
+        R_ = []
+        for i in ti:
+            e_ = np.diff(LL[i][:ROOTTURN_KEEP_N], axis=0); ln = np.linalg.norm(e_, axis=1)
+            c = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(c, -1, 1))
+            R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+        a, _ = root_angles(LL, ti, F, 3.0)
+        Pn = np.concatenate([LL[i][2:ROOTTURN_KEEP_N] for i in ti])
+        ix = np.clip(((Pn - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
+        return dict(loop_height_mm_p50_p90_max=np.round(np.percentile(h, [50, 90, 100]), 1).tolist(),
+                    bends_under_5mm=int((np.array(R_) < 5).sum()), bend_radius_mm_min=round(float(np.min(R_)), 1),
+                    root_vs_growth_deg_p50=round(float(np.median(a)), 1),
+                    nodes_in_skin=int((sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]] < 0).sum()))
+    G['before'] = gauges(lines0); G['after'] = gauges(lines)
+    G['cuts_before'] = part_cuts(lines0, grp, surf, F, os.path.join(out, 'cuts-before.png'), 'Before: the root turn as drawn')
+    G['cuts_after'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts-after.png'), 'After: the turned roots settled as clamped rods')
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'rootsettle.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'rootsettle-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), grp=grp, front=front, moved=Z['moved'], turned=turned)
+    print(json.dumps(G, indent=1, default=float))
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -2247,6 +2330,9 @@ def main():
         return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'blend':                   # REHANG_DIR ZIG_DIR OUT --stage blend (band guides grown along the blended field)
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'rootsettle':              # ROOTTURN_DIR OUT --stage rootsettle --headmesh H --body B
+        return rootsettle_stage(a[0], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[1],
+                                a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootturn':                # REHANG_DIR OUT --stage rootturn (pulled-back roots leave along their growth)
         return rootturn_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'layfwd':                  # REHANG_DIR OUT --stage layfwd (hair behind the section line laid forward over it)
