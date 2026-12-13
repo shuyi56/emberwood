@@ -4,6 +4,8 @@ you pull to get seperate section for bangs").
 
     python3 tools/hair/low_pony_bangs.py HEAD.json.gz GROOM.npz OUT [--quick] [--cache DIR]
     python3 tools/hair/low_pony_bangs.py HEAD.json.gz GROOM.npz OUT --stage field --creator DIR/ponytail.json.gz [--quick]
+    python3 tools/hair/low_pony_bangs.py HEAD.json.gz GROOM.npz OUT --stage field2 [--quick]
+    python3 tools/hair/low_pony_bangs.py HEAD.json.gz SETTLED.npz STANDARD_GROOM.npz OUT --stage rest [--quick]
 (DIR/ponytail.json.gz: node tools/render-queue/rq_hair_export.cjs PAGE.html DIR ponytail, the creator's Rogue style)
 
 HEAD is the head the low ponytail was groomed on (standard-profile/blender-head/head-blender.json.gz). GROOM is the
@@ -619,11 +621,122 @@ def field_stage2(head, groom, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# --------------------------------------------------------------------------------------------- round 3: the rest field
+# John 2026-12-13: "Use the rest field and do the same pullback". The rest field is the accepted standard profile at
+# rest (standard-profile/blender-head/accepted/settled.npz, 2,014 guides). The fringe section (the ponytail field's
+# bang basin, as round 2) keeps its rest lines; every other guide goes through low_pony.py's own pullback, unchanged
+# (tie, paths), with the band sized for the hair it now holds (total x guides pulled / all guides: the bangs are not
+# in the band).
+
+
+def rest_stage(head, settled, groom_total, out, cache, quick):
+    import low_pony as LP
+    t0 = time.time()
+    P, N, ears, G, total = LP.load(head, settled, groom_total)
+    roots = np.array([g[0] for g in G])
+    hkey = (os.path.getsize(head), int(os.path.getmtime(head)))
+    import ponytail_flow as PF
+    sec = SC.cached(cache, 'rest-section', (hkey, SC.arr_key(roots), SC.module_key(SF), SC.fn_key(field_section),
+                                            PF.BANG_TH, PF.BANG_DEPTH_MM), lambda: field_section(head, roots))
+    fr = sec['mask']
+    pull = np.where(~fr)[0]
+    Gp = [G[i] for i in pull]
+    total_p = total * len(pull) / len(G)
+    lines_npz = os.path.join(os.path.dirname(os.path.abspath(settled)), 'lines.npz')
+    exits = np.load(lines_npz)['exit'] if os.path.exists(lines_npz) else np.full(len(G), 35.0)
+    hk = SC.arr_key(P, N, *[e[0] for e in ears]); gk = SC.arr_key(np.concatenate(Gp))
+    code = SC.module_key(LP)
+    T = SC.cached(cache, 'rest-tie', (hk, gk, total_p, code), lambda: LP.stage_tie(P, N, Gp, total_p))
+    lines, meta, extra = SC.cached(cache, 'rest-paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits[pull]), total_p, code),
+                                   lambda: LP.stage_paths(P, N, ears, Gp, total_p, T, exits[pull]))
+    rep = LP.gauges(T, lines, meta, ears, P)
+    bangs = [G[i] for i in np.where(fr)[0]]
+    surf = SF.Surface(SF.load_head(head))
+    eye = SF.landmarks(surf)['pupil'][2]
+    tips = np.array([b[-1] for b in bangs])
+    Lb = np.array([np.linalg.norm(np.diff(b, axis=0), axis=1).sum() / MM for b in bangs])
+    rep['bangs'] = dict(guides=int(fr.sum()), of=len(G), length_mm=np.round(np.percentile(Lb, [10, 50, 90])).tolist(),
+                        tip_below_eye_mm=np.round(np.percentile((eye - tips[:, 2]) / MM, [10, 50, 90])).tolist(),
+                        tips_in_front_of_face=int((tips[:, 1] < -0.2).sum()))
+    rep['band_hairs_share'] = round(len(pull) / len(G), 3)
+    # drawing: the pulled-back lines (head held as brushed; the tail straight down the bundle's axis, as low_pony.py
+    # leaves it before Blender hangs it) and the bangs at rest
+    flat = np.concatenate(lines)
+    nn = np.array([len(l) for l in lines])
+    G2 = dict(curl_over=0, fringe_roots=int(fr.sum()), order_swaps=0, stagnation_min=1.0)
+    SC.cached(None, 'draw-rest', None, lambda: draw_rest(flat, nn, sec, bangs, T, rep, out, quick))
+    rep['times'] = SC.report(); rep['total_s'] = round(time.time() - t0, 1)
+    json.dump(rep, open(os.path.join(out, 'rest.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'rest-pony-lines.npz'), P=flat, n=nn, bang_P=np.concatenate(bangs),
+                        bang_n=np.array([len(b) for b in bangs]), fringe=fr)
+    print(json.dumps(rep, indent=1, default=float))
+
+
+def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+    from matplotlib.lines import Line2D
+    st = np.r_[0, np.cumsum(nn)]
+    pulled = [flat[st[i]:st[i + 1]] for i in range(0, len(nn), 2)]
+    zmin = float(min(flat[:, 2].min(), min(b[:, 2].min() for b in bangs))) - 0.05
+    V, F = load_skin(max(zmin, -0.9))
+    ax_ = T['axis']; e1 = SF.unit(np.cross(ax_, [1.0, 0, 0])[None])[0]; e2 = np.cross(ax_, e1)
+    w = np.linspace(0, 2 * np.pi, 80)
+    ring = T['Tc'] + T['r_b'] * (np.cos(w)[:, None] * e1 + np.sin(w)[:, None] * e2)
+    names = ['front', 'three-quarter', 'side', 'back'] if quick else ['front', 'three-quarter', 'side', 'back', 'top']
+    fig, axs = plt.subplots(1, len(names), figsize=(4.0 * len(names), 6.4), dpi=130)
+    for ax, nm in zip(axs, names):
+        yaw, pitch = VIEWS[nm]
+        allp = np.concatenate(pulled[::5] + bangs + [V[::50]])
+        x, v, _ = project(allp, yaw, pitch)
+        box = ((x.min() - 0.03, x.max() + 0.03), (max(v.min(), zmin) - 0.03, v.max() + 0.03))
+        img, zb, to_px = clay(V, F, yaw, pitch, size, box)
+        Hh, Ww = zb.shape
+        ax.imshow(img, interpolation='lanczos')
+
+        def add(pl, col, lw, segs):
+            for p in pl:
+                qx, qy, qd = to_px(p)
+                ix, iy = np.clip(qx.astype(int), 0, Ww - 1), np.clip(qy.astype(int), 0, Hh - 1)
+                vis = qd <= zb[iy, ix] + 0.006
+                ok = np.where(vis[:-1] & vis[1:])[0]
+                if len(ok):
+                    segs[0].extend(np.stack([np.c_[qx[ok], qy[ok]], np.c_[qx[ok + 1], qy[ok + 1]]], 1))
+                    segs[1].extend([col] * len(ok)); segs[2].extend([lw] * len(ok)); segs[3].extend(0.5 * (qd[ok] + qd[ok + 1]))
+        segs = ([], [], [], [])
+        add(pulled, DESIGN['tie'], 0.45, segs)
+        add(bangs, DESIGN['bangs'], 0.6, segs)
+        o = np.argsort(-np.array(segs[3]))
+        ax.add_collection(LineCollection([segs[0][j] for j in o], colors=[segs[1][j] for j in o], linewidths=[segs[2][j] for j in o]))
+        top = ([], [], [], [])
+        add([e * 1.01 + SF.CENTRE * -0.01 for e in sec['edge']], DESIGN['edge'], 1.6, top)
+        add([ring], DESIGN['band'], 1.8, top)
+        if top[0]:
+            ax.add_collection(LineCollection(top[0], colors=top[1], linewidths=top[2], zorder=5))
+        ax.set_title(nm, fontsize=9); ax.axis('off')
+    fig.legend([Line2D([], [], c=DESIGN[k], lw=2) for k in ('tie', 'bangs', 'edge', 'band')],
+               ['pulled back (low_pony.py on the rest field; every 2nd guide; tail unhung)', 'bangs: the rest field as it lies',
+                'the fringe section (the ponytail field\'s bang basin)', 'the tie'], loc='lower center', ncol=4, fontsize=8, frameon=False)
+    b = rep['bangs']
+    fig.suptitle('Rest field, same pullback, bangs left down: %d of %d guides in the fringe; bang tips %s mm below the eye '
+                 '(p10/50/90); band radius %.1f mm' % (b['guides'], b['of'], b['tip_below_eye_mm'], rep['tie']['radius_mm']), fontsize=9)
+    fig.tight_layout(rect=(0, 0.04, 1, 0.96))
+    fig.savefig(os.path.join(out, 'rest-views.png'))
+    plt.close(fig)
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
     quick = '--quick' in a
     stage = a[a.index('--stage') + 1] if '--stage' in a else 'section'
+    if stage == 'rest':                    # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest
+        out = a[3]
+        cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')
+        os.makedirs(out, exist_ok=True)
+        return rest_stage(head, groom, a[2], out, cache, quick)
     cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')
     os.makedirs(out, exist_ok=True)
     if stage == 'field2':
