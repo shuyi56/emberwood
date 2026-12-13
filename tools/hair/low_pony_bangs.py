@@ -727,7 +727,7 @@ def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620, label=None, ti
             ax.add_collection(LineCollection(top[0], colors=top[1], linewidths=top[2], zorder=5))
         ax.set_title(nm, fontsize=9); ax.axis('off')
     fig.legend([Line2D([], [], c=DESIGN[k], lw=2) for k in ('tie', 'bangs', 'edge', 'band')],
-               [label or 'pulled back (low_pony.py on the rest field; every 2nd guide; tail unhung)', 'bangs: the rest field as it lies',
+               [label or 'pulled back (low_pony.py on the rest field; every 2nd guide; tail unhung)', 'front locks',
                 'the fringe section (the ponytail field\'s bang basin)', 'the tie'], loc='lower center', ncol=4, fontsize=8, frameon=False)
     b = rep['bangs']
     fig.suptitle(title) if title else fig.suptitle('Rest field, same pullback, bangs left down: %d of %d guides in the fringe; bang tips %s mm below the eye '
@@ -784,7 +784,7 @@ FRONT_KEEP_MM = 12.5        # DERIVED: 5 rod segments; the root's exit and lift 
 FRONT_BOX = ((-0.62, -0.78, -1.0), (0.62, 1.0, 1.2))   # the field's box (HH): the whole head, face included
 
 
-def front_start(bangs, seg):
+def front_start(bangs, seg, untwist=True):
     """The rest lines untwisted, as the start of the hang. Each strand is resampled to rod segments; then on each side
     of the part, at every step along the length, the positions the strands hold are handed back out in the order of
     their roots round the head (a hanging panel is a sheet: its order across stays its roots' order, the ponytail
@@ -801,6 +801,8 @@ def front_start(bangs, seg):
     X0 = np.zeros((len(out), N, 3))
     for i, q in enumerate(out):
         X0[i, :len(q)] = q; X0[i, len(q):] = q[-1]
+    if not untwist:              # (the sweep holds the rest lines' upper part, which is not crossed: 0 swaps to 60 mm)
+        return X0, nn
     roots = X0[:, 0]
     th0 = SF.theta(roots)
     Y = X0.copy()
@@ -820,11 +822,9 @@ def front_start(bangs, seg):
         d = gaussian_filter1d(D[i, :nn[i]], sig, axis=0, mode='nearest')
         d[:k0] *= np.linspace(0, 1, k0)[:, None]
         Y[i, :nn[i]] = X0[i, :nn[i]] + d
-        # segment lengths back to the rod's step (the hand-out moves nodes between strands of different shapes)
-        for j in range(1, nn[i]):
-            v = Y[i, j] - Y[i, j - 1]
-            Y[i, j] = Y[i, j - 1] + v * (seg / max(np.linalg.norm(v), 1e-12))
         Y[i, nn[i]:] = Y[i, nn[i] - 1]
+        # (segment lengths are left to the solver, which restores them every pass: re-chaining them here from the root
+        # carried each step's turn down the strand and crossed 3 to 8 neighbour pairs again)
     return Y, nn
 
 
@@ -866,7 +866,7 @@ def front_stage(rest_dir, tie_settled, headmesh, body, out, cache, quick):
     sdf = SC.cached(cache, 'front-sdf', (SC.arr_key(*[x for m in meshes for x in m]), PH.VOXEL_MM, FRONT_BOX, SC.fn_key(PH.stage_field)),
                     lambda: PH.stage_field(meshes), keep=1)
     seg = PH.SEG_MM * MM
-    X0, nn = front_start(bangs, seg)
+    X0, nn = front_start(bangs, seg, untwist=not SWEEP)
     hp = PH.TOTAL_HAIRS / 2014.0                         # hairs per guide of the standard profile
     ps = np.r_[0, np.cumsum(npp)]
     under = PH.under_fill([Xp[ps[i]:ps[i + 1]] for i in range(len(npp))], hp)
@@ -874,12 +874,16 @@ def front_stage(rest_dir, tie_settled, headmesh, body, out, cache, quick):
     kw = dict(PH.HANG)
     key = (SC.arr_key(X0, nn, hairs, under[0][::7]), sorted(kw.items()), PH.FILL_REST, CR.BEND_LEN_MM,
            SC.file_key(CR.__file__), SC.file_key(HR.__file__), float(sdf['d'].sum()), FRONT_KEEP_MM)
+    sty = sweep_hold(X0, nn, seg) if SWEEP else None
+    if SWEEP:
+        key = key + ('sweep', SC.arr_key(sty[1]), SC.fn_key(sweep_hold))
     if NO_HANG:
         X, rep = X0, dict(note='untwisted rest lines, not hung')
     else:
       X, rep = SC.cached(cache, 'front-hang', key, lambda: CR.solve(
         X0, nn, sdf, seg, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend_len=CR.BEND_LEN_MM * MM,
-        clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=PH.FILL_REST, fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=4)
+        clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=PH.FILL_REST, fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM,
+        styled=sty), keep=4)
     lines = [X[i, :nn[i]] for i in range(len(nn))]
     Pl = np.concatenate([l[int(round(FRONT_KEEP_MM * MM / seg)) + 1:] for l in lines])
     ix = np.clip(((Pl - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
@@ -901,7 +905,7 @@ def front_stage(rest_dir, tie_settled, headmesh, body, out, cache, quick):
     os.makedirs(out, exist_ok=True)
     SC.cached(None, 'draw-front', None, lambda: draw_rest(Xp, npp, dict(edge=[]), lines, T, rep_rest, out, quick, every=2,
               label='pulled back, tail hung (the tail thread\'s chain); every 2nd strand',
-              title=('Front locks untwisted (rest lines, order across kept)' if NO_HANG else 'Front locks re-hung with the rod solver and hair-on-hair fill') + ': same-row swaps %s (before %s) at 60/100/150/200 mm'
+              title=('Front locks untwisted (rest lines, order across kept)' if NO_HANG else 'Front locks swept aside (held to their rest lines until past the face edge, then hung with the fill)' if SWEEP else 'Front locks re-hung with the rod solver and hair-on-hair fill') + ': same-row swaps %s (before %s) at 60/100/150/200 mm'
                     % (' / '.join(v.split(' ')[0] for v in G['after'].values()), ' / '.join(v.split(' ')[0] for v in G['before'].values()))))
     os.replace(os.path.join(out, 'rest-views.png'), os.path.join(out, 'front-views.png'))
     G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
@@ -912,6 +916,27 @@ def front_stage(rest_dir, tie_settled, headmesh, body, out, cache, quick):
 
 SF_HEAD = '/mnt/project-files/mannequin/head.json.gz'
 NO_HANG = '--no-hang' in sys.argv
+SWEEP = '--sweep' in sys.argv
+# The sweep (John chose "Sweep aside like the rest field"): each front lock held to its untwisted rest line by a soft
+# set (hang_rods' `styled`, Iben et al. 2019's soft constraint to the groom), at part_lift's set pull per pass, over the
+# length the rest line takes to pass the face's edge (part_lift.NAT_FACE_TH: hair rooted in front of the ear crosses
+# the skin to the side until it is past the face's edge, so it falls beside the face, not over it), easing to free
+# over SWEEP_FADE_MM after that. The length below hangs under gravity, the fill and the body.
+SWEEP_W = 0.3                   # part_lift.NAT_SET_W: the set's pull per pass (DRAFT there)
+FACE_TH = 0.95                  # part_lift.NAT_FACE_TH (rad round the head from the front)
+SWEEP_FADE_MM = 45.0            # Iben et al. 2019 via hang_rods: what a blow-dried set holds, 45 mm
+
+
+def sweep_hold(X0, nn, seg):
+    W = np.zeros(X0.shape[:2])
+    for i in range(len(nn)):
+        th = np.abs(SF.theta(X0[i, :nn[i]]))
+        past = np.where(th > FACE_TH)[0]
+        k = past[0] if len(past) else nn[i]
+        arc = np.arange(nn[i]) * seg / MM
+        a0 = k * seg / MM
+        W[i, :nn[i]] = SWEEP_W * (1 - np.clip((arc - a0) / SWEEP_FADE_MM, 0, 1))
+    return X0.copy(), W
 
 
 def main():
