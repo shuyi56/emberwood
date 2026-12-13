@@ -14,6 +14,7 @@ for line in s.split('\n'):
         line = re.sub(r'(\btexture: )[0-9.]+', fix, line)      # (John 2026-12-11: the patchy mottling is 'Pores and creases': smooth by default)
     out.append(line)
 s = '\n'.join(out)
+s = re.sub(r'(\bfreckles: )[0-9.]+', r'\g<1>0', s)      # (John 2026-12-12: "no more freckles for now": the default and every face; the slider stays)
 a = 'veins: 1, sunspots: 1, moles: 1 });'
 assert a in s
 s = s.replace(a, 'veins: 1, sunspots: 0, moles: 0 });')      # (the spots: sunspots and moles read as dirt on the nose)

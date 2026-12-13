@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 (async () => {
   const [page, out, face, extra] = process.argv.slice(2);
-  const BARE = { shadowStrength: 0, shadowInner: 0, smoke: 0, lower: 0, liner: 0, wing: 0, lipstickAmt: 0, lipGloss: 0, blush: 0, contour: 0, highlight: 0, lashUp: 0, lashLow: 0, lashLen: 0 }; fs.mkdirSync(out, { recursive: true });
+  const BARE = { skinDensity: 0 /* (Blender applies its own: skin_density.py) */, shadowStrength: 0, shadowInner: 0, smoke: 0, lower: 0, liner: 0, wing: 0, lipstickAmt: 0, lipGloss: 0, blush: 0, contour: 0, highlight: 0, lashUp: 0, lashLow: 0, lashLen: 0 }; fs.mkdirSync(out, { recursive: true });
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const p = await b.newPage({ viewport: { width: 320, height: 240 } });
   p.on('pageerror', e => { console.log('pageerror:', e.message); process.exit(1); });

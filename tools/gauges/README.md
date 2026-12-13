@@ -572,3 +572,16 @@ python3 tools/gauges/face/eye_depth_gauge.py HEAD.json EYES.json [--json OUT.jso
 `depth error` is the mean of the brow and under-eye errors, positive when the eye sits too deep; it flags over 1 mm.
 The Warden at PR #112 reads +2.7 mm (brow 13.0, under-eye 0.6, outer rim 12.4 to 14.6): open, see
 `tools/face-creator/apply-eye-depth.py` for why moving the globe alone does not fix it.
+
+### Plane breaks on the face: `face/plane_breaks.py`
+
+**Checks**: narrow bands of curvature on the skin (a ridge and a groove a few mm wide) that light picks up as a line, for
+example a straight crease from the nose wing through the mouth corner to the jaw.
+**Input**: `GUIDE_FACE.npz` (V, F; `--key V0` for the head before the warp), optional `OUT.png` (the curvature map, the
+mask's outside dimmed).
+**Method**: the head rasterised from the front at 5 px/mm with its vertex normals; curvature is the divergence of the
+normal in the image plane; the band is the curvature minus its Gaussian mean (sigma 4 mm). Reported inside
+`blender/face/cheek_fair.py`'s mask: band median, p90 and p99 (1/mm), and the broad form's RMS, which a fix should leave.
+**Numbers (Warden, 2026-12-12)**: before the fairing, band median 0.0106, p99 0.143; after (K 1000), 0.0063 and 0.113; broad
+0.0273 to 0.0268; the skin moves 0.86 mm at most.
+**Run**: `python3 tools/gauges/face/plane_breaks.py /tmp/wf/gf13/guide_face.npz out.png` (about 30 s).

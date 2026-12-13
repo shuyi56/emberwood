@@ -166,6 +166,11 @@ def build(skull, cache=None, times=None):
     sc = FP._cached(cache, 'guide-socket', FP._key(FP._src_key(SC.carve, SLn.seat_shell, SLn._smooth), SC.CORNER, SC.WALL, SC.WALL_R, SC.HOLD_FROM, SC.RING, SC.LAM, SLn.CARUNCLE, SLn.BLEND_C, SLn.MARGIN_W, SLn.UNDER, SLn.LINING_G, FP._file_key(PAINT), float(w['V'].sum()), 'v1'),
                     lambda: dict(V=SC.carve(w['V'], g['F'], ec, pt0)), times)
     w = dict(w); w['V'] = sc['V']
+    # the narrow curvature bands beside the mouth faired (cheek_fair.py, John 2026-12-12: the plane break at the nasolabial folds)
+    import cheek_fair as CF
+    fr = FP._cached(cache, 'guide-fair', FP._key(FP._src_key(CF.fair, CF.mask), CF.LIPS, CF.NOSE, CF.CHIN_X, CF.CHIN_Y, CF.CHIN_F, CF.TOP, CF.SIDE, CF.FRONT, CF.BOTTOM, CF.K, float(np.asarray(w['V']).sum())),
+                    lambda: dict(V=CF.fair(w['V'], g['F'])), times)
+    w['V'] = fr['V']
     rep = dict(align=dict(pitch_deg=round(float(al['pitch']), 2), scale=round(float(al['scale']), 4), cost=round(float(al['cost']), 1), cost_unaligned=round(float(al['cost_unaligned']), 1)),
                warp_move_mm=dict(median=round(float(np.median(w['moved'])), 2), p95=round(float(np.percentile(w['moved'], 95)), 2), max=round(float(w['moved'].max()), 2)),
                guide=dict(vertices=int(len(g['V'])), eye_radius=round(g['eye_r'], 2)))
