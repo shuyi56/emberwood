@@ -36,6 +36,7 @@ ap.add_argument('--sub-mode', default='relax', choices=('relax', 'ray'), help='h
 ap.add_argument('--sub-relax', type=int, default=4, help='relax rounds on the subdivided mesh')
 ap.add_argument('--levels', type=int, default=2, help='Catmull-Clark levels on the cage')
 ap.add_argument('--relax', type=int, default=12, help='relax and project rounds (Botsch, Kobbelt 2004)')
+ap.add_argument('--lid-rows', action='store_true', help='EXPERIMENTAL, off: hold the cage row by each lid on the anterior lid edge and re-space the strip rows (o27, o28: no gain on the eye sliders)')
 ap.add_argument('--alphas', default='60,30,15,8,4,2,1', help='stiffness steps (Amberg 2007)')
 args = ap.parse_args() if __name__ == '__main__' else None
 if args:
@@ -237,6 +238,44 @@ def lid_margin(T, side):
     ang = np.arctan2(X[:, 1] - c[1], side * (X[:, 0] - c[0])); return X[np.argsort(ang)]
 
 
+LID_STRIP = 3.0    # mm along our skin from the lid margin's posterior edge (where the lid meets the eyeball) to its
+#                    anterior edge, where the lid turns forward. Measured on our head in 48 radial cuts round the right
+#                    eye: 2.2 to 3.6 mm (median 3.0) on the lower lid, where the edge is a clear corner; the upper lid's
+#                    edge is rounded and read 4 to 5.7 mm, past it. Anatomy gives about 2 mm (Entokey, Anatomy of the
+#                    Eyelids); our sculpt's lids are thicker, and the mesh must follow the sculpt, so 3.0 mm
+
+
+def lid_anterior(T, side, M, n=96):
+    """the lid's anterior edge: for each angle round the eye, the point LID_STRIP mm along our skin from the posterior
+    margin M, walking forward (away from the eyeball) in the radial cut through the eye's forward axis"""
+    c = EYE_C * [side, 1, 1]; V = T['V']; S = T['skin_all']; S = S[np.linalg.norm(V[S].mean(1) - c, axis=1) < 26]; out = []
+    am = np.arctan2(M[:, 1] - c[1], side * (M[:, 0] - c[0]))
+    for a in np.linspace(-np.pi, np.pi, n, endpoint=False):
+        u = np.array([side * np.cos(a), np.sin(a), 0.0]); nrm = np.cross(u, [0, 0, 1.0]); sd = (V - c) @ nrm; segs = []
+        for f in S:
+            d = sd[f]; pts = []
+            for k in range(3):
+                x, y = d[k], d[(k + 1) % 3]
+                if x * y < 0: t = x / (x - y); pts.append(V[f[k]] + t * (V[f[(k + 1) % 3]] - V[f[k]]))
+            if len(pts) == 2 and ((np.array(pts) - c) @ u > 0).all(): segs.append(pts)
+        if not segs: continue
+        segs = np.array(segs); P = M[np.argmin(np.abs(np.angle(np.exp(1j * (am - a)))))]
+        pts = segs.reshape(-1, 3); start = pts[np.argmax(np.linalg.norm(pts - P, axis=1))]; used = np.zeros(len(segs), bool)
+        i = np.argmin(np.linalg.norm(pts - start, axis=1)); line = [segs[i // 2][i % 2], segs[i // 2][1 - i % 2]]; used[i // 2] = True
+        for _ in range(600):
+            dd = np.linalg.norm(segs - line[-1], axis=2); dd[used] = 9e9; j, k = np.unravel_index(np.argmin(dd), dd.shape)
+            if dd[j, k] > 1e-4: break
+            used[j] = True; line.append(segs[j][1 - k])
+        L = np.array(line); i = np.argmin(np.linalg.norm(L - P, axis=1)); br = [L[i:], L[:i + 1][::-1]]
+        def ahead(B):
+            if len(B) < 3: return -1e9
+            ar = np.r_[0, np.cumsum(np.linalg.norm(np.diff(B, axis=0), axis=1))]; j = min(np.searchsorted(ar, 2.0), len(B) - 1); return B[j, 2] + 0.3 * ((B[j] - c) @ u)
+        B = max(br, key=ahead); B = np.r_[[P], B]; ar = np.r_[0, np.cumsum(np.linalg.norm(np.diff(B, axis=0), axis=1))]
+        if ar[-1] < LID_STRIP: continue
+        out.append([np.interp(LID_STRIP, ar, B[:, j]) for j in range(3)])
+    out = np.array(out); return np.r_[out, out[:1]]
+
+
 def ell_rad(P, c, side):
     x = side * (P[:, 0] - c[0]); y = P[:, 1] - c[1]
     ax = 0.5 * (x.max() - x.min()); cx = 0.5 * (x.max() + x.min()); ay = 0.5 * (y.max() - y.min()); cy = 0.5 * (y.max() + y.min())
@@ -247,11 +286,11 @@ def landmarks(S, T):
     """matched landmark points (source vertex index, target point): each lid opening of the new topology onto our lid
     margin (by angle on each opening's ellipse, so the corners meet), its mouth slit onto our lip seam (by x scaled to
     the corners), the nose tip and the chin"""
-    pairs = []; loops = boundary_loops(S['Q']); V = S['V']; curves = []
+    pairs = []; loops = boundary_loops(S['Q']); V = S['V']; curves = []; ant = []
     for side in (1, -1):
         cs = S['eyes'][np.argmax(side * S['eyes'][:, 0])]
         lp = min(loops, key=lambda l: np.linalg.norm(V[l].mean(0) - cs))      # (the opening's edge, which is the lid margin)
-        ct = EYE_C * [side, 1, 1]; M = lid_margin(T, side); curves.append(np.r_[M, M[:1]])
+        ct = EYE_C * [side, 1, 1]; M = lid_margin(T, side); curves.append(np.r_[M, M[:1]]); ant.append(lid_anterior(T, side, M))
         sa = ell_angle(V[lp], cs, side); ta = ell_angle(M, ct, side)
         for j, a in zip(lp, sa):
             k = np.argmin(np.abs(np.angle(np.exp(1j * (ta - a))))); pairs.append((j, M[k]))
@@ -267,7 +306,7 @@ def landmarks(S, T):
     pairs.append((midline_max_z(V, ey - 130, ey - 95), T['V'][midline_max_z(T['V'], tey - 130, tey - 95)]))
     i = np.array([p[0] for p in pairs]); P = np.array([p[1] for p in pairs])
     curves.append(seam)
-    return dict(i=i, P=P, corner=np.float64(corner), n_loops=np.int64(len(loops)), curve_r=curves[0], curve_l=curves[1], curve_mouth=curves[2])
+    return dict(i=i, P=P, corner=np.float64(corner), n_loops=np.int64(len(loops)), curve_r=curves[0], curve_l=curves[1], curve_mouth=curves[2], ant_r=ant[0], ant_l=ant[1])
 
 
 def similarity(A, B):
@@ -420,14 +459,22 @@ def relax_project(R, T, L, rounds):
         tucked = lab >= TUCK0; owner[(lab >= 1) & (lab < TUCK0)] = lab[(lab >= 1) & (lab < TUCK0)] - 1; owner[tucked] = -1
         bnd = bnd & ~tucked; tucked = tucked | crease_band(F, lab, BAND)      # (the band rides on the subdivision surface)
     neck = owner == 3
+    ring = -np.ones(n, np.int64)
+    if lab is None and args.lid_rows and 'ant_r' in L:      # (the cage row next to each lid opening is held on the lid's anterior edge, so the
+        for k in (0, 1):                  #  margin's strip is one row of quads and no point is left to pile onto the crease)
+            for v in np.where(owner == k)[0]:
+                for u in A[v].indices:
+                    if owner[u] < 0 and not bnd[u]: ring[u] = k
     Ab = sp.coo_matrix((np.ones(2 * len(bE)), (np.r_[bE[:, 0], bE[:, 1]], np.r_[bE[:, 1], bE[:, 0]])), shape=(n, n)).tocsr(); bdeg = np.maximum(np.asarray(Ab.sum(1)).ravel(), 1)
     for r in range(rounds):
         N = vert_normals(V, F); M = (A @ V) / deg[:, None]; d = M - V; d -= (d * N).sum(1)[:, None] * N
         free = ~bnd & ~tucked & ~((owner >= 0) & (owner < 3)); move = free | neck; V2 = V.copy(); V2[free] += 0.5 * d[free]
         V2[neck] = 0.5 * V[neck] + 0.5 * ((Ab @ V) / bdeg[:, None])[neck]      # (the neck's cut edge evens out along itself only)
+        for k in (0, 1):
+            if (ring == k).any(): V2[ring == k] = on_curves(V2[ring == k], [L['ant_r' if k == 0 else 'ant_l']])
         for k in range(3): V2[owner == k] = on_curves(V[owner == k], [curves[k]])      # (held on the curves, not slid along
         #  them: sliding let neighbours pass each other on the lid margin and stretched faces across the opening)
-        P, dist = closest_facing(V2, N, TV, TF, TN); V2[move] = P[move]; dx = np.abs(V2 - V).max(); V = V2
+        P, dist = closest_facing(V2, N, TV, TF, TN); mv = move & (ring < 0); V2[mv] = P[mv]; dx = np.abs(V2 - V).max(); V = V2
         for side, k in ((1, TUCK0), (-1, TUCK0 + 1)):      # (the lid tucks stay just inside the eyeball's surface, hidden)
             m = lab == k if lab is not None else np.zeros(n, bool); ce = EYE_C * [side, 1, 1]
             if m.any(): u = V[m] - ce; V[m] = ce + (EYE_R - 0.3) * u / np.linalg.norm(u, axis=1)[:, None]
@@ -570,6 +617,38 @@ def crease_band(F, lab, k):
     m = (lab >= 1) & (lab < TUCK0); b = m.copy()
     for _ in range(k): b = b | (A @ b.astype(float) > 0)
     return b & (lab == 0)
+
+
+STRIP_ROWS = 4     # rows from a crease to the cage row next to it after two Catmull-Clark levels (each cage edge in 4)
+
+
+def even_strip(R, T):
+    """space the rows evenly between each crease (lid margin, lip seam) and the cage row next to it: each point k rows
+    out goes k/4 of the way from its crease point to its point on the fourth row, along the spoke of edges that joins
+    them, then onto our skin. The subdivision left these rows bunched against the crease, as slivers 70 times smaller
+    than the mesh's median triangle that the eye sliders could not move without breaking."""
+    V = R['V'].copy(); Q = R['Q']; lab = R['lab']; n = len(V); F = quads_to_tris(Q)
+    E = np.unique(np.sort(np.r_[Q[:, [0, 1]], Q[:, [1, 2]], Q[:, [2, 3]], Q[:, [3, 0]]], 1), axis=0)
+    A = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr()
+    row = np.full(n, -1); row[(lab >= 1) & (lab < TUCK0)] = 0; skin = lab == 0
+    for r in range(1, STRIP_ROWS + 1):
+        nb = (A @ (row == r - 1).astype(float)) > 0; row[nb & skin & (row < 0)] = r
+    down = np.full(n, -1); up = np.full(n, -1)
+    for v in np.where((row >= 1) & (row <= STRIP_ROWS))[0]:
+        nb = A[v].indices; lo = nb[row[nb] == row[v] - 1]; hi = nb[row[nb] == row[v] + 1]
+        if len(lo): down[v] = lo[np.argmin(np.linalg.norm(V[lo] - V[v], axis=1))]
+        if len(hi): up[v] = hi[np.argmin(np.linalg.norm(V[hi] - V[v], axis=1))]
+    moved = 0; TN = tri_normals(T['V'], T['skin']); N = vert_normals(V, F); P = V.copy()
+    for v in np.where((row >= 1) & (row < STRIP_ROWS))[0]:
+        a = v; ka = 0
+        while row[a] > 0 and down[a] >= 0: a = down[a]; ka += 1
+        b = v; kb = 0
+        while row[b] < STRIP_ROWS and up[b] >= 0: b = up[b]; kb += 1
+        if row[a] != 0 or row[b] != STRIP_ROWS: continue
+        t = ka / float(ka + kb); P[v] = (1 - t) * V[a] + t * V[b]; moved += 1
+    m = (row >= 1) & (row < STRIP_ROWS)
+    if m.any(): Pp, _ = closest_facing(P[m], N[m], T['V'], T['skin'], TN); V[m] = Pp
+    out = dict(R); out['V'] = V; out['strip_moved'] = np.int64(moved); return out
 
 
 MERGE = 0.05       # mm: points closer than this are one point, as Blender's Merge by Distance does (its default is
@@ -742,7 +821,7 @@ def summary(R, T, L, s):
 def main():
     S = staged('source', skey(file_key(args.mh), args.neck_cut, code_key('load_mh', 'face_flood', 'occlusion', 'main_part'), LID_RIM), lambda: load_mh(args.mh, args.neck_cut))
     T = staged('target', skey(file_key(args.skin), args.n_head, code_key('load_target')), lambda: load_target(args.skin, args.n_head))
-    kL = skey(REPORT['stages']['source']['key'], REPORT['stages']['target']['key'], code_key('landmarks', 'boundary_loops', 'lip_seam', 'mean_curvature', 'margin_points', 'ell_angle', 'ell_rad', 'lid_margin'))
+    kL = skey(REPORT['stages']['source']['key'], REPORT['stages']['target']['key'], code_key('landmarks', 'boundary_loops', 'lip_seam', 'mean_curvature', 'margin_points', 'ell_angle', 'ell_rad', 'lid_margin', 'lid_anterior'), LID_STRIP)
     L = staged('landmarks', kL, lambda: landmarks(S, T))
     s, R, t = similarity(S['V'][L['i']], L['P'])
     S2 = dict(S); S2['V'] = s * S['V'] @ R + t; S2['eyes'] = s * S['eyes'] @ R + t
@@ -750,12 +829,16 @@ def main():
     W = staged('nicp', kN, lambda: nicp(S2, T, L, [float(a) for a in args.alphas.split(',')]))
     kT = skey(kN, code_key('trim', 'order_loop', 'fill_hole', 'closest_on_tris', 'cp_tri', 'main_part'), EAR_OFF, EAR_GROW)
     Rm = staged('trim', kT, lambda: trim(W, T, L))
-    Rx = staged('relax', skey(kT, args.relax, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner', 'crease_band')), lambda: relax_project(Rm, T, L, args.relax))
+    Rx = staged('relax', skey(kT, args.relax, args.lid_rows, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner', 'crease_band')), lambda: relax_project(Rm, T, L, args.relax))
     Zp = staged('zip', skey(REPORT['stages']['relax']['key'], ZIP, code_key('zip_corners', 'opening_owner', 'loops_of_edges', 'on_curves')), lambda: zip_corners(Rx, L))
     Tk = staged('tuck', skey(REPORT['stages']['zip']['key'], TUCK_LID, TUCK_LIP, code_key('tuck', 'opening_owner', 'loops_of_edges')), lambda: tuck(Zp, T, L))
     Sd = staged('subdivide', skey(REPORT['stages']['tuck']['key'], args.levels, args.sub_mode, args.sub_relax, BAND, code_key('crease_band', 'subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges', 'opening_owner', 'flipped')), lambda: subdivide_project(Tk, T, L, args.levels, args.sub_relax, args.sub_mode))
     Sd = staged('untangle', skey(REPORT['stages']['subdivide']['key'], code_key('untangle', 'flipped', 'crease_band'), BAND), lambda: untangle(Sd, T))
-    Sd = staged('merge', skey(REPORT['stages']['untangle']['key'], MERGE, code_key('merge_close')), lambda: merge_close(Sd))
+    kU = REPORT['stages']['untangle']['key']
+    if args.lid_rows:      # EXPERIMENTAL (o28): no gain on the eye sliders, kept off by default
+        Sd = staged('strip', skey(kU, STRIP_ROWS, code_key('even_strip', 'closest_facing')), lambda: even_strip(Sd, T))
+        print('wrap: strip rows re-spaced at %d points' % int(Sd['strip_moved']), flush=True); kU = REPORT['stages']['strip']['key']
+    Sd = staged('merge', skey(kU, MERGE, code_key('merge_close')), lambda: merge_close(Sd))
     print('wrap: merged %d points' % int(Sd['merged']), flush=True)
     REPORT['cage'] = summary(Rx, T, L, s); REPORT['wrap'] = summary(Sd, T, L, s); REPORT['tucked_cage'] = summary(Tk, T, L, s)
     V = Rx['V']; Q = Rx['Q']; Tr = Rx['Tr']
