@@ -57,6 +57,8 @@ RIBBON = os.environ.get('RIBBON', '0') == '1'   # off: John 2026-12-13 "it has t
 RIBBON_BINS = 24         # DRAFT: lock sections along the hair (about 15 to 20 mm each on the tail)
 RIBBON_TWIST = 0.2       # DRAFT: rad, the per-strand twist inside a ribbon (the page's STRAND_TWIST 0.7 gave streaks)
 LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.4'))
+LOCK_EDGE = float(os.environ.get('LOCK_EDGE', '0.7'))   # EXPERIMENTAL: how loose a lock's outermost hair is drawn (iso 0..1)
+LOCK_BINS = 24           # DRAFT: lock sections along the hair
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
@@ -181,6 +183,24 @@ def main():
             outv = shared
         import strand_iso as SI
         iso = SC.cached(cache, 'iso', (SC.arr_key(P, counts), SC.module_key(SI)), lambda: SI.iso(P / MM, counts)[0])
+        # shaped locks shaded as the loose strands (John 2026-12-13: "you got the shading correct for loose strands, how
+        # do you apply it for shaped locks"). A loose hair (strands.iso) is drawn at its true share of the pixel, lifted
+        # (LOOSE_LIFT) and with no coverage layer under it, so it reads as one hair against what lies behind. A lock's
+        # edge hairs are in the same place optically: nothing lies over them toward the eye or the lamp (the deep
+        # opacity model again, Lokovic & Veach 2000), while its core is under its own hair. So each hair's place in
+        # its lock section (Blender clump guide x LOCK_BINS steps along the hair: distance from the section's centroid
+        # over its 90th percentile) gives it the loose shading at the edge, and the core keeps the coverage and depth.
+        if LOCK_EDGE > 0:
+            frac = np.concatenate([np.linspace(0, 1, c) for c in counts])
+            key = np.repeat(lock, counts) * LOCK_BINS + np.minimum((frac * LOCK_BINS).astype(np.int64), LOCK_BINS - 1)
+            uk, inv = np.unique(key, return_inverse=True)
+            cnt = np.bincount(inv); cen = np.stack([np.bincount(inv, P[:, j]) for j in range(3)], 1) / cnt[:, None]
+            dd = np.linalg.norm(P - cen[inv], axis=1)
+            order = np.lexsort((dd, inv)); first = np.r_[0, np.cumsum(cnt)[:-1]]
+            r90 = dd[order][first + np.floor(0.9 * (cnt - 1)).astype(int)]
+            edge = sm(0.5, 1.0, dd / np.maximum(r90[inv], 0.5 * MM)) * (cnt[inv] >= 4)
+            iso = np.maximum(iso, LOCK_EDGE * edge)
+            print('lock edges: %d sections, %.0f%% of points at the edge (> 0.5)' % (len(uk), 100 * (edge > 0.5).mean()))
         sleek = (1 - sm(0.0, TAIL_BLEND_MM, s_mm)) * (sid < ns - WISP_CURVES)
         st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
                   light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
