@@ -214,3 +214,18 @@ Full merged run (2,014 guides, 11 min for the second rod solve; the first hang i
 segment 24 %, tightest bend radius 3.7 mm (the quick run: 0 / 7 %, 6.3). The skin clearance cut the launch line of
 117 strands (quick run: 15): the merge curve lies on the neck side of the band for them. Gauge unchanged: bearing shift
 17.6 deg median, rank match 0.525, the 71 deg kink 50 mm above the band.
+
+### Curves in the tail that follow the head's flow (John 2026-12-13: "give the pony tail slight curves that follow the implied flow lines", "of white": the head lines)
+
+`tools/hair/pony_curves.py LINES SETTLED OUT [--gain G] [--smooth S]`: each tail strand carries on the swing round the
+band's axis that its head line arrived with (bearing change over the same arc length before the band, 80 mm), by GAIN
+times it, faded to nothing by 200 mm, as a rotation about the axis (distances from the axis and the order round it
+are kept), then pushed off the neck and back and re-measured to its own segment lengths.
+
+| Round | Change | Result |
+| --- | --- | --- |
+| 1 | each strand's own swing, gain 0.25 and 0.5 | strands cross (a head line's swing differs from its neighbour's by tens of degrees); 154 and 572 nodes in the skin, the back dented |
+| 2 | the swing smoothed across the strands in order of their bearing at the band (8 % of the strands) | no crossings; gain 0.5: swing 3.6 median / 8.7 p90 deg, 115 nodes in the skin (worst 0.8 mm), gain 0.8: 330 nodes (worst 2.3 mm) |
+
+Left: a dent at the top of the back edge of the tail (the rotation turns strands into the back and the push-out
+bunches them there); the correct fix is the swing solved in the rod hang (a rest shape for `clamped_rods`), not applied after.
