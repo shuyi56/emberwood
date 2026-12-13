@@ -487,6 +487,34 @@ def opening_owner(V, lp):
     return 0 if np.linalg.norm(m - EYE_C) < 15 else 1 if np.linalg.norm(m - EYE_C * [-1, 1, 1]) < 15 else 2 if (abs(m[0]) < 8 and -70 < m[1] < -25 and m[2] > 60) else 3
 
 
+ZIP = 2.0          # mm in from each mouth corner over which the slit's upper and lower points are joined: the lips
+#                    meet at the commissure, so the opening ends there in a point of joined skin, not in MakeHuman's fan
+#                    of edges (rejection 695: spikes at both corners). EXPERIMENTAL, judged by the flip count and clay
+
+
+def zip_corners(R, L):
+    """join the mouth slit's upper and lower points pair by pair from each corner inward, over the last ZIP mm"""
+    V = R['V'].copy(); faces = [list(q) for q in R['Q']] + [list(t) for t in R['Tr']]; F = all_tris(R['Q'], R['Tr'])
+    Ec = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ue, c = np.unique(Ec, axis=0, return_counts=True); bE = ue[c == 1]
+    lp = [l for l in loops_of_edges(bE) if opening_owner(V, l) == 2][0]
+    nb = {}
+    for a, b in bE[np.isin(bE[:, 0], lp) & np.isin(bE[:, 1], lp)]: nb.setdefault(a, []).append(b); nb.setdefault(b, []).append(a)
+    corner = float(L['corner']); merge = {}
+    for side in (1, -1):
+        c0 = lp[np.argmax(side * V[lp, 0])]; a, b = nb[c0]; pa = pb = c0
+        while side * V[a, 0] > corner - ZIP and side * V[b, 0] > corner - ZIP and a != b:
+            merge[b] = a; V[a] = 0.5 * (V[a] + V[b])
+            na = [x for x in nb[a] if x != pa][0]; nbb = [x for x in nb[b] if x != pb][0]; pa, pb, a, b = a, b, na, nbb
+    out_q = []; out_t = []
+    for f in faces:
+        g = [merge.get(v, v) for v in f]; u = [v for i, v in enumerate(g) if v != g[i - 1]]
+        if len(u) == 4: out_q.append(u)
+        elif len(u) == 3: out_t.append(u)
+    V[list(merge.values())] = on_curves(V[list(merge.values())], [L['curve_mouth']]) if merge else V[list(merge.values())]
+    used = np.unique(np.r_[np.array(out_q).ravel(), np.array(out_t, np.int64).ravel()]); re = -np.ones(len(V), np.int64); re[used] = np.arange(len(used))
+    return dict(V=V[used], Q=re[np.array(out_q)], Tr=re[np.array(out_t, np.int64).reshape(-1, 3)], zipped=np.int64(len(merge)))
+
+
 def tuck(R, T, L):
     """carry each lid opening and the mouth slit on past its crease, so the crease falls between two rows of the mesh
     instead of on its open edge (the last row folded over the crease in the first wrap, 1.2% of faces). Each opening's
@@ -677,7 +705,8 @@ def main():
     kT = skey(kN, code_key('trim', 'order_loop', 'fill_hole', 'closest_on_tris', 'cp_tri', 'main_part'), EAR_OFF, EAR_GROW)
     Rm = staged('trim', kT, lambda: trim(W, T, L))
     Rx = staged('relax', skey(kT, args.relax, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner')), lambda: relax_project(Rm, T, L, args.relax))
-    Tk = staged('tuck', skey(REPORT['stages']['relax']['key'], TUCK_LID, TUCK_LIP, code_key('tuck', 'opening_owner', 'loops_of_edges')), lambda: tuck(Rx, T, L))
+    Zp = staged('zip', skey(REPORT['stages']['relax']['key'], ZIP, code_key('zip_corners', 'opening_owner', 'loops_of_edges', 'on_curves')), lambda: zip_corners(Rx, L))
+    Tk = staged('tuck', skey(REPORT['stages']['zip']['key'], TUCK_LID, TUCK_LIP, code_key('tuck', 'opening_owner', 'loops_of_edges')), lambda: tuck(Zp, T, L))
     Sd = staged('subdivide', skey(REPORT['stages']['tuck']['key'], args.levels, args.sub_mode, code_key('subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges', 'opening_owner', 'flipped')), lambda: subdivide_project(Tk, T, L, args.levels, 4, args.sub_mode))
     Sd = staged('untangle', skey(REPORT['stages']['subdivide']['key'], code_key('untangle', 'flipped')), lambda: untangle(Sd, T))
     REPORT['cage'] = summary(Rx, T, L, s); REPORT['wrap'] = summary(Sd, T, L, s); REPORT['tucked_cage'] = summary(Tk, T, L, s)
