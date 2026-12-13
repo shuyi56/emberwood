@@ -8,7 +8,7 @@ from scipy.spatial import cKDTree
 from scipy import ndimage as ndi
 MM=1/219
 import os
-PH1=float(os.environ.get('PH1', str(np.pi / 2)))   # the sweep's best: second crest 13.7 mm out (0: 11.1, pi: 9.1)
+PH1=float(os.environ.get('PH1', str(np.pi)))   # John: "more phase shift again": pi (was pi/2; 3pi/4 also rendered). Second crests 10.2, 9.9, 10.1 mm out
 CREST=[]
 S=np.load('/tmp/lp/w4/settled.npz');m=np.load('/tmp/lp/w2/wisps.npy');n=S['n'];o=np.r_[0,np.cumsum(n)]
 D=np.load('/tmp/lp/bl/w2mix.npz');P=D['P'];nc=D['n'];oc=np.r_[0,np.cumsum(nc)]
