@@ -9,7 +9,7 @@ sits within 0.9 mm of the old skin). The page rebuilds each new point from the o
 every slider, the paint, the light bake and every per-vertex layer carry over with no blend shapes; the head thread's
 blend shapes replace this when they land.
 
-    python3 newtopo_map.py WRAP.npz OLD_HEAD.json OUT.json
+    python3 newtopo_map.py WRAP.npz OLD_HEAD.json OUT.json   (its bind() is also used by newtopo_shapes.py, which the page now uses)
 WRAP.npz: wrap_head.py's subdivided.npz (V mm, Q quads). OLD_HEAD.json: the page's Warden head geometry
 (position and index), dumped with tools/gauges/face/head_dump.cjs.
 """
