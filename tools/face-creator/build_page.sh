@@ -11,3 +11,4 @@ git show 6270139:tools/face-creator/face-creator.html > face-creator.html
 python3 apply-clean-skin.py face-creator.html
 python3 apply-blender-head.py face-creator.html blender-head/blender_head.json
 python3 apply-strands.py face-creator.html
+python3 apply-sclera-map.py face-creator.html
