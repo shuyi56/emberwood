@@ -112,3 +112,24 @@ like the photo's crisp hairline. The gauge then reads 0 + 3 bare cells (left tem
 - **No band object** is modelled yet. The hair dives into a 17 mm ring.
 - **No reference photo of a low ponytail** was measured. The tie is placed by the stylists' rules on our own head.
   Measure a photo with refmeasure when John picks a look.
+
+## The tail hung with the cheap rod solver (John 2026-12-13: "do it with our cheap solver ... for free hang first")
+
+Blender's Hair Dynamics hung the tail as a 31 x 32 mm rod standing off the back: every tail strand leaves the band
+parallel and Hair Dynamics has no hair-on-hair contact. `tools/hair/pony_hang.py` hangs it with `hang_rods.py`
+instead: the head as drawn is a fixed fill, each tail is a rod pinned at the band, hung against the head, neck and back
+(one signed field, inside by ray parity along y), and the hair's fill spreads the bundle below the tie (Goldstein,
+Warren & Ball 2012). The rest fill is calibrated to the photo: the tail 0.37 head wide 0.25 head below the tie.
+
+| fill_rest (every 8th strand) | width 55 mm below the band |
+| --- | --- |
+| 0.016 | 0.66 head |
+| 0.05 | 0.41 head |
+| 0.06 | 0.38 head (chosen) |
+| 0.12 | 0.27 head |
+
+Full run (2,014 guides, 4,000 passes, 9 min): 34 mm wide at the band, 69 at 25 mm, 84 at 55 mm, 93 at 100 mm, 107 at
+150 mm; the tail lies on the neck and back, D-shaped in section (flat against the back). Largest last step 3.9 mm, 33
+nodes in the skin, worst stretch 1.5 %. Open: the bundle spreads evenly like a broom (no locks yet).
+
+    python3 tools/hair/pony_hang.py OUT/pony-lines.npz HEADMESH BODY OUT/hang [--every 8]
