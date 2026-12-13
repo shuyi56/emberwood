@@ -629,8 +629,15 @@ def field_stage2(head, groom, out, cache, quick):
 # in the band).
 
 
+# The tail thread's pullback options, exactly (docs/hair/low-ponytail.md, "The tie on the nape": low_pony.py HEAD SETTLED
+# GROOM L --part centre --even 1.0 --tie-drop-mm 0 --tail-mm 186)
+PULL = dict(PART='centre', EVEN=1.0, TIE_DROP_MM=0.0, TAIL_MM=186.0)
+
+
 def rest_stage(head, settled, groom_total, out, cache, quick):
     import low_pony as LP
+    for k, v in PULL.items():
+        setattr(LP, k, v)
     t0 = time.time()
     P, N, ears, G, total = LP.load(head, settled, groom_total)
     roots = np.array([g[0] for g in G])
@@ -645,7 +652,7 @@ def rest_stage(head, settled, groom_total, out, cache, quick):
     lines_npz = os.path.join(os.path.dirname(os.path.abspath(settled)), 'lines.npz')
     exits = np.load(lines_npz)['exit'] if os.path.exists(lines_npz) else np.full(len(G), 35.0)
     hk = SC.arr_key(P, N, *[e[0] for e in ears]); gk = SC.arr_key(np.concatenate(Gp))
-    code = SC.module_key(LP)
+    code = SC.module_key(LP) + [sorted(PULL.items())]
     T = SC.cached(cache, 'rest-tie', (hk, gk, total_p, code), lambda: LP.stage_tie(P, N, Gp, total_p))
     lines, meta, extra = SC.cached(cache, 'rest-paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits[pull]), total_p, code),
                                    lambda: LP.stage_paths(P, N, ears, Gp, total_p, T, exits[pull]))
@@ -669,17 +676,20 @@ def rest_stage(head, settled, groom_total, out, cache, quick):
     json.dump(rep, open(os.path.join(out, 'rest.json'), 'w'), indent=1, default=float)
     np.savez_compressed(os.path.join(out, 'rest-pony-lines.npz'), P=flat, n=nn, bang_P=np.concatenate(bangs),
                         bang_n=np.array([len(b) for b in bangs]), fringe=fr)
+    # the pulled-back lines in low_pony.py's own layout, for pony_hang.py (the tail hung with the cheap rod solver)
+    np.savez_compressed(os.path.join(out, 'pony-lines.npz'), P=flat, n=nn, hold=np.array([m['hold'] for m in meta]),
+                        reach=np.array([m['reach'] for m in meta]))
     print(json.dumps(rep, indent=1, default=float))
 
 
-def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620):
+def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620, label=None, title=None, every=2):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
     from matplotlib.lines import Line2D
     st = np.r_[0, np.cumsum(nn)]
-    pulled = [flat[st[i]:st[i + 1]] for i in range(0, len(nn), 2)]
+    pulled = [flat[st[i]:st[i + 1]] for i in range(0, len(nn), every)]
     zmin = float(min(flat[:, 2].min(), min(b[:, 2].min() for b in bangs))) - 0.05
     V, F = load_skin(max(zmin, -0.9))
     ax_ = T['axis']; e1 = SF.unit(np.cross(ax_, [1.0, 0, 0])[None])[0]; e2 = np.cross(ax_, e1)
@@ -717,14 +727,47 @@ def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620):
             ax.add_collection(LineCollection(top[0], colors=top[1], linewidths=top[2], zorder=5))
         ax.set_title(nm, fontsize=9); ax.axis('off')
     fig.legend([Line2D([], [], c=DESIGN[k], lw=2) for k in ('tie', 'bangs', 'edge', 'band')],
-               ['pulled back (low_pony.py on the rest field; every 2nd guide; tail unhung)', 'bangs: the rest field as it lies',
+               [label or 'pulled back (low_pony.py on the rest field; every 2nd guide; tail unhung)', 'bangs: the rest field as it lies',
                 'the fringe section (the ponytail field\'s bang basin)', 'the tie'], loc='lower center', ncol=4, fontsize=8, frameon=False)
     b = rep['bangs']
-    fig.suptitle('Rest field, same pullback, bangs left down: %d of %d guides in the fringe; bang tips %s mm below the eye '
+    fig.suptitle(title) if title else fig.suptitle('Rest field, same pullback, bangs left down: %d of %d guides in the fringe; bang tips %s mm below the eye '
                  '(p10/50/90); band radius %.1f mm' % (b['guides'], b['of'], b['tip_below_eye_mm'], rep['tie']['radius_mm']), fontsize=9)
     fig.tight_layout(rect=(0, 0.04, 1, 0.96))
     fig.savefig(os.path.join(out, 'rest-views.png'))
     plt.close(fig)
+
+
+# --------------------------------------------------------------------------------------------- round 4: the tail
+# John 2026-12-13: "solve for the tail", "Do it exactly like how it was done by the tail thread". The tail thread's
+# chain (docs/hair/low-ponytail.md, "The tie on the nape"): low_pony.py --part centre --even 1.0 --tie-drop-mm 0
+# --tail-mm 186 (PULL above), pony_hang.py --merge (the merged rod hang), pony_envelope.py --mesh, pony_tie.py. Those
+# run as they are; this stage only draws their result with the bangs at rest, on the clay skin.
+
+
+def tail_stage(settled, rest_dir, out, quick):
+    S = np.load(settled)
+    X, n = S['X'].astype(float), S['n']
+    st = np.r_[0, np.cumsum(n)]
+    R = np.load(os.path.join(rest_dir, 'rest-pony-lines.npz'))
+    bst = np.r_[0, np.cumsum(R['bang_n'])]
+    bangs = [R['bang_P'][bst[i]:bst[i + 1]] for i in range(len(R['bang_n']))]
+    flat = X
+    rep = json.load(open(os.path.join(rest_dir, 'rest.json')))
+    T = dict(Tc=np.array(rep['tie']['centre_hh']), r_b=rep['tie']['radius_mm'] * MM,
+             axis=SF.unit(np.array([0.0, 0.156, -0.988])[None])[0])
+    tj = os.path.join(os.path.dirname(os.path.abspath(settled)), 'tie.json')
+    if os.path.exists(tj):
+        t = json.load(open(tj))
+        T = dict(Tc=np.array(t['band_centre']), r_b=t['bundle_r_mm'] * MM, axis=np.array(t['axis']))
+    sec = dict(edge=[])
+    rest_sec = os.path.join(rest_dir, 'rest-pony-lines.npz')
+    os.makedirs(out, exist_ok=True)
+    hj = os.path.join(os.path.dirname(os.path.abspath(settled)), '..', os.path.basename(os.path.dirname(os.path.abspath(settled))), 'hang.json')
+    every = 1 if len(n) < 600 else 2
+    draw_rest(flat, n, sec, bangs, T, rep, out, quick, every=every,
+              label='pulled back and the tail hung (pony_hang.py --merge, the tail thread\'s chain)%s' % ('' if every == 1 else '; every 2nd strand'),
+              title='Low ponytail, bangs left down at rest, tail solved with the merged rod hang (%d strands drawn)' % len(n[::every]))
+    os.replace(os.path.join(out, 'rest-views.png'), os.path.join(out, 'tail-views.png'))
 
 
 def main():
@@ -732,6 +775,8 @@ def main():
     head, groom, out = a[0], a[1], a[2]
     quick = '--quick' in a
     stage = a[a.index('--stage') + 1] if '--stage' in a else 'section'
+    if stage == 'tail':                    # SETTLED.npz REST_DIR OUT --stage tail (draws the hung tail with the bangs)
+        return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'rest':                    # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest
         out = a[3]
         cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')

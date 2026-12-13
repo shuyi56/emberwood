@@ -76,7 +76,8 @@ def load_meshes(headmesh, body):
     parts = [(np.array(o['p'], float).reshape(-1, 3), np.array(o['f'], int).reshape(-1, 3)) for o in d['parts']]
     B = np.load(body)
     V = B['body_v'] / M_PER_HH; F = B['body_f']
-    T = np.r_[F[:, [0, 1, 2]], F[:, [0, 2, 3]]]
+    # quads (the old curtain-bangs body.npz) or triangles (the one mannequin's body-mesh.npz, tools/mannequin)
+    T = F if F.shape[1] == 3 else np.r_[F[:, [0, 1, 2]], F[:, [0, 2, 3]]]
     return [parts[0], (V, T)]
 
 
