@@ -73,6 +73,8 @@ PART_TURN_MM = 60.0               # DRAFT: the hair turns from the part's comb t
 PART_FADE_Y = (0.0, 0.25)         # CREATOR (standard profile PART_BACK, widened): the part's fan fades out behind the crown
 EAR = 'over'                      # STYLE: 'over' the ear's top covered; 'behind' tucked behind the ear (Aveda: "tuck the
                                   # front sections behind the ears"), the whole ear showing
+EAR_TUCK_DRAPE_MM = 30.0          # DRAFT: a tucked line rises over the ear's top over this length (12 mm left a V in front
+                                  # of the ear: the line ran into the ear's front and was pushed up there)
 EAR_TUCK_MM = 2.0                 # DRAFT: tucked hair's clearance from the ear's attachment
 TIE_DROP_MM = 0.0                 # MEASURED for the photo: the tie below the nape hairline (it reads 0.2 head below the
                                   # earlobe along the head's axis, +-0.05: 61 mm below our hairline)
@@ -310,7 +312,7 @@ def arc_lines(P, R, T0, c, at, depth):
             def moved(sh):
                 Q, _ = at(S0 + sh[:, None] * up - c)
                 return Q
-            k = max(int(EAR_DRAPE_MM / STEP_MM), 1)
+            k = max(int(EAR_TUCK_DRAPE_MM / STEP_MM), 1)
             for it in range(5):
                 for _ in range(70):
                     bad = depth(moved(sh)) > -EAR_TUCK_MM * MM
@@ -428,7 +430,7 @@ def main():
     T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, TIE_DROP_MM, SC.src_key(inspect.getsource(stage_tie))),
                   lambda: stage_tie(P, N, G, total))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
-                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM,
+                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_TUCK_DRAPE_MM,
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
