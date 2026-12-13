@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.jo
 import skin_density as SKD
 
 MARK = '/* @@SKIN_DENSITY@@ */'; END = '/* @@SKIN_DENSITY end@@ */'
-SKIN = '/mnt/project-files/face-sculpt-study/cache/skull-build/skin_209eaf1fc7fc.npz'
+SKIN = '/mnt/project-files/face-sculpt-study/cache/skull-build/skin_4a2f02d8a788.npz'      # (skull_build's skin stage: its V; the guide head's shape at that build)
 UV = '/tmp/wf/fc/paint/skin_uv.json'
 GW = 320      # grid width; height from the texture's aspect (TH = 1.13 TW)
 
@@ -30,7 +30,7 @@ def ratio_grid(skin, uvf):
     import tissue_sdf as TS, skull_landmarks as SL
     s = np.load(skin); u = json.load(open(uvf)); n = u['n']; uv = np.array(u['uv'], float).reshape(-1, 2)
     V = np.asarray(s['V'], float)[:n]; col = np.asarray(s['col'], float)[:n]; col = col / 255.0 if col.max() > 1.5 else col
-    ec = TS.eyeballs(SL.landmarks()[0])[1]; new, _ = SKD.correct(V, col, ec)
+    ec = TS.eyeballs(SL.landmarks()[0])[1]; Fs = np.asarray(s['F']); Fs = Fs[(Fs < n).all(1)]; new, _ = SKD.correct(V, col, ec, F=Fs)
     r = np.clip(np.clip(new, 1e-3, 1) / np.clip(col, 1e-3, 1), 0.6, 1.4)
     front = SKD.frame(V, ec)[:, 2] > -40.0      # (the projection is from the front: the back of the head lands on the same pixels)
     GH = round(GW * 1.13); x = uv[:, 0] * GW; y = ((1 - uv[:, 1]) if u['flipY'] else uv[:, 1]) * GH

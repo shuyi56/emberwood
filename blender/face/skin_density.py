@@ -68,7 +68,40 @@ def measure(V, col, ec, front_z=-40.0):
     return {k: (Lb[ok] * W[k][ok, None]).sum(0) / W[k][ok].sum() for k in REGIONS}
 
 
-def correct(V, col, ec, report=None):
+# The inner orbit's hollow, shaded (John 2026-12-12: "hide some of the awkward lines on the face creator mesh with a good
+# shadow tone"; "the triangle ones where the eye meets the nose"). The skin between the inner corner of the eye and the
+# nose is a hollow; the lid crease, the lower lid's groove and the nose's side meet there in a small triangle of flat
+# planes, and each plane's edge catches the light as a line. Real skin there is darker and a little violet (the inner
+# zone of the lower lid against the cheek, L* -23.7, a* +1.0, b* -1.8: PMC6927230; halved for L* as the lids above,
+# EXPERIMENTAL, since the render adds its own shade). The shade follows the hollow's depth, not its facets: the
+# cavity (how far the skin lies below a heavily smoothed copy of itself, CAV_SMOOTH) is itself smooth, so the darkening
+# is one gradient that the facet lines sit inside, and the lines lose their contrast.
+HOLLOW = dict(target=(-11.85, 1.0, -1.8), cav_full=4.0, x=(-24.0, -6.0, 4.0), y=(-4.0, 12.0, 4.0))      # (y from -4: below it the lower lid's own inner zone, lid_inner, already holds that shade)      # x, y: eye frame, (from, to, fade) mm
+CAV_SMOOTH = 300.0
+
+
+def cavity(V, F):
+    """mm the skin lies below its heavily smoothed self (+ in a hollow), per vertex"""
+    from scipy.sparse import coo_matrix, diags, identity
+    from scipy.sparse.linalg import spsolve
+    n = len(V); e = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]; e = np.r_[e, e[:, ::-1]]
+    A = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)).tocsr(); A.data[:] = 1.0
+    deg = np.asarray(A.sum(1)).ravel(); L = diags(1.0 / np.maximum(deg, 1)) @ A - diags((deg > 0).astype(float))
+    Vs = spsolve((identity(n) - CAV_SMOOTH * L).tocsc(), V)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); N = np.zeros_like(V)
+    for t in range(3): np.add.at(N, F[:, t], fn)
+    N /= np.linalg.norm(N, axis=1)[:, None].clip(1e-9); return ((Vs - V) * N).sum(1)
+
+
+def hollow_shift(V, F, ec):
+    P = frame(V, ec); h = HOLLOW
+    def band(v, a, b, f): return np.clip((v - (a - f)) / f, 0, 1) * np.clip(((b + f) - v) / f, 0, 1)
+    w = band(P[:, 0], *h['x']) * band(P[:, 1], *h['y']) * (P[:, 2] > -10)
+    c = np.clip(cavity(V, F) / h['cav_full'], 0, 1); c = c * c * (3 - 2 * c)
+    return (w * c)[:, None] * np.array(h['target'])[None]
+
+
+def correct(V, col, ec, report=None, F=None):
     """col: sRGB 0..1 per vertex. Returns the corrected paint and the per-vertex shift (dL, da, db)"""
     P = frame(V, ec); Lb = lab(col); m = measure(V, col, ec); W = weights(P)
     tgt = {k: REGIONS[k][2] for k in REGIONS}
@@ -83,6 +116,7 @@ def correct(V, col, ec, report=None):
     for k in REGIONS: num += W[k][:, None] * np.array(shift[k])[None]; den += W[k]
     d = num / den[:, None]
     if report is not None: report.update(before={k: [round(float(v), 1) for v in m[k]] for k in REGIONS}, shift={k: [round(v, 1) for v in shift[k]] for k in REGIONS})
+    if F is not None: d = d + hollow_shift(V, np.asarray(F), ec)      # (the inner orbit's hollow: needs the faces)
     return unlab(Lb + d), d
 
 

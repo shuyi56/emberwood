@@ -343,7 +343,7 @@ def scene(bone, eye, skin=None, colour=False):
             pc = np.asarray(skin['col'], float); pc = pc / 255.0 if pc.max() > 1.5 else pc
             rs = {}; pc = SKD.despeckle(skin['V'], skin['F'], pc, TS.eyeballs(SL.landmarks()[0])[1], rs); print('skull_build: skin specks cleared', rs.get('specks'), flush=True)      # (smooth skin only, John 2026-12-11)
             if not args.no_skin_density:      # (the regional reds and blues moved to the measured differences: skin_density.py, John 2026-12-12)
-                pc, _ = SKD.correct(np.asarray(skin['V'], float), pc, TS.eyeballs(SL.landmarks()[0])[1]); print('skull_build: skin density corrected', flush=True)
+                pc, _ = SKD.correct(np.asarray(skin['V'], float), pc, TS.eyeballs(SL.landmarks()[0])[1], F=np.asarray(skin['F'])); print('skull_build: skin density corrected', flush=True)
             set_vcol(ob, lin(pc)); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (the creator's bare skin paint, subsurface 0.15)
         else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
