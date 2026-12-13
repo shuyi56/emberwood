@@ -53,7 +53,7 @@ WISP_CURVES = 150        # pony_wisps_fan.py: 3 wisps x 25 hairs x 2 sides
 WISP_HAIRS = 25
 MID_SHARE = 0.4          # hair_layers.MID_SHARE (DRAFT there): the inner layer's share of the strands
 SUB_CLUMP_MM = 4.5       # the Blender sub-clump (Clump 4.5 mm at 0.45, docs/hair/low-ponytail.md)
-RIBBON = os.environ.get('RIBBON', '1') == '1'
+RIBBON = os.environ.get('RIBBON', '0') == '1'   # off: John 2026-12-13 "it has to be strand by strand" (ribbons were the wrong reading)
 RIBBON_BINS = 24         # DRAFT: lock sections along the hair (about 15 to 20 mm each on the tail)
 RIBBON_TWIST = 0.2       # DRAFT: rad, the per-strand twist inside a ribbon (the page's STRAND_TWIST 0.7 gave streaks)
 LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.4'))
@@ -102,7 +102,11 @@ def main():
     a = sys.argv[1:]
     hair, tie, guides, capsrc, out = a[:5]
     opt = lambda k, d: type(d)(a[a.index(k) + 1]) if k in a else d
-    hps = opt('--hairs-per-strand', 5.0)
+    # the drawn width: one hair per curve, as Blender draws them (pony_render.py: 0.04 mm radius, 0.08 mm). The page
+    # draws a top strand hairs_per_strand x HAIR_MM 0.07 x FUZZ_W 2.0 wide, so 0.08 / (0.07 x 2.0) = 0.57. At 5 the
+    # top strands were 0.70 mm (9x Blender's) and the inner layer 1.05 mm (13x): every curve read as a ribbon
+    # (John 2026-12-13, "it has to be strand by strand")
+    hps = opt('--hairs-per-strand', 0.08 / (0.07 * 2.0))
     # the hair the occlusion and depth are baked from: what the Blender render draws, one hair per curve at 0.08 mm
     # (pony_render.py: 0.04 mm radius) against the page's HAIR_MM 0.07, so 1.14 hairs. Baked with the drawn ribbons'
     # 5 hairs, the tail (20,109 curves in a 32 mm bundle) blocked 4.4x the light it does in Blender: key light reached
