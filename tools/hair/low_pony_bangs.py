@@ -408,6 +408,217 @@ def field_stage(head, groom, out, cache, quick, style):
     print(json.dumps(G, indent=1, default=float))
 
 
+# --------------------------------------------------------------------------------------------- round 2: the field's section
+# John 2026-12-13: "Use the existing ponytail field as a guide get rid of this old skull". The ponytail field
+# (ponytail_flow.py, hair-rebuild/ponytail-flow/field6) already parts the fringe off as its own basin: roots within
+# BANG_TH of the front and BANG_DEPTH_MM behind the hairline, front half. Its bangs were solved with bangs_flow's curtain
+# set, fitted to that field's photo. Round 2 takes both as they are, and draws on the one mannequin's skin mesh
+# (tools/mannequin, skin.npz) as clay instead of the head's point export.
+SKIN = '/mnt/project-files/mannequin/skin.npz'
+M_PER_HH = 0.219
+
+
+def field_section(head, roots):
+    """ponytail_flow.build's bang basin on our roots: |theta| < BANG_TH, inside the hairline by less than
+    BANG_DEPTH_MM (scalp_field.build's distance), front half. Also the section's edge on the skin, for drawing."""
+    import ponytail_flow as PF
+    surf = SF.Surface(SF.load_head(head))
+    L = SF.landmarks(surf)
+    hl, _ = SF.make_hairline(L)
+
+    def inside_mm(X):
+        U = SF.unit(X - SF.CENTRE)
+        N = surf.normals(U)
+        slope = np.sqrt(np.clip(1 - N[:, 2] ** 2, 0.05, 1))
+        return np.maximum(X[:, 2] - hl(SF.theta(X)), 0) / slope / MM
+    th = SF.theta(roots)
+    ins = inside_mm(roots)
+    mask = (np.abs(th) < PF.BANG_TH) & (ins < PF.BANG_DEPTH_MM) & (roots[:, 1] < 0)
+    # the edge: along each meridian, from the hairline up to BANG_DEPTH_MM inside it
+    e = np.linspace(-0.3, 1.5, 900)
+    back = []
+    for t in np.linspace(-PF.BANG_TH, PF.BANG_TH, 61):
+        Q = surf.point(SF.unit(np.c_[np.sin(t) * np.cos(e), -np.cos(t) * np.cos(e), np.sin(e)]))
+        Q = Q[Q[:, 1] < 0]
+        iq = inside_mm(Q)
+        on = np.where((Q[:, 2] > hl(np.array([t]))[0]) & (iq < PF.BANG_DEPTH_MM))[0]
+        back.append((Q[on[0]], Q[on[-1]]) if len(on) else None)
+    edge = [np.array([b[1] for b in back if b is not None])]
+    for side in (0, -1):
+        b = [q for q in back if q is not None][side]
+        edge.append(np.array([b[0] + (b[1] - b[0]) * f for f in np.linspace(0, 1, 20)]))
+    return dict(mask=mask, edge=edge, bang_th=PF.BANG_TH, depth_mm=PF.BANG_DEPTH_MM)
+
+
+def clay(V, F, yaw, pitch, size, box):
+    """The skin as flat clay: a z-buffer rasteriser (per triangle, barycentric tests over its pixel box, all triangles
+    at once per pixel offset), smooth vertex normals, a key from the upper left, as the field's own views light it.
+    Returns (rgb uint8, depth, to_px)."""
+    x, v, d = project(V, yaw, pitch)
+    (u0, u1), (v0, v1) = box
+    s = (size - 1) / max(u1 - u0, v1 - v0)
+    W, H = int((u1 - u0) * s) + 1, int((v1 - v0) * s) + 1
+    px, py = (x - u0) * s, (v1 - v) * s
+    FN = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    VN = np.zeros_like(V)
+    for k in range(3):
+        np.add.at(VN, F[:, k], FN)
+    VN = SF.unit(VN)
+    zb = np.full((H, W), np.inf)
+    nb = np.zeros((H, W, 3))
+    ax, ay, bx, by, cx, cy = px[F[:, 0]], py[F[:, 0]], px[F[:, 1]], py[F[:, 1]], px[F[:, 2]], py[F[:, 2]]
+    den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+    ok = np.abs(den) > 1e-9
+    x0 = np.floor(np.minimum(np.minimum(ax, bx), cx)).astype(int)
+    y0 = np.floor(np.minimum(np.minimum(ay, by), cy)).astype(int)
+    span = np.ceil(np.maximum(np.maximum(ax, bx), cx)).astype(int) - x0
+    spanY = np.ceil(np.maximum(np.maximum(ay, by), cy)).astype(int) - y0
+    big = np.maximum(span, spanY)
+    m = min(int(np.percentile(big[ok], 99.9)) + 1, 24)
+    for dx in range(m + 1):
+        for dy in range(m + 1):
+            X = x0 + dx + 0.5; Y = y0 + dy + 0.5
+            l1 = ((by - cy) * (X - cx) + (cx - bx) * (Y - cy)) / np.where(ok, den, 1)
+            l2 = ((cy - ay) * (X - cx) + (ax - cx) * (Y - cy)) / np.where(ok, den, 1)
+            l3 = 1 - l1 - l2
+            k = ok & (l1 >= -1e-6) & (l2 >= -1e-6) & (l3 >= -1e-6) & (X >= 0) & (X < W) & (Y >= 0) & (Y < H)
+            if not k.any():
+                continue
+            ix, iy = (X[k]).astype(int), (Y[k]).astype(int)
+            z = l1[k] * d[F[k, 0]] + l2[k] * d[F[k, 1]] + l3[k] * d[F[k, 2]]
+            n = l1[k, None] * VN[F[k, 0]] + l2[k, None] * VN[F[k, 1]] + l3[k, None] * VN[F[k, 2]]
+            o = np.lexsort((z, iy * W + ix))
+            lin = (iy * W + ix)[o]
+            first = np.r_[True, lin[1:] != lin[:-1]]
+            lin, z, n = lin[first], z[o][first], n[o][first]
+            cur = zb.ravel()[lin]
+            w = z < cur
+            zb.ravel()[lin[w]] = z[w]
+            nb.reshape(-1, 3)[lin[w]] = n[w]
+    cy_, sy_, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
+    cam = np.array([sy_ * cp, -cy_ * cp, sp])
+    right = np.array([cy_, sy_, 0.0])
+    up = np.cross(right, -cam)
+    Lk = SF.unit((cam + 0.55 * up - 0.45 * right)[None])[0]
+    nn = SF.unit(nb.reshape(-1, 3) + 1e-12)
+    nn = nn * np.where((nn @ cam) < 0, -1.0, 1.0)[:, None]          # (normals of either winding face the camera)
+    lam = np.clip(nn @ Lk, 0, 1).reshape(H, W)
+    sh = 0.45 + 0.55 * lam
+    img = np.full((H, W, 3), 0.93)
+    hit = np.isfinite(zb)
+    img[hit] = (sh[hit, None] * np.array([0.93, 0.91, 0.88]))
+    to_px = lambda P: ((project(P, yaw, pitch)[0] - u0) * s, (v1 - project(P, yaw, pitch)[1]) * s, project(P, yaw, pitch)[2])
+    return (img * 255).astype(np.uint8), zb, to_px
+
+
+def load_skin(zmin):
+    z = np.load(SKIN)
+    V = z['V'] / M_PER_HH
+    F = z['F']
+    keep = (V[F][:, :, 2].min(1) > zmin)
+    return V, F[keep]
+
+
+DESIGN = {'tie': '#2f6fb3', 'bangs': '#e8822a', 'edge': '#7a1020', 'band': '#c8102e'}
+
+
+def draw_field2(roots, P, n, sec, lines, G, out, quick, size=620):
+    """The field as the ponytail field draws it: lines only over the clay skin, a flat colour per design element."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+    st = np.r_[0, np.cumsum(n)]
+    fr = sec['mask']
+    zmin = float(P[:, 2].min()) - 0.05
+    V, F = load_skin(max(zmin, -0.9))
+    names = ['front', 'three-quarter', 'side', 'back'] if quick else ['front', 'three-quarter', 'side', 'back', 'top']
+    keep = np.where(~fr)[0][::10]
+    pulled = [P[st[i]:st[i + 1]].astype(float) for i in keep]
+    ring = TIE_C + TIE_R * np.c_[np.cos(np.linspace(0, 2 * np.pi, 80)), np.zeros(80), np.sin(np.linspace(0, 2 * np.pi, 80))]
+    tn = SF.unit(np.array([0.0, 0.23186517627301453, -0.9727479324223126])[None])[0]
+    a1 = SF.unit(np.cross(tn, [1.0, 0, 0])[None])[0]
+    ring = TIE_C + TIE_R * (np.cos(np.linspace(0, 2 * np.pi, 80))[:, None] * np.array([1.0, 0, 0]) +
+                            np.sin(np.linspace(0, 2 * np.pi, 80))[:, None] * a1)
+    fig, axs = plt.subplots(1, len(names), figsize=(4.0 * len(names), 6.4), dpi=130)
+    for ax, nm in zip(axs, names):
+        yaw, pitch = VIEWS[nm]
+        allp = np.concatenate(pulled[::5] + [V[::50]])
+        x, v, _ = project(allp, yaw, pitch)
+        box = ((x.min() - 0.03, x.max() + 0.03), (max(v.min(), zmin) - 0.03, v.max() + 0.03))
+        img, zb, to_px = clay(V, F, yaw, pitch, size, box)
+        Hh, Ww = zb.shape
+        ax.imshow(img, interpolation='lanczos')
+
+        def add(pl, col, lw, segs):
+            for p in pl:
+                qx, qy, qd = to_px(p)
+                ix, iy = np.clip(qx.astype(int), 0, Ww - 1), np.clip(qy.astype(int), 0, Hh - 1)
+                vis = qd <= zb[iy, ix] + 0.006
+                ok = np.where(vis[:-1] & vis[1:])[0]
+                if len(ok):
+                    segs[0].extend(np.stack([np.c_[qx[ok], qy[ok]], np.c_[qx[ok + 1], qy[ok + 1]]], 1))
+                    segs[1].extend([col] * len(ok)); segs[2].extend([lw] * len(ok))
+                    segs[3].extend(0.5 * (qd[ok] + qd[ok + 1]))
+        segs = ([], [], [], [])
+        add(pulled, DESIGN['tie'], 0.45, segs)
+        add(lines[::3], DESIGN['bangs'], 0.5, segs)
+        o = np.argsort(-np.array(segs[3]))
+        ax.add_collection(LineCollection([segs[0][j] for j in o], colors=[segs[1][j] for j in o],
+                                         linewidths=[segs[2][j] for j in o]))
+        top = ([], [], [], [])                       # the section's edge and the tie, drawn over the hair
+        add([e * 1.01 + SF.CENTRE * -0.01 for e in sec['edge']], DESIGN['edge'], 1.6, top)
+        add([ring], DESIGN['band'], 1.8, top)
+        if top[0]:
+            ax.add_collection(LineCollection(top[0], colors=top[1], linewidths=top[2], zorder=5))
+        ax.set_title(nm, fontsize=9); ax.axis('off')
+    from matplotlib.lines import Line2D
+    fig.legend([Line2D([], [], c=DESIGN[k], lw=2) for k in ('tie', 'bangs', 'edge', 'band')],
+               ['pulled back to the tie (every 10th strand)', 'bangs (own basin, solved; every 3rd line)',
+                'the fringe section\'s edge (the ponytail field\'s bang basin)', 'the tie'],
+               loc='lower center', ncol=4, fontsize=8, frameon=False)
+    fig.suptitle('Low ponytail with the bangs left down: field lines only, on the mannequin\'s clay skin.  '
+                 'curl over bound %d of %d, order swaps %d, stagnation min %.2f' %
+                 (G['curl_over'], G['fringe_roots'], G['order_swaps'], G['stagnation_min']), fontsize=9)
+    fig.tight_layout(rect=(0, 0.04, 1, 0.96))
+    fig.savefig(os.path.join(out, 'field-views.png'))
+    plt.close(fig)
+
+
+def field_stage2(head, groom, out, cache, quick):
+    """Round 2: the ponytail field's bang basin and its curtain bangs, on the mannequin's clay skin."""
+    import bangs_flow as BF
+    t0 = time.time()
+    P, n = SC.cached(cache, 'groom', (SC.file_key(__file__), os.path.getsize(groom), int(os.path.getmtime(groom))),
+                     lambda: (lambda q: (q['P'].astype(np.float32), q['n']))(np.load(groom)), keep=1)
+    roots = P[np.r_[0, np.cumsum(n)[:-1]]].astype(float)
+    hkey = (os.path.getsize(head), int(os.path.getmtime(head)))
+    import ponytail_flow as PF
+    sec = SC.cached(cache, 'field-section', (hkey, SC.arr_key(roots), SC.module_key(SF), SC.fn_key(field_section),
+                                             PF.BANG_TH, PF.BANG_DEPTH_MM), lambda: field_section(head, roots))
+    fr = sec['mask']
+    prm = dict(BF.PRESETS['curtain'])
+    SFL = SC.cached(cache, 'side-flow', (SC.arr_key(P[::97], n), SC.arr_key(fr), SC.fn_key(side_flow), TIE_R, RING_MM),
+                    lambda: side_flow(P, n, fr))
+    B = field_setup(head, roots[fr])
+    key = (hkey, SC.arr_key(roots[fr]), SC.arr_key(SFL['P'][::50]), sorted(prm.items()), SC.module_key(BF),
+           SC.fn_key(field_setup), 'curtain-as-is')
+    S = SC.cached(cache, 'bang-lines', key, lambda: BF.trace(B, SFL, np.arange(fr.sum()), prm)[:2], keep=4)
+    lines, stag = S
+    ends = dict(edge_above_eye=prm['edge_above_eye'], side_below_eye=prm['side_below_eye'],
+                side_x=float(BF.side_end_point(prm)[0]) if BF.side_end_point(prm) is not None else 0.3)
+    G = field_gauges(B, SFL, lines, stag, prm, ends)
+    G['parameters'] = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in prm.items()}
+    G['fringe_roots'] = int(fr.sum())
+    G['section'] = dict(bang_th=sec['bang_th'], depth_mm=sec['depth_mm'])
+    SC.cached(None, 'draw-clay', None, lambda: draw_field2(roots, P, n, sec, lines, G, out, quick))
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'field.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'bang-lines.npz'), lines=np.array([BF.PF_pad(l) for l in lines]),
+                        strand=np.where(fr)[0])
+    print(json.dumps(G, indent=1, default=float))
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
@@ -415,6 +626,8 @@ def main():
     stage = a[a.index('--stage') + 1] if '--stage' in a else 'section'
     cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')
     os.makedirs(out, exist_ok=True)
+    if stage == 'field2':
+        return field_stage2(head, groom, out, cache, quick)
     if stage == 'field':
         return field_stage(head, groom, out, cache, quick, a[a.index('--creator') + 1])
     t0 = time.time()
