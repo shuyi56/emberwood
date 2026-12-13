@@ -380,18 +380,24 @@ def bake_light(S, n_head):
     for o in bpy.context.view_layer.objects: o.select_set(False)
     ob.select_set(True); bpy.context.view_layer.objects.active = ob
     sc.cycles.samples = args.bake_samples; sc.render.bake.target = 'VERTEX_COLORS'
-    suns = [o for o in sc.objects if o.type == 'LIGHT']
+    suns = [o for o in sc.objects if o.type == 'LIGHT']; bg = sc.world.node_tree.nodes['Background'].inputs[1]; wE = bg.default_value
     out = {}
-    for name, typ, filt, hide in (('indirect', 'DIFFUSE', {'INDIRECT'}, False), ('world', 'DIFFUSE', {'DIRECT'}, True), ('ao', 'AO', set(), False)):
+    # (the INDIRECT filter alone baked nothing in 0.1 s on render #492, so the bounces are taken as the whole diffuse
+    # light less the suns' direct light: total with every light, then the suns' direct with the world switched off)
+    for name, filt, world_on in (('total', {'DIRECT', 'INDIRECT'}, True), ('sun_direct', {'DIRECT'}, False)):
         a = me.color_attributes.new('bake_' + name, 'FLOAT_COLOR', 'POINT'); me.color_attributes.active_color = a
-        for o in suns: o.hide_render = hide
-        t = time.time()
-        if filt: bpy.ops.object.bake(type=typ, pass_filter=filt, target='VERTEX_COLORS')
-        else: bpy.ops.object.bake(type=typ, target='VERTEX_COLORS')
-        v = np.zeros(len(me.vertices) * 4, np.float32); me.color_attributes['bake_' + name].data.foreach_get('color', v)
-        out[name] = v.reshape(-1, 4)[:, :3].copy(); print('skull_build: baked', name, round(time.time() - t, 1), 's', flush=True)
-    for o in suns: o.hide_render = False
-    out['amb'] = out['indirect'] + out['world']; out['n_head'] = np.int64(n_head)
+        bg.default_value = wE if world_on else 0.0
+        t = time.time(); v = np.zeros(len(me.vertices) * 4, np.float32)
+        for attempt in range(2):      # (a second try if the first comes back empty, as the first bake of #492 did)
+            r = bpy.ops.object.bake(type='DIFFUSE', pass_filter=filt, target='VERTEX_COLORS')
+            me.color_attributes['bake_' + name].data.foreach_get('color', v)
+            if v.any(): break
+            print('skull_build: bake', name, r, 'came back empty, again', flush=True)
+        out[name] = v.reshape(-1, 4)[:, :3].copy()
+        print('skull_build: baked', name, r, round(time.time() - t, 1), 's, median', float(np.median(out[name])), flush=True)
+        if not out[name].any(): raise RuntimeError('bake %s came back empty' % name)
+    bg.default_value = wE
+    out['amb'] = np.maximum(out['total'] - out['sun_direct'], 0.0); out['n_head'] = np.int64(n_head)
     out['key_energy'] = np.float64(3.0)
     return out
 

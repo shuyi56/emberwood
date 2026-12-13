@@ -4,6 +4,7 @@
 # 1. the page of commit 6270139, the version the Blender head was built from (its Warden is the guide head, vertex for vertex);
 # 2. clean skin: no dirt, oil, spots or pore mottling by default (apply-clean-skin.py);
 # 3. the Blender head under every face, and the studio light (apply-blender-head.py, table blender-head/blender_head.json).
+# Blender's ambient light baked per vertex: python3 apply-light-bake.py table LIGHT_BAKE.npz blender-head/light_bake.json (skull_build.py --bake-light).
 # With GUIDE_FACE.npz (python3 blender/face/guide_face.py SKULL_DIR OUT) the table is rewritten from it first.
 set -e; cd "$(dirname "$0")"
 [ -n "$1" ] && python3 blender_head.py "$1" blender-head/blender_head.json
@@ -14,6 +15,6 @@ python3 apply-strands.py face-creator.html
 python3 apply-sclera-map.py face-creator.html
 python3 apply-shadow-tone.py face-creator.html
 python3 apply-cavity-shade.py face-creator.html
-python3 apply-skin-bounce.py face-creator.html
+python3 apply-light-bake.py apply face-creator.html blender-head/light_bake.json      # (replaces the uniform skin bounce, rejection 693)
 python3 apply-skin-density.py face-creator.html
 python3 apply-warden-liner.py face-creator.html
