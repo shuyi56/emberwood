@@ -37,6 +37,9 @@ ap.add_argument('--sub-relax', type=int, default=4, help='relax rounds on the su
 ap.add_argument('--levels', type=int, default=2, help='Catmull-Clark levels on the cage')
 ap.add_argument('--relax', type=int, default=12, help='relax and project rounds (Botsch, Kobbelt 2004)')
 ap.add_argument('--lid-rows', action='store_true', help='EXPERIMENTAL, off: hold the cage row by each lid on the anterior lid edge and re-space the strip rows (o27, o28: no gain on the eye sliders)')
+ap.add_argument('--body', default=None, help="MakeHuman's whole body fitted onto the Blender body (the mannequin thread's mh-body.npz: V mm in its frame, Q on MakeHuman's 'body' group in base.obj order): wrap MakeHuman whole, the head onto ours, the body onto that fit, the skull base and neck free")
+ap.add_argument('--fit', default=None, help='the mannequin fit (nape cache fit-*.pkl: c, s, t, mm_per_unit) that places our head in the body fit frame')
+ap.add_argument('--b2page', default='/tmp/mo/b2page.npz')
 ap.add_argument('--alphas', default='60,30,15,8,4,2,1', help='stiffness steps (Amberg 2007)')
 args = ap.parse_args() if __name__ == '__main__' else None
 if args:
@@ -126,8 +129,9 @@ def load_mh(path, neck_cut):
     # a mouth slit along the lip contact line and an opening at each lid margin, as game heads do)
     C = V[F].mean(1); drop = set()
     mid = np.where((np.abs(C[:, 0]) < 3) & (C[:, 1] > ey - 80) & (C[:, 1] < ey - 30) & (C[:, 2] > 50))[0]; seed = mid[np.argmin(C[mid, 2])]
-    box = np.where((C[:, 1] < ey - 20) & (C[:, 2] > 20))[0]
-    T = np.r_[F[:, [0, 1, 2]], F[:, [0, 2, 3]]]; occ = np.zeros(len(F)); occ[box] = occlusion(V, T, C[box] + 0.2 * np.array([0, 0, 1]))
+    hd = C[:, 1] > ey - 175      # (the head and neck only: with MakeHuman whole the body is no part of the mouth)
+    box = np.where((C[:, 1] < ey - 20) & (C[:, 2] > 20) & hd)[0]
+    T = np.r_[F[hd][:, [0, 1, 2]], F[hd][:, [0, 2, 3]]]; occ = np.zeros(len(F)); occ[box] = occlusion(V, T, C[box] + 0.2 * np.array([0, 0, 1]))
     drop |= face_flood(F, C, seed, lambda f: occ[f] >= MOUTH_OCC)
     for c in eyes:
         near = np.where(np.linalg.norm(C - c, axis=1) < 20)[0]; seed = near[np.argmin(C[near, 2])]
@@ -314,7 +318,60 @@ def similarity(A, B):
     R = U @ D @ Vt; s = (S * np.diag(D)).sum() / (X ** 2).sum(); return s, R, mb - s * ma @ R
 
 
-def nicp(S, T, L, alphas):
+# MakeHuman whole (--body): the head is laid on ours above the head cut, the body is held on the mannequin thread's fit
+# of MakeHuman onto the Blender body below the neck base, and between the two the skull base and neck keep MakeHuman's
+# own shape under the NICP stiffness (John 2026-12-13, on the mannequin thread's card: "One mesh: wrap onto whole
+# MakeHuman"; rejections 697 to 704, the stitched nape). Our head, measured on its midline (skin cache, x within 2 mm):
+# crown y 120.8, menton about y -95 (the chin's underside turns into the throat between y -90 and -100), so a head
+# height HH of 215.8 mm, chin to crown (the creator's head is 219 mm, NOSE_LIFE.head_h).
+MENTON_Y, HH_MM = -95.0, 215.8
+# The head cut, the mannequin thread's (mh_body.py MH_HEAD_CUT_FRONT and _BACK, in HH from the chin: back 0.42 HH up,
+# front 0.05 HH under the chin), above the band where our head's back drops straight to its stump (on our midline the
+# back turns in from z -92 at y 35 to z -60 at y -40, then drops straight to y -130). A line in the midline plane through
+# (y, z) = back (-95 + 0.42 HH, -84: the back of the head at that height) and front (-95 - 0.05 HH, 40: the throat).
+HEAD_CUT_BACK, HEAD_CUT_FRONT = (MENTON_Y + 0.42 * HH_MM, -84.0), (MENTON_Y - 0.05 * HH_MM, 40.0)
+# The body is held on the fit below the neck base: the Blender rig's NeckBase joint, 65 mm (0.30 HH) under the chin, at
+# the clavicles (the mannequin thread's measure). Its skin was built for the old Blender head, so the neck above it is
+# left to MakeHuman's own shape.
+NECK_BASE_Y = MENTON_Y - 65.0
+BODY = 7           # point label: MakeHuman's own skull base, neck and body below the head cut, left where the NICP put it
+#                    (not laid on our head skin). Carried down the subdivision like a tuck label, so it stays put there.
+PAGE_HH = 8.6      # the creator page's head-height unit (tools/mannequin/nape.py)
+
+
+def above_head_cut(V):
+    (yb, zb), (yf, zf) = HEAD_CUT_BACK, HEAD_CUT_FRONT
+    return V[:, 1] > yb + (V[:, 2] - zb) * (yf - yb) / (zf - zb)
+
+
+def body_frame(b2page, fit):
+    """our head frame (Blender mm) to the mannequin's body frame (mm, z up, facing -y) and back, as mh_body.py places our
+    head: page = s (V - mb) R + mw, head heights = (x, -z, y) / PAGE_HH, body = ((H - c) s + t) mm"""
+    import pickle
+    b = dict(np.load(b2page)); F = pickle.load(open(fit, 'rb')); c = np.array(F['c']); t = np.array(F['t']); sf = float(F['s']); mm = float(F['mm_per_unit'])
+    def to_body(V):
+        P = float(b['s']) * (V - b['mb']) @ b['R'] + b['mw']; H = np.c_[P[:, 0], -P[:, 2], P[:, 1]] / PAGE_HH; return ((H - c) * sf + t) * mm
+    def to_ours(X):
+        H = (X / mm - t) / sf + c; P = np.c_[H[:, 0], H[:, 2], -H[:, 1]] * PAGE_HH; return (P - b['mw']) @ np.asarray(b['R']).T / float(b['s']) + b['mb']
+    return to_body, to_ours
+
+
+def body_targets(mh_path, Vsrc, body_path, to_ours):
+    """the source points below the neck base and their places on the body fit, in our frame (the fit's points are
+    MakeHuman's 'body' group vertices in base.obj order, so each source point has its own)"""
+    V = np.array([[float(x) for x in ln.split()[1:4]] for ln in open(mh_path) if ln.startswith('v ')]) * 100.0
+    d, o = cKDTree(V).query(Vsrc); o = np.where(d < 1e-6, o, -1)
+    F = []; g = None
+    for ln in open(mh_path):
+        if ln.startswith('g '): g = ln.split()[1]
+        elif ln.startswith('f ') and g == 'body': F.append([int(x.split('/')[0]) - 1 for x in ln.split()[1:]])
+    ub = np.unique(np.array(F)); bix = -np.ones(len(V), np.int64); bix[ub] = np.arange(len(ub))
+    BV = to_ours(np.load(body_path)['V']); j = np.where(o >= 0, bix[np.maximum(o, 0)], -1)
+    P = np.where((j >= 0)[:, None], BV[np.maximum(j, 0)], np.nan); i = np.where((j >= 0) & (P[:, 1] < NECK_BASE_Y))[0]
+    return dict(i=i, P=P[i])
+
+
+def nicp(S, T, L, alphas, body=None):
     V0 = S['V'].copy(); n = len(V0); Q = S['Q']
     E = np.unique(np.sort(np.r_[Q[:, [0, 1]], Q[:, [1, 2]], Q[:, [2, 3]], Q[:, [3, 0]]], 1), axis=0); m = len(E)
     M = sp.coo_matrix((np.r_[-np.ones(m), np.ones(m)], (np.r_[np.arange(m), np.arange(m)], np.r_[E[:, 0], E[:, 1]])), shape=(m, n)).tocsr()
@@ -326,11 +383,13 @@ def nicp(S, T, L, alphas):
     TV = T['V']; TN = vert_normals(TV, T['F']); on = np.unique(T['skin']); tree = cKDTree(TV[on])      # (head skin only: not the ear shells, not the neck cap)
     X = np.tile(np.r_[np.eye(3), np.zeros((1, 3))], (n, 1))
     DL = D[L['i']]; UL = L['P']; log = []
+    if body is not None: DL = sp.vstack([DL, D[body['i']]]).tocsr(); UL = np.r_[UL, body['P']]      # (the body held on its fit)
     for a in alphas:
         beta = max(1.0, a / 4.0)
         for it in range(6):
             V = D @ X; N = vert_normals(V, quads_to_tris(Q))
             d, j = tree.query(V); j = on[j]; U = TV[j]; ok = (d < 8.0) & ((N * TN[j]).sum(1) > 0.3)
+            if body is not None: ok &= above_head_cut(V)      # (no data below the head cut: the skull base and neck are free)
             w = ok.astype(float)
             A = sp.vstack([a * MG, sp.diags(w) @ D, beta * DL]).tocsr(); B = np.r_[np.zeros((4 * m, 3)), w[:, None] * U, beta * UL]
             AtA = (A.T @ A).tocsc(); AtB = A.T @ B
@@ -340,6 +399,7 @@ def nicp(S, T, L, alphas):
             print('wrap: nicp alpha %g it %d kept %.3f move %.3f dist p50 %.3f p95 %.3f' % (a, it, ok.mean(), dx, np.median(d), np.percentile(d, 95)), flush=True)
             if dx < 0.05: break
     V = D @ X
+    if body is not None: V[body['i']] = body['P']      # (and laid exactly on it: the fit's own points)
     return dict(V=V, Q=Q, log=np.array(json.dumps(log)))
 
 
@@ -395,15 +455,18 @@ def trim(W, T, L):
     """cut the wrapped mesh where ours ends: below the plane of our neck cap, and MakeHuman's ears (ours are separate
     shells laid over the side of the head, as the creator draws them), then close each ear hole with a patch"""
     V = W['V']; Q = W['Q']
-    below = ((V - T['cap_c']) @ T['cap_n'] > -0.5)
-    _, dh = closest_on_tris(V, T['V'], T['skin'])
-    ear = (dh > EAR_OFF) & (np.abs(V[:, 0]) > 50) & ~below
+    whole = args is not None and args.body
+    below = ((V - T['cap_c']) @ T['cap_n'] > -0.5) if not whole else np.zeros(len(V), bool)      # (MakeHuman whole: no neck cut)
+    near = np.ones(len(V), bool) if not whole else above_head_cut(V) & (V[:, 1] > MENTON_Y)
+    _, dh = closest_on_tris(V, T['V'], T['skin']) if not whole else (None, np.zeros(len(V)))
+    if whole: dh[near] = closest_on_tris(V[near], T['V'], T['skin'])[1]
+    ear = (dh > EAR_OFF) & (np.abs(V[:, 0]) > 50) & ~below & near
     for _ in range(EAR_GROW): ear[Q[ear[Q].any(1)].ravel()] = True      # (and the root rings round it, which fold where the ear leaves the head)
     drop = below[Q].any(1) | ear[Q].any(1)
     Q = Q[~drop]; Q = Q[main_part(Q)]
     used = np.unique(Q); re = -np.ones(len(V), np.int64); re[used] = np.arange(len(used)); V = V[used]; Q = re[Q]
     Tr = np.zeros((0, 3), np.int64)
-    for lp in [l for l in boundary_loops(Q) if abs(V[l].mean(0)[0]) > 50]:
+    for lp in [l for l in boundary_loops(Q) if abs(V[l].mean(0)[0]) > 50 and abs(V[l].mean(0)[1]) < 60]:      # (the ear holes)
         lo = order_loop(Q, lp); a, b = lo[0], lo[1]
         if ((Q == a) & (np.roll(Q, -1, 1) == b)).any(): lo = lo[::-1]      # (the patch runs each edge the other way round)
         G, q, t = fill_hole(V, lo); V = np.r_[V, G]; Q = np.r_[Q, q]; Tr = np.r_[Tr, t]
@@ -459,6 +522,7 @@ def relax_project(R, T, L, rounds):
         tucked = lab >= TUCK0; owner[(lab >= 1) & (lab < TUCK0)] = lab[(lab >= 1) & (lab < TUCK0)] - 1; owner[tucked] = -1
         bnd = bnd & ~tucked; tucked = tucked | crease_band(F, lab, BAND)      # (the band rides on the subdivision surface)
     neck = owner == 3
+    hold = ~above_head_cut(V) if (lab is None and args is not None and args.body) else np.zeros(n, bool)      # (MakeHuman whole: below the head cut it stays as wrapped)
     ring = -np.ones(n, np.int64)
     if lab is None and args.lid_rows and 'ant_r' in L:      # (the cage row next to each lid opening is held on the lid's anterior edge, so the
         for k in (0, 1):                  #  margin's strip is one row of quads and no point is left to pile onto the crease)
@@ -468,13 +532,13 @@ def relax_project(R, T, L, rounds):
     Ab = sp.coo_matrix((np.ones(2 * len(bE)), (np.r_[bE[:, 0], bE[:, 1]], np.r_[bE[:, 1], bE[:, 0]])), shape=(n, n)).tocsr(); bdeg = np.maximum(np.asarray(Ab.sum(1)).ravel(), 1)
     for r in range(rounds):
         N = vert_normals(V, F); M = (A @ V) / deg[:, None]; d = M - V; d -= (d * N).sum(1)[:, None] * N
-        free = ~bnd & ~tucked & ~((owner >= 0) & (owner < 3)); move = free | neck; V2 = V.copy(); V2[free] += 0.5 * d[free]
+        free = ~bnd & ~tucked & ~((owner >= 0) & (owner < 3)) & ~hold; move = (free | neck) & ~hold; V2 = V.copy(); V2[free] += 0.5 * d[free]
         V2[neck] = 0.5 * V[neck] + 0.5 * ((Ab @ V) / bdeg[:, None])[neck]      # (the neck's cut edge evens out along itself only)
         for k in (0, 1):
             if (ring == k).any(): V2[ring == k] = on_curves(V2[ring == k], [L['ant_r' if k == 0 else 'ant_l']])
         for k in range(3): V2[owner == k] = on_curves(V[owner == k], [curves[k]])      # (held on the curves, not slid along
         #  them: sliding let neighbours pass each other on the lid margin and stretched faces across the opening)
-        P, dist = closest_facing(V2, N, TV, TF, TN); mv = move & (ring < 0); V2[mv] = P[mv]; dx = np.abs(V2 - V).max(); V = V2
+        mv = move & (ring < 0); V2[mv] = closest_facing(V2[mv], N[mv], TV, TF, TN)[0]; dx = np.abs(V2 - V).max(); V = V2      # (only the points that move)
         for side, k in ((1, TUCK0), (-1, TUCK0 + 1)):      # (the lid tucks stay just inside the eyeball's surface, hidden)
             m = lab == k if lab is not None else np.zeros(n, bool); ce = EYE_C * [side, 1, 1]
             if m.any(): u = V[m] - ce; V[m] = ce + (EYE_R - 0.3) * u / np.linalg.norm(u, axis=1)[:, None]
@@ -802,7 +866,7 @@ def summary(R, T, L, s):
     (neighbouring faces over 120 degrees apart), quad angles. The tuck rows (behind the eyeball, inside the closed
     lips) are hidden and lie off our skin by design: they count only for folds."""
     V = R['V']; Q = R['Q']; Tr = R['Tr']; F = all_tris(Q, Tr); lab = R.get('lab')
-    skinV = np.ones(len(V), bool) if lab is None else lab < TUCK0; skinF = (skinV[F]).all(1)
+    skinV = (np.ones(len(V), bool) if not (args is not None and args.body) else above_head_cut(V)) if lab is None else lab < TUCK0; skinF = (skinV[F]).all(1)
     _, d = closest_on_tris(V[skinV], T['V'], T['skin_all'])
     n = tri_normals(V, F); E = {}; fold = np.zeros(len(F), bool)
     for t, f in enumerate(F):
@@ -819,19 +883,25 @@ def summary(R, T, L, s):
 
 
 def main():
-    S = staged('source', skey(file_key(args.mh), args.neck_cut, code_key('load_mh', 'face_flood', 'occlusion', 'main_part'), LID_RIM), lambda: load_mh(args.mh, args.neck_cut))
+    S = staged('source', skey(file_key(args.mh), (1e5 if args.body else args.neck_cut), code_key('load_mh', 'face_flood', 'occlusion', 'main_part'), LID_RIM), lambda: load_mh(args.mh, 1e5 if args.body else args.neck_cut))
     T = staged('target', skey(file_key(args.skin), args.n_head, code_key('load_target')), lambda: load_target(args.skin, args.n_head))
     kL = skey(REPORT['stages']['source']['key'], REPORT['stages']['target']['key'], code_key('landmarks', 'boundary_loops', 'lip_seam', 'mean_curvature', 'margin_points', 'ell_angle', 'ell_rad', 'lid_margin', 'lid_anterior'), LID_STRIP)
     L = staged('landmarks', kL, lambda: landmarks(S, T))
     s, R, t = similarity(S['V'][L['i']], L['P'])
     S2 = dict(S); S2['V'] = s * S['V'] @ R + t; S2['eyes'] = s * S['eyes'] @ R + t
     kN = skey(kL, args.alphas, code_key('nicp', 'vert_normals', 'quads_to_tris', 'similarity'))
-    W = staged('nicp', kN, lambda: nicp(S2, T, L, [float(a) for a in args.alphas.split(',')]))
+    BT = None
+    if args.body:
+        to_body, to_ours = body_frame(args.b2page, args.fit)
+        BT = body_targets(args.mh, S['V'], args.body, to_ours); print('wrap: body held on its fit at %d points' % len(BT['i']), flush=True)
+        kN = skey(kN, file_key(args.body), file_key(args.fit), file_key(args.b2page), NECK_BASE_Y, HEAD_CUT_BACK, HEAD_CUT_FRONT, PAGE_HH, code_key('body_frame', 'body_targets', 'above_head_cut'))
+    W = staged('nicp', kN, lambda: nicp(S2, T, L, [float(a) for a in args.alphas.split(',')], BT))
     kT = skey(kN, code_key('trim', 'order_loop', 'fill_hole', 'closest_on_tris', 'cp_tri', 'main_part'), EAR_OFF, EAR_GROW)
     Rm = staged('trim', kT, lambda: trim(W, T, L))
     Rx = staged('relax', skey(kT, args.relax, args.lid_rows, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner', 'crease_band')), lambda: relax_project(Rm, T, L, args.relax))
     Zp = staged('zip', skey(REPORT['stages']['relax']['key'], ZIP, code_key('zip_corners', 'opening_owner', 'loops_of_edges', 'on_curves')), lambda: zip_corners(Rx, L))
     Tk = staged('tuck', skey(REPORT['stages']['zip']['key'], TUCK_LID, TUCK_LIP, code_key('tuck', 'opening_owner', 'loops_of_edges')), lambda: tuck(Zp, T, L))
+    if args.body: Tk = dict(Tk); Tk['lab'] = np.where((Tk['lab'] == 0) & ~above_head_cut(Tk['V']), BODY, Tk['lab'])      # (skull base, neck, body)
     Sd = staged('subdivide', skey(REPORT['stages']['tuck']['key'], args.levels, args.sub_mode, args.sub_relax, BAND, code_key('crease_band', 'subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges', 'opening_owner', 'flipped')), lambda: subdivide_project(Tk, T, L, args.levels, args.sub_relax, args.sub_mode))
     Sd = staged('untangle', skey(REPORT['stages']['subdivide']['key'], code_key('untangle', 'flipped', 'crease_band'), BAND), lambda: untangle(Sd, T))
     kU = REPORT['stages']['untangle']['key']
@@ -843,6 +913,8 @@ def main():
     REPORT['cage'] = summary(Rx, T, L, s); REPORT['wrap'] = summary(Sd, T, L, s); REPORT['tucked_cage'] = summary(Tk, T, L, s)
     V = Rx['V']; Q = Rx['Q']; Tr = Rx['Tr']
     np.savez_compressed(os.path.join(args.out, 'wrapped.npz'), V=V, Q=Q, Tr=Tr); np.savez_compressed(os.path.join(args.out, 'subdivided.npz'), V=Sd['V'], Q=Sd['Q'], Tr=Sd.get('Tr', np.zeros((0, 3), np.int64)), lab=Sd.get('lab', np.zeros(len(Sd['V']), np.int64)))
+    if args.body:      # (the same mesh in the mannequin's body frame, mm, z up, facing -y)
+        np.savez_compressed(os.path.join(args.out, 'subdivided_bodyframe.npz'), V=to_body(Sd['V']), Q=Sd['Q'], Tr=Sd.get('Tr', np.zeros((0, 3), np.int64)), lab=Sd['lab'])
     json.dump(REPORT, open(os.path.join(args.out, 'report.json'), 'w'), indent=1); print('wrap: cage', json.dumps(REPORT['cage']), '\nwrap: subdivided', json.dumps(REPORT['wrap']), flush=True)
 
 
