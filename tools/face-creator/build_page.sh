@@ -18,3 +18,7 @@ python3 apply-cavity-shade.py face-creator.html
 python3 apply-light-bake.py apply face-creator.html blender-head/light_bake.json      # (replaces the uniform skin bounce, rejection 693)
 python3 apply-skin-density.py face-creator.html
 python3 apply-warden-liner.py face-creator.html
+python3 apply-blush-normal.py face-creator.html      # (blush, cheek flush and cheekbone highlight on the head's normals, experimental)
+python3 apply-presets-speed.py face-creator.html
+python3 apply-warden-preset.py face-creator.html      # (John's Warden jaw, 2026-12-13)
+python3 apply-new-topology.py face-creator.html blender-head/new_topology_shapes.json      # (the new head: its own blend shapes, layers bound to the old build; newtopo_shapes.py, experimental)
