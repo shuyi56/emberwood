@@ -4,7 +4,11 @@ their roots with the clamped rod solver (the hair's own 5 cm bending length, gra
 the rest of the hair as fill underneath). Stylists leave such pieces out on purpose: "pull some hair loose from the
 elastic" (Skye Edwards, Woman & Home; docs/hair/low-ponytail.md, tension).
 
-    python3 tools/hair/pony_wisps.py SETTLED OUT [--zmax 0.45] [--xmin 0.20]
+    python3 tools/hair/pony_wisps.py SETTLED OUT [--zmax 0.45] [--xmin 0.20] [--count K] [--cut-z Z]
+
+--count K: only K strands a side, the lowest roots (John: "only a few strands"). --cut-z Z: cut where the hung hair
+reaches Z, then hang again (John: "cut to shoulder": the shoulder's top beside the neck, z -0.36 HH, measured on body.npz
+at |x| 0.3 to 0.4).
 
 Selection (HH): roots with |x| > XMIN (behind the ear's width), 0.10 < y < 0.35 (behind the ear, ahead of the
 midline nape), z < ZMAX (below the ear's middle, 0.455). Each released hair keeps its whole length; its first two
@@ -32,6 +36,13 @@ def main():
     S = np.load(a[0]); X = S['X']; n = S['n']; o = np.r_[0, np.cumsum(n)]; out = a[1]; os.makedirs(out, exist_ok=True)
     R = X[o[:-1]]
     m = (np.abs(R[:, 0]) > xmin) & (R[:, 1] > 0.10) & (R[:, 1] < 0.35) & (R[:, 2] < zmax)
+    count = int(a[a.index('--count') + 1]) if '--count' in a else 0
+    cut_z = float(a[a.index('--cut-z') + 1]) if '--cut-z' in a else None
+    if count:                                               # only a few strands: the lowest roots on each side
+        pick = []
+        for sd in (1, -1):
+            c_ = np.where(m & (np.sign(R[:, 0]) == sd))[0]; pick += list(c_[np.argsort(R[c_, 2])[:count]])
+        m = np.zeros_like(m); m[pick] = True
     idx = np.where(m)[0]
     strands = []
     for i in idx:
@@ -49,8 +60,15 @@ def main():
     U = np.concatenate([X[o[i]:o[i + 1]][::2] for i in keep])
     under = (U, np.full(len(U), HP / 2))
     t0 = time.time()
-    Y, rep = CR.solve(X0, nn, sdf, SEG, hairs=np.full(len(nn), HP), under=under, passes=3000, gravity=0.05,
-                      clear=1.5 * MM, friction=0.6, fill_rest=0.052, fill_voxel=4 * MM, mm=MM)
+    kw = dict(hairs=np.full(len(nn), HP), under=under, passes=3000, gravity=0.05, clear=1.5 * MM, friction=0.6,
+              fill_rest=0.052, fill_voxel=4 * MM, mm=MM)
+    Y, rep = CR.solve(X0, nn, sdf, SEG, **kw)
+    if cut_z is not None:                                   # cut at the shoulder: where the hung hair reaches cut_z,
+        for k in range(len(nn)):                            # then hang the cut hair again (a shorter hair hangs on its own)
+            below = np.where(Y[k, :nn[k], 2] < cut_z)[0]
+            if len(below):
+                nn[k] = max(int(below[0]) + 1, 4); X0[k, nn[k]:] = X0[k, nn[k] - 1]
+        Y, rep = CR.solve(X0, nn, sdf, SEG, **kw)
     rep['seconds'] = round(time.time() - t0, 1)
     parts = []; nout = n.copy()
     for i in range(len(n)):
