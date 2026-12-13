@@ -1231,6 +1231,13 @@ def zig_line(r0, front):
     pc = 0.5 * (edges[:-1] + edges[1:]); ok = np.bincount(k, minlength=72) > 0
     rb = np.interp(pc, pc[ok], (np.bincount(k, rho, 72)[ok] / np.bincount(k, minlength=72)[ok]))
     rb = gaussian_filter1d(rb, 2.0, mode='nearest')
+    if FRONT_SYMMETRIC:                  # the section is set symmetric (standard-profile.md section 5), so its part line is
+        # too: the line's radius averaged with its mirror (x -> -x is bearing -> -bearing, e1 lying along x), on a grid
+        # symmetric about bearing 0. (r13: the line came from the pulled-back roots, which are not mirror-placed, and
+        # the teeth were 3.2 mm out of step left to right, 5.3 at most: John 2026-12-13 "Asymmetry in blue why".)
+        lim = max(-pc[0], pc[-1]); g = np.linspace(-lim, lim, 72)
+        f = lambda x: np.interp(x, pc, rb)
+        pc, rb = g, 0.5 * (f(g) + f(-g))
     xy = np.c_[rb * np.sin(pc), rb * np.cos(pc)]
     t = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
     return pc, rb, t, (c, e1, e2)
