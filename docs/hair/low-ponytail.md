@@ -310,3 +310,15 @@ Build the asset with `tools/hair/pony_creator_asset.py HAIR.npz TIE.npz GUIDES.n
 ponytail=strands`. Draw only the real hairs (`BLENDER_LIKE=1`, the default): the page's mid tier, coverage layer and cap
 painted an inner layer over the real one and made the locks read as one mass. Retrospective:
 `docs/clothing-solvers/creator-pony-render-retrospective.md`.
+
+### The joint below the band (John 2026-12-13: "Pony tail joint is too long keep the same size as the band")
+
+Section cuts about the tail's centre line (radius p50 / p90, mm): the band 12.7 / 15.8; 10 mm below 15.2 / 20.4, 20 mm
+17.5 / 25.7, 40 mm 24.0 / 38.9. The outer hairs flared at the band's edge but the core stayed packed (p50 / p90 0.80 at
+the band, 0.68 at 20 mm), a narrow column about 30 mm long under a 12 mm band. `tools/hair/pony_joint.py` spreads the
+bundle as a whole from the band's lower edge (Goldstein, Warren & Ball 2012: even fibre density across a section): in
+each 1 mm slice each point keeps its rank in the radius distribution and takes the band section's radius at that rank,
+scaled to the slice's p90; the weight eases from 1 at the edge to 0 at 40 mm (EXPERIMENTAL), segment lengths restored,
+wisps untouched. After: 10 mm 16.8 / 20.3, 20 mm 20.0 / 25.6 (p50 / p90 0.83 and 0.78), 40 mm unchanged.
+
+    python3 tools/hair/pony_joint.py HAIR.npz TIE.npz OUT.npz [--edge-mm 6] [--merge-mm 40]
