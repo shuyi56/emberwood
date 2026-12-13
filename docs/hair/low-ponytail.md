@@ -345,3 +345,14 @@ Tie section: the hair edge goes from the head's radius (30 mm) to the band's (16
 it 16.4 / 19.3 / 24.8 mm (p90) at 6 / 10 / 20 mm. `pony_envelope.py` and `pony_wisps_mesh.py` now read the one
 mannequin (`/mnt/project-files/mannequin/body.npz`, PR #123; `PONY_BODY` to change it); the hang's body SDF is still the
 old one's.
+
+### Guides-only page and the density test (2026-12-13)
+
+`GUIDE_FRAC=0.25 pony_creator_asset.py ...`: the page stores each lock's guides (29 % of the hairs, farthest point
+sampling) and the 150 wisp hairs in full, and rebuilds the other hairs in `hair-fidelity.js` (`expandInterp`) as a blend
+of up to 3 guides of the same lock, roots exact. Child fit 0.63 mm median, 2.4 mm p90. The pony's share of the page:
+19.9 MB to 6.1 MB. Shots against the every-hair page: 4 to 10 / 255 mean difference, a little paler. Putting back each
+child's fine wiggle (0.22 mm rms) changed nothing (10.0 against 9.5 / 255) and was removed.
+
+Regrown at real root density (42,082 hairs, about 160 / cm2, Lin & Sinclair 2020): saturation under the band 0.41 to
+0.48, the hairline above the ear unchanged (0.29 to 0.30). John: "no difference, revert". The pony stays at 20,109.

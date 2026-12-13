@@ -77,7 +77,6 @@ GUIDE_FRAC = float(os.environ.get('GUIDE_FRAC', '0'))
 GUIDE_K = int(os.environ.get('GUIDE_K', '3'))
 GUIDE_FADE = float(os.environ.get('GUIDE_FADE', '0.3'))   # EXPERIMENTAL
 GUIDE_SAMPLES = 32
-GUIDE_WIG_STEP_MM = 4.0   # EXPERIMENTAL: knot spacing of the wiggle put back on children (the residual off a 5 mm smoothing)
 CAP_REACH_MM = 4.0       # DRAFT: a cap triangle is kept within this of a root (roots 1.2 mm apart; the hairline fades over cap_fade_mm 3)
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
@@ -166,16 +165,6 @@ def body_shadow(P, S, Ls, start=3.0, far=0.6, iters=40):
 def arc_resample(p, k):
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; t = np.linspace(0, s[-1], k)
     return np.stack([np.interp(t, s, p[:, j]) for j in range(3)], 1)
-
-
-def wig_rms(keep, idx, sigma_mm=5.0, n=400):
-    """Per-axis rms of each hair's fine wiggle: the hair at 1 mm steps less its gaussian smoothing (sigma_mm)."""
-    from scipy.ndimage import gaussian_filter1d
-    r = []
-    for i in np.random.default_rng(0).choice(idx, min(n, len(idx)), replace=False):
-        p = keep[i]; L = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
-        q_ = arc_resample(p, max(int(L / MM), 8)); r.append(q_ - gaussian_filter1d(q_, sigma_mm, axis=0, mode='nearest'))
-    return float(np.sqrt((np.concatenate(r) ** 2).mean()))
 
 
 def guides_and_children(keep, lock, full, frac=GUIDE_FRAC, kg=GUIDE_K, fade=GUIDE_FADE, K=GUIDE_SAMPLES, seed=1):
@@ -386,8 +375,7 @@ def main():
             counts = counts[stored]; lock, clump, tier = lock[order], clump[order], tier[order]
             st.update(counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'),
                       interp=dict(at=int(len(gbody)), n=int(len(child)), k=GUIDE_K, fade=GUIDE_FADE,
-                                  g=b64(slot[gi], '<u2'), w=b64(np.round(gw * 255), 'u1'), d=b64(np.round(dl / q), '<i2'),
-                                  wig=float(wig_rms(keep, np.where(isg & ~full)[0]) / q), wig_step=GUIDE_WIG_STEP_MM * MM / q))
+                                  g=b64(slot[gi], '<u2'), w=b64(np.round(gw * 255), 'u1'), d=b64(np.round(dl / q), '<i2')))
         st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
                   light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
                   tier=b64(tier, 'u1'), iso=b64(np.round(iso * 255), 'u1'))

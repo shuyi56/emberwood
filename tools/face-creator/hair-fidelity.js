@@ -236,15 +236,10 @@ function expandInterp(S) {
   const at = (i, t) => { let lo = off[i], hi = off[i + 1] - 1; if (t <= 0) return [lo, lo, 0]; if (t >= 1) return [hi, hi, 0];
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arc[m] <= t) lo = m; else hi = m; }
     return [lo, hi, (t - arc[lo]) / Math.max(arc[hi] - arc[lo], 1e-9)]; };
-  const wig = I.wig || 0, glen = new Float32Array(ns);
-  for (let i = 0; i < ns; i++) { let L = 0; for (let j = off[i] + 1; j < off[i + 1]; j++) L += Math.hypot(pos[3 * j] - pos[3 * j - 3], pos[3 * j + 1] - pos[3 * j - 2], pos[3 * j + 2] - pos[3 * j - 1]); glen[i] = L; }
-  const hsh = (a, b, d) => { let h = (a * 374761393 + b * 668265263 + d * 2246822519) >>> 0; h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; return ((h ^ (h >>> 16)) >>> 0) / 2147483648 - 1; };
   const acc = new Float32Array(3), accA = {}; for (const k in src) accA[k] = new Float32Array(per[k]);
   for (let c = 0; c < I.n; c++) {
     const g0 = g[K * c]; let ws = 0; for (let k = 0; k < K; k++) ws += w[K * c + k]; ws = ws || 1;
     const n0 = cnt[g0]; nC[si++] = n0;
-    let w2 = 0; for (let k = 0; k < K; k++) w2 += (w[K * c + k] / ws) ** 2;
-    const wamp = wig * Math.sqrt(Math.max(0, 1 - w2)) * 1.732, wl = glen[g0] / (I.wig_step || 1);   // 1.732: a uniform -1..1 value has rms 1/sqrt(3)
     for (let j = 0; j < n0; j++) {
       const t = arc[off[g0] + j]; acc.fill(0); for (const k in src) accA[k].fill(0);
       for (let k = 0; k < K; k++) {
@@ -254,11 +249,6 @@ function expandInterp(S) {
         for (const key in src) { const m = per[key], A = src[key]; for (let d = 0; d < m; d++) accA[key][d] += wk * (A[m * a + d] * (1 - f) + A[m * b + d] * f); }
       }
       const u = Math.min(1, t / (I.fade || 0.3)), fd = 1 - u * u * (3 - 2 * u);
-      // the hair's own fine wiggle (interp.wig, q units, measured on the stored hairs): a blend of guides averages
-      // theirs away (by sqrt of the sum of squared weights), and the children read combed and pale against the full
-      // groom. Put back the missing share as smooth noise along the hair (knots every interp.wig_step of arc).
-      if (wig) { const x = t * wl, k0 = Math.floor(x), f = x - k0, sm = f * f * (3 - 2 * f);
-        for (let d = 0; d < 3; d++) { const a0 = hsh(c, k0, d), a1 = hsh(c, k0 + 1, d); acc[d] += wamp * (a0 + (a1 - a0) * sm); } }
       for (let d = 0; d < 3; d++) nP[3 * q + d] = Math.round(acc[d] + dl[3 * c + d] * fd);
       for (const key in src) { const m = per[key]; for (let d = 0; d < m; d++) out[key][m * q + d] = Math.round(accA[key][d]); }
       q++;
