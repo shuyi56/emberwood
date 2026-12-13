@@ -582,6 +582,8 @@ function buildStyle(asset, tone, creatorMat) {
         '  sAcc *= ( 1.0 - ' + f(SPEC_EDGE) + ' * vSide * vSide ) / ( 1.0 + ' + f(SPEC_SOFT) + ' * dot( sAcc, vec3( 0.2126, 0.7152, 0.0722 ) ) );',
         '  outgoingLight += ' + (cover ? COVER_SPEC.toFixed(3) + ' * ' : '') + 'mix( 1.0, ' + MID_SPEC.toFixed(3) + ', vTier ) * mix( 1.0, ' + LOOSE_SPEC.toFixed(3) + ', vIso ) * sAcc * vStrandOcc.x * vStrandOcc.x; }',
         '#endif',
+        // (look.debug_normal: a check view, the shading normal in view space as colour, not a look)
+        ...(look.debug_normal ? ['outgoingLight = ' + (look.debug_normal === 'tier' ? 'vec3( vTier, 1.0 - vTier, 0.0 )' : 'normal * 0.5 + 0.5') + ';'] : []),
         '#include <opaque_fragment>'].join('\n'));
   };
   // the tie, on the field's own tie point: a leather thong wound three times round the gathered hair (as the
