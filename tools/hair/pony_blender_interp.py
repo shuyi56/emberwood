@@ -7,7 +7,7 @@ nb = Max Neighbors; groups = lock sectors by bearing at the band (Guide/Point Gr
 1 clump 4.5 mm, 2 noise, 3 trim, 4 profile. Writes OUT_DIR/name.npz (P, n) of the evaluated hair, in HH.
 Measured (docs/hair/low-ponytail.md, "Blender interpolation"): Interpolate keeps the field at nb 2 to 8; noise breaks it.
 """
-import sys, json, numpy as np, bpy
+import os, sys, json, numpy as np, bpy
 S = np.load(sys.argv[1]); L = np.load(sys.argv[2]); OUT = sys.argv[3]
 variants = json.loads(sys.argv[4])
 X = S['X']; n = S['n']; o = np.r_[0, np.cumsum(n)]; hold = L['hold']
@@ -18,7 +18,7 @@ band = np.array([X[o[i] + min(int(np.searchsorted(np.r_[0, np.cumsum(np.linalg.n
 c = band.mean(0); bear = np.arctan2(band[:, 0] - c[0], band[:, 1] - c[1])
 from scipy.spatial import cKDTree
 rng = np.random.default_rng(1)
-NC = 20000
+NC = int(os.environ.get('PONY_NC', 20000))   # 90826 = the standard groom's hair count
 gi = rng.integers(0, G, NC); kd = cKDTree(roots)
 _, nb = kd.query(roots[gi], k=4)
 w = rng.dirichlet(np.ones(4), NC)
