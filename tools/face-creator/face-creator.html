@@ -519,7 +519,7 @@ var DEFAULTS = {
   // makeup
   shadow: '#6e4652', shadowStrength: 1.15, shadowInner: 1, smoke: 1, lower: 1, liner: 0.75, wing: 0.15, linerTone: '#3a2228',      // (the Ranger's eyes: apply-eye-makeup.py)
   lashUp: 110, lashLen: 1, lashLean: 1, lashCurl: 0.18, lashFuzz: 260, lashThick: 1, lashLow: 55,
-  blushTone: '#d77a7c', blush: 0, contour: 0, highlight: 0
+  blushTone: '#d77a7c', blush: 0, blushForm: 1, blushSpread: 38, contour: 0, highlight: 0
 };
 /* male faces and facial hair (male.js below): sex, 0 the base head (female) to 1 a male head, modelled in the sculpt
    itself (the male skull's sections, maleRelief, the jaw, the throat, the brows; see "Male head" in the hair guide),
@@ -3144,7 +3144,66 @@ function skinDensityApply(d) {      // (Blender's regional reds and blues, skin_
       for (var c = 0; c < 3; c++) { var r = ((G[i00 + c] * (1 - tx) + G[i01 + c] * tx) * (1 - ty) + (G[i10 + c] * (1 - tx) + G[i11 + c] * tx) * ty) / 127.5; d[o + c] = Math.min(255, d[o + c] * (1 + k * (r - 1))); } } }
 }
 /* @@SKIN_DENSITY end@@ */
+/* @@BLUSH_NORMAL@@ */
+/* the head's normals in the face texture's uv, and the apple's direction each side (apply-blush-normal.py) */
+var BLUSH_N = null;
+function blushNormals(gv) {
+  if (BLUSH_N && BLUSH_N.gv === gv) return BLUSH_N;
+  var g = head.geometry, PA = g.attributes.position, UA = g.attributes.uv, NA = g.attributes.normal, I = g.index ? g.index.array : null;
+  var GW = TW >> 2, GH = TH >> 2, nb = new Float32Array(GW * GH * 3), zb = new Float32Array(GW * GH).fill(-1e9);
+  if (!PA || !UA || !NA || !I) { BLUSH_N = { gv: gv, ok: false }; return BLUSH_N; }
+  var p = PA.array, u = UA.array, nn = NA.array;
+  for (var f = 0; f < I.length; f += 3) {
+    var a = I[f], b = I[f + 1], c = I[f + 2];
+    if (nn[a * 3 + 2] + nn[b * 3 + 2] + nn[c * 3 + 2] < -0.6) continue;      // (facing away from the projection)
+    var ax = u[a * 2] * GW, ay = (1 - u[a * 2 + 1]) * GH, bx = u[b * 2] * GW, by = (1 - u[b * 2 + 1]) * GH, cx = u[c * 2] * GW, cy = (1 - u[c * 2 + 1]) * GH;
+    var den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(den) < 1e-9) continue;
+    var x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(GW - 1, Math.ceil(Math.max(ax, bx, cx)));
+    var y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(GH - 1, Math.ceil(Math.max(ay, by, cy)));
+    if (x1 - x0 > 40 || y1 - y0 > 40) continue;      // (a degenerate or parked triangle)
+    for (var yy = y0; yy <= y1; yy++) for (var xx = x0; xx <= x1; xx++) {
+      var px = xx + 0.5, py = yy + 0.5, wa = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den, wb = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den, wc = 1 - wa - wb;
+      if (wa < -1e-4 || wb < -1e-4 || wc < -1e-4) continue;
+      var z = wa * p[a * 3 + 2] + wb * p[b * 3 + 2] + wc * p[c * 3 + 2], k = yy * GW + xx;
+      if (z <= zb[k]) continue; zb[k] = z;
+      for (var q = 0; q < 3; q++) nb[k * 3 + q] = wa * nn[a * 3 + q] + wb * nn[b * 3 + q] + wc * nn[c * 3 + q];
+    }
+  }
+  for (var k2 = 0; k2 < GW * GH; k2++) { var L = Math.hypot(nb[k2 * 3], nb[k2 * 3 + 1], nb[k2 * 3 + 2]); if (L < 1e-6) { nb[k2 * 3 + 2] = 1; } else { nb[k2 * 3] /= L; nb[k2 * 3 + 1] /= L; nb[k2 * 3 + 2] /= L; } }
+  // the brush's scale: blush answers the cheek's large form, not the lid crease or the tear trough's fold, so the facing
+  // is low-passed at sigma 6 mm (a blush brush is 2 to 3 cm across; head height taken as 230 mm, menton to vertex).
+  // Three box passes each way approximate the Gaussian (Wells 1986, "Efficient synthesis of Gaussian filters by cascaded uniform filters").
+  var sg = 6 / (230 / (TPX / 4)), rB = Math.max(1, Math.round((Math.sqrt(4 * sg * sg + 1) - 1) / 2)), tmp = new Float32Array(nb.length);      // (a box of width w has variance (w^2 - 1) / 12; three of them, sigma^2 = (w^2 - 1) / 4)
+  for (var pass = 0; pass < 6; pass++) {
+    var hor = pass % 2 === 0, len = hor ? GW : GH, cnt = hor ? GH : GW;
+    for (var li = 0; li < cnt; li++) for (var q = 0; q < 3; q++) {
+      var acc = 0, idx = function (j) { j = j < 0 ? 0 : j >= len ? len - 1 : j; return (hor ? li * GW + j : j * GW + li) * 3 + q; };
+      for (var j = -rB; j <= rB; j++) acc += nb[idx(j)];
+      for (var j2 = 0; j2 < len; j2++) { tmp[idx(j2)] = acc / (2 * rB + 1); acc += nb[idx(j2 + rB + 1)] - nb[idx(j2 - rB)]; }
+    }
+    var sw = nb; nb = tmp; tmp = sw;
+  }
+  for (var k3 = 0; k3 < GW * GH; k3++) { var L3 = Math.hypot(nb[k3 * 3], nb[k3 * 3 + 1], nb[k3 * 3 + 2]) || 1; nb[k3 * 3] /= L3; nb[k3 * 3 + 1] /= L3; nb[k3 * 3 + 2] /= L3; }
+  function at(X, Z) { var gx = (X + 0.5) * TPX / 4 - 0.5, gy = (1 - Z) * TPX / 4 - 0.5; return [gx, gy]; }
+  function apple(X0, Z0) {      // (the mean normal over a disc of 0.03 head heights round a point)
+    var s = [0, 0, 0], c0 = at(X0, Z0), r = 0.03 * TPX / 4;
+    for (var yy = Math.floor(c0[1] - r); yy <= c0[1] + r; yy++) for (var xx = Math.floor(c0[0] - r); xx <= c0[0] + r; xx++) {
+      if ((xx - c0[0]) * (xx - c0[0]) + (yy - c0[1]) * (yy - c0[1]) > r * r) continue; var k = yy * GW + xx; s[0] += nb[k * 3]; s[1] += nb[k * 3 + 1]; s[2] += nb[k * 3 + 2]; }
+    var L = Math.hypot(s[0], s[1], s[2]); return [s[0] / L, s[1] / L, s[2] / L];
+  }
+  BLUSH_N = { gv: gv, ok: true, GW: GW, GH: GH, n: nb, dL: apple(-0.2, 0.375), dR: apple(0.2, 0.375), hL: apple(-0.22, 0.44), hR: apple(0.22, 0.44), at: at };
+  window.__blushN = BLUSH_N;
+  return BLUSH_N;
+}
+function blushNormalAt(BN, x, y, out) {      // (bilinear, texture pixel -> grid)
+  var gx = (x + 0.5) / 4 - 0.5, gy = (y + 0.5) / 4 - 0.5, x0 = Math.max(0, Math.min(BN.GW - 2, Math.floor(gx))), y0 = Math.max(0, Math.min(BN.GH - 2, Math.floor(gy)));
+  var fx = clamp(gx - x0, 0, 1), fy = clamp(gy - y0, 0, 1), n = BN.n, k = (y0 * BN.GW + x0) * 3, W = BN.GW * 3;
+  for (var q = 0; q < 3; q++) out[q] = (n[k + q] * (1 - fx) + n[k + 3 + q] * fx) * (1 - fy) + (n[k + W + q] * (1 - fx) + n[k + W + 3 + q] * fx) * fy;
+  var L = Math.hypot(out[0], out[1], out[2]) || 1; out[0] /= L; out[1] /= L; out[2] /= L; return out;
+}
 function paintFace(eyes, geoVersion) {
+  var BN = P.blushForm > 0 ? blushNormals(geoVersion) : null, bnV = [0, 0, 1], bnK = Math.LN2 / (1 - Math.cos((P.blushSpread || 38) * Math.PI / 180));      // (@@BLUSH_NORMAL@@)
+  if (BN && !BN.ok) BN = null;
   var F = FIELDS, d = faceImg.data, base = hex(P.skinTone), b0 = [207, 159, 132], rt = ratio(b0, base);
   var MK = skinMaskImg.data;      // (the layered skin's mask: red, the freckles; green, what is not skin)
   var rtw = warmRatio(rt), flc = hex(P.flushTone), cool = scale3([164, 138, 126], rtw), red = scale3([206, 124, 110], rtw), sallow = scale3([212, 176, 128], rt), frc = scale3([150, 96, 66], rt), frcL = scale3([172, 118, 82], rt), frcD = scale3([122, 72, 48], rt);
@@ -3170,11 +3229,16 @@ function paintFace(eyes, geoVersion) {
     var zFl = zg(0.365, 0.06), zNose = zg(0.35, 0.045), zChin = zg(0.085, 0.05), zBrow = zg(0.66, 0.05), zC = zg(0.47, 0.025);
     var zNb = zg(0.43, 0.06), zCk = zg(0.405, 0.05), zFh = zg(0.76, 0.11), zT = zg(0.66, 0.08), zU = zg(0.493, 0.036), zNt = zg(0.37, 0.06), zAl = zg(0.335, 0.03);
     var zGn = zg(0.43, 0.15), zGc = zg(0.085, 0.05), zGb = zg(0.66, 0.06), zFk = zg(0.42, 0.075), zFk2 = zg(0.68, 0.06);
+    var zBlF = zg(0.375, 0.055 * (BN ? lerp(1, 1.35, P.blushForm) : 1)), zFlF = BN ? zg(0.365, 0.06 * lerp(1, 1.35, P.blushForm)) : 0, zHF = BN ? zg(0.44, 0.03 * lerp(1, 1.5, P.blushForm)) : 0;      // (@@BLUSH_NORMAL@@: the footprint opened up; the form sets the edge)
     var zBl = zg(0.375, 0.055), zH = zg(0.44, 0.03), zHn = zg(0.5, 0.08), zHb = zg(0.305, 0.006);
     for (var x = 0; x < TW; x++) {
       var X = (x + 0.5) / TPX - 0.5, i = y * TW + x;
       var tq = Math.abs(X) / Math.max(wz, 0.05), front = clamp(1.5 * Math.sqrt(Math.max(0, 1 - tq * tq)), 0, 1);
-      var flush = front * (0.95 * (gFl[x] + gFr[x]) * zFl + 0.8 * gNose[x] * zNose + 0.35 * gChin[x] * zChin + 0.3 * gBrow[x] * zBrow);
+      var cheekN = front;      // (@@BLUSH_NORMAL@@: the cheek's facing against the apple's, a spherical Gaussian lobe)
+      var hiN = front;
+      if (BN) { blushNormalAt(BN, x, y, bnV); var dA = X < 0 ? BN.dL : BN.dR, hA = X < 0 ? BN.hL : BN.hR; cheekN = lerp(front, Math.exp(bnK * (bnV[0] * dA[0] + bnV[1] * dA[1] + bnV[2] * dA[2] - 1)), P.blushForm);
+        hiN = lerp(front, Math.exp(bnK * (bnV[0] * hA[0] + bnV[1] * hA[1] + bnV[2] * hA[2] - 1)), P.blushForm); }
+      var flush = (BN ? 0.95 * (gFl[x] + gFr[x]) * zFlF * cheekN : 0) + front * ((BN ? 0 : 0.95 * (gFl[x] + gFr[x]) * zFl) + 0.8 * gNose[x] * zNose + 0.35 * gChin[x] * zChin + 0.3 * gBrow[x] * zBrow);
       // fair skin: the forehead carries the blood's pink too (thin skin over bone, most in the middle and at the
       // temples), so it does not sit plain white above a flushed face
       // fair skin: the nose is one of the reddest parts of the face (the tip and the wings over their cartilage,
@@ -3212,13 +3276,16 @@ function paintFace(eyes, geoVersion) {
         var fcr = frcL[0] + (frcD[0] - frcL[0]) * ftn, fcg = frcL[1] + (frcD[1] - frcL[1]) * ftn, fcb = frcL[2] + (frcD[2] - frcL[2]) * ftn;
         r0 += (fcr - r0) * t; g0 += (fcg - g0) * t; b0_ += (fcb - b0_) * t;
       }
-      if (P.blush > 0) { t = clamp(0.55 * P.blush * front * (gBl[x] + gBr[x]) * zBl, 0, 1); r0 += (blushC[0] - r0) * t; g0 += (blushC[1] - g0) * t; b0_ += (blushC[2] - b0_) * t; }
+      if (P.blush > 0 && BN) {      // (@@BLUSH_NORMAL@@: a pigment film, Beer-Lambert per channel, weighted by the form)
+        t = clamp(0.42 * P.blush * cheekN * (gBl[x] + gBr[x]) * zBlF, 0, 1);      // (0.42, not the paint-over's 0.55: the film is stronger per unit (ln(blush/skin) against blush/skin - 1), so the Warden's default lands near her old peak)
+        r0 *= Math.pow(clamp(blushC[0] / base[0], 0.05, 1.2), t); g0 *= Math.pow(clamp(blushC[1] / base[1], 0.05, 1.2), t); b0_ *= Math.pow(clamp(blushC[2] / base[2], 0.05, 1.2), t);
+      } else if (P.blush > 0) { t = clamp(0.55 * P.blush * front * (gBl[x] + gBr[x]) * zBl, 0, 1); r0 += (blushC[0] - r0) * t; g0 += (blushC[1] - g0) * t; b0_ += (blushC[2] - b0_) * t; }
       var hiAmt = 0;
       if (P.contour > 0 || P.highlight > 0) {
         var ax = Math.abs(X), cline = Math.exp(-Math.pow((Z - (0.255 + 0.42 * (ax - 0.15))) / 0.022, 2)) * sm(0.15, 0.22, ax) * sm(0.34, 0.27, ax);
         var jaw = sm(0.2, 0.26, ax) * sm(0.22, 0.08, Z) * sm(-0.02, 0.05, Z), nose = Math.exp(-Math.pow((ax - 0.03) / 0.008, 2)) * sm(0.36, 0.42, Z) * sm(0.6, 0.52, Z);
         t = clamp(0.45 * P.contour * front * (cline + 0.6 * jaw + 0.5 * nose), 0, 1); r0 += (contC[0] - r0) * t; g0 += (contC[1] - g0) * t; b0_ += (contC[2] - b0_) * t;
-        hiAmt = clamp(P.highlight * front * ((gHl[x] + gHr[x]) * zH + 0.7 * gHn[x] * zHn * sm(0.38, 0.44, Z) + 0.6 * gHb[x] * zHb), 0, 1);
+        hiAmt = clamp(P.highlight * ((gHl[x] + gHr[x]) * (BN ? hiN * zHF : front * zH) + front * (0.7 * gHn[x] * zHn * sm(0.38, 0.44, Z) + 0.6 * gHb[x] * zHb)), 0, 1);      // (@@BLUSH_NORMAL@@: the cheekbone's highlight on the same form, its bar opened to a lobe)
         t = 0.45 * hiAmt; r0 += (hiC[0] - r0) * t; g0 += (hiC[1] - g0) * t; b0_ += (hiC[2] - b0_) * t;
       }
       var o = i * 4; d[o] = r0; d[o + 1] = g0; d[o + 2] = b0_; d[o + 3] = 255; MK[o] = frT * 255; MK[o + 1] = 0; MK[o + 2] = 0; MK[o + 3] = 255;
