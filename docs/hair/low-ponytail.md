@@ -302,3 +302,11 @@ before any image is sent, its source round is checked against the current state 
 Noise by region (John 2026-12-13: "the band and tension look better on 0.25, the tail looks right on 0.5"): 0.25 mm on
 the head and through the tie, easing (smoothstep) to 0.5 mm from 10 to 40 mm below the tie along its axis. Built by
 blending the two Blender builds point by point (same roots, clumps and seeds; only the noise differs).
+
+## In the Face Creator (accepted 2026-12-13)
+
+Build the asset with `tools/hair/pony_creator_asset.py HAIR.npz TIE.npz GUIDES.npz CAP_ASSET.json OUT.json` (with
+`BODY_SDF=` the hang's body SDF, `LIGHT_FLOOR=0.4`), then `apply-hair-fidelity.py ... ponytail=OUT.json --open
+ponytail=strands`. Draw only the real hairs (`BLENDER_LIKE=1`, the default): the page's mid tier, coverage layer and cap
+painted an inner layer over the real one and made the locks read as one mass. Retrospective:
+`docs/clothing-solvers/creator-pony-render-retrospective.md`.
