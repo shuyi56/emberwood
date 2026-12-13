@@ -1637,6 +1637,87 @@ def relift_stage(zig_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# --------------------------------------------------------------------------------------------- round 10: re-hang the locks
+# John 2026-12-13: "Yes" to re-hanging the front locks from the transformed top. The relift left the hang below the top
+# section where the old lift had hung it, a shelf at the temples (x 45 to 60 mm, z 185 in the 20 mm cut). The hang is
+# solved again as round 5 solved it (clamped_rods: bending at the hair's 5 cm bending length, gravity, the hair's fill
+# of space against itself and against the pulled-back hair; Goldstein, Warren & Ball 2012), started from the relift
+# lines with the hang moved whole by the top's change (no fade, so no shelf in the start), the top section pinned to
+# its new heights and the rest held by the same soft sweep (part_lift's set: 0.3 a pass until past the face's edge,
+# gone over 45 mm, Iben et al. 2019).
+def rehang_stage(relift_dir, headmesh, body, out, cache, quick):
+    import pony_hang as PH
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'hair'))
+    import clamped_rods as CR
+    import hang_rods as HR
+    t0 = time.time()
+    Z = np.load(os.path.join(relift_dir, 'relift-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    fi = np.where(front)[0]
+    # the top section of each front lock (relift_courses' rule) and its hang moved whole by the top's change
+    starts, ktop = [], []
+    for i in fi:
+        l = lines0[i]
+        h = -surf.depth(l) / MM; nz = surf.normals(SF.unit(l - SF.CENTRE))[:, 2]
+        on = (h < RELIFT_OFF_MM) & (l[:, 2] > 0.25) & (nz > RELIFT_NZ)
+        k = int(np.argmin(on)) if not on.all() else len(l); k = max(k, 2)
+        starts.append(l); ktop.append(k)
+    meshes = PH.load_meshes(headmesh, body)
+    PH.BOX = FRONT_BOX
+    sdf = SC.cached(cache, 'front-sdf', (SC.arr_key(*[x for m in meshes for x in m]), PH.VOXEL_MM, FRONT_BOX, SC.fn_key(PH.stage_field)),
+                    lambda: PH.stage_field(meshes), keep=1)
+    seg = PH.SEG_MM * MM
+    X0, nn = front_start(starts, seg, untwist=False)
+    sty_t, W = sweep_hold(X0, nn, seg)
+    for j, k in enumerate(ktop):
+        arc_top = np.linalg.norm(np.diff(starts[j][:k], axis=0), axis=1).sum()
+        W[j, :int(arc_top / seg) + 1] = 1.0                     # (the top section pinned at its new heights)
+    hp = PH.TOTAL_HAIRS / 2014.0
+    pulled = [lines0[i] for i in np.where(~front)[0]]
+    under = PH.under_fill(pulled, hp)
+    hairs = np.full(len(nn), hp)
+    kw = dict(PH.HANG)
+    key = (SC.arr_key(X0, nn, hairs, under[0][::7], W), sorted(kw.items()), PH.FILL_REST, CR.BEND_LEN_MM,
+           SC.file_key(CR.__file__), SC.file_key(HR.__file__), float(sdf['d'].sum()), 'rehang')
+    Xh, rep = SC.cached(cache, 'rehang', key, lambda: CR.solve(
+        X0, nn, sdf, seg, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend_len=CR.BEND_LEN_MM * MM,
+        clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=PH.FILL_REST, fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM,
+        styled=(sty_t, W)), keep=3)
+    lines = list(lines0)
+    for j, i in enumerate(fi):
+        lines[i] = Xh[j, :nn[j]]
+    os.makedirs(out, exist_ok=True)
+    G = dict(solve={k: (round(v, 4) if isinstance(v, float) else v) for k, v in rep.items() if not isinstance(v, (list, dict, np.ndarray))})
+    roots = np.array([lines0[i][0] for i in fi])
+    G['swaps_before'] = swaps([lines0[i] for i in fi], roots); G['swaps_after'] = swaps([lines[i] for i in fi], roots)
+    G['cuts_before'] = part_cuts(lines0, grp, surf, F, os.path.join(out, 'cuts-before.png'), 'Before: the relift (top laid, old hang)')
+    G['cuts_after'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts-after.png'), 'After: the front locks re-hung from the new top')
+    P = np.concatenate([lines[i][5:] for i in fi])
+    ix = np.clip(((P - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
+    G['front_nodes_in_skin_past_root'] = int((sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]] < 0).sum())
+    R = []
+    for i in fi:
+        e = np.diff(lines[i], axis=0); ln = np.linalg.norm(e, axis=1)
+        c = (e[1:] * e[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a = np.arccos(np.clip(c, -1, 1))
+        R += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a, 1e-9) / MM)
+    G['front_bends_under_5mm'] = int((np.array(R) < 5).sum())
+    from scipy.spatial import cKDTree
+    for nm, L in (('before', lines0), ('after', lines)):
+        tips = np.array([L[i][-1] for i in fi]); d = cKDTree(tips).query(tips, 2)[0][:, 1] / MM
+        G['front_tip_gap_mm_p10_p50_' + nm] = np.round(np.percentile(d, [10, 50]), 2).tolist()
+    eye = SF.landmarks(surf)['pupil'][2]
+    G['tip_below_eye_mm'] = np.round(np.percentile((eye - np.array([lines[i][-1][2] for i in fi])) / MM, [10, 50, 90])).tolist()
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'rehang.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'rehang-lines.npz'), P=np.concatenate(lines).astype(np.float32), n=np.array([len(l) for l in lines]),
+                        grp=grp, front=front, moved=Z['moved'])
+    print(json.dumps(G, indent=1, default=float))
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
@@ -1645,6 +1726,9 @@ def main():
     if stage == 'front':                   # REST_DIR TIE_SETTLED.npz OUT --stage front --headmesh H --body B
         return front_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
                            a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'rehang':                  # RELIFT_DIR OUT --stage rehang --headmesh H --body B
+        return rehang_stage(a[0], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[1],
+                            a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'relift':                  # ZIG_DIR OUT --stage relift (the standard's lift transformed: natural level, stack on the new courses)
         return relift_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'lay':                     # ZIG_DIR OUT --stage lay (heights from the stack under the hair)
