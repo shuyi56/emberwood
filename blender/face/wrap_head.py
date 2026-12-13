@@ -33,6 +33,7 @@ ap.add_argument('--out', required=True)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--neck-cut', type=float, default=175.0, help='MakeHuman cut this many mm below its eye centres, past our neck base; the trim stage then cuts it on our neck cap plane')
 ap.add_argument('--sub-mode', default='relax', choices=('relax', 'ray'), help='how the subdivided points go onto our skin')
+ap.add_argument('--sub-relax', type=int, default=4, help='relax rounds on the subdivided mesh')
 ap.add_argument('--levels', type=int, default=2, help='Catmull-Clark levels on the cage')
 ap.add_argument('--relax', type=int, default=12, help='relax and project rounds (Botsch, Kobbelt 2004)')
 ap.add_argument('--alphas', default='60,30,15,8,4,2,1', help='stiffness steps (Amberg 2007)')
@@ -417,7 +418,7 @@ def relax_project(R, T, L, rounds):
     lab = R.get('lab'); tucked = np.zeros(n, bool)
     if lab is not None:      # (tucked: the margins are creases inside the mesh, held on their curves; the tuck rows stay put)
         tucked = lab >= TUCK0; owner[(lab >= 1) & (lab < TUCK0)] = lab[(lab >= 1) & (lab < TUCK0)] - 1; owner[tucked] = -1
-        bnd = bnd & ~tucked
+        bnd = bnd & ~tucked; tucked = tucked | crease_band(F, lab, BAND)      # (the band rides on the subdivision surface)
     neck = owner == 3
     Ab = sp.coo_matrix((np.ones(2 * len(bE)), (np.r_[bE[:, 0], bE[:, 1]], np.r_[bE[:, 1], bE[:, 0]])), shape=(n, n)).tocsr(); bdeg = np.maximum(np.asarray(Ab.sum(1)).ravel(), 1)
     for r in range(rounds):
@@ -557,6 +558,50 @@ def tuck(R, T, L):
     return dict(V=V, Q=Q, Tr=R['Tr'], lab=lab, crease=np.array(sorted(crease), np.int64))
 
 
+BAND = 4           # rings of the subdivided mesh on each crease's skin side left on the subdivision surface, not
+#                    projected: projection by closest point piles points onto the crease line (226 triangles under 0.001
+#                    mm2 in the first blend-shape test). At two Catmull-Clark levels 4 rings span one cage row. EXPERIMENTAL
+
+
+def crease_band(F, lab, k):
+    """skin points within k edge rings of a crease point"""
+    n = len(lab); E = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]
+    A = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr()
+    m = (lab >= 1) & (lab < TUCK0); b = m.copy()
+    for _ in range(k): b = b | (A @ b.astype(float) > 0)
+    return b & (lab == 0)
+
+
+MERGE = 0.05       # mm: points closer than this are one point, as Blender's Merge by Distance does (its default is
+#                    0.1 mm). They are the points the projection piled onto the lid and lip creases (226 triangles under
+#                    0.001 mm2), which no slider can move apart without turning a triangle over
+
+
+def merge_close(R):
+    """merge points joined by an edge shorter than MERGE (keeping the lower label, so a crease point wins), then drop
+    faces left with under three points; a quad that loses a corner becomes a triangle"""
+    V = R['V'].copy(); Q = R['Q']; lab = R['lab'].copy(); n = len(V)
+    E = np.unique(np.sort(np.r_[Q[:, [0, 1]], Q[:, [1, 2]], Q[:, [2, 3]], Q[:, [3, 0]]], 1), axis=0)
+    short = E[np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) < MERGE]
+    par = np.arange(n)
+    def root(i):
+        while par[i] != i: par[i] = par[par[i]]; i = par[i]
+        return i
+    for a, b in short:
+        ra, rb = root(a), root(b)
+        if ra == rb: continue
+        keep, drop = (ra, rb) if (lab[ra] > 0, lab[ra]) >= (lab[rb] > 0, lab[rb]) else (rb, ra)      # (a labelled point stays)
+        par[drop] = keep
+    r = np.array([root(i) for i in range(n)]); quads = []; tris = []
+    for q in Q:
+        g = [r[v] for v in q]; u = [v for i, v in enumerate(g) if v != g[i - 1]]
+        u = [v for i, v in enumerate(u) if v not in u[:i]]
+        if len(u) == 4: quads.append(u)
+        elif len(u) == 3: tris.append(u)
+    used = np.unique(np.r_[np.ravel(quads), np.ravel(tris)].astype(np.int64)); re = -np.ones(n, np.int64); re[used] = np.arange(len(used))
+    return dict(V=V[used], Q=re[np.array(quads, np.int64)], Tr=re[np.array(tris, np.int64).reshape(-1, 3)], lab=lab[used], merged=np.int64(n - len(used)))
+
+
 def untangle(R, T, rounds=15):
     """local untangling of the hooks the projection leaves within a millimetre of the lid margins and the lip seam:
     each free point of a face turned against our skin moves to the plain mean of its neighbours (the Laplacian fix for
@@ -566,11 +611,11 @@ def untangle(R, T, rounds=15):
     E = np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1), axis=0)
     A = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr(); deg = np.asarray(A.sum(1)).ravel()
     Ec = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ue, c = np.unique(Ec, axis=0, return_counts=True); bnd = np.zeros(n, bool); bnd[ue[c == 1].ravel()] = True
-    skinF = (lab[F] < TUCK0).all(1); Fs = F[skinF]; log = []
+    skinF = (lab[F] < TUCK0).all(1); Fs = F[skinF]; log = []; band = crease_band(F, lab, BAND)
     for r in range(rounds):
         fl = flipped(V, Fs, T); log.append(int(fl.sum()))
         if not fl.any(): break
-        m = np.zeros(n, bool); m[Fs[fl].ravel()] = True; m &= (lab == 0) & ~bnd
+        m = np.zeros(n, bool); m[Fs[fl].ravel()] = True; m &= (lab == 0) & ~bnd & ~band
         M = (A @ V) / deg[:, None]; P = M[m]; V[m] = closest_on_tris(P, T['V'], T['skin'])[0]
     log.append(int(flipped(V, Fs, T).sum())); print('wrap: untangle flipped by round', log, flush=True)
     return dict(V=V, Q=Q, Tr=R['Tr'], lab=lab, log=np.array(log))
@@ -664,12 +709,13 @@ def flipped(V, F, T):
 
 
 def quality(V, Q, Tr):
-    a = V[Q]
+    a = V[Q]; F_ = all_tris(Q, Tr)
     def ang(p, q, r):
         u = p - q; v = r - q; return np.degrees(np.arccos(np.clip((u * v).sum(1) / np.maximum(np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1), 1e-12), -1, 1)))
     qa = np.stack([ang(a[:, (k - 1) % 4], a[:, k], a[:, (k + 1) % 4]) for k in range(4)], 1)
     return dict(quad_min_angle_p1=float(np.percentile(qa.min(1), 1)), quad_max_angle_p99=float(np.percentile(qa.max(1), 99)),
-                quads_under_20deg=int((qa.min(1) < 20).sum()), quads_over_160deg=int((qa.max(1) > 160).sum()))
+                quads_under_20deg=int((qa.min(1) < 20).sum()), quads_over_160deg=int((qa.max(1) > 160).sum()),
+                tris_under_0p001mm2=int((0.5 * np.linalg.norm(np.cross(V[F_[:, 1]] - V[F_[:, 0]], V[F_[:, 2]] - V[F_[:, 0]]), axis=1) < 1e-3).sum()))
 
 
 def summary(R, T, L, s):
@@ -704,14 +750,16 @@ def main():
     W = staged('nicp', kN, lambda: nicp(S2, T, L, [float(a) for a in args.alphas.split(',')]))
     kT = skey(kN, code_key('trim', 'order_loop', 'fill_hole', 'closest_on_tris', 'cp_tri', 'main_part'), EAR_OFF, EAR_GROW)
     Rm = staged('trim', kT, lambda: trim(W, T, L))
-    Rx = staged('relax', skey(kT, args.relax, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner')), lambda: relax_project(Rm, T, L, args.relax))
+    Rx = staged('relax', skey(kT, args.relax, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner', 'crease_band')), lambda: relax_project(Rm, T, L, args.relax))
     Zp = staged('zip', skey(REPORT['stages']['relax']['key'], ZIP, code_key('zip_corners', 'opening_owner', 'loops_of_edges', 'on_curves')), lambda: zip_corners(Rx, L))
     Tk = staged('tuck', skey(REPORT['stages']['zip']['key'], TUCK_LID, TUCK_LIP, code_key('tuck', 'opening_owner', 'loops_of_edges')), lambda: tuck(Zp, T, L))
-    Sd = staged('subdivide', skey(REPORT['stages']['tuck']['key'], args.levels, args.sub_mode, code_key('subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges', 'opening_owner', 'flipped')), lambda: subdivide_project(Tk, T, L, args.levels, 4, args.sub_mode))
-    Sd = staged('untangle', skey(REPORT['stages']['subdivide']['key'], code_key('untangle', 'flipped')), lambda: untangle(Sd, T))
+    Sd = staged('subdivide', skey(REPORT['stages']['tuck']['key'], args.levels, args.sub_mode, args.sub_relax, BAND, code_key('crease_band', 'subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges', 'opening_owner', 'flipped')), lambda: subdivide_project(Tk, T, L, args.levels, args.sub_relax, args.sub_mode))
+    Sd = staged('untangle', skey(REPORT['stages']['subdivide']['key'], code_key('untangle', 'flipped', 'crease_band'), BAND), lambda: untangle(Sd, T))
+    Sd = staged('merge', skey(REPORT['stages']['untangle']['key'], MERGE, code_key('merge_close')), lambda: merge_close(Sd))
+    print('wrap: merged %d points' % int(Sd['merged']), flush=True)
     REPORT['cage'] = summary(Rx, T, L, s); REPORT['wrap'] = summary(Sd, T, L, s); REPORT['tucked_cage'] = summary(Tk, T, L, s)
     V = Rx['V']; Q = Rx['Q']; Tr = Rx['Tr']
-    np.savez_compressed(os.path.join(args.out, 'wrapped.npz'), V=V, Q=Q, Tr=Tr); np.savez_compressed(os.path.join(args.out, 'subdivided.npz'), V=Sd['V'], Q=Sd['Q'], lab=Sd.get('lab', np.zeros(len(Sd['V']), np.int64)))
+    np.savez_compressed(os.path.join(args.out, 'wrapped.npz'), V=V, Q=Q, Tr=Tr); np.savez_compressed(os.path.join(args.out, 'subdivided.npz'), V=Sd['V'], Q=Sd['Q'], Tr=Sd.get('Tr', np.zeros((0, 3), np.int64)), lab=Sd.get('lab', np.zeros(len(Sd['V']), np.int64)))
     json.dump(REPORT, open(os.path.join(args.out, 'report.json'), 'w'), indent=1); print('wrap: cage', json.dumps(REPORT['cage']), '\nwrap: subdivided', json.dumps(REPORT['wrap']), flush=True)
 
 
