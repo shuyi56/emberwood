@@ -221,12 +221,15 @@ const BSDF_V = Math.pow(0.726 * BSDF_ROUGH + 0.812 * BSDF_ROUGH ** 2 + 3.7 * BSD
 const BSDF_F0 = ((BSDF_IOR - 1) / (BSDF_IOR + 1)) ** 2;
 const BSDF_KD = 0.7;    // DRAFT: the multiple-scattered light (the standard material's diffuse) kept under the lobes (0.35 left the
                         // tail grey: in brown hair most of the light seen is scattered many times, Zinke et al. 2008)
-function hairBSDF(cover) {
+function hairBSDF(cover, look) {
+  const kd = look.bsdf_kd === undefined ? BSDF_KD : look.bsdf_kd, gR = look.bsdf_r === undefined ? 1 : look.bsdf_r,
+    gT = look.bsdf_tt === undefined ? 1 : look.bsdf_tt, gTRT = look.bsdf_trt === undefined ? 1 : look.bsdf_trt,
+    gS = look.bsdf_scatter === undefined ? 0 : look.bsdf_scatter;
   const f = x => x.toFixed(5);
   const sg = v => f(Math.sqrt(v));
   return [
     '#if NUM_DIR_LIGHTS > 0',
-    '{ vec3 hT = normalize( vStrandT ), hV = normalize( vViewPosition ), hAcc = vec3( 0.0 );',
+    '{ vec3 hT = normalize( vStrandT ), hV = normalize( vViewPosition ), hAcc = vec3( 0.0 ), hSc = vec3( 0.0 );',
     '  vec3 hC = clamp( diffuse, vec3( 0.001 ), vec3( 0.999 ) );',
     '  float hTone = dot( diffuseColor.rgb, vec3( 1.0 ) ) / max( dot( diffuse, vec3( 1.0 ) ), 1e-3 );',
     '  float sinO = clamp( dot( hV, hT ), -1.0, 1.0 ), thO = asin( sinO );',
@@ -249,10 +252,17 @@ function hairBSDF(cover) {
     // TRT: Karis: T = C^(0.8 / cos thD), f at h = sqrt(3)/2, D = exp(17 cos phi - 16.78)
     '    float fTRT = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - 0.5 * cD, 5.0 );',
     '    vec3 nTRT = ( 1.0 - fTRT ) * ( 1.0 - fTRT ) * fTRT * pow( hC, vec3( 0.8 / cD ) ) * pow( hC, vec3( 0.8 / cD ) ) * exp( 17.0 * cP - 16.78 );',
-    '    float hLit = max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' );',
-    '    hAcc += directionalLights[ i ].color * hLit * ( mR * nR * vStrandOcc.x + hTone * ( mTT * nTT + mTRT * nTRT ) );',
+    '    float hHV = vHV[ i ], hLit = max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' ) * hHV;',   // (the floor stands for light carried through hair; the skull (vHV, head_shadow.py) passes none)
+    '    hAcc += directionalLights[ i ].color * hLit * ( ' + f(gR) + ' * mR * nR * vStrandOcc.x + hTone * ( ' + f(gT) + ' * mTT * nTT + ' + f(gTRT) + ' * mTRT * nTRT ) );',
+    // (look.bsdf_scatter: the light the hair over a point has scattered forward onto it, dual scattering's global
+    // term (Zinke, Yuksel, Weber & Keyser 2008; Sadeghi & Tamstorf 2010), as the non-BSDF branch below draws it:
+    // T_f = d_f a_f^n, wide round the fibre (sin(T, L)), coloured by the passes. Without it the lobes light only the
+    // top hairs, and the hair between them, under its own hair, stayed at the dark fill: the tail's grain)
+    '    { float sT0 = clamp( vLight[ i ], 0.0, 1.0 ), sTf = ' + f(SC_DF) + ' * pow( max( sT0, 0.004 ), ' + f(SC_EXP) + ' ) * ( 1.0 - sT0 );',
+    '      hSc += directionalLights[ i ].color * hHV * sTf * sqrt( max( 0.0, 1.0 - sinI * sinI ) ); }',
     '  }',
-    '  outgoingLight = outgoingLight * ' + f(BSDF_KD) + ' + ' + (cover ? '0.0 * ' : '') + 'PI * hAcc; }',
+    '  outgoingLight += ' + f(gS) + ' * RECIPROCAL_PI * hSc * diffuseColor.rgb * pow( diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.001 ), vec3( ' + f(SC_SAT) + ' ) );',
+    '  outgoingLight = outgoingLight * ' + f(kd) + ' + ' + (cover ? '0.0 * ' : '') + 'PI * hAcc; }',
     '#endif'];
 }
 
@@ -391,6 +401,9 @@ function buildStyle(asset, tone, creatorMat) {
   const sLay = S.layer ? new Uint8Array(bytes(S.layer)) : null;
   const sSleek = S.sleek ? new Uint8Array(bytes(S.sleek)) : null, sleekA = new Float32Array(np * 2);   // (look.sleek_solid: combed flat, the hair is a closed sheet, so its ribbons are drawn whole there, not dithered at their edges: seen end-on from the front the dither read as bristles. look.sleek_w: and wider. look.sleek_glint: without the single-hair glints)
   const sL = S.light ? new Uint8Array(bytes(S.light)) : null, lit = new Float32Array(np * 8).fill(1);
+  // (strands.head_vis, tools/hair/head_shadow.py: the head's own shadow per lamp, key, rim, fill. It multiplies the
+  // light after look.light_floor: the floor stands for light carried through hair, and none is carried through the skull)
+  const sHV = S.head_vis ? new Uint8Array(bytes(S.head_vis)) : null, hvA = new Float32Array(np * 8).fill(1);
   const wHair = (S.hairs_per_strand || 1) * HAIR_MM * HH / HEAD_MM;
   const pos = new Float32Array(np * 6), tan = new Float32Array(np * 6), nrm = new Float32Array(np * 6);
   const side = new Float32Array(np * 2), wid = new Float32Array(np * 2), vc = new Float32Array(np * 6), idx = [];
@@ -400,7 +413,7 @@ function buildStyle(asset, tone, creatorMat) {
   // between the outer locks went near black: every inner lock read as a hard shadow (John, 2026-11-28). Light in
   // hair past the first layers is light scattered many times and from the open sides (Zinke et al. 2008), which the
   // one-direction bake does not hold; Sadeghi & Tamstorf 2010 leave its strength to the artist. STYLE amounts.)
-  const lk = asset.look || {}, lFloor = lk.light_floor || 0, innerDark = lk.inner_dark === undefined ? INNER_DARK : lk.inner_dark, midDark = lk.mid_dark === undefined ? MID_DARK : lk.mid_dark;
+  const lk = Object.assign({}, asset.look || {}, (typeof window !== 'undefined' && window.__HF_LOOK) || {}), lFloor = lk.light_floor || 0, innerDark = lk.inner_dark === undefined ? INNER_DARK : lk.inner_dark, midDark = lk.mid_dark === undefined ? MID_DARK : lk.mid_dark;
   // strands.nocover (per strand, optional): no coverage layer under this strand. The coverage layer lies COVER_IN mm
   // "in" along the strand's normal, which is under the top hair on the head and inside a hanging mass, but for hair
   // hanging beside the face "in" points at the face: the layer lay on the cheek past the top hair, a dark line down
@@ -464,6 +477,7 @@ function buildStyle(asset, tone, creatorMat) {
         else vc[3 * v] = vc[3 * v + 1] = vc[3 * v + 2] = shade; occ[2 * v] = ao; occ[2 * v + 1] = jit; tierA[v] = mid + 0.45 * t;      // (the tier, and under it the share of the length: 0..0.45)
         ncA[v] = nc; sleekA[v] = sk; wid[v] *= 1 + ((lk.sleek_w || 1) - 1) * sk; sArc[v] = sj * HEAD_MM / HH; isoA[v] = sIso ? sIso[q] / 255 : 0;
         if (sL) for (let c4 = 0; c4 < 4; c4++) lit[4 * v + c4] = lFloor + (1 - lFloor) * sL[4 * q + c4] / 255;
+        if (sHV) for (let c3 = 0; c3 < 3; c3++) hvA[4 * v + c3] = sHV[3 * q + c3] / 255;
       }
       if (j < c - 1) idx.push(2 * q, 2 * q + 1, 2 * q + 3, 2 * q, 2 * q + 3, 2 * q + 2);
     }
@@ -475,7 +489,7 @@ function buildStyle(asset, tone, creatorMat) {
   sg.setAttribute('strandW', new THREE.BufferAttribute(wid, 1)); sg.setAttribute('color', new THREE.BufferAttribute(vc, 3));
   sg.setAttribute('strandOcc', new THREE.BufferAttribute(occ, 2)); sg.setAttribute('strandArc', new THREE.BufferAttribute(sArc, 1)); sg.setAttribute('strandTier', new THREE.BufferAttribute(tierA, 1));
   sg.setAttribute('strandPor', new THREE.BufferAttribute(porA, 1));
-  sg.setAttribute('strandLight', new THREE.BufferAttribute(lit, 4)); sg.setAttribute('strandIso', new THREE.BufferAttribute(isoA, 1)); sg.setAttribute('strandNC', new THREE.BufferAttribute(ncA, 1)); sg.setAttribute('strandSleek', new THREE.BufferAttribute(sleekA, 1));
+  sg.setAttribute('strandLight', new THREE.BufferAttribute(lit, 4)); sg.setAttribute('strandHV', new THREE.BufferAttribute(hvA, 4)); sg.setAttribute('strandIso', new THREE.BufferAttribute(isoA, 1)); sg.setAttribute('strandNC', new THREE.BufferAttribute(ncA, 1)); sg.setAttribute('strandSleek', new THREE.BufferAttribute(sleekA, 1));
   sg.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
   sg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, CENTRE[1], 0), 2 * HH);
   const strandMat = new THREE.MeshStandardMaterial({ color: sCol ? new THREE.Color(1, 1, 1) : col, vertexColors: true, side: THREE.DoubleSide, roughness: STRAND_ROUGH,
@@ -485,7 +499,7 @@ function buildStyle(asset, tone, creatorMat) {
   // sect. 5.2.3), so a near-white glint is wrong for dark hair; and on a long wavy fall, where the highlight is broken
   // over every wave, a half-white primary read as white ashy hair (John, 2026-11-28). The defaults keep the looks
   // that were accepted before (the ponytail).
-  const look = asset.look || {}, spec1Hue = look.spec1_hue === undefined ? 0.5 : look.spec1_hue;
+  const look = Object.assign({}, asset.look || {}, (typeof window !== 'undefined' && window.__HF_LOOK) || {}), spec1Hue = look.spec1_hue === undefined ? 0.5 : look.spec1_hue;
   // (and how light the hair is: dark hair absorbs most of the light that enters it, so its coloured highlight, its
   // glints and its scattered light are weak (the TT and TRT lobes fall with absorption, Marschner et al. 2003; the
   // multiple scattering with the albedo, Zinke et al. 2008). The hue-normalised highlights above keep their full
@@ -497,7 +511,7 @@ function buildStyle(asset, tone, creatorMat) {
   const compile = cover => sh => {
     sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
     sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\n' +
-      'attribute float strandNC;\nvarying float vNC;\nattribute vec2 strandOcc;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nattribute vec4 strandLight;\nvarying vec4 vLight;\nvarying float vSide;\nattribute float strandArc;\nvarying float vArc;\nattribute float strandTier;\nvarying float vTier;\nvarying float vTip;\nattribute float strandIso;\nvarying float vIso;\nvarying float vThin;\n' +
+      'attribute vec4 strandHV;\nvarying vec4 vHV;\nattribute float strandNC;\nvarying float vNC;\nattribute vec2 strandOcc;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nattribute vec4 strandLight;\nvarying vec4 vLight;\nvarying float vSide;\nattribute float strandArc;\nvarying float vArc;\nattribute float strandTier;\nvarying float vTier;\nvarying float vTip;\nattribute float strandIso;\nvarying float vIso;\nvarying float vThin;\n' +
       sh.vertexShader.replace('#include <project_vertex>', [
         'vec4 mvPosition = modelViewMatrix * vec4( transformed - ( coverIn + floor( strandTier + 0.01 ) * ' + (MID_IN * HH / HEAD_MM).toFixed(5) + ' ) * normal, 1.0 );',
         'vec3 tv = normalize( ( modelViewMatrix * vec4( strandT, 0.0 ) ).xyz );',
@@ -514,15 +528,15 @@ function buildStyle(asset, tone, creatorMat) {
         'if ( skf > 0.001 ) { vec3 sdn = cross( tv, normalize( transformedNormal ) ); sdn /= max( length( sdn ), 1e-4 );',
         '  sd = normalize( mix( sd * ( dot( sd, sdn ) < 0.0 ? -1.0 : 1.0 ), sdn, skf ) ); sdl = mix( sdl, 1.0, skf ); }',
         'float wTrue = strandW * coverW * smoothstep( 0.0, ' + END_ON.toFixed(2) + ', sdl ), wPx = -mvPosition.z * pxWorld;',
-        'vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 );',
+        'vHV = strandHV; vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 );',
         'mvPosition.xyz += sd * ( 0.5 * max( wTrue, wPx ) * strandSide );',
         'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
     const f = x => x.toFixed(3);
-    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\n' + sh.fragmentShader
+    sh.fragmentShader = 'varying vec4 vHV;\nvarying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\n' + sh.fragmentShader
       // each light by the hair's own transmittance toward it (the lights in the scene's order: key, rim, fill; the key
       // casts the only shadow, so it stays first), the ambient by the hair's averaged transmittance
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
-        'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= max( vLight[ i ], ' + LIGHT_FLOOR.toFixed(3) + ' );'))
+        'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= max( vLight[ i ], ' + LIGHT_FLOOR.toFixed(3) + ' ) * vHV[ i ];'))
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t{ float sAmb = max( vLight.w, ' + SC_DF.toFixed(3) + ' * pow( max( vLight.w, 0.004 ), ' + SC_EXP.toFixed(3) + ' ) ); reflectedLight.indirectDiffuse *= sAmb; reflectedLight.indirectSpecular *= sAmb; }' +
         ((cover || look.hair_bsdf) ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
       .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= ' + LK.strand_light.toFixed(3) + ';\n' +
@@ -543,7 +557,7 @@ function buildStyle(asset, tone, creatorMat) {
         (look.view_side ? ' { vec3 vv = normalize( vViewPosition ); normal = normalize( normal - 2.0 * min( 0.0, dot( normal, vv ) ) * vv ); }' : ''))
       // the two highlights, per directional light, on top of the standard shading and under the same baked AO
       .replace('#include <opaque_fragment>', [
-        ...(look.hair_bsdf ? hairBSDF(cover) : []),
+        ...(look.hair_bsdf ? hairBSDF(cover, look) : []),
         '#if NUM_DIR_LIGHTS > 0' + (look.hair_bsdf ? ' && 0' : ''),
         '{ vec3 sT = normalize( vStrandT ), sV = normalize( vViewPosition ), sAcc = vec3( 0.0 ), sSc = vec3( 0.0 ), sKK = vec3( 0.0 ), sScS = vec3( 0.0 ), sGl = vec3( 0.0 );',
         '  vec3 t1 = normalize( sT + ' + f(SPEC1_SHIFT) + ' * normal );',

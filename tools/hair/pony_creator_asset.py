@@ -2,7 +2,7 @@
 the Blender pony can be seen on the creator's own face, lit by the creator.
 
     python3 tools/hair/pony_creator_asset.py HAIR.npz TIE.npz GUIDES.npz CAP_ASSET.json OUT.json [--cache DIR]
-        [--hairs-per-strand 5] [--lock-tone 0.12] [--clump-tone 0.06] [--bare]
+        [--hairs-per-strand 5] [--lock-tone 0.12] [--clump-tone 0.06] [--bare] [--head HEAD.json.gz]
 
 HAIR.npz:   the pony's final curves (pony_wisps_fan.py output: P in head heights, n points per curve, the creator's
             hair frame: x across, y back, z up from the chin, the frame rq_hair_export.cjs writes). The last
@@ -11,6 +11,8 @@ TIE.npz:    pony_tie.py's output (helix C, cord radius, centre c, axis ax).
 GUIDES.npz: the guides the Blender children were interpolated and clumped from (X, n): each child's lock.
 CAP_ASSET.json: an asset whose scalp cap is reused (the pony has no cards.py scalp-cap.obj of its own yet).
 --bare:     round 1's asset (no light, depth, layers or locks), for before and after shots.
+--head:     the creator's head (rq_hair_export.cjs head.json.gz): the head's shadow per lamp (head_shadow.py,
+            strands.head_vis). The Marschner lobes have no N.L, so without it the key lit the back hair through the skull.
 
 John 2026-12-13, on the creator against the Blender render: "improve the groom renderer based off the blender
 render, main things are the inner layer and locks". Round 1 gave the page bare strands, so it drew them with none of
@@ -59,6 +61,11 @@ RIBBON_TWIST = 0.2       # DRAFT: rad, the per-strand twist inside a ribbon (the
 LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.4'))
 LOCK_EDGE = float(os.environ.get('LOCK_EDGE', '0.7'))   # EXPERIMENTAL: how loose a lock's outermost hair is drawn (iso 0..1)
 LOCK_BINS = 24           # DRAFT: lock sections along the hair
+# EXPERIMENTAL: the forward-scattered light on the hair under other hair, with the Marschner lobes (hair-fidelity.js
+# look.bsdf_scatter; the old shading's SCATTER is 8). Measured on the back view under the mannequin's rig (John
+# 2026-12-13, "fix the shading"): tail strand-scale contrast 0.19 at 0, 0.118 at 4, 0.091 at 8; Blender 0.088. At 8
+# the tail went ginger and 1.7x Blender's luminance, so 4 until the reference is a hair shader (it is clay now)
+BSDF_SCATTER = float(os.environ.get('BSDF_SCATTER', '4'))
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
@@ -201,6 +208,10 @@ def main():
             edge = sm(0.5, 1.0, dd / np.maximum(r90[inv], 0.5 * MM)) * (cnt[inv] >= 4)
             iso = np.maximum(iso, LOCK_EDGE * edge)
             print('lock edges: %d sections, %.0f%% of points at the edge (> 0.5)' % (len(uk), 100 * (edge > 0.5).mean()))
+        if '--head' in a:
+            import head_shadow as HS
+            hp, hn = HS.load_head(opt('--head', ''))
+            st['head_vis'] = b64(np.round(HS.head_vis(P, hp, hn, HS.lamps_of(None), cache) * 255), 'u1'); st['head_vis_order'] = 'key,rim,fill'
         sleek = (1 - sm(0.0, TAIL_BLEND_MM, s_mm)) * (sid < ns - WISP_CURVES)
         st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
                   light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
@@ -216,7 +227,8 @@ def main():
                     sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, cap_shade=BCA.LOOK_CAP_SHADE,
                     lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.05 if RIBBON else 0.1,
                     twist=RIBBON_TWIST if RIBBON else 0.7, light_floor=LIGHT_FLOOR,
-                    subpixel=os.environ.get('SUBPX', '1') == '1', hair_bsdf=os.environ.get('HAIR_BSDF', '1') == '1')   # true-width hairs and Marschner lobes (hair-fidelity.js)
+                    subpixel=os.environ.get('SUBPX', '1') == '1', hair_bsdf=os.environ.get('HAIR_BSDF', '1') == '1',
+                    bsdf_scatter=BSDF_SCATTER)   # true-width hairs and Marschner lobes (hair-fidelity.js)
     rep['strands'] = st
     rep['cap'] = src['cap']
     rep['look'] = look

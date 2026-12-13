@@ -19,6 +19,7 @@ const PRESET = {
   const views = (views0 || 'front,three,profile,back3q,back').split(',');
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const p = await b.newPage({ viewport: { width: 1300, height: 950 }, deviceScaleFactor: +(process.env.SCALE || 1) });   // SCALE=2: supersampled (scale the shot down to average sub-pixel hair)
+  if (process.env.HF_LOOK) await p.addInitScript(o => { window.__HF_LOOK = o; }, JSON.parse(process.env.HF_LOOK));   // look overrides for A/B shots (hair-fidelity.js reads window.__HF_LOOK)
   p.on('pageerror', e => console.log('pageerror:', e.message));
   await p.goto('file://' + path.resolve(page));
   await p.waitForFunction(() => document.getElementById('busy').hidden, null, { timeout: 600000 });
