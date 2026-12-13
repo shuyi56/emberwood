@@ -275,3 +275,7 @@ the curves. Settings for this groom: Max Neighbors 2 with lock group IDs (doc `b
 levels, no noise on the tail, no Trim until it is tested at a smaller offset. The sheet look is in the field itself: the
 tail is 80 mm deep at every height while the width grows to 170 mm (depth/width 0.47), because the contour envelope
 scales the width only.
+
+Noise sweep (John: "you need less noise for the tail"), tail width/depth in mm at z -0.15 and -0.60 (field 92/70, 170/80):
+0.1 mm: 92/70, 170/80; 0.25 mm: 93/71, 170/83; 0.5 mm: 95/74, 166/91; 1.5 mm: 120/104, 186/144. Turning per 100 mm stays
+67 deg up to 0.25 mm. Setting: Hair Curves Noise 0.25 mm, scale 18, on the tail (every section within 3 mm of the field).

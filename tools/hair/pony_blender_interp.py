@@ -52,7 +52,7 @@ for name, V in variants.items():
     prev = ic.outputs['Curves']
     if V.get('clump'):
         import glob, os
-        lib = glob.glob(os.path.join(os.path.dirname(os.path.dirname(bpy.__file__)), 'bpy', '*', 'datafiles', 'assets', 'nodes', 'procedural_hair_node_assets.blend'))[0]
+        lib = os.path.join(bpy.utils.system_resource('DATAFILES'), 'assets', 'nodes', 'procedural_hair_node_assets.blend')
         want = ['Clump Hair Curves', 'Hair Curves Noise', 'Trim Hair Curves', 'Set Hair Curve Profile']
         with bpy.data.libraries.load(lib) as (src, dst):
             dst.node_groups = [x for x in src.node_groups if x in want]
@@ -60,7 +60,7 @@ for name, V in variants.items():
         mm = 0.001
         steps = [('Clump Hair Curves', {'Factor': 0.35, 'Shape': 0.5, 'Guide Distance': 12 * mm, 'Existing Guide Map': V.get('emap', False), 'Preserve Length': False}),
                  ('Clump Hair Curves', {'Factor': 0.45, 'Shape': 0.6, 'Guide Distance': 4.5 * mm, 'Existing Guide Map': V.get('emap', False), 'Preserve Length': False}),
-                 ('Hair Curves Noise', {'Distance': 1.5 * mm, 'Scale': 18.0, 'Seed': 2, 'Preserve Length': False}),
+                 ('Hair Curves Noise', {'Distance': V.get('noise_mm', 1.5) * mm, 'Scale': V.get('noise_scale', 18.0), 'Seed': 2, 'Preserve Length': False}),
                  ('Trim Hair Curves', {'Replace Length': False, 'Length Factor': 1.0, 'Random Offset': 25 * mm, 'Seed': 3}),
                  ('Set Hair Curve Profile', {'Radius': 0.04 * mm, 'Shape': 0.3})]
         steps = [st for k_, st in enumerate(steps) if k_ in V.get('use', range(5))]
