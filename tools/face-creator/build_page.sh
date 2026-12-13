@@ -21,3 +21,4 @@ python3 apply-warden-liner.py face-creator.html
 python3 apply-blush-normal.py face-creator.html      # (blush, cheek flush and cheekbone highlight on the head's normals, experimental)
 python3 apply-presets-speed.py face-creator.html
 python3 apply-warden-preset.py face-creator.html      # (John's Warden jaw, 2026-12-13)
+python3 apply-new-topology.py face-creator.html blender-head/new_topology.json      # (the wrapped MakeHuman head drawn over the old head's build, experimental; newtopo_map.py)
