@@ -252,6 +252,10 @@ const LOD_SPREAD = STRAND_LOD, LOD_SIGMA2 = 0.0049;
 // pixel writes 0.045 and a hundred of them build up the real coverage; the ribbon is drawn one pixel wider than the
 // hair to hold that box. The coverage layer keeps its own share (it stands for the hair under the drawn strands, drawn
 // solid before): its old keep-or-drop amount becomes its alpha. On only for looks with subpixel strands.
+// While the view moves (orbit, zoom, a camera preset's glide) the strands are drawn in the one-pass path (strand level
+// of detail) and the coverage renderer draws the frame once the camera has been still for OIT_SETTLE_MS: progressive
+// refinement, as viewers do with costly passes (John 2026-12-13, "optimize the renderer, rotation is too slow").
+const OIT_SETTLE_MS = 180;
 const OIT = true, OIT_LAYERS_MM = [1, 2.5, 5.5, 11.5], OIT_LAYER = 5;
 const OIT_U = { mode: { value: 0 }, tOp: { value: null }, tFront: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tTau: { value: null }, edges: { value: [1, 2, 3, 4] }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 } };
 // Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
@@ -952,11 +956,19 @@ function start(fc) {
       mat.blendSrc = mat.blendSrcAlpha = m !== 2 ? THREE.OneFactor : THREE.ZeroFactor;
       mat.blendDst = mat.blendDstAlpha = m !== 2 ? THREE.OneFactor : THREE.OneMinusSrcColorFactor;
       mat.depthTest = mat.depthWrite = m === 0 || m === 3; mat.colorWrite = m !== 3; });
+    let lastCam = '', lastMove = -1e9, settle = 0;
     R.render = (sc, cam) => {
       OIT_U.solid.value = window.__oitSolid || 0; OIT_U.flat.value = window.__oitFlat === undefined ? 1 : window.__oitFlat;
       const b = sc === scene && mode === 'strands' && built[fc.P.hairStyle];
       const st = b && b.parts.strands, cv = st && st.children[0];
-      if (!st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
+      let moving = false;
+      if (st && st.visible && b.oit && oitOn && R.getRenderTarget() === null) {
+        const now = performance.now(), mk = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join();
+        if (mk !== lastCam) { lastCam = mk; lastMove = now; clearTimeout(settle);
+          settle = setTimeout(() => fc.controls.dispatchEvent({ type: 'change' }), OIT_SETTLE_MS + 20); }
+        moving = now - lastMove < OIT_SETTLE_MS;
+      }
+      if (moving || !st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
       // (the strands go on their own layer: the camera's draw of the scene leaves them out, the lamps' shadow cameras
       // keep them, so their shadow on the neck and face stays)
       st.layers.set(OIT_LAYER); cv.layers.set(OIT_LAYER);
