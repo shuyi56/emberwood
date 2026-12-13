@@ -227,6 +227,13 @@ const A2C_SAMPLES = 4;
 // read as dots over the skin. STRAND_LOD_SOFT: a narrow per-pixel band where a strand's share crosses its rank, so it
 // fades in and out along its length instead of ending on a pixel (DRAFT).
 const STRAND_LOD = true, STRAND_LOD_SOFT = 0.08;
+// A kept strand stands for n = 1 / its width share hairs (the ones the LoD dropped beside it). Their tangents differ, so
+// the highlight of the bundle is wider and lower than one hair's: Wu et al. 2025 (EGSR, "Real-time level-of-detail
+// strand-based hair", arXiv 2405.10565) widen each lobe's variance to beta + (n - 1) sigma^2, sigma the spread of the
+// tangents in the bundle, and keep its energy. sigma^2 MEASURED on the low-ponytail groom (joint.npz, 20,109 hairs):
+// the rms angle of the 4 to 12 nearest hairs' tangents about their mean is 0.058 to 0.079 rad (median), so 0.07^2.
+// The lobe pow(sin, E) has variance 1 / E, so E' = 1 / (1 / E + (n - 1) sigma^2), scaled by sqrt(E' / E).
+const LOD_SPREAD = STRAND_LOD, LOD_SIGMA2 = 0.0049;
 // Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
 // stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
 // the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
@@ -604,11 +611,14 @@ function buildStyle(asset, tone, creatorMat) {
         '  vec3 sWarm = mix( vec3( 1.0 ), ' + hueGLSL + ', ' + spec1Hue.toFixed(3) + ' );',
         '  float gPh = 6.2832 * ( vArc / ( ' + f(GLINT_MM) + ' * ( 0.6 + 0.8 * vStrandOcc.y ) ) + 17.0 * vStrandOcc.y );',
         '  float gOn = smoothstep( ' + f(1 - 2 * GLINT_DUTY) + ', 1.0, 0.6 * sin( gPh ) + 0.4 * sin( 2.7 * gPh + 40.0 * vStrandOcc.y ) ) * ( 1.0 - ' + (look.sleek_glint || 0).toFixed(3) + ' * vSleek );',
+        '  float sNv = ' + (look.subpixel && LOD_SPREAD ? '( 1.0 / max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) - 1.0 ) * ' + LOD_SIGMA2.toFixed(5) : '0.0') + ';',
+        '  float sE1 = 1.0 / ( ' + (1 / SPEC1_EXP).toFixed(5) + ' + sNv ), sE2 = 1.0 / ( ' + (1 / SPEC2_EXP).toFixed(5) + ' + sNv );',
+        '  float sQ1 = sqrt( sE1 / ' + f(SPEC1_EXP) + ' ), sQ2 = sqrt( sE2 / ' + f(SPEC2_EXP) + ' );',
         '  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {',
         '    vec3 sL = directionalLights[ i ].direction, sH = normalize( sL + sV );',
         '    float d1 = dot( t1, sH ), d2 = dot( t2, sH );',
-        '    float s1 = smoothstep( -1.0, 0.0, d1 ) * pow( sqrt( max( 0.0, 1.0 - d1 * d1 ) ), ' + f(SPEC1_EXP) + ' );',
-        '    float s2 = smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), ' + f(SPEC2_EXP) + ' );',
+        '    float s1 = sQ1 * smoothstep( -1.0, 0.0, d1 ) * pow( sqrt( max( 0.0, 1.0 - d1 * d1 ) ), sE1 );',
+        '    float s2 = sQ2 * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), sE2 );',
         '    float dg = dot( sT, sH ), sg = pow( max( 0.0, 1.0 - dg * dg ), ' + f(GLINT_EXP / 2) + ' );',
         '    float wrap = max( 0.0, 0.75 * dot( normal, sL ) + 0.25 );',
         '    sAcc += directionalLights[ i ].color * max( vLight[ i ], ' + f(0.5 * LIGHT_FLOOR) + ' ) * wrap * ( ' + f(LK.spec1) + ' * ( 1.0 - ' + f(look.por_spec || 0) + ' * vPor ) * s1 * sWarm + ' + f(LK.spec2) + ' * s2 * ( 0.4 + 1.2 * vStrandOcc.y ) * diffuseColor.rgb + ' + f(LK.glint) + ' * gOn * sg * vLight[ i ] * ' + glintCol + ' );',
@@ -619,7 +629,7 @@ function buildStyle(asset, tone, creatorMat) {
         '    float sLT = dot( sT, sL ), sSin = sqrt( max( 0.0, 1.0 - sLT * sLT ) ), sNL = dot( normal, sL );',
         '    sSc += directionalLights[ i ].color * sTf * ( 0.5 + 0.5 * sNL ) * sSin;',
         // and its highlight: the secondary lobe, spread wider by every hair the light has passed
-        '    float sES = 1.0 / ( ' + f(1 / SPEC2_EXP) + ' + ' + f(SC_BF2) + ' * ( -log( max( vLight[ i ], 0.004 ) ) / 0.6 ) );',
+        '    float sES = 1.0 / ( ' + f(1 / SPEC2_EXP) + ' + sNv + ' + f(SC_BF2) + ' * ( -log( max( vLight[ i ], 0.004 ) ) / 0.6 ) );',
         '    sScS += directionalLights[ i ].color * sTf * ( 0.5 + 0.5 * sNL ) * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), sES );',
         // the fibre's own diffuse where it exceeds the surface's Lambert term, under the same transmittance
         '    sKK += directionalLights[ i ].color * max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' ) * max( 0.0, sSin * clamp( ( sNL + ' + f(KK_WRAP) + ' ) / ' + f(1 + KK_WRAP) + ', 0.0, 1.0 ) - clamp( sNL, 0.0, 1.0 ) );',

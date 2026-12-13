@@ -79,3 +79,21 @@ Alpha to coverage (MSAA, 4 samples), John's choice, two rounds then stopped:
    coverage never builds up past one layer (and the canvas alpha leaves a grey halo at the silhouette).
 Cause: the method, not tuning. WebGL has no per-fragment sample mask (gl_SampleMask), which is what layered stochastic
 coverage needs. Off (`A2C = false`); the next step is averaging re-dithered frames while the view is still.
+
+## Strand level of detail and bundle highlights (2026-12-13)
+
+John: "interpolate hair strands from the density map instead of trying to draw each strand", then "read more about
+shading fine inner hair". Following Wu et al. 2025 (EGSR, arXiv 2405.10565):
+1. Strand LoD (`STRAND_LOD`): each strand is kept or dropped whole by its own random rank against its width share,
+   so the kept ones are whole lines, not dots. Mean brightness unchanged (0.44 auburn, 0.38 brown).
+2. Bundle highlights (`LOD_SPREAD`): a kept strand stands for n = 1 / width share hairs, so each highlight lobe's
+   variance widens to 1/E + (n - 1) sigma^2 with its energy kept (scaled by sqrt(E'/E)). sigma measured on the groom:
+   rms tangent angle of the 4-12 nearest hairs about their mean, 0.058-0.079 rad, so sigma^2 = 0.0049.
+   Result at live 1x: the brightest glints at the hairline soften; speckle 0.102 -> 0.101 (auburn), 0.186 -> 0.184
+   (brown). A real but small change.
+
+What the shots showed: the remaining "speckle" at the hairline is not shading. It is the stair-steps of 1-pixel
+lines drawn with no coverage, so a shallow strand reads as a dashed line. Setting the soft band to 0 changed nothing,
+which rules out the LoD's own dither. Cause: binary visibility (a pixel is hair or not). The fix is per-pixel coverage
+with ordered blending (Scthe's WebGPU rasterizer: analytic coverage plus per-pixel lists; Frostbite: a visibility
+buffer), which is a renderer change, not a constant.
