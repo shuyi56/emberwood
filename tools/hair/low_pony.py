@@ -76,6 +76,9 @@ EAR = 'over'                      # STYLE: 'over' the ear's top covered; 'behind
 EAR_TUCK_MM = 2.0                 # DRAFT: tucked hair's clearance from the ear's attachment
 TIE_DROP_MM = 0.0                 # MEASURED for the photo: the tie below the nape hairline (it reads 0.2 head below the
                                   # earlobe along the head's axis, +-0.05: 61 mm below our hairline)
+TAIL_MM = None                    # STYLE: None keeps each hair's standard length. A number lengthens the hair for this
+                                  # style (John 2026-12-13, decision card): every hair runs this far past the band, a
+                                  # one-length tail. The photo's tail is cropped at 0.85 head (186 mm) below the tie
 TAIL_TILT = 0.35                  # DRAFT: the tail's first direction, down and this much out along the skin normal
                                   # (Blender's settle decides where it really hangs)
 
@@ -222,7 +225,7 @@ def stage_paths(P, N, ears, G, total, T, exits):
               + (u ** 3 - u ** 2) * Lh * ax)
         head = np.r_[B[:j + 1], hm]
         hl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(head, axis=0), axis=1))]
-        rest = Ls[i] - hl[-1]
+        rest = Ls[i] - hl[-1] if TAIL_MM is None else TAIL_MM * MM
         if rest <= 0:                                                    # too short: it ends on the way, not held
             k = int(np.searchsorted(hl, Ls[i]))
             lines.append(head[:max(k, 2)]); meta.append(dict(reach=False, hold=hl[min(k, len(hl) - 1)], wp=wps[i] is not None))
@@ -413,9 +416,10 @@ def main():
     ap.add_argument('--quick', action='store_true'); ap.add_argument('--cache', default=None)
     ap.add_argument('--part', default='none', choices=('none', 'centre')); ap.add_argument('--ear', default='over', choices=('over', 'behind'))
     ap.add_argument('--tie-drop-mm', type=float, default=0.0)
+    ap.add_argument('--tail-mm', type=float, default=None, help='lengthen: every hair runs this far past the band')
     a = ap.parse_args()
-    global PART, EAR, TIE_DROP_MM
-    PART, EAR, TIE_DROP_MM = a.part, a.ear, a.tie_drop_mm
+    global PART, EAR, TIE_DROP_MM, TAIL_MM
+    PART, EAR, TIE_DROP_MM, TAIL_MM = a.part, a.ear, a.tie_drop_mm, a.tail_mm
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     P, N, ears, G, total = load(a.head, a.settled, a.groom)
     lines_npz = os.path.join(os.path.dirname(os.path.abspath(a.settled)), 'lines.npz')
@@ -424,7 +428,7 @@ def main():
     T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, TIE_DROP_MM, SC.src_key(inspect.getsource(stage_tie))),
                   lambda: stage_tie(P, N, G, total))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
-                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM,
+                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM,
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
