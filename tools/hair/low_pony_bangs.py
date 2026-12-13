@@ -632,11 +632,23 @@ def field_stage2(head, groom, out, cache, quick):
 # The tail thread's pullback options, exactly (docs/hair/low-ponytail.md, "The tie on the nape": low_pony.py HEAD SETTLED
 # GROOM L --part centre --even 1.0 --tie-drop-mm 0 --tail-mm 186)
 PULL = dict(PART='centre', EVEN=1.0, TIE_DROP_MM=0.0, TAIL_MM=186.0)
+# Round 14 (John 2026-12-13, on the clay #505: "What is the cross shape at the top", then "Yes" to fading the
+# pullback's centre part out at the fringe's corner): hair pulled back into a low ponytail behind a fringe section is
+# brushed straight back, with no part behind the section (low_pony.py PART 'none': "slicked straight back"); the
+# fringe keeps its own centre part in front. So the part's fan fades out from the fringe section's apex (51 mm behind
+# the trichion, y -0.2183: rest-section / section.json) over 20 mm behind it (four guide spacings, 4.6 mm each),
+# instead of behind the crown (PART_FADE_Y (0.0, 0.25)).
+UNPART_APEX_Y = -0.2183            # section.json 'apex' (the fringe section's back corner, HH)
+UNPART_FADE_MM = 20.0              # DRAFT: four guide spacings
+PULL_NOPART = dict(PULL, PART_FADE_Y=(UNPART_APEX_Y, UNPART_APEX_Y + UNPART_FADE_MM * 0.0045662))
+UNPART_BAND_MM = 45.0              # the change is faded out over this run before the band (the hung tail beyond is kept;
+                                   # 45 mm: what a set holds, Iben et al. 2019 via hang_rods)
 
 
-def rest_stage(head, settled, groom_total, out, cache, quick):
+def rest_stage(head, settled, groom_total, out, cache, quick, pull=None):
     import low_pony as LP
-    for k, v in PULL.items():
+    PULL_ = PULL if pull is None else pull
+    for k, v in PULL_.items():
         setattr(LP, k, v)
     t0 = time.time()
     P, N, ears, G, total = LP.load(head, settled, groom_total)
@@ -652,7 +664,7 @@ def rest_stage(head, settled, groom_total, out, cache, quick):
     lines_npz = os.path.join(os.path.dirname(os.path.abspath(settled)), 'lines.npz')
     exits = np.load(lines_npz)['exit'] if os.path.exists(lines_npz) else np.full(len(G), 35.0)
     hk = SC.arr_key(P, N, *[e[0] for e in ears]); gk = SC.arr_key(np.concatenate(Gp))
-    code = SC.module_key(LP) + [sorted(PULL.items())]
+    code = SC.module_key(LP) + [sorted(PULL_.items())]
     T = SC.cached(cache, 'rest-tie', (hk, gk, total_p, code), lambda: LP.stage_tie(P, N, Gp, total_p))
     lines, meta, extra = SC.cached(cache, 'rest-paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits[pull]), total_p, code),
                                    lambda: LP.stage_paths(P, N, ears, Gp, total_p, T, exits[pull]))
@@ -680,6 +692,126 @@ def rest_stage(head, settled, groom_total, out, cache, quick):
     np.savez_compressed(os.path.join(out, 'pony-lines.npz'), P=flat, n=nn, hold=np.array([m['hold'] for m in meta]),
                         reach=np.array([m['reach'] for m in meta]))
     print(json.dumps(rep, indent=1, default=float))
+
+
+def unpart_stage(rest_dir, rest2_dir, tie_settled, out, cache):
+    """The hung pulled-back lines with the part faded out at the fringe's corner: each line moves by the difference
+    between its brushed path without the part (rest2_dir, PULL_NOPART) and with it (rest_dir), matched by arc length,
+    faded to nothing over UNPART_BAND_MM before the band, so the hung tail is kept. Writes OUT/settled.npz (X, n)."""
+    A = np.load(os.path.join(rest_dir, 'pony-lines.npz')); B = np.load(os.path.join(rest2_dir, 'pony-lines.npz'))
+    S = np.load(tie_settled); X, n = S['X'].astype(float), S['n']
+    sa = np.r_[0, np.cumsum(A['n'])]; sb = np.r_[0, np.cumsum(B['n'])]; sx = np.r_[0, np.cumsum(n)]
+    out_X = X.copy(); moved = []
+    arcs = lambda L: np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+    for i in range(len(n)):
+        a = A['P'][sa[i]:sa[i + 1]].astype(float); b = B['P'][sb[i]:sb[i + 1]].astype(float)
+        if np.abs(a - b).max() < 1e-9 if len(a) == len(b) else False:
+            continue
+        L = X[sx[i]:sx[i + 1]]; s = arcs(L); hold = A['hold'][i]
+        ta, tb = arcs(a), arcs(b)
+        ss = np.minimum(s, min(ta[-1], tb[-1]))
+        d = np.stack([np.interp(ss * tb[-1] / max(ta[-1], 1e-9), tb, b[:, k]) - np.interp(ss, ta, a[:, k]) for k in range(3)], 1)
+        w = 1 - BF_sm(hold - UNPART_BAND_MM * MM, hold, s)
+        out_X[sx[i]:sx[i + 1]] = L + d * w[:, None]
+        moved.append(np.linalg.norm(d * w[:, None], axis=1).max() / MM)
+    sdf = glob_sdf(cache)                  # kept off the skin as the moved front lines are (trilinear keep-out, 1.5 mm)
+    if sdf is not None:
+        idx = [i for i in range(len(n)) if np.abs(out_X[sx[i]:sx[i + 1]] - X[sx[i]:sx[i + 1]]).max() > 0]
+        lines = keep_out([out_X[sx[i]:sx[i + 1]] for i in range(len(n))], idx, sdf, iters=6)
+        out_X = np.concatenate(lines)
+    os.makedirs(out, exist_ok=True)
+    np.savez_compressed(os.path.join(out, 'settled.npz'), X=out_X.astype(np.float32), n=n, X0=S['X0'] if 'X0' in S else out_X)
+    mv = np.array(moved) if moved else np.zeros(1)
+    G = dict(lines_moved=int((mv > 0.05).sum()), of=len(n), moved_mm_p50_p90_max=np.round(np.percentile(mv, [50, 90, 100]), 1).tolist())
+    import shutil                          # the tie travels with the lines (front and ends read tie.json / tie.npz beside them)
+    for f in ('tie.json', 'tie.npz'):
+        q = os.path.join(os.path.dirname(os.path.abspath(tie_settled)), f)
+        if os.path.exists(q):
+            shutil.copy(q, os.path.join(out, f))
+    json.dump(G, open(os.path.join(out, 'unpart.json'), 'w'), indent=1)
+    print(json.dumps(G))
+
+
+# Round 14b (John 2026-12-13, "Yes" to laying the hair just behind the fringe's section line forward over it): along
+# the section line the pulled-back hair covered 14 strands per 1.5 mm (median) against 39 over the rest of the top,
+# and it read as a pale line. Measured cause: the 60 pulled-back roots within 10 mm behind the line grow forward (the
+# scalp field's direction, toward the line, at all 60) but their paths left them backward, 154 deg off that direction
+# (median): a hair cannot leave its follicle against its growth. The standard profile's root rule is that a hair
+# leaves along its growth at its exit angle and the comb then turns it (standard_profile.py; exit [P23]/[W25] in
+# scalp_field.py). So each of those hairs now leaves along its growth and turns back over its own root on a circle of
+# LAYFWD_R_MM in the plane of its growth and the skin normal (a hair brushed back against its growth stands up at the
+# root); it reaches LAYFWD_R (1 - sin exit) forward over the line and joins its old path above its root, which then
+# eases down onto the old path over LAYFWD_MERGE_MM. The loop's length comes off the tip, so each hair keeps its length.
+LAYFWD_MM = 10.0           # DRAFT: two guide spacings behind the line (the 60 roots measured above)
+LAYFWD_R_MM = 6.0          # EXPERIMENTAL: the turn's radius, just over the 5 mm the bend gauges count as a kink
+LAYFWD_MERGE_MM = 45.0     # Iben et al. 2019 via hang_rods: what a set holds
+LAYFWD_STEP_MM = 1.0       # TOOL: the loop's step
+LAYFWD_SMOOTH_MM = 3.0     # TOOL: the join's smoothing (Gaussian sigma)
+LAYFWD_SEG_MM = 2.5        # the rod segment the lines are kept at (standard profile root rule, 2.5 mm)
+
+
+def layfwd_stage(rehang_dir, out, cache, quick):
+    t0 = time.time()
+    from scipy.spatial import cKDTree
+    Z = np.load(os.path.join(rehang_dir, 'rehang-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    r0 = np.array([l[0] for l in lines0]); fi = np.where(front)[0]; bi = np.where(~front)[0]
+    dj, jj = cKDTree(r0[fi]).query(r0[bi])
+    k = cKDTree(F['P']).query(r0[bi])[1]
+    g = F['dir'][k]; nrm = F['N'][k]; ex = np.radians(F['exit_deg'][k])
+    toward = SF.unit(r0[fi[jj]] - r0[bi])
+    sel = (dj < LAYFWD_MM * MM) & (r0[bi, 2] > 0.6) & ((g * toward).sum(1) > 0)
+    def build():
+        out_l = list(lines0); info = []
+        for q in np.where(sel)[0]:
+            i = bi[q]; L = lines0[i]; R = LAYFWD_R_MM * MM; e = ex[q]
+            gt = SF.unit(g[q] - nrm[q] * (g[q] @ nrm[q]))
+            phi = np.linspace(e, np.pi - e, max(int(R * (np.pi - 2 * e) / (LAYFWD_STEP_MM * MM)), 4))
+            loop = L[0] + R * ((np.sin(phi) - np.sin(e))[:, None] * gt + (np.cos(e) - np.cos(phi))[:, None] * nrm[q])
+            s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            off = (loop[-1] - L[0])[None, :] * (1 - BF_sm(0.0, LAYFWD_MERGE_MM * MM, s))[:, None]
+            body = L + off
+            Ll = R * (np.pi - 2 * e); keep = s <= s[-1] - Ll        # the loop's length off the tip
+            new = np.r_[loop, body[1:][keep[1:]]]
+            # the loop's end joins the eased path with a corner: resample at LAYFWD_STEP_MM and smooth (Gaussian over
+            # LAYFWD_SMOOTH_MM, the root and its first step held), well under the 45 mm bending length
+            from scipy.ndimage import gaussian_filter1d
+            sn = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(new, axis=0), axis=1))]
+            su = np.arange(0.0, sn[-1], LAYFWD_SEG_MM * MM)
+            Y = np.stack([np.interp(su, sn, new[:, c]) for c in range(3)], 1)
+            Ys = gaussian_filter1d(Y, LAYFWD_SMOOTH_MM / LAYFWD_SEG_MM, axis=0, mode='nearest')
+            hold = BF_sm(0.0, 2 * LAYFWD_SEG_MM * MM, su)[:, None]
+            Y = Y * (1 - hold) + Ys * hold
+            seg = np.linalg.norm(np.diff(Y, axis=0), axis=1)
+            Y = np.r_[Y[:1], Y[0] + np.cumsum(np.diff(Y, axis=0) * (LAYFWD_SEG_MM * MM / np.maximum(seg, 1e-12))[:, None], 0)]
+            out_l[i] = Y
+            info.append((np.degrees(e), R * (1 - np.sin(e)) / MM, 2 * R * np.cos(e) / MM))
+        return out_l, np.array(info)
+    lines, info = SC.cached(cache, 'layfwd', (SC.arr_key(X, n), LAYFWD_MM, LAYFWD_R_MM, LAYFWD_MERGE_MM, LAYFWD_STEP_MM, LAYFWD_SMOOTH_MM, LAYFWD_SEG_MM,
+                                              SC.fn_key(layfwd_stage)), build)
+    sdf = glob_sdf(cache)
+    if sdf is not None:
+        lines = keep_out(lines, list(bi[sel]), sdf, iters=6)
+    G = dict(lines_laid_forward=int(sel.sum()),
+             exit_deg_p50=round(float(np.median(info[:, 0])), 1), reach_forward_mm_p50=round(float(np.median(info[:, 1])), 1),
+             height_over_root_mm_p50=round(float(np.median(info[:, 2])), 1))
+    R_ = []
+    for i in bi[sel]:
+        e_ = np.diff(lines[i], axis=0); ln = np.linalg.norm(e_, axis=1)
+        c = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(c, -1, 1))
+        R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+    G['bend_radius_mm_min'] = round(float(np.min(R_)), 1); G['bends_under_5mm'] = int((np.array(R_) < 5).sum())
+    os.makedirs(out, exist_ok=True)
+    G['cuts'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts.png'), 'Hair behind the section line laid forward over it')
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'layfwd.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'layfwd-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), grp=grp, front=front, moved=Z['moved'], laid=np.isin(np.arange(len(n)), bi[sel]))
+    print(json.dumps(G, indent=1, default=float))
 
 
 def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620, label=None, title=None, every=2):
@@ -1818,6 +1950,15 @@ def main():
                           a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'tail':                    # SETTLED.npz REST_DIR OUT --stage tail (draws the hung tail with the bangs)
         return tail_stage(a[0], a[1], a[2], quick)
+    if stage == 'layfwd':                  # REHANG_DIR OUT --stage layfwd (hair behind the section line laid forward over it)
+        return layfwd_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'unpart':                  # REST_DIR REST2_DIR TIE_SETTLED.npz OUT --stage unpart
+        return unpart_stage(a[0], a[1], a[2], a[3], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache')
+    if stage == 'rest2':                   # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest2 (the part faded at the fringe)
+        out = a[3]
+        cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')
+        os.makedirs(out, exist_ok=True)
+        return rest_stage(head, groom, a[2], out, cache, quick, pull=PULL_NOPART)
     if stage == 'rest':                    # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest
         out = a[3]
         cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')
