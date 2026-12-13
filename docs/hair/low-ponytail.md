@@ -153,3 +153,24 @@ it, hangs 89 deg down at its first free segment. The solver's bending is a smoot
 of its neighbours (second order: a chain), not a rod's (fourth order), so a pinned direction is not carried into the
 hair. `pony_hang.py` keeps the joint code (`joint`, `clamp_allowance`, `--soft`, `--no-allowance`) as EXPERIMENTAL
 until the bending is a rod's.
+
+### The joint solved with a rod's bending (John chose "Add rod bending to the tail hang")
+
+`tools/solvers/hair/clamped_rods.py`: hang rods' rest state with an implicit fourth-order bending step at the hair's
+own bending length (5 cm, Goldstein et al. 2012). Cantilever gauge, a level-clamped 200 mm hair: 6 deg at 2.5 mm, 45
+at 20 mm (the chain: 89 at 2.5 mm). `pony_hang.py` lays the hair's run through the band (7.5 mm, turning to its launch
+angle) and hangs the rod from the band's lower edge.
+
+| Full run, 2,014 guides | chain (first hang) | rod |
+| --- | --- | --- |
+| sharpest turn in one 2.5 mm step at the band, median / worst | 33 / 71 deg | 9.5 / 21.6 deg (at the band's lower edge; 5 deg or less everywhere else) |
+| tightest bend radius | 1.7 mm | 6.8 mm |
+| width at the band, 55 mm, 150 mm below | 34, 84, 107 mm | 32, 81, 105 mm (0.147, 0.368, 0.481 head; photo 0.15 and 0.37) |
+| in the skin, worst stretch | 33 nodes, 1.5 % | 0 nodes, 5 % |
+| run time | 9 min | 12.5 min |
+
+The rest fill recalibrated for the rod: 0.052 (0.06 gave 0.345 head at 55 mm). Clamped parallel instead
+(`--launch-deg 0`), the outer quarter of the bundle launches at 21.5 deg (median) by itself, against Goldstein's
+measured 17: the photo's tail flares faster than their tight switch. The turn that is left sits on one node at the
+band's lower edge (12 deg clamped parallel, 9.5 with the 17 deg launch laid in): a rigid clamp's moment. Open: a soft
+band (an elastic is not rigid), locks, the band object.

@@ -36,6 +36,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'solvers', 'hair'))
 import stage_cache as SC  # noqa: E402
 import hang_rods as HR  # noqa: E402
+import clamped_rods as CR  # noqa: E402
 
 M_PER_HH = 0.219
 MM = 1.0 / 219.0
@@ -49,7 +50,7 @@ HANG = dict(passes=4000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, fri
 # a 65 mm section; the fill is calibrated to the photo per style, as photo_waves did against 0.62 head). Quick runs
 # (every 8th strand, 2000 to 4000 passes), width 55 mm below the band: 0.016 -> 0.66 head, 0.05 -> 0.41, 0.06 -> 0.38,
 # 0.12 -> 0.27; the photo 0.37. DRAFT, calibrated.
-FILL_REST = 0.06
+FILL_REST = 0.052
 PHOTO_W_HH = (0.15, 0.37, 0.25)     # width at the tie, width, at this depth below the tie (head heights)
 # The joint: how the tail field leaves the band the head field ends in (John 2026-12-13: "solve the 3d joint properly
 # that connects the 2 fields"). Round 1 pinned two nodes on the band's axis and left the rest to the fill: the hair
@@ -147,7 +148,7 @@ def stage_tails(P, n, hold, idx):
     return X0, nn, heads
 
 
-def joint(X0, nn, sdf, clear):
+def joint(X0, nn, sdf, clear, launch_deg=LAUNCH_DEG):
     """Each tail's launch line from the band (see LAUNCH_DEG) and its hold along the strand. Returns (target [S, N, 3],
     weight [S, N], the start: the launch line carried on straight)."""
     S, N, _ = X0.shape; sg = SEG_MM * MM
@@ -156,7 +157,7 @@ def joint(X0, nn, sdf, clear):
     rv = X0[:, 1] - c; rv -= (rv @ ax)[:, None] * ax
     r = np.linalg.norm(rv, axis=1); rh = rv / np.maximum(r, 1e-9)[:, None]
     Rc = np.percentile(r, 98)
-    th = np.arctan(np.minimum(r / Rc, 1.0) * np.tan(np.radians(LAUNCH_DEG)))
+    th = np.arctan(np.minimum(r / Rc, 1.0) * np.tan(np.radians(launch_deg)))
     s = (np.arange(N) - 1) * sg                                   # (arc length from the band: node 1 is s = 0)
     kL = int(LAUNCH_MM / SEG_MM) + 2
 
@@ -268,7 +269,8 @@ def main():
     ap.add_argument('lines'); ap.add_argument('headmesh'); ap.add_argument('body'); ap.add_argument('out')
     ap.add_argument('--every', type=int, default=1); ap.add_argument('--fill', type=float, default=FILL_REST)
     ap.add_argument('--passes', type=int, default=HANG['passes'])
-    ap.add_argument('--cache', default=None); ap.add_argument('--soft', type=float, default=0.0); ap.add_argument('--no-allowance', action='store_true')
+    ap.add_argument('--cache', default=None); ap.add_argument('--soft', type=float, default=0.0); ap.add_argument('--allowance', action='store_true')
+    ap.add_argument('--chain', action='store_true'); ap.add_argument('--launch-deg', type=float, default=LAUNCH_DEG); ap.add_argument('--bend-len', type=float, default=CR.BEND_LEN_MM)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     st = {}; t0 = time.time()
@@ -287,8 +289,8 @@ def main():
     under = under_fill(heads, hp)
     hairs = np.full(len(nn), hp * a.every)
     kw = dict(HANG); kw['passes'] = a.passes
-    Tj, Wj, jn_ = joint(X0, nn, sdf, HANG['clear_mm'] * MM)
-    if not a.no_allowance:
+    Tj, Wj, jn_ = joint(X0, nn, sdf, HANG['clear_mm'] * MM, a.launch_deg)
+    if a.allowance:      # (EXPERIMENTAL, off: with the rod's bending it changes nothing, 0.347 against 0.344 head at 55 mm)
         ap_, av_, ja = clamp_allowance(Tj, nn, hairs, a.fill); jn_.update(ja)
         # (and the head hair run into the band is the clamp's too: within one launch length above the band it is not
         # a fill the tail is pushed off)
@@ -303,12 +305,23 @@ def main():
     kb = int(round(BAND_MM / SEG_MM))
     band_part = Tj[:, 1:kb + 1].copy()                               # (s = 0 .. BAND_MM - one step)
     X0 = Tj[:, kb:].copy(); nn = nn - kb; Tj = X0; Wj = Wj[:, kb:] * a.soft
-    key = (SC.arr_key(X0, nn, hairs, under[0], under[1], Wj), sorted(kw.items()), a.fill, SC.src_key(open(HR.__file__).read()),
-           sdf['d'].shape, float(sdf['d'].sum()))
-    X, rep = SC.cached(cache, 'hang', key, lambda: HR.solve(
-        X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend=kw['bend'],
-        bend_tip=kw['bend_tip'], clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
-        fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM, styled=(Tj, Wj)), keep=8)
+    # The rod: clamped_rods.py (hang_rods' rest state with a rod's fourth-order bending, the hair's own bending length
+    # of 5 cm: Goldstein et al. 2012), so the launch direction pinned at the band is carried into the tail.
+    # --chain: the first hang's solver (hang_rods, a chain at the root), kept for the comparison
+    if a.chain:
+        key = (SC.arr_key(X0, nn, hairs, under[0], under[1], Wj), sorted(kw.items()), a.fill, SC.src_key(open(HR.__file__).read()),
+               sdf['d'].shape, float(sdf['d'].sum()))
+        X, rep = SC.cached(cache, 'hang', key, lambda: HR.solve(
+            X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend=kw['bend'],
+            bend_tip=kw['bend_tip'], clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
+            fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM, styled=(Tj, Wj)), keep=8)
+    else:
+        key = (SC.arr_key(X0, nn, hairs, under[0], under[1]), sorted(kw.items()), a.fill, a.bend_len,
+               SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()))
+        X, rep = SC.cached(cache, 'rodhang', key, lambda: CR.solve(
+            X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'],
+            bend_len=a.bend_len * MM, clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
+            fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=8)
     st['hang'] = round(time.time() - t1, 1)
     band = np.mean(X0[:, 1], axis=0); axis = np.mean(X0[:, 2] - X0[:, 1], axis=0); axis /= np.linalg.norm(axis)
     cuts = tail_cuts(X, nn, band, axis)
