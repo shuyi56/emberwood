@@ -229,3 +229,14 @@ are kept), then pushed off the neck and back and re-measured to its own segment 
 
 Left: a dent at the top of the back edge of the tail (the rotation turns strands into the back and the push-out
 bunches them there); the correct fix is the swing solved in the rod hang (a rest shape for `clamped_rods`), not applied after.
+
+### Curly tail (John 2026-12-13: "make the hair curly so it can follow that field")
+
+`clamped_rods.solve(rest=R)`: the bending relaxes toward the rest shape's curvature, (I + kappa K) X_new = X + kappa K R.
+`pony_hang.py --curl SIZE` gives each tail a helical rest (radius 9 mm, pitch 45 mm at SIZE 1: type 3A, Behind the Chair's
+classification, "large loose curls ... ringlet diameter ~chalk size" and 3B "marker-sized spirals", no numbers given: DRAFT),
+the root left straight and the coil grown in over 20 to 60 mm, one phase per strand from its bearing at the band so
+neighbours coil together. Quick run (every 8th guide): under gravity the coils open to waves; the tail is 0.37 head
+wide at 55 mm (photo 0.37) and 0.55 at 100 mm, 0 nodes in the skin, tightest bend 3.8 mm, and the tail is shorter
+(curly hair's shrinkage: the rest's path is 1.6 times its drop). Open: full run (two rod solves, about 25 minutes), a
+tighter size, locks.

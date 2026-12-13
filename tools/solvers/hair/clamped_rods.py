@@ -58,7 +58,7 @@ def _bend_inverses(n, N, kappa):
     return out
 
 
-def solve(X0, n, sdf, seg, hairs=None, under=None, passes=3000, gravity=0.05, bend_len=BEND_LEN_MM / 219.0, clear=0.012,
+def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravity=0.05, bend_len=BEND_LEN_MM / 219.0, clear=0.012,
           friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4, mm=1.0 / 219.0,
           tol_mm=0.05, stick=0.05, log=None):
     X = np.array(X0, float); S, N, _ = X.shape
@@ -67,6 +67,18 @@ def solve(X0, n, sdf, seg, hairs=None, under=None, passes=3000, gravity=0.05, be
     hairs = np.ones(S) if hairs is None else np.asarray(hairs, float)
     kappa = gravity * (bend_len / seg) ** 3
     inv = _bend_inverses(n, N, kappa) if bend_len > 0 else {}
+    # a REST SHAPE (curl, wave): the bending energy is kappa/2 |D2 X - D2 R|^2, so the implicit step becomes
+    # (I + kappa K) X_new = X + kappa K R: the rod relaxes toward R's curvature, not toward straight. R is
+    # [S, N, 3] in the world frame (the curl's axis is where it is placed); None: straight, as before.
+    KR = None
+    if rest is not None and bend_len > 0:
+        KR = np.zeros_like(X)
+        for m in inv:
+            D2 = np.zeros((m - 2, m))
+            for i in range(m - 2):
+                D2[i, i:i + 3] = (1.0, -2.0, 1.0)
+            idx_ = np.where(n == m)[0]
+            KR[idx_, :m] = kappa * np.einsum('ij,sjc->sic', D2.T @ D2, np.asarray(rest, float)[idx_, :m])
     groups = [(m, np.where(n == m)[0]) for m in inv]
     V = np.zeros_like(X); rep = {}
     lo = sdf['lo']; shape_ = np.array(sdf['d'].shape); hi = lo + (shape_ - 1) * sdf['voxel']
@@ -95,7 +107,9 @@ def solve(X0, n, sdf, seg, hairs=None, under=None, passes=3000, gravity=0.05, be
         X += push * live[..., None]
         X[:, :2] = X0[:, :2]
         for m, idx in groups:                                           # (the rod: an implicit bending step, clamp held)
-            X[idx, :m] = np.einsum('ij,sjc->sic', inv[m], X[idx, :m])
+            rhs = X[idx, :m] if KR is None else X[idx, :m] + KR[idx, :m]
+            rhs[:, :2] = X[idx, :2]
+            X[idx, :m] = np.einsum('ij,sjc->sic', inv[m], rhs)
         X = HR._lengths(X, n, seg, final=False)
         d, g = HR._sample(sdf, X.reshape(-1, 3))
         d = d.reshape(S, N); g = g.reshape(S, N, 3)

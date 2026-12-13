@@ -208,6 +208,32 @@ def clamp_allowance(Tj, nn, hairs, rest):
                                                                   packing_at_launch_end=round(float(phi[-1]), 3))
 
 
+CURL_R_MM = 9.0                # DRAFT: the coil's radius. Behind the Chair's classification: 3A "large loose curls ... ringlet
+CURL_PITCH_MM = 45.0           # diameter ~chalk size" (no number given; chalk ~ 2 cm across), 3B "marker-sized spirals" (1.3 cm)
+CURL_IN_MM = (20.0, 60.0)      # the root left straight, then the coil grown in (as root_solve.FREE_CURL: curled below the hairline)
+
+
+def curl_rest(X0, nn, radius_mm, pitch_mm, phase):
+    """Each tail's rest shape: a helix about its own straight line (X0, the launch line carried on), radius ramped in over
+    CURL_IN_MM, one phase per strand (`phase`: neighbours coil together). Nodes keep the chain's step, so the rest is
+    inextensible too."""
+    S, N, _ = X0.shape; sg = SEG_MM * MM
+    R = X0.copy()
+    for i in range(S):
+        d = X0[i, 1] - X0[i, 0]; d /= np.linalg.norm(d)
+        e1 = np.cross(d, [1.0, 0, 0]); e1 /= np.linalg.norm(e1); e2 = np.cross(d, e1)
+        w = 2 * np.pi / (pitch_mm * MM)
+        zs = np.linspace(0, nn[i] * sg, 20 * nn[i]); t = zs                     # (height along d, fine)
+        rr = radius_mm * MM * np.clip((t - CURL_IN_MM[0] * MM) / ((CURL_IN_MM[1] - CURL_IN_MM[0]) * MM), 0, 1)
+        P = X0[i, 1][None] + np.outer(t, d) + rr[:, None] * (np.cos(w * t + phase[i])[:, None] * e1 + np.sin(w * t + phase[i])[:, None] * e2)
+        P = P - rr[0] * 0
+        seglen = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        arc = np.arange(nn[i] - 1) * sg
+        Q = np.c_[[np.interp(arc, seglen, P[:, c]) for c in range(3)]].T
+        R[i, 1:nn[i]] = Q[:nn[i] - 1]; R[i, nn[i]:] = Q[-1]
+    return R
+
+
 def under_fill(heads, hairs_per):
     pts, vol = [], []
     for q in heads:
@@ -271,7 +297,7 @@ def main():
     ap.add_argument('--every', type=int, default=1); ap.add_argument('--fill', type=float, default=FILL_REST)
     ap.add_argument('--passes', type=int, default=HANG['passes'])
     ap.add_argument('--cache', default=None); ap.add_argument('--soft', type=float, default=0.0); ap.add_argument('--allowance', action='store_true')
-    ap.add_argument('--chain', action='store_true'); ap.add_argument('--merge', action='store_true'); ap.add_argument('--launch-deg', type=float, default=LAUNCH_DEG); ap.add_argument('--bend-len', type=float, default=CR.BEND_LEN_MM)
+    ap.add_argument('--chain', action='store_true'); ap.add_argument('--merge', action='store_true'); ap.add_argument('--curl', type=float, default=0.0, help='curl size, 1 = loose 3A (radius 9 mm, pitch 45 mm)'); ap.add_argument('--launch-deg', type=float, default=LAUNCH_DEG); ap.add_argument('--bend-len', type=float, default=CR.BEND_LEN_MM)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     st = {}; t0 = time.time()
@@ -356,12 +382,19 @@ def main():
         for k in range(2, N2):
             X0[:, k] = X0[:, k - 1] + sg * want
         band_part = M[:, :kM]
-        key = (SC.arr_key(X0, nn, hairs, under[0], under[1]), sorted(kw.items()), a.fill, a.bend_len,
+        Rc = None
+        if a.curl > 0:
+            # one phase per strand from its bearing round the band's axis, in order: neighbours coil together
+            # (a lock), not each its own (a column of separate springs: root_solve.FREE_CURL round 1)
+            e1_ = np.cross(want.mean(0), [1.0, 0, 0]); e1_ /= np.linalg.norm(e1_); e2_ = np.cross(want.mean(0), e1_)
+            rb = X0[:, 1] - X0[:, 1].mean(0)
+            Rc = curl_rest(X0, nn, CURL_R_MM * a.curl, CURL_PITCH_MM, np.arctan2(rb @ e2_, rb @ e1_) * 3.0)
+        key = (SC.arr_key(X0, nn, hairs, under[0], under[1], *( [] if Rc is None else [Rc])), sorted(kw.items()), a.fill, a.bend_len, a.curl,
                SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()))
         X, rep = SC.cached(cache, 'rodhang', key, lambda: CR.solve(
             X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'],
             bend_len=a.bend_len * MM, clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
-            fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=8)
+            fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM, rest=Rc), keep=8)
         st['merge_hang'] = round(time.time() - t2, 1)
         jn_['merge_turn_deg_p50_p90'] = [round(float(v), 1) for v in np.degrees(np.percentile(om, [50, 90]))]
     band = np.mean(band_part[:, 0], axis=0); axis = np.mean(band_part[:, 1] - band_part[:, 0], axis=0); axis /= np.linalg.norm(axis)
