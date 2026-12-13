@@ -340,6 +340,13 @@ def project(W, T):
     P, d = closest_on_tris(W['V'], T['V'], T['F']); return dict(V=P, Q=W['Q'], d=d)
 
 
+TUCK0 = 4          # point labels: 0 skin, 1 and 2 the right and left lid margins, 3 the lip seam, 4 to 6 their tucks
+TUCK_LID = 1.5     # mm the lid opening is carried on past the margin, round the eyeball and behind it. Reallusion's face
+#                    topology guide: the inner lid rims follow the inner lid edge and may take extra depth to fit the
+#                    eyeball. 1.5 mm is under the 2 mm thickness of the lid margin (Anatomy of the Eyelids, Entokey).
+#                    EXPERIMENTAL
+TUCK_LIP = 2.0     # mm the mouth slit is carried back into the head behind the closed lips. Reallusion: the lips' inner
+#                    edge loop is where the lips curve into the mouth, not pulled far in. EXPERIMENTAL
 EAR_GROW = 0      # rings of quads cut round the ear as well (EXPERIMENTAL: chosen by the flip count at the ear's back root)
 EAR_OFF = 2.0      # mm: a wrapped point this far off our head skin, out at the side of the head, is MakeHuman's ear
 
@@ -406,24 +413,32 @@ def relax_project(R, T, L, rounds):
     TV = T['V']; TF = T['skin']; TN = tri_normals(TV, TF); log = []
     bE = ue[c == 1]      # (each opening by where it is: a lid opening round an eye centre, the mouth slit, else the neck's cut)
     owner = -np.ones(n, np.int64); curves = [L['curve_r'], L['curve_l'], L['curve_mouth']]
-    for lp in loops_of_edges(bE):
-        m = V[lp].mean(0); k = 0 if np.linalg.norm(m - EYE_C) < 15 else 1 if np.linalg.norm(m - EYE_C * [-1, 1, 1]) < 15 else 2 if (abs(m[0]) < 8 and -70 < m[1] < -25 and m[2] > 60) else 3
-        owner[lp] = k
+    for lp in loops_of_edges(bE): owner[lp] = opening_owner(V, lp)
+    lab = R.get('lab'); tucked = np.zeros(n, bool)
+    if lab is not None:      # (tucked: the margins are creases inside the mesh, held on their curves; the tuck rows stay put)
+        tucked = lab >= TUCK0; owner[(lab >= 1) & (lab < TUCK0)] = lab[(lab >= 1) & (lab < TUCK0)] - 1; owner[tucked] = -1
+        bnd = bnd & ~tucked
     neck = owner == 3
     Ab = sp.coo_matrix((np.ones(2 * len(bE)), (np.r_[bE[:, 0], bE[:, 1]], np.r_[bE[:, 1], bE[:, 0]])), shape=(n, n)).tocsr(); bdeg = np.maximum(np.asarray(Ab.sum(1)).ravel(), 1)
     for r in range(rounds):
         N = vert_normals(V, F); M = (A @ V) / deg[:, None]; d = M - V; d -= (d * N).sum(1)[:, None] * N
-        move = ~bnd | neck; V2 = V.copy(); V2[~bnd] += 0.5 * d[~bnd]
+        free = ~bnd & ~tucked & ~((owner >= 0) & (owner < 3)); move = free | neck; V2 = V.copy(); V2[free] += 0.5 * d[free]
         V2[neck] = 0.5 * V[neck] + 0.5 * ((Ab @ V) / bdeg[:, None])[neck]      # (the neck's cut edge evens out along itself only)
         for k in range(3): V2[owner == k] = on_curves(V[owner == k], [curves[k]])      # (held on the curves, not slid along
         #  them: sliding let neighbours pass each other on the lid margin and stretched faces across the opening)
         P, dist = closest_facing(V2, N, TV, TF, TN); V2[move] = P[move]; dx = np.abs(V2 - V).max(); V = V2
-        fl = flipped(V, F, T); log.append(dict(round=r, move=float(dx), flipped=int(fl.sum())))
+        for side, k in ((1, TUCK0), (-1, TUCK0 + 1)):      # (the lid tucks stay just inside the eyeball's surface, hidden)
+            m = lab == k if lab is not None else np.zeros(n, bool); ce = EYE_C * [side, 1, 1]
+            if m.any(): u = V[m] - ce; V[m] = ce + (EYE_R - 0.3) * u / np.linalg.norm(u, axis=1)[:, None]
+        skinF = F if lab is None else F[(lab[F] < TUCK0).all(1)]
+        fl = flipped(V, skinF, T); log.append(dict(round=r, move=float(dx), flipped=int(fl.sum())))
         print('wrap: relax %d move %.3f flipped %d' % (r, dx, fl.sum()), flush=True)
-    return dict(V=V, Q=Q, Tr=Tr, log=np.array(json.dumps(log)))
+    out = dict(V=V, Q=Q, Tr=Tr, log=np.array(json.dumps(log)))
+    if lab is not None: out['lab'] = lab
+    return out
 
 
-def catmull_clark(V, faces):
+def catmull_clark(V, faces, crease=frozenset(), lab=None):
     """one Catmull-Clark step (Catmull and Clark 1978) on quads and triangles, with the boundary rule of DeRose, Kass
     and Truong (1998, "Subdivision surfaces in character animation"): boundary edges split at their midpoints, boundary
     points 6/8 themselves plus 1/8 each boundary neighbour. Returns all-quad faces."""
@@ -437,7 +452,8 @@ def catmull_clark(V, faces):
             if key not in ekey: ekey[key] = len(E); E.append(key); Ef.append([])
             Ef[ekey[key]].append(fi); row.append(ekey[key])
         fe.append(row)
-    E = np.array(E); EP = 0.5 * (V[E[:, 0]] + V[E[:, 1]]); bnd_e = np.array([len(x) == 1 for x in Ef])
+    E = np.array(E); EP = 0.5 * (V[E[:, 0]] + V[E[:, 1]]); bnd_e = np.array([len(x) == 1 or (a, b) in crease for (a, b), x in zip(E.tolist(), Ef)])
+    # (a sharp crease is subdivided like a boundary, DeRose et al. 1998, section 3: the lid margin and the lip seam)
     for i in np.where(~bnd_e)[0]: EP[i] = 0.5 * EP[i] + 0.25 * (FP[Ef[i][0]] + FP[Ef[i][1]])
     Fs = np.zeros_like(V); Fc = np.zeros(nV)
     for fi, f in enumerate(faces):
@@ -446,22 +462,105 @@ def catmull_clark(V, faces):
     np.add.at(Rs, E[:, 0], mid); np.add.at(Rs, E[:, 1], mid); np.add.at(n, E[:, 0], 1); np.add.at(n, E[:, 1], 1)
     nn = np.maximum(n, 1)[:, None]
     NV = (Fs / np.maximum(Fc, 1)[:, None] + 2 * Rs / nn + (n[:, None] - 3) * V) / nn
-    bv = np.zeros(nV, bool); bv[E[bnd_e].ravel()] = True; bs = np.zeros_like(V)
+    nb = np.zeros(nV, np.int64); np.add.at(nb, E[bnd_e].ravel(), 1); bs = np.zeros_like(V)
     np.add.at(bs, E[bnd_e, 0], V[E[bnd_e, 1]]); np.add.at(bs, E[bnd_e, 1], V[E[bnd_e, 0]])
-    NV[bv] = 0.75 * V[bv] + 0.125 * bs[bv]
+    bv = nb == 2; NV[bv] = 0.75 * V[bv] + 0.125 * bs[bv]; NV[nb > 2] = V[nb > 2]      # (a corner of creases stays put)
     out = np.r_[NV, EP, FP]; eo = nV; fo = nV + len(E); Q = []
     for fi, f in enumerate(faces):
         m = len(f)
         for k in range(m): Q.append([int(f[k]), eo + fe[fi][k], fo + fi, eo + fe[fi][k - 1]])
-    return out, np.array(Q, np.int64)
+    Q = np.array(Q, np.int64)
+    if lab is None: return out, Q
+    # (labels carried down: a crease's edge points keep its label, a point among tuck points is tuck, the rest skin)
+    la, lb = lab[E[:, 0]], lab[E[:, 1]]; ce = np.array([(a, b) in crease for a, b in E.tolist()], bool) if len(crease) else np.zeros(len(E), bool)
+    el = np.where(ce, np.maximum(la, lb), np.where((la >= TUCK0) | (lb >= TUCK0), np.maximum(la, lb), 0))
+    el = np.where(ce, np.where(la < TUCK0, la, lb), el)
+    fl = np.array([max([x for x in lab[f] if x >= TUCK0], default=0) for f in faces], np.int64)
+    nc = set()
+    for i, (a, b) in enumerate(E.tolist()):
+        if ce[i]: e1 = (min(a, eo + i), max(a, eo + i)); e2 = (min(b, eo + i), max(b, eo + i)); nc.add(e1); nc.add(e2)
+    return out, Q, np.r_[lab, el, fl], frozenset(nc)
+
+
+def opening_owner(V, lp):
+    m = V[lp].mean(0)
+    return 0 if np.linalg.norm(m - EYE_C) < 15 else 1 if np.linalg.norm(m - EYE_C * [-1, 1, 1]) < 15 else 2 if (abs(m[0]) < 8 and -70 < m[1] < -25 and m[2] > 60) else 3
+
+
+def tuck(R, T, L):
+    """carry each lid opening and the mouth slit on past its crease, so the crease falls between two rows of the mesh
+    instead of on its open edge (the last row folded over the crease in the first wrap, 1.2% of faces). Each opening's
+    edge loop becomes a sharp crease (lid margin, lip seam) and a new row of quads runs from it: round the eyeball and
+    behind it at the lids, straight back into the head at the mouth, the upper lip's row above the lower's."""
+    V = R['V'].copy(); faces = [list(q) for q in R['Q']] + [list(t) for t in R['Tr']]; F = all_tris(R['Q'], R['Tr'])
+    Ec = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ue, c = np.unique(Ec, axis=0, return_counts=True); bE = ue[c == 1]
+    directed = set()
+    for f in faces:
+        for k in range(len(f)): directed.add((f[k], f[(k + 1) % len(f)]))
+    lab = np.zeros(len(V), np.int64); crease = set(); newV = []; newF = []
+    for lp in loops_of_edges(bE):
+        k = opening_owner(V, lp)
+        if k == 3: continue
+        sub = bE[np.isin(bE[:, 0], lp) & np.isin(bE[:, 1], lp)]; nb = {}
+        for a, b in sub: nb.setdefault(a, []).append(b); nb.setdefault(b, []).append(a)
+        order = [lp[0]]; prev = None
+        while True:
+            nx = [v for v in nb[order[-1]] if v != prev]
+            if not nx or nx[0] == order[0]: break
+            prev = order[-1]; order.append(nx[0])
+        order = np.array(order)
+        if (order[0], order[1]) in directed: order = order[::-1]      # (the new row runs each edge the other way round)
+        lab[order] = k + 1; m = len(order); base = len(V) + len(newV)
+        for v in order:
+            p = V[v]
+            if k < 2:
+                ce = EYE_C * [1 if k == 0 else -1, 1, 1]; u = (p - ce) / np.linalg.norm(p - ce)
+                ax = np.cross([0, 0, 1.0], u); ax /= max(np.linalg.norm(ax), 1e-9); a = TUCK_LID / EYE_R
+                u2 = u * np.cos(a) + np.cross(ax, u) * np.sin(a) + ax * (ax @ u) * (1 - np.cos(a))      # (Rodrigues: away from the pupil)
+                newV.append(ce + (EYE_R - 0.3) * u2)
+            else:
+                fc = np.mean([V[f].mean(0) for f in faces if v in f], 0); up = 1.0 if fc[1] > p[1] else -1.0
+                newV.append(p + [0, 0.1 * up, -TUCK_LIP])
+        for i in range(m):
+            a, b = order[i], order[(i + 1) % m]; crease.add((min(a, b), max(a, b)))
+            newF.append([a, b, base + (i + 1) % m, base + i])
+        lab = np.r_[lab, np.full(m, TUCK0 + k)]
+    V = np.r_[V, np.array(newV)]; Q = np.r_[R['Q'], np.array(newF, np.int64)]
+    return dict(V=V, Q=Q, Tr=R['Tr'], lab=lab, crease=np.array(sorted(crease), np.int64))
+
+
+def untangle(R, T, rounds=15):
+    """local untangling of the hooks the projection leaves within a millimetre of the lid margins and the lip seam:
+    each free point of a face turned against our skin moves to the plain mean of its neighbours (the Laplacian fix for
+    inverted elements, as in mesh untangling, Knupp 2001, "Hexahedral and tetrahedral mesh untangling") and back onto
+    the skin by closest point; nothing else moves. Creases, tucks and the neck edge stay."""
+    V = R['V'].copy(); Q = R['Q']; lab = R['lab']; F = quads_to_tris(Q); n = len(V)
+    E = np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1), axis=0)
+    A = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr(); deg = np.asarray(A.sum(1)).ravel()
+    Ec = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ue, c = np.unique(Ec, axis=0, return_counts=True); bnd = np.zeros(n, bool); bnd[ue[c == 1].ravel()] = True
+    skinF = (lab[F] < TUCK0).all(1); Fs = F[skinF]; log = []
+    for r in range(rounds):
+        fl = flipped(V, Fs, T); log.append(int(fl.sum()))
+        if not fl.any(): break
+        m = np.zeros(n, bool); m[Fs[fl].ravel()] = True; m &= (lab == 0) & ~bnd
+        M = (A @ V) / deg[:, None]; P = M[m]; V[m] = closest_on_tris(P, T['V'], T['skin'])[0]
+    log.append(int(flipped(V, Fs, T).sum())); print('wrap: untangle flipped by round', log, flush=True)
+    return dict(V=V, Q=Q, Tr=R['Tr'], lab=lab, log=np.array(log))
 
 
 def subdivide_project(R, T, L, levels, rounds, mode):
     """the cage subdivided (Catmull-Clark) and laid on our skin, then relaxed there: the mesh the game and the creator
     use. Openings (lids, mouth, neck) stay boundaries."""
     V = R['V']; faces = [list(q) for q in R['Q']] + [list(t) for t in R['Tr']]
-    for _ in range(levels): V, Q = catmull_clark(V, faces); faces = [list(q) for q in Q]
-    if mode == 'relax': return relax_project(dict(V=V, Q=Q, Tr=np.zeros((0, 3), np.int64)), T, L, rounds)
+    lab = R.get('lab'); crease = frozenset(map(tuple, R['crease'].tolist())) if 'crease' in R else frozenset()
+    for _ in range(levels):
+        if lab is None: V, Q = catmull_clark(V, faces)
+        else: V, Q, lab, crease = catmull_clark(V, faces, crease, lab)
+        faces = [list(q) for q in Q]
+    if mode == 'relax':
+        D = dict(V=V, Q=Q, Tr=np.zeros((0, 3), np.int64))
+        if lab is not None: D['lab'] = lab
+        return relax_project(D, T, L, rounds)
     F = quads_to_tris(Q); N = vert_normals(V, F); P, hit = ray_project(V, N, T['V'], T['skin'])
     miss = ~hit; P[miss] = closest_on_tris(V[miss], T['V'], T['skin'])[0] if miss.any() else P[miss]
     print('wrap: subdivided points laid along their normals %d, by closest point %d' % (hit.sum(), miss.sum()), flush=True)
@@ -546,7 +645,12 @@ def quality(V, Q, Tr):
 
 
 def summary(R, T, L, s):
-    V = R['V']; Q = R['Q']; Tr = R['Tr']; F = all_tris(Q, Tr); _, d = closest_on_tris(V, T['V'], T['skin'])
+    """the mesh's gauges: distance of its skin points to our skin, faces turned against our skin, folded edges
+    (neighbouring faces over 120 degrees apart), quad angles. The tuck rows (behind the eyeball, inside the closed
+    lips) are hidden and lie off our skin by design: they count only for folds."""
+    V = R['V']; Q = R['Q']; Tr = R['Tr']; F = all_tris(Q, Tr); lab = R.get('lab')
+    skinV = np.ones(len(V), bool) if lab is None else lab < TUCK0; skinF = (skinV[F]).all(1)
+    _, d = closest_on_tris(V[skinV], T['V'], T['skin_all'])
     n = tri_normals(V, F); E = {}; fold = np.zeros(len(F), bool)
     for t, f in enumerate(F):
         for k in range(3):
@@ -554,9 +658,11 @@ def summary(R, T, L, s):
             if e in E:
                 if (n[E[e]] * n[t]).sum() < -0.5: fold[E[e]] = fold[t] = True
             else: E[e] = t
+    Fb = np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1); ue, c = np.unique(Fb, axis=0, return_counts=True)
     return dict(points=int(len(V)), quads=int(len(Q)), tris=int(len(Tr)), landmarks=int(len(L['i'])), scale=float(s),
-                dist_p95=float(np.percentile(d, 95)), dist_max=float(d.max()), flipped=int(flipped(V, F, T).sum()), folded=int(fold.sum()),
-                loops=[int(len(l)) for l in boundary_loops(Q)], **quality(V, Q, Tr))
+                dist_p95=float(np.percentile(d, 95)), dist_max=float(d.max()), flipped=int(flipped(V, F[skinF], T).sum()),
+                folded_skin=int((fold & skinF).sum()), folded_tuck=int((fold & ~skinF).sum()), open_loops=[int(len(l)) for l in loops_of_edges(ue[c == 1])],
+                **quality(V, Q, Tr))
 
 
 def main():
@@ -570,11 +676,13 @@ def main():
     W = staged('nicp', kN, lambda: nicp(S2, T, L, [float(a) for a in args.alphas.split(',')]))
     kT = skey(kN, code_key('trim', 'order_loop', 'fill_hole', 'closest_on_tris', 'cp_tri', 'main_part'), EAR_OFF, EAR_GROW)
     Rm = staged('trim', kT, lambda: trim(W, T, L))
-    Rx = staged('relax', skey(kT, args.relax, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges')), lambda: relax_project(Rm, T, L, args.relax))
-    Sd = staged('subdivide', skey(REPORT['stages']['relax']['key'], args.levels, args.sub_mode, code_key('subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges')), lambda: subdivide_project(Rx, T, L, args.levels, 4, args.sub_mode))
-    REPORT['cage'] = summary(Rx, T, L, s); REPORT['wrap'] = summary(Sd, T, L, s)
+    Rx = staged('relax', skey(kT, args.relax, code_key('relax_project', 'closest_facing', 'flipped', 'all_tris', 'on_curves', 'loops_of_edges', 'opening_owner')), lambda: relax_project(Rm, T, L, args.relax))
+    Tk = staged('tuck', skey(REPORT['stages']['relax']['key'], TUCK_LID, TUCK_LIP, code_key('tuck', 'opening_owner', 'loops_of_edges')), lambda: tuck(Rx, T, L))
+    Sd = staged('subdivide', skey(REPORT['stages']['tuck']['key'], args.levels, args.sub_mode, code_key('subdivide_project', 'catmull_clark', 'ray_project', 'closest_on_tris', 'relax_project', 'closest_facing', 'on_curves', 'loops_of_edges', 'opening_owner', 'flipped')), lambda: subdivide_project(Tk, T, L, args.levels, 4, args.sub_mode))
+    Sd = staged('untangle', skey(REPORT['stages']['subdivide']['key'], code_key('untangle', 'flipped')), lambda: untangle(Sd, T))
+    REPORT['cage'] = summary(Rx, T, L, s); REPORT['wrap'] = summary(Sd, T, L, s); REPORT['tucked_cage'] = summary(Tk, T, L, s)
     V = Rx['V']; Q = Rx['Q']; Tr = Rx['Tr']
-    np.savez_compressed(os.path.join(args.out, 'wrapped.npz'), V=V, Q=Q, Tr=Tr); np.savez_compressed(os.path.join(args.out, 'subdivided.npz'), V=Sd['V'], Q=Sd['Q'])
+    np.savez_compressed(os.path.join(args.out, 'wrapped.npz'), V=V, Q=Q, Tr=Tr); np.savez_compressed(os.path.join(args.out, 'subdivided.npz'), V=Sd['V'], Q=Sd['Q'], lab=Sd.get('lab', np.zeros(len(Sd['V']), np.int64)))
     json.dump(REPORT, open(os.path.join(args.out, 'report.json'), 'w'), indent=1); print('wrap: cage', json.dumps(REPORT['cage']), '\nwrap: subdivided', json.dumps(REPORT['wrap']), flush=True)
 
 
