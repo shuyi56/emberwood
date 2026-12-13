@@ -202,6 +202,60 @@ function cardAttributes(P, UV, AO) {
   return { uv0, N, C };
 }
 
+// look.subpixel (John 2026-12-13, "too thick"): every strand covers only its true share of a pixel. The ribbon is
+// never drawn under a pixel (wPx), so a 0.08 mm hair, about a fifth of a pixel at the head shots, was drawn five times
+// its width. Stochastic transparency (Enderton, Sintorn, Shirley & Luebke 2010): the fragment is kept with probability
+// vThin = true width / pixel, so many hairs over a pixel average to their real coverage, as Blender's samples do.
+// The coverage layer stays solid: it stands for the hair under the drawn strands. Shots taken at 2x and scaled down (creator_shots.cjs SCALE=2) to average the dither. SUBPX_MIN: DRAFT floor.
+const SUBPX_MIN = 0.08;
+// look.hair_bsdf (John 2026-12-13, "need better shaders"): the hair lit by Marschner's three lobes (Marschner, Jensen,
+// Cammarano, Worley & Hanrahan 2003): R, the white reflection off the cuticle; TT, light through the fibre; TRT, the
+// coloured reflection off its back wall. In the real-time form of Karis 2016 ("Physically Based Hair Shading in
+// Unreal", SIGGRAPH course): longitudinal Gaussians round the half angle shifted by the cuticle tilt, its azimuthal
+// fits for N_R, N_TT and N_TRT, and absorption as the hair's base colour raised to the path length. Blender's
+// Principled Hair BSDF (Chiang, Bitterli, Tappan & Burley 2016) is the same model; its defaults are used here: cuticle
+// tilt (offset) 2 deg, roughness 0.3, IOR 1.55. Longitudinal variance from roughness as Chiang/pbrt:
+// v = (0.726 b + 0.812 b^2 + 3.7 b^20)^2 for R, v/4 for TT, 4v for TRT.
+const BSDF_ALPHA = 2 * Math.PI / 180, BSDF_ROUGH = 0.3, BSDF_IOR = 1.55;
+const BSDF_V = Math.pow(0.726 * BSDF_ROUGH + 0.812 * BSDF_ROUGH ** 2 + 3.7 * BSDF_ROUGH ** 20, 2);
+const BSDF_F0 = ((BSDF_IOR - 1) / (BSDF_IOR + 1)) ** 2;
+const BSDF_KD = 0.7;    // DRAFT: the multiple-scattered light (the standard material's diffuse) kept under the lobes (0.35 left the
+                        // tail grey: in brown hair most of the light seen is scattered many times, Zinke et al. 2008)
+function hairBSDF(cover) {
+  const f = x => x.toFixed(5);
+  const sg = v => f(Math.sqrt(v));
+  return [
+    '#if NUM_DIR_LIGHTS > 0',
+    '{ vec3 hT = normalize( vStrandT ), hV = normalize( vViewPosition ), hAcc = vec3( 0.0 );',
+    '  vec3 hC = clamp( diffuse, vec3( 0.001 ), vec3( 0.999 ) );',
+    '  float hTone = dot( diffuseColor.rgb, vec3( 1.0 ) ) / max( dot( diffuse, vec3( 1.0 ) ), 1e-3 );',
+    '  float sinO = clamp( dot( hV, hT ), -1.0, 1.0 ), thO = asin( sinO );',
+    '  vec3 hVp = hV - sinO * hT; hVp /= max( length( hVp ), 1e-4 );',
+    '  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {',
+    '    vec3 hL = directionalLights[ i ].direction;',
+    '    float sinI = clamp( dot( hL, hT ), -1.0, 1.0 ), thI = asin( sinI ), thH = 0.5 * ( thI + thO ), thD = 0.5 * ( thO - thI ), cD = max( cos( thD ), 1e-3 );',
+    '    vec3 hLp = hL - sinI * hT; hLp /= max( length( hLp ), 1e-4 ); float cP = clamp( dot( hLp, hVp ), -1.0, 1.0 );',
+    '    float mR = exp( -0.5 * pow( thH + ' + f(2 * BSDF_ALPHA) + ', 2.0 ) / ' + f(BSDF_V) + ' ) / ' + f(Math.sqrt(2 * Math.PI * BSDF_V)) + ';',
+    '    float mTT = exp( -0.5 * pow( thH - ' + f(BSDF_ALPHA) + ', 2.0 ) / ' + f(BSDF_V / 4) + ' ) / ' + f(Math.sqrt(2 * Math.PI * BSDF_V / 4)) + ';',
+    '    float mTRT = exp( -0.5 * pow( thH - ' + f(4 * BSDF_ALPHA) + ', 2.0 ) / ' + f(BSDF_V * 4) + ' ) / ' + f(Math.sqrt(2 * Math.PI * BSDF_V * 4)) + ';',
+    // R: Karis N_R = 0.25 cos(phi/2) F(eta, sqrt(0.5 + 0.5 L.V))
+    '    float cH = sqrt( clamp( 0.5 + 0.5 * dot( hL, hV ), 0.0, 1.0 ) ), fR = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - cH, 5.0 );',
+    '    float nR = 0.25 * sqrt( clamp( 0.5 + 0.5 * cP, 0.0, 1.0 ) ) * fR;',
+    // TT: Karis: eta' = 1.19 / cos(thD) + 0.36 cos(thD), a = 1 / eta', h = (1 + a (0.6 - 0.8 cos phi)) cos(phi/2)
+    '    float eP = 1.19 / cD + 0.36 * cD, aP = 1.0 / eP, hTT = ( 1.0 + aP * ( 0.6 - 0.8 * cP ) ) * sqrt( clamp( 0.5 + 0.5 * cP, 0.0, 1.0 ) );',
+    '    float fTT = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - cD * sqrt( clamp( 1.0 - hTT * hTT, 0.0, 1.0 ) ), 5.0 );',
+    '    vec3 tTT = pow( hC, vec3( sqrt( clamp( 1.0 - hTT * hTT * aP * aP, 0.0, 1.0 ) ) / ( 2.0 * cD ) ) );',
+    '    vec3 nTT = ( 1.0 - fTT ) * ( 1.0 - fTT ) * tTT * exp( -3.65 * cP - 3.98 );',
+    // TRT: Karis: T = C^(0.8 / cos thD), f at h = sqrt(3)/2, D = exp(17 cos phi - 16.78)
+    '    float fTRT = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - 0.5 * cD, 5.0 );',
+    '    vec3 nTRT = ( 1.0 - fTRT ) * ( 1.0 - fTRT ) * fTRT * pow( hC, vec3( 0.8 / cD ) ) * pow( hC, vec3( 0.8 / cD ) ) * exp( 17.0 * cP - 16.78 );',
+    '    float hLit = max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' );',
+    '    hAcc += directionalLights[ i ].color * hLit * ( mR * nR * vStrandOcc.x + hTone * ( mTT * nTT + mTRT * nTRT ) );',
+    '  }',
+    '  outgoingLight = outgoingLight * ' + f(BSDF_KD) + ' + ' + (cover ? '0.0 * ' : '') + 'PI * hAcc; }',
+    '#endif'];
+}
+
 function buildStyle(asset, tone, creatorMat) {
   const group = new THREE.Group(), parts = {};
   const col = new THREE.Color(tone);
@@ -470,13 +524,14 @@ function buildStyle(asset, tone, creatorMat) {
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
         'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= max( vLight[ i ], ' + LIGHT_FLOOR.toFixed(3) + ' );'))
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t{ float sAmb = max( vLight.w, ' + SC_DF.toFixed(3) + ' * pow( max( vLight.w, 0.004 ), ' + SC_EXP.toFixed(3) + ' ) ); reflectedLight.indirectDiffuse *= sAmb; reflectedLight.indirectSpecular *= sAmb; }' +
-        (cover ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
+        ((cover || look.hair_bsdf) ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
       .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= ' + LK.strand_light.toFixed(3) + ';\n' +
         '\t{ float fz = ' + FUZZ_A.toFixed(3) + ' * ( 1.0 - vSide * vSide );\n' +
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
         (cover ? '\t  diffuseColor.rgb *= ' + COVER_DARK.toFixed(3) + ';\n\t  if ( vNC > 0.5 ) discard;\n\t  if ( min( 1.6 * ( 1.0 - vSide * vSide ), 1.0 - smoothstep( ' + COVER_END.toFixed(3) + ', 0.98, vTip ) ) * ( 1.0 - smoothstep( 0.15, 0.6, vIso ) ) < hn ) discard; }' :
           '\t  diffuseColor.rgb *= 1.0 + ' + LOOSE_LIFT.toFixed(3) + ' * vIso * ( 1.0 - ' + (look.sleek_iso || 0).toFixed(3) + ' * vSleek );\n\t  if ( vTier < 0.5 && mix( fz, 1.0, ' + (look.sleek_solid || 0).toFixed(3) + ' * vSleek ) < hn ) discard;\n' +
-          '\t  if ( mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso ) < fract( hn + 0.618 ) ) discard; }'))
+          (look.subpixel ? '\t  if ( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }'
+            : '\t  if ( mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso ) < fract( hn + 0.618 ) ) discard; }')))
       // (look.view_side: hair seen from its inner side, the back hair behind the neck seen from the front, has an
       // "out" that faces away from the viewer and every lamp and came out black. A fibre has no inner side (Kajiya &
       // Kay 1989): its normal is mirrored toward the viewer, and the baked light still darkens it.)
@@ -488,7 +543,8 @@ function buildStyle(asset, tone, creatorMat) {
         (look.view_side ? ' { vec3 vv = normalize( vViewPosition ); normal = normalize( normal - 2.0 * min( 0.0, dot( normal, vv ) ) * vv ); }' : ''))
       // the two highlights, per directional light, on top of the standard shading and under the same baked AO
       .replace('#include <opaque_fragment>', [
-        '#if NUM_DIR_LIGHTS > 0',
+        ...(look.hair_bsdf ? hairBSDF(cover) : []),
+        '#if NUM_DIR_LIGHTS > 0' + (look.hair_bsdf ? ' && 0' : ''),
         '{ vec3 sT = normalize( vStrandT ), sV = normalize( vViewPosition ), sAcc = vec3( 0.0 ), sSc = vec3( 0.0 ), sKK = vec3( 0.0 ), sScS = vec3( 0.0 ), sGl = vec3( 0.0 );',
         '  vec3 t1 = normalize( sT + ' + f(SPEC1_SHIFT) + ' * normal );',
         '  vec3 t2 = normalize( sT + ( ' + f(SPEC2_SHIFT) + ' + ' + f(SPEC_JITTER) + ' * ( vStrandOcc.y - 0.5 ) ) * normal );',
@@ -719,7 +775,7 @@ function start(fc) {
   function frame() {
     place();
     const el = fc.renderer.domElement;
-    PX_WORLD.value = 2 * Math.tan(fc.camera.fov * Math.PI / 360) / Math.max(1, el.clientHeight);
+    PX_WORLD.value = 2 * Math.tan(fc.camera.fov * Math.PI / 360) / Math.max(1, el.clientHeight * (fc.renderer.getPixelRatio ? fc.renderer.getPixelRatio() : 1));   // (a device pixel: at a 2x shot the pixel is half as wide)
     const style = fc.P.hairStyle, have = !!assets[style];
     const lods = have ? (assets[style]._lods = assets[style]._lods ?? JSON.parse(assets[style].dataset.summary || '{}')) : {};
     [...sel.options].forEach(o => { o.disabled = o.value !== 'creator' && (!have || (o.value in LOD_INDEX && !lods[o.value])); });

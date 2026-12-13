@@ -195,7 +195,8 @@ def main():
                     sleek_twist=BCA.LOOK_SLEEK_TWIST, sleek_lane=BCA.LOOK_SLEEK_LANE, sleek_flat=1.0, sleek_solid=1.0,
                     sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, cap_shade=BCA.LOOK_CAP_SHADE,
                     lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.05 if RIBBON else 0.1,
-                    twist=RIBBON_TWIST if RIBBON else 0.7, light_floor=LIGHT_FLOOR)
+                    twist=RIBBON_TWIST if RIBBON else 0.7, light_floor=LIGHT_FLOOR,
+                    subpixel=os.environ.get('SUBPX', '1') == '1', hair_bsdf=os.environ.get('HAIR_BSDF', '1') == '1')   # true-width hairs and Marschner lobes (hair-fidelity.js)
     rep['strands'] = st
     rep['cap'] = src['cap']
     rep['look'] = look
