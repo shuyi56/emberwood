@@ -80,32 +80,5 @@ if os.path.exists(sdf_f):
     else:
         print('keep-out: cached', kept, flush=True)
     hair = kept
-# Stage 3, the seam patch's hairs cut (John 2026-12-13, on #509: "Cut the lock this section forms"). The patch on the
-# fringe's side seam (lpb_density_map.py, STREAK_W) is there to cover the seam, but its 7,730 hairs ran on at full
-# length (400 mm) into the front of the tail and hung there as a lock. Children rooted where the density map is over
-# STREAK_MIN are cut to a length drawn evenly from STREAK_CUT_MM (DRAFT: long enough to lie back across the 10 mm seam
-# and down the side; staggered so the ends make no line, as point cutting does). Cached on the hair and the map.
-STREAK_MIN = 5.0
-STREAK_CUT_MM = (40.0, 80.0)
-if os.path.exists(dens):
-    import numpy as np
-    k3 = hashlib.md5((hair + hashlib.md5(open(dens, 'rb').read()).hexdigest() + repr((STREAK_MIN, STREAK_CUT_MM))).encode()).hexdigest()[:12]
-    cut_f = os.path.join(hair_dir, 'cut-' + k3 + '.npz')
-    if not os.path.exists(cut_f):
-        from scipy.spatial import cKDTree
-        MM = 1.0 / 219.0
-        Z = np.load(hair); P = Z['P']; n = Z['n']; st = np.r_[0, np.cumsum(n)]
-        Dm = np.load(dens); wr = Dm['w'][cKDTree(Dm['P']).query(P[st[:-1]].astype(float))[1]]
-        sel = np.where(wr > STREAK_MIN)[0]
-        rng = np.random.default_rng(7); Lc = rng.uniform(*STREAK_CUT_MM, len(sel)) * MM
-        keep = np.ones(len(P), bool); n2 = n.copy()
-        for i, L in zip(sel, Lc):
-            q = P[st[i]:st[i + 1]].astype(float); s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
-            m = max(int(np.searchsorted(s_, L)), 2); keep[st[i] + m:st[i + 1]] = False; n2[i] = m
-        np.savez_compressed(cut_f, P=P[keep], n=n2)
-        print('seam patch: %d hairs cut to %.0f-%.0f mm' % (len(sel), *STREAK_CUT_MM), flush=True)
-    else:
-        print('seam patch cut: cached', cut_f, flush=True)
-    hair = cut_f
 sys.argv = ['pony_render.py', hair, os.path.join(D, 'tie.npz'), OUT, '--views', views]
 runpy.run_path(os.path.join(here, 'pony_render.py'), run_name='__main__')
