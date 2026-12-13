@@ -49,7 +49,20 @@ ALPHAS = (50, 20, 8, 3, 1.5)
 # The head's cut for this body (y, z HH, front and back): behind, higher than loft_skin's, above the band where the
 # creator's back drops straight to its stump (z 0.22 to 0.35, measured on the neck sheet), so MakeHuman's own skull
 # base and nape carry the head down into the neck there (round 1 kept the creator's straight back and left a ledge).
-MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK = (-0.11, -0.05), (0.31, 0.22)   # round 1's (= loft_skin's); round 2's (0.38, 0.42) left a 35 mm gap at the nape      # NICP stiffness steps (Amberg 2007), loose to fine
+MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK = (-0.11, -0.05), (0.38, 0.42)
+# Under that cut the target is empty down to the body's neck (BODY_CUT): MakeHuman's own skull base, carried by the
+# NICP stiffness from the fitted cranium above it, is the nape. Round 3 used the Blender head's skull base there, but it
+# is 34 mm narrower than the creator's head at mastoid height (85 vs 119 mm at z 60 mm, section sheet), which pinched
+# the neck in under the skull and showed as a ledge from behind.
+SKULL_BASE_TARGET = False
+# The Blender skin is the target only below the neck's base (the NeckBase joint, 2.74 units = 65 mm = 0.30 HH under the
+# chin, at the clavicles), not from just under the chin as loft_skin's BODY_CUT: the Blender neck was built for the
+# Blender head, and holding MakeHuman's neck to it left only a 20 to 40 mm free band under the creator head, which
+# bunched into flaps and cords. MakeHuman's own neck now runs from the creator head to the shoulders.
+MH_BODY_CUT_FRONT, MH_BODY_CUT_BACK = (-0.23, -0.36), (0.17, -0.30)
+# The join is on that cut, where the fitted MakeHuman head lies on the creator's (0.2 to 1 mm median within 10 mm
+# above it at the back, front and sides): above it the creator head, below it MakeHuman's own head, skull base and
+# neck, one surface with no ring at the neck (John: "use MakeHuman's head").
 REJECT_MM, REJECT_DOT = 25.0, 0.2
 BONES = [  # (name, MakeHuman joint a, b; Blender joint a, b)
     ('upperarm.L', 'l-shoulder', 'l-elbow', 'Shoulder.L', 'Elbow.L'),
@@ -94,10 +107,15 @@ def blender_target(mannequin, nape):
     Hh = NP.wrap_to_hair(d['V'], b)
     hkeep = (Hh[hf][:, :, 2] > LS.plane_z(MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK, Hh[hf][:, :, 1])).all(1)
     Bv = B['Skin body/v']; Bh = MQ.to_head(Bv, F); bf = B['Skin body/f']
-    bkeep = (Bh[bf][:, :, 2] < LS.plane_z(LS.BODY_CUT_FRONT, LS.BODY_CUT_BACK, Bh[bf][:, :, 1])).all(1)
+    bkeep = (Bh[bf][:, :, 2] < LS.plane_z(MH_BODY_CUT_FRONT, MH_BODY_CUT_BACK, Bh[bf][:, :, 1])).all(1)
+    Sv = MQ.to_head(B['Head shape/v'], F); sf = B['Head shape/f']; Sc = Sv[sf].mean(1)
+    skeep = (Sc[:, 2] <= LS.plane_z(MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK, Sc[:, 1])) & \
+            (Sc[:, 2] >= LS.plane_z(MH_BODY_CUT_FRONT, MH_BODY_CUT_BACK, Sc[:, 1])) & (Sc[:, 1] > 0.0)
+    # (the skull base joins the target's body part: its points are added after the body's)
+    BF2 = np.r_[bf[bkeep], sf[skeep] + len(Bv)] if SKULL_BASE_TARGET else bf[bkeep]; Bv2 = np.r_[Bv, B['Head shape/v']]
     J = {k: np.array(v) * mm for k, v in joints.items()}
     J['NeckBase'] = np.array([0.0, 0.0, 50.68]) * mm
-    return dict(HV=H * mm, HF=hf[hkeep], BV=Bv * mm, BF=bf[bkeep], J=J, mm=mm, fit=F)
+    return dict(HV=H * mm, HF=hf[hkeep], BV=Bv2 * mm, BF=BF2, J=J, mm=mm, fit=F)
 
 
 JOINTS_PY = r'''
@@ -222,7 +240,7 @@ def main():
         subprocess.run(['curl', '-sSL', '-o', a.mh, MH_URL], check=True)
     M = SC.cached(cache, 'mh', [MQ.file_hash(a.mh), SC.fn_key(load_mh)], lambda: load_mh(a.mh))
     T = SC.cached(cache, 'target', [MQ.file_hash(MQ.BODY_BLEND), sorted(os.listdir(os.path.join(a.nape, 'cache'))),
-                                    SC.fn_key(blender_target), [MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK, LS.BODY_CUT_FRONT, LS.BODY_CUT_BACK]],
+                                    SC.fn_key(blender_target), SKULL_BASE_TARGET, [MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK, MH_BODY_CUT_FRONT, MH_BODY_CUT_BACK]],
                   lambda: blender_target(a.mannequin, a.nape))
     P = SC.cached(cache, 'pose', [SC.arr_key(M['V']), SC.arr_key(T['BV']), SC.fn_key(pose), BONES], lambda: pose(M, T))
     R = SC.cached(cache, 'nicp', [SC.arr_key(P['V']), SC.arr_key(T['HV'], T['BV'], T['HF'], T['BF']), ALPHAS, REJECT_MM, REJECT_DOT, SC.fn_key(nicp)],
@@ -234,6 +252,7 @@ def main():
 
 
 
+FIT_ITERS = 4    # Jacobi rounds that move the cage so its subdivided surface passes through the fitted points
 SUBDIV = 2      # Catmull-Clark levels on the warped body (its cage is 4x coarser along an edge than the subdivided head)
 
 
@@ -249,18 +268,32 @@ def subdivide(V, Q, levels):
     return v.reshape(-1, 3), f.reshape(-1, 3)
 
 
+def interpolating_cage(V, Q, levels):
+    """A cage whose subdivided surface passes through V (Halstead, Kass and DeRose 1993, "Efficient, fair
+    interpolation using Catmull-Clark surfaces": solve for the control points whose limit points are the data points;
+    here by Jacobi rounds, cage += data - surface at that cage point). Catmull-Clark pulls a convex surface in from its
+    cage: on the NICP body that was up to 13 mm at the back of the skull, which left the dent round the join."""
+    C = V.copy()
+    for _ in range(FIT_ITERS):
+        S, _f = subdivide(C, Q, levels)
+        C = C + (V - S[:len(V)])
+    S, _f = subdivide(C, Q, levels)
+    e = np.linalg.norm(S[:len(V)] - V, axis=1)
+    print('interpolating cage: off the fit p50 %.2f p95 %.2f max %.2f mm' % tuple(np.percentile(e, [50, 95, 100])))
+    return C
+
+
 def join(R, T, nape_dir):
-    """One skin: the warped body (subdivided) below the head's neck cut, the creator head above it, the two cut rings
-    zipped and the band about the join smoothed. In the head frame (HH)."""
+    """One skin: the creator head above its MakeHuman cut, the warped MakeHuman body and head (subdivided through its
+    fitted points) below it; the two cut rings zipped and the band about the join smoothed. In the head frame (HH)."""
     F = T['fit']; mm = T['mm']
     to_hh = lambda X: MQ.to_head(X / mm, F)
-    Bv, Bf = subdivide(R['V'], R['Q'], SUBDIV)
+    Bv, Bf = subdivide(interpolating_cage(R['V'], R['Q'], SUBDIV), R['Q'], SUBDIV)
     Bv = to_hh(Bv)
     d, b = pickle.load(open(sorted(glob.glob(os.path.join(nape_dir, 'cache', 'inputs-*.pkl')), key=os.path.getmtime)[-1], 'rb'))
     Hv = NP.wrap_to_hair(d['V'], b)
     hf = np.r_[d['Q'][:, [0, 1, 2]], d['Q'][:, [0, 2, 3]], d['Tr']]; hf = hf[d['lab'][hf].max(1) == 0]
     Hv, Hf, hring = LS.cut(Hv, hf, True, MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK)
-    # (the body cut on the same plane, a hair lower, so its ring lies just under the head's)
     lower = lambda p: (p[0], p[1] - 0.004)
     Bv, Bf, bring = LS.cut(Bv, Bf, False, lower(MH_HEAD_CUT_FRONT), lower(MH_HEAD_CUT_BACK))
     oB = len(Hv)
@@ -279,7 +312,7 @@ def main_join():
     a = ap.parse_args(sys.argv[2:]); cache = os.path.join(a.out, 'cache')
     R = pickle.load(open(sorted(glob.glob(os.path.join(cache, 'nicp-*.pkl')), key=os.path.getmtime)[-1], 'rb'))
     T = pickle.load(open(sorted(glob.glob(os.path.join(cache, 'target-*.pkl')), key=os.path.getmtime)[-1], 'rb'))
-    J = SC.cached(cache, 'join', [SC.arr_key(R['V']), SUBDIV, MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK, SC.fn_key(join), SC.fn_key(subdivide),
+    J = SC.cached(cache, 'join', [SC.arr_key(R['V']), SUBDIV, FIT_ITERS, SC.fn_key(interpolating_cage), MH_HEAD_CUT_FRONT, MH_HEAD_CUT_BACK, SC.fn_key(join), SC.fn_key(subdivide),
                                   SC.fn_key(LS.cut), SC.fn_key(LS.zipper), SC.fn_key(LS.taubin_band)], lambda: join(R, T, a.nape))
     np.savez_compressed(os.path.join(a.out, 'skin.npz'), V=J['V'], F=J['F'], part=J['part'])
     print('join: %d points, ring gap median %.2f mm, max %.2f mm' % (len(J['V']), *J['ring_gap_mm']))
