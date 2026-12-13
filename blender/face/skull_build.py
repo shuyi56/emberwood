@@ -61,6 +61,8 @@ ap.add_argument('--sclera-gain', type=float, default=2.0, help='the white\'s red
 ap.add_argument('--no-skin-density', action='store_true', help='the creator\'s bare paint as it is, without the regional red and blue correction (skin_density.py)')
 ap.add_argument('--only', default=None, help='comma-separated view names: draw only these (a cheap crop instead of the whole quick set)')
 ap.add_argument('--skin', action='store_true', help='step 2: the reference head warped onto the skull (tissue_warp.py), skin views')
+ap.add_argument('--bake-light', action='store_true', help='with --skin --colour: bake the ambient light (the world, occluded, plus every bounce) onto the skin and ears per vertex for the Face Creator (light_bake.npz; John 2026-12-12)')
+ap.add_argument('--bake-samples', type=int, default=256, help='Cycles samples per vertex for --bake-light')
 ap.add_argument('--h', type=float, default=0.6, help='grid step of the bone field, mm (0.8 for a draft)')
 args, _ = ap.parse_known_args(argv)
 os.makedirs(args.out, exist_ok=True)
@@ -364,6 +366,36 @@ def scene(bone, eye, skin=None, colour=False):
     return dict(sc=sc, cam=co)
 
 
+def bake_light(S, n_head):
+    """the light the Face Creator cannot compute in real time, baked from this scene per vertex (John 2026-12-12, "bake
+    Blender's light per vertex"). The creator draws the two suns itself with shadow maps; what it lacks is everything
+    else: the grey world, occluded by the head's own shape (the brow over the lids, the nose over the inner corner,
+    the eyeballs under the lids), and every bounce of the suns and the world off the skin. Baked as Cycles' diffuse
+    pass without the colour (irradiance only, so the creator multiplies it by its own albedo): the INDIRECT pass of
+    the whole rig plus the DIRECT pass with the suns hidden (the world alone). The ambient-occlusion bake is written
+    too for reference. Standard practice for real-time lighting: precomputed irradiance stored per vertex or in a
+    lightmap (Akenine-Moller, Haines, Hoffman, Real-Time Rendering 4th ed., ch. 11.5, "Precomputed Lighting"; Cycles
+    manual, Render > Cycles > Baking: Diffuse with Direct and Indirect contributions, Color off gives lighting only)."""
+    sc = S['sc']; ob = bpy.data.objects['skin']; me = ob.data
+    for o in bpy.context.view_layer.objects: o.select_set(False)
+    ob.select_set(True); bpy.context.view_layer.objects.active = ob
+    sc.cycles.samples = args.bake_samples; sc.render.bake.target = 'VERTEX_COLORS'
+    suns = [o for o in sc.objects if o.type == 'LIGHT']
+    out = {}
+    for name, typ, filt, hide in (('indirect', 'DIFFUSE', {'INDIRECT'}, False), ('world', 'DIFFUSE', {'DIRECT'}, True), ('ao', 'AO', set(), False)):
+        a = me.color_attributes.new('bake_' + name, 'FLOAT_COLOR', 'POINT'); me.color_attributes.active_color = a
+        for o in suns: o.hide_render = hide
+        t = time.time()
+        if filt: bpy.ops.object.bake(type=typ, pass_filter=filt, target='VERTEX_COLORS')
+        else: bpy.ops.object.bake(type=typ, target='VERTEX_COLORS')
+        v = np.zeros(len(me.vertices) * 4, np.float32); me.color_attributes['bake_' + name].data.foreach_get('color', v)
+        out[name] = v.reshape(-1, 4)[:, :3].copy(); print('skull_build: baked', name, round(time.time() - t, 1), 's', flush=True)
+    for o in suns: o.hide_render = False
+    out['amb'] = out['indirect'] + out['world']; out['n_head'] = np.int64(n_head)
+    out['key_energy'] = np.float64(3.0)
+    return out
+
+
 def render_view(S, name, path):
     v = VIEWS[name]; sc = S['sc']; co = S['cam']; az, el = math.radians(v['az']), math.radians(v['el'])
     at = to_b([v['at']])[0]; d = 600.0
@@ -414,6 +446,15 @@ def main():
         shutil.copy(f4, os.path.join(args.out, '%s_%s.png' % (name, 'colour' if args.colour else 'clay')))
         REPORT['stages']['view ' + name] = dict(cached=hit, seconds=round(time.time() - t, 2))
         print('skull_build: view', name, 'cached' if hit else 'rendered', round(time.time() - t, 2), 's', flush=True)
+    if args.bake_light and skin is not None and args.colour:
+        t = time.time(); kb = skey(k1, k2, k5, args.bake_samples, kcode, code_key('bake_light'), args.no_skin_density, args.sclera_gain)
+        fb = os.path.join(CACHE, 'light_bake_%s.npz' % kb); hit = os.path.exists(fb)
+        if not hit:
+            if S is None: S = scene(bone, eye, skin, colour=args.colour)
+            np.savez_compressed(fb, **bake_light(S, len(skin['V']) - 2 * 11801))
+        shutil.copy(fb, os.path.join(args.out, 'light_bake.npz'))
+        REPORT['stages']['light bake'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=kb)
+        print('skull_build: light bake', 'cached' if hit else 'baked', round(time.time() - t, 2), 's', flush=True)
     if S is not None:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out, 'skull_frame.blend'))
     json.dump(REPORT, open(os.path.join(args.out, 'report.json'), 'w'), indent=1)
