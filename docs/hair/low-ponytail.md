@@ -208,3 +208,9 @@ unchanged within 3 %.
 Still there: bearing round the axis shifts 17 deg (median; 33 p90) between 30 mm above and 30 mm below the band, and
 the rank by distance from the axis correlates 0.52: a strand outside going in is only loosely outside coming out.
 One head line by the ear kinks 71 deg at 50 mm above the band (the worst-case curve in the gauge).
+
+Full merged run (2,014 guides, 11 min for the second rod solve; the first hang is cached): tail 0.225 / 0.346 / 0.432 /
+0.487 head wide at 25 / 55 / 100 / 150 mm below the band (photo 0.37 at 55), 6 nodes in the skin, worst stretched
+segment 24 %, tightest bend radius 3.7 mm (the quick run: 0 / 7 %, 6.3). The skin clearance cut the launch line of
+117 strands (quick run: 15): the merge curve lies on the neck side of the band for them. Gauge unchanged: bearing shift
+17.6 deg median, rank match 0.525, the 71 deg kink 50 mm above the band.
