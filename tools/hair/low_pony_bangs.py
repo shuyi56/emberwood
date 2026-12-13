@@ -780,6 +780,7 @@ def tail_stage(settled, rest_dir, out, quick):
 # the hair's fill of space against itself and against the pulled-back hair as a fixed fill, Goldstein, Warren & Ball
 # 2012), started from the rest lines untwisted (front_start). (A first try started each strand straight down from its
 # exit: the strands fell through the face, 67 nodes inside, and hung as a sheet over it. Not kept.)
+FRONT_SYMMETRIC = True      # standard-profile.md section 5, symmetry correction (John 2026-12-13: "Mirror the orange side")
 FRONT_KEEP_MM = 12.5        # DERIVED: 5 rod segments; the root's exit and lift (standard profile root rule, 2.5 mm steps)
 FRONT_BOX = ((-0.62, -0.78, -1.0), (0.62, 1.0, 1.2))   # the field's box (HH): the whole head, face included
 
@@ -859,6 +860,9 @@ def front_stage(rest_dir, tie_settled, headmesh, body, out, cache, quick):
     R = np.load(os.path.join(rest_dir, 'rest-pony-lines.npz'))
     bst = np.r_[0, np.cumsum(R['bang_n'])]
     bangs = [R['bang_P'][bst[i]:bst[i + 1]].astype(float) for i in range(len(R['bang_n']))]
+    if FRONT_SYMMETRIC:                    # the standard's symmetry correction for a set, centre-parted section
+        import standard_profile as SP
+        bangs = SP.symmetric_set(bangs)
     roots = np.array([b[0] for b in bangs])
     S = np.load(tie_settled); Xp, npp = S['X'].astype(float), S['n']
     meshes = PH.load_meshes(headmesh, body)
