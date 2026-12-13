@@ -251,3 +251,27 @@ ends. Nodes move sideways about the bundle's centreline by the ratio of the enve
 hang alone kept opening (0.38 at 0.3 HH to 0.50 at 0.7 HH, never narrowing). The sketch's lines: 0.37 HH wide down the
 neck, hooking out by 0.08 HH each side at the end; only the idea is used. DRAFT: amplitude, wavelength, the tip
 flare; the envelope is shaped after the hang, not solved (no skin check yet: only x moves, the back's y is kept).
+
+## Blender interpolation: does it flatten the field? (2026-12-13)
+
+John: "get the settings right in Blender so you don't over interpolate our field, it turns into a flat sheet".
+`tools/hair/pony_blender_interp.py` builds 20,000 hairs from the 2,014 shaped guides (`/tmp/lp/pm2`) with Blender 5.3's
+Interpolate Curves and the bundled hair node groups; `pony_sheet_gauge.py` (tail section cuts: width, depth, depth/width,
+grid fill) and `pony_curve_gauge.py` (each tail's sag off its chord and turning per 100 mm) compare them with the guides.
+
+| setting | tail depth/width at z -0.15, -0.45, -0.60 | sag median | turning /100 mm |
+|---|---|---|---|
+| our guides | 0.76, 0.63, 0.47 | 10.0 mm | 70.7 deg |
+| Max Neighbors 4, no groups | 0.76, 0.63, 0.47 | 9.8 | 67.8 |
+| Max Neighbors 8, no groups | 0.76, 0.63, 0.47 | 9.8 | 67.2 |
+| Max Neighbors 2, 12 lock groups | 0.76, 0.63, 0.47 | 9.9 | 68.2 |
+| + clumps 12 mm 0.35, 4.5 mm 0.45 | 0.76, 0.63, 0.47 | 9.7 | 66.8 |
+| + Hair Curves Noise 1.5 mm, scale 18 | 0.87, 0.79, 0.77 (width 92 to 120 mm at the top) | 9.2 | 59.8 |
+| + Trim 25 mm | 0.76, 0.63, 0.48 | 7.0 | 51.0 |
+
+With 2,014 guides, Interpolate does not flatten anything at any neighbour count: sections match the guides within
+0.5 mm. Noise is what breaks the field (puffs the tail 30 mm and scatters it), and Trim's resample costs a quarter of
+the curves. Settings for this groom: Max Neighbors 2 with lock group IDs (doc `blender-hair-tools.md`, b51), the two clump
+levels, no noise on the tail, no Trim until it is tested at a smaller offset. The sheet look is in the field itself: the
+tail is 80 mm deep at every height while the width grows to 170 mm (depth/width 0.47), because the contour envelope
+scales the width only.

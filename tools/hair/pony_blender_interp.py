@@ -1,0 +1,88 @@
+"""Blender Interpolate Curves on the pony guides: which settings keep our field (John 2026-12-13: "don't over interpolate
+our field, it turns into a flat sheet").
+
+    python3 tools/hair/pony_blender_interp.py SETTLED LINES OUT_DIR '{"name": {"nb": 2, "groups": 12, "clump": 1, "use": [0, 1]}}'
+
+nb = Max Neighbors; groups = lock sectors by bearing at the band (Guide/Point Group ID); use = steps 0 clump 12 mm,
+1 clump 4.5 mm, 2 noise, 3 trim, 4 profile. Writes OUT_DIR/name.npz (P, n) of the evaluated hair, in HH.
+Measured (docs/hair/low-ponytail.md, "Blender interpolation"): Interpolate keeps the field at nb 2 to 8; noise breaks it.
+"""
+import sys, json, numpy as np, bpy
+S = np.load(sys.argv[1]); L = np.load(sys.argv[2]); OUT = sys.argv[3]
+variants = json.loads(sys.argv[4])
+X = S['X']; n = S['n']; o = np.r_[0, np.cumsum(n)]; hold = L['hold']
+M = 0.219  # metres per HH
+G = len(n)
+roots = X[o[:-1]]
+band = np.array([X[o[i] + min(int(np.searchsorted(np.r_[0, np.cumsum(np.linalg.norm(np.diff(X[o[i]:o[i+1]], axis=0), axis=1))], hold[i])), n[i]-1)] for i in range(G)])
+c = band.mean(0); bear = np.arctan2(band[:, 0] - c[0], band[:, 1] - c[1])
+from scipy.spatial import cKDTree
+rng = np.random.default_rng(1)
+NC = 20000
+gi = rng.integers(0, G, NC); kd = cKDTree(roots)
+_, nb = kd.query(roots[gi], k=4)
+w = rng.dirichlet(np.ones(4), NC)
+croots = (roots[nb] * w[..., None]).sum(1)
+def grouping(k):
+    if k <= 0: return np.zeros(G, int), np.zeros(NC, int)
+    g = ((bear + np.pi) / (2 * np.pi) * k).astype(int) % k
+    _, j = kd.query(croots); return g, g[j]
+res = {}
+for name, V in variants.items():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    gg, cg = grouping(V['groups'])
+    cu = bpy.data.hair_curves.new('guides'); cu.add_curves(list(map(int, n)))
+    cu.attributes['position'].data.foreach_set('vector', (X * M).astype(np.float32).ravel())
+    a = cu.attributes.new('grp', 'INT', 'CURVE'); a.data.foreach_set('value', gg.astype(np.int32))
+    ob = bpy.data.objects.new('guides', cu); bpy.context.scene.collection.objects.link(ob)
+    me = bpy.data.meshes.new('pts'); me.vertices.add(NC); me.vertices.foreach_set('co', (croots * M).astype(np.float32).ravel())
+    b = me.attributes.new('grp', 'INT', 'POINT'); b.data.foreach_set('value', cg.astype(np.int32))
+    po = bpy.data.objects.new('pts', me); bpy.context.scene.collection.objects.link(po)
+    t = bpy.data.node_groups.new('ip', 'GeometryNodeTree')
+    t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+    t.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    N = t.nodes; Lk = t.links; gin = N.new('NodeGroupInput'); gout = N.new('NodeGroupOutput')
+    oi = N.new('GeometryNodeObjectInfo'); oi.inputs['Object'].default_value = po; oi.transform_space = 'RELATIVE'
+    m2p = N.new('GeometryNodeMeshToPoints'); Lk.new(oi.outputs['Geometry'], m2p.inputs['Mesh'])
+    ga = N.new('GeometryNodeInputNamedAttribute'); ga.data_type = 'INT'; ga.inputs['Name'].default_value = 'grp'
+    ic = N.new('GeometryNodeInterpolateCurves')
+    Lk.new(gin.outputs[0], ic.inputs['Guide Curves']); Lk.new(m2p.outputs['Points'], ic.inputs['Points'])
+    Lk.new(ga.outputs['Attribute'], ic.inputs['Guide Group ID']); Lk.new(ga.outputs['Attribute'], ic.inputs['Point Group ID'])
+    ic.inputs['Max Neighbors'].default_value = V['nb']
+    prev = ic.outputs['Curves']
+    if V.get('clump'):
+        import glob, os
+        lib = glob.glob(os.path.join(os.path.dirname(os.path.dirname(bpy.__file__)), 'bpy', '*', 'datafiles', 'assets', 'nodes', 'procedural_hair_node_assets.blend'))[0]
+        want = ['Clump Hair Curves', 'Hair Curves Noise', 'Trim Hair Curves', 'Set Hair Curve Profile']
+        with bpy.data.libraries.load(lib) as (src, dst):
+            dst.node_groups = [x for x in src.node_groups if x in want]
+        grp = {g.name: g for g in bpy.data.node_groups if g.name in want}
+        mm = 0.001
+        steps = [('Clump Hair Curves', {'Factor': 0.35, 'Shape': 0.5, 'Guide Distance': 12 * mm, 'Existing Guide Map': V.get('emap', False), 'Preserve Length': False}),
+                 ('Clump Hair Curves', {'Factor': 0.45, 'Shape': 0.6, 'Guide Distance': 4.5 * mm, 'Existing Guide Map': V.get('emap', False), 'Preserve Length': False}),
+                 ('Hair Curves Noise', {'Distance': 1.5 * mm, 'Scale': 18.0, 'Seed': 2, 'Preserve Length': False}),
+                 ('Trim Hair Curves', {'Replace Length': False, 'Length Factor': 1.0, 'Random Offset': 25 * mm, 'Seed': 3}),
+                 ('Set Hair Curve Profile', {'Radius': 0.04 * mm, 'Shape': 0.3})]
+        steps = [st for k_, st in enumerate(steps) if k_ in V.get('use', range(5))]
+        for gname, vals in steps:
+            nd = N.new('GeometryNodeGroup'); nd.node_tree = grp[gname]
+            for k_, v_ in vals.items():
+                if k_ in nd.inputs: nd.inputs[k_].default_value = v_
+            Lk.new(prev, nd.inputs[0]); prev = nd.outputs[0]
+    Lk.new(prev, gout.inputs[0])
+    md = ob.modifiers.new('ip', 'NODES'); md.node_group = t
+    dg = bpy.context.evaluated_depsgraph_get(); ev = ob.evaluated_get(dg).data
+    P = np.zeros(len(ev.points) * 3, np.float32); ev.attributes['position'].data.foreach_get('vector', P)
+    off = np.zeros(len(ev.curves) + 1, np.int32); ev.curve_offset_data.foreach_get('value', off) if hasattr(ev, 'curve_offset_data') else None
+    sz = np.array([cv.points_length for cv in ev.curves])
+    np.savez_compressed(f'{OUT}/{name}.npz', P=P.reshape(-1, 3) / M, n=sz)
+    if V.get('render'):
+        import mathutils
+        sc = bpy.context.scene; sc.render.engine = 'BLENDER_WORKBENCH'; sc.display.shading.light = 'MATCAP'
+        sc.render.resolution_x = 420; sc.render.resolution_y = 560
+        cam = bpy.data.cameras.new('c'); cam.type = 'ORTHO'; cam.ortho_scale = 0.42
+        co = bpy.data.objects.new('c', cam); sc.collection.objects.link(co); sc.camera = co
+        for vn, loc in (('back', (0, 1.5, 0.02)), ('side', (1.5, 0.0, 0.02))):
+            co.location = loc; co.rotation_euler = (mathutils.Vector((0, 0, 0.02)) - mathutils.Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
+            sc.render.filepath = f'{OUT}/{name}_{vn}.png'; bpy.ops.render.render(write_still=True)
+    print(name, len(sz), 'curves', len(P) // 3, 'points', flush=True)
