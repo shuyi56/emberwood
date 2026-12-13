@@ -75,6 +75,7 @@ EAR = 'over'                      # STYLE: 'over' the ear's top covered; 'behind
                                   # front sections behind the ears"), the whole ear showing
 EAR_FLOW_FADE_FRONT = 0.3         # DRAFT: in front of the ear (upstream) it fades over this
 EAR_FLOW_FADE = 0.8               # DRAFT: the ear's disturbance of the comb fades over this many ear radii beyond it
+EVEN = 1.0                        # DRAFT: how far the brush evens the lines round the head by the band (see arc_lines)
 EAR_TUCK_MM = 2.0                 # DRAFT: tucked hair's clearance from the ear's attachment
 TIE_DROP_MM = 0.0                 # MEASURED for the photo: the tie below the nape hairline (it reads 0.2 head below the
                                   # earlobe along the head's axis, +-0.05: 61 mm below our hairline)
@@ -308,7 +309,7 @@ def arc_lines(P, R, T0, c, at, depth):
             sb = np.sin(thE); s_up = -np.sign(beE)
             xs = (tE - thE) * rad; ys = (bE - beE) * rad * sb * s_up
             ears_fan.append((thE, beE, sb, s_up, np.abs(xs).max() + EAR_TUCK_MM * MM, np.abs(ys).max() + EAR_TUCK_MM * MM))
-    out = []
+    out = []; TB = []
     for r in R:
         u = unit(r - c2)
         th0 = np.arccos(np.clip(-(u @ e3), -1, 1)); be0 = np.arctan2(u @ e_x, u @ e_up)
@@ -354,6 +355,26 @@ def arc_lines(P, R, T0, c, at, depth):
                     th, be = np.array(T_), np.array(B_)
                     if th[-1] < np.pi - 1e-6:
                         th = np.r_[th, np.pi]; be = np.r_[be, be[-1]]
+        TB.append((th, be))
+    # Brushed even (John 2026-12-13, the hump at the back corner of the head: "not tight enough"). Each line kept its
+    # own bearing all the way, so the hair lay where the roots are thick: with the part, 242 lines crossed 15 deg of
+    # bearing at +-30 deg (z 0.68) against 155 on the midline and 70 at the sides, and the stack there stood 14 mm
+    # (p90; 19 worst) against 7 beside it. A brush under tension leaves no ridge ("keep tension with the brush and your
+    # hands", Patrick Wilson; brushing smooth is brushing the bumps sideways into the hollows): behind the ears the
+    # lines move round the head, keeping their order (so none cross), toward an even spacing round the band, by
+    # EVEN (0: as before; 1: even at the band), eased in along the way from the back of the ear to the band.
+    # Round 2 moved the lines earlier (ease out, 1 - (1 - u)^2): the pile left +-30 deg and jammed at +-60 deg, where
+    # the ears leave it no room (p90 12.6 mm there, 17.5 worst, against round 1's 10.1 and 14.1). Kept: the smoothstep.
+    if EVEN > 0 and len(TB) > 2:
+        bf = np.array([b[-1] for _, b in TB])
+        rk = np.argsort(np.argsort(bf))
+        bt = -np.pi + 2 * np.pi * (rk + 0.5) / len(bf)
+        th_s = max([e[0] + e[4] / rad for e in ears_fan], default=0.0)
+        for i, (th, be) in enumerate(TB):
+            t0_ = max(th[0], th_s)
+            u_ = np.clip((th - t0_) / max(np.pi - t0_, 1e-9), 0, 1)
+            TB[i] = (th, be + EVEN * (bt[i] - bf[i]) * u_ * u_ * (3 - 2 * u_))
+    for r, (th, be) in zip(R, TB):
         dirs = -np.cos(th)[:, None] * e3 + np.sin(th)[:, None] * (np.cos(be)[:, None] * e_up + np.sin(be)[:, None] * e_x)
         S, _ = at2(dirs); S[0] = r
         sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]      # evenly STEP_MM along the line
@@ -457,9 +478,11 @@ def main():
     ap.add_argument('--part', default='none', choices=('none', 'centre')); ap.add_argument('--ear', default='over', choices=('over', 'behind'))
     ap.add_argument('--tie-drop-mm', type=float, default=0.0)
     ap.add_argument('--tail-mm', type=float, default=None, help='lengthen: every hair runs this far past the band')
+    ap.add_argument('--even', type=float, default=None, help='0..1: the lines brushed even round the head by the band')
     a = ap.parse_args()
-    global PART, EAR, TIE_DROP_MM, TAIL_MM
+    global PART, EAR, TIE_DROP_MM, TAIL_MM, EVEN
     PART, EAR, TIE_DROP_MM, TAIL_MM = a.part, a.ear, a.tie_drop_mm, a.tail_mm
+    EVEN = EVEN if a.even is None else a.even
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     P, N, ears, G, total = load(a.head, a.settled, a.groom)
     lines_npz = os.path.join(os.path.dirname(os.path.abspath(a.settled)), 'lines.npz')
@@ -468,7 +491,7 @@ def main():
     T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, TIE_DROP_MM, SC.src_key(inspect.getsource(stage_tie))),
                   lambda: stage_tie(P, N, G, total))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
-                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_FLOW_FADE, EAR_FLOW_FADE_FRONT,
+                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_FLOW_FADE, EAR_FLOW_FADE_FRONT, EVEN,
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),

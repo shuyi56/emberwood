@@ -174,3 +174,19 @@ The rest fill recalibrated for the rod: 0.052 (0.06 gave 0.345 head at 55 mm). C
 measured 17: the photo's tail flares faster than their tight switch. The turn that is left sits on one node at the
 band's lower edge (12 deg clamped parallel, 9.5 with the 17 deg launch laid in): a rigid clamp's moment. Open: a soft
 band (an elastic is not rigid), locks, the band object.
+
+### The hump at the back corner (John 2026-12-13, circled on the 3/4 back view: "not tight enough")
+
+Measured (height of the head's hair off the skull, p90, z 0.55 to 0.78): 6.7 mm on the midline, 14.0 mm at 30 deg of
+bearing from the back (19.0 worst), 7.3 at 60 deg. Lines crossing z 0.68 per 15 deg of bearing: 323, 435, 270, 119,
+94: the lines keep their own bearing, so the hair lies where the roots are thick, and the part moves the pile from the
+midline to +-30 deg (no part: 14.8 mm on the midline). Not the ears (ears off: 14.6 mm).
+
+| Round | Change (`--even`, `EVEN`) | p90 at 0 / 15 / 30 / 45 / 60 deg | worst |
+| --- | --- | --- | --- |
+| before | | 6.7 / 8.1 / 14.0 / 9.5 / 7.3 | 19.0 |
+| 1 (kept) | behind the ears the lines move round the head, in order, toward an even spacing round the band (smoothstep along the way) | 6.4 / 6.1 / 9.4 / 10.1 / 7.9 | 14.1 |
+| 2 (dropped) | the same, moved earlier (ease out) | 6.1 / 5.7 / 6.8 / 8.5 / 12.6 | 17.5: the pile jams at +-60 deg, where the ears leave no room |
+
+Open: the packing of hair pulled under tension (PHI_LOOSE 0.165 is combed, loose hair) has no source yet; a denser
+packing for a tight pull would lower the whole layer.
