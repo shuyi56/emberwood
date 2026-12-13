@@ -1359,6 +1359,136 @@ def draw_zig(lines, fr, moved, F, sp, c0, c1, out, quick, G, size=560):
     plt.close(fig)
 
 
+# --------------------------------------------------------------------------------------------- round 8: lay on the stack
+# John 2026-12-13, on the Blender clay (#500): "Fix the parting line read why flow is clumped here", then "Ok" to the
+# diagnosis. Section cuts at 20 and 40 mm behind the hairline: the hair over the part stood 5 to 12 mm off the skin in
+# separate sheets, 0 to 4 hairs/mm within 2 mm of it; at 60 mm it lay flat. Cause: the lines keep the standard profile's
+# lift, whose height is the stack of the full groom under them (standard-profile.md section 2: T is the hair stack
+# under it, 6.6 mm on top), but the fringe was taken out and swept away from the part, so that stack is gone. The
+# profile's own rule, applied to the hair as it now lies: a node's height off the skin is the stack of the hair that
+# lies under it at that place (stack_field: hairs per mm across x A_hair / PACKING), plus the 1 mm clearance; a node
+# is only ever lowered. The new heights are eased along each strand (over LAY_EASE_MM), then the lengths restored.
+LAY_R_MM = 6.0              # stack_field.R_MM
+LAY_CLEAR_MM = 1.0          # standard-profile.md section 3: minimum 1 mm clearance
+LAY_EASE_MM = 5.0           # DRAFT: two rod segments; the height change is smoothed along the strand over this
+LAY_TH = 1.2                # the front of the head: rad round from the front (the fringe and the section line)
+LAY_INSIDE_MM = 120.0       # and this far inside the hairline
+
+
+def lay_heights(lines, surf, F, hp):
+    """New heights (mm) for every node on the front of the head: the stack of the other guides' nodes that lie lower
+    within LAY_R_MM across (laid on the skin along the skull's radius)."""
+    import stack_field as SFD
+    from scipy.spatial import cKDTree
+    X = np.concatenate(lines); gid = np.repeat(np.arange(len(lines)), [len(l) for l in lines])
+    h = -surf.depth(X) / MM
+    U = SF.unit(X - SF.CENTRE); rad = np.linalg.norm(X - SF.CENTRE, axis=1)
+    sp = np.where(F['mask'])[0]
+    _, j = cKDTree(SF.unit(F['P'][sp] - SF.CENTRE)).query(U)
+    th, ins = F['theta'][sp][j], F['inside'][sp][j] / MM
+    on = (X[:, 2] > 0.3) & (h < 25) & (np.abs(th) < LAY_TH) & (ins < LAY_INSIDE_MM)
+    per = hp * SFD.A_HAIR_MM2 / (SFD.PACKING * 2 * LAY_R_MM)       # mm of stack one guide adds
+    t = cKDTree(U[(X[:, 2] > 0.3) & (h < 25)]); idx = np.where((X[:, 2] > 0.3) & (h < 25))[0]
+    # (only on top: standard-profile.md section 2 holds the lift in the top section, full above a skin normal n_z of 0.5
+    # and gone below 0.25; down the sides the front locks hang beside the face, they do not lie on a stack)
+    nz = np.zeros(len(X)); nz[on] = surf.normals(U[on])[:, 2]
+    wt = BF_sm(0.25, 0.5, nz)
+    on &= wt > 0
+    hn = h.copy()
+    for i in np.where(on)[0]:
+        nb = idx[t.query_ball_point(U[i], LAY_R_MM * MM / rad[i])]
+        below = nb[(h[nb] < h[i]) & (gid[nb] != gid[i])]
+        hn[i] = h[i] + wt[i] * (min(h[i], len(np.unique(gid[below])) * per + LAY_CLEAR_MM) - h[i])
+    return h, hn, on
+
+
+def lay_apply(lines, surf, h, hn):
+    """Each node moved along the skull's radius to its new height (the change eased along the strand), lengths restored
+    from the root."""
+    out = []; k = 0
+    for l in lines:
+        m = len(l); dh = (hn[k:k + m] - h[k:k + m]); k += m
+        if not np.any(dh < -1e-6):
+            out.append(l); continue
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))] / MM
+        w = np.exp(-0.5 * ((s[:, None] - s[None, :]) / LAY_EASE_MM) ** 2); w /= w.sum(1, keepdims=True)
+        dh = np.minimum(w @ dh, 0); dh[0] = 0
+        U = SF.unit(l - SF.CENTRE)
+        Y = l + U * (dh * MM)[:, None]
+        L = np.linalg.norm(np.diff(l, axis=0), axis=1)
+        for i in range(1, m):
+            e = Y[i] - Y[i - 1]; Y[i] = Y[i - 1] + e * (L[i - 1] / max(np.linalg.norm(e), 1e-12))
+        dep = surf.depth(Y); bad = dep > -LAY_CLEAR_MM * MM; bad[0] = False
+        Y[bad] -= SF.unit(Y[bad] - SF.CENTRE) * (dep[bad] + LAY_CLEAR_MM * MM)[:, None]
+        out.append(Y)
+    return out
+
+
+def part_cuts(lines, grp, surf, F, out, title, ins_list=(20, 40, 60)):
+    """Coronal cuts across the part: skin and guide nodes (grey skin; blue pulled back, orange front R, red front L)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    sp = np.where(F['mask'])[0]; th = F['theta'][sp]; ins = F['inside'][sp] / MM; Q = F['P'][sp]
+    Hv = SF.load_head(SF_HEAD)
+    X = np.concatenate(lines); gl = np.repeat(grp, [len(l) for l in lines])
+    fig, axs = plt.subplots(1, len(ins_list), figsize=(5 * len(ins_list), 4.6), dpi=120)
+    rep = {}
+    for ax, ic in zip(axs, ins_list):
+        k = np.argmin(np.abs(th) * 300 + np.abs(ins - ic)); y0 = Q[k, 1]
+        hv = Hv[np.abs(Hv[:, 1] - y0) < 1.8 * MM]
+        m = np.abs(X[:, 1] - y0) < 1.5 * MM
+        ax.scatter(hv[:, 0] / MM, hv[:, 2] / MM, s=1, c='0.6')
+        for L, c in ((2, '#2f6fb3'), (0, '#e8822a'), (1, '#c0392b')):
+            mm = m & (gl == L); ax.scatter(X[mm, 0] / MM, X[mm, 2] / MM, s=5, c=c)
+        hh = -surf.depth(X[m & (np.abs(X[:, 0]) < 25 * MM)]) / MM
+        rep['%d mm' % ic] = dict(height_mm_p50_p90=np.round(np.percentile(hh, [50, 90]), 1).tolist() if len(hh) else None)
+        zc = Q[k, 2] / MM
+        ax.set_xlim(-70, 70); ax.set_ylim(zc - 45, zc + 25); ax.set_aspect('equal')
+        ax.set_title('%d mm behind the hairline at the part' % ic, fontsize=9)
+    fig.suptitle(title, fontsize=10); fig.tight_layout(); fig.savefig(out); plt.close(fig)
+    return rep
+
+
+def lay_stage(zig_dir, out, cache, quick):
+    import pony_hang as PH
+    t0 = time.time()
+    Z = np.load(os.path.join(zig_dir, 'zig-lines.npz'))
+    X, n, grp = Z['P'].astype(float), Z['n'], Z['grp']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    hp = PH.TOTAL_HAIRS / 2014.0
+    h, hn, on = SC.cached(cache, 'lay-heights', (SC.arr_key(X, n), LAY_R_MM, LAY_CLEAR_MM, LAY_TH, LAY_INSIDE_MM, hp, SC.fn_key(lay_heights)),
+                          lambda: lay_heights(lines0, surf, F, hp))
+    lines = SC.cached(cache, 'lay-apply', (SC.arr_key(X, n, hn), LAY_EASE_MM, LAY_CLEAR_MM, SC.fn_key(lay_apply)), lambda: lay_apply(lines0, surf, h, hn))
+    os.makedirs(out, exist_ok=True)
+    G = dict(nodes_considered=int(on.sum()), nodes_lowered=int((hn < h - 0.05).sum()),
+             lowered_mm_p50_p90_max=np.round(np.percentile((h - hn)[hn < h - 0.05], [50, 90, 100]), 1).tolist())
+    G['cuts_before'] = part_cuts(lines0, grp, surf, F, os.path.join(out, 'cuts-before.png'), 'Before: the zigzag lines')
+    G['cuts_after'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts-after.png'), 'After: each node at the stack of the hair under it (+1 mm)')
+    sp, c0 = SC.cached(cache, 'cover', (SC.arr_key(X, n), COVER_R_MM, COVER_OFF_MM, SC.fn_key(scalp_cover)), lambda: scalp_cover(lines0, hp, surf, F))
+    COVER_OFF = COVER_OFF_MM
+    G['note'] = 'cover within %g mm of the skin is unchanged by a lay that only lowers hair; within 2 mm below' % COVER_OFF
+    Xa = np.concatenate(lines); Xb = X
+    for nm, XX in (('before', Xb), ('after', Xa)):
+        hh = -surf.depth(XX) / MM
+        G['height_near_part_20_45mm_p50_p90_' + nm] = None
+    ix = None
+    sdf_f = glob_sdf(cache)
+    if sdf_f is not None:
+        P = np.concatenate([l[5:] for l in lines])
+        ix = np.clip(((P - sdf_f['lo']) / sdf_f['voxel'] + 0.5).astype(int), 0, np.array(sdf_f['d'].shape) - 1)
+        G['nodes_in_skin_past_root'] = int((sdf_f['d'][ix[:, 0], ix[:, 1], ix[:, 2]] < 0).sum())
+    for k in [k for k in G if k.startswith('height_near')]:
+        del G[k]
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'lay.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'lay-lines.npz'), P=np.concatenate(lines).astype(np.float32), n=n, grp=grp, front=Z['front'], moved=Z['moved'])
+    print(json.dumps(G, indent=1, default=float))
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
@@ -1367,6 +1497,8 @@ def main():
     if stage == 'front':                   # REST_DIR TIE_SETTLED.npz OUT --stage front --headmesh H --body B
         return front_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
                            a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'lay':                     # ZIG_DIR OUT --stage lay (heights from the stack under the hair)
+        return lay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'zig':                     # ENDS_DIR OUT --stage zig (the zigzag across the fringe's section line)
         return zig_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'ends':                    # FRONT_DIR TIE_SETTLED.npz OUT --stage ends --headmesh H --body B
