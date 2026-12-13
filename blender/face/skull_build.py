@@ -45,6 +45,8 @@ import face_pegs as FP
 import guide_face as GF
 import iris_tex as IT
 import sclera_tex as STX
+import skin_density as SKD
+import tissue_sdf as TS
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 ap = argparse.ArgumentParser()
@@ -55,6 +57,7 @@ ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--colour', action='store_true', help='with --skin: the colour pass (creator skin paint, lip red on our outline, the Warden violet iris)')
 ap.add_argument('--sclera-gain', type=float, default=3.0, help='the white\'s reds (tint and vessels) this many times stronger than measured from the photo, in CIELAB (John 2026-12-12: 3 as the default; 1 = as measured)')
+ap.add_argument('--no-skin-density', action='store_true', help='the creator\'s bare paint as it is, without the regional red and blue correction (skin_density.py)')
 ap.add_argument('--only', default=None, help='comma-separated view names: draw only these (a cheap crop instead of the whole quick set)')
 ap.add_argument('--skin', action='store_true', help='step 2: the reference head warped onto the skull (tissue_warp.py), skin views')
 ap.add_argument('--h', type=float, default=0.6, help='grid step of the bone field, mm (0.8 for a draft)')
@@ -335,7 +338,11 @@ def scene(bone, eye, skin=None, colour=False):
     if skin is not None:
         ms = material('skin clay', (0.74, 0.66, 0.60), 0.6)
         ob = mesh_object('skin', to_b(skin['V'] + SHIFT), skin['F'])
-        if colour: set_vcol(ob, lin(skin['col'])); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (the creator's bare skin paint, subsurface 0.15)
+        if colour:
+            sc = np.asarray(skin['col'], float); sc = sc / 255.0 if sc.max() > 1.5 else sc
+            if not args.no_skin_density:      # (the regional reds and blues moved to the measured differences: skin_density.py, John 2026-12-12)
+                sc, _ = SKD.correct(np.asarray(skin['V'], float), sc, TS.eyeballs(SL.landmarks()[0])[1]); print('skull_build: skin density corrected', flush=True)
+            set_vcol(ob, lin(sc)); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (the creator's bare skin paint, subsurface 0.15)
         else: ob.data.materials.append(ms)
     mb = material('ball clay', (0.55, 0.60, 0.68)); mc = material('cornea clay', (0.35, 0.42, 0.55))
     if colour:
