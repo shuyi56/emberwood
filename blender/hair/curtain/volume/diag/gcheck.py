@@ -2,7 +2,7 @@ import numpy as np, sys, json, matplotlib; matplotlib.use('Agg'); import matplot
 from scipy.spatial import cKDTree
 d = np.load(sys.argv[1], allow_pickle=True); out = sys.argv[2]
 G = d['guides'] * 1000; n = len(G) // 3; lay = d['depth_layer'] if 'depth_layer' in d else np.repeat([0, 1, 2], n)
-B = np.load('/mnt/project-files/hair-rebuild/curtain-bangs/body.npz'); bv = [B[k] for k in B.files if B[k].ndim == 2 and B[k].shape[1] == 3][0]
+B = np.load('/mnt/project-files/mannequin/body.npz'); bv = [B[k] for k in B.files if B[k].ndim == 2 and B[k].shape[1] == 3][0]
 bv = bv * (1000 if np.abs(bv).max() < 5 else 1)
 J = {}
 def cross(g, z):

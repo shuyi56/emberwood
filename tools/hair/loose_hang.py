@@ -13,6 +13,7 @@ fill. One guide per root; the drawn copies sit beside it.
 Writes OUT_DIR/loose.npz (guides: paths [roots, k, 3], n, hairs, roots, basin) and the renders turn-clay.png,
 turn-full.png, closeup-front.png, closeup-side.png, closeup-back.png, loose.json (the gauges).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import json
 import os
 import sys
@@ -98,7 +99,7 @@ def hang(head, cache=None, log=None):
     sg = LOOSE['seg_mm'] * MM
     u = SC.unit_hash(SC.point_keys(roots), 31)
     import gzip
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     import inspect
     X0, n = SC.cached(cache, 'loosestart', (SC.arr_key(roots, L, u), sg, LIFT_MM, SC.arr_key(np.asarray(body['r'], float)),
                                             SC.src_key(inspect.getsource(start_shapes) + inspect.getsource(body_radius))),
@@ -156,7 +157,7 @@ def main():
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
     surf = B['surf']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     for mode in ('clay', 'full'):
         row = []
         for az in (0, 45, 90, 135, 180):

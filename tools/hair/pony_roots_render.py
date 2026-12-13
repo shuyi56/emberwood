@@ -8,6 +8,7 @@ roots-clay-turn.png (front, 3/4, side, back 3/4, back: before row over after row
 hairline from the front, the temple from the side, the crown from behind: before beside after). Clay, no textures,
 render.py's renderer (the recipe's step 3 look).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import json
 import os
@@ -31,7 +32,7 @@ pts = SF.load_head(head)
 surf = SF.Surface(pts)
 RD.HEAD_CLOUD = pts
 RD.SCALP_F = SF.build(surf)
-body = json.load(gzip.open(head))['bodies']['mannequin']
+body = MQ.body_table()
 hairs = np.full(len(D['before'][::every]), 3.0 * every)
 
 

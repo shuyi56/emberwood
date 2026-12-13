@@ -8,7 +8,7 @@ and why, the numbers, the checks, and what to do differently.
 - `tools/hair/standard_profile.py`: standard roots (scalp field, guides 4.6 mm apart by hair count) and standard
   lift, drawn as guide hairs; the stack lay (height = λ x T, lift as a raised floor); cached stages; a hang_rods solve
   stage (`--solve`) that was not accepted.
-- `tools/hair/blender_head.py`: the Blender hair head and mannequin as a creator-format head.
+- `tools/hair/blender_head.py` (since replaced by `tools/mannequin/mannequin.py`, the one mannequin): the Blender hair head and mannequin as a creator-format head.
 - `tools/hair/blender_settle.py`: the settle with Blender 5.3's bundled Hair Dynamics (`pip install bpy`); options
   `--hold-z` (head held as drawn, only the hang settled), `--set NAME=VALUE`, `--no-ears`, all for tests.
 - `tools/hair/settle_sheet.py` (drawn against settled on the same gauges), `tools/hair/declump.py` (a hand spread of

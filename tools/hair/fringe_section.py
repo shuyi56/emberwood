@@ -1,6 +1,7 @@
 """Section cut through the inner pieces (roots within 15 mm of the part): per 10 mm past the hairline crossing, the
 hair's stretch (its drawn length over the same stretch of node index, against 1 mm a node) and its height off the
 skin, against the solved strand on the same root."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, os, json, gzip
 sys.path.insert(0, '/home/user/emberwood/tools/hair')
 import numpy as np
@@ -9,7 +10,7 @@ from scipy.spatial import cKDTree
 MM=SF.MM; L='/tmp/claude-0/-home-user/f494d1aa-4f09-545a-a714-77e6aafe2d25/scratchpad/lift'
 head=L+'/warden-head.json.gz'; PF.HEAD=head; PF.CACHE=L+'/field'
 import front_locks as FL; FL.install(); PL.install()
-B=PF.build(head); body=json.load(gzip.open(head))['bodies']['mannequin']
+B=PF.build(head); body=MQ.body_table()
 hsdf=LH.body_sdf(B['surf'], body, L+'/stages', SC.arr_key(B['surf'].u, B['surf'].r))
 smp=lambda p: RS.HR._sample(hsdf,p)
 base, names = sys.argv[1], sys.argv[2:]
