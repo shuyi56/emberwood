@@ -3567,7 +3567,7 @@ function skinMaskOver(layer) {      // (a brow or lash layer's coverage, added t
 }
 var skinMaskTex = new THREE.CanvasTexture(skinMaskCanvas); skinMaskTex.anisotropy = 4;
 var skinU = { skinT0: { value: null }, skinT1: { value: null }, skinT2: { value: null }, skinMask: { value: skinMaskTex }, skinBaked: { value: 0 },
-  skinLayers: { value: 1 }, skinDebug: { value: 0 }, skinVeins: { value: 1 }, skinSpots: { value: 1 }, skinMoles: { value: 1 }, skinPores: { value: 1 }, skinBlem: { value: 1 }, skinOil: { value: 1 }, skinShadowTone: { value: 1 }, /* shadow tone (apply-shadow-tone.py) */
+  skinLayers: { value: 1 }, skinDebug: { value: 0 }, skinVeins: { value: 1 }, skinSpots: { value: 1 }, skinMoles: { value: 1 }, skinPores: { value: 1 }, skinBlem: { value: 1 }, skinOil: { value: 1 }, skinShadowTone: { value: 1 }, skinGI: { value: 2.2 }, /* skin bounce (apply-skin-bounce.py) */ /* shadow tone (apply-shadow-tone.py) */
   skinWrapRGB: { value: new THREE.Vector3() }, skinBounceDir: { value: new THREE.Vector3(0, -1, 0) }, skinBounceCol: { value: new THREE.Vector3() },
   lipMap: { value: null }, lipWrap: { value: new THREE.Vector3(1, 1, 1) }, lipCoat: { value: new THREE.Vector4() }, lipCoatBump: { value: 0 }, lipBaseSpec: { value: 1 } };
 /* the bounce: views.py's warm area light from below, at its share of the key's light on the head (energy over the
@@ -3580,13 +3580,13 @@ var SKIN_BOUNCE_W = new THREE.Vector3();
   SKIN_BOUNCE_W.set(L.Bounce.loc[0] - L.Bounce.aim[0], L.Bounce.loc[2] - L.Bounce.aim[2], -(L.Bounce.loc[1] - L.Bounce.aim[1])).normalize();      // (toward the light, in three.js axes)
   SKIN_BOUNCE_W.share = share; SKIN_BOUNCE_W.col = L.Bounce.colour;
 })();
-var CAV_SHADE = 0.3; /* cavity shade (apply-cavity-shade.py) */
+var CAV_SHADE = 0.0; /* cavity shade (apply-cavity-shade.py) */
 function skinLayersShader(sh) {
   Object.keys(skinU).forEach(function (k) { sh.uniforms[k] = skinU[k]; });
   sh.vertexShader = 'attribute vec2 skinWrap;\nattribute vec2 skinZones;\nvarying vec2 vSkinWrap;\nvarying vec2 vSkinZones;\n' +
     sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSkinWrap = skinWrap; vSkinZones = skinZones;');
   var pre = skinGlslConsts() + 'uniform sampler2D skinT0, skinT1, skinT2, skinMask;\nuniform float skinBaked, skinLayers, skinVeins, skinSpots, skinMoles, skinPores, skinBlem, skinOil;\n' +
-    'uniform float skinShadowTone;\nuniform vec3 skinWrapRGB, skinBounceDir, skinBounceCol;\nvarying vec2 vSkinWrap;\nvarying vec2 vSkinZones;\nfloat skHeld = 0.0, skPit = 0.0, skRough = 0.0, skLay = 0.0, skSh = 1.0;\n' +
+    'uniform float skinShadowTone, skinGI;\nuniform vec3 skinWrapRGB, skinBounceDir, skinBounceCol;\nvarying vec2 vSkinWrap;\nvarying vec2 vSkinZones;\nfloat skHeld = 0.0, skPit = 0.0, skRough = 0.0, skLay = 0.0, skSh = 1.0;\n' +
     'uniform float skinDebug;\nvec3 skN0 = vec3(0.0, 0.0, 1.0); float skCav = 0.0;\n' + skinPoreGlsl() +
     'uniform sampler2D lipMap;\nuniform vec3 lipWrap;\nuniform vec4 lipCoat;\nuniform float lipCoatBump, lipBaseSpec;\nfloat skLip = 0.0, skMoist = 0.0;\n' +
     'float sk_ms(float v, float a, float b) { float t = clamp((v - a) / (b - a), 0.0, 1.0); return (3.0 - 2.0 * t) * t * t; }\n';
@@ -3660,7 +3660,7 @@ function skinLayersShader(sh) {
     '    material.specularColor *= mix( 1.0, lipBaseSpec, skLip ); }\n#endif');
   // the bounce from below (the skin alone)
   fs = fs.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  reflectedLight.indirectDiffuse += skinBounceCol * clamp((dot(normal, skinBounceDir) + 0.5) / 1.5, 0.0, 1.0) * BRDF_Lambert(material.diffuseColor);');
-  fs = fs.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectDiffuse *= vec3( 1.0 ) - skCav * SK_AO * SK_DW;\n  { vec3 skA = max( material.diffuseColor, vec3( 1e-3 ) ); vec3 skT = pow( skA / max( dot( skA, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-3 ), vec3( 0.35 * skinShadowTone * skLay ) );\n    reflectedLight.indirectDiffuse *= skT / max( dot( skT, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-3 ); }      // (the shadow tone: apply-shadow-tone.py)\n  reflectedLight.indirectSpecular *= 1.0 - skCav * SK_AO;');
+  fs = fs.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectDiffuse *= vec3( 1.0 ) - skCav * SK_AO * SK_DW;\n  { vec3 skA = max( material.diffuseColor, vec3( 1e-3 ) ); vec3 skT = pow( skA / max( dot( skA, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-3 ), vec3( 0.35 * skinShadowTone * skLay ) );\n    reflectedLight.indirectDiffuse *= skT / max( dot( skT, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-3 ); }      // (the shadow tone: apply-shadow-tone.py)\n  reflectedLight.indirectDiffuse += skinGI * skLay * BRDF_Lambert( material.diffuseColor );      // (the skin bounce: apply-skin-bounce.py)\n  reflectedLight.indirectSpecular *= 1.0 - skCav * SK_AO;');
   fs = fs.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  if ( skinDebug > 0.5 && skinDebug < 1.5 ) {\n' +
     '    float dbH = 0.5;\n#ifdef USE_BUMPMAP\n    dbH = texture2D( bumpMap, vBumpMapUv ).r;\n#endif\n    float dbCrease = clamp( ( dbH - 0.627 ) / 0.236, 0.0, 1.0 ), dbL = 0.45 + 0.55 * max( dot( skN0, normalize( vec3( 0.3, 0.5, 1.0 ) ) ), 0.0 );\n' +
     '    vec3 dbC = mix( vec3( 0.78 ), vec3( 0.1, 0.75, 0.85 ), dbCrease * 0.8 );\n' +
@@ -7985,7 +7985,7 @@ function update() {
   // the layered skin (skin_layers.py's surface): its reflection, oil film and down in place of the sheen that stood in
   // for the scatter, which the wrapped light now carries (red reaching furthest, by Blender's radius)
   var SL = SKIN_LAYERS, lay = clamp(P.skinLayers, 0, 1);
-  skinU.skinLayers.value = lay; skinU.skinVeins.value = P.veins; skinU.skinSpots.value = P.sunspots; skinU.skinMoles.value = P.moles; skinU.skinPores.value = Math.min(1, P.texture); skinU.skinBlem.value = P.blotch; skinU.skinOil.value = P.oil; skinU.skinShadowTone.value = P.shadowTone == null ? 1 : P.shadowTone;
+  skinU.skinLayers.value = lay; skinU.skinVeins.value = P.veins; skinU.skinSpots.value = P.sunspots; skinU.skinMoles.value = P.moles; skinU.skinPores.value = Math.min(1, P.texture); skinU.skinBlem.value = P.blotch; skinU.skinOil.value = P.oil; skinU.skinShadowTone.value = P.shadowTone == null ? 1 : P.shadowTone; skinU.skinGI.value = 2.2 * (P.skinBounce == null ? 1 : P.skinBounce);
   skinU.skinWrapRGB.value.set(1, 0.36, 0.18).multiplyScalar(SL.SSS_SCALE / SKIN_WRAP_RADIUS * P.sss * lay);
   var bk = SKIN_BOUNCE_W.share * key.intensity * lay; skinU.skinBounceCol.value.set(SKIN_BOUNCE_W.col[0] * bk, SKIN_BOUNCE_W.col[1] * bk, SKIN_BOUNCE_W.col[2] * bk);
   skinMat.specularIntensity = lerp(0.55, 2 * SL.SPECULAR, lay) * (0.6 + 0.4 * Math.min(1, P.oil));

@@ -16,7 +16,7 @@ docs/face/creator-vs-blender-shade.md. The socket's lining keeps its own tints (
     python3 apply-cavity-shade.py face-creator.html
 """
 import re, sys
-CAV_SHADE = 0.3
+CAV_SHADE = 0.0      # (with the skin bounce, apply-skin-bounce.py, Blender has no such layer: 0)
 p = sys.argv[1]; s = open(p).read(); MARK = '/* cavity shade (apply-cavity-shade.py) */'
 if MARK in s:
     s = re.sub(r'var CAV_SHADE = [0-9.]+; ' + re.escape(MARK), 'var CAV_SHADE = %s; %s' % (CAV_SHADE, MARK), s); open(p, 'w').write(s); print('cavity shade set', CAV_SHADE); sys.exit(0)

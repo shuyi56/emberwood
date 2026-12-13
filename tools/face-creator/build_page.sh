@@ -14,5 +14,6 @@ python3 apply-strands.py face-creator.html
 python3 apply-sclera-map.py face-creator.html
 python3 apply-shadow-tone.py face-creator.html
 python3 apply-cavity-shade.py face-creator.html
+python3 apply-skin-bounce.py face-creator.html
 python3 apply-skin-density.py face-creator.html
 python3 apply-warden-liner.py face-creator.html
