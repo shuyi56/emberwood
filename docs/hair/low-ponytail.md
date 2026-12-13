@@ -130,7 +130,7 @@ Warren & Ball 2012). The rest fill is calibrated to the photo: the tail 0.37 hea
 
 Full run (2,014 guides, 4,000 passes, 9 min): 34 mm wide at the band, 69 at 25 mm, 84 at 55 mm, 93 at 100 mm, 107 at
 150 mm; the tail lies on the neck and back, D-shaped in section (flat against the back). Largest last step 3.9 mm, 33
-nodes in the skin, worst stretch 1.5 %. Open: the bundle spreads evenly like a broom (no locks yet).
+nodes in the skin, worst stretched segment 147 % (at the kink). Open: the bundle spreads evenly like a broom (no locks yet).
 
     python3 tools/hair/pony_hang.py OUT/pony-lines.npz HEADMESH BODY OUT/hang [--every 8]
 
@@ -166,7 +166,7 @@ angle) and hangs the rod from the band's lower edge.
 | sharpest turn in one 2.5 mm step at the band, median / worst | 33 / 71 deg | 9.5 / 21.6 deg (at the band's lower edge; 5 deg or less everywhere else) |
 | tightest bend radius | 1.7 mm | 6.8 mm |
 | width at the band, 55 mm, 150 mm below | 34, 84, 107 mm | 32, 81, 105 mm (0.147, 0.368, 0.481 head; photo 0.15 and 0.37) |
-| in the skin, worst stretch | 33 nodes, 1.5 % | 0 nodes, 5 % |
+| in the skin, worst stretched segment | 33 nodes, 147 % (one segment at the kink; reported as 1.5 % at first, misread) | 0 nodes, 5 % |
 | run time | 9 min | 12.5 min |
 
 The rest fill recalibrated for the rod: 0.052 (0.06 gave 0.345 head at 55 mm). Clamped parallel instead
