@@ -82,6 +82,18 @@ Bug found on the way: v5 and v6 laid the arcs on the skin along rays from the sk
 (v5, round 1) and 11.8 mm (v6) off their roots, median. The lines are now laid along rays from the fan's own centre
 and start at their roots (1.0 mm, the skin clearance).
 
+## Hair round the ear, behind it (rounds on the parted lines)
+
+| Try | Method | Result |
+| --- | --- | --- |
+| slide | each point inside the ear slid up and back over the skin, smoothed over 12 then 30 mm | every line in front of the ear met at one corner above it (a V) |
+| lanes | the ponytail recipe's lanes: lines that met the ear sent through 12 mm of lanes over its top by root height | the same pinch, and lines from the other side went through the ear |
+| flow (kept) | the comb near the ear as potential flow past a cylinder with circulation Gamma = -4 pi U a (Milne-Thomson, flow past a circular cylinder with circulation): both stagnation points at the ear's bottom, so all the hair goes over the top; the footprint scaled to the unit circle (affine: still no crossings); the disturbance faded over 0.8 ear radii | a smooth arch over the ear, no pinch, no crossing |
+
+The diagnosis: the slide and the lanes moved lines one at a time, so nothing kept their spacing; a single flow field
+does. A taut hair also bridges the nape's hollow: it leaves the head where a straight span to the band first clears the
+skin (the lowered tie had left a corner where the scalp line met the drop).
+
 ## Known, open
 
 - **The tail is a thin rope the width of the band.** It needs volume: in real hair the tail swells below the band
