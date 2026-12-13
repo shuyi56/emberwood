@@ -1218,15 +1218,22 @@ def zig_cross(X, n, front, seed=17):
 
 
 def keep_out(lines, idx, sdf, clear_mm=END_CLEAR_MM, iters=4):
-    """The taken lines kept off the skin: a node under the clearance goes out along the field's gradient, then the
-    segment lengths are restored from the root (a moved root's offset can carry a path into the head on a curve)."""
-    gd = np.stack(np.gradient(sdf['d'].astype(float), sdf['voxel']), -1)
+    """The given lines kept off the skin: a node under the clearance goes out along the field's gradient, then the
+    segment lengths are restored from the root. The field and its gradient are read trilinearly (a nearest-voxel read
+    left a 1.5 mm staircase: wiggles of 20 to 70 degrees on hair lying 2 mm off the skin)."""
+    from scipy.ndimage import map_coordinates
+    D = sdf['d'].astype(float)
+    gd = np.gradient(D, sdf['voxel'])
+
+    def probe(Y):
+        c = ((Y - sdf['lo']) / sdf['voxel']).T
+        return (map_coordinates(D, c, order=1, mode='nearest'),
+                np.stack([map_coordinates(g, c, order=1, mode='nearest') for g in gd], 1))
     out = list(lines)
     for i in idx:
         Y = out[i].copy(); L = np.linalg.norm(np.diff(Y, axis=0), axis=1)
         for _ in range(iters):
-            ix = np.clip(((Y - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
-            d = sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]].astype(float); g = gd[ix[:, 0], ix[:, 1], ix[:, 2]]
+            d, g = probe(Y)
             bad = d < clear_mm * MM; bad[:2] = False
             if not bad.any():
                 break
@@ -1489,6 +1496,147 @@ def lay_stage(zig_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# --------------------------------------------------------------------------------------------- round 9: the lift transform
+# John 2026-12-13: "What needs to change about the root lift make the proper transform from standard". The standard
+# profile was accepted at the half-off-base level (profile-half_off_base.json: T = T_nat + r = 25.6 mm, a blow-dried
+# set on a 19 mm round brush, Zoltan, eHair College lesson 5), and its heights are lambda x T of the full groom
+# (standard_profile.stage_stack). The pullback (low_pony.py) already moves the pulled-back hair to the natural level
+# ("brushed flat, off base") and re-stacks it on its new courses. The front locks did not get that transform: they kept
+# the standard's set lift and its full-groom stack, so with the fringe swept away from the part they stood 5 to 14 mm
+# over nothing. The transform here is the same one, for the front locks: their courses as they now lie (the lines laid on
+# the skin), every head course in the stack (front locks and pulled-back hair), standard_profile.stage_stack at the
+# natural level (T = lambda x the hair passing there, rising from the root at the follicle's exit angle on
+# h = T(1 - (1 - s/L)^2), L = 2T / tan(exit)). Only the front locks take the new heights; past the head they keep their
+# hang, moved by the change at the head's edge, eased out over RELIFT_JOIN_MM.
+RELIFT_LEVEL = 'natural'    # low_pony.py's level for this style (off base: no set)
+RELIFT_OFF_MM = 30.0        # a node is on the head while it lies within this of the skin and the skin faces up (z > 0.25)
+RELIFT_SMOOTH = 1.5         # TOOL: Gaussian sigma in nodes (3.75 mm), well under the 45 mm bending length
+RELIFT_NZ = 0.25            # standard_profile.LIFT_ZONE_NZ[0]: the top section; below it the hair hangs beside the face
+RELIFT_NEAR_MM = 25.0       # TOOL: the stack is counted within 2.5 R_MM (15 mm) of a node; 25 mm keeps every course that can count
+RELIFT_JOIN_MM = 20.0       # DRAFT: the hang below the head follows the head's change, eased out over this
+
+
+def relift_courses(lines, surf, F):
+    """Per guide, its head part as a standard-profile course: the line laid on the skin along the skull's radius, the
+    skin normals, the arc (mm), the root's exit angle, and the node count on the head."""
+    from scipy.spatial import cKDTree
+    kd = cKDTree(F['P'])
+    M, nh = [], []
+    for l in lines:
+        h = -surf.depth(l) / MM
+        nz = surf.normals(SF.unit(l - SF.CENTRE))[:, 2]
+        on = (h < RELIFT_OFF_MM) & (l[:, 2] > 0.25) & (nz > RELIFT_NZ)
+        k = int(np.argmin(on)) if not on.all() else len(l)
+        k = max(k, 2)
+        U = SF.unit(l[:k] - SF.CENTRE)
+        # (the skin's radius is read from the nearest scalp points: smoothed along the course over two segments, so its
+        # sub-mm bumps and the finite-difference normals do not come back as wiggles in the hair)
+        from scipy.ndimage import gaussian_filter1d
+        C = gaussian_filter1d(surf.point(U), 2.0, axis=0, mode='nearest'); C[0] = l[0]
+        N = SF.unit(gaussian_filter1d(surf.normals(U), 2.0, axis=0, mode='nearest'))
+        sarc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))] / MM
+        ex = float(F['exit_deg'][kd.query(l[0])[1]])
+        M.append(dict(course=C, course_n=N, s=sarc, w=np.zeros(k), shape_s=np.zeros(k), exit=ex))
+        nh.append(k)
+    return M, np.array(nh)
+
+
+def relift_apply(lines, M, nh, Xs, front):
+    out = []
+    for i, l in enumerate(lines):
+        if not front[i]:
+            out.append(l); continue
+        k = nh[i]; Y = l.copy(); Y[:k] = Xs[i]
+        if k < len(l):
+            d = Xs[i][-1] - l[k - 1]
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l[k - 1:], axis=0), axis=1))][1:] / MM
+            Y[k:] = l[k:] + d[None, :] * BF_sm(RELIFT_JOIN_MM, 0.0, s)[:, None]
+        out.append(Y)
+    return out
+
+
+def relift_stage(zig_dir, out, cache, quick):
+    import pony_hang as PH
+    import standard_profile as SP
+    t0 = time.time()
+    Z = np.load(os.path.join(zig_dir, 'zig-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    hp = PH.TOTAL_HAIRS / 2014.0
+    M, nh = SC.cached(cache, 'relift-courses', (SC.arr_key(X, n), RELIFT_OFF_MM, SC.fn_key(relift_courses)), lambda: relift_courses(lines0, surf, F))
+    # the stack the front locks lie in: every course that comes within RELIFT_NEAR_MM of a front lock's course, cut
+    # where it leaves that neighbourhood (its arc still counts from its own root; the dense band at the tie is not
+    # needed and its neighbour lists ran out of memory)
+    from scipy.spatial import cKDTree
+    fk = cKDTree(np.concatenate([M[i]['course'] for i in np.where(front)[0]]))
+    Ms, idx = [], []
+    for i, m in enumerate(M):
+        near = fk.query(m['course'])[0] < RELIFT_NEAR_MM * MM
+        if front[i]:
+            Ms.append(m); idx.append(i); continue
+        if not near.any():
+            continue
+        k = len(near) - int(np.argmax(near[::-1]))
+        Ms.append({kk: (v[:k] if isinstance(v, np.ndarray) and len(v) == len(near) else v) for kk, v in m.items()}); idx.append(i)
+    Xs_, meta = SC.cached(cache, 'relift-stack', (SC.arr_key(*[m['course'] for m in Ms]), RELIFT_LEVEL, round(hp, 3), SC.src_key(__import__('inspect').getsource(SP.stage_stack)),
+                                                 SP.ARC_SOFT_MM, SP.CLEAR_MM, SP.T_NAT_MM),
+                         lambda: SP.stage_stack(SF_HEAD, None, Ms, RELIFT_LEVEL, hp))
+    Xs = [None] * len(M)
+    for j, i in enumerate(idx):
+        Xs[i] = Xs_[j]
+    G0 = dict(stack_guides=len(Ms), stack_nodes=int(sum(len(m['s']) for m in Ms)))
+    lines = relift_apply(lines0, M, nh, Xs, front)
+    # the new heights carry the skin's sub-mm bumps (its radius is read from a point cloud) as 20 to 60 degree wiggles
+    # over 2.5 mm segments: each front lock is smoothed along its length (Gaussian over RELIFT_SMOOTH nodes, the root
+    # held) and kept off the skin by the colliders' smooth distance field, twice (TOOL)
+    from scipy.ndimage import gaussian_filter1d
+    fi = np.where(front)[0]
+    sdf_k = glob_sdf(cache)
+    for _ in range(2):
+        for i in fi:
+            l = lines[i]; Y = gaussian_filter1d(l, RELIFT_SMOOTH, axis=0, mode='nearest')
+            wr = BF_sm(0.0, 4.0, np.arange(len(l)))[:, None]      # (the root's rise on the profile's curve is kept)
+            lines[i] = l + wr * (Y - l)
+        if sdf_k is not None:
+            lines = keep_out(lines, fi, sdf_k, iters=6)
+    fair_rep = dict(smooth_nodes=RELIFT_SMOOTH, passes=2)
+    os.makedirs(out, exist_ok=True)
+    # gauges: height off the skin at 5 / 10 / 20 / 40 mm along the front locks on top (the profile's own gauge)
+    def heights(L):
+        r = {}
+        for smm in (5, 10, 20, 40):
+            hs = []
+            for i in np.where(front)[0]:
+                l = L[i]; s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))] / MM
+                if s[-1] > smm:
+                    p = np.array([np.interp(smm, s, l[:, c]) for c in range(3)])
+                    if p[2] > 0.7:
+                        hs.append(-surf.depth(p[None])[0] / MM)
+            r['%d mm' % smm] = np.round(np.percentile(hs, [50, 90]), 1).tolist() if hs else None
+        return r
+    G = dict(G0, level=RELIFT_LEVEL, front_heights_on_top_p50_p90=dict(standard_kept=heights(lines0), transformed=heights(lines)))
+    G['cuts_before'] = part_cuts(lines0, grp, surf, F, os.path.join(out, 'cuts-before.png'), 'Before: front locks with the standard\'s half-off-base lift')
+    G['cuts_after'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts-after.png'), 'After: the standard\'s stack rule on the new courses, natural level')
+    sdf_f = glob_sdf(cache)
+    if sdf_f is not None:
+        P = np.concatenate([l[5:] for l in lines])
+        ix = np.clip(((P - sdf_f['lo']) / sdf_f['voxel'] + 0.5).astype(int), 0, np.array(sdf_f['d'].shape) - 1)
+        G['nodes_in_skin_past_root'] = int((sdf_f['d'][ix[:, 0], ix[:, 1], ix[:, 2]] < 0).sum())
+    kink = []
+    for i in np.where(front)[0]:
+        e = np.diff(lines[i], axis=0); ln = np.linalg.norm(e, axis=1)
+        c = (e[1:] * e[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); kink.append(np.degrees(np.arccos(np.clip(c, -1, 1))).max())
+    G['fair'] = fair_rep
+    G['front_turn_per_node_deg_p99_max'] = np.round(np.percentile(kink, [99, 100]), 1).tolist()
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'relift.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'relift-lines.npz'), P=np.concatenate(lines).astype(np.float32), n=n, grp=grp, front=front, moved=Z['moved'])
+    print(json.dumps(G, indent=1, default=float))
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
@@ -1497,6 +1645,8 @@ def main():
     if stage == 'front':                   # REST_DIR TIE_SETTLED.npz OUT --stage front --headmesh H --body B
         return front_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
                            a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'relift':                  # ZIG_DIR OUT --stage relift (the standard's lift transformed: natural level, stack on the new courses)
+        return relift_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'lay':                     # ZIG_DIR OUT --stage lay (heights from the stack under the hair)
         return lay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'zig':                     # ENDS_DIR OUT --stage zig (the zigzag across the fringe's section line)
