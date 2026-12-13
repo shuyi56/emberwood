@@ -33,5 +33,40 @@ if not os.path.exists(os.path.join(hair_dir, 'lpb.npz')):
     runpy.run_path(os.path.join(here, 'pony_blender_interp.py'), run_name='__main__')
 else:
     print('interp: cached', hair_dir, flush=True)
-sys.argv = ['pony_render.py', os.path.join(hair_dir, 'lpb.npz'), os.path.join(D, 'tie.npz'), OUT, '--views', views]
+hair = os.path.join(hair_dir, 'lpb.npz')
+sdf_f = os.path.join(D, 'sdf.pkl')                     # optional: the skin field; children kept off the skin
+if os.path.exists(sdf_f):
+    # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation
+    # and clumps pull children between guides into the skin: 3.7% of nodes in r501). A node under the clearance goes
+    # out along the field's gradient, read trilinearly; the root and the next node stay. Cached on the interp and field.
+    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5').encode()).hexdigest()[:12]
+    kept = os.path.join(hair_dir, 'keep-' + k2 + '.npz')
+    if not os.path.exists(kept):
+        import pickle, numpy as np
+        from scipy.ndimage import map_coordinates
+        S = pickle.load(open(sdf_f, 'rb')); Dd = S['d'].astype(np.float32); MM = 1.0 / 219.0; CL = 1.5 * MM
+        gd = np.gradient(Dd, S['voxel'])
+        Z = np.load(hair); P = Z['P'].astype(np.float64); n = Z['n']; st = np.r_[0, np.cumsum(n)]
+        free = np.ones(len(P), bool); free[st[:-1]] = False; free[np.minimum(st[:-1] + 1, len(P) - 1)] = False
+        def probe(Y):
+            c = ((Y - S['lo']) / S['voxel']).T
+            return map_coordinates(Dd, c, order=1, mode='nearest'), np.stack([map_coordinates(g, c, order=1, mode='nearest') for g in gd], 1)
+        d0, _ = probe(P); before = float(((d0 < 0) & free).mean())
+        for _ in range(4):
+            d, g = probe(P); bad = (d < CL) & free
+            if not bad.any():
+                break
+            gn = np.linalg.norm(g[bad], axis=1, keepdims=True) + 1e-9
+            P[bad] += (CL - d[bad])[:, None] * g[bad] / gn ** 2
+        d1, _ = probe(P)
+        L0 = np.linalg.norm(np.diff(Z['P'], axis=0), axis=1); L1 = np.linalg.norm(np.diff(P, axis=0), axis=1)
+        seg = np.ones(len(P) - 1, bool); seg[st[1:-1] - 1] = False
+        r = L1[seg] / np.maximum(L0[seg], 1e-12)
+        print('keep-out: nodes in skin %.2f%% -> %.2f%%, segment stretch p99 %.3f max %.3f' % (
+            100 * before, 100 * float(((d1 < 0) & free).mean()), np.percentile(r, 99), r.max()), flush=True)
+        np.savez_compressed(kept, P=P.astype(np.float32), n=n)
+    else:
+        print('keep-out: cached', kept, flush=True)
+    hair = kept
+sys.argv = ['pony_render.py', hair, os.path.join(D, 'tie.npz'), OUT, '--views', views]
 runpy.run_path(os.path.join(here, 'pony_render.py'), run_name='__main__')
