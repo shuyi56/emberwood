@@ -5,7 +5,10 @@ on by the body mesh's column below the seam (the white lines, round 10). Its off
 out over FADE (so it starts at its root and then lies along the line), it is held 1.5 mm off the skin (the hang's
 clearance), and it is cut at CUT_Z, where John's drawn lines end (about 0.2 HH below the tie, z -0.08 HH).
 
-    python3 tools/hair/pony_wisps_mesh.py SETTLED WISPS.npy OUT [--cut-z -0.08] [--fade 0.05]
+    python3 tools/hair/pony_wisps_mesh.py SETTLED WISPS.npy OUT [--cut-z -0.08] [--fade 0.05] [--curl S]
+
+--curl S: John 2026-12-13, "merge these two waves": the curled wisps and the mesh-line wisps as one, the 3A curl
+(x S) wound round the mesh-line path, its coil kept on the outside of the skin.
 """
 import glob, gzip, json, os, pickle, sys
 import numpy as np
@@ -38,6 +41,7 @@ def main():
     a = sys.argv[1:]
     cut_z = float(a[a.index('--cut-z') + 1]) if '--cut-z' in a else -0.08
     fade = float(a[a.index('--fade') + 1]) if '--fade' in a else 0.05
+    curl = float(a[a.index('--curl') + 1]) if '--curl' in a else 0.0
     S = np.load(a[0]); X = S['X']; n = S['n']; o = np.r_[0, np.cumsum(n)]; m = np.load(a[1]); out = a[2]
     os.makedirs(out, exist_ok=True)
     sdf = pickle.load(open(glob.glob('/tmp/lp/ph-cache/bodysdf*')[0], 'rb'))
@@ -63,6 +67,16 @@ def main():
         off = r - L[0]
         t = (r[2] - L[:, 2]) / fade
         P = L + off[None] * np.exp(-t)[:, None]
+        if curl > 0:                                                # the curl (pony_hang's 3A: 9 mm, 45 mm pitch) wound round
+            P = resample(P, SEG / 4)                                # the mesh-line path, ramped in over 20 to 60 mm
+            T = np.gradient(P, axis=0); T /= np.linalg.norm(T, axis=1)[:, None]
+            nrm = np.stack([at(g[k_], P) for k_ in range(3)], 1); nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
+            nrm = nrm - (nrm * T).sum(1)[:, None] * T; nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-12
+            b2 = np.cross(T, nrm)
+            arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+            rr = 9 * curl * MM * np.clip((arc - 20 * MM) / (40 * MM), 0, 1)
+            ph = 2 * np.pi * arc / (45 * MM) + np.arctan2(r[1], r[0])
+            P = P + rr[:, None] * (np.cos(ph)[:, None] * b2 + np.sin(ph)[:, None] * nrm) + rr[:, None] * nrm   # the coil sits on the skin side out
         for _ in range(6):                                          # held 1.5 mm off the skin
             dv = at(d, P); gr = np.stack([at(g[k_], P) for k_ in range(3)], 1)
             gr /= np.linalg.norm(gr, axis=1)[:, None] + 1e-12
