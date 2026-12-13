@@ -1,0 +1,51 @@
+"""Wisps fanned and run into the tail (John 2026-12-13: "fan them out, let the curves smooth connect with the tail").
+Each wisp's centre line is a cubic Hermite from its root, leaving along its mesh-line path (pony_wisps_mesh, no curl),
+to a point on the tail's outer edge, arriving along that edge (the tail's outline continues the wisp). The three a side
+fan to the edge at 30, 50 and 70 mm below the tie. The 3A curl (9 mm, 45 mm pitch) is wound round that line, easing in
+over 20 to 60 mm and out over the last 25 mm so the end lies into the tail. 25 hairs a wisp, mirrored."""
+import numpy as np, pickle, glob
+from scipy.spatial import cKDTree
+from scipy import ndimage as ndi
+MM=1/219
+S=np.load('/tmp/lp/w4/settled.npz');m=np.load('/tmp/lp/w2/wisps.npy');n=S['n'];o=np.r_[0,np.cumsum(n)]
+D=np.load('/tmp/lp/bl/w2mix.npz');P=D['P'];nc=D['n'];oc=np.r_[0,np.cumsum(nc)]
+T=np.load('/tmp/lp/tie1/tie.npz'); c=T['c']; ax=T['ax']
+sdf=pickle.load(open(glob.glob('/tmp/lp/ph-cache/bodysdf*')[0],'rb')); dg=sdf['d']; lo=np.array(sdf['lo']); vx=sdf['voxel']; gr=np.gradient(dg,vx)
+at=lambda F,Q: ndi.map_coordinates(F,((Q-lo)/vx).T,order=1,mode='nearest')
+roots=S['X'][o[:-1]]; R=P[oc[:-1]]; _,j=cKDTree(roots).query(R)
+tail=P[((P-c)@ax>0)]; h_t=(tail-c)@ax
+def edge(depth_mm, side):
+    s=np.abs(h_t-depth_mm*MM)<1.5*MM; Q=tail[s]; k=np.argsort(side*Q[:,0])[-max(5,len(Q)//100):]; return Q[k].mean(0)
+src=[g for g in np.where(m)[0] if roots[g,0]<0]
+src=sorted(src,key=lambda g: roots[g,2], reverse=True)          # highest root to the shallowest point
+def hermite(p0,t0,p1,t1,N):
+    u=np.linspace(0,1,N)[:,None]; h00=2*u**3-3*u**2+1; h10=u**3-2*u**2+u; h01=-2*u**3+3*u**2; h11=u**3-u**2
+    return h00*p0+h10*t0+h01*p1+h11*t1
+def resample(p,seg):
+    s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(p,axis=0),axis=1))]; t=np.arange(0,s[-1]+1e-9,seg)
+    return np.c_[[np.interp(t,s,p[:,k]) for k in range(3)]].T
+rng=np.random.default_rng(5); parts=[];nn=[]; rep=[]
+for cc in range(len(nc)):
+    if not m[j[cc]]: parts.append(P[oc[cc]:oc[cc+1]]); nn.append(nc[cc])
+for g,dep in zip(src,(30,50,70)):
+    path=S['X'][o[g]:o[g+1]]; r=path[0]; t0=path[4]-path[0]; t0/=np.linalg.norm(t0)
+    e=edge(dep,-1); e2=edge(dep+10,-1); t1=e2-e; t1/=np.linalg.norm(t1)
+    e=e+np.array([-1.5*MM,0,0])                                   # just outside the tail's edge
+    L=np.linalg.norm(e-r); C=hermite(r,t0*L*1.2,e,t1*L*1.2,400); C=resample(C,0.5*MM)
+    Tn=np.gradient(C,axis=0); Tn/=np.linalg.norm(Tn,axis=1)[:,None]
+    nr=np.stack([at(gr[k],C) for k in range(3)],1); nr-= (nr*Tn).sum(1)[:,None]*Tn; nr/=np.linalg.norm(nr,axis=1)[:,None]+1e-12
+    b2=np.cross(Tn,nr); arc=np.r_[0,np.cumsum(np.linalg.norm(np.diff(C,axis=0),axis=1))]
+    ramp=np.clip((arc-20*MM)/(40*MM),0,1)*np.clip((arc[-1]-arc)/(25*MM),0,1)
+    rr=9*MM*ramp; ph=2*np.pi*arc/(45*MM)
+    Q=C+rr[:,None]*(np.cos(ph)[:,None]*b2+np.sin(ph)[:,None]*nr)+rr[:,None]*nr
+    for _ in range(6):
+        dv=at(dg,Q); gg=np.stack([at(gr[k],Q) for k in range(3)],1); gg/=np.linalg.norm(gg,axis=1)[:,None]+1e-12
+        push=np.maximum(1.5*MM-dv,0); push[0]=0; Q=Q+gg*push[:,None]
+    q=resample(Q,2.5*MM); rep.append((int(g),dep,round(len(q)*2.5)))
+    for _ in range(25):
+        a=rng.uniform(0,2*np.pi); rad=2.0*MM*np.sqrt(rng.uniform())
+        off=np.array([np.cos(a)*rad,0.0,np.sin(a)*rad]); t=np.linspace(0,1,len(q))[:,None]
+        hh=q+off*(1-0.6*t)+rng.normal(0,0.4*MM,3)*np.sin(np.pi*t*rng.uniform(1,3)); cut=max(int(len(hh)*(1-rng.uniform(0,0.06))),4)
+        parts.append(hh[:cut]); nn.append(cut); parts.append(hh[:cut]*np.array([-1,1,1.0])); nn.append(cut)
+print('wisp, depth on tail mm, length mm:', rep)
+np.savez_compressed('/tmp/lp/bl/w11fix.npz',P=np.concatenate(parts),n=np.array(nn))
