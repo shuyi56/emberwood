@@ -47,3 +47,7 @@ trees and three on the fine network.
 
 EXPERIMENTAL values (set by eye against the photo): the tortuosity (wiggle 0.4 rad over 0.6 to 1.2 mm), forks per mm 0.45,
 how far branches stop (6.8 to 9.8 mm).
+
+## Default gain
+
+John 2026-12-12: the default went from 3 to 2 times the photo (Blender `--sclera-gain 2`, the creator `P.scleraGain` 2). The tint and the vessels both follow it; `--sclera-tint-gain` sets the tint on its own (EXPERIMENTAL).
