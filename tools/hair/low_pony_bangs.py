@@ -699,7 +699,12 @@ def field_stage2(head, groom, out, cache, quick):
 
 # The tail thread's pullback options, exactly (docs/hair/low-ponytail.md, "The tie on the nape": low_pony.py HEAD SETTLED
 # GROOM L --part centre --even 1.0 --tie-drop-mm 0 --tail-mm 186)
-PULL = dict(PART='centre', EVEN=1.0, TIE_DROP_MM=0.0, TAIL_MM=186.0)
+PULL = dict(PART='centre', EVEN=1.0, TIE_DROP_MM=0.0, TAIL_MM=186.0, EAR=os.environ.get('LPB_EAR', 'behind'))
+# EAR 'behind' (round 20, John 2026-12-13: "the solve you forgot to include the obstacles", "How did the other tail keep hair
+# above"): low_pony's ear as a flow obstacle (potential flow past a cylinder with circulation, Milne-Thomson: both
+# stagnation points at the ear's bottom, so all the side hair goes over the ear's top and tucks behind it; John's photo
+# shows the whole ear). Rounds 3 to 19 ran with low_pony's default 'over': 310 lines lay across the ear's face and 45
+# passed under the lobe. LPB_EAR=over gives those rounds back.
 # Round 14 (John 2026-12-13, on the clay #505: "What is the cross shape at the top", then "Yes" to fading the
 # pullback's centre part out at the fringe's corner): hair pulled back into a low ponytail behind a fringe section is
 # brushed straight back, with no part behind the section (low_pony.py PART 'none': "slicked straight back"); the
@@ -1002,7 +1007,7 @@ def rootturn_stage(rehang_dir, out, cache, quick):
     inskin = None
     if sdf is not None:
         lines = SC.cached(cache, 'rootturn-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
-                                                      ROOTTURN_CLEAR_MM, ROOTTURN_KEEP_N, SC.fn_key(keep_out)),
+                                                      ROOTTURN_CLEAR_MM, ROOTTURN_KEEP_N, SC.fn_key(keep_out), EAR_KEY),
                           lambda: keep_out(lines, list(turned), sdf, clear_mm=ROOTTURN_CLEAR_MM, iters=6, upto=ROOTTURN_KEEP_N))
         from scipy.ndimage import map_coordinates
         Pn = np.concatenate([lines[i][2:] for i in turned])
@@ -1199,7 +1204,7 @@ def rootlift_stage(rehang_dir, out, cache, quick):
     sdf = glob_sdf(cache)
     if sdf is not None:
         lines = SC.cached(cache, 'rootlift-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
-                                                      ROOTLIFT_CLEAR_MM, SC.fn_key(keep_out)),
+                                                      ROOTLIFT_CLEAR_MM, SC.fn_key(keep_out), EAR_KEY),
                           lambda: keep_out(lines, list(bi), sdf, clear_mm=ROOTLIFT_CLEAR_MM, iters=6, upto=40))
     alpha, eps, dH = info[:, 1], info[:, 2], info[:, 3]
 
@@ -2059,7 +2064,7 @@ def zig_stage(ends_dir, out, cache, quick):
         lines, fr, moved = SC.cached(cache, 'zig', (SC.arr_key(X, n, grp), ZIG_MM, ZIG_STROKE_MM, ZIG_ANGLE, ZIG_TAPER_MM, ZIG_DONOR_MAX, ZIG_MERGE_MM, SC.fn_key(zig_cross), SC.fn_key(zig_wave), SC.fn_key(zig_line)),
                                      lambda: zig_cross(X, n, front))
         sdf_f = glob_sdf(cache)
-        lines = SC.cached(cache, 'zig-keep-out', (SC.arr_key(*lines), float(sdf_f['d'].sum()), END_CLEAR_MM, SC.fn_key(keep_out)),
+        lines = SC.cached(cache, 'zig-keep-out', (SC.arr_key(*lines), float(sdf_f['d'].sum()), END_CLEAR_MM, SC.fn_key(keep_out), EAR_KEY),
                           lambda: keep_out(lines, np.where(moved != 0)[0], sdf_f))
     else:                                  # the tooth line sorts the children in hair generation; the guides stay
         lines, fr, moved = lines0, front.copy(), np.zeros(len(n), int)
@@ -2096,10 +2101,44 @@ def zig_stage(ends_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 20 (John 2026-12-13: "the solve you forgot to include the obstacles", "How did the other tail keep hair
+# above"). The tail's own solve treats the ear as an obstacle twice: low_pony.arc_lines moves a line that would enter
+# the ear out until it clears it by EAR_CLEAR_MM (4 mm: standard profile's 3 plus 1 for the stack under it), and the
+# Blender settle has the ears as colliders. The stages added here kept hair off the front stage's skin field only, and
+# that field does not hold the ear (half the ear's surface points lie over 2.3 mm outside it, a twentieth 11 mm):
+# after unpart, nodes within 4 mm of the ear went from 43 to 93. So the keep-out's field now has the ear in it: the
+# distance to the head export's ear points, less (EAR_OBSTACLE_MM - 1 mm), so a 1 mm keep-out clears the ear by 4 mm.
+EAR_HEAD = '/mnt/project-files/hair-rebuild/standard-profile/blender-head/head-blender.json.gz'   # low_pony.load's ears
+EAR_OBSTACLE_MM = 4.0      # low_pony.EAR_CLEAR_MM
+EAR_KEY = ('ear', EAR_OBSTACLE_MM)
+
+
 def glob_sdf(cache):
     import glob, pickle
     f = sorted(glob.glob(os.path.join(cache, 'front-sdf-*.pkl')), key=os.path.getmtime)
-    return pickle.load(open(f[-1], 'rb')) if f else None
+    if not f:
+        return None
+    sdf = pickle.load(open(f[-1], 'rb'))
+    if not os.path.exists(EAR_HEAD):
+        return sdf
+
+    def with_ears():
+        import gzip
+        from scipy.spatial import cKDTree
+        H = json.load(gzip.open(EAR_HEAD))
+        E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in H['ears']])
+        D = sdf['d'].astype(np.float32).copy(); v = sdf['voxel']; pad = (EAR_OBSTACLE_MM + 8.0) * MM
+        for side in (-1, 1):
+            Es = E[E[:, 0] * side > 0]
+            lo = np.maximum(np.floor((Es.min(0) - pad - sdf['lo']) / v).astype(int), 0)
+            hi = np.minimum(np.ceil((Es.max(0) + pad - sdf['lo']) / v).astype(int) + 1, np.array(D.shape))
+            gi = np.stack(np.meshgrid(*[np.arange(lo[k], hi[k]) for k in range(3)], indexing='ij'), -1).reshape(-1, 3)
+            de = cKDTree(Es).query(sdf['lo'] + gi * v)[0] - (EAR_OBSTACLE_MM - 1.0) * MM
+            sub = D[gi[:, 0], gi[:, 1], gi[:, 2]]
+            D[gi[:, 0], gi[:, 1], gi[:, 2]] = np.minimum(sub, de)
+        return dict(sdf, d=D)
+    return SC.cached(cache, 'keepout-sdf-ears', (os.path.basename(f[-1]), os.path.getsize(EAR_HEAD), EAR_KEY, SC.fn_key(glob_sdf)),
+                     with_ears, keep=1)
 
 
 ZIG_COL = {'back': '#2f6fb3', 'front': '#e8822a', 'fwd': '#7fbf3f', 'bk': '#b23ab0'}
