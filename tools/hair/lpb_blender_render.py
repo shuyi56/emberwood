@@ -39,12 +39,14 @@ if os.path.exists(sdf_f):
     # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation
     # and clumps pull children between guides into the skin: 3.7% of nodes in r501). A node under the clearance goes
     # out along the field's gradient, read trilinearly; the root and the next node stay. Cached on the interp and field.
-    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5').encode()).hexdigest()[:12]
+    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len').encode()).hexdigest()[:12]
     kept = os.path.join(hair_dir, 'keep-' + k2 + '.npz')
     if not os.path.exists(kept):
         import pickle, numpy as np
         from scipy.ndimage import map_coordinates
         S = pickle.load(open(sdf_f, 'rb')); Dd = S['d'].astype(np.float32); MM = 1.0 / 219.0; CL = 1.5 * MM
+        DEEP = 5 * MM   # deeper than this is not hair lying on the skin (r502: the field's closed neck read hair behind it
+                        # as 10 to 28 mm inside, and the push moved it 137 mm across the face): left as it is, and counted
         gd = np.gradient(Dd, S['voxel'])
         Z = np.load(hair); P = Z['P'].astype(np.float64); n = Z['n']; st = np.r_[0, np.cumsum(n)]
         free = np.ones(len(P), bool); free[st[:-1]] = False; free[np.minimum(st[:-1] + 1, len(P) - 1)] = False
@@ -53,17 +55,23 @@ if os.path.exists(sdf_f):
             return map_coordinates(Dd, c, order=1, mode='nearest'), np.stack([map_coordinates(g, c, order=1, mode='nearest') for g in gd], 1)
         d0, _ = probe(P); before = float(((d0 < 0) & free).mean())
         for _ in range(4):
-            d, g = probe(P); bad = (d < CL) & free
+            d, g = probe(P); bad = (d < CL) & (d > -DEEP) & free
             if not bad.any():
                 break
             gn = np.linalg.norm(g[bad], axis=1, keepdims=True) + 1e-9
-            P[bad] += (CL - d[bad])[:, None] * g[bad] / gn ** 2
+            P[bad] += np.minimum(CL - d[bad], DEEP + CL)[:, None] * g[bad] / gn
+        L0n = np.linalg.norm(np.diff(Z['P'].astype(np.float64), axis=0), axis=1)   # segment lengths restored from the root,
+        for k in range(1, int(n.max())):                                          # every curve at once, node by node
+            i = st[:-1][n > k] + k; e = P[i] - P[i - 1]
+            P[i] = P[i - 1] + e * (L0n[i - 1] / np.maximum(np.linalg.norm(e, axis=1), 1e-12))[:, None]
         d1, _ = probe(P)
         L0 = np.linalg.norm(np.diff(Z['P'], axis=0), axis=1); L1 = np.linalg.norm(np.diff(P, axis=0), axis=1)
         seg = np.ones(len(P) - 1, bool); seg[st[1:-1] - 1] = False
         r = L1[seg] / np.maximum(L0[seg], 1e-12)
-        print('keep-out: nodes in skin %.2f%% -> %.2f%%, segment stretch p99 %.3f max %.3f' % (
-            100 * before, 100 * float(((d1 < 0) & free).mean()), np.percentile(r, 99), r.max()), flush=True)
+        mv = np.linalg.norm(P - Z['P'], axis=1) / MM
+        print('keep-out: nodes in skin %.2f%% -> %.2f%% (%.2f%% deeper than 5 mm, left), moved p99 %.2f mm max %.2f mm, '
+              'segment stretch p99 %.3f max %.3f' % (100 * before, 100 * float(((d1 < 0) & free).mean()),
+              100 * float(((d1 < -DEEP) & free).mean()), np.percentile(mv, 99), mv.max(), np.percentile(r, 99), r.max()), flush=True)
         np.savez_compressed(kept, P=P.astype(np.float32), n=n)
     else:
         print('keep-out: cached', kept, flush=True)

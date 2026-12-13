@@ -21,7 +21,19 @@ rng = np.random.default_rng(1)
 NC = int(os.environ.get('PONY_NC', 20000))   # 90826 = the standard groom's hair count
 gi = rng.integers(0, G, NC); kd = cKDTree(roots)
 _, nb = kd.query(roots[gi], k=4)
+_LAB = [json.loads(sys.argv[4])[k_].get('wisps') for k_ in json.loads(sys.argv[4])]
+if _LAB and _LAB[0] and np.load(_LAB[0]).dtype.kind in 'iu':
+    # labelled groups (the two sides of a fringe): a child's root is blended only from roots of its guide's own label,
+    # so no child is rooted across the part with the other side's guides (r502: 13 children rooted on the part blended a
+    # left and a right lock and hung across the face; docs/hair/curtain-bangs-lessons.md, lock IDs as groups)
+    lab_ = np.load(_LAB[0]).astype(int)
+    for v_ in np.unique(lab_):
+        ids = np.where(lab_ == v_)[0]; sel = lab_[gi] == v_
+        if sel.any():
+            _, jj = cKDTree(roots[ids]).query(roots[gi[sel]], k=min(4, len(ids)))
+            nb[sel] = ids[jj.reshape(sel.sum(), -1)] if jj.ndim > 1 else ids[jj][:, None]
 w = rng.dirichlet(np.ones(4), NC)
+own = gi.copy()                              # each child's own guide (its group follows it)
 croots = (roots[nb] * w[..., None]).sum(1)
 DENS = os.environ.get('PONY_DENSITY')        # a local density map (P: scalp points, HH; w: x the base density there)
 if DENS:                                     # more children only where w > 1: each child there gets w - 1 more, rooted
@@ -30,6 +42,7 @@ if DENS:                                     # more children only where w > 1: e
     ex = wc - 1; cnt = np.floor(ex).astype(int) + (rng.random(NC) < ex - np.floor(ex))
     src = np.repeat(np.arange(NC), cnt)
     w2 = rng.dirichlet(np.ones(4), len(src)); croots = np.r_[croots, (roots[nb[src]] * w2[..., None]).sum(1)]
+    own = np.r_[gi, gi[src]]
     print('local density: %d children added over %d' % (len(src), NC), flush=True)
     NC = len(croots)
 def grouping(k):
@@ -43,7 +56,7 @@ for name, V in variants.items():
     if V.get('wisps'):                    # released wisps (pony_wisps.py) are their own group: no child blends a wisp with band hair
         # (a bool mask: one group; ints: each label > 0 its own group, e.g. the two sides of a fringe left down)
         lab = np.load(V['wisps']).astype(int); k = int(gg.max()) + 1; gg = gg.copy(); gg[lab > 0] = k - 1 + lab[lab > 0]
-        _, j = kd.query(croots); cg = np.where(lab[j] > 0, k - 1 + lab[j], cg)
+        j = own; cg = np.where(lab[j] > 0, k - 1 + lab[j], cg)
     cu = bpy.data.hair_curves.new('guides'); cu.add_curves(list(map(int, n)))
     cu.attributes['position'].data.foreach_set('vector', (X * M).astype(np.float32).ravel())
     a = cu.attributes.new('grp', 'INT', 'CURVE'); a.data.foreach_set('value', gg.astype(np.int32))
