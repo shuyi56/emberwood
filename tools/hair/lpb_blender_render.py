@@ -19,9 +19,12 @@ views = a[a.index('--views') + 1] if '--views' in a else 'front,sideL,back'
 here = os.path.dirname(os.path.abspath(__file__))
 os.makedirs(OUT, exist_ok=True)
 os.environ['PONY_NC'] = nc
+dens = os.path.join(D, 'density.npz')                  # optional: the local density map (pony_blender_interp PONY_DENSITY)
+if os.path.exists(dens):
+    os.environ['PONY_DENSITY'] = dens
 V = {'lpb': {'nb': 2, 'groups': 12, 'clump': 1, 'use': [0, 1, 2], 'noise_mm': 0.25, 'noise_scale': 18.0,
              'wisps': os.path.join(D, 'groups.npy')}}
-key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy'))
+key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy', 'density.npz') if os.path.exists(os.path.join(D, f)))
                   + open(os.path.join(here, 'pony_blender_interp.py'), 'rb').read() + json.dumps(V).encode() + nc.encode()).hexdigest()[:12]
 hair_dir = os.path.join(D, 'interp-' + key)
 if not os.path.exists(os.path.join(hair_dir, 'lpb.npz')):

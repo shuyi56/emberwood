@@ -23,6 +23,15 @@ gi = rng.integers(0, G, NC); kd = cKDTree(roots)
 _, nb = kd.query(roots[gi], k=4)
 w = rng.dirichlet(np.ones(4), NC)
 croots = (roots[nb] * w[..., None]).sum(1)
+DENS = os.environ.get('PONY_DENSITY')        # a local density map (P: scalp points, HH; w: x the base density there)
+if DENS:                                     # more children only where w > 1: each child there gets w - 1 more, rooted
+    Dz = np.load(DENS)                       # in the same cell of guide roots with fresh blend weights (no copies)
+    dd, jj = cKDTree(Dz['P']).query(croots); wc = np.where(dd < 0.03, Dz['w'][jj], 1.0)
+    ex = wc - 1; cnt = np.floor(ex).astype(int) + (rng.random(NC) < ex - np.floor(ex))
+    src = np.repeat(np.arange(NC), cnt)
+    w2 = rng.dirichlet(np.ones(4), len(src)); croots = np.r_[croots, (roots[nb[src]] * w2[..., None]).sum(1)]
+    print('local density: %d children added over %d' % (len(src), NC), flush=True)
+    NC = len(croots)
 def grouping(k):
     if k <= 0: return np.zeros(G, int), np.zeros(NC, int)
     g = ((bear + np.pi) / (2 * np.pi) * k).astype(int) % k
