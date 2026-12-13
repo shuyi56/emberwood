@@ -89,6 +89,18 @@ def apply(page, tab):
          "    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));\n"
          "    %s var lbE = beq && LIGHT_BAKE && LIGHT_BAKE.ears[e.side] && LIGHT_BAKE.ears[e.side].n === n ? LIGHT_BAKE.ears[e.side].a : null; geo.setAttribute('earAmb', new THREE.BufferAttribute(lbE ? lbE.slice() : new Float32Array(n * 3), 3)); geo.userData.amb = !!lbE;\n"
          "    geo.setIndex(idx); geo.computeVertexNormals();\n    earMeshes[k].geometry = geo;" % MARK),
+        # the ears' skin colour where the bake is on: the face's median painted colour, as Blender colours its ears
+        # (skull_build.build_skin: the median of the face's paint forward of 40 mm), read here from the face's own
+        # texture and vertex colour at the points that face the camera
+        ("var base = new THREE.Color(P.skinTone), fl = new THREE.Color(P.flushTone), deep",
+         "var base = new THREE.Color(P.skinTone); if (earMeshes[0].geometry.userData.amb) { var ebm = earFaceMedian(); if (ebm) base = ebm; } var fl = new THREE.Color(P.flushTone), deep"),
+        ("function colourEars() {",
+         "%s function earFaceMedian() { var g = head.geometry, uv = g.attributes.uv, nr = g.attributes.normal, vc = g.attributes.color; if (!uv || !nr) return null;\n"
+         "  var W = faceCanvas.width, H = faceCanvas.height, D = fctx.getImageData(0, 0, W, H).data, R = [], G = [], B = [];\n"
+         "  for (var i = 0; i < uv.count; i += 7) { if (nr.getZ(i) < 0.85) continue; var x = Math.min(W - 1, Math.max(0, Math.floor(uv.getX(i) * W))), y = Math.min(H - 1, Math.max(0, Math.floor((1 - uv.getY(i)) * H))), o = (y * W + x) * 4;\n"
+         "    var c = new THREE.Color().setRGB(D[o] / 255, D[o + 1] / 255, D[o + 2] / 255, THREE.SRGBColorSpace); if (vc) { c.r *= vc.getX(i); c.g *= vc.getY(i); c.b *= vc.getZ(i); } R.push(c.r); G.push(c.g); B.push(c.b); }\n"
+         "  if (R.length < 50) return null; var md = function (a) { a.sort(function (p, q) { return p - q; }); return a[a.length >> 1]; }; return new THREE.Color(md(R), md(G), md(B)); }\n"
+         "function colourEars() {" % MARK),
         ("var f = 0.6 * e.FL[q] * P.flushAmt, s = clamp(e.SH[q] * 1.3, 0, 1);",
          "var f = 0.6 * e.FL[q] * P.flushAmt, s = earMeshes[k].geometry.userData.amb ? 0 : clamp(e.SH[q] * 1.3, 0, 1);      // (baked: the bake's occlusion shades the bowl)"),
         # Blender's skin material where the bake is on
