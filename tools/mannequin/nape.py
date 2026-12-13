@@ -104,6 +104,44 @@ def move(H, lab, R, zs):
     return out, w
 
 
+RELAX_DISP, RELAX_POS, RELAX_LAMBDA = 60, 12, 0.5     # rounds of smoothing: the displacement, then the spacing
+
+
+def neighbours(Q, Tr, n):
+    """Each point's neighbours along the mesh's edges, as (rows, cols) of a sparse average."""
+    E = np.r_[np.c_[Q[:, 0], Q[:, 1]], np.c_[Q[:, 1], Q[:, 2]], np.c_[Q[:, 2], Q[:, 3]], np.c_[Q[:, 3], Q[:, 0]],
+              np.c_[Tr[:, 0], Tr[:, 1]], np.c_[Tr[:, 1], Tr[:, 2]], np.c_[Tr[:, 2], Tr[:, 0]]]
+    E = np.unique(np.sort(E, 1), axis=0); E = np.r_[E, E[:, ::-1]]
+    deg = np.bincount(E[:, 0], minlength=n).astype(float)
+    return E, np.maximum(deg, 1)
+
+
+def nb_mean(X, E, deg):
+    out = np.zeros_like(X)
+    np.add.at(out, E[:, 0], X[E[:, 1]])
+    return out / deg[:, None]
+
+
+def relax(H, H1, w, E, deg, R, zs):
+    """Spread the move along the skin so the rows the projection squeezed into the skull base's notch even out:
+    smooth the displacement over the mesh (points that do not move hold it at zero), then even the spacing in the
+    moved area with a few Laplacian rounds, and keep every moved point no further out than the target."""
+    D = H1 - H; free = w > 0.01
+    for _ in range(RELAX_DISP):
+        D[free] = 0.5 * D[free] + 0.5 * nb_mean(D, E, deg)[free]
+    X = H + D
+    def clamp(X):
+        r = np.hypot(X[:, 0], X[:, 1] - NECK_CY); rt = env_at(R, zs, X)
+        k = np.where(free & (r > rt), 1.0 + w * (rt / np.maximum(r, 1e-9) - 1.0), 1.0)
+        X = X.copy(); X[:, 0] *= k; X[:, 1] = NECK_CY + (X[:, 1] - NECK_CY) * k; return X
+    X = clamp(X)
+    lam = RELAX_LAMBDA * smoothstep(0.0, 0.3, w)
+    for _ in range(RELAX_POS):
+        X = X + lam[:, None] * (nb_mean(X, E, deg) - X)
+        X = clamp(X)
+    return X
+
+
 def midline(P, zs, half=0.015):
     m = P[np.abs(P[:, 0]) < half]; res = []
     for z in zs:
@@ -126,7 +164,10 @@ def main():
     zs = np.arange(-0.3, Z_TOP + 0.1, ENV_DZ)
     R = SC.cached(cache, 'envelope', keys + [F['s'], SC.fn_key(envelope), NECK_CY],
                   lambda: envelope(np.r_[MQ.to_head(B['Head shape/v'], F), MQ.to_head(B['Skin body/v'], F), MQ.to_head(B['Neck/v'], F)], zs))
-    H2, w = SC.cached(cache, 'moved', [SC.arr_key(R), SC.fn_key(move), keys], lambda: move(H, lab, R, zs))
+    H1, w = SC.cached(cache, 'moved', [SC.arr_key(R), SC.fn_key(move), keys], lambda: move(H, lab, R, zs))
+    E, deg = neighbours(d['Q'], d['Tr'], len(H))
+    H2 = SC.cached(cache, 'relaxed', [SC.arr_key(H1), SC.fn_key(relax), keys],
+                   lambda: relax(H, H1, w, E, deg, R, zs))
     mv = np.linalg.norm(H2 - H, axis=1) * MQ.M_PER_HH * 1000
     V2 = hair_to_wrap(H2, b)
     np.savez_compressed(os.path.join(a.out, 'head-nape.npz'), V=V2, Q=d['Q'], Tr=d['Tr'], lab=lab)
