@@ -461,7 +461,24 @@ def field_section(head, roots):
 # So the section keeps the creator's cut as it is (BANG_TH, BANG_DEPTH_MM, the ground truth) and adds the roots within
 # BANG_DEPTH_MM of the hairline whose growth streamline runs out through the fringe's own hairline (|theta| < BANG_TH).
 # Decided on the character's right half and mirrored (the standard's symmetry correction).
-GROWTH_SECTION = True
+GROWTH_SECTION = False     # r18, NOT KEPT: the seam only moved (cover 2 guides within 4 mm against 6 beside it, as before),
+                           # and a seam drawn along the hair's fall is the worst case: the fringe's hair runs along it
+                           # (across-seam component -0.14) and never lies over it.
+# Round 19 (John 2026-12-13: "Think more about the connection between orange and blue what is the issue fundamentally").
+# A root is hidden by hair lying over it from upstream. Along the seam the pulled-back hair leaves straight away from it
+# (+0.90 across) and cannot come back: the r17 elastica already leaves along growth and reaches 0.17 lambda toward the
+# fringe for 1.85 lambda of lift (0.3 mm measured). So only the fringe's hair can cover the seam, and it does so only
+# where its fall crosses the seam toward the pulled-back side. The creator's Rogue fringe (rq_hair_export ponytail,
+# 143 strands) is sectioned that way: all its roots sit on one row across the top (z 200 to 223 mm), back edge 41 mm
+# behind the head's centre plane at the middle and 34 mm at its ends, 55 mm either side, and its side locks fall from
+# the row's ends over the temple hair, which is pulled back under them. There is no side edge for the fall to run along.
+# So the section is the creator's row: the meridian cut (the hung tail's set, kept whole) plus every root in front of
+# the row, the character's right half mirrored. CLAUDE.md: where a measurement and the creator disagree, follow the
+# creator; this overrides BANG_TH's 0.75 rad above the row's ends (the row reaches 0.90 rad).
+CREATOR_ROW = os.environ.get("LPB_CREATOR_ROW") == "1"   # EXPERIMENTAL, awaiting John: the old pale spot fills (18.8 -> 56.4 hairs per mm)
+                           # but a seam opens 10 mm further back (2 guides within 4 mm against 6), swaps 10 -> 17 of 85
+CREATOR_ROW_MM = ((0.0, -41.0), (33.0, -41.0), (55.0, -34.0))   # MEASURED on the creator export: (|x|, back edge y), mm
+CREATOR_ROW_Z = 0.62       # the cap, as ROOTLIFT_Z: below it there is no fringe root in the creator
 GROWTH_STEP_MM = 1.0       # TOOL: streamline step
 GROWTH_STEPS = 260         # TOOL: 260 mm, past any root within BANG_DEPTH_MM of the hairline
 GROWTH_EXIT_MM = 0.5       # TOOL: the streamline has reached the hairline when it is this close to it
@@ -472,6 +489,13 @@ def growth_section(head, roots, cache=None):
     import ponytail_flow as PF
     from scipy.spatial import cKDTree
     sec = field_section(head, roots)
+    if CREATOR_ROW:
+        ax = np.abs(roots[:, 0]) / MM
+        row = np.array(CREATOR_ROW_MM)
+        add = (ax <= row[-1, 0]) & (roots[:, 1] / MM < np.interp(ax, row[:, 0], row[:, 1])) & (roots[:, 2] > CREATOR_ROW_Z)
+        mirror = cKDTree(roots).query(roots * np.array([-1, 1, 1.0]))[1]
+        add = np.where(roots[:, 0] < 0, add, add[mirror]) & ~sec['mask']
+        return dict(sec, mask=sec['mask'] | add, added=add, meridian=sec['mask'])
     if not GROWTH_SECTION:
         return sec
     surf = SF.Surface(SF.load_head(SF_HEAD))
@@ -700,7 +724,7 @@ def rest_stage(head, settled, groom_total, out, cache, quick, pull=None):
     hkey = (os.path.getsize(head), int(os.path.getmtime(head)))
     import ponytail_flow as PF
     sec = SC.cached(cache, 'rest-section', (hkey, SC.arr_key(roots), SC.module_key(SF), SC.fn_key(field_section),
-                                            SC.fn_key(growth_section), GROWTH_SECTION, GROWTH_STEP_MM, GROWTH_STEPS,
+                                            SC.fn_key(growth_section), GROWTH_SECTION, CREATOR_ROW, CREATOR_ROW_MM, CREATOR_ROW_Z, GROWTH_STEP_MM, GROWTH_STEPS,
                                             GROWTH_EXIT_MM, PF.BANG_TH, PF.BANG_DEPTH_MM),
                     lambda: growth_section(head, roots, cache))
     fr = sec['mask']
