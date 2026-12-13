@@ -27,6 +27,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--skin', default=None, help='skull_build skin cache (default: the newest skin_*.npz in the cache)')
 ap.add_argument('--n-head', type=int, default=84619, help='points of the head part (the ears follow)')
 ap.add_argument('--faces', type=int, default=24000)
+ap.add_argument('--mesh', default=None, help='draw this mesh (npz with V and Q, Tr optional, from wrap_head.py) instead of remeshing')
 ap.add_argument('--seed', type=int, default=0)
 ap.add_argument('--out', default='/tmp/retopo')
 ap.add_argument('--cache', default=None)
@@ -113,9 +114,14 @@ def main():
     if hit: src = dict(np.load(f1))
     else: src = source(skin, args.n_head); np.savez_compressed(f1, **src)
     REPORT['stages']['source'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=k1, points=int(len(src['V'])), tris=int(len(src['F'])), loose_dropped=int(src['loose']), skin=os.path.basename(skin))
-    t = time.time(); k2 = skey(k1, args.faces, args.seed, code_key('remesh', 'mesh_object', 'to_b', 'from_b')); f2 = os.path.join(CACHE, 'remesh_%s.npz' % k2); hit = os.path.exists(f2)
-    if hit: R = dict(np.load(f2))
-    else: R = remesh(src, args.faces, args.seed); np.savez_compressed(f2, **R)
+    t = time.time()
+    if args.mesh:
+        z = np.load(args.mesh); Q = np.asarray(z['Q'], np.int64); Tr = np.asarray(z['Tr'], np.int64) if 'Tr' in z else np.zeros((0, 3), np.int64)
+        R = dict(V=np.asarray(z['V'], float), Q=np.r_[Q, np.c_[Tr, -np.ones(len(Tr), np.int64)]] if len(Tr) else Q); k2 = skey(file_key(args.mesh)); hit = True
+    else:
+        k2 = skey(k1, args.faces, args.seed, code_key('remesh', 'mesh_object', 'to_b', 'from_b')); f2 = os.path.join(CACHE, 'remesh_%s.npz' % k2); hit = os.path.exists(f2)
+        if hit: R = dict(np.load(f2))
+        else: R = remesh(src, args.faces, args.seed); np.savez_compressed(f2, **R)
     nq = int((R['Q'][:, 3] >= 0).sum()) if R['Q'].shape[1] > 3 else 0
     REPORT['stages']['remesh'] = dict(cached=hit, seconds=round(time.time() - t, 2), key=k2, points=int(len(R['V'])), faces=int(len(R['Q'])), quads=nq)
     np.savez_compressed(os.path.join(args.out, 'retopo.npz'), **R)
