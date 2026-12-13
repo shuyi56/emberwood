@@ -1,17 +1,36 @@
 """The low ponytail as the Face Creator's hair fidelity mode loads it (tools/face-creator/apply-hair-fidelity.py), so
 the Blender pony can be seen on the creator's own face, lit by the creator.
 
-    python3 tools/hair/pony_creator_asset.py HAIR.npz TIE.npz CAP_ASSET.json OUT.json [--hairs-per-strand 5]
+    python3 tools/hair/pony_creator_asset.py HAIR.npz TIE.npz GUIDES.npz CAP_ASSET.json OUT.json [--cache DIR]
+        [--hairs-per-strand 5] [--lock-tone 0.12] [--clump-tone 0.06] [--bare]
 
-HAIR.npz: the pony's final curves (pony_wisps_fan.py output: P in head heights, n points per curve, the creator's
-          hair frame: x across, y back, z up from the chin, which is the frame rq_hair_export.cjs writes).
-TIE.npz:  pony_tie.py's output (helix C, cord radius, centre c, axis ax).
-CAP_ASSET.json: an asset whose scalp cap is reused (the cap lies on the same creator skull; the pony has no cards yet,
-          so it has no cards.py scalp-cap.obj of its own). Its `look` is reused too, without the dye.
+HAIR.npz:   the pony's final curves (pony_wisps_fan.py output: P in head heights, n points per curve, the creator's
+            hair frame: x across, y back, z up from the chin, the frame rq_hair_export.cjs writes). The last
+            WISP_CURVES curves are the fanned wisps, 25 hairs per wisp, each hair followed by its mirror.
+TIE.npz:    pony_tie.py's output (helix C, cord radius, centre c, axis ax).
+GUIDES.npz: the guides the Blender children were interpolated and clumped from (X, n): each child's lock.
+CAP_ASSET.json: an asset whose scalp cap is reused (the pony has no cards.py scalp-cap.obj of its own yet).
+--bare:     round 1's asset (no light, depth, layers or locks), for before and after shots.
 
-Strands only (lods empty): the page draws them as its strand ribbons. Each curve is resampled to a point every
-STEP_MM (the creator's own locks use 2 to 5 mm). The strands' occlusion is creator_asset.py's (Scheuermann 2004
-per-vertex AO, the same probe radius, steps and mid/min amounts), so the pony shades as the other grooms do.
+John 2026-12-13, on the creator against the Blender render: "improve the groom renderer based off the blender
+render, main things are the inner layer and locks". Round 1 gave the page bare strands, so it drew them with none of
+the inputs its shader has for depth and grouping. Measured on the back view's tail (tools/hair/pony_tail_contrast.py):
+the creator's gaps between strands were 2.8x the Blender render's (strand-scale contrast 0.29 against 0.11 of the
+median) and its lock-scale bands 4.5x (0.22 against 0.05). What is given now, each as the other grooms give it:
+  - the inner layer (strands.tier): the strands deepest in the hair (hair_depth's count of hair over each point) are
+    the mid tier, which the page draws wider and darker under the top layer, so the gaps between top strands show
+    hair, as in Blender where 20,000 children fill the mass. MID_SHARE is hair_layers.py's (0.4).
+  - depth (strands.ao with look.depth_dark): hair_depth.shade, light lost to the hair over each point (Lokovic &
+    Veach 2000 deep shadow model, as hair_depth.py).
+  - light (strands.light): hair_light.light, per creator light and ambient, from the hair's own density.
+  - out (strands.out): on the head out from the skull, along the tail out from the tail's own centre line (as
+    bangs_creator_asset.py), so the tail is lit as a round bundle, not as one sheet.
+  - locks (strands.ids): each child's lock is the guide Blender clumped it to (Clump 12 mm, nearest guide root), its
+    clump the 4.5 mm sub-clump cell; each wisp is one lock. The tone per lock is set so the lock-scale contrast
+    meets the Blender render's (--lock-tone, measured, see docs/hair/low-ponytail.md).
+  - sleek (strands.sleek): 1 on the head, where the hair is combed flat to the tie, fading to 0 over 25 mm past it.
+  - iso (strands.iso): strand_iso.iso, how alone each hair is (the wisps, loose ends).
+Stages cached on disk (stage_cache), keyed on their own inputs.
 """
 import base64
 import json
@@ -19,14 +38,22 @@ import os
 import sys
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import creator_asset as CA
+import stage_cache as SC
 
 HH_MM = 219.0
+MM = 1 / HH_MM
 STEP_MM = 3.0            # DRAFT: point spacing along a strand (the creator's locks: 2 to 5 mm)
 CORD_MM = 4.0            # the tie: 4 mm elastic (MODANU listing, docs/hair/low-ponytail.md)
+WISP_CURVES = 150        # pony_wisps_fan.py: 3 wisps x 25 hairs x 2 sides
+WISP_HAIRS = 25
+MID_SHARE = 0.4          # hair_layers.MID_SHARE (DRAFT there): the inner layer's share of the strands
+SUB_CLUMP_MM = 4.5       # the Blender sub-clump (Clump 4.5 mm at 0.45, docs/hair/low-ponytail.md)
+TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
 def b64(a, dt):
@@ -40,42 +67,124 @@ def resample(p, step):
     return np.c_[[np.interp(ss, s, p[:, j]) for j in range(3)]].T
 
 
+def sm(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def tail_out(P, c, ax):
+    """per point: how far past the tie along the tail (mm, 0 above it), and out from the tail's own centre line"""
+    below = (P - c) @ ax                               # the tie axis points down the tail
+    s = np.maximum(below, 0) / MM
+    m = below > 0
+    bins = np.arange(0, s.max() + 10, 10.0)
+    k = np.clip(np.digitize(s, bins) - 1, 0, len(bins) - 1)
+    cl = np.full((len(bins), 3), np.nan)
+    for i in range(len(bins)):
+        sel = m & (k == i)
+        if sel.sum() > 20:
+            cl[i] = P[sel].mean(0)
+    good = ~np.isnan(cl[:, 0])
+    for j in range(3):
+        cl[:, j] = np.interp(np.arange(len(bins)), np.where(good)[0], cl[good, j])
+    cl = gaussian_filter1d(cl, 1.5, axis=0, mode='nearest')
+    cl[0] = c
+    tg = np.gradient(cl, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
+    v = P - cl[k]; v -= (v * tg[k]).sum(1, keepdims=True) * tg[k]
+    return s, v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+
+
 def main():
     a = sys.argv[1:]
-    hair, tie, capsrc, out = a[:4]
-    hps = float(a[a.index('--hairs-per-strand') + 1]) if '--hairs-per-strand' in a else 5.0
+    hair, tie, guides, capsrc, out = a[:5]
+    opt = lambda k, d: type(d)(a[a.index(k) + 1]) if k in a else d
+    hps = opt('--hairs-per-strand', 5.0)
+    # the hair the occlusion and depth are baked from: what the Blender render draws, one hair per curve at 0.08 mm
+    # (pony_render.py: 0.04 mm radius) against the page's HAIR_MM 0.07, so 1.14 hairs. Baked with the drawn ribbons'
+    # 5 hairs, the tail (20,109 curves in a 32 mm bundle) blocked 4.4x the light it does in Blender: key light reached
+    # 8% of points (wavy groom: 23%) and the ambient median was 0, so the page drew most of the tail at its floor
+    bake = opt('--bake-hairs', 0.08 / 0.07)
+    lock_tone, clump_tone = opt('--lock-tone', 0.12), opt('--clump-tone', 0.06)
+    cache = opt('--cache', '/tmp/lp/fc/cache')
     H = np.load(hair); P0, n = H['P'], H['n']; o = np.r_[0, np.cumsum(n)]
-    keep = [resample(P0[o[i]:o[i + 1]], STEP_MM / HH_MM) for i in range(len(n))]
-    counts = np.array([len(p) for p in keep]); P = np.concatenate(keep)
+    keep = SC.cached(cache, 'resample', (SC.arr_key(P0, n), STEP_MM),
+                     lambda: [resample(P0[o[i]:o[i + 1]], STEP_MM / HH_MM) for i in range(len(n))])
+    counts = np.array([len(p) for p in keep]); P = np.concatenate(keep); ns = len(keep)
     q = 2.5 / 32767
     rep = {'lods': [], 'guides': 0}
-    rep['strands'] = dict(n=int(len(keep)), counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'), q=q,
-                          hairs_per_strand=hps)
-    # occlusion: creator_asset.py's probe, outward from the skull's centre, level from the neck's axis below it
+    st = dict(n=int(ns), counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'), q=q, hairs_per_strand=hps)
     src = json.load(open(capsrc))
     V = np.frombuffer(base64.b64decode(src['cap']['pos']), '<f4').reshape(-1, 3)
-    centre = V.mean(0) - np.array([0, 0, 0.15])
-    tree = cKDTree(P[::2])
-    outS = P - np.where(P[:, 2:3] < centre[2], np.array([centre[0], centre[1], 0]) + np.array([0, 0, 1]) * P[:, 2:3], centre)
-    outS /= np.maximum(np.linalg.norm(outS, axis=1, keepdims=True), 1e-6)
-    cs = sum(tree.query_ball_point(P + outS * d, CA.AO_R, return_length=True, workers=2) for d in CA.AO_STEPS)   # (counts only: the lists ran out of memory)
-    sao = np.clip(np.exp(-cs / (np.median(cs) / -np.log(CA.SAO_MID))), CA.SAO_MIN, 1.0)
-    rep['strands']['ao'] = b64(np.round(sao * 255), 'u1')
-    # tone ids: each strand's lock by its root on a 12 mm grid (the page tones whole locks and clumps a little apart)
-    roots = np.array([p[0] for p in keep]) * HH_MM
-    hsh = lambda v: ((v.astype(np.int64) * 2654435761 + 12345) >> 7) % 251
-    cell = np.floor(roots / 12.0).astype(np.int64); lk = cell[:, 0] * 1000003 + cell[:, 1] * 1009 + cell[:, 2]
-    rep['strands']['ids'] = b64(np.stack([hsh(lk), hsh(np.arange(len(keep)))], 1), 'u1')
-    rep['cap'] = src['cap']
-    rep['look'] = {k: v for k, v in (src.get('look') or {}).items() if k != 'dye'}
-    T = np.load(tie); ax = T['ax'] / np.linalg.norm(T['ax'])
-    d = T['C'] - T['c']; d -= (d @ ax)[:, None] * ax
+    T = np.load(tie); ax = T['ax'] / np.linalg.norm(T['ax']); tc = T['c']
+    d = T['C'] - tc; d -= (d @ ax)[:, None] * ax
     r_hair = float(np.linalg.norm(d, axis=1).mean()) - 0.5 * CORD_MM / HH_MM      # the helix runs on the cord's centre
-    rep['tie'] = dict(c=[float(x) for x in T['c']], t=[float(x) for x in ax], r=r_hair, fit='hair')
+    centre = V.mean(0) - np.array([0, 0, 0.15])
+    if '--bare' in a:
+        tree = cKDTree(P[::2])
+        outS = P - np.where(P[:, 2:3] < centre[2], np.array([centre[0], centre[1], 0]) + np.array([0, 0, 1]) * P[:, 2:3], centre)
+        outS /= np.maximum(np.linalg.norm(outS, axis=1, keepdims=True), 1e-6)
+        cs = sum(tree.query_ball_point(P + outS * dd, CA.AO_R, return_length=True, workers=2) for dd in CA.AO_STEPS)
+        sao = np.clip(np.exp(-cs / (np.median(cs) / -np.log(CA.SAO_MID))), CA.SAO_MIN, 1.0)
+        st['ao'] = b64(np.round(sao * 255), 'u1')
+        look = {k: v for k, v in (src.get('look') or {}).items() if k != 'dye'}
+    else:
+        # out: the head's (from the skull's centre, level from the neck's axis below it), turning to the tail's own
+        s_mm, o_tail = tail_out(P, tc, ax)
+        oh = P - np.c_[np.full(len(P), centre[0]), np.minimum(P[:, 1], centre[1]), np.full(len(P), centre[2])]
+        oh /= np.maximum(np.linalg.norm(oh, axis=1, keepdims=True), 1e-9)
+        wt = sm(0.0, TAIL_BLEND_MM, s_mm)[:, None]
+        outv = oh * (1 - wt) + o_tail * wt; outv /= np.maximum(np.linalg.norm(outv, axis=1, keepdims=True), 1e-9)
+        # depth: the hair over each point, along "out"
+        import hair_depth as HDp
+        dsh, drep = SC.cached(cache, 'depth', (SC.arr_key(P, counts, outv), bake, SC.module_key(HDp)),
+                              lambda: HDp.shade(P, counts, outv, bake))
+        print('depth', drep)
+        # light through the hair
+        import hair_light as HL
+        lt = SC.cached(cache, 'light', (SC.arr_key(P, counts), bake, SC.module_key(HL)), lambda: HL.light(keep, bake))
+        occ = np.stack([lt['key'], lt['rim'], lt['fill'], lt['ambient']], 1)
+        print('light: key T median %.2f, 10th pct %.2f; ambient median %.2f' % (np.median(lt['key']), np.percentile(lt['key'], 10), np.median(lt['ambient'])))
+        # the inner layer: the strands deepest in the hair (median depth shade along the strand), MID_SHARE of them
+        sid = np.repeat(np.arange(ns), counts)
+        depth_s = np.array([np.median(x) for x in np.split(dsh, np.cumsum(counts)[:-1])])
+        tier = np.zeros(ns, 'u1'); body = np.arange(ns) < ns - WISP_CURVES
+        tier[np.where(body)[0][np.argsort(depth_s[body])[:int(MID_SHARE * body.sum())]]] = 1
+        # locks: each child's Blender clump guide (nearest guide root), its clump the 4.5 mm cell; each wisp one lock
+        G = np.load(guides); go = np.r_[0, np.cumsum(G['n'])]
+        roots = np.array([p[0] for p in keep])
+        lock = cKDTree(G['X'][go[:-1]]).query(roots)[1].astype(np.int64)
+        cell = np.floor(roots / (SUB_CLUMP_MM * MM)).astype(np.int64)
+        clump = lock * 1000003 + cell[:, 0] * 7919 + cell[:, 1] * 104729 + cell[:, 2]
+        w = np.arange(ns) - (ns - WISP_CURVES)
+        wl = np.where(w >= 0, 10 ** 7 + (w // (2 * WISP_HAIRS)) * 2 + (w % 2), -1)
+        lock = np.where(w >= 0, wl, lock); clump = np.where(w >= 0, wl, clump)
+        hsh = lambda v: ((v.astype(np.int64) * 2654435761 + 12345) >> 7) % 251
+        print('locks %d, clumps %d, inner layer %d strands' % (len(np.unique(lock)), len(np.unique(clump)), tier.sum()))
+        import strand_iso as SI
+        iso = SC.cached(cache, 'iso', (SC.arr_key(P, counts), SC.module_key(SI)), lambda: SI.iso(P / MM, counts)[0])
+        sleek = (1 - sm(0.0, TAIL_BLEND_MM, s_mm)) * (sid < ns - WISP_CURVES)
+        st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
+                  light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
+                  out=b64(np.round(outv * 127), 'i1'), tier=b64(tier, 'u1'), iso=b64(np.round(iso * 255), 'u1'),
+                  sleek=b64(np.round(sleek * 255), 'u1'))
+        # the look: the pulled-back look bangs_creator_asset.py gives its ponytail (--front-locks), with the depth
+        # shade on and this groom's lock and clump tones
+        import bangs_creator_asset as BCA
+        look = dict(cast_shadow=True, view_side=True, depth_dark=True, cap_fade_mm=BCA.LOOK_CAP_FADE_MM,
+                    root_taper_mm=BCA.LOOK_ROOT_TAPER_MM,   # (mid_w left at the page's MID_W 1.5: the inner layer is the fill between top strands; bangs' 0.5 thinned it)
+                    sleek_tone=BCA.LOOK_SLEEK_TONE,
+                    sleek_twist=BCA.LOOK_SLEEK_TWIST, sleek_lane=BCA.LOOK_SLEEK_LANE, sleek_flat=1.0, sleek_solid=1.0,
+                    sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, cap_shade=BCA.LOOK_CAP_SHADE,
+                    lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.1,
+                    light_floor=src.get('look', {}).get('light_floor', 0.4))
+    rep['strands'] = st
+    rep['cap'] = src['cap']
+    rep['look'] = look
+    rep['tie'] = dict(c=[float(x) for x in tc], t=[float(x) for x in ax], r=r_hair, fit='hair')
     rep['source'] = dict(hair=os.path.abspath(hair), tie=os.path.abspath(tie), cap=os.path.abspath(capsrc))
     json.dump(rep, open(out, 'w'))
-    print(out, os.path.getsize(out) // 1024, 'KB', len(keep), 'strands', '%d points' % len(P),
-          'ao mean %.2f' % sao.mean(), 'tie r %.1f mm' % (r_hair * HH_MM))
+    print('stage times', SC.report())
+    print(out, os.path.getsize(out) // 1024, 'KB', ns, 'strands', '%d points' % len(P), 'tie r %.1f mm' % (r_hair * HH_MM))
 
 
 if __name__ == '__main__':
