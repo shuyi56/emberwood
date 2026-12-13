@@ -549,8 +549,6 @@ All on open PRs; they land here under `gauges/face/` and `gauges/measuring/`.
   creator's points.
 - `tools/face-creator/skin-noise-check.py` (PR #48): the creator's GLSL noise against Blender's own (all under 1e-4).
 
----
-
 ## Game cloth (open PR #83)
 
 - `tools/fabric-bench/bench.mjs`: fixed sheets on fixed bodies (hang, drape, fold, boot shaft, tasset), timed and
@@ -584,3 +582,37 @@ over the skull (median, 10th and 90th percentile, mm). A seam shows as a step.
 in the front and back outlines); with the roots stood up at the part (`photo_waves._stand_at_part`) 17.7 against 24 mm.
 The bang seam: 9.5 mm median once the bang's root lift used the falls' arc and envelope. Look at the crown as well
 (`photo_render.py --crown`): the numbers do not show a ragged edge.
+
+### Eye depth: `face/eye_depth_gauge.py`
+
+How deep the eyeball sits in the face, on the final surface, against published numbers. Run it before and after any change
+to the eye, the lids, the brow or the cheek.
+
+```
+node tools/face-creator/face-structure/scripts/dump_face.cjs ...   # the head as {v, f}; the eye meshes the same way
+python3 tools/gauges/face/eye_depth_gauge.py HEAD.json EYES.json [--json OUT.json]
+```
+
+| Reading | Source value | Source |
+|---|---|---|
+| Brow's soft tissue in front of the cornea | 10 mm | Yaremchuk, Infraorbital rim (Plastic Surgery Key) |
+| Under-eye rim's soft tissue behind the cornea | 3 mm | same |
+| Outer rim behind the cornea | 15.4 mm (women), normal 12 to 21 | EyeWiki, Exophthalmometry (Hertel) |
+| Globe across | 24.2 mm | Bekerman et al. 2014 |
+
+`depth error` is the mean of the brow and under-eye errors, positive when the eye sits too deep; it flags over 1 mm.
+The Warden at PR #112 reads +2.7 mm (brow 13.0, under-eye 0.6, outer rim 12.4 to 14.6): open, see
+`tools/face-creator/apply-eye-depth.py` for why moving the globe alone does not fix it.
+
+### Plane breaks on the face: `face/plane_breaks.py`
+
+**Checks**: narrow bands of curvature on the skin (a ridge and a groove a few mm wide) that light picks up as a line, for
+example a straight crease from the nose wing through the mouth corner to the jaw.
+**Input**: `GUIDE_FACE.npz` (V, F; `--key V0` for the head before the warp), optional `OUT.png` (the curvature map, the
+mask's outside dimmed).
+**Method**: the head rasterised from the front at 5 px/mm with its vertex normals; curvature is the divergence of the
+normal in the image plane; the band is the curvature minus its Gaussian mean (sigma 4 mm). Reported inside
+`blender/face/cheek_fair.py`'s mask: band median, p90 and p99 (1/mm), and the broad form's RMS, which a fix should leave.
+**Numbers (Warden, 2026-12-12)**: before the fairing, band median 0.0106, p99 0.143; after (K 1000), 0.0063 and 0.113; broad
+0.0273 to 0.0268; the skin moves 0.86 mm at most.
+**Run**: `python3 tools/gauges/face/plane_breaks.py /tmp/wf/gf13/guide_face.npz out.png` (about 30 s).
