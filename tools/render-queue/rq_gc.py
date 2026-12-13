@@ -41,7 +41,17 @@ What goes (each rule keeps anything referenced; see "Kept" below):
             duplicate   a byte-identical copy of another file (the referenced or the older copy stays)
             fold cache  a solved-folds cache entry (NAME-<hex key>.npy|npz, e.g. hose/boot-cache) whose key no render has
                         used since a newer key of the same piece replaced it on the same branch
+            old data    (John, 2026-12-11: "remove all the old work and stale caches" nightly) only what nobody has
+                        written to for STALE_DAYS days:
+              data series   vN .npz/.pkl (and .json over 1 MB) under a higher version, also stemless v24-guides.npz
+              iteration     g01..g16, h16..h55: sibling folders of one series; the newest two stay
+              snapshot      NAME-<commit sha> sibling folders (face dumps); the newest two stay
+              stage cache   NAME-<key>.EXT in a *cache* folder, from runs older than the newest KEEP_GENS runs of that
+                            stage (entries within GEN_GAP_H hours are one run); fold caches keep their own rule
+Nightly cap: at most --cap-mb (CAP_MB) and --cap-items per plan, oldest first; the rest is listed as "over the nightly
+cap" and goes on a later night. A list over CAP_SHARE of the whole folder is refused, nothing deleted.
 Kept, whatever its age:
+  * every path in cleanup/keep.txt (one per line, relative to the root; threads add live inputs there)
   * anything named in rejections.jsonl, in a pending, rendering or conflict request, in a text file of the project
     folder outside render-queue/, in the repo (main and every pushed branch), or in a --refs file
   * every final result of main's current commit, the newest result of each thread's view command, and the newest
@@ -63,10 +73,41 @@ MEDIA = ('.png', '.gif', '.jpg', '.jpeg', '.webp', '.glb', '.blend', '.mp4', '.e
 SERIES_EXT = ('.png', '.gif', '.jpg', '.jpeg', '.webp', '.glb', '.blend', '.mp4', '.exr')
 TEXT = ('.md', '.json', '.jsonl', '.py', '.js', '.mjs', '.html', '.txt', '.sh', '.ps1', '.csv', '.yaml', '.yml')
 TEMP = re.compile(r'(\.blend\d+|\.pyc|\.tmp|~|\.part)$|^\.~lock|^~\$')
+BINARY_EXT = ('png', 'gif', 'jpg', 'jpeg', 'webp', 'glb', 'gltf', 'blend', 'npz', 'npy', 'pkl', 'exr', 'mp4', 'bin',
+              'gz', 'zip', 'fbx', 'obj', 'hdr', 'tif', 'tiff', 'pdf', 'wasm', 'ttf', 'woff', 'woff2')
 CACHE = re.compile(r'^(.*?)-([0-9a-f]{12,})\.(npy|npz)$')     # NAME-<key>.npy|npz: a solved-folds cache entry
 SKIP_TOP = ('uploads',)
 VER = re.compile(r'^(.*?)[-_]v(\d+)([-_.].*)$')
+VER0 = re.compile(r'^()v(\d+)([-_.].*)$')       # vN-REST.EXT with no stem (foundations-v/v24-guides.npz)
+STALE_DAYS = 3                  # the 2026-12-11 rules (data series, iteration folders, stage caches, snapshots) only take
+                                # what nobody has written to for this long
+DATA_SERIES_EXT = ('.npz', '.pkl')               # data versions; a .json counts only above BIG_JSON bytes
+BIG_JSON = 1 << 20
+ITER = re.compile(r'^([a-z]+[-_]?)(\d+)([a-z]?)$')   # iteration folders: g01, h55, r14, render5
+SNAP = re.compile(r'^(.+)-([0-9a-f]{7,12})$')        # commit snapshot folders: warden-sculpt-622511a
+STAGE = re.compile(r'^(.*?)[-_]([0-9a-f]{12,})(\.[a-z0-9.]+)$')   # stage cache entry NAME-<key>.EXT in a *cache* folder
+GEN_GAP_H = 6                   # stage cache entries of one NAME written within this many hours are one generation
+KEEP_GENS = 2                   # the newest generations of each stage that stay
+CAP_MB = 1500                   # nightly cap: the plan deletes at most this much (oldest first); the rest waits a night
+CAP_ITEMS = 1500
+CAP_SHARE = 0.25                # a plan that would delete more than this share of the folder is refused outright
 KEY = re.compile(r'\b((?:views|glb|sheet|frames)-[0-9a-f]{12})\b')
+
+
+def fsize(p):
+    """Size, or 0 when another thread removed the file during the scan."""
+    try:
+        return os.path.getsize(p)
+    except OSError:
+        return 0
+
+
+def fmtime(p):
+    """Modification time; a file removed during the scan reads as written now, so no rule takes it."""
+    try:
+        return os.path.getmtime(p)
+    except OSError:
+        return time.time()
 
 
 def ts(t):
@@ -75,15 +116,15 @@ def ts(t):
 
 def size(p):
     if os.path.isdir(p):
-        return sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs
+        return sum(fsize(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs
                    if not os.path.islink(os.path.join(r, f)))
-    return os.path.getsize(p)
+    return fsize(p)
 
 
 def newest_mtime(p):
     if os.path.isdir(p):
-        return max([os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs] or [os.path.getmtime(p)])
-    return os.path.getmtime(p)
+        return max([fmtime(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs] or [fmtime(p)])
+    return fmtime(p)
 
 
 class Refs:
@@ -113,7 +154,7 @@ class Refs:
             for f in fs:
                 if f.lower().endswith(TEXT) and not f.startswith('gc-'):
                     p = os.path.join(r, f)
-                    if os.path.getsize(p) < 8 << 20:
+                    if fsize(p) < 8 << 20:
                         self.chunks.append(open(p, errors='ignore').read())
         self.blob = '\n'.join(self.chunks)
         self.repo, self.repo_hits = repo, None
@@ -127,10 +168,27 @@ class Refs:
                               capture_output=True, text=True).stdout.split()
         refs = [r for r in refs if not r.endswith('/HEAD')] or ['HEAD']
         pat = '\n'.join(sorted(needles))
+        tips = subprocess.run(['git', '-C', self.repo, 'rev-parse'] + refs, capture_output=True, text=True).stdout
+        key = hashlib.sha256((pat + '\0' + tips).encode()).hexdigest()[:16]
+        cache = os.path.join(self.repo, '.git', 'rq_gc-repo-hits-%s.json' % key)
+        if os.path.exists(cache):                   # same branch tips and names: the answer cannot have changed
+            self.repo_hits = set(json.load(open(cache)))
+            return
+        trees = set()
         for ref in refs:
-            out = subprocess.run(['git', '-C', self.repo, 'grep', '-h', '-o', '-F', '-f', '-', ref, '--'],
+            tree = subprocess.run(['git', '-C', self.repo, 'rev-parse', ref + '^{tree}'], capture_output=True,
+                                  text=True).stdout.strip()
+            if tree in trees:
+                continue
+            trees.add(tree)
+            out = subprocess.run(['git', '-C', self.repo, 'grep', '-I', '-h', '-o', '-F', '-f', '-', ref, '--', '.']
+                                 + [':!*.%s' % e for e in BINARY_EXT],
                                  input=pat, capture_output=True, text=True).stdout
             self.repo_hits.update(l.strip() for l in out.splitlines())
+        for old in os.listdir(os.path.join(self.repo, '.git')):
+            if old.startswith('rq_gc-repo-hits-'):
+                os.remove(os.path.join(self.repo, '.git', old))
+        json.dump(sorted(self.repo_hits), open(cache, 'w'))
 
     def names(self, *needles):
         return [n for n in needles if n and (n in self.blob or (self.repo_hits and n in self.repo_hits))]
@@ -277,12 +335,15 @@ def folder_candidates(root, rq, refs, now, hold, merged=None, main_head=None):
                 out.append({'path': p, 'rel': rel, 'rule': 'delete', 'why': 'temp: editor or Blender backup file'})
             continue
         low = name.lower()
+        if not low.endswith(MEDIA + ('.pkl', '.json')):
+            continue
+        m = VER.match(name) or VER0.match(name)
+        data = low.endswith(DATA_SERIES_EXT) or (low.endswith('.json') and fsize(p) > BIG_JSON)
+        if m and (low.endswith(SERIES_EXT) or data) and not (data and in_cache_dir(p)):
+            series[(os.path.dirname(p), m[1], m[3])].append((int(m[2]), p, age_h, data))
         if not low.endswith(MEDIA):
             continue
-        m = VER.match(name)
-        if m and low.endswith(SERIES_EXT):
-            series[(os.path.dirname(p), m[1], m[3])].append((int(m[2]), p, age_h))
-        sz = os.path.getsize(p)
+        sz = fsize(p)
         if sz > 64 << 10 and not low.endswith(('.npy', '.npz')):   # (cache entries may share folds under two keys)
             by_hash[sz].append(p)
     # superseded versions
@@ -290,11 +351,13 @@ def folder_candidates(root, rq, refs, now, hold, merged=None, main_head=None):
         vs.sort()
         if len(vs) < 2:
             continue
-        active = min(a for _, _, a in vs) < GRACE_H
+        active = min(a for _, _, a, _ in vs) < GRACE_H
         keep_n = 2 if active else 1
-        for v, p, age_h in vs[:-keep_n]:
+        for v, p, age_h, data in vs[:-keep_n]:
             rel = os.path.relpath(p, root)
             why = 'superseded by %s' % os.path.basename(vs[-1][1])
+            if data and age_h < STALE_DAYS * 24:
+                continue                            # data versions wait STALE_DAYS untouched
             if age_h < GRACE_H / 2:
                 out.append({'path': p, 'rel': rel, 'rule': 'borderline', 'why': why + ', but written in the last 12 hours'})
                 continue
@@ -306,20 +369,25 @@ def folder_candidates(root, rq, refs, now, hold, merged=None, main_head=None):
         groups = collections.defaultdict(list)
         for p in ps:
             h = hashlib.sha256()
-            with open(p, 'rb') as fh:
-                for b in iter(lambda: fh.read(1 << 20), b''):
-                    h.update(b)
+            try:
+                with open(p, 'rb') as fh:
+                    for b in iter(lambda: fh.read(1 << 20), b''):
+                        h.update(b)
+            except OSError:
+                continue                            # removed during the scan
             groups[h.hexdigest()].append(p)
         for g in groups.values():
             if len(g) < 2:
                 continue
             g.sort(key=lambda p: (not refs.names(os.path.relpath(p, root), os.path.basename(p)),
-                                  os.path.getmtime(p), len(p)))
+                                  fmtime(p), len(p)))
             for p in g[1:]:
                 out.append({'path': p, 'rel': os.path.relpath(p, root), 'rule': 'delete',
                             'why': 'duplicate of %s' % os.path.relpath(g[0], root)})
     out += cache_candidates(root, rq, now, merged, main_head)
     out += merged_scratch(root, rq, files, now, merged)
+    out += folder_series(root, rq, now)
+    out += stage_cache_candidates(files, root, now)
     # references and holds
     seen, final = set(), []
     for c in out:
@@ -328,12 +396,91 @@ def folder_candidates(root, rq, refs, now, hold, merged=None, main_head=None):
         seen.add(c['path'])
         if any(c['rel'].startswith(h) or c['path'].startswith(h) for h in hold):
             c['rule'] = 'kept: held'
+        elif c['rule'] == 'delete' and c['why'].startswith(('iteration folder', 'snapshot folder')):
+            # a short name such as h40 is matched only with its parent, so an unrelated "h40" does not keep it
+            parent = os.path.basename(os.path.dirname(c['path']))
+            named = refs.names(c['rel'], parent + '/' + os.path.basename(c['path']),
+                               os.path.basename(c['path']) if c['why'].startswith('snapshot') else None)
+            if named:
+                c['rule'], c['refs'] = 'kept: referenced', named
         elif c['rule'] == 'delete' and not c['why'].startswith(('temp', 'fold cache')):
             named = refs.names(c['rel'], os.path.basename(c['path']))
             if named:
                 c['rule'], c['refs'] = 'kept: referenced', named
         final.append(c)
     return final
+
+
+def in_cache_dir(p):
+    return any('cache' in part for part in os.path.dirname(p).split(os.sep)[-3:])
+
+
+def folder_series(root, rq, now):
+    """Old iteration folders (g01..g16, h16..h55) and commit snapshot folders (warden-sculpt-<sha>) under a newer one
+    of the same series in the same parent. The newest two of each series stay, and so does any folder written to in
+    the last STALE_DAYS days."""
+    out = []
+    rqrel = os.path.relpath(rq, root)
+    for r, ds, fs in os.walk(root):
+        rel = os.path.relpath(r, root)
+        top = rel.split(os.sep)[0]
+        if top in SKIP_TOP + (rqrel,) or top.startswith('_trash') or 'cache' in os.path.basename(r):
+            ds[:] = []
+            continue
+        ds[:] = [d for d in ds if d != '__pycache__']
+        groups = collections.defaultdict(list)
+        for d in ds:
+            m = ITER.match(d)
+            if m:
+                groups[('iteration folder', m[1])].append(((int(m[2]), m[3]), d))
+                continue
+            m = SNAP.match(d)
+            if m and re.search(r'[0-9]', m[2]) and re.search(r'[a-f]', m[2]):
+                groups[('snapshot folder', m[1])].append((None, d))
+        for (kind, stem), vs in groups.items():
+            if len(vs) < 3:
+                continue
+            ents = []
+            for order, d in vs:
+                p = os.path.join(r, d)
+                ents.append((order if order is not None else newest_mtime(p), newest_mtime(p), d, p))
+            ents.sort()
+            keep = ents[-2:]
+            for order, mt, d, p in ents[:-2]:
+                if (now - mt) / 86400 < STALE_DAYS:
+                    continue
+                out.append({'path': p, 'rel': os.path.relpath(p, root), 'rule': 'delete',
+                            'why': '%s: superseded by %s, untouched for %d days' % (
+                                kind, ', '.join(k[2] for k in keep), (now - mt) // 86400)})
+    return out
+
+
+def stage_cache_candidates(files, root, now):
+    """Stage cache entries (NAME-<key>.EXT under a folder whose name holds "cache") of a stage that has since been
+    rebuilt under newer keys. Entries of one NAME written within GEN_GAP_H hours form one generation (one run); the
+    newest KEEP_GENS generations stay, older ones go once untouched for STALE_DAYS. A cache only costs a rebuild."""
+    groups = collections.defaultdict(list)
+    for p, typ in files:
+        if typ != 'file' or not in_cache_dir(p):
+            continue
+        name = os.path.basename(p)
+        m = STAGE.match(name)
+        if not m or CACHE.match(name):
+            continue                                # fold cache entries keep their own rule (cache_candidates)
+        groups[(os.path.dirname(p), m[1], m[3])].append((fmtime(p), p))
+    out = []
+    for (d, stem, ext), es in groups.items():
+        es.sort(reverse=True)
+        gens, last = 0, None
+        for mt, p in es:
+            if last is None or last - mt > GEN_GAP_H * 3600:
+                gens += 1
+            last = mt
+            if gens <= KEEP_GENS or (now - mt) / 86400 < STALE_DAYS:
+                continue
+            out.append({'path': p, 'rel': os.path.relpath(p, root), 'rule': 'delete',
+                        'why': 'stage cache: superseded key of %s (a newer run of the stage replaced it)' % stem})
+    return out
 
 
 def merged_scratch(root, rq, files, now, merged):
@@ -352,7 +499,7 @@ def merged_scratch(root, rq, files, now, merged):
         rel = os.path.relpath(p, root)
         if rel.split(os.sep)[0] in SKIP_TOP:
             continue
-        mt = os.path.getmtime(p)
+        mt = fmtime(p)
         if (now - mt) / 3600 < GRACE_H:
             continue
         for pat, b, t in pats:
@@ -389,9 +536,9 @@ def cache_candidates(root, rq, now, merged=None, main_head=None):
             continue
         try:
             man = json.load(open(os.path.join(p, 'manifest.json')))
-            fin = ts(man.get('finished')) or os.path.getmtime(p)
+            fin = ts(man.get('finished')) or fmtime(p)
         except (OSError, ValueError):
-            man, fin = {}, os.path.getmtime(p)
+            man, fin = {}, fmtime(p)
         for k, e in entries.items():
             if k in txt:
                 if main_head and man.get('commit') == main_head:
@@ -405,17 +552,17 @@ def cache_candidates(root, rq, now, merged=None, main_head=None):
                 last[(e['kind'], b)] = (t, k)
     newest_kind = {}
     for k, e in entries.items():
-        mt = os.path.getmtime(e['path'])
+        mt = fmtime(e['path'])
         if mt > newest_kind.get(e['kind'], (0, None))[0]:
             newest_kind[e['kind']] = (mt, k)
     out = []
     for k, e in entries.items():
         rel = os.path.relpath(e['path'], root)
-        age_h = (now - os.path.getmtime(e['path'])) / 3600
+        age_h = (now - fmtime(e['path'])) / 3600
         if newest_kind[e['kind']][1] == k or age_h < GRACE_H or e['main']:
             continue
         if (merged and e['uses'] and all(b in merged and fin <= merged[b] for fin, b in e['uses'])
-                and os.path.getmtime(e['path']) <= min(merged[b] for _, b in e['uses'])
+                and fmtime(e['path']) <= min(merged[b] for _, b in e['uses'])
                 and now - max(merged[b] for _, b in e['uses']) > MERGED_GRACE_H * 3600):
             out.append({'path': e['path'], 'rel': rel, 'rule': 'delete',
                         'why': 'merged work: fold cache only %s used, merged' % ', '.join(sorted({b for _, b in e['uses']}))})
@@ -480,7 +627,8 @@ def build(a, root, rq, now):
     merged = load_merged(a.merged, a.repo, a.only_branch) if (a.merged or a.repo) else {}
     pre = [os.path.basename(p) for p, _ in folder_files(root, rq)]
     keys = os.listdir(os.path.join(rq, 'results')) if os.path.isdir(os.path.join(rq, 'results')) else []
-    refs.load_repo({n for n in pre + keys if len(n) > 6})
+    dirs = [os.path.basename(r) + '/' + d for r, ds, _ in os.walk(root) for d in ds if ITER.match(d)]
+    refs.load_repo({n for n in pre + keys + dirs if len(n) > 6})
     cands = result_candidates(rq, refs, main_set, main_head, now, a.hold, merged)
     for c in cands:
         c['rel'] = os.path.relpath(c['path'], root)
@@ -492,7 +640,26 @@ def build(a, root, rq, now):
         for c in cands:
             if c['rule'] == 'delete' and not c['why'].startswith('merged work'):
                 c['rule'], c['why'] = 'kept: not selected', c['why'] + ' (left out by --merged-only)'
+    apply_cap(cands, root, a.cap_mb, a.cap_items, a.cap_share)
     return cands
+
+
+def apply_cap(cands, root, cap_mb, cap_items, cap_share=CAP_SHARE):
+    """A bug must not wipe a lot in one night: the oldest items go first up to the cap, the rest wait for the next
+    run, and a list over CAP_SHARE of the whole folder is refused."""
+    dele = sorted((c for c in cands if c['rule'] == 'delete'), key=lambda c: c['mtime'] or 0)
+    total = sum(c['bytes'] for c in dele)
+    whole = size(root)
+    if whole and total > cap_share * whole:
+        sys.exit('refused: the list would delete %s, over %d%% of the folder (%s). Check the rules before any delete.'
+                 % (mb(total), cap_share * 100, mb(whole)))
+    used, n = 0, 0
+    for c in dele:
+        if n >= cap_items or used + c['bytes'] > cap_mb * 1e6:
+            c['rule'], c['why'] = 'kept: over the nightly cap', c['why'] + ' (next run)'
+            continue
+        used += c['bytes']
+        n += 1
 
 
 def report_of(cands, title, verb, skipped=()):
@@ -591,11 +758,17 @@ def main():
     ap.add_argument('--apply-plan', default=None, help='delete exactly the list in a plan FILE; nothing is recomputed')
     ap.add_argument('--apply', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--cap-mb', type=float, default=CAP_MB, help='delete at most this many MB in one run, oldest first')
+    ap.add_argument('--cap-items', type=int, default=CAP_ITEMS)
+    ap.add_argument('--cap-share', type=float, default=CAP_SHARE, help='refuse a list over this share of the folder')
     a = ap.parse_args()
     if a.apply:
         sys.exit('--apply is gone: it computed its own list. Run with --plan FILE, read the list, then --apply-plan FILE.')
     root = os.path.abspath(a.root)
     rq = os.path.abspath(a.rq or os.path.join(root, 'render-queue'))
+    keep = os.path.join(root, 'cleanup', 'keep.txt')   # files threads asked to keep: one path per line, relative to root
+    if os.path.exists(keep):
+        a.hold += [os.path.join(root, l.split('#')[0].strip()) for l in open(keep) if l.split('#')[0].strip()]
     now = time.time()
     global MERGED_GRACE_H
     if a.merged_grace_h is not None:
