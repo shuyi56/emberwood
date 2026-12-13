@@ -1037,6 +1037,128 @@ def rootsettle_stage(rootturn_dir, headmesh, body, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 17 (John 2026-12-13: "Diagnose what is wrong with the pullback once you added the whorl", then "Yes" to making
+# the pullback read the growth field). Measured on r14: low_pony.stage_paths takes each root's place and length from
+# the standard and arcs it over the skin to the tie; the growth direction is not an input (only the exit angle sets
+# the rise). On top ahead of the whorl the paths run 153 deg against growth (median, 100 % over 90), and the lift does
+# not know it: 1.7 mm at 10 mm along for hair brushed with its growth and against it alike (corr -0.09).
+# A hair leaves its follicle along its growth at its exit angle e; the comb then pulls it along the brushed path b.
+# Its leaving angle to b is eps = atan2(sin e, cos e cos alpha), alpha the angle between growth and b on the skin
+# (salon base control reads the same angle: off base 45 deg no lift, half off base 90 moderate, on base 135 maximum;
+# Zoltan, eHair College lesson 5, as in docs/hair/standard-profile.md). Under the comb's and the tie's pull T the hair
+# is an elastica, EI theta'' = T sin theta (Euler; theta from b), whose clamped solution is
+# tan(theta/4) = tan(eps/4) exp(-s/lambda), lambda = sqrt(EI / T): it stands 2 lambda sin(eps/2) off b's line at its
+# root's side and turns tightest at the root, radius lambda / (2 sin(eps/2)) (checked here against a direct
+# integration: residual 1e-8, offset and deficit exact). The natural profile already holds hair brushed with its
+# growth, so only the difference from eps = e is added: 2 lambda (sin(eps/2) - sin(e/2)). The shift is carried down the
+# old path and eased out over ROOTLIFT_MERGE_MM; the length the turn uses comes off the tip.
+ROOTLIFT_LAMBDA_MM = 4.0   # EXPERIMENTAL: sqrt(EI/T), EI = 8e-9 N m2 (Goldstein, Warren & Ball 2012); 4 mm is T = 0.5 mN
+                           # per hair. No measured comb or tie tension: lift scales with it (on base 145 deg: 5.2 mm at 4)
+ROOTLIFT_RUN = 4.0         # TOOL: the turn is drawn over 4 lambda (theta down to 3 deg from 145)
+ROOTLIFT_STEP_MM = 1.0     # TOOL: the turn's step (the root radius at 145 deg is 2.1 mm, under the 2.5 mm rod)
+ROOTLIFT_PATH_MM = 15.0    # TOOL: the brushed path's direction b is read over this run from the root
+ROOTLIFT_MERGE_MM = 45.0   # Iben et al. 2019 via hang_rods: what a set holds
+ROOTLIFT_Z = 0.6           # the cap (as ROOTTURN_Z)
+ROOTLIFT_CLEAR_MM = 0.5    # as ROOTTURN_CLEAR_MM
+
+
+def rootlift_stage(rehang_dir, out, cache, quick):
+    t0 = time.time()
+    Z = np.load(os.path.join(rehang_dir, 'rehang-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    from scipy.spatial import cKDTree
+    r0 = np.array([l[0] for l in lines0])
+    bi = np.where((~front.astype(bool)) & (r0[:, 2] > ROOTLIFT_Z))[0]
+    k = cKDTree(F['P']).query(r0[bi])[1]
+    lam = ROOTLIFT_LAMBDA_MM * MM
+
+    def build():
+        out_l = list(lines0); info = []
+        for q, i in enumerate(bi):
+            L = lines0[i]; nrm = F['N'][k[q]]; e = np.radians(F['exit_deg'][k[q]])
+            g = SF.unit((F['dir'][k[q]] - nrm * (F['dir'][k[q]] @ nrm))[None])[0]
+            s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            j = max(min(int(np.searchsorted(s, ROOTLIFT_PATH_MM * MM)), len(L) - 1), 1)
+            b = L[j] - L[0]; b = SF.unit((b - nrm * (b @ nrm))[None])[0]
+            alpha = np.arccos(np.clip(g @ b, -1, 1))
+            t0_ = np.cos(e) * g + np.sin(e) * nrm
+            eps = np.arccos(np.clip(t0_ @ b, -1, 1))
+            m = SF.unit((t0_ - (t0_ @ b) * b)[None])[0]
+            dH = 2 * lam * (np.sin(eps / 2) - np.sin(e / 2))
+            # the elastica, eps -> 0 along b, and the natural one, e -> 0; the line takes their difference on its path
+            ss = np.arange(0.0, ROOTLIFT_RUN * lam + 1e-12, ROOTLIFT_STEP_MM * MM)
+            th = 4 * np.arctan(np.tan(eps / 4) * np.exp(-ss / lam))
+            thn = 4 * np.arctan(np.tan(e / 4) * np.exp(-ss / lam))
+            seg = np.diff(ss)[:, None]
+            el = np.r_[np.zeros((1, 3)), np.cumsum(seg * 0.5 * ((np.cos(th[1:]) + np.cos(th[:-1]))[:, None] * b
+                                                               + (np.sin(th[1:]) + np.sin(th[:-1]))[:, None] * m), 0)]
+            # the old path's head, resampled at the same steps (its own lie on the skin, the natural lift)
+            old = np.stack([np.interp(ss, s, L[:, c]) for c in range(3)], 1)
+            nat_off = np.r_[np.zeros((1, 3)), np.cumsum(seg * 0.5 * ((np.cos(thn[1:]) + np.cos(thn[:-1]))[:, None] * b
+                                                                    + (np.sin(thn[1:]) + np.sin(thn[:-1]))[:, None] * m), 0)]
+            head = old + (el - nat_off)
+            D = head[-1] - old[-1]                       # carried down the rest of the old path, eased out
+            jr = int(np.searchsorted(s, ss[-1]))
+            rest = L[jr:]; sr = s[jr:] - ss[-1]
+            body = rest + D[None] * (1 - BF_sm(0.0, ROOTLIFT_MERGE_MM * MM, sr))[:, None]
+            deficit = 2 * lam * ((1 - np.cos(eps / 2)) - (1 - np.cos(e / 2)))
+            sb = ss[-1] + np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.r_[head[-1:], body], axis=0), axis=1))][1:]
+            keepb = sb <= s[-1] - max(deficit, 0)
+            out_l[i] = np.r_[head, body[keepb]]
+            info.append((i, np.degrees(alpha), np.degrees(eps), dH / MM, np.degrees(e)))
+        return out_l, np.array(info)
+    lines, info = SC.cached(cache, 'rootlift', (SC.arr_key(X, n), ROOTLIFT_LAMBDA_MM, ROOTLIFT_RUN, ROOTLIFT_STEP_MM, ROOTLIFT_PATH_MM,
+                                                ROOTLIFT_MERGE_MM, ROOTLIFT_Z, SC.fn_key(rootlift_stage)), build)
+    sdf = glob_sdf(cache)
+    if sdf is not None:
+        lines = SC.cached(cache, 'rootlift-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
+                                                      ROOTLIFT_CLEAR_MM, SC.fn_key(keep_out)),
+                          lambda: keep_out(lines, list(bi), sdf, clear_mm=ROOTLIFT_CLEAR_MM, iters=6, upto=40))
+    alpha, eps, dH = info[:, 1], info[:, 2], info[:, 3]
+
+    def h_at(LL, mm):
+        out_ = []
+        for i in bi:
+            l = LL[i]; s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+            j = min(int(np.searchsorted(s, mm * MM)), len(l) - 1)
+            out_.append(-surf.depth(l[j:j + 1])[0] / MM)
+        return np.array(out_)
+    G = dict(lifted=int(len(bi)), lambda_mm=ROOTLIFT_LAMBDA_MM,
+             leaving_angle_deg_p10_p50_p90=np.round(np.percentile(eps, [10, 50, 90]), 1).tolist(),
+             added_lift_mm_p10_p50_p90_max=np.round(np.percentile(dH, [10, 50, 90, 100]), 2).tolist())
+    for mm in (5, 10, 20, 40):
+        h0, h1 = h_at(lines0, mm), h_at(lines, mm)
+        G['height_at_%d_mm' % mm] = {}
+        for lab, msk in (('with growth (<45)', alpha < 45), ('across (45-135)', (alpha >= 45) & (alpha < 135)), ('against (>135)', alpha >= 135)):
+            G['height_at_%d_mm' % mm][lab] = [round(float(np.median(h0[msk])), 1), round(float(np.median(h1[msk])), 1), int(msk.sum())]
+        G['height_at_%d_mm' % mm]['corr_with_alpha_before_after'] = [round(float(np.corrcoef(alpha, h0)[0, 1]), 2), round(float(np.corrcoef(alpha, h1)[0, 1]), 2)]
+    if sdf is not None:
+        from scipy.ndimage import map_coordinates
+        Pn = np.concatenate([lines[i][2:60] for i in bi])
+        d = map_coordinates(sdf['d'].astype(float), ((Pn - sdf['lo']) / sdf['voxel']).T, order=1, mode='nearest')
+        G['nodes_in_skin'] = int((d < 0).sum())
+    R_ = []
+    for i in bi:
+        e_ = np.diff(lines[i][:60], axis=0); ln = np.linalg.norm(e_, axis=1)
+        c = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(c, -1, 1))
+        R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+    R_ = np.array(R_)
+    G['bend_radius_mm_min'] = round(float(R_.min()), 2); G['bends_under_2mm'] = int((R_ < 2).sum())
+    os.makedirs(out, exist_ok=True)
+    G['cuts'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts.png'), 'r17: the pullback lifted by its angle to the growth (elastica)')
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'rootlift.json'), 'w'), indent=1, default=float)
+    lm = np.zeros(len(n), bool); lm[bi] = True
+    np.savez_compressed(os.path.join(out, 'rootlift-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), grp=grp, front=front, moved=Z['moved'], lifted=lm,
+                        alpha=np.bincount(bi, alpha, len(n)))
+    print(json.dumps(G, indent=1, default=float))
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -2330,6 +2452,8 @@ def main():
         return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'blend':                   # REHANG_DIR ZIG_DIR OUT --stage blend (band guides grown along the blended field)
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'rootlift':                # REHANG_DIR OUT --stage rootlift (lift by the angle to the growth: tensioned elastica)
+        return rootlift_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootsettle':              # ROOTTURN_DIR OUT --stage rootsettle --headmesh H --body B
         return rootsettle_stage(a[0], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[1],
                                 a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
