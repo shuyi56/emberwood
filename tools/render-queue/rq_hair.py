@@ -41,6 +41,7 @@ The band (hair_baseline.json beside this file): each limit is the worst approved
 flow check's; one approved style far worse than the rest on a metric (over 3x) is listed as an outlier instead.
 Nothing blocks. The settled points are cached (the fold cache rule: keyed on the strands, colliders and solver
 settings), and so is each style's whole result."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import hashlib
 import json
@@ -121,7 +122,7 @@ def load_style(path):
 def load_world(path):
     d = json.load(gzip.open(path))
     return {'head': np.array(d['head']['p'], float).reshape(-1, 3), 'head_n': np.array(d['head']['n'], float).reshape(-1, 3),
-            'bodies': d['bodies']}
+            'bodies': MQ.bodies(path)}      # (the creator export's drapes, with the one mannequin's table)
 
 
 # ---------------------------------------------------------------------------------------------------- the head

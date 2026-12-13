@@ -47,6 +47,7 @@ What is new against the old Warden asset (creator_asset.py from groom.py's guide
    smooth lines of the locks within one section's width of it and its own lock's wave (hang_locks), a lock is not
    drawn tighter toward its tip, and it flattens as it falls. Gauged by curtain_gauge.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import json
 import math
@@ -574,7 +575,7 @@ def main():
     rep = {}
     surf = SF.Surface(SF.load_head(head))
     F = SF.build(surf)
-    bodies = json.load(gzip.open(head))['bodies']
+    bodies = MQ.bodies(head)
     body = GR.character_body(bodies['warden'], bodies['mannequin'])
     coll, depth = colliders(surf, body)
     gain = opt('--rest-gain', REST_GAIN)

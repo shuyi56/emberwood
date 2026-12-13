@@ -7,6 +7,7 @@ BANGS_DIR is a bangs_flow.py output folder (bangs-lines.npz). Clay by default (f
 rule); --mode full renders the hair in colour (render.py's tone and melanin) on the same cameras, to files ending -full.
 --noise SCALE runs the noising round (noise_round.py) over the fibres first, at SCALE times its draft amounts.
 --before puts the old render's clay close-ups beside the new ones on the same cameras."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import os, sys, json, gzip
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,7 +51,7 @@ def main():
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
     surf = B['surf']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     row = []
     for az in (0, 45, 90, 135, 180):
         cv = RD.Canvas(size, az)

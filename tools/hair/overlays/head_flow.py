@@ -2,6 +2,7 @@
 Every line from its root to where it leaves the head (the bangs to their ends), nothing below. Four panels: front, side
 (face left), above (face down the page), back. Only the half of the head facing the viewer is drawn. Skull grey; the dot
 is the root; fringe orange, face framing magenta, front fall blue, back fall green."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, os, json, gzip, hashlib, numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import scalp_field as SF, photo_waves as PW, wavy_flow as WF
@@ -16,7 +17,7 @@ for a_ in sys.argv:
 BLUE_ONLY = '--blue-only' in sys.argv; SOLID = '--solid' in sys.argv; FRINGE_BLUE = PW.FRINGE_FROM_BLUE
 pts = SF.load_head(head)
 surf, F = PW._cached(cache, 'head', (hk, md5(SF.__file__)), lambda: (lambda sf: (sf, SF.build(sf)))(SF.Surface(pts)))
-coll, depth = WF.colliders(surf, json.load(gzip.open(head))['bodies']['mannequin'])
+coll, depth = WF.colliders(surf, MQ.body_table())
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=lambda *a: print(*[str(v)[:400] for v in a]) if '_flow' in str(a[0]) else None)
 L, B, H = Fd['line'], Fd['basin'], Fd['release']
 col = {0: (235, 130, 20), 1: (215, 50, 160), 2: (40, 110, 230), 3: (30, 160, 80), -1: (120, 120, 120)}

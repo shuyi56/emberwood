@@ -24,6 +24,7 @@ Sources:
   Coverage: each drawn child stands for (hairs / children) real hairs of 80 um; its alpha in a pixel is the share of
   the pixel those hairs cover, so the hair's density on screen comes from the budget, not a slider.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import json
 import math
 import os
@@ -619,7 +620,7 @@ def main():
     F = SF.build(surf)
     global SCALP_F
     SCALP_F = F
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     Gm = dict(np.load(os.path.join(gdir, 'groom.npz')))
     paths, share = grow_children(F, Gm, nch)
     total = float(Gm['total']) if 'total' in Gm else float(Gm['n_hairs'].sum())

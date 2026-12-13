@@ -24,6 +24,7 @@ Every size is derived, not drawn:
     offset to the side, how far its back stands behind the back of the head.
 Flags: SOURCED (a cited number), MEASURED (from the reference), DERIVED (from those), EXPERIMENTAL (no source yet).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse
 import gzip
 import json
@@ -727,7 +728,7 @@ def main():
     R = json.load(open(a.ratios))
     t0 = time.time()
     cloud = SF.load_head(a.head)
-    body = json.load(gzip.open(a.head))['bodies']['mannequin']
+    body = MQ.body_table()
     hk = SC.arr_key(cloud)
     surf = SF.Surface(cloud)
     nrm = np.array(json.load(gzip.open(a.head))['head']['n'], float).reshape(-1, 3)

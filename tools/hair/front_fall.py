@@ -3,6 +3,7 @@ roots again"). grav3's front hair took the crown's blow-dry lift (22 mm at 75 de
 the part, ran flat 20 mm off the skin and turned down at 40 mm. The photo leaves the part 6 deg below level and curves
 down steadily (22, 32, 48, 65 deg at 25 mm steps). Re-solve the same roots of the front section with a low lift that is
 given up down the strand, graded by depth back from the hairline so the volume steps nowhere."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, os, json, gzip, time
 sys.path.insert(0, '/home/user/emberwood/tools/hair')
 import numpy as np
@@ -64,7 +65,7 @@ N = max(p[1].shape[1] for p in parts)
 order = np.concatenate([p[0] for p in parts])
 X0 = np.concatenate([np.pad(p[1], ((0, 0), (0, N - p[1].shape[1]), (0, 0)), mode='edge') for p in parts])
 nb = np.concatenate([p[2] for p in parts])
-body = json.load(gzip.open(head))['bodies']['mannequin']
+body = MQ.body_table()
 hsdf = LH.body_sdf(B['surf'], body, L + '/stages', SC.arr_key(B['surf'].u, B['surf'].r))
 Lp = dict(LH.LOOSE, seg_mm=PL.NAT_SEG_MM)
 arc = np.arange(X0.shape[1])[None] * sg * np.ones((len(nb), 1))
