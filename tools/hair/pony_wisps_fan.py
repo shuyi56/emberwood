@@ -7,6 +7,9 @@ import numpy as np, pickle, glob
 from scipy.spatial import cKDTree
 from scipy import ndimage as ndi
 MM=1/219
+import os
+PH1=float(os.environ.get('PH1', str(np.pi / 2)))   # the sweep's best: second crest 13.7 mm out (0: 11.1, pi: 9.1)
+CREST=[]
 S=np.load('/tmp/lp/w4/settled.npz');m=np.load('/tmp/lp/w2/wisps.npy');n=S['n'];o=np.r_[0,np.cumsum(n)]
 D=np.load('/tmp/lp/bl/w2mix.npz');P=D['P'];nc=D['n'];oc=np.r_[0,np.cumsum(nc)]
 T=np.load('/tmp/lp/tie1/tie.npz'); c=T['c']; ax=T['ax']
@@ -44,18 +47,22 @@ for wi,(g,dep) in enumerate(zip(src,(30,50,70))):
     for i_ in range(1,len(arc)):
         k_=ph[i_-1]/(2*np.pi); ph[i_]=ph[i_-1]+2*np.pi*(arc[i_]-arc[i_-1])/(45*MM*PHI**k_)
     rr=12*MM*PHI**(-ph/(2*np.pi))*ramp
-    # John: "let the two strands seen on the front reflect one another" (the pair beside the jaw): the second wisp
-    # curls the other way (its phase reversed), so the two swing as mirror images across the line between them
-    if wi == 1: ph = -ph + np.pi
+    # John: "go back ... change the phase so you see the second crest": the second wisp's curl turned by PH1 so its
+    # second crest swings outward, side-on to the front camera (PH1 chosen by sweep: the largest outward reach of the
+    # second turn in x)
+    if wi == 1: ph = ph + PH1
     Q=C+rr[:,None]*(np.cos(ph)[:,None]*b2+np.sin(ph)[:,None]*nr)+rr[:,None]*nr
     for _ in range(6):
         dv=at(dg,Q); gg=np.stack([at(gr[k],Q) for k in range(3)],1); gg/=np.linalg.norm(gg,axis=1)[:,None]+1e-12
         push=np.maximum(1.5*MM-dv,0); push[0]=0; Q=Q+gg*push[:,None]
+    if wi == 1:
+        k2=(ph-ph[0]>=2*np.pi)&(ph-ph[0]<4*np.pi); dx=(Q[k2]-C[k2])[:,0]*-1     # outward is -x on this side
+        CREST.append(round(float(dx.max()/MM),1))
     q=resample(Q,2.5*MM); rep.append((int(g),dep,round(len(q)*2.5)))
     for _ in range(25):
         a=rng.uniform(0,2*np.pi); rad=2.0*MM*np.sqrt(rng.uniform())
         off=np.array([np.cos(a)*rad,0.0,np.sin(a)*rad]); t=np.linspace(0,1,len(q))[:,None]
         hh=q+off*(1-0.6*t)+rng.normal(0,0.4*MM,3)*np.sin(np.pi*t*rng.uniform(1,3)); cut=max(int(len(hh)*(1-rng.uniform(0,0.06))),4)
         parts.append(hh[:cut]); nn.append(cut); parts.append(hh[:cut]*np.array([-1,1,1.0])); nn.append(cut)
-print('wisp, depth on tail mm, length mm:', rep)
-np.savez_compressed('/tmp/lp/bl/w14fix.npz',P=np.concatenate(parts),n=np.array(nn))
+print('wisp, depth on tail mm, length mm:', rep, 'second crest outward mm:', CREST)
+np.savez_compressed(os.environ.get('OUT','/tmp/lp/bl/w15fix.npz'),P=np.concatenate(parts),n=np.array(nn))
