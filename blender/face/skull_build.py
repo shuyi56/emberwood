@@ -56,6 +56,7 @@ ap.add_argument('--size', type=int, default=900)
 ap.add_argument('--samples', type=int, default=24)
 ap.add_argument('--cache', default=None)
 ap.add_argument('--colour', action='store_true', help='with --skin: the colour pass (creator skin paint, lip red on our outline, the Warden violet iris)')
+ap.add_argument('--sclera-tint-gain', type=float, default=None, help='the white\'s background tint alone this many times (default: the same as --sclera-gain); EXPERIMENTAL 1 keeps the photo\'s tint and darkens only the vessels')
 ap.add_argument('--sclera-gain', type=float, default=3.0, help='the white\'s reds (tint and vessels) this many times stronger than measured from the photo, in CIELAB (John 2026-12-12: 3 as the default; 1 = as measured)')
 ap.add_argument('--no-skin-density', action='store_true', help='the creator\'s bare paint as it is, without the regional red and blue correction (skin_density.py)')
 ap.add_argument('--only', default=None, help='comma-separated view names: draw only these (a cheap crop instead of the whole quick set)')
@@ -284,7 +285,7 @@ def sclera_material():
     cached on disk, read through each ball's own uv (set_sclera_uv: the chart about the gaze axis, nose to +u)"""
     tex, hit = STX.cached(CACHE); n = tex['albedo'].shape[0]
     print('skull_build: sclera texture', 'cached' if hit else 'built', flush=True)
-    if args.sclera_gain != 1.0: tex = dict(tex, albedo=STX.gain(tex['albedo'], args.sclera_gain))
+    if args.sclera_gain != 1.0 or args.sclera_tint_gain not in (None, 1.0): tex = dict(tex, albedo=STX.gain(tex['albedo'], args.sclera_gain, args.sclera_tint_gain))
     im = bpy.data.images.new('sclera albedo', n, n, float_buffer=True); im.colorspace_settings.name = 'Non-Color'
     im.pixels.foreach_set(np.concatenate([tex['albedo'], np.ones((n, n, 1), np.float32)], -1).astype(np.float32).ravel()); im.pack()
     m = bpy.data.materials.new('sclera'); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; bs = N.get('Principled BSDF')
@@ -340,6 +341,7 @@ def scene(bone, eye, skin=None, colour=False):
         ob = mesh_object('skin', to_b(skin['V'] + SHIFT), skin['F'])
         if colour:
             pc = np.asarray(skin['col'], float); pc = pc / 255.0 if pc.max() > 1.5 else pc
+            rs = {}; pc = SKD.despeckle(skin['V'], skin['F'], pc, TS.eyeballs(SL.landmarks()[0])[1], rs); print('skull_build: skin specks cleared', rs.get('specks'), flush=True)      # (smooth skin only, John 2026-12-11)
             if not args.no_skin_density:      # (the regional reds and blues moved to the measured differences: skin_density.py, John 2026-12-12)
                 pc, _ = SKD.correct(np.asarray(skin['V'], float), pc, TS.eyeballs(SL.landmarks()[0])[1]); print('skull_build: skin density corrected', flush=True)
             set_vcol(ob, lin(pc)); ob.data.materials.append(vcol_material('skin paint', 0.55, sss=0.15))      # (the creator's bare skin paint, subsurface 0.15)

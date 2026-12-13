@@ -84,3 +84,37 @@ def correct(V, col, ec, report=None):
     d = num / den[:, None]
     if report is not None: report.update(before={k: [round(float(v), 1) for v in m[k]] for k in REGIONS}, shift={k: [round(v, 1) for v in shift[k]] for k in REGIONS})
     return unlab(Lb + d), d
+
+
+# Specks: John's standing rule for Blender renders is smooth skin only, with no makeup or dirt (2026-12-11). The creator's
+# bare paint holds a few small dark marks (the nose bridge and one side of the nose, render 488). A speck here is a patch
+# of vertices darker than the median luminance within SPECK_R by more than SPECK_DL, whose connected patch spans less than
+# SPECK_SPAN; the features that are small and dark by design (the eyes and lids, the lip line, the brow band) are left
+# alone. A speck takes the median colour of its surroundings. Thresholds are a cleanup rule, not a measurement.
+SPECK_R, SPECK_DL, SPECK_SPAN = 3.0, 0.02, 2.0
+
+
+def despeckle(V, F, col, ec, report=None):
+    """col: sRGB 0..1 per vertex. Returns the paint with small isolated dark marks replaced by their surroundings' median"""
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    V = np.asarray(V, float); F = np.asarray(F); col = np.asarray(col, float)
+    Y = col @ np.array([0.2126, 0.7152, 0.0722]); nb = cKDTree(V).query_ball_point(V, SPECK_R)
+    med = np.array([np.median(Y[j]) for j in nb]); fl = Y < med - SPECK_DL
+    P = frame(V, ec)
+    keep = (np.linalg.norm(P, axis=1) < 18.0) \
+        | ((np.abs(P[:, 0] + 30.6) < 24.0) & (P[:, 1] > -80.0) & (P[:, 1] < -52.0)) \
+        | ((P[:, 1] > 12.0) & (P[:, 1] < 32.0) & (np.abs(P[:, 0]) < 22.0))
+    fl &= ~keep
+    e = np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]; e = e[fl[e[:, 0]] & fl[e[:, 1]]]
+    _, lab_ = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(V),) * 2), directed=False)
+    ids = np.where(fl)[0]; out = col.copy(); n = 0
+    for l in np.unique(lab_[ids]):
+        m = ids[lab_[ids] == l]
+        if len(m) > 1 and np.ptp(V[m], axis=0).max() >= SPECK_SPAN: continue
+        for i in m:
+            j = [k for k in nb[i] if not fl[k]]
+            if j: out[i] = np.median(col[j], axis=0); n += 1
+    if report is not None: report.update(specks=int(n))
+    return out

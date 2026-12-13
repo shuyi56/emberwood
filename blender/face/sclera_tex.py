@@ -154,12 +154,14 @@ def build(p=None):
     return dict(albedo=col.astype(np.float32), vessels=v, segments=len(segs))
 
 
-def gain(albedo, g):
-    """a check view: every departure from the plain white (the tint and the vessels) made g times as strong in CIELAB, away
-    from the limbal ring (left as built)"""
+def gain(albedo, g, g_tint=None):
+    """a check view: every departure from the plain white made stronger in CIELAB, away from the limbal ring (left as
+    built): the vessels g times and the background tint g_tint times (g when not given)"""
     X, Y, th, ph = chart(); lim = math.asin(LIMBUS_R / R); m = np.clip((th - lim - np.radians(3)) / np.radians(2), 0, 1)
-    L0, a0, b0 = lin2lab(srgb2lin(np.array(BASE))); L, a, b = lin2lab(albedo.astype(float))
-    out = lab2lin(L0 + g * (L - L0) * m + (L - L0) * (1 - m), a0 + g * (a - a0) * m + (a - a0) * (1 - m), b0 + g * (b - b0) * m + (b - b0) * (1 - m))
+    gt = g if g_tint is None else g_tint
+    L0, a0, b0 = lin2lab(srgb2lin(np.array(BASE))); L, a, b = lin2lab(albedo.astype(float)); Lt, at, bt = tint(th, ph)
+    f = lambda v, v0, vt: v0 + (gt * (vt - v0) + g * (v - vt)) * m + (v - v0) * (1 - m)
+    out = lab2lin(f(L, L0, Lt), f(a, a0, at), f(b, b0, bt))
     return np.clip(out, 0, 1).astype(np.float32)
 
 
