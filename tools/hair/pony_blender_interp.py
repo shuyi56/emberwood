@@ -31,6 +31,9 @@ res = {}
 for name, V in variants.items():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     gg, cg = grouping(V['groups'])
+    if V.get('wisps'):                    # released wisps (pony_wisps.py) are their own group: no child blends a wisp with band hair
+        wm = np.load(V['wisps']); k = int(gg.max()) + 1; gg = gg.copy(); gg[wm] = k
+        _, j = kd.query(croots); cg = np.where(wm[j], k, cg)
     cu = bpy.data.hair_curves.new('guides'); cu.add_curves(list(map(int, n)))
     cu.attributes['position'].data.foreach_set('vector', (X * M).astype(np.float32).ravel())
     a = cu.attributes.new('grp', 'INT', 'CURVE'); a.data.foreach_set('value', gg.astype(np.int32))
