@@ -27,7 +27,7 @@ def resample(p,seg):
 rng=np.random.default_rng(5); parts=[];nn=[]; rep=[]
 for cc in range(len(nc)):
     if not m[j[cc]]: parts.append(P[oc[cc]:oc[cc+1]]); nn.append(nc[cc])
-for g,dep in zip(src,(30,50,70)):
+for wi,(g,dep) in enumerate(zip(src,(30,50,70))):
     path=S['X'][o[g]:o[g+1]]; r=path[0]; t0=path[4]-path[0]; t0/=np.linalg.norm(t0)
     e=edge(dep,-1); e2=edge(dep+10,-1); t1=e2-e; t1/=np.linalg.norm(t1)
     e=e+np.array([-1.5*MM,0,0])                                   # just outside the tail's edge
@@ -44,6 +44,9 @@ for g,dep in zip(src,(30,50,70)):
     for i_ in range(1,len(arc)):
         k_=ph[i_-1]/(2*np.pi); ph[i_]=ph[i_-1]+2*np.pi*(arc[i_]-arc[i_-1])/(45*MM*PHI**k_)
     rr=12*MM*PHI**(-ph/(2*np.pi))*ramp
+    # John: "let the two strands seen on the front reflect one another" (the pair beside the jaw): the second wisp
+    # curls the other way (its phase reversed), so the two swing as mirror images across the line between them
+    if wi == 1: ph = -ph + np.pi
     Q=C+rr[:,None]*(np.cos(ph)[:,None]*b2+np.sin(ph)[:,None]*nr)+rr[:,None]*nr
     for _ in range(6):
         dv=at(dg,Q); gg=np.stack([at(gr[k],Q) for k in range(3)],1); gg/=np.linalg.norm(gg,axis=1)[:,None]+1e-12
@@ -55,4 +58,4 @@ for g,dep in zip(src,(30,50,70)):
         hh=q+off*(1-0.6*t)+rng.normal(0,0.4*MM,3)*np.sin(np.pi*t*rng.uniform(1,3)); cut=max(int(len(hh)*(1-rng.uniform(0,0.06))),4)
         parts.append(hh[:cut]); nn.append(cut); parts.append(hh[:cut]*np.array([-1,1,1.0])); nn.append(cut)
 print('wisp, depth on tail mm, length mm:', rep)
-np.savez_compressed('/tmp/lp/bl/w13fix.npz',P=np.concatenate(parts),n=np.array(nn))
+np.savez_compressed('/tmp/lp/bl/w14fix.npz',P=np.concatenate(parts),n=np.array(nn))
