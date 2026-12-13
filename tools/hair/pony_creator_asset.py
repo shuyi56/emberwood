@@ -65,6 +65,10 @@ BODY_SDF = os.environ.get('BODY_SDF', '')   # the hang's body SDF (HH; head, nec
 SHADOW_K = 8.0           # DRAFT: penumbra sharpness (Quilez 2010 uses 8 to 32)
 THIN_TOL_MM = float(os.environ.get('THIN_TOL_MM', '0.1'))   # DRAFT: shape kept within this (0: no thinning)
 THIN_MAX_MM = 12.0       # DRAFT: no two kept points further apart
+SPLIT = os.environ.get('SPLIT', '1') == '1'
+BLENDER_LIKE = os.environ.get('BLENDER_LIKE', '1') == '1'   # the inner layer as Blender draws it: real hairs only
+CAP_OWN = os.environ.get('CAP_OWN', '1') == '1'
+CAP_REACH_MM = 4.0       # DRAFT: a cap triangle is kept within this of a root (roots 1.2 mm apart; the hairline fades over cap_fade_mm 3)
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
@@ -265,6 +269,35 @@ def main():
             iso = np.maximum(iso, LOCK_EDGE * edge)
             print('lock edges: %d sections, %.0f%% of points at the edge (> 0.5)' % (len(uk), 100 * (edge > 0.5).mean()))
         sleek = (1 - sm(0.0, TAIL_BLEND_MM, s_mm)) * (sid < ns - WISP_CURVES)
+        # split at the tie (John 2026-12-13, "fix shading of inner layer as well"): the page marks each drawn strand
+        # inner or top as a whole, and a pony hair runs over the head and then down the tail, where it may lie at a
+        # different depth. Picked on the whole hair, the tail decided: hairs mostly in the tail were 69% inner, hairs
+        # mostly on the head 14%, so the head was one thin top layer. Each hair is drawn as two strands, the head part
+        # and the tail part (sharing the point at the tie, under the cord), each part ranked by its own depth.
+        if SPLIT:
+            o_ = np.r_[0, np.cumsum(counts)]; idx = []; part = []; owner = []
+            for i in range(ns):
+                a_, b_ = o_[i], o_[i + 1]
+                k = np.where(s_mm[a_:b_] > 0)[0]
+                k = int(k[0]) if (i < ns - WISP_CURVES and len(k) and 2 <= k[0] <= b_ - a_ - 2) else 0
+                if k:
+                    idx += [np.arange(a_, a_ + k + 1), np.arange(a_ + k, b_)]; part += [0, 1]; owner += [i, i]
+                else:
+                    idx.append(np.arange(a_, b_)); part.append(0 if s_mm[b_ - 1] <= 0 else 1); owner.append(i)
+            J = np.concatenate(idx); owner = np.array(owner); part = np.array(part)
+            counts = np.array([len(x) for x in idx])
+            P, dsh, occ, outv, iso, sleek = P[J], dsh[J], occ[J], outv[J], iso[J], sleek[J]
+            lock, clump = lock[owner], clump[owner]
+            wisp = owner >= ns - WISP_CURVES
+            dep = np.array([np.median(x) for x in np.split(dsh, np.cumsum(counts)[:-1])])
+            tier = np.zeros(len(counts), 'u1')
+            for pt in (0, 1):
+                m_ = np.where((part == pt) & ~wisp)[0]
+                tier[m_[np.argsort(dep[m_])[:int(MID_SHARE * len(m_))]]] = 1
+            ns2 = len(counts)
+            print('split at the tie: %d hairs -> %d strands; inner layer: head parts %.2f, tail parts %.2f' % (
+                ns, ns2, tier[(part == 0) & ~wisp].mean(), tier[(part == 1) & ~wisp].mean()))
+            st.update(n=int(ns2), counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'))
         # thinning (John 2026-12-13, "reduce the size of face creator, what ballooned it"): the page was 60.6 MB, 54.7 MB
         # of it this asset, 2.55M points every 3 mm with 10 bytes each. The page draws a hair as straight segments
         # between its points, so a point is needed only where the hair bends: each hair keeps the points that hold its
@@ -291,9 +324,49 @@ def main():
                     sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, cap_shade=BCA.LOOK_CAP_SHADE,
                     lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.05 if RIBBON else 0.1,
                     twist=RIBBON_TWIST if RIBBON else 0.7, light_floor=LIGHT_FLOOR,
-                    subpixel=os.environ.get('SUBPX', '1') == '1', hair_bsdf=os.environ.get('HAIR_BSDF', '1') == '1')   # true-width hairs and Marschner lobes (hair-fidelity.js)
+                    subpixel=os.environ.get('SUBPX', '1') == '1', hair_bsdf=os.environ.get('HAIR_BSDF', '0') == '1')   # (John 2026-12-13: "go back to old shader")   # true-width hairs and Marschner lobes (hair-fidelity.js)
+    # the inner layer as Blender renders it (John 2026-12-13, "solve the inner layer properly, render what blender
+    # does"). Section cuts of this groom over the creator scalp: the head hair is a volume, not a sheet, 1.5 mm (p10)
+    # to 9-13 mm (p90-p99) above the skin at the occiput and behind the ear, median 4-5 mm; at the crown 1 to 4 mm.
+    # So the inner hairs are already there, at their own depths. Blender draws each one where it lies, hidden by the
+    # hairs in front (depth test) and darkened by the hair between it and each lamp (its path tracer; here the deep
+    # opacity bake, hair_light.py, and the depth shade, hair_depth.py) and nothing else. The page's own stand-ins for
+    # an inner layer are turned off: the mid tier (strands drawn 1.5x wider and pushed 1 mm in), the coverage layer
+    # (every strand drawn again 2.8 mm in, 1.8x wider, solid) and the scalp cap (Blender has no cap: under the hair
+    # is the skin).
+    if BLENDER_LIKE and '--bare' not in a:
+        nst = len(np.frombuffer(base64.b64decode(st['counts']), '<u2'))
+        st['tier'] = b64(np.zeros(nst, 'u1'), 'u1')
+        st['nocover'] = b64(np.ones(nst, 'u1'), 'u1')
+        for k in ('shell_hair', 'cap_streak', 'cap_band'):
+            look.pop(k, None)
+        print('blender-like: no mid tier, no coverage layer, no cap')
     rep['strands'] = st
     rep['cap'] = src['cap']
+    # the pony's own cap (John 2026-12-13, "normal maps are wrong for roots"): the borrowed cap is the wavy groom's,
+    # whose hairline is not the pony's, so it showed as a bare brown patch at the temple and left skin between the
+    # pony's roots elsewhere (76 roots per cm2 drawn against about 160 on a real scalp, Lin & Sinclair 2020: at
+    # 0.08 mm a hair combed flat covers about 60% of the scalp around its root). The cap is the scalp under the
+    # hair in the hair's own base tone, as the creator's other grooms have it (cards.py scalp-cap, the hair shell of
+    # bangs_creator_asset.py): here the borrowed cap's triangles that lie within CAP_REACH_MM of a pony root, so its
+    # edge is the pony's own hairline, with each vertex's place round the tie (cap.flow) so the page paints its
+    # streaks running to the tie, and the shell drawn as hair (look.shell_hair).
+    if CAP_OWN and not BLENDER_LIKE and '--bare' not in a:
+        Fc = np.frombuffer(base64.b64decode(src['cap']['idx']), '<u4').reshape(-1, 3)
+        roots0 = np.array([p[0] for p in keep])
+        dmin = cKDTree(roots0).query(V[Fc].mean(1))[0]
+        F2 = Fc[dmin < CAP_REACH_MM * MM]
+        used = np.unique(F2); remap = -np.ones(len(V), np.int64); remap[used] = np.arange(len(used))
+        V2 = V[used].astype('<f4'); F2 = remap[F2].astype('<u4')
+        e1 = np.cross(ax, [0.0, 1.0, 0.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(ax, e1)
+        vt = V2.astype(float) - tc; flow = np.c_[vt @ e1, vt @ e2]; flow /= np.maximum(np.linalg.norm(flow, axis=1, keepdims=True), 1e-9)
+        rep['cap'] = dict(pos=b64(V2, '<f4'), idx=b64(F2, '<u4'), flow=b64(flow, '<f4'))
+        print('own cap: %d of %d triangles within %.0f mm of a root' % (len(F2), len(Fc), CAP_REACH_MM))
+        import bangs_creator_asset as BCA
+        look.update(shell_hair=1.0, shell_shade=1.1, shell_ao=0.15, shell_pale=0.25, shell_spec2=0.2, shell_spec_root_mm=30.0,
+                    cap_streak=BCA.LOOK_CAP_STREAK, cap_streak_n=BCA.LOOK_CAP_STREAK_N, cap_band=BCA.LOOK_CAP_BAND, cap_band_n=40)
+    if BLENDER_LIKE and '--bare' not in a:
+        rep['cap'] = dict(pos=b64(np.zeros((0, 3), '<f4'), '<f4'), idx=b64(np.zeros((0,), '<u4'), '<u4'))
     rep['look'] = look
     rep['tie'] = dict(c=[float(x) for x in tc], t=[float(x) for x in ax], r=r_hair, fit='hair')
     rep['source'] = dict(hair=os.path.abspath(hair), tie=os.path.abspath(tie), cap=os.path.abspath(capsrc))
