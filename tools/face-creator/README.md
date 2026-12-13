@@ -1,54 +1,48 @@
 # The Face Creator
 
-`face-creator.html` is the live Face Creator as it stands in the project files (`face-creator/face-creator.html`),
-snapshotted on 2026-11-21 with all of the recent face work in it. Open it in a browser; it loads three.js 0.160.0 from
-jsdelivr. `main.js` is the same module body without the page's first part (imports, eye constants, sclera), the file
-the `apply-*.py` scripts edit and the body viewer is rebuilt from.
+`face-creator.html` is the Face Creator built around the Blender head (John 2026-12-11: "unify everything, blender is the
+single source of truth, build it first then derive and map"; "rebuild face creator model around this new model";
+"delete everything old so you dont get tripped up"). Open it in a browser; it loads three.js 0.160.0 from jsdelivr.
 
-What the snapshot holds, oldest first:
+## How the page is built
 
-| Change | Where it came from | Re-apply |
-| --- | --- | --- |
-| Eye sockets carved into the head, a round eyeball set in each | eye sockets thread, PR #71 (`orbit.js`, `blender/shared/orbit.py`) | in the snapshot |
-| Layered lips: smooth pink under layer, rougher top coat with lip lines | lips thread (`blender/base/female.py`, `skin_layers.py`) | `apply-lip-layers.py` |
-| Nose rebuilt (hybrid head grid of 93k vertices, 300 columns round the head, nose u1, new lights) | nose thread | in the snapshot |
-| Creamy eye whites | lips thread | `apply-sclera-milk.py` |
-| Eye-white vessels rooted at the corners, five trunks fanned per corner | lips thread | `apply-sclera-veins.py` |
-| Pores in the skin's layers: 64/cm2 at 0.16 mm2 (Flament 2015), per-colour diffuse normals, occlusion not paint | pores thread | `apply-pores.py` (on `face-creator.html` or `main.js`) |
-| Face flow: the bridge's side walls run out into the cheeks and the inner corners (slope 2.0 to 1.2-1.28, crest wider at the radix, the upper wall turning back at 8 mm, not 5.5), and the bridge sinks into the glabella above the radix; tip, wings and nostrils unchanged | face flow thread (`docs/faces/face-flow.md`) | `apply-face-flow.py` |
-| Brow arc: the brows thicker (10 mm at the head) and curved round the eye on Park 2017's heights (peak over the lateral limbus), the brow ridge following them, the socket carved under the arc inside the skin field so the nose's side wall runs on into it along the eye's curve | face flow thread (`docs/faces/face-flow.md` section 7) | `apply-brow-arc.py` |
+    ./build_page.sh                        # the page, from the table in blender-head/
+    ./build_page.sh GUIDE_FACE.npz         # first rewrite the table from a new Blender build
 
-The grid code indexes the head through `NS` (columns) and `NR` (rings) everywhere, so the nose's change of column
-count carries through the sockets, the mouth block and the lips without edits. The pores bake on the head's UVs and
-the eye whites live on the eyeballs' own sphere, so neither depends on the grid.
+1. **The base page** is commit `6270139`'s. Its Warden head is the guide head that Blender builds from
+   (`blender/face/data/guide_head_creator.json.gz`): 84,619 skin points, 6,543 per eyeball and 11,801 per ear, in the
+   same order. Checked: the page's export and the guide agree to 0.000 mm.
+2. **Clean skin** (`apply-clean-skin.py`): no blotch, oil, sunspots, moles or pore mottling by default.
+3. **The Blender head** (`apply-blender-head.py`, table `blender-head/blender_head.json` written by `blender_head.py`):
+   Blender sets the guide head on the skull with one gentle warp through the tissue-depth pegs
+   (`blender/face/guide_face.py`). `blender_head.py` undoes the rigid pose (pitch -6 deg, scale 1.0008 about the eyeball)
+   so only the warp is left, and writes Blender minus the creator's Warden as one offset per vertex (int16, 0.002 mm
+   steps) for the skin, both eyeballs and both ears. The page adds the offsets to every face as the last step of its
+   build, before normals and the baked shade. So the Warden is the Blender head (measured: 0.002 mm median, 0.005 mm
+   max), and every other face is the Blender head plus its own sliders' change from the Warden. A face whose mesh has
+   another vertex count is left as the creator builds it, with a console warning (`blender head: ... not applied`).
+   The setting is `blenderHead` (1 on). The studio light rig is the default (`lightRig: 'studio'`).
 
-One fix was made when combining: the pores' colour-coded check read `bumpMap` in the skin shader without
-`#ifdef USE_BUMPMAP`. three.js declares that sampler only when the material has a bump map
-(`bumpmap_pars_fragment`), and the skin's bump texture is attached a few frames after the first compile, so the first
-compile failed ("'bumpMap' : undeclared identifier"). The read is now guarded; the look is unchanged.
+## Blender reads the creator's paint
 
-Two more fixes after combining (`apply-shade-fix.py`, `apply-eye-makeup.py`, each documented in its docstring):
+`export-skin-paint.cjs` writes the creator's skin map (bare: makeup and painted lashes off) and every skin vertex's uv;
+`skin_paint_table.py` reads the map at each uv into `blender/face/data/guide_head_paint.npz`. The Blender head is the
+creator's own mesh, so its paint is the creator's own at each vertex, with no transfer between meshes.
 
-- **The upper lip's dark trapezoid.** The baked cavity shade measured index neighbours 2 and 7 grid steps away, with
-  weights tuned on the old 600-column grid; on the nose's 300-column hybrid grid and the mouth's loops those steps
-  are different distances, so the upper lip and the sides of the nose went dark. It is now measured in world space
-  (area-weighted discs of 0.07 and 0.25 units, the old calibration). The key light's shadow also had a 0.55 mm
-  penumbra; it is now PCF radius 4 (1.5 mm), from the Blender key's size (24 across at about 64).
-- **The Ranger's eye make-up.** A mulberry-brown shadow (#6e4652) opposite her green iris and beside her copper hair,
-  and a tapered plum-brown liner (#3a2228, 0.8 to 2.4 mm at liner 1) with a short wing, as for a round, open eye.
-- **The inner corner of the eye** (`apply-inner-corner.py`, mirrored in `blender/shared/orbit.py`). From 3/4 the near
-  eye showed dark red flesh between the ball and the lids at the inner corner: the lid was held to the face's plane
-  there, so over the inner 4.5 mm its margin stood up to 10 mm off the ball. Toward the inner corner the lid now lies
-  on the ball down to the canthus (lids apposed to the globe; the canthus separated from it only by the small
-  lacrimal lake and the caruncle).
-- **The skin below the inner corner** (`apply-inner-corner-blend.py`, run after `apply-inner-corner.py`; mirrored in
-  `blender/shared/orbit.py`). The inner-corner fix put the ball's depth back into the lid depth, which the corner's
-  narrow 5e hand-over band gave back to the face at once, so below the canthus the lid stepped down beside the nose.
-  The extra depth is now taken at the margin and added to the surface with a fade over 8e, so the skin slopes into the
-  canthus with the lid.
-- **The lid margin** (`apply-lid-margin.py`, mirrored in `blender/shared/orbit.py`; eye shape thread,
-  `docs/faces/eye-shape.md`). The lash line sat at the same point of the front view as the wet line, only further
-  forward, so the margin was a wall running straight back along the camera axis: no width from the front, a thin beak
-  in profile and from below. The lash line is now the wet line pushed out along the ball's normal by the margin's
-  thickness, 2.0 mm (Entokey: about 2 mm), so the margin is a strip square to the ball with a rounded front lip and a
-  sharp back edge on the ball (Gray's Anatomy), and the front view shows it as a band of about 1 mm.
+    node tools/face-creator/export-skin-paint.cjs tools/face-creator/face-creator.html /tmp/paint Warden
+    python3 tools/face-creator/skin_paint_table.py /tmp/paint blender/face/data/guide_head_paint.npz
+
+## What was deleted (2026-12-11)
+
+Everything that shaped the head after commit `6270139` on top of the old procedural head: the lid builder, surround
+solve, caruncle fits, eye-anchored shift, jaw and width tables, sculpt study, reference opening and the face-structure
+folder of tables and scripts, and the Blender side's old route (reference head v32b, tissue_warp's feature rules and
+repairs, the Manchester nose, canthus model, eye build). They are in git history if anything needs to be read back.
+
+## Kept, because other threads use them
+
+`main.js` (the module body other tools port from), `export-hair.cjs`, `dump-face.cjs`, `hair-fidelity.js` and
+`apply-hair-fidelity.py`, `apply-messy-low-bun.py`, `mannequin_light.py`, `face_colorcheck.py`, `eye-curves/` and
+`apply-lash-strands.py` (the eye-views gauge), and the patches the Ranger's Blender face and `blender/shared/orbit.py`
+name (`apply-eye-makeup.py`, `apply-pores.py`, `apply-sclera-*.py`, `apply-shade-fix.py`, `apply-lip-layers.py`,
+`apply-inner-corner*.py`, `apply-lid-margin.py`, `apply-canthus-cusps.py`). None of them is part of this page's build.
