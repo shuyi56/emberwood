@@ -208,58 +208,6 @@ function cardAttributes(P, UV, AO) {
 // vThin = true width / pixel, so many hairs over a pixel average to their real coverage, as Blender's samples do.
 // The coverage layer stays solid: it stands for the hair under the drawn strands. Shots taken at 2x and scaled down (creator_shots.cjs SCALE=2) to average the dither. SUBPX_MIN: DRAFT floor.
 const SUBPX_MIN = 0.08;
-// look.hair_bsdf (John 2026-12-13, "need better shaders"): the hair lit by Marschner's three lobes (Marschner, Jensen,
-// Cammarano, Worley & Hanrahan 2003): R, the white reflection off the cuticle; TT, light through the fibre; TRT, the
-// coloured reflection off its back wall. In the real-time form of Karis 2016 ("Physically Based Hair Shading in
-// Unreal", SIGGRAPH course): longitudinal Gaussians round the half angle shifted by the cuticle tilt, its azimuthal
-// fits for N_R, N_TT and N_TRT, and absorption as the hair's base colour raised to the path length. Blender's
-// Principled Hair BSDF (Chiang, Bitterli, Tappan & Burley 2016) is the same model; its defaults are used here: cuticle
-// tilt (offset) 2 deg, roughness 0.3, IOR 1.55. Longitudinal variance from roughness as Chiang/pbrt:
-// v = (0.726 b + 0.812 b^2 + 3.7 b^20)^2 for R, v/4 for TT, 4v for TRT.
-const BSDF_ALPHA = 2 * Math.PI / 180, BSDF_ROUGH = 0.3, BSDF_IOR = 1.55;
-const BSDF_V = Math.pow(0.726 * BSDF_ROUGH + 0.812 * BSDF_ROUGH ** 2 + 3.7 * BSDF_ROUGH ** 20, 2);
-const BSDF_F0 = ((BSDF_IOR - 1) / (BSDF_IOR + 1)) ** 2;
-const BSDF_KD = 0.7;    // DRAFT: the multiple-scattered light (the standard material's diffuse) kept under the lobes (0.35 left the
-                        // tail grey: in brown hair most of the light seen is scattered many times, Zinke et al. 2008)
-function hairBSDF(cover, look) {
-  const dbg = (look || {}).bsdf_debug || '';   // R, TT, TRT, KD: draw one term alone (a lobe check, not a look)
-  const f = x => x.toFixed(5);
-  const sg = v => f(Math.sqrt(v));
-  return [
-    '#if NUM_DIR_LIGHTS > 0',
-    '{ vec3 hT = normalize( vStrandT ), hV = normalize( vViewPosition ), hAcc = vec3( 0.0 );',
-    '  vec3 hC = clamp( diffuse, vec3( 0.001 ), vec3( 0.999 ) );',
-    '  float hTone = dot( diffuseColor.rgb, vec3( 1.0 ) ) / max( dot( diffuse, vec3( 1.0 ) ), 1e-3 );',
-    '  float sinO = clamp( dot( hV, hT ), -1.0, 1.0 ), thO = asin( sinO );',
-    '  vec3 hVp = hV - sinO * hT; hVp /= max( length( hVp ), 1e-4 );',
-    '  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {',
-    '    vec3 hL = directionalLights[ i ].direction;',
-    '    float sinI = clamp( dot( hL, hT ), -1.0, 1.0 ), thI = asin( sinI ), thH = 0.5 * ( thI + thO ), thD = 0.5 * ( thO - thI ), cD = max( cos( thD ), 1e-3 );',
-    '    vec3 hLp = hL - sinI * hT; hLp /= max( length( hLp ), 1e-4 ); float cP = clamp( dot( hLp, hVp ), -1.0, 1.0 );',
-    '    float mR = exp( -0.5 * pow( thH + ' + f(2 * BSDF_ALPHA) + ', 2.0 ) / ' + f(BSDF_V) + ' ) / ' + f(Math.sqrt(2 * Math.PI * BSDF_V)) + ';',
-    '    float mTT = exp( -0.5 * pow( thH - ' + f(BSDF_ALPHA) + ', 2.0 ) / ' + f(BSDF_V / 4) + ' ) / ' + f(Math.sqrt(2 * Math.PI * BSDF_V / 4)) + ';',
-    '    float mTRT = exp( -0.5 * pow( thH - ' + f(4 * BSDF_ALPHA) + ', 2.0 ) / ' + f(BSDF_V * 4) + ' ) / ' + f(Math.sqrt(2 * Math.PI * BSDF_V * 4)) + ';',
-    // R: Karis N_R = 0.25 cos(phi/2) F(eta, sqrt(0.5 + 0.5 L.V))
-    '    float cH = sqrt( clamp( 0.5 + 0.5 * dot( hL, hV ), 0.0, 1.0 ) ), fR = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - cH, 5.0 );',
-    '    float nR = 0.25 * sqrt( clamp( 0.5 + 0.5 * cP, 0.0, 1.0 ) ) * fR;',
-    // TT: Karis: eta' = 1.19 / cos(thD) + 0.36 cos(thD), a = 1 / eta', h = (1 + a (0.6 - 0.8 cos phi)) cos(phi/2)
-    '    float eP = 1.19 / cD + 0.36 * cD, aP = 1.0 / eP, hTT = ( 1.0 + aP * ( 0.6 - 0.8 * cP ) ) * sqrt( clamp( 0.5 + 0.5 * cP, 0.0, 1.0 ) );',
-    '    float fTT = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - cD * sqrt( clamp( 1.0 - hTT * hTT, 0.0, 1.0 ) ), 5.0 );',
-    '    vec3 tTT = pow( hC, vec3( sqrt( clamp( 1.0 - hTT * hTT * aP * aP, 0.0, 1.0 ) ) / ( 2.0 * cD ) ) );',
-    '    vec3 nTT = ( 1.0 - fTT ) * ( 1.0 - fTT ) * tTT * exp( -3.65 * cP - 3.98 );',
-    // TRT: Karis: T = C^(0.8 / cos thD), f at h = sqrt(3)/2, D = exp(17 cos phi - 16.78)
-    '    float fTRT = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - 0.5 * cD, 5.0 );',
-    '    vec3 nTRT = ( 1.0 - fTRT ) * ( 1.0 - fTRT ) * fTRT * pow( hC, vec3( 0.8 / cD ) ) * pow( hC, vec3( 0.8 / cD ) ) * exp( 17.0 * cP - 16.78 );',
-    // (no floor here: LIGHT_FLOOR stands for light scattered many times, which BSDF_KD's diffuse carries. On the lobes
-    // the floor let 8% of the key through the skull, and TT, whose peak is about 4 x the lamp, turned that into a pale
-    // wash over the back of the head: measured 0.57 of white from behind, John 2026-12-13 "fix the shading")
-    '    float hLit = vLight[ i ];',
-    '    hAcc += directionalLights[ i ].color * hLit * ( ' + (dbg && dbg !== 'R' ? '0.0 * ' : '') + 'mR * nR * vStrandOcc.x + hTone * ( ' + (dbg && dbg !== 'TT' ? '0.0 * ' : '') + 'mTT * nTT + ' + (dbg && dbg !== 'TRT' ? '0.0 * ' : '') + 'mTRT * nTRT ) );',
-    '  }',
-    '  outgoingLight = outgoingLight * ' + (dbg && dbg !== 'KD' ? '0.0' : f(BSDF_KD)) + ' + ' + (cover || dbg === 'KD' ? '0.0 * ' : '') + 'PI * hAcc; }',
-    '#endif'];
-}
-
 function buildStyle(asset, tone, creatorMat) {
   const group = new THREE.Group(), parts = {};
   const col = new THREE.Color(tone);
@@ -390,10 +338,36 @@ function buildStyle(asset, tone, creatorMat) {
   // the light through the hair (tools/hair/hair_light.py), when the asset has it: per point, the transmittance toward
   // the key, the rim and the fill, and the ambient, from the hair's own flow and density. It then replaces the AO.
   // which way is out at each point (the head's on the head, the tail's own axis along the tail), when the asset has it
-  const sOut = S.out ? toPage(Float32Array.from(new Int8Array(bytes(S.out))), 1 / HH) : null;
+  // asset.tail (instead of strands.out and strands.sleek, 7 MB of a pony page; John 2026-12-13 "why is the size so
+  // large"): both follow from the tie, so the page works them out. Per point, s = how far past the tie along its axis;
+  // "out" turns from the skull's (from tail.centre, level below it) to the tail's own (square to its centre line
+  // tail.cl, points every tail.step) over tail.blend; sleek, the hair combed flat on the head, fades out over the same
+  // reach, and the strands from tail.loose_from on (the loose wisps) are never sleek.
+  const tailDerived = !S.out && asset.tail ? (() => {
+    const T = asset.tail, n = pts.length / 3, out = new Float32Array(n * 3), sl = new Uint8Array(n);
+    const C = T.c, A = T.t, Q = T.cl, nq = Q.length / 3, K = T.centre, step = T.step, bl = T.blend;
+    const tg = new Float32Array(nq * 3);
+    for (let i = 0; i < nq; i++) { const a = Math.max(0, i - 1), b = Math.min(nq - 1, i + 1); let x = Q[3 * b] - Q[3 * a], y = Q[3 * b + 1] - Q[3 * a + 1], z = Q[3 * b + 2] - Q[3 * a + 2]; const l = Math.hypot(x, y, z) || 1; tg[3 * i] = x / l; tg[3 * i + 1] = y / l; tg[3 * i + 2] = z / l; }
+    const sm = x => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+    let si = 0, left = cnt[0];
+    for (let q = 0; q < n; q++) {
+      while (left === 0) { si++; left = cnt[si]; } left--;
+      const x = pts[3 * q], y = pts[3 * q + 1], z = pts[3 * q + 2];
+      const s = Math.max(0, (x - C[0]) * A[0] + (y - C[1]) * A[1] + (z - C[2]) * A[2]), w = sm(s / bl);
+      let hx = x - K[0], hy = y - Math.min(y, K[1]), hz = z - K[2]; const hl = Math.hypot(hx, hy, hz) || 1; hx /= hl; hy /= hl; hz /= hl;
+      const k = Math.min(nq - 1, Math.floor(s / step)), t0 = 3 * k;
+      let vx = x - Q[t0], vy = y - Q[t0 + 1], vz = z - Q[t0 + 2]; const vd = vx * tg[t0] + vy * tg[t0 + 1] + vz * tg[t0 + 2];
+      vx -= vd * tg[t0]; vy -= vd * tg[t0 + 1]; vz -= vd * tg[t0 + 2]; const vl = Math.hypot(vx, vy, vz) || 1;
+      let ox = hx * (1 - w) + vx / vl * w, oy = hy * (1 - w) + vy / vl * w, oz = hz * (1 - w) + vz / vl * w; const ol = Math.hypot(ox, oy, oz) || 1;
+      out[3 * q] = 127 * ox / ol; out[3 * q + 1] = 127 * oy / ol; out[3 * q + 2] = 127 * oz / ol;
+      sl[q] = si >= T.loose_from ? 0 : Math.round(255 * (1 - w));
+    }
+    return { out: toPage(out, 1 / HH), sleek: sl };
+  })() : null;
+  const sOut = S.out ? toPage(Float32Array.from(new Int8Array(bytes(S.out))), 1 / HH) : tailDerived ? tailDerived.out : null;
   const sTier = S.tier ? new Uint8Array(bytes(S.tier)) : null, tierA = new Float32Array(np * 2);
   const sLay = S.layer ? new Uint8Array(bytes(S.layer)) : null;
-  const sSleek = S.sleek ? new Uint8Array(bytes(S.sleek)) : null, sleekA = new Float32Array(np * 2);   // (look.sleek_solid: combed flat, the hair is a closed sheet, so its ribbons are drawn whole there, not dithered at their edges: seen end-on from the front the dither read as bristles. look.sleek_w: and wider. look.sleek_glint: without the single-hair glints)
+  const sSleek = S.sleek ? new Uint8Array(bytes(S.sleek)) : tailDerived ? tailDerived.sleek : null, sleekA = new Float32Array(np * 2);   // (look.sleek_solid: combed flat, the hair is a closed sheet, so its ribbons are drawn whole there, not dithered at their edges: seen end-on from the front the dither read as bristles. look.sleek_w: and wider. look.sleek_glint: without the single-hair glints)
   const sL = S.light ? new Uint8Array(bytes(S.light)) : null, lit = new Float32Array(np * 8).fill(1);
   const wHair = (S.hairs_per_strand || 1) * HAIR_MM * HH / HEAD_MM;
   const pos = new Float32Array(np * 6), tan = new Float32Array(np * 6), nrm = new Float32Array(np * 6);
@@ -528,7 +502,7 @@ function buildStyle(asset, tone, creatorMat) {
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
         'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= max( vLight[ i ], ' + LIGHT_FLOOR.toFixed(3) + ' );'))
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t{ float sAmb = max( vLight.w, ' + SC_DF.toFixed(3) + ' * pow( max( vLight.w, 0.004 ), ' + SC_EXP.toFixed(3) + ' ) ); reflectedLight.indirectDiffuse *= sAmb; reflectedLight.indirectSpecular *= sAmb; }' +
-        ((cover || look.hair_bsdf) ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
+        (cover ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
       .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= ' + LK.strand_light.toFixed(3) + ';\n' +
         '\t{ float fz = ' + FUZZ_A.toFixed(3) + ' * ( 1.0 - vSide * vSide );\n' +
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
@@ -547,8 +521,7 @@ function buildStyle(asset, tone, creatorMat) {
         (look.view_side ? ' { vec3 vv = normalize( vViewPosition ); normal = normalize( normal - 2.0 * min( 0.0, dot( normal, vv ) ) * vv ); }' : ''))
       // the two highlights, per directional light, on top of the standard shading and under the same baked AO
       .replace('#include <opaque_fragment>', [
-        ...(look.hair_bsdf ? hairBSDF(cover, look) : []),
-        '#if NUM_DIR_LIGHTS > 0' + (look.hair_bsdf ? ' && 0' : ''),
+        '#if NUM_DIR_LIGHTS > 0',
         '{ vec3 sT = normalize( vStrandT ), sV = normalize( vViewPosition ), sAcc = vec3( 0.0 ), sSc = vec3( 0.0 ), sKK = vec3( 0.0 ), sScS = vec3( 0.0 ), sGl = vec3( 0.0 );',
         '  vec3 t1 = normalize( sT + ' + f(SPEC1_SHIFT) + ' * normal );',
         '  vec3 t2 = normalize( sT + ( ' + f(SPEC2_SHIFT) + ' + ' + f(SPEC_JITTER) + ' * ( vStrandOcc.y - 0.5 ) ) * normal );',
@@ -582,8 +555,6 @@ function buildStyle(asset, tone, creatorMat) {
         '  sAcc *= ( 1.0 - ' + f(SPEC_EDGE) + ' * vSide * vSide ) / ( 1.0 + ' + f(SPEC_SOFT) + ' * dot( sAcc, vec3( 0.2126, 0.7152, 0.0722 ) ) );',
         '  outgoingLight += ' + (cover ? COVER_SPEC.toFixed(3) + ' * ' : '') + 'mix( 1.0, ' + MID_SPEC.toFixed(3) + ', vTier ) * mix( 1.0, ' + LOOSE_SPEC.toFixed(3) + ', vIso ) * sAcc * vStrandOcc.x * vStrandOcc.x; }',
         '#endif',
-        // (look.debug_normal: a check view, the shading normal in view space as colour, not a look)
-        ...(look.debug_normal ? ['outgoingLight = ' + (look.debug_normal === 'tier' ? 'vec3( vTier, 1.0 - vTier, 0.0 )' : 'normal * 0.5 + 0.5') + ';'] : []),
         '#include <opaque_fragment>'].join('\n'));
   };
   // the tie, on the field's own tie point: a leather thong wound three times round the gathered hair (as the

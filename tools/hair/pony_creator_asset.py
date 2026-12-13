@@ -56,16 +56,15 @@ SUB_CLUMP_MM = 4.5       # the Blender sub-clump (Clump 4.5 mm at 0.45, docs/hai
 RIBBON = os.environ.get('RIBBON', '0') == '1'   # off: John 2026-12-13 "it has to be strand by strand" (ribbons were the wrong reading)
 RIBBON_BINS = 24         # DRAFT: lock sections along the hair (about 15 to 20 mm each on the tail)
 RIBBON_TWIST = 0.2       # DRAFT: rad, the per-strand twist inside a ribbon (the page's STRAND_TWIST 0.7 gave streaks)
-LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.0'))   # was 0.4 (the wavy groom's): with the hair shader (look.hair_bsdf) the
-# floor put 40% of the key through the skull onto the back of the head; light scattered many times is the shader's
-# diffuse share (BSDF_KD), so the baked light keeps no floor
+LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.4'))   # the wavy groom's floor, with the old shader (accepted 2-13)
 LOCK_EDGE = float(os.environ.get('LOCK_EDGE', '0.7'))   # EXPERIMENTAL: how loose a lock's outermost hair is drawn (iso 0..1)
 LOCK_BINS = 24           # DRAFT: lock sections along the hair
 BODY_SDF = os.environ.get('BODY_SDF', '')   # the hang's body SDF (HH; head, neck, shoulders): lamps shadowed by it
 SHADOW_K = 8.0           # DRAFT: penumbra sharpness (Quilez 2010 uses 8 to 32)
 THIN_TOL_MM = float(os.environ.get('THIN_TOL_MM', '0.1'))   # DRAFT: shape kept within this (0: no thinning)
 THIN_MAX_MM = 12.0       # DRAFT: no two kept points further apart
-SPLIT = os.environ.get('SPLIT', '1') == '1'
+SPLIT = os.environ.get('SPLIT', '0') == '1'   # off in the accepted look (real hairs only)
+DERIVE = os.environ.get('DERIVE', '1') == '1'
 BLENDER_LIKE = os.environ.get('BLENDER_LIKE', '1') == '1'   # the inner layer as Blender draws it: real hairs only
 CAP_OWN = os.environ.get('CAP_OWN', '1') == '1'
 CAP_REACH_MM = 4.0       # DRAFT: a cap triangle is kept within this of a root (roots 1.2 mm apart; the hairline fades over cap_fade_mm 3)
@@ -107,7 +106,7 @@ def tail_out(P, c, ax):
     cl[0] = c
     tg = np.gradient(cl, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
     v = P - cl[k]; v -= (v * tg[k]).sum(1, keepdims=True) * tg[k]
-    return s, v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    return s, v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9), cl
 
 
 def thin_mask(P, counts, tol, smax):
@@ -192,7 +191,7 @@ def main():
         look = {k: v for k, v in (src.get('look') or {}).items() if k != 'dye'}
     else:
         # out: the head's (from the skull's centre, level from the neck's axis below it), turning to the tail's own
-        s_mm, o_tail = tail_out(P, tc, ax)
+        s_mm, o_tail, tail_cl = tail_out(P, tc, ax)
         oh = P - np.c_[np.full(len(P), centre[0]), np.minimum(P[:, 1], centre[1]), np.full(len(P), centre[2])]
         oh /= np.maximum(np.linalg.norm(oh, axis=1, keepdims=True), 1e-9)
         wt = sm(0.0, TAIL_BLEND_MM, s_mm)[:, None]
@@ -207,7 +206,7 @@ def main():
         lt = SC.cached(cache, 'light', (SC.arr_key(P, counts), bake, SC.module_key(HL)), lambda: HL.light(keep, bake))
         occ = np.stack([lt['key'], lt['rim'], lt['fill'], lt['ambient']], 1)
         # the head's and neck's own shadow on the hair (John 2026-12-13, "fix the shading"): hair_light.py counts only
-        # hair, leaving the skull to the page's shadow map, but the hair shader's lobes (look.hair_bsdf) take no shadow
+        # hair, leaving the skull to the page's shadow map, but the (since removed) Marschner lobes took no shadow
         # map, so the key light, in front of the face, shone through the skull onto the back of the head: measured from
         # behind, its TT lobe alone was 0.57 of white on the head, 2.4x the R lobe and 3.5x the scattered diffuse.
         # Each point's light is now also blocked by the body SDF (the hang's collider) along a ray toward each lamp,
@@ -312,8 +311,15 @@ def main():
             st.update(counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'))
         st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
                   light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
-                  out=b64(np.round(outv * 127), 'i1'), tier=b64(tier, 'u1'), iso=b64(np.round(iso * 255), 'u1'),
-                  sleek=b64(np.round(sleek * 255), 'u1'))
+                  tier=b64(tier, 'u1'), iso=b64(np.round(iso * 255), 'u1'))
+        # out and sleek follow from the tie: the page works them out from asset.tail (hair-fidelity.js tailDerived),
+        # which saves 7 MB of the page (John 2026-12-13, "why is the size so large"). DERIVE=0 writes them as before.
+        if DERIVE and not SPLIT and not RIBBON:
+            rep['tail'] = dict(c=[float(x) for x in tc], t=[float(x) for x in ax], cl=[round(float(x), 5) for x in tail_cl.ravel()],
+                               step=10.0 * MM, blend=TAIL_BLEND_MM * MM, centre=[float(x) for x in centre],
+                               loose_from=int(len(counts) - WISP_CURVES))
+        else:
+            st.update(out=b64(np.round(outv * 127), 'i1'), sleek=b64(np.round(sleek * 255), 'u1'))
         # the look: the pulled-back look bangs_creator_asset.py gives its ponytail (--front-locks), with the depth
         # shade on and this groom's lock and clump tones
         import bangs_creator_asset as BCA
@@ -324,7 +330,7 @@ def main():
                     sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, cap_shade=BCA.LOOK_CAP_SHADE,
                     lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.05 if RIBBON else 0.1,
                     twist=RIBBON_TWIST if RIBBON else 0.7, light_floor=LIGHT_FLOOR,
-                    subpixel=os.environ.get('SUBPX', '1') == '1', hair_bsdf=os.environ.get('HAIR_BSDF', '0') == '1')   # (John 2026-12-13: "go back to old shader")   # true-width hairs and Marschner lobes (hair-fidelity.js)
+                    subpixel=os.environ.get('SUBPX', '1') == '1')   # true-width hairs (hair-fidelity.js)
     # the inner layer as Blender renders it (John 2026-12-13, "solve the inner layer properly, render what blender
     # does"). Section cuts of this groom over the creator scalp: the head hair is a volume, not a sheet, 1.5 mm (p10)
     # to 9-13 mm (p90-p99) above the skin at the occiput and behind the ear, median 4-5 mm; at the crown 1 to 4 mm.

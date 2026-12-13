@@ -6,13 +6,14 @@ John accepted it: "everything is fixed, lock problem was an inner problem".
 
 - `tools/hair/pony_creator_asset.py`: the Blender pony (20,109 hairs, `pony_wisps_fan.py` output) as a hair fidelity
   asset for the Face Creator, with stage caches (resample, depth, light, body shadow, iso).
-- `tools/face-creator/hair-fidelity.js`: opt-in looks `subpixel` (true-width hairs by stochastic coverage), `hair_bsdf`
-  (Marschner/Karis lobes; built, then set aside, John: "go back to old shader") and `debug_normal` (normal or tier as
-  colour).
+- `tools/face-creator/hair-fidelity.js`: opt-in look `subpixel` (true-width hairs by stochastic coverage), and
+  `asset.tail` (the page works out each point's shading direction and combed-flat value from the tie, 7 MB less per
+  page). A Marschner/Karis hair shader (`hair_bsdf`) and debug views were built and then deleted at John's request
+  (he kept the old shader).
 - `tools/face-creator/apply-hair-fidelity.py --open STYLE=MODE`, `tools/hair/creator_shots.cjs` with `SCALE=2`,
   `tools/hair/pony_tail_contrast.py` (strand-scale and lock-scale contrast of a tail crop).
 
-The accepted page: `/mnt/project-files/hair-rebuild/low-ponytail/round15-creator/face-creator-pony.html` (33.5 MB).
+The accepted page: `/mnt/project-files/hair-rebuild/low-ponytail/round15-creator/face-creator-pony.html` (26.5 MB).
 Settings: old shader, one hair per curve at Blender's 0.08 mm, sub-pixel coverage, depth shade, light bake with the
 head and neck shadowing each lamp, Blender clump lock ids, lock edges shaded as loose hairs, and no stand-in layers.
 
@@ -43,7 +44,8 @@ between it and each lamp), the locks read correctly with no fill layers at all.
 - From behind with the new shader, the TT lobe alone gave 0.57 of white on the head. With the head shadow and no
   floor, the head went from (0.62, 0.53, 0.49) to (0.15, 0.05, 0.02).
 - Page size 60.6 MB to 33.5 MB by keeping each hair's points to its shape within 0.1 mm (2.55M to 1.32M points); the
-  views changed by under 0.5/255 once smoothed.
+  views changed by under 0.5/255 once smoothed. Then to 26.5 MB by deriving the shading direction and combed-flat
+  value in the page (views changed by 0.04/255).
 - Root density 76 per cm2 against about 160 on a real scalp (Lin & Sinclair 2020): what still shows skin at the
   temple.
 
