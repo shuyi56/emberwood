@@ -73,6 +73,7 @@ PART_TURN_MM = 60.0               # DRAFT: the hair turns from the part's comb t
 PART_FADE_Y = (0.0, 0.25)         # CREATOR (standard profile PART_BACK, widened): the part's fan fades out behind the crown
 EAR = 'over'                      # STYLE: 'over' the ear's top covered; 'behind' tucked behind the ear (Aveda: "tuck the
                                   # front sections behind the ears"), the whole ear showing
+EAR_LANE_W_MM = 12.0              # DRAFT: the band of tucked hair over the ear's root (10-15 mm, as the recipe's lanes)
 EAR_TUCK_DRAPE_MM = 30.0          # DRAFT: a tucked line rises over the ear's top over this length (12 mm left a V in front
                                   # of the ear: the line ran into the ear's front and was pushed up there)
 EAR_TUCK_MM = 2.0                 # DRAFT: tucked hair's clearance from the ear's attachment
@@ -280,73 +281,103 @@ def arc_lines(P, R, T0, c, at, depth):
     if e_x[0] < 0:
         e_x = -e_x
     rad = np.linalg.norm(T0 - c2)
-    out = []
-    for r in R:
-        u = unit(r - c2)
-        th0 = np.arccos(np.clip(-(u @ e3), -1, 1)); be0 = np.arctan2(u @ e_x, u @ e_up)
-        m = max(int(np.ceil((np.pi - th0) * rad / (STEP_MM * MM))), 2)
-        th = np.linspace(th0, np.pi, m + 1); be = np.full(m + 1, be0)
-        if PART == 'centre':
-            # the part kept: hair by the part is combed down its own side before it turns back, so its bearing moves
-            # out from the midline over the first PART_TURN_MM. The move shrinks with the root's own bearing
-            # (PART_DEG exp(-|beta| / PART_W_DEG)), a map that keeps the order round the head, and fades out behind
-            # the crown, where the part ends
-            t = np.clip((r[1] - PART_FADE_Y[0]) / (PART_FADE_Y[1] - PART_FADE_Y[0]), 0, 1); fade = 1 - t * t * (3 - 2 * t)
-            sgn = 1.0 if be0 >= 0 else -1.0
-            d = sgn * np.radians(PART_DEG) * np.exp(-abs(be0) / np.radians(PART_W_DEG)) * fade
-            q = np.clip((th - th0) * rad / (PART_TURN_MM * MM), 0, 1)
-            be = be0 + d * q * q * (3 - 2 * q)
-        dirs = -np.cos(th)[:, None] * e3 + np.sin(th)[:, None] * (np.cos(be)[:, None] * e_up + np.sin(be)[:, None] * e_x)
-        S, _ = at2(dirs); S[0] = r
-        sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]      # evenly STEP_MM along the line
-        tt = np.arange(0, sl[-1], STEP_MM * MM)
-        S = np.c_[[np.interp(tt, sl, S[:, k]) for k in range(3)]].T
-        dep = depth(S)
-        if EAR == 'behind' and (dep > -EAR_TUCK_MM * MM).any():
-            # tucked behind the ear: the line stays on the skin and goes round the ear's attachment, over its top and
-            # down behind it. Each point inside the ear's clearance is slid over the skin away from the ear's centre
-            # (each point inside the ear's clearance is slid up and back over the skin until it clears; the slide
-            # is smoothed along the line and cleared again, so the line arches over the ear's top, no kink)
-            up = unit(np.array([0, 0.35, 1.0])); sh = np.zeros(len(S)); S0 = S
 
-            def moved(sh):
-                Q, _ = at(S0 + sh[:, None] * up - c)
-                return Q
-            k = max(int(EAR_TUCK_DRAPE_MM / STEP_MM), 1)
-            for it in range(5):
-                for _ in range(70):
-                    bad = depth(moved(sh)) > -EAR_TUCK_MM * MM
-                    if not bad.any():
-                        break
-                    sh[bad] += 1.0 * MM
-                if it < 4:
-                    sh = np.maximum(gaussian_filter1d(sh, k, mode='nearest'), 0); sh[0] = 0
-            S = moved(sh); S[0] = r                        # (a root beside the ear stays where it grows)
-        elif (dep > -EAR_CLEAR_MM * MM).any():
-            rr = np.linalg.norm(S - c, axis=1); lift = np.zeros(len(S))
-            for _ in range(60):
-                Sx = c + unit(S - c) * (rr + lift)[:, None]
-                bad = depth(Sx) > -EAR_CLEAR_MM * MM
-                if not bad.any():
-                    break
-                lift[bad] += 1.0 * MM
-            # smoothed and cleared again (as standard_profile.over_ear): a drape over the ear, no wider than it, so
-            # the hair goes back onto the head behind the ear (round 1's wide lift left a shelf behind the ears)
-            k = max(int(EAR_DRAPE_MM / STEP_MM), 1)
-            for _ in range(4):
-                lift = gaussian_filter1d(lift, k / 2)
-                Sx = c + unit(S - c) * (rr + lift)[:, None]
-                bad = depth(Sx) > -EAR_CLEAR_MM * MM
-                if not bad.any():
-                    break
-                for _ in range(30):
-                    lift[bad] += 1.0 * MM
+    def fan(u):
+        u = unit(u - c2)
+        return np.arccos(np.clip(-(u @ e3), -1, 1)), np.arctan2(u @ e_x, u @ e_up)
+    lane_of = None
+    for pass_ in range(2 if EAR == 'behind' else 1):
+        out = []
+        for r in R:
+            u = unit(r - c2)
+            th0 = np.arccos(np.clip(-(u @ e3), -1, 1)); be0 = np.arctan2(u @ e_x, u @ e_up)
+            m = max(int(np.ceil((np.pi - th0) * rad / (STEP_MM * MM))), 2)
+            th = np.linspace(th0, np.pi, m + 1); be = np.full(m + 1, be0)
+            if PART == 'centre':
+                # the part kept: hair by the part is combed down its own side before it turns back, so its bearing moves
+                # out from the midline over the first PART_TURN_MM. The move shrinks with the root's own bearing
+                # (PART_DEG exp(-|beta| / PART_W_DEG)), a map that keeps the order round the head, and fades out behind
+                # the crown, where the part ends
+                t = np.clip((r[1] - PART_FADE_Y[0]) / (PART_FADE_Y[1] - PART_FADE_Y[0]), 0, 1); fade = 1 - t * t * (3 - 2 * t)
+                sgn = 1.0 if be0 >= 0 else -1.0
+                d = sgn * np.radians(PART_DEG) * np.exp(-abs(be0) / np.radians(PART_W_DEG)) * fade
+                q = np.clip((th - th0) * rad / (PART_TURN_MM * MM), 0, 1)
+                be = be0 + d * q * q * (3 - 2 * q)
+            if EAR == 'behind' and lane_of is not None and lane_of.get(len(out)) is not None:
+                # tucked behind the ear in its lane: the bearing eases from the root's to the lane's over the top of the
+                # ear's root, then the line keeps that bearing down behind the ear to the band
+                thW, beW = lane_of[len(out)]
+                if thW > th0 + 1e-3:
+                    q = np.clip((th - th0) / (thW - th0), 0, 1)
+                    be = np.where(th <= thW, be[0] + (beW - be[0]) * q * q * (3 - 2 * q), beW)
+            dirs = -np.cos(th)[:, None] * e3 + np.sin(th)[:, None] * (np.cos(be)[:, None] * e_up + np.sin(be)[:, None] * e_x)
+            S, _ = at2(dirs); S[0] = r
+            sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))]      # evenly STEP_MM along the line
+            tt = np.arange(0, sl[-1], STEP_MM * MM)
+            S = np.c_[[np.interp(tt, sl, S[:, k]) for k in range(3)]].T
+            dep = depth(S)
+            if EAR == 'behind' and (dep > -EAR_TUCK_MM * MM).any():
+                # tucked behind the ear: the line stays on the skin and goes round the ear's attachment, over its top and
+                # down behind it. Each point inside the ear's clearance is slid over the skin away from the ear's centre
+                # (each point inside the ear's clearance is slid up and back over the skin until it clears; the slide
+                # is smoothed along the line and cleared again, so the line arches over the ear's top, no kink)
+                up = unit(np.array([0, 0.35, 1.0])); sh = np.zeros(len(S)); S0 = S
+
+                def moved(sh):
+                    Q, _ = at(S0 + sh[:, None] * up - c)
+                    return Q
+                k = max(int(EAR_TUCK_DRAPE_MM / STEP_MM), 1)
+                for it in range(5):
+                    for _ in range(70):
+                        bad = depth(moved(sh)) > -EAR_TUCK_MM * MM
+                        if not bad.any():
+                            break
+                        sh[bad] += 1.0 * MM
+                    if it < 4:
+                        sh = np.maximum(gaussian_filter1d(sh, k, mode='nearest'), 0); sh[0] = 0
+                S = moved(sh); S[0] = r                        # (a root beside the ear stays where it grows)
+            elif (dep > -EAR_CLEAR_MM * MM).any():
+                rr = np.linalg.norm(S - c, axis=1); lift = np.zeros(len(S))
+                for _ in range(60):
                     Sx = c + unit(S - c) * (rr + lift)[:, None]
                     bad = depth(Sx) > -EAR_CLEAR_MM * MM
                     if not bad.any():
                         break
-            S = c + unit(S - c) * (rr + lift)[:, None]
-        out.append(S)
+                    lift[bad] += 1.0 * MM
+                # smoothed and cleared again (as standard_profile.over_ear): a drape over the ear, no wider than it, so
+                # the hair goes back onto the head behind the ear (round 1's wide lift left a shelf behind the ears)
+                k = max(int(EAR_DRAPE_MM / STEP_MM), 1)
+                for _ in range(4):
+                    lift = gaussian_filter1d(lift, k / 2)
+                    Sx = c + unit(S - c) * (rr + lift)[:, None]
+                    bad = depth(Sx) > -EAR_CLEAR_MM * MM
+                    if not bad.any():
+                        break
+                    for _ in range(30):
+                        lift[bad] += 1.0 * MM
+                        Sx = c + unit(S - c) * (rr + lift)[:, None]
+                        bad = depth(Sx) > -EAR_CLEAR_MM * MM
+                        if not bad.any():
+                            break
+                S = c + unit(S - c) * (rr + lift)[:, None]
+            out.append(S)
+        if EAR == 'behind' and pass_ == 0:
+            # the ear lanes (ponytail recipe step 5): the lines that met the ear cross over the top of its root in
+            # order of root height, spread over EAR_LANE_W_MM above the attachment's top (plus EAR_TUCK_MM), so they
+            # pass as a band and none crosses another (round 2's slide sent every line to one corner)
+            lane_of = {}
+            for side, Pe in enumerate(EARS_P):
+                d_, _ = cKDTree(P).query(Pe); att = Pe[d_ < 3.0 * MM]
+                A = att[np.argmax(att[:, 2])]
+                thA, beA = fan(A)
+                sgn = 1.0 if beA >= 0 else -1.0
+                hit = [i for i, S in enumerate(out) if (depth(S) > -EAR_TUCK_MM * MM).any() and (np.sign(fan(R[i])[1]) == sgn)]
+                if not hit:
+                    continue
+                o = np.argsort(np.argsort([-R[i][2] for i in hit]))               # highest root: the highest lane
+                for rk, i in zip(o, hit):
+                    w = (EAR_TUCK_MM + (EAR_LANE_W_MM * (1 - (rk + 0.5) / len(hit)))) * MM
+                    lane_of[i] = (thA, beA - sgn * w / rad)
     return out, gl, c2
 
 def gauges(T, lines, meta, ears, P):
@@ -430,7 +461,7 @@ def main():
     T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, TIE_DROP_MM, SC.src_key(inspect.getsource(stage_tie))),
                   lambda: stage_tie(P, N, G, total))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
-                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_TUCK_DRAPE_MM,
+                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_TUCK_DRAPE_MM, EAR_LANE_W_MM,
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
