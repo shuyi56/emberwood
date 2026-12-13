@@ -298,3 +298,7 @@ before sending; (3) the render setup was not taken from the threads that render 
 `blender/hair/curtain/build.py`, the Face Creator head and its mannequin). Now: `tools/hair/pony_render.py` renders on
 that scene in about 20 s for a clay draft, so every accepted line change gets a draft render with the same cameras;
 before any image is sent, its source round is checked against the current state and named in the message.
+
+Noise by region (John 2026-12-13: "the band and tension look better on 0.25, the tail looks right on 0.5"): 0.25 mm on
+the head and through the tie, easing (smoothstep) to 0.5 mm from 10 to 40 mm below the tie along its axis. Built by
+blending the two Blender builds point by point (same roots, clumps and seeds; only the noise differs).
