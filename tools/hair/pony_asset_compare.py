@@ -6,6 +6,7 @@ Writes asset-clay-turn.png (front, 3/4, side, back 3/4, back; before row over af
 (hairline from the front, temple from the side, nape and tie from behind, crown from the back 3/4) and compare.json
 (hairline_gap.py's report for each). Clay, render.py's renderer: the cheap draft before any creator shot.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import base64
 import gzip
 import json
@@ -44,7 +45,7 @@ surf = SF.Surface(pts)
 F = SF.build(surf)
 RD.HEAD_CLOUD = pts
 RD.SCALP_F = F
-body = json.load(gzip.open(head))['bodies']['mannequin']
+body = MQ.body_table()
 G = {lab: load(f) for lab, f in (('before', fb), ('after', fa))}
 
 

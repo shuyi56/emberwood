@@ -34,6 +34,7 @@ Foundation 6, the style: operations on the natural fall, in order. The Ranger (l
   part (a centre part from the trichion back), comb (away from the part at right angles, then down), settle, cut
   (the Ranger's approved length line, the creator's hairEdge), settle again.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import json
 import math
 import os
@@ -3507,7 +3508,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     surf = SF.Surface(SF.load_head(head))
     F = SF.build(surf)
-    bodies = json.load(gzip.open(head))['bodies']
+    bodies = MQ.bodies(head)
     style0 = a[a.index('--style') + 1] if '--style' in a else 'ranger'
     who = a[a.index('--body') + 1] if '--body' in a else style0
     # the character's own body (her collar, cape and back), as the game and the stress test drape her hair on;

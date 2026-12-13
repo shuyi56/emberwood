@@ -1,3 +1,4 @@
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, json, gzip, hashlib, numpy as np
 sys.path.insert(0, 'tools/hair')
 import scalp_field as SF, photo_waves as PW, wavy_flow as WF
@@ -5,7 +6,7 @@ head = sys.argv[1]; cache = sys.argv[2]
 hk = hashlib.md5(open(head, 'rb').read()).hexdigest()[:12]
 src = lambda m: hashlib.md5(open(m.__file__, 'rb').read()).hexdigest()[:12]
 surf, F = PW._cached(cache, 'head', (hk, src(SF)), lambda: None)
-body = json.load(gzip.open(head))['bodies']['mannequin']
+body = MQ.body_table()
 coll, depth = WF.colliders(surf, body)
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=lambda t: None)
 A = np.concatenate([l[:60] for l in Fd['line']])

@@ -1,5 +1,6 @@
 """Wave set on the gravity solve, the curl solved as lock rods (wavy_flow.hang_locks / tail_lock_rods): cut, section,
 curl by section (hand, skips), sprayed sections as the locks, comb-out as the section blend and sub-locks."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, json, gzip, time
 sys.path.insert(0, '/home/user/emberwood/tools/hair'); sys.path.insert(0, '/home/user/emberwood/tools/solvers/hair')
 import numpy as np
@@ -13,7 +14,7 @@ head = L + '/warden-head.json.gz'
 PF.HEAD = head; PF.CACHE = L + '/field'
 import front_locks as FL; FL.install(); PL.install()
 B = PF.build(head)
-body = json.load(gzip.open(head))['bodies']['mannequin']
+body = MQ.body_table()
 V = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
 for k_, v_ in V.items():
     if k_ in ('VOL', 'COIL', 'MIN_CURL', 'BASE', 'FRINGE'): continue

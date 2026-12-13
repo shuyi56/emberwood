@@ -8,6 +8,7 @@ strands are cut from RUN/strands.npz (the rest set to NaN, which render.py skips
 cropped to the part's box; the reference is cropped to the same box in mm (0.3986 mm per reference px).
 Views default to sideL,back34L,back.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import json
 import os
@@ -87,7 +88,7 @@ def main():
     inb = np.linalg.norm(P - Cb, axis=2) * SF.HH_MM < Bi['Rs'] + 4
     m = {'bun': inb & ~free[:, None], 'cap': ~inb & ~free[:, None], 'free': np.broadcast_to(free[:, None], inb.shape)}[part]
     Q = P.copy(); Q[~m] = np.nan
-    cloud = SF.load_head(head); surf = SF.Surface(cloud); body = json.load(gzip.open(head))['bodies']['mannequin']
+    cloud = SF.load_head(head); surf = SF.Surface(cloud); body = MQ.body_table()
     RD.deep_shadow = biased_shadow
     RD.HEAD_CLOUD = cloud; RD.FILL_SRGB = (0x24, 0x22, 0x22); RD.CE, RD.CP = 8.0, 0.0      # black hair, as the reference
     cols = []

@@ -12,6 +12,7 @@ The light is groom_full_render.py's (key near the camera and high, raised fill: 
 
 Stages cached (stage_cache): hair_blonde's own (pigment, tables, recipe), the fibres, each view.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse, base64, gzip, json, os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -86,7 +87,7 @@ def main():
             FILL[k, :, ch] = np.interp(tt, u, col[s:s + c, ch]); SIG[k, :, ch] = np.interp(tt, u, sig[s:s + c, ch])
     head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
     import front_locks as FL; FL.install(); PL.install()
-    B = PF.build(head); body = json.load(gzip.open(head))['bodies']['mannequin']
+    B = PF.build(head); body = MQ.body_table()
     import render as RD
     from PIL import Image
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']

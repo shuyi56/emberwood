@@ -15,6 +15,7 @@ slope 1 + (k - 1)(w + w'(theta - c)) stays positive for k < 3.2). Its weight gro
 length, groom.py) from where the band starts, so the roots and the head do not move. After the move each strand is
 kept out of the body (the mannequin radius + 1.5 mm) and its segment lengths restored from the root down.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse
 import glob
 import gzip
@@ -113,7 +114,7 @@ def main():
     a = ap.parse_args()
     S = np.load(a.settled)
     D, _ = pickle.load(open(max(glob.glob(os.path.join(a.density_dir, 'cache', 'density-*.pkl')), key=os.path.getmtime), 'rb'))
-    body = json.load(gzip.open(a.head))['bodies']['mannequin']
+    body = MQ.body_table()
     Y, rep = SC.cached(os.path.join(os.path.dirname(os.path.abspath(a.out)), 'cache'), 'declump',
                        (SC.arr_key(S['X'], D), HOT_MM, K_MAX, BEND_MM, Z_BIN, CLEAR_MM, SC.src_key(open(__file__).read())),
                        lambda: declump(S['X'], S['n'], D, body, SF.Surface(SF.load_head(a.head))))
