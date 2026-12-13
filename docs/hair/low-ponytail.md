@@ -288,3 +288,13 @@ wraps on the hung hair's own band centre and axis (mean strand tangent at the ba
 wraps (squeeze fades over 3 mm), and an EXPERIMENTAL 1.5 mm puff either side over 10 mm. Result on /tmp/lp/pm2: 0 hair
 nodes inside the cord, 0.2 mm gap, hair moved 1.5 mm at most. The section cut found two faults upstream of the tie:
 the bundle is hollow at the band (no hair within 8 to 10 mm of the axis) and flattened against the neck on one side.
+
+## Lesson: a stale render sent as current (2026-12-13)
+
+Asked for "the render on the mannequin", I sent round 1's render (the 31 mm rod tail, on `render.py`'s radius-table
+mannequin) without comparing it to the current lines. Three misses: (1) no render was made for 13 rounds, so the
+drawings and the last render drifted apart unnoticed; (2) the image was not checked against the latest line sheet
+before sending; (3) the render setup was not taken from the threads that render this head (curtain bangs:
+`blender/hair/curtain/build.py`, the Face Creator head and its mannequin). Now: `tools/hair/pony_render.py` renders on
+that scene in about 20 s for a clay draft, so every accepted line change gets a draft render with the same cameras;
+before any image is sent, its source round is checked against the current state and named in the message.
