@@ -25,6 +25,7 @@ import strands as ST          # noqa: E402
 import stage_cache as SC      # noqa: E402
 import scalp_field as SF      # noqa: E402
 import render as RD           # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin)
 
 M_PER_HH = SF.HH_MM / 1000.0
 BUN_GUIDES = 91               # hexagonal number: an even sunflower through the section
@@ -72,12 +73,9 @@ def head_mesh(surf, nlat=140, nlon=280):
     return V, Fq[(V[Fq][:, :, 2] > 0.2).all(1)]      # below the jaw the radius-by-direction surface is not the skin
 
 
-def body_mesh(body):
-    P, _ = RD.body_points(body, da=2, dzs=2)
-    nth = body['na'] * 2; nz = len(P) // nth
-    i, j = np.meshgrid(np.arange(nz - 1), np.arange(nth), indexing='ij')
-    a = (i * nth + j).ravel(); b = (i * nth + (j + 1) % nth).ravel(); c = ((i + 1) * nth + (j + 1) % nth).ravel(); d = ((i + 1) * nth + j).ravel()
-    return P, np.c_[a, d, c, b]
+def body_mesh(body=None):
+    """The mannequin: the one source's ring mesh (tools/mannequin), head heights, quads."""
+    return MQ.ring_body()
 
 
 def pad(lists):

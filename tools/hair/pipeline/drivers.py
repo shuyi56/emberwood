@@ -1,4 +1,5 @@
 """Small drivers for tools that have no main of their own for a stage (run inside bind.py, so the style is bound)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import json
 import os
@@ -19,7 +20,7 @@ def loose_field(head, out, n=8000, seed=11, body='mannequin'):
     pts = SF.load_head(head)
     surf = SF.Surface(pts)
     F = SF.build(surf)
-    bodies = json.load(gzip.open(head))['bodies']
+    bodies = MQ.bodies(head)
     B = bodies['mannequin'] if body == 'mannequin' else GR.character_body(bodies['warden'], bodies['mannequin'])
     coll, depth = WF.colliders(surf, B)
     Fd = PW.field2(F, surf, depth, int(n), seed=int(seed))

@@ -1,10 +1,11 @@
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, json, gzip, hashlib, numpy as np
 sys.path.insert(0,'/home/user/emberwood/tools/hair'); sys.path.insert(0,'/home/user/emberwood/tools/solvers/hair')
 import scalp_field as SF, photo_waves as PW, wavy_flow as WF
 head, cache = sys.argv[1:3]
 md5 = lambda p: hashlib.md5(open(p,'rb').read()).hexdigest()[:12]; hk = md5(head)
 surf, F = PW._cached(cache,'head',(hk, md5(SF.__file__)), lambda: None)
-coll, depth = WF.colliders(surf, json.load(gzip.open(head))['bodies']['mannequin'])
+coll, depth = WF.colliders(surf, MQ.body_table())
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=lambda *a: None)
 L=Fd['line']; B=np.asarray(Fd['basin']); I=np.asarray(Fd['inner']); H=Fd['release']
 def pts(sel):

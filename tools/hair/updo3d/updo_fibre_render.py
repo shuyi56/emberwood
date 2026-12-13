@@ -11,6 +11,7 @@ Draws front, 3/4 left, side left, 3/4 back and back on head and shoulders (--clo
 --eval BLR/cache draws Blender's own evaluated hairs (build.py's eval-PART-*.npz) at each part's curve width, so\nthe render gets the clump and noise Cycles gets.\nStages cached on disk (stage_cache): the fibres (keyed on the guides), then each view (keyed on the fibres, the view
 and render.py's code).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse, gzip, hashlib, json, os, sys, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,7 +127,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
     head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
     import front_locks as FL; FL.install(); PL.install()
-    t0 = time.time(); B = PF.build(head); body = json.load(gzip.open(head))['bodies']['mannequin']
+    t0 = time.time(); B = PF.build(head); body = MQ.body_table()
     print('head and scalp field %.0f s' % (time.time() - t0))
     import render as RD
     from PIL import Image, ImageDraw

@@ -3,6 +3,7 @@ The first --mm of every line of the field, nothing else. Four panels: a cross-se
 (looking from the front), a cross-section along the head beside the part (looking from the side), the roots from above,
 and the roots from the front. Skull grey, each root a line from a dot, coloured by how steeply it leaves the skin
 (red 90 degrees, blue flat). Prints the leaving angle and the height reached."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, os, json, gzip, hashlib, numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import scalp_field as SF, photo_waves as PW, wavy_flow as WF
@@ -16,7 +17,7 @@ for a_ in sys.argv:                                                     # (--set
         exec(a_)
 pts = SF.load_head(head)
 surf, F = PW._cached(cache, 'head', (hk, md5(SF.__file__)), lambda: (lambda sf: (sf, SF.build(sf)))(SF.Surface(pts)))
-coll, depth = WF.colliders(surf, json.load(gzip.open(head))['bodies']['mannequin'])
+coll, depth = WF.colliders(surf, MQ.body_table())
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=lambda *a: None)
 MM = PW.MM
 R = []; ANG = []; HT = []

@@ -1,5 +1,6 @@
 """The whole flow field drawn over the reference photo, front view: field_overlay.py HEAD CACHE OUT.png [--locks].
 Fringe orange, face framing magenta, front fall blue, back fall green. Stages come from the render's cache."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, os, json, gzip, hashlib, numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import scalp_field as SF, photo_waves as PW, wavy_flow as WF
@@ -9,7 +10,7 @@ md5 = lambda p: hashlib.md5(open(p, 'rb').read()).hexdigest()[:12]
 hk = md5(head)
 pts = SF.load_head(head)
 surf, F = PW._cached(cache, 'head', (hk, md5(SF.__file__)), lambda: (lambda sf: (sf, SF.build(sf)))(SF.Surface(pts)))
-coll, depth = WF.colliders(surf, json.load(gzip.open(head))['bodies']['mannequin'])
+coll, depth = WF.colliders(surf, MQ.body_table())
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=lambda *a: None)
 if '--locks' in sys.argv:
     Fd, _ = PW.lock_fall(Fd, log=lambda *a: None)

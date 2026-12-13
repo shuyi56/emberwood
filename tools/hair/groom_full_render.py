@@ -13,6 +13,7 @@ came out five times too full (John 2026-12-02: "Bangs are too full with the full
 Stages cached on disk (stage_cache): the fibres (keyed on the lines and the copy settings), and each view's image
 (keyed on the fibres, the view and the render code), so a change to one view or to the layout rebuilds nothing else.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse, gzip, json, os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,7 +51,7 @@ def main():
     os.makedirs(a.out, exist_ok=True); cache = os.path.join(a.out, 'stages')
     head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
     import front_locks as FL; FL.install(); PL.install()
-    B = PF.build(head); body = json.load(gzip.open(head))['bodies']['mannequin']
+    B = PF.build(head); body = MQ.body_table()
     import render as RD
     from PIL import Image, ImageDraw
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
