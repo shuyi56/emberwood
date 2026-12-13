@@ -30,7 +30,33 @@ def envelope(d, amp, wave, tip=0.06):
     return base + und + tip * ft
 
 
-def shape(lines, settled, amp=0.035, wave=0.5):
+def mesh_envelope(zb, frac_at=0.25, full=0.37, head=0.15, gamma=0.35):
+    """Width that follows the white mesh lines (John 2026-12-13, 'follow those contours'): the outermost back meridian of
+    the head mesh continued onto the body mesh gives half-width W(z); the tail edge is the same curve scaled by one
+    constant so the width is the photo's 0.37 HH at 0.25 HH below the band (in at the nape, out over the shoulders)."""
+    import gzip
+    d0 = '/mnt/project-files/hair-rebuild/curtain-bangs/'
+    Hm = np.array(json.load(gzip.open(d0 + 'headmesh.json.gz'))['parts'][0]['p'], float).reshape(-1, 3)[:282 * 300].reshape(282, 300, 3)
+    Bm = (np.load(d0 + 'body.npz')['body_v'] / 0.219).reshape(164, 192, 3)
+    zs = np.linspace(-1.0, 0.0, 201); W = np.zeros_like(zs)
+    for c in range(0, 192):
+        col = Bm[:, c]
+        if col[0, 1] < 0.0: continue            # back half only
+        W = np.maximum(W, np.interp(zs, col[::-1, 2], np.abs(col[::-1, 0]), left=0, right=0))
+    from scipy.ndimage import gaussian_filter1d
+    W = gaussian_filter1d(W, 3, mode='nearest')
+    f = (0.5 * full) / np.interp(zb - frac_at, zs, W)
+
+    def e(d, amp=0, wave=0):
+        d = np.asarray(d, float); z = zb - d
+        w = 2 * f * np.interp(z, zs, W); w = full + gamma * (w - full) * (d > frac_at)
+        w = np.where(d > frac_at, w, 2 * f * np.interp(z, zs, W))
+        t = np.clip(d / frac_at, 0, 1); t = t * t * (3 - 2 * t)
+        return (1 - t) * head + t * w
+    return e
+
+
+def shape(lines, settled, amp=0.035, wave=0.5, mesh=False):
     hold = np.load(lines)['hold']
     S = np.load(settled); X = S['X'].copy(); n = S['n']; o = np.r_[0, np.cumsum(n)]
     zb = np.mean([np.interp(hold[i], np.r_[0, np.cumsum(np.linalg.norm(np.diff(X[o[i]:o[i + 1]], axis=0), axis=1))], X[o[i]:o[i + 1], 2])
@@ -55,7 +81,10 @@ def shape(lines, settled, amp=0.035, wave=0.5):
             cx[b] = cx[b - 1]; wcur[b] = wcur[b - 1]
     from scipy.ndimage import gaussian_filter1d
     wcur = gaussian_filter1d(wcur, 2, mode='nearest'); cx = gaussian_filter1d(cx, 2, mode='nearest')
-    k_of = envelope(bins + 0.01, amp, wave) / np.maximum(wcur, 1e-3)
+    env = envelope
+    if mesh:
+        env = mesh_envelope(zb)
+    k_of = env(bins + 0.01, amp, wave) / np.maximum(wcur, 1e-3)
     moved = 0.0
     for i, k0 in tails:
         p = X[o[i]:o[i + 1]].copy()
@@ -67,14 +96,14 @@ def shape(lines, settled, amp=0.035, wave=0.5):
             dq = q[j] - q[j - 1]; q[j] = q[j - 1] + dq / max(np.linalg.norm(dq), 1e-12) * sl[j - 1]
         X[o[i]:o[i + 1]] = q; moved = max(moved, np.linalg.norm(q - p, axis=1).max() / MM)
     return X, dict(max_move_mm=round(float(moved), 1), width_now_hh={round(float(b), 2): round(float(w), 3) for b, w in zip(bins[::5], wcur[::5])},
-                   width_target_hh={round(float(b), 2): round(float(w), 3) for b, w in zip(bins[::5], envelope(bins[::5] + 0.01, amp, wave))})
+                   width_target_hh={round(float(b), 2): round(float(w), 3) for b, w in zip(bins[::5], env(bins[::5] + 0.01, amp, wave))})
 
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     amp = float(a[a.index('--amp') + 1]) if '--amp' in a else 0.035
     wave = float(a[a.index('--wave') + 1]) if '--wave' in a else 0.5
-    X, rep = shape(a[0], a[1], amp, wave)
+    X, rep = shape(a[0], a[1], amp, wave, '--mesh' in a)
     S = np.load(a[1]); os.makedirs(a[2], exist_ok=True)
     np.savez_compressed(os.path.join(a[2], 'settled.npz'), X=X, X0=S['X0'], n=S['n'])
     print(json.dumps(rep))
