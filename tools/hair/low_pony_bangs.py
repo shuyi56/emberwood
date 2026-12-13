@@ -452,6 +452,50 @@ def field_section(head, roots):
     return dict(mask=mask, edge=edge, bang_th=PF.BANG_TH, depth_mm=PF.BANG_DEPTH_MM)
 
 
+# Round 18 (John 2026-12-13, on the side streak's field lines, chose "Redraw the side section along growth"): the
+# meridian cut above (|theta| < BANG_TH) crosses the growth stream at the temples, so roots whose hair grows down into
+# the fringe's hairline were pulled back up and over, 136 deg against their growth, and the comb lines parted at the
+# cut (the pale side streak, rejection 718). A stylist takes a section along the hair's natural fall: [MIL] the fringe
+# is the hair that "falls naturally" onto the forehead; Wang, Chang & Nathans 2010 (PMC2976288) and the scalp field:
+# a follicle's hair leaves along its growth, so hair parts by itself where growth streams diverge, not on a meridian.
+# So the section keeps the creator's cut as it is (BANG_TH, BANG_DEPTH_MM, the ground truth) and adds the roots within
+# BANG_DEPTH_MM of the hairline whose growth streamline runs out through the fringe's own hairline (|theta| < BANG_TH).
+# Decided on the character's right half and mirrored (the standard's symmetry correction).
+GROWTH_SECTION = True
+GROWTH_STEP_MM = 1.0       # TOOL: streamline step
+GROWTH_STEPS = 260         # TOOL: 260 mm, past any root within BANG_DEPTH_MM of the hairline
+GROWTH_EXIT_MM = 0.5       # TOOL: the streamline has reached the hairline when it is this close to it
+
+
+def growth_section(head, roots, cache=None):
+    """field_section's mask plus the roots whose growth runs out through the fringe's hairline (see GROWTH_SECTION)."""
+    import ponytail_flow as PF
+    from scipy.spatial import cKDTree
+    sec = field_section(head, roots)
+    if not GROWTH_SECTION:
+        return sec
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    T = cKDTree(F['P']); ins = F['inside'] / MM; on = F['mask']
+    th = SF.theta(roots)
+    kk = T.query(roots)[1]
+    cand = (ins[kk] < PF.BANG_DEPTH_MM) & (roots[:, 1] < 0) & (np.abs(th) < 1.6) & ~sec['mask']
+    exit_th = np.full(len(roots), np.nan)
+    for i in np.where(cand)[0]:
+        q = roots[i].copy()
+        for _ in range(GROWTH_STEPS):
+            k = T.query(q)[1]
+            if not on[k] or ins[k] <= GROWTH_EXIT_MM:
+                exit_th[i] = float(SF.theta(q[None])[0]); break
+            q = surf.point(SF.unit((q + F['dir'][k] * GROWTH_STEP_MM * MM - SF.CENTRE)[None]))[0]
+    add = cand & (np.abs(np.nan_to_num(exit_th, nan=9)) < PF.BANG_TH)
+    mirror = cKDTree(roots).query(roots * np.array([-1, 1, 1.0]))[1]
+    add = np.where(roots[:, 0] < 0, add, add[mirror])
+    add &= ~sec['mask']
+    sec = dict(sec, mask=sec['mask'] | add, added=add, exit_theta=exit_th, meridian=sec['mask'])
+    return sec
+
+
 def clay(V, F, yaw, pitch, size, box):
     """The skin as flat clay: a z-buffer rasteriser (per triangle, barycentric tests over its pixel box, all triangles
     at once per pixel offset), smooth vertex normals, a key from the upper left, as the field's own views light it.
@@ -656,7 +700,9 @@ def rest_stage(head, settled, groom_total, out, cache, quick, pull=None):
     hkey = (os.path.getsize(head), int(os.path.getmtime(head)))
     import ponytail_flow as PF
     sec = SC.cached(cache, 'rest-section', (hkey, SC.arr_key(roots), SC.module_key(SF), SC.fn_key(field_section),
-                                            PF.BANG_TH, PF.BANG_DEPTH_MM), lambda: field_section(head, roots))
+                                            SC.fn_key(growth_section), GROWTH_SECTION, GROWTH_STEP_MM, GROWTH_STEPS,
+                                            GROWTH_EXIT_MM, PF.BANG_TH, PF.BANG_DEPTH_MM),
+                    lambda: growth_section(head, roots, cache))
     fr = sec['mask']
     pull = np.where(~fr)[0]
     Gp = [G[i] for i in pull]
@@ -674,6 +720,8 @@ def rest_stage(head, settled, groom_total, out, cache, quick, pull=None):
     eye = SF.landmarks(surf)['pupil'][2]
     tips = np.array([b[-1] for b in bangs])
     Lb = np.array([np.linalg.norm(np.diff(b, axis=0), axis=1).sum() / MM for b in bangs])
+    if 'added' in sec:
+        rep['section_along_growth'] = dict(meridian=int(sec['meridian'].sum()), added=int(sec['added'].sum()))
     rep['bangs'] = dict(guides=int(fr.sum()), of=len(G), length_mm=np.round(np.percentile(Lb, [10, 50, 90])).tolist(),
                         tip_below_eye_mm=np.round(np.percentile((eye - tips[:, 2]) / MM, [10, 50, 90])).tolist(),
                         tips_in_front_of_face=int((tips[:, 1] < -0.2).sum()))
@@ -694,12 +742,23 @@ def rest_stage(head, settled, groom_total, out, cache, quick, pull=None):
     print(json.dumps(rep, indent=1, default=float))
 
 
-def unpart_stage(rest_dir, rest2_dir, tie_settled, out, cache):
+def unpart_stage(rest_dir, rest2_dir, tie_settled, out, cache, hung_rest=None):
     """The hung pulled-back lines with the part faded out at the fringe's corner: each line moves by the difference
     between its brushed path without the part (rest2_dir, PULL_NOPART) and with it (rest_dir), matched by arc length,
     faded to nothing over UNPART_BAND_MM before the band, so the hung tail is kept. Writes OUT/settled.npz (X, n)."""
     A = np.load(os.path.join(rest_dir, 'pony-lines.npz')); B = np.load(os.path.join(rest2_dir, 'pony-lines.npz'))
     S = np.load(tie_settled); X, n = S['X'].astype(float), S['n']
+    X0 = S['X0'] if 'X0' in S else None
+    if hung_rest is not None:              # round 18: the tail was hung with an older, smaller fringe; the roots the
+        # section now takes are dropped from the hung lines (the rest of the hang is kept: 1.4% of the band, not re-hung)
+        old_fr = np.load(os.path.join(hung_rest, 'rest-pony-lines.npz'))['fringe']
+        new_fr = np.load(os.path.join(rest_dir, 'rest-pony-lines.npz'))['fringe']
+        assert not (old_fr & ~new_fr).any(), 'the new section must hold the old one'
+        keep = ~new_fr[~old_fr]
+        st = np.r_[0, np.cumsum(n)]
+        X = np.concatenate([X[st[i]:st[i + 1]] for i in np.where(keep)[0]])
+        X0 = np.concatenate([X0[st[i]:st[i + 1]] for i in np.where(keep)[0]]) if X0 is not None else None
+        n = n[keep]
     sa = np.r_[0, np.cumsum(A['n'])]; sb = np.r_[0, np.cumsum(B['n'])]; sx = np.r_[0, np.cumsum(n)]
     out_X = X.copy(); moved = []
     arcs = lambda L: np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
@@ -720,7 +779,7 @@ def unpart_stage(rest_dir, rest2_dir, tie_settled, out, cache):
         lines = keep_out([out_X[sx[i]:sx[i + 1]] for i in range(len(n))], idx, sdf, iters=6)
         out_X = np.concatenate(lines)
     os.makedirs(out, exist_ok=True)
-    np.savez_compressed(os.path.join(out, 'settled.npz'), X=out_X.astype(np.float32), n=n, X0=S['X0'] if 'X0' in S else out_X)
+    np.savez_compressed(os.path.join(out, 'settled.npz'), X=out_X.astype(np.float32), n=n, X0=X0 if X0 is not None else out_X)
     mv = np.array(moved) if moved else np.zeros(1)
     G = dict(lines_moved=int((mv > 0.05).sum()), of=len(n), moved_mm_p50_p90_max=np.round(np.percentile(mv, [50, 90, 100]), 1).tolist())
     import shutil                          # the tie travels with the lines (front and ends read tie.json / tie.npz beside them)
@@ -2461,8 +2520,9 @@ def main():
         return rootturn_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'layfwd':                  # REHANG_DIR OUT --stage layfwd (hair behind the section line laid forward over it)
         return layfwd_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
-    if stage == 'unpart':                  # REST_DIR REST2_DIR TIE_SETTLED.npz OUT --stage unpart
-        return unpart_stage(a[0], a[1], a[2], a[3], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache')
+    if stage == 'unpart':                  # REST_DIR REST2_DIR TIE_SETTLED.npz OUT --stage unpart [--hung-rest OLD_REST_DIR]
+        return unpart_stage(a[0], a[1], a[2], a[3], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache',
+                            a[a.index('--hung-rest') + 1] if '--hung-rest' in a else None)
     if stage == 'rest2':                   # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest2 (the part faded at the fringe)
         out = a[3]
         cache = a[a.index('--cache') + 1] if '--cache' in a else os.path.join(os.path.dirname(os.path.abspath(out)), 'cache-lpb')
