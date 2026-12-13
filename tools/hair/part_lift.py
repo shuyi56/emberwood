@@ -10,6 +10,7 @@ solved or rendered as hair. Writes OUT_DIR/part-strands.png, part-lift.png and p
 each strand leaves the part at, its height off the skin along its length, strands that cross the midline or each
 other).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import json
 import os
 import sys
@@ -131,7 +132,7 @@ def render(B, sel, out, head, size=750, name='part-render'):
     import ponytail_render as PR
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     paths = np.array([PR.resample(B['X'][i]) for i, r, s in sel])
     H = np.full(len(paths), RENDER_HAIRS)
     rows = []
@@ -203,7 +204,7 @@ def natural_starts(B, roots, head, sg):
     import loose_hang as LH
     import stage_cache as SC
     surf = B['surf']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     u = SC.unit_hash(SC.point_keys(roots), 41)
     L = (NAT_LEN_MM[0] + (NAT_LEN_MM[1] - NAT_LEN_MM[0]) * u) * MM
     n = np.maximum((L / sg).astype(int) + 1, 4)
@@ -279,7 +280,7 @@ def natural(B, sel, head, cache):
                                              SC.src_key(inspect.getsource(natural_starts))),
                          lambda: natural_starts(B, roots, head, sg), keep=2)
     import gzip
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     hsdf = LH.body_sdf(B['surf'], body, cache, SC.arr_key(B['surf'].u, B['surf'].r))
     Lp = dict(LH.LOOSE, seg_mm=NAT_SEG_MM)
     # The root set (John, 2026-12-01: "why is hair falling and not standing ... at the roots"). The hang pins a strand's
@@ -314,7 +315,7 @@ def render_natural(B, Xr, n, hairs, out, head, size=750, name='natural-part'):
     import ponytail_render as PR
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     paths = np.array([PR.resample(Xr[k, :n[k]]) for k in range(len(n))])
     H = np.full(len(paths), RENDER_HAIRS)
     rows = []
@@ -420,7 +421,7 @@ def grown_paths(B, head, end_z=None, step_mm=2.0):
     import ponytail_render as PR
     end_z = NAT_END_Z if end_z is None else end_z
     surf, P = B['surf'], B['P']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     m = len(P)
     side = np.where(P[:, 0] >= SF.AXIS[0], 1.0, -1.0)
     U = PF.unit(P - SF.CENTRE)
@@ -508,7 +509,7 @@ def tied_paths(B, head, W, ze, sel, step_mm=2.0):
     import stage_cache as SC
     import ponytail_render as PR
     surf = B['surf']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     T, nT = tie_point(B)
     C = T + nT * TIE_OFF_MM * MM
     UT = PF.unit(T - SF.CENTRE)
@@ -560,7 +561,7 @@ def pulled_paths(B, head, W, sel, step_mm=2.0):
     import stage_cache as SC
     import ponytail_render as PR
     surf = B['surf']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     T, nT = tie_point(B)
     C = T + nT * TIE_OFF_MM * MM
     UT = PF.unit(T - SF.CENTRE)
@@ -610,7 +611,7 @@ def render_sections(B, out, head, size=750, name='front-sections', tie=False, co
     import render as RD
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     paths, W, ze = grown_paths(B, head)
     sec = sections(B)
     if tie == 'back':
@@ -656,7 +657,7 @@ def render_scalp(B, out, head, size=750, name='scalp-part', depth=True):
     import render as RD
     RD.HEAD_CLOUD = SF.load_head(head)
     RD.SCALP_F = B['F']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     paths = scalp_paths(B)
     H = np.maximum(B['hairs'], 1e-3)
     orig = with_depth(RD, B['surf']) if depth else None

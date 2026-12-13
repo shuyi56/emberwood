@@ -19,6 +19,7 @@ game's fabric solver with hair's stiffness) at rest and in its five motions, the
 Stages cached on disk: the solver's settles and motions in OUT/stages (rq_hair's own cache, RQ_HAIR_CACHE), and
 every drawn frame (stage_cache, keyed on the frame's points and the view).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse, gzip, json, os, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -161,7 +162,7 @@ def anim(a, st, world, cache, rep):
     from PIL import Image, ImageDraw
     head = os.path.join(a.lift_dir, 'warden-head.json.gz'); PF.HEAD = head; PF.CACHE = os.path.join(a.lift_dir, 'field')
     import front_locks as FL; FL.install(); PL.install()
-    B = PF.build(head); body = json.load(gzip.open(head))['bodies']['mannequin']
+    B = PF.build(head); body = MQ.body_table()
     RD.HEAD_CLOUD = SF.load_head(head); RD.SCALP_F = B['F']
     RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.28
     W = RH.World(world, st, cache)

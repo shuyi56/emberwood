@@ -1,6 +1,7 @@
 """Sharp swept fringe over the gravity solve (grav3). John 2026-12-01: "Try styling the current roots try creating sharp
 fringes that sweep". Curtain fringe from the centre part: the front triangle's roots, lifted, swept across the forehead
 and out to the temples, gathered into pieces that each taper to a point."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, json, gzip, os
 sys.path.insert(0, '/home/user/emberwood/tools/hair')
 import numpy as np
@@ -14,7 +15,7 @@ head = L + '/warden-head.json.gz'
 PF.HEAD = head; PF.CACHE = L + '/field'
 import front_locks as FL; FL.install(); PL.install()
 B = PF.build(head)
-body = json.load(gzip.open(head))['bodies']['mannequin']
+body = MQ.body_table()
 hsdf = LH.body_sdf(B['surf'], body, L + '/stages', SC.arr_key(B['surf'].u, B['surf'].r))
 smp = lambda p: RS.HR._sample(hsdf, p)
 

@@ -7,6 +7,7 @@ linear colour, which the Principled Hair BSDF's colour parametrisation turns int
 Stages cached on disk (stage_cache): pigment, tables, groom info and recipe share blonde_render.py's keys, so
 --stages pointed at a blonde_render stages dir reuses its fits; the meshes are cached on the head file.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse, gzip, json, os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -28,16 +29,9 @@ def head_mesh(head, nu=120, nv=60):
     return V.astype(np.float32), np.array(F, np.int32)
 
 
-def body_mesh(body, z_top=0.25):
-    """The mannequin from its radius table (render.body_points' convention: angle 0 at the front, -y), rows down from
-    the neck, as a quad grid."""
-    na = body['na']; r = np.array(body['r'], float).reshape(-1, na) * 0.001; nz = r.shape[0]
-    zs = np.r_[z_top, body['z0'] - np.arange(nz) * body['dz']]; rr = np.r_[r[:1], r]
-    keep = zs > -1.9; zs, rr = zs[keep], rr[keep]
-    th = -np.pi + np.arange(na) * 2 * np.pi / na
-    V = np.concatenate([np.c_[SF.AXIS[0] + rr[k] * np.sin(th), SF.AXIS[1] - rr[k] * np.cos(th), np.full(na, zs[k])] for k in range(len(zs))])
-    F = [(i * na + j, (i + 1) * na + j, (i + 1) * na + (j + 1) % na, i * na + (j + 1) % na) for i in range(len(zs) - 1) for j in range(na)]
-    return V.astype(np.float32), np.array(F, np.int32)
+def body_mesh(body=None, z_top=0.25):
+    """The mannequin: the one source's ring mesh (tools/mannequin), head heights, quads."""
+    return MQ.ring_body()
 
 
 def thin(cnt, pos, col, k):
@@ -71,7 +65,7 @@ def main():
     head = os.path.join(a.lift_dir, 'warden-head.json.gz'); hk = SC.arr_key(np.frombuffer(open(head, 'rb').read(), np.uint8))
     hv, hf = SC.cached(cache, 'head_mesh', (hk, SC.src_key(inspect.getsource(head_mesh))), lambda: head_mesh(head), keep=2)
     bv, bf = SC.cached(cache, 'body_mesh', (hk, SC.src_key(inspect.getsource(body_mesh))),
-                       lambda: body_mesh(json.load(gzip.open(head))['bodies']['mannequin']), keep=2)
+                       lambda: body_mesh(MQ.body_table()), keep=2)
     np.savez_compressed(a.out, p=sp.astype(np.float32), col=sc.astype(np.float32), counts=np.full(len(cnt), a.points, np.int32),
                         head_v=hv, head_f=hf, body_v=bv, body_f=bf, light=np.array([-0.12, -0.65, 0.75], np.float32))
     print('%d locks x %d points, %.0f s; stages %s' % (len(cnt), a.points, time.time() - t0, json.dumps(SC.report())))

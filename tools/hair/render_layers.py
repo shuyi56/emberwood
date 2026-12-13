@@ -8,6 +8,7 @@ guide). A guide's layer is its median lambda over its course on the head (z > 0.
 (most of the hair around it lies on top of it), else outer. Cached: the lambdas (keyed on the guides).
 The bare clay is drawn (no root-coloured scalp cap), so skin the layer leaves uncovered shows as skin.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse, gzip, json, os, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -57,7 +58,7 @@ def main():
     import ponytail_render as PR
     RD.HEAD_CLOUD = SF.load_head(a.head)
     RD.SCALP_F = None
-    body = json.load(gzip.open(a.head))['bodies']['mannequin']
+    body = MQ.body_table()
     paths = np.array([PR.resample(G[i]) for i in sel])
     H = np.full(len(paths), hpg)
     row = []
