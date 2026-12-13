@@ -26,7 +26,7 @@ python3 tools/hair/low_pony.py $A/head-blender.json.gz $A/accepted/settled.npz $
 python3 tools/hair/blender_settle.py OUT/pony-lines.npz HEADMESH BODY OUT/settle --hold-len
 python3 tools/hair/low_pony.py sections $A/head-blender.json.gz OUT/settle/settled.npz OUT/settle
 python3 tools/hair/low_pony.py groom OUT/settle/settled.npz $A/accepted/groom.npz OUT/groom
-python3 tools/hair/render.py $A/head-blender.json.gz OUT/groom OUT/render --children 30000 --size 750
+python3 tools/hair/render.py $A/head-blender.json.gz OUT/groom OUT/render --children 30000 --size 750 --edge-mm 2
 ```
 
 HEADMESH and BODY are the ones the standard settle used: `hair-rebuild/curtain-bangs/headmesh.json.gz` and `body.npz`.
@@ -93,6 +93,15 @@ and start at their roots (1.0 mm, the skin clearance).
 The diagnosis: the slide and the lanes moved lines one at a time, so nothing kept their spacing; a single flow field
 does. A taut hair also bridges the nape's hollow: it leaves the head where a straight span to the band first clears the
 skin (the lowered tie had left a corner where the scalp line met the drop).
+
+## The hairline edge (John 2026-12-13: "why is the front bare")
+
+The scalp field's transition zone (Wu 2025: about 2 cm behind the leading edge, 1-hair units) ramps the density up
+over 20 mm: the first 7 mm hold 11.6 hairs/cm2 against about 149 elsewhere. The standard style hides it with hair falling
+forward over it; pulled back, nothing covers it, and the hairline gauge (`hairline_gap.py`) found 22 + 23 bare cells
+along the front (round 1: 18 + 20; the standard: 0). John chose a dense edge for pulled-back styles (decision card):
+`--edge-mm 2` on `render.py` and `hairline_gap.py` (STYLE, flagged; default 20 mm, [W25]) narrows the ramp to 2 mm,
+like the photo's crisp hairline. The gauge then reads 0 + 3 bare cells (left temple and by the left ear).
 
 ## Known, open
 

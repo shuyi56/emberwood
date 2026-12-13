@@ -124,6 +124,9 @@ def draw(H, width, path):
 
 def main():
     a = sys.argv[1:]
+    if '--edge-mm' in a:                   # a style's hairline transition (John 2026-12-13, pulled-back styles: a dense edge
+        SF.TRANSITION = float(a[a.index('--edge-mm') + 1]) * SF.MM      # like the photo's, 2 mm; default [W25] 20 mm)
+        i = a.index('--edge-mm'); a = a[:i] + a[i + 2:]
     n = int(a[a.index('--strands') + 1]) if '--strands' in a else 8000
     H, width, rep = gauge(a[0], a[1], n)
     for lab, r in rep.items():
