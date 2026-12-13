@@ -279,3 +279,12 @@ scales the width only.
 Noise sweep (John: "you need less noise for the tail"), tail width/depth in mm at z -0.15 and -0.60 (field 92/70, 170/80):
 0.1 mm: 92/70, 170/80; 0.25 mm: 93/71, 170/83; 0.5 mm: 95/74, 166/91; 1.5 mm: 120/104, 186/144. Turning per 100 mm stays
 67 deg up to 0.25 mm. Setting: Hair Curves Noise 0.25 mm, scale 18, on the tail (every section within 3 mm of the field).
+
+## The hair tie (2026-12-13)
+
+`tools/hair/pony_tie.py LINES SETTLED OUT`: a 4 mm elastic, 50.8 mm relaxed (MODANU 4 mm ties, "2inch diameter"), two
+wraps on the hung hair's own band centre and axis (mean strand tangent at the band), helix radius = bundle radius
+(98%, 15.9 mm) + 2 mm, pitch 4 mm, stretch 1.41. The elastic holds the hair: no hair past the cord's inner face over the
+wraps (squeeze fades over 3 mm), and an EXPERIMENTAL 1.5 mm puff either side over 10 mm. Result on /tmp/lp/pm2: 0 hair
+nodes inside the cord, 0.2 mm gap, hair moved 1.5 mm at most. The section cut found two faults upstream of the tie:
+the bundle is hollow at the band (no hair within 8 to 10 mm of the axis) and flattened against the neck on one side.
