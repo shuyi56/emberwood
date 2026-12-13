@@ -20,3 +20,4 @@ python3 apply-skin-density.py face-creator.html
 python3 apply-warden-liner.py face-creator.html
 python3 apply-blush-normal.py face-creator.html      # (blush, cheek flush and cheekbone highlight on the head's normals, experimental)
 python3 apply-presets-speed.py face-creator.html
+python3 apply-warden-preset.py face-creator.html      # (John's Warden jaw, 2026-12-13)
