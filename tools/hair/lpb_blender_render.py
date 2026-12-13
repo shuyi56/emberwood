@@ -13,7 +13,7 @@ curtain bangs' scene, lights and orthographic cameras; clay, Cycles). Both cache
 """
 import hashlib, json, os, runpy, sys
 a = sys.argv[1:]
-D = a[0]; OUT = a[a.index('--out') + 1]
+D = a[0]; OUT = a[len(a) - 1 - a[::-1].index('--out') + 1]          # (the queue appends its own --out: the last one wins)
 nc = a[a.index('--nc') + 1] if '--nc' in a else '20000'
 views = a[a.index('--views') + 1] if '--views' in a else 'front,sideL,back'
 here = os.path.dirname(os.path.abspath(__file__))
