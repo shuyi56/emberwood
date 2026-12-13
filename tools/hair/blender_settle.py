@@ -129,11 +129,15 @@ def root_uvs(bpy, skin, roots):
     return out, snapped
 
 
-def settle(lines, headmesh, body, frames, log):
+def settle(lines, headmesh, body, frames, log, ears=True, extra=None, hold_z=None):
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
     skin, colliders, col = build_scene(bpy, headmesh, body)
     append_groups(bpy, ['Hair Dynamics', 'Collider'])
+    if not ears:
+        for ob in colliders[1:]:
+            bpy.data.objects.remove(ob)
+        colliders = colliders[:1]
     for ob in colliders:
         bpy.data.collections['effectors'].objects.link(ob); bpy.context.scene.collection.objects.unlink(ob)
         m = ob.modifiers.new('Collider', 'NODES'); m.node_group = bpy.data.node_groups['Collider']
@@ -147,17 +151,49 @@ def settle(lines, headmesh, body, frames, log):
     st = np.r_[0, np.cumsum(n)]
     uv, snapped = root_uvs(bpy, skin, P[st[:-1]])
     P[st[:-1]] = snapped
+    Pfull, nfull = P.copy(), n.copy()
+    heads = None
+    if hold_z is not None:
+        # the head held as drawn, only the hang settled (John 2026-12-12, "run the settle only for that region"; the
+        # settle pulled the front-top hair taut along the shortest path round the temple, 64 -> 49 deg at z 0.6, because
+        # nothing holds combed hair on the head in this solver: no hair under it, and friction acts only on the skin,
+        # 0.6 friction changed nothing). Each strand is cut where it first drops below hold_z: the part above is kept,
+        # the part below hangs from that point, pinned there in the drawn direction (a tiny surface triangle per strand
+        # as its root), the skin a collider instead of its surface
+        heads, Hs, n2, roots = [], [], [], []
+        for i in range(len(n)):
+            g = P[st[i]:st[i + 1]]
+            k = int(np.argmax(g[:, 2] < hold_z * M_PER_HH)) if (g[:, 2] < hold_z * M_PER_HH).any() else len(g) - 1
+            k = max(k, 2)
+            heads.append(g[:k]); Hs.append(g[k - 1:]); n2.append(len(g) - k + 1); roots.append(g[k - 1])
+        P = np.concatenate(Hs); n = np.array(n2); st = np.r_[0, np.cumsum(n)]
+        e = 0.0005; m = len(roots); cols_ = int(np.ceil(np.sqrt(m)))
+        V = np.concatenate([[r, r + (e, 0, 0), r + (0, e, 0)] for r in roots]); Fc = np.arange(3 * m).reshape(-1, 3)
+        helper = mesh_obj(bpy, 'hang_roots', V, Fc)
+        uvl = helper.data.uv_layers.new(name='UVMap')
+        uv = np.zeros((m, 2))
+        for i, poly in enumerate(helper.data.polygons):
+            cx, cy = (i % cols_) / cols_, (i // cols_) / cols_; d = 0.5 / cols_
+            for li, (du, dv) in zip(poly.loop_indices, ((0, 0), (d, 0), (0, d))):
+                uvl.data[li].uv = (cx + du, cy + dv)
+            uv[i] = (cx, cy)
+        helper.add_rest_position_attribute = True
+        col.objects.link(skin); bpy.context.scene.collection.objects.unlink(skin)
+        m_ = skin.modifiers.new('Collider', 'NODES'); m_.node_group = bpy.data.node_groups['Collider']
+        surface = helper
+    else:
+        surface = skin
     cu = bpy.data.hair_curves.new('hair')
     cu.add_curves([int(k) for k in n])
     cu.attributes['position'].data.foreach_set('vector', P.astype(np.float32).ravel())
     a = cu.attributes.new('surface_uv_coordinate', 'FLOAT2', 'CURVE'); a.data.foreach_set('vector', uv.astype(np.float32).ravel())
     a = cu.attributes.new('rest_position', 'FLOAT_VECTOR', 'POINT'); a.data.foreach_set('vector', P.astype(np.float32).ravel())
-    cu.surface = skin; cu.surface_uv_map = skin.data.uv_layers.active.name
+    cu.surface = surface; cu.surface_uv_map = surface.data.uv_layers.active.name
     ob = bpy.data.objects.new('hair', cu); bpy.context.scene.collection.objects.link(ob)
     g = bpy.data.node_groups['Hair Dynamics']
     mod = ob.modifiers.new('Hair Dynamics', 'NODES'); mod.node_group = g
-    set_inputs(mod, g, **{'Mode': 'Physics (Experimental)', 'Surface Collision': True, 'Effectors Collection': col,
-                          'Substeps': SUBSTEPS})
+    set_inputs(mod, g, **{'Mode': 'Physics (Experimental)', 'Surface Collision': hold_z is None, 'Effectors Collection': col,
+                          'Substeps': SUBSTEPS, **(extra or {})})
     sc = bpy.context.scene; sc.frame_start = 1; sc.frame_end = frames
     prev = None; hist = []
     t0 = time.time()
@@ -172,6 +208,9 @@ def settle(lines, headmesh, body, frames, log):
             if f % 10 == 0:
                 log('frame %d: largest step %.2f mm, p99 %.2f mm (%.0f s)' % (f, step, p99, time.time() - t0))
         prev = X
+    if heads is not None:                           # the held heads back on: the full strands
+        X = np.concatenate([np.r_[heads[i], X[st[i] + 1:st[i + 1]]] for i in range(len(n))])
+        P, n = Pfull, nfull
     st = np.r_[0, np.cumsum(n)]
     r = np.concatenate([np.linalg.norm(np.diff(X[st[i]:st[i + 1]], axis=0), axis=1) / (SEG_MM / 1000) for i in range(len(n))])
     r = r[r > 0.2]                                  # (each strand's last step is shorter than SEG_MM)
@@ -183,12 +222,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('lines'); ap.add_argument('headmesh'); ap.add_argument('body'); ap.add_argument('out')
     ap.add_argument('--frames', type=int, default=FRAMES); ap.add_argument('--cache', default=None)
+    ap.add_argument('--set', action='append', default=[], help='Hair Dynamics input NAME=FLOAT (a test against the defaults)')
+    ap.add_argument('--hold-z', type=float, default=None, help='hold each strand as drawn above this height (HH), settle below')
+    ap.add_argument('--no-ears', action='store_true', help='diagnosis: the ears left out of the colliders')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     fk = lambda f: hashlib.md5(open(f, 'rb').read()).hexdigest()
-    key = (fk(a.lines), fk(a.headmesh), fk(a.body), a.frames, SC.file_key(__file__))
-    R = SC.cached(cache, 'bsettle', key, lambda: settle(a.lines, a.headmesh, a.body, a.frames, lambda m: print(m, file=sys.stderr)))
+    extra = {kv.split('=')[0]: float(kv.split('=')[1]) for kv in a.set}
+    key = (fk(a.lines), fk(a.headmesh), fk(a.body), a.frames, SC.file_key(__file__), a.no_ears, sorted(extra.items()), a.hold_z)
+    R = SC.cached(cache, 'bsettle', key, lambda: settle(a.lines, a.headmesh, a.body, a.frames, lambda m: print(m, file=sys.stderr),
+                                                              ears=not a.no_ears, extra=extra, hold_z=a.hold_z))
     np.savez_compressed(os.path.join(a.out, 'settled.npz'), X=R['X'], n=R['n'], X0=R['X0'])
     json.dump(dict(steps=R['steps'], stretch_p50_p99_max=R['stretch_p50_p99_max'], seconds=R['seconds'], stages=SC.report()), open(os.path.join(a.out, 'settle.json'), 'w'), indent=1)
     print(json.dumps(dict(last=R['steps'][-3:], stretch=R['stretch_p50_p99_max'], seconds=R['seconds'], stages=SC.report())))
