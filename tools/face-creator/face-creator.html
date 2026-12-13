@@ -33,6 +33,11 @@ header p { margin: 0; color: var(--muted); max-width: 74ch; }
 .view canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .view canvas:active { cursor: grabbing; }
 .hud { position: absolute; left: 12px; bottom: 10px; color: var(--stage-fg); font: 11.5px var(--mono); opacity: 0.75; pointer-events: none; }
+@keyframes fcspin { to { transform: rotate(360deg); } }
+.busy::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 8px; vertical-align: -1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: fcspin 0.8s linear infinite; will-change: transform; }
+@media (prefers-reduced-motion: reduce) { .busy::before { animation: none; border-right-color: currentColor; opacity: 0.6; } }
+.busy:not([hidden]) { font-size: 13px !important; padding: 6px 12px !important; }
+.facesave { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; } .facesave .note { font-size: 13px; opacity: 0.8; }
 .busy { position: absolute; right: 12px; top: 10px; color: var(--stage-fg); font: 12px var(--mono); background: rgba(0,0,0,0.35); padding: 3px 9px; border-radius: 99px; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bar .sep { flex: 1; }
@@ -140,6 +145,7 @@ pre#out { margin: 0; padding: 12px 14px; background: var(--code-bg); color: var(
         <h2 id="presets-h">Presets</h2>
         <p>Whole characters from the game: face shape, eyes, skin, make-up and hair together. The tabs below then start from the one you pick.</p>
         <div class="faces" id="faces"></div>
+        <div class="facesave"><button type="button" id="savepreset" disabled>Pick a face to save over</button><button type="button" id="restorepreset" hidden>Restore built-in</button><span class="note" id="presetmsg" role="status" aria-live="polite"></span></div>
       </section>
       <div class="panel">
         <div class="tabs" role="tablist" id="tabs"></div>
@@ -7998,6 +8004,28 @@ function rampFor() {
   if (P.ramp !== 'custom') return IRIS_RAMPS[P.ramp];
   var b = hexRgb(P.custom); return [0.3, 0.55, 0.8, 1.1, 1.45].map(function (f) { return b.map(function (v) { return clamp(v * f, 0, 255); }); });
 }
+/* @@PRESETS_SPEED@@ */
+/* (keep the hair while the scalp has not moved, apply-presets-speed.py) */
+var HAIR_FIT = null;
+function hairFitGv() {
+  var g = head.geometry, A = g && g.attributes.position ? g.attributes.position.array : null, F = HAIR_FIT;
+  if (!A || !F || F.n !== A.length) return state.geoVersion;
+  for (var j = 0; j < F.idx.length; j++) { var i = F.idx[j] * 3; if (Math.abs(A[i] - F.ref[j * 3]) + Math.abs(A[i + 1] - F.ref[j * 3 + 1]) + Math.abs(A[i + 2] - F.ref[j * 3 + 2]) > 1 / 27) return state.geoVersion; }
+  return F.gv;
+}
+function hairFitMark(gv) {
+  var A = head.geometry.attributes.position.array, idx = [];
+  for (var i = 0; i < A.length / 3; i++) if (A[i * 3 + 1] > 0.72 * HH || A[i * 3 + 2] < -0.5) idx.push(i);
+  var ref = new Float32Array(idx.length * 3); idx.forEach(function (i, j) { ref[j * 3] = A[i * 3]; ref[j * 3 + 1] = A[i * 3 + 1]; ref[j * 3 + 2] = A[i * 3 + 2]; });
+  HAIR_FIT = { gv: gv, idx: idx, ref: ref, n: A.length };
+}
+var EYE_SIG = { gv: -1, s: '' };
+function eyeSig() {      // (the eyes' own placement: each eye's frame and its socket record, rounded)
+  if (EYE_SIG.gv === state.geoVersion) return EYE_SIG.s;
+  var t = JSON.stringify(state.eyes.map(function (E) { return [E.s, E.k, E.ox, E.oz, E.d, E.horiz, E.st, E.S]; }), function (k, v) { return typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v; }), h1 = 0, h2 = 0;
+  for (var i = 0; i < t.length; i++) { var c = t.charCodeAt(i); h1 = (h1 * 31 + c) | 0; h2 = (h2 + c * (i % 97 + 1)) | 0; }
+  EYE_SIG = { gv: state.geoVersion, s: t.length + ':' + h1 + ':' + h2 }; return EYE_SIG.s;
+}
 function update() {
   /* blender head (apply-blender-head.py) */ applyLightRig();
   var t0 = performance.now(), mk = keyFor(MESH_KEYS) + (window.__LIDTAB ? '|lt' + (window.__LIDTAB_ID || 0) : '');
@@ -8017,7 +8045,8 @@ function update() {
     eyeMeshes.forEach(function (m, k) { m.geometry = M.eyeGeos[k]; });
     EARS = M.ears; earMeshes.forEach(function (m, k) { m.geometry = M.earGeos[k]; }); colourEars();
   }
-  var hk = P.hairStyle + '|' + P.hairEnds + '|' + state.geoVersion;
+  var hfg = hairFitGv(), hk = P.hairStyle + '|' + P.hairEnds + '|' + hfg;      // (@@PRESETS_SPEED@@: the hair is kept while the scalp stays put)
+  if (state.hairKey !== hk && window.__deferHair) { state.hairPending = true; hk = state.hairKey; }      // (a shape change: the head first, the hair in a second pass)
   if (state.hairKey !== hk) {
     var Hc = window.__hairLog ? null : builtGet('hair', hk);      // (the pre-render check logs the locks as they are built)
     if (Hc) {
@@ -8031,9 +8060,9 @@ function update() {
         v.extras.forEach(function (m) { if (hairExtras.indexOf(m) < 0) m.geometry.dispose(); });
       });
     }
-    state.hairKey = hk;
+    state.hairKey = hk; state.hairPending = false; if (hfg === state.geoVersion) hairFitMark(hfg);
   }
-  var hsk = hk + '|' + P.hair;
+  var hsk = hk + '|' + P.hair + '|' + state.geoVersion;      // (the shade is written on the head: every new head)
   if (state.hairShadeKey !== hsk) {
     var hc = head.geometry.attributes.color, psk = 'shade|' + mk + '|' + P.hairStyle + '|' + P.hairEnds + '|' + P.hair, Sc = builtGet('shade', hsk) || PC.get(psk);      // (or kept from the last visit)
     if (Sc && hc && Sc.length === hc.array.length) { hc.array.set(Sc); hc.needsUpdate = true; }
@@ -8042,7 +8071,7 @@ function update() {
   }
   var ek = keyFor(['ramp', 'custom', 'pupil', 'fibre', 'crypts', 'collarette', 'limbal', 'warm', 'seed']);
   if (!cache.iris || cache.iris.k !== ek) { cache.iris = makeIris({ ramp: rampFor(), pupil: P.pupil, fibre: P.fibre, crypts: P.crypts, collarette: P.collarette, limbal: P.limbal, warm: P.warm, seed: P.seed }); cache.iris.k = ek; state.eyeKey = null; }
-  var sk = keyFor(['vessels', 'tint', 'seed', 'milk'], state.geoVersion);
+  var sk = keyFor(['vessels', 'tint', 'seed', 'milk'], eyeSig());      // (@@PRESETS_SPEED@@: only when an eye moves)
   if (!cache.sclera || cache.sclera.k !== sk) { cache.sclera = makeSclera({ vessels: P.vessels, tint: P.tint, seed: P.seed, milk: P.milk }); cache.sclera.k = sk; state.eyeKey = null; }
   var pk = keyFor(['irisSize', 'gazeX', 'lift', 'glint', 'flush', 'redness', 'scleraGain'], cache.iris.k + cache.sclera.k + (SCLERA_MAP ? 'map' : ''));
   if (state.eyeKey !== pk) {
@@ -8102,9 +8131,14 @@ function update() {
 }
 var pending = 0;
 function schedule(meshChange) {
-  busyEl.hidden = false; busyEl.textContent = meshChange ? 'sculpting…' : 'painting…';
+  busyEl.hidden = false; busyEl.textContent = meshChange ? 'Sculpting the head' : 'Painting';      // (@@PRESETS_SPEED@@)
   clearTimeout(pending);
-  pending = setTimeout(function () { requestAnimationFrame(function () { setTimeout(function () { try { update(); } finally { busyEl.hidden = true; } }, 0); }); }, meshChange ? 160 : 70);
+  function later(f) { requestAnimationFrame(function () { setTimeout(f, 0); }); }      // (one frame drawn first, so the spinner and the new head show)
+  pending = setTimeout(function () { later(function () {
+    var more = false;
+    try { window.__deferHair = true; state.hairPending = false; update(); more = state.hairPending; } finally { window.__deferHair = false; if (!more) busyEl.hidden = true; }
+    if (more) { busyEl.textContent = 'Fitting the hair'; later(function () { try { update(); } finally { busyEl.hidden = true; } }); }
+  }); }, meshChange ? 160 : 70);
 }
 
 /* ======================================================================================================
@@ -8243,6 +8277,30 @@ var FACE_NOTES = { 'Ranger': 'Round and soft, freckled, a fresh flush', 'Rogue':
     b.addEventListener('click', function () { applyFace(nm); }); box.appendChild(b);
   });
 })();
+/* @@PRESETS_SPEED@@: save the current look as a face's preset, in this browser */
+var PRESET_LS = 'fc-face-presets-v1', BUILT_FACES = JSON.parse(JSON.stringify(FACES));
+function presetsGet() { try { return JSON.parse(localStorage.getItem(PRESET_LS) || '{}') || {}; } catch (e) { return {}; } }
+function presetsPut(o) { try { localStorage.setItem(PRESET_LS, JSON.stringify(o)); return true; } catch (e) { return false; } }
+(function () { var o = presetsGet(); Object.keys(o).forEach(function (nm) { if (FACES[nm] && o[nm] && typeof o[nm] === 'object') FACES[nm] = o[nm]; }); })();
+function markSave() {
+  var b = document.getElementById('savepreset'), r = document.getElementById('restorepreset'); if (!b) return;
+  b.disabled = !CUR_FACE; b.textContent = CUR_FACE ? 'Save as ' + CUR_FACE : 'Pick a face to save over';
+  r.hidden = !(CUR_FACE && presetsGet()[CUR_FACE]);
+}
+(function () { var mf = markFace; markFace = function () { mf(); markSave(); }; })();
+document.getElementById('savepreset').addEventListener('click', function () {
+  if (!CUR_FACE) return;
+  var snap = JSON.parse(JSON.stringify(P)), o = presetsGet(); o[CUR_FACE] = snap; FACES[CUR_FACE] = snap;
+  var ok = presetsPut(o), msg = document.getElementById('presetmsg');
+  msg.textContent = ok ? CUR_FACE + ' saved in this browser. To put it in the build, use Copy settings (JSON) and send it.' : 'Could not save here (this browser blocks storage). Use Copy settings (JSON) and send it instead.';
+  markSave();
+});
+document.getElementById('restorepreset').addEventListener('click', function () {
+  if (!CUR_FACE) return;
+  var nm = CUR_FACE, o = presetsGet(); delete o[nm]; presetsPut(o); FACES[nm] = JSON.parse(JSON.stringify(BUILT_FACES[nm]));
+  document.getElementById('presetmsg').textContent = nm + ' is back to the built-in preset.'; applyFace(nm);
+});
+markSave();
 var LOOKS = {
   'Ranger': {},
   'Bare': { shadowStrength: 0, liner: 0, wing: 0, lashUp: 90, lashLen: 0.8, lashFuzz: 160, blush: 0, contour: 0, highlight: 0, lipstickAmt: 0, lipGloss: 0 },
