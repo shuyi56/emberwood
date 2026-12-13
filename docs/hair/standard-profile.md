@@ -67,3 +67,23 @@ below 0.25). The nape is always natural.
 
 A style file names a level (`lift: natural | half_off_base | on_base`), and overrides T or r only with a flag and a
 source. Existing styles stay as they are until John asks to move them onto the profile.
+
+## 6. Settling the profile (accepted 2026-12-13)
+
+John accepted the **full Blender settle** of the drawn lines as the standard profile's rest state ("full blender looks
+right"). The pipeline:
+
+1. `python3 tools/hair/standard_profile.py HEAD OUT --quick`: the drawn, un-hung lay (stack stage, λ x T plus lift).
+2. `python3 tools/hair/blender_settle.py --export OUT/cache/stack-*.pkl LINES.npz`, then
+   `python3 tools/hair/blender_settle.py LINES.npz HEADMESH BODY SETTLE_OUT`: Blender 5.3's bundled Hair Dynamics
+   (XPBD rods, Physics mode), roots attached to the decimated skin, ears and body capped as colliders, lines at
+   7.5 mm, 100 substeps, 80 frames (22 min for 2,014 guides, cached; at rest: largest step 0.39 mm a frame).
+3. `python3 tools/hair/settle_sheet.py HEAD OUT SETTLE_OUT/settled.npz SHEET` for the gauges, then `density_heat.py`
+   and `render_layers.py`; judge the look with child hairs (`render.py` on the settled groom, 30,000 children), never
+   with the guides drawn as rods.
+
+Accepted files: `/mnt/project-files/hair-rebuild/standard-profile/blender-head/accepted/` (settled.npz, groom.npz,
+renders, heat map, gauges). Numbers: top off the skin 3.5 / 7.0 / 12.9 / 17.6 mm at 5 / 10 / 20 / 40 mm (drawn
+20.4 at 40), stretch 0.5% median, 0 bends under 5 mm. Known: the front hair slides forward off the shoulder and
+stacks at the jaw inside the curtain (90th percentile 10.8 to 12 mm thick against a 5.3 mm median), because the
+solver has no hair-on-hair contact; John accepted the look with it.
