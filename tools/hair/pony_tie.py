@@ -30,8 +30,8 @@ def band_frame(X, n, hold):
         p = X[o[i]:o[i + 1]]; s = arclen(p); k = min(int(np.searchsorted(s, hold[i])), len(p) - 2)
         B.append(p[k]); T.append(p[k + 1] - p[k])
     B = np.array(B); T = np.array(T); T /= np.linalg.norm(T, axis=1)[:, None]
-    ax = T.mean(0); ax /= np.linalg.norm(ax)
-    c = B.mean(0)
+    ax = T.mean(0); ax[0] = 0.0; ax /= np.linalg.norm(ax)   # the head is mirror-symmetric: the tie's axis lies in the midplane
+    c = B.mean(0); c[0] = 0.0
     return c, ax, B
 
 
@@ -44,8 +44,15 @@ def main(lines, settled, out):
     L = np.load(lines); S = np.load(settled); X = S['X'].copy(); n = S['n']; hold = L['hold']
     c, ax, B = band_frame(X, n, hold)
     h_all, r_all, rv_all = radial(X, c, ax)
-    near = np.abs(h_all) < 3 * MM
-    r_b = float(np.percentile(r_all[near], 98))            # the bundle's outer radius at the tie
+    # only the hair near its own band crossing (within 30 mm of arc): the head's lines also cross the tie's plane, far
+    # off the axis (a tie at the nape hairline sits among them)
+    o = np.r_[0, np.cumsum(n)]; sarc = np.zeros(len(X))
+    for i in range(len(n)):
+        sarc[o[i]:o[i + 1]] = arclen(X[o[i]:o[i + 1]]) - hold[i]
+    band_hair = np.abs(sarc) < 30 * MM
+    near = (np.abs(h_all) < 3 * MM) & band_hair
+    _, rB, _ = radial(B, c, ax)
+    r_b = float(np.percentile(rB, 98))                    # the bundle's outer radius where each strand crosses its band
     R = r_b + CORD_R_MM * MM
     u = np.cross(ax, [1, 0, 0]); u /= np.linalg.norm(u); v = np.cross(ax, u)
     t = np.linspace(0, 2 * np.pi * WRAPS, 400)
@@ -58,23 +65,23 @@ def main(lines, settled, out):
     a = np.clip((np.abs(h_all) - w_half) / (BULGE_SPAN_MM * MM), 0, 1)
     prof = np.where(np.abs(h_all) < w_half, 0, np.sin(np.pi * a) ** 2)  # 0 at the cord, up, and back to 0 at the span
     outer = np.clip((r_all - 0.5 * r_b) / (0.5 * r_b), 0, 1)
-    tailzone = np.abs(h_all) < w_half + BULGE_SPAN_MM * MM
+    tailzone = (np.abs(h_all) < w_half + BULGE_SPAN_MM * MM) & band_hair
     push = BULGE_MM * MM * prof * outer * tailzone
     rv_u = rv_all / np.maximum(r_all, 1e-9)[:, None]
     # the elastic holds the hair inside it: over the wraps (and the cord's own radius either side) no hair lies past the
     # cord's inner face; the squeeze fades out over the next 3 mm
     r_in = R - (CORD_R_MM + 0.2) * MM
     ga = np.clip((np.abs(h_all) - (w_half + CORD_R_MM * MM)) / (3 * MM), 0, 1); ga = ga * ga * (3 - 2 * ga)
-    over = np.maximum(r_all - r_in, 0) * (1 - ga)
+    over = np.maximum(r_all - r_in, 0) * (1 - ga) * band_hair
     Y = X + rv_u * (push - over)[:, None]
     # clearance: no hair inside the cord, and the gap between the cord and the hair
     from scipy.spatial import cKDTree
     kd = cKDTree(C)
-    sel = np.abs(h_all) < 6 * MM
+    sel = (np.abs(h_all) < 6 * MM) & band_hair
     dmin, _ = kd.query(Y[sel])
     inside = int((dmin < CORD_R_MM * MM).sum())
     h2, r2, _ = radial(Y, c, ax)
-    atcord = np.abs(h2) < w_half
+    atcord = (np.abs(h2) < w_half) & band_hair
     gap_mm = float((R - CORD_R_MM * MM - np.percentile(r2[atcord], 98)) / MM)
     os.makedirs(out, exist_ok=True)
     np.savez_compressed(os.path.join(out, 'tie.npz'), C=C, radius=CORD_R_MM * MM, c=c, ax=ax)
@@ -83,7 +90,7 @@ def main(lines, settled, out):
                cord_path_r_mm=round(R / MM, 1), wraps=WRAPS, stretch=round(float(stretch), 2),
                hair_nodes_inside_cord=inside, gap_cord_to_hair_mm=round(gap_mm, 2), bulge_max_mm=round(float(push.max() / MM), 2))
     json.dump(rep, open(os.path.join(out, 'tie.json'), 'w'), indent=1)
-    sections(Y, h2, r2, c, ax, u, v, C, R, out)
+    sections(Y[band_hair], h2[band_hair], r2[band_hair], c, ax, u, v, C, R, out)
     print(json.dumps(rep))
 
 
