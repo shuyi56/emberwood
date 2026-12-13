@@ -1495,10 +1495,14 @@ function buildHeadGeometry() {
       /* over the mouth the painting is looked up where the point came from on the unsculpted head, not where the
          sculpt pushed it (down and outward along the normal), so the lips' colour sits on the sculpted lips */
       var lm = y < 0 ? sm(0.15, 0.12, Math.abs(OUT[4])) * sm(0.145, 0.165, z) * sm(0.325, 0.305, z) : 0;
-      // (behind the head the same canvas lookup shows the lips on the nape: there the lookup is folded to one side and shifted out past
-      // the width of the lips, across the height of the mouth, and eased in and out so it never shears or splits at the middle)
-      var bk = y > 0 ? sm(0.08, 0.2, z) * sm(0.46, 0.34, z) : 0;
-      uv[k * 2] = x / HH + bk * (Math.abs(x / HH) + 0.14 - x / HH) + lm * (OUT[4] - x / HH) + 0.5; uv[k * 2 + 1] = (zz / HH + lm * (z - zz / HH) + 0.13) / 1.13; uv1[k * 2] = THS[i] * 0.36 + 0.5; uv1[k * 2 + 1] = uv[k * 2 + 1];
+      // (behind the head the front canvas would show the face again on the nape. Behind the ear plane (y > 0) the look-up first
+      // runs straight out to the canvas's own side edge (uniform base skin, never across the features), then up that edge to
+      // the canvas's top rows, so the two sides meet down the back of the head on plain skin. Both steps are eased, so no two
+      // neighbouring points look up far-apart texels: the old fold switched on at y = 0 and jumped the look-up across the lips
+      // between two columns, which rendered as a dark line from the earlobe down the jaw, Blender 2026-12-07)
+      var ea = y > 0 ? sm(0, 0.6, y) : 0, eb = y > 0 ? sm(0.6, 1.2, y) : 0, xs = x / HH + lm * (OUT[4] - x / HH), vs = (zz / HH + lm * (z - zz / HH) + 0.13) / 1.13;
+      var vs0 = vs; xs += ea * ((x < 0 ? -0.48 : 0.48) - xs); vs += eb * (0.995 - vs);      // (the skin layers, uv1, keep the true height: vs0)
+      uv[k * 2] = xs + 0.5; uv[k * 2 + 1] = vs; uv1[k * 2] = THS[i] * 0.36 + 0.5; uv1[k * 2 + 1] = vs0;
       front[k] = OUT[3];
     }
   }
@@ -6803,7 +6807,9 @@ var FACES = {
     // liner tapering out to a short wing past the outer corner, as for a round, open eye: apply-eye-makeup.py)
     shadow: '#6e4652', shadowStrength: 1.15, liner: 0.75, linerTone: '#3a2228', wing: 0.15 },
   // (Rogue: a narrow fox face, a slim jaw, a neat tapered chin, high cheekbones, a long fine nose, tilted narrow eyes)
-  'Rogue': { jawWidth: -0.1, jawDef: 1.6, jawSharp: 1.0, jawAngle: 0.2, jawUnder: 0.1, chinProj: 1.3, chinWidth: 0.82, chinHeight: 1.06, chinTaper: 0.3, cheekWidth: -0.01,
+  // (jaw blunted 2026-12-08, John: too sharp. jawWidth -0.1 -> -0.06 and chinTaper 0.3 -> 0.05: the chin 56 -> 61 mm wide 8 mm above its
+  // base, the Ranger's is 63)
+  'Rogue': { jawWidth: -0.06, jawDef: 1.6, jawSharp: 1.0, jawAngle: 0.2, jawUnder: 0.1, chinProj: 1.3, chinWidth: 0.82, chinHeight: 1.06, chinTaper: 0.05, cheekWidth: -0.01,
     cheekbones: 1.8, cbHeight: 0.014, apples: 0.9, cheekFull: 0.8, noseProj: 1.15, noseWidth: 0.88, noseLen: 0.005, tipBall: 0.65, nostrils: 0.8,
     browRidge: 1.1, sockets: 1.08, eyeSpacing: 0.137, mouthWidth: 0.95, lipUpper: 0.82, lipLower: 1.0, smile: 1.6, open: 0.66, tilt: 0.13,
     jawShade0: 0.0, jawShadeRange: 1.6, jawShadeAmt: 0.75, ramp: 'rogue', hairStyle: 'ponytail', hairTone: '#46312b',
@@ -6819,11 +6825,11 @@ var FACES = {
     ramp: 'warden', hairStyle: 'wavyFull', hairTone: '#36251c',
     // (her skin: fair and cool, almost no freckles, a matte finish)
     skinTone: '#efcfb9', freckles: 0.15, blotch: 0.9, oil: 0.8, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
-    // (her make-up: a light plum wash of shadow, lined and winged, wine lips, a little contour; her brows as dark as her hair)
+    // (her make-up: a light plum wash of shadow, lined and winged, wine lips, a little contour; her brows a shade lighter than her hair)
     shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0.8, wing: 0.5, lashLen: 1.2, lashUp: 140,
     lipstick: '#6e2438', lipstickAmt: 0.85, contour: 0.4, highlight: 0.3,
-    // (her brows: dark, slim and set low, rising to a sharp high arch before a long tail)
-    browColor: '#2e211c', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 1.35 }
+    // (her brows: slim and set low, rising to a sharp high arch before a long tail; a shade lighter than her hair, as brows on dark hair are matched (L'Oreal Paris, brow colour by hair colour: one to two shades lighter), not near black)
+    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 1.35 }
 };
 IRIS_RAMPS.warden = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]];      // (violet)
 IRIS_RAMPS.rogue = [[34, 26, 20], [62, 44, 30], [92, 66, 40], [124, 94, 54], [156, 128, 74]];
@@ -6844,7 +6850,8 @@ FACES.Knight = { sex: 1, jawAngle: 0.3, chinWidth: 1.1, chinTaper: -0.3, nosePro
    over slightly deep sockets, a fuller lower lip with the corners lifted a touch, long eyes tilted up and a little
    hooded; pale cool skin, violet eyes, near-black hair with a plum cast; smoky violet-black shadow with a long wing,
    dark plum lips, and dark, fine, high-arched brows.) */
-FACES.Sorceress = { jawWidth: -0.08, jawDef: 1.3, jawSharp: 1.25, jawAngle: 0.2, chinProj: 1.05, chinWidth: 0.82, chinHeight: 1.08, chinTaper: 0.3,
+// (jaw blunted 2026-12-08, John: too sharp. jawWidth -0.08 -> -0.05 and chinTaper 0.3 -> 0.05: the chin 53 -> 57 mm wide)
+FACES.Sorceress = { jawWidth: -0.05, jawDef: 1.3, jawSharp: 1.25, jawAngle: 0.2, chinProj: 1.05, chinWidth: 0.82, chinHeight: 1.08, chinTaper: 0.05,
   cheekWidth: -0.01, cheekbones: 1.6, cbHeight: 0.008, apples: 0.6, cheekFull: 0.3, noseProj: 1.0, noseWidth: 0.88, noseLen: 0.01, tipBall: 0.75, nostrils: 0.85,
   browRidge: 1.2, sockets: 1.25, mouthWidth: 0.96, lipUpper: 0.95, lipLower: 1.2, smile: 0.65, open: 0.6, tilt: 0.13,
   ramp: 'sorceress', hairStyle: 'wavyFull', hairTone: '#22161f',
