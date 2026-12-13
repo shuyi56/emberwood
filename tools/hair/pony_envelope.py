@@ -37,7 +37,7 @@ def mesh_envelope(zb, frac_at=0.25, full=0.37, head=0.15, gamma=0.35):
     import gzip
     d0 = '/mnt/project-files/hair-rebuild/curtain-bangs/'
     Hm = np.array(json.load(gzip.open(d0 + 'headmesh.json.gz'))['parts'][0]['p'], float).reshape(-1, 3)[:282 * 300].reshape(282, 300, 3)
-    Bm = (np.load(d0 + 'body.npz')['body_v'] / 0.219).reshape(164, 192, 3)
+    Bm = (np.load(os.environ.get('PONY_BODY', '/mnt/project-files/mannequin/body.npz'))['body_v'] / 0.219).reshape(-1, 192, 3)   # the one mannequin (PR #123; the curtain-bangs copy is gone)
     zs = np.linspace(-1.0, 0.0, 201); W = np.zeros_like(zs)
     for c in range(0, 192):
         col = Bm[:, c]

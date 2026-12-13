@@ -10,9 +10,9 @@ MM=1/219
 import os
 PH1=float(os.environ.get('PH1', str(np.pi)))   # John: "more phase shift again": pi (was pi/2; 3pi/4 also rendered). Second crests 10.2, 9.9, 10.1 mm out
 CREST=[]
-S=np.load('/tmp/lp/w4/settled.npz');m=np.load('/tmp/lp/w2/wisps.npy');n=S['n'];o=np.r_[0,np.cumsum(n)]
-D=np.load('/tmp/lp/bl/w2mix.npz');P=D['P'];nc=D['n'];oc=np.r_[0,np.cumsum(nc)]
-T=np.load('/tmp/lp/tie1/tie.npz'); c=T['c']; ax=T['ax']
+S=np.load(os.environ.get('WISP_MESH','/tmp/lp/w4/settled.npz'));m=np.load(os.environ.get('WISP_MASK','/tmp/lp/w2/wisps.npy'));n=S['n'];o=np.r_[0,np.cumsum(n)]
+D=np.load(os.environ.get('HAIR','/tmp/lp/bl/w2mix.npz'));P=D['P'];nc=D['n'];oc=np.r_[0,np.cumsum(nc)]
+T=np.load(os.environ.get('TIE','/tmp/lp/tie1/tie.npz')); c=T['c']; ax=T['ax']
 sdf=pickle.load(open(glob.glob('/tmp/lp/ph-cache/bodysdf*')[0],'rb')); dg=sdf['d']; lo=np.array(sdf['lo']); vx=sdf['voxel']; gr=np.gradient(dg,vx)
 at=lambda F,Q: ndi.map_coordinates(F,((Q-lo)/vx).T,order=1,mode='nearest')
 roots=S['X'][o[:-1]]; R=P[oc[:-1]]; _,j=cKDTree(roots).query(R)
@@ -30,7 +30,8 @@ def resample(p,seg):
 rng=np.random.default_rng(5); parts=[];nn=[]; rep=[]
 for cc in range(len(nc)):
     if not m[j[cc]]: parts.append(P[oc[cc]:oc[cc+1]]); nn.append(nc[cc])
-for wi,(g,dep) in enumerate(zip(src,(30,50,70))):
+FAN_MM=tuple(float(v) for v in os.environ.get('FAN_MM','30,50,70').split(','))   # mm below the tie where each wisp meets the tail's edge
+for wi,(g,dep) in enumerate(zip(src,FAN_MM)):
     path=S['X'][o[g]:o[g+1]]; r=path[0]; t0=path[4]-path[0]; t0/=np.linalg.norm(t0)
     e=edge(dep,-1); e2=edge(dep+10,-1); t1=e2-e; t1/=np.linalg.norm(t1)
     e=e+np.array([-1.5*MM,0,0])                                   # just outside the tail's edge
@@ -67,7 +68,7 @@ for wi,(g,dep) in enumerate(zip(src,(30,50,70))):
         push=np.maximum(1.5*MM-dv,0); push[0]=0; Q=Q+gg*push[:,None]
     if True:
         k2=(ph-ph[0]>=2*np.pi)&(ph-ph[0]<4*np.pi); dx=(Q[k2]-C[k2])[:,0]*-1     # outward is -x on this side
-        CREST.append(round(float(dx.max()/MM),1))
+        CREST.append(round(float(dx.max()/MM),1) if len(dx) else None)
         t1=(ph-ph[0]<2*np.pi); d1=np.gradient(Q,axis=0); d2=np.gradient(d1,axis=0); a_=np.gradient(arc)
         kap=np.linalg.norm(np.cross(d1,d2),axis=1)/np.maximum(np.linalg.norm(d1,axis=1)**3,1e-12)
         CREST.append(('first-bend min radius mm', round(float(1/kap[t1][10:].max()/MM),1)))

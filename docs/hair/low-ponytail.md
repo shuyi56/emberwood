@@ -322,3 +322,26 @@ scaled to the slice's p90; the weight eases from 1 at the edge to 0 at 40 mm (EX
 wisps untouched. After: 10 mm 16.8 / 20.3, 20 mm 20.0 / 25.6 (p50 / p90 0.83 and 0.78), 40 mm unchanged.
 
     python3 tools/hair/pony_joint.py HAIR.npz TIE.npz OUT.npz [--edge-mm 6] [--merge-mm 40]
+
+### The tie on the nape (John 2026-12-13: "shorten this", "should be seamless", "you only see tie", "nape of the neck", "match the line with the last inner hair")
+
+Measured: with the tie 61 mm below the nape hairline (the first photo), the hair bridged the gap from the head to the
+band as a column: the bundle stayed within 15 % of the band's width for 10 mm above the band (24 mm narrow run against
+a 12 mm band). John's photos (`ref/seamless-low-pony.jpg`, `ref/nape-low-pony-profile.png`) show no hair between the
+head and the tie: the band sits on the nape, and the hair lies on the head right into it. Rebuilt with the band's lower
+edge on the nape hairline, where the lowest nape hair meets it lying on the skin (`low_pony.py --tie-drop-mm 0`; band
+centre z 0.385 HH, was 0.117). Chain, all scratch under one folder:
+
+    low_pony.py HEAD SETTLED GROOM L --part centre --even 1.0 --tie-drop-mm 0 --tail-mm 186
+    pony_hang.py (merged rod hang) ; pony_envelope.py L SETTLED PE --mesh ; pony_tie.py L PE TIE
+    pony_wisps.py TIE/settled.npz W2 --count 3 --cut-z -0.36 ; pony_wisps_mesh.py W2/settled.npz W2/wisps.npy W4
+    pony_blender_interp.py W2/settled.npz L BL '{"nz0.25": {... "noise_mm": 0.25, "wisps": W2/wisps.npy}, "nz0.5": {...}}'
+    pony_holdmix.py BL/nz0.25.npz BL/nz0.5.npz BL/mix.npz TIE/tie.npz
+    FAN_MM=87,106,126 WISP_MESH=W4/settled.npz WISP_MASK=W2/wisps.npy HAIR=BL/mix.npz TIE=TIE/tie.npz OUT=BL/fan.npz pony_wisps_fan.py
+    pony_joint.py BL/fan.npz TIE/tie.npz BL/joint.npz
+
+The wisps meet the tail at the same heights as before (87, 106, 126 mm below the raised tie = the old 30, 50, 70 mm).
+Tie section: the hair edge goes from the head's radius (30 mm) to the band's (16.3) in 3 mm at the band's top edge; below
+it 16.4 / 19.3 / 24.8 mm (p90) at 6 / 10 / 20 mm. `pony_envelope.py` and `pony_wisps_mesh.py` now read the one
+mannequin (`/mnt/project-files/mannequin/body.npz`, PR #123; `PONY_BODY` to change it); the hang's body SDF is still the
+old one's.

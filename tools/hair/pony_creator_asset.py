@@ -33,6 +33,7 @@ median) and its lock-scale bands 4.5x (0.22 against 0.05). What is given now, ea
 Stages cached on disk (stage_cache), keyed on their own inputs.
 """
 import base64
+import inspect
 import json
 import os
 import sys
@@ -67,6 +68,15 @@ SPLIT = os.environ.get('SPLIT', '0') == '1'   # off in the accepted look (real h
 DERIVE = os.environ.get('DERIVE', '1') == '1'
 BLENDER_LIKE = os.environ.get('BLENDER_LIKE', '1') == '1'   # the inner layer as Blender draws it: real hairs only
 CAP_OWN = os.environ.get('CAP_OWN', '1') == '1'
+# guides and children (John 2026-12-13: "use less strands as well, interpolate nearby strands; only reserve the full
+# guide for designated things like frame locks"): the page stores GUIDE_FRAC of each lock's hairs in full and rebuilds
+# the rest as a blend of up to GUIDE_K guides of the same lock (the lock is the interpolation group, as in
+# docs/hair/curtain-bangs-lessons.md), with the child's own root (no hairline moves) fading into the blend over
+# GUIDE_FADE of its length. The wisps (the frame locks) are always stored in full. 0: every hair stored.
+GUIDE_FRAC = float(os.environ.get('GUIDE_FRAC', '0'))
+GUIDE_K = int(os.environ.get('GUIDE_K', '3'))
+GUIDE_FADE = float(os.environ.get('GUIDE_FADE', '0.3'))   # EXPERIMENTAL
+GUIDE_SAMPLES = 32
 CAP_REACH_MM = 4.0       # DRAFT: a cap triangle is kept within this of a root (roots 1.2 mm apart; the hairline fades over cap_fade_mm 3)
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
@@ -150,6 +160,44 @@ def body_shadow(P, S, Ls, start=3.0, far=0.6, iters=40):
                 break
         out[:, k] = res * res * (3 - 2 * res)
     return out
+
+
+def arc_resample(p, k):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; t = np.linspace(0, s[-1], k)
+    return np.stack([np.interp(t, s, p[:, j]) for j in range(3)], 1)
+
+
+def guides_and_children(keep, lock, full, frac=GUIDE_FRAC, kg=GUIDE_K, fade=GUIDE_FADE, K=GUIDE_SAMPLES, seed=1):
+    """Pick each lock's guides (farthest point sampling on root, quarter, mid, three-quarter and tip: the hairs that
+    span the lock's spread) and fit each other hair as a blend of up to kg of its lock's guides: weights >= 0 summing
+    to 1, least squares on K points even in arc length, the child's root offset added back fading over `fade` of the
+    length (the page does the same). `full`: hairs always stored (the frame locks). Returns the guide mask, the
+    children's guide ids (n_child, kg; padded with weight 0), weights and root offsets, and the fit error in mm."""
+    from scipy.optimize import nnls
+    ns = len(keep); R = np.array([arc_resample(p, K) for p in keep])
+    feat = R[:, [0, K // 4, K // 2, 3 * K // 4, K - 1]].reshape(ns, -1)
+    isg = full.copy(); rng = np.random.default_rng(seed)
+    for L in np.unique(lock[~full]):
+        m = np.where((lock == L) & ~full)[0]; k = max(1, int(np.ceil(frac * len(m))))
+        ch = [m[rng.integers(len(m))]]; d = np.linalg.norm(feat[m] - feat[ch[0]], axis=1)
+        while len(ch) < k:
+            j = m[int(np.argmax(d))]; ch.append(j); d = np.minimum(d, np.linalg.norm(feat[m] - feat[j], axis=1))
+        isg[ch] = True
+    child = np.where(~isg)[0]
+    gi = np.zeros((len(child), kg), np.int64); gw = np.zeros((len(child), kg)); dl = np.zeros((len(child), 3)); err = []
+    t = np.linspace(0, 1, K); f = 1 - np.clip(t / fade, 0, 1); f = f * f * (3 - 2 * f)
+    for L in np.unique(lock[child]):
+        m = np.where(lock == L)[0]; g = m[isg[m] & ~full[m]]
+        tr = cKDTree(feat[g])
+        for c in m[~isg[m]]:
+            r = np.searchsorted(child, c)
+            nb = np.atleast_1d(g[tr.query(feat[c], k=min(kg, len(g)))[1]])
+            A = R[nb].reshape(len(nb), -1).T
+            w, _ = nnls(np.vstack([A, 1e3 * np.ones(len(nb))]), np.r_[R[c].ravel(), 1e3]); w /= max(w.sum(), 1e-9)
+            rec = (A @ w).reshape(K, 3); d0 = R[c, 0] - rec[0]
+            gi[r, :len(nb)] = nb; gi[r, len(nb):] = nb[0]; gw[r, :len(nb)] = w; dl[r] = d0
+            err.append(np.linalg.norm(rec + d0 * f[:, None] - R[c], axis=1) / MM)
+    return isg, child, gi, gw, dl, np.array(err)
 
 
 def main():
@@ -309,6 +357,25 @@ def main():
             print('thinned: %d -> %d points (%.0f%%)' % (len(P), km.sum(), 100 * km.mean()))
             P, counts, dsh, occ, outv, iso, sleek = P[km], c2, dsh[km], occ[km], outv[km], iso[km], sleek[km]
             st.update(counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'))
+        if GUIDE_FRAC > 0 and not SPLIT:
+            full = np.arange(ns) >= ns - WISP_CURVES                   # the frame locks: stored in full
+            isg, child, gi, gw, dl, gerr = SC.cached(cache, 'guides', (SC.arr_key(P0, n), GUIDE_FRAC, GUIDE_K, GUIDE_FADE, GUIDE_SAMPLES,
+                                                                       SC.src_key(inspect.getsource(guides_and_children))),
+                                                     lambda: guides_and_children(keep, lock, full))
+            print('guides: %d of %d hairs stored (%d frame-lock hairs), %d children; child fit mm p50 %.2f p90 %.2f p99 %.2f, root 0' % (
+                isg.sum(), ns, full.sum(), len(child), np.median(gerr), np.percentile(gerr, 90), np.percentile(gerr, 99)))
+            rep['guides_fit_mm'] = dict(p50=round(float(np.median(gerr)), 2), p90=round(float(np.percentile(gerr, 90)), 2),
+                                        p99=round(float(np.percentile(gerr, 99)), 2))
+            gbody = np.where(isg & ~full)[0]; stored = np.r_[gbody, np.where(full)[0]]
+            order = np.r_[gbody, child, np.where(full)[0]]                # the page's order: guides, children, frame locks
+            slot = -np.ones(ns, np.int64); slot[stored] = np.arange(len(stored))
+            oc = np.r_[0, np.cumsum(counts)]
+            J = np.concatenate([np.arange(oc[i], oc[i + 1]) for i in stored])
+            P, dsh, occ, iso = P[J], dsh[J], occ[J], iso[J]
+            counts = counts[stored]; lock, clump, tier = lock[order], clump[order], tier[order]
+            st.update(counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'),
+                      interp=dict(at=int(len(gbody)), n=int(len(child)), k=GUIDE_K, fade=GUIDE_FADE,
+                                  g=b64(slot[gi], '<u2'), w=b64(np.round(gw * 255), 'u1'), d=b64(np.round(dl / q), '<i2')))
         st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
                   light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
                   tier=b64(tier, 'u1'), iso=b64(np.round(iso * 255), 'u1'))
@@ -341,7 +408,7 @@ def main():
     # (every strand drawn again 2.8 mm in, 1.8x wider, solid) and the scalp cap (Blender has no cap: under the hair
     # is the skin).
     if BLENDER_LIKE and '--bare' not in a:
-        nst = len(np.frombuffer(base64.b64decode(st['counts']), '<u2'))
+        nst = st['n']   # every strand the page draws (with guides: the children too)
         st['tier'] = b64(np.zeros(nst, 'u1'), 'u1')
         st['nocover'] = b64(np.ones(nst, 'u1'), 'u1')
         for k in ('shell_hair', 'cap_streak', 'cap_band'):

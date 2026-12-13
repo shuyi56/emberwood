@@ -42,9 +42,23 @@ def sections(P, c, ax, e1, e2, lo, hi, step=1.0):
     return out
 
 
+def tail_mask(P, n, c, ax, wisps=150, reach_mm=4.0):
+    """Each hair's points past the band: after its last point inside the band (|h| < 6 mm and within the bundle's
+    radius + reach_mm). With the band on the head, hair still on its way to the band passes at the same depth along
+    the axis but far out round the head; it is not the tail."""
+    ax = ax / np.linalg.norm(ax); o = np.r_[0, np.cumsum(n)]
+    q = P - c; h = q @ ax / MM; r = np.linalg.norm(q - np.outer(q @ ax, ax), axis=1) / MM
+    inb = (np.abs(h) < 6.0) & (r < np.percentile(r[np.abs(h) < 1.0], 50) * 1.6 + reach_mm)
+    m = np.zeros(len(P), bool)
+    for i in range(len(n) - wisps):
+        k = np.where(inb[o[i]:o[i + 1]])[0]
+        if len(k): m[o[i] + k[-1] + 1:o[i + 1]] = True
+    return m
+
+
 def remap(P, n, c, ax, edge=6.0, merge=40.0, wisps=150):
     ax, e1, e2 = frame(ax)
-    o = np.r_[0, np.cumsum(n)]; body = np.zeros(len(P), bool); body[:o[len(n) - wisps]] = True
+    o = np.r_[0, np.cumsum(n)]; body = tail_mask(P, n, c, ax, wisps)
     S = sections(P[body], c, ax, e1, e2, edge - 1.0, merge + 1.0)
     band = next(s for s in S if s is not None)            # the section at the band's lower edge
     qs = np.linspace(0, 1, 201)
@@ -78,7 +92,11 @@ def remap(P, n, c, ax, edge=6.0, merge=40.0, wisps=150):
 
 
 def table(P, n, c, ax, wisps=150, at=(-10, -5, 0, 3, 6, 10, 15, 20, 30, 40, 60)):
-    ax, e1, e2 = frame(ax); o = np.r_[0, np.cumsum(n)]; Pb = P[:o[len(n) - wisps]]
+    """Radius p50 / p90 / p98 (mm) about the tail's centre line: above the band all the hair, below it the tails only."""
+    ax, e1, e2 = frame(ax); o = np.r_[0, np.cumsum(n)]
+    body = np.zeros(len(P), bool); body[:o[len(n) - wisps]] = True
+    h = (P - c) @ ax / MM
+    Pb = P[(body & (h < 0)) | tail_mask(P, n, c, ax, wisps)]
     rows = {}
     for h0 in at:
         s = sections(Pb, c, ax, e1, e2, h0 - 1, h0 + 1, 2.0)[0]

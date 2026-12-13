@@ -11,6 +11,7 @@ clearance), and it is cut at CUT_Z, where John's drawn lines end (about 0.2 HH b
 (x S) wound round the mesh-line path, its coil kept on the outside of the skin.
 """
 import glob, gzip, json, os, pickle, sys
+import os
 import numpy as np
 from scipy import ndimage as ndi
 MM = 1 / 219; SEG = 2.5 * MM
@@ -19,7 +20,7 @@ D0 = '/mnt/project-files/hair-rebuild/curtain-bangs/'
 
 def meridians():
     H = np.array(json.load(gzip.open(D0 + 'headmesh.json.gz'))['parts'][0]['p'], float).reshape(-1, 3)[:282 * 300].reshape(282, 300, 3)
-    B = (np.load(D0 + 'body.npz')['body_v'] / 0.219).reshape(164, 192, 3)
+    B = (np.load(os.environ.get('PONY_BODY', '/mnt/project-files/mannequin/body.npz'))['body_v'] / 0.219).reshape(-1, 192, 3)   # the one mannequin (PR #123; the curtain-bangs copy is gone)
     out = {}
     for c in list(range(0, 80)) + list(range(220, 300)):
         hl = H[1:, c][::-1]                                         # crown down to the neck pole
