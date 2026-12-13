@@ -4,7 +4,7 @@
 to 1.0 rad round the head from the front and 30 to 110 mm inside the hairline (the centre part left out). The map is
 4x there (bangs_creator_asset.JOIN_DENSITY, DRAFT there), falling to 1x over 20 mm.
 
-    python3 tools/hair/lpb_density_map.py [LINES.npz OUT_DIR [SDF.pkl]]
+    python3 tools/hair/lpb_density_map.py [LINES.npz OUT_DIR [SDF.pkl [ZIG-LINE.npz]]]
 
 LINES is a stage's lines (zig, relift or rehang: P, n, grp); SDF, if given, is the front stage's skin field, copied to
 OUT_DIR/sdf.pkl for the children's keep-out in lpb_blender_render.py."""
@@ -29,6 +29,7 @@ lab=np.where(grp==2,0,grp+1).astype(np.int32)
 np.savez_compressed(D+'/guides.npz',X=P.astype(np.float32),n=n); np.savez_compressed(D+'/lines.npz',hold=hold); np.save(D+'/groups.npy',lab)
 shutil.copy('/tmp/rb/hang/tie/tie.npz',D+'/tie.npz')
 if len(A)>2: shutil.copy(A[2],D+'/sdf.pkl')
+if len(A)>3: shutil.copy(A[3],D+'/part.npz')   # the section's tooth line (zig-line.npz) for pony_blender_interp PONY_PART
 # the local density map
 surf=SF.Surface(SF.load_head('/mnt/project-files/mannequin/head.json.gz')); F=SF.build(surf)
 sp,cov=LPB.scalp_cover(lines,90826/2014,surf,F)

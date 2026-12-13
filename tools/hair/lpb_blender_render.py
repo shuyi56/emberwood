@@ -22,10 +22,14 @@ os.environ['PONY_NC'] = nc
 dens = os.path.join(D, 'density.npz')                  # optional: the local density map (pony_blender_interp PONY_DENSITY)
 if os.path.exists(dens):
     os.environ['PONY_DENSITY'] = dens
+part = os.path.join(D, 'part.npz')                     # optional: the section's tooth line (pony_blender_interp PONY_PART)
+if os.path.exists(part):
+    os.environ['PONY_PART'] = part
+os.environ['PONY_ROOTS'] = 'uniform'                   # roots even over the scalp (pony_blender_interp, PONY_ROOTS)
 V = {'lpb': {'nb': 2, 'groups': 12, 'clump': 1, 'use': [0, 1, 2], 'noise_mm': 0.25, 'noise_scale': 18.0,
              'wisps': os.path.join(D, 'groups.npy')}}
-key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy', 'density.npz') if os.path.exists(os.path.join(D, f)))
-                  + open(os.path.join(here, 'pony_blender_interp.py'), 'rb').read() + json.dumps(V).encode() + nc.encode()).hexdigest()[:12]
+key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy', 'density.npz', 'part.npz') if os.path.exists(os.path.join(D, f)))
+                  + open(os.path.join(here, 'pony_blender_interp.py'), 'rb').read() + json.dumps(V).encode() + nc.encode() + b'uniform').hexdigest()[:12]
 hair_dir = os.path.join(D, 'interp-' + key)
 if not os.path.exists(os.path.join(hair_dir, 'lpb.npz')):
     os.makedirs(hair_dir, exist_ok=True)

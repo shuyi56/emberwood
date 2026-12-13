@@ -32,6 +32,29 @@ if _LAB and _LAB[0] and np.load(_LAB[0]).dtype.kind in 'iu':
         if sel.any():
             _, jj = cKDTree(roots[ids]).query(roots[gi[sel]], k=min(4, len(ids)))
             nb[sel] = ids[jj.reshape(sel.sum(), -1)] if jj.ndim > 1 else ids[jj][:, None]
+PART = os.environ.get('PONY_PART')           # the tooth line of a section (low_pony_bangs.py --stage zig: zig-line.npz)
+if PART and _LAB and _LAB[0]:
+    # The part is made here, in hair generation, not in the guides (Houdini Guide Partition into Hair Generate; John
+    # 2026-12-13 "Fix the zigzag", "Read also how modelers solve the problem of pull backs and the bald spot in strand
+    # models"). Near the line a child's root is blended from the pulled-back guides and its own side's front guides
+    # together, so roots fill the strip between the two sets (4.5 mm with no root in #504: the bare line), and the child
+    # then belongs to the side of the drawn tooth line its root lies on (part_side, below). Left and right front
+    # guides are never blended into one root (#502: hairs across the face).
+    Zp = np.load(PART)
+    def part_sw(Q):
+        q = Q - Zp['c']; ph = np.arctan2(q @ Zp['e1'], q @ Zp['e2']); rho = np.hypot(q @ Zp['e1'], q @ Zp['e2'])
+        s_ = np.interp(ph, Zp['pc'], Zp['rb']) - rho; tt = np.interp(ph, Zp['pc'], Zp['t']); T = Zp['t'][-1]
+        u = (tt - 0.5 * T) / (2 * float(Zp['half'])); tri = 2 * np.abs(2 * (u - np.floor(u + 0.5))) - 1
+        e = np.clip(np.minimum(tt, T - tt) / float(Zp['taper']), 0, 1); e = e * e * (3 - 2 * e)
+        ok = (ph >= Zp['pc'][0]) & (ph <= Zp['pc'][-1]) & (np.abs(s_) < float(Zp['reach']))
+        return s_, 0.5 * float(Zp['depth']) * tri * e, ok
+    fid = np.where(lab_ > 0)[0]
+    side_g = lab_[fid[cKDTree(roots[fid]).query(roots)[1]]]         # each guide's side of the fringe (its nearest front guide's label)
+    s0, _, ok0 = part_sw(roots[gi])
+    for v_ in np.unique(lab_[fid]):
+        ids = np.where((lab_ == 0) | (lab_ == v_))[0]; sel = ok0 & (side_g[gi] == v_)
+        if sel.any():
+            _, jj = cKDTree(roots[ids]).query(roots[gi[sel]], k=4); nb[sel] = ids[jj]
 w = rng.dirichlet(np.ones(4), NC)
 own = gi.copy()                              # each child's own guide (its group follows it)
 croots = (roots[nb] * w[..., None]).sum(1)
@@ -45,6 +68,34 @@ if DENS:                                     # more children only where w > 1: e
     own = np.r_[gi, gi[src]]
     print('local density: %d children added over %d' % (len(src), NC), flush=True)
     NC = len(croots)
+if os.environ.get('PONY_ROOTS') == 'uniform':
+    # Roots scattered evenly over the scalp (what Distribute Points on Faces, Houdini's scatter and XGen's density do).
+    # The blend of four guide roots above is not even: the roots bunch along the lines between guides and leave cells of
+    # 5 to 10 mm with none (root map of #504: 26% of the scalp points on the fringe's section line had no root within
+    # 2 mm). Hair combed over hides that everywhere but at a part, where nothing lies over. Here: the guide roots are
+    # triangulated on the skull (the hull of their directions from the skull's centre, triangles with an edge over
+    # 15 mm dropped: the face and neck), and children are drawn by area x the local density map, even inside a triangle.
+    from scipy.spatial import ConvexHull
+    Uc = roots - np.array([0.0, 0.06, 0.56]); Uc /= np.linalg.norm(Uc, axis=1, keepdims=True)   # scalp_field.CENTRE
+    T = ConvexHull(Uc).simplices; A_, B_, C_ = roots[T[:, 0]], roots[T[:, 1]], roots[T[:, 2]]
+    edge = np.max([np.linalg.norm(A_ - B_, axis=1), np.linalg.norm(B_ - C_, axis=1), np.linalg.norm(C_ - A_, axis=1)], 0)
+    keep_t = edge < 15.0 / 219.0; T = T[keep_t]; A_, B_, C_ = A_[keep_t], B_[keep_t], C_[keep_t]
+    area = 0.5 * np.linalg.norm(np.cross(B_ - A_, C_ - A_), axis=1); cen = (A_ + B_ + C_) / 3
+    wt = np.ones(len(T))
+    if DENS:
+        Dz = np.load(DENS); dd, jj = cKDTree(Dz['P']).query(cen); wt = np.where(dd < 0.03, Dz['w'][jj], 1.0)
+    NC0 = int(os.environ.get('PONY_NC', 20000)); NC = int(round(NC0 * (area * wt).sum() / area.sum()))
+    ti = rng.choice(len(T), NC, p=area * wt / (area * wt).sum())
+    r1 = np.sqrt(rng.random(NC)); r2 = rng.random(NC); bw = np.c_[1 - r1, r1 * (1 - r2), r1 * r2]
+    croots = (roots[T[ti]] * bw[..., None]).sum(1); own = T[ti][np.arange(NC), bw.argmax(1)]
+    print('uniform roots: %d children over %.0f cm2 (%d at the base density)' % (NC, area.sum() * 219 * 219 / 100, NC0), flush=True)
+clab = None
+if PART and _LAB and _LAB[0]:
+    def part_side(Q, own_):                  # a child's label: the side of the tooth line its root lies on
+        s_, w_, ok = part_sw(Q)
+        return np.where(ok, np.where(s_ > w_, side_g[own_], 0), lab_[own_])
+    clab = part_side(croots, own)
+    print('part: %d children sorted by the tooth line, %d of them changed side' % (int(part_sw(croots)[2].sum()), int((clab != lab_[own]).sum())), flush=True)
 def grouping(k):
     if k <= 0: return np.zeros(G, int), np.zeros(NC, int)
     g = ((bear + np.pi) / (2 * np.pi) * k).astype(int) % k
@@ -56,7 +107,11 @@ for name, V in variants.items():
     if V.get('wisps'):                    # released wisps (pony_wisps.py) are their own group: no child blends a wisp with band hair
         # (a bool mask: one group; ints: each label > 0 its own group, e.g. the two sides of a fringe left down)
         lab = np.load(V['wisps']).astype(int); k = int(gg.max()) + 1; gg = gg.copy(); gg[lab > 0] = k - 1 + lab[lab > 0]
-        j = own; cg = np.where(lab[j] > 0, k - 1 + lab[j], cg)
+        if clab is None:
+            j = own; cg = np.where(lab[j] > 0, k - 1 + lab[j], cg)
+        else:                             # a child sorted to the pulled-back side takes its nearest pulled-back guide's sector
+            bid = np.where(lab == 0)[0]; jb = bid[cKDTree(roots[bid]).query(croots)[1]]
+            cg = np.where(clab > 0, k - 1 + clab, grouping(V['groups'])[0][jb])
     cu = bpy.data.hair_curves.new('guides'); cu.add_curves(list(map(int, n)))
     cu.attributes['position'].data.foreach_set('vector', (X * M).astype(np.float32).ravel())
     a = cu.attributes.new('grp', 'INT', 'CURVE'); a.data.foreach_set('value', gg.astype(np.int32))

@@ -1181,35 +1181,92 @@ def draw_ends(X, Y, n, over, over2, w, out, quick, G, size=520):
 # Here it runs along the whole line, the sides included (the creator kept it to the rear join), since the spot is at
 # the side edge. Applied to the solved lines (the swept front locks after the end declump and the hung tail), so no
 # solve is re-run: a taken hair follows a hung neighbour.
-ZIG_MM = 16.0               # bangs_creator_asset.JOIN_ZIG_MM (DRAFT there)
-ZIG_SHARE = 0.5             # bangs_creator_asset.JOIN_ZIG_SHARE (DRAFT there)
-ZIG_CELL_MM = 5.0           # bangs_creator_asset.JOIN_CELL_MM (DRAFT there)
+ZIG_MM = 16.0               # bangs_creator_asset.JOIN_ZIG_MM (DRAFT there): no root further than this from the line crosses
 ZIG_MERGE_MM = 45.0         # bangs_creator_asset.JOIN_MERGE_MM
 COVER_R_MM = 6.0            # the guides' spacing: a scalp point counts the guides within this, laid on the skin
 COVER_OFF_MM = 20.0         # hairline_gap.HL_OFF_MM: hair this far off the skin still hides it
 COVER_MIN = 4.0             # hairline_gap.HL_COVER: hairs per mm for a cell to read as covered
 
 
+# Round 12 (John 2026-12-13, on the clay #504: "Fix the zigzag"). Measured on the children of #504 (scalp points with
+# no hair within 1.5 mm): 141 bare points on top, 112 of them within 8 mm of both root sets, i.e. on the section line;
+# the round-7 rule had moved only 38 of 2,014 guides, in random 5 mm cells, so the line was still one straight strip
+# with blotches eaten out of it. A stylist's zigzag is a drawn line, not a scatter: the comb's tail runs along the
+# parting in alternate strokes, each "at least an inch" (hairstylecamp.com, How to do a zigzag part), and the triangle
+# of hair on each side is combed back across the straight line (hairfinder.com, Basic hair parting techniques). So:
+# the section line is found (the midpoints between the two root sets, ordered round the fringe), a triangle wave of
+# 25.4 mm strokes is drawn along it, and every root on the far side of the wave crosses, all of them, taking a hair's
+# path of the other set (moved to its own root, merging over ZIG_MERGE_MM as before).
+ZIG_STROKE_MM = 25.4        # one stroke of the comb: "take the comb back at least an inch" (hairstylecamp.com)
+ZIG_ANGLE = 45.0            # DRAFT: a stroke's angle to the line; the tooth is stroke x sin deep and stroke x cos wide (18 mm)
+ZIG_TAPER_MM = 15.0         # DRAFT: the teeth fade out over this run at each end of the line (the hairline)
+ZIG_DONOR_MAX = 2           # DRAFT: no more than this many taken hairs on one hair's path (no ropes)
+ZIG_GUIDES_CROSS = False    # Round 12b: with the guides crossing, the re-hang got worse (tight bends 0 -> 19, lock crossings at
+# 200 mm 12 of 47 -> 31 of 79), and at 4.5 mm between guides a tooth is one or two guides deep. Strand modelers put the
+# part in hair generation, not in the guides (Houdini Guide Partition into Hair Generate: sidefx.com/forum/topic/82559,
+# /89987, "the partition changes how hair generation interpolates between guides, it doesn't alter the guides"), and
+# keep the guides beside a part a little back from it. So the guides stay, the tooth line is written out
+# (zig-line.npz) and pony_blender_interp.py (PONY_PART) sorts each child root by the side of the line it lies on.
+
+
+def zig_line(r0, front):
+    """The section line between the two root sets: a polyline round the fringe (ordered by bearing about the fringe's
+    middle, in the plane across its skull radius), with its arc length. Returns (bearing, radius in that plane, arc
+    length in HH) at 72 bearings, and the frame (middle, e1, e2)."""
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    fi, bi = np.where(front)[0], np.where(~front)[0]
+    d1, j1 = cKDTree(r0[bi]).query(r0[fi]); d2, j2 = cKDTree(r0[fi]).query(r0[bi])
+    near = 12.0 * MM
+    mid = np.r_[0.5 * (r0[fi[d1 < near]] + r0[bi[j1[d1 < near]]]), 0.5 * (r0[bi[d2 < near]] + r0[fi[j2[d2 < near]]])]
+    c = r0[fi].mean(0); nrm = SF.unit(c - SF.CENTRE)
+    e1 = SF.unit(np.cross(nrm, [0.0, 1.0, 0.0])); e2 = np.cross(nrm, e1)
+    q = mid - c; ph = np.arctan2(q @ e1, q @ e2); rho = np.hypot(q @ e1, q @ e2)
+    lo, hi = np.percentile(ph, [1, 99])
+    edges = np.linspace(lo, hi, 73); k = np.clip(np.digitize(ph, edges) - 1, 0, 71)
+    pc = 0.5 * (edges[:-1] + edges[1:]); ok = np.bincount(k, minlength=72) > 0
+    rb = np.interp(pc, pc[ok], (np.bincount(k, rho, 72)[ok] / np.bincount(k, minlength=72)[ok]))
+    rb = gaussian_filter1d(rb, 2.0, mode='nearest')
+    xy = np.c_[rb * np.sin(pc), rb * np.cos(pc)]
+    t = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    return pc, rb, t, (c, e1, e2)
+
+
+def zig_wave(r0, front):
+    """Each root's signed distance to the section line (HH, + on the fringe's side), its arc length along the line,
+    and the tooth line's offset there (the triangle wave, + toward the fringe)."""
+    pc, rb, t, (c, e1, e2) = zig_line(r0, front)
+    q = r0 - c; ph = np.arctan2(q @ e1, q @ e2); rho = np.hypot(q @ e1, q @ e2)
+    s = np.interp(ph, pc, rb) - rho                     # + inside the fringe's section (measured across the skull radius)
+    tt = np.interp(ph, pc, t)
+    depth = ZIG_STROKE_MM * np.sin(np.radians(ZIG_ANGLE)) * MM; half = ZIG_STROKE_MM * np.cos(np.radians(ZIG_ANGLE)) * MM
+    u = (tt - 0.5 * t[-1]) / (2 * half)                 # teeth laid out from the middle of the line, mirrored left to right
+    tri = 2 * np.abs(2 * (u - np.floor(u + 0.5))) - 1   # -1 .. 1
+    end = np.minimum(tt, t[-1] - tt) / (ZIG_TAPER_MM * MM)
+    w = 0.5 * depth * tri * BF_sm(0.0, 1.0, end)
+    inside = (ph >= pc[0]) & (ph <= pc[-1])
+    return s, tt, np.where(inside, w, 0.0), inside
+
+
 def zig_cross(X, n, front, seed=17):
     """The zigzag: returns the new lines (list), the new front mask and which guides crossed (+1 taken forward into the
-    fringe, -1 taken back)."""
+    fringe, -1 taken back). A root crosses when it lies on the other side of the tooth line from its own set."""
     from scipy.spatial import cKDTree
     st = np.r_[0, np.cumsum(n)]
     L = [X[st[i]:st[i + 1]] for i in range(len(n))]
     r0 = np.array([l[0] for l in L])
-    rz = np.random.default_rng(seed)
-    cell = np.floor(r0 / (ZIG_CELL_MM * MM)).astype(np.int64)
-    key = (cell[:, 0] * 73856093) ^ (cell[:, 1] * 19349663) ^ (cell[:, 2] * 83492791)
-    _, inv = np.unique(key, return_inverse=True)
-    u = rz.random(inv.max() + 1)[inv]
+    s, tt, w, inside = zig_wave(r0, front)
+    reach = (np.abs(s) < ZIG_MM * MM) & inside
     out = list(L); fr = front.copy(); moved = np.zeros(len(n), int)
     for mine, other in ((False, True), (True, False)):
+        take = (front == mine) & reach & ((s > w) if not mine else (s < w))
         oi = np.where(front == other)[0]
-        dj, nn = cKDTree(r0[oi]).query(r0, k=6)
-        p = ZIG_SHARE * BF_sm(ZIG_MM, 0.0, dj[:, 0] / MM)
-        take = (front == mine) & ((u < p) if not mine else (1 - u < p))
-        for i in np.where(take)[0]:
-            j = oi[nn[i, rz.integers(0, 6)]]
+        dj, nn = cKDTree(r0[oi]).query(r0, k=8)
+        used = np.zeros(len(n), int)
+        for i in np.where(take)[0][np.argsort(dj[take, 0])]:
+            free = [oi[q] for q in nn[i] if used[oi[q]] < ZIG_DONOR_MAX]
+            j = free[0] if free else oi[nn[i, 0]]
+            used[j] += 1
             pj = L[j]
             sj = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pj, axis=0), axis=1))] / MM
             out[i] = pj + (r0[i] - pj[0])[None, :] * BF_sm(ZIG_MERGE_MM, 0.0, sj)[:, None]
@@ -1272,11 +1329,21 @@ def zig_stage(ends_dir, out, cache, quick):
     front = grp < 2
     st = np.r_[0, np.cumsum(n)]
     lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
-    lines, fr, moved = SC.cached(cache, 'zig', (SC.arr_key(X, n, grp), ZIG_MM, ZIG_SHARE, ZIG_CELL_MM, ZIG_MERGE_MM, SC.fn_key(zig_cross)),
-                                 lambda: zig_cross(X, n, front))
-    sdf_f = glob_sdf(cache)
-    lines = SC.cached(cache, 'zig-keep-out', (SC.arr_key(*lines), float(sdf_f['d'].sum()), END_CLEAR_MM, SC.fn_key(keep_out)),
-                      lambda: keep_out(lines, np.where(moved != 0)[0], sdf_f))
+    if ZIG_GUIDES_CROSS:
+        lines, fr, moved = SC.cached(cache, 'zig', (SC.arr_key(X, n, grp), ZIG_MM, ZIG_STROKE_MM, ZIG_ANGLE, ZIG_TAPER_MM, ZIG_DONOR_MAX, ZIG_MERGE_MM, SC.fn_key(zig_cross), SC.fn_key(zig_wave), SC.fn_key(zig_line)),
+                                     lambda: zig_cross(X, n, front))
+        sdf_f = glob_sdf(cache)
+        lines = SC.cached(cache, 'zig-keep-out', (SC.arr_key(*lines), float(sdf_f['d'].sum()), END_CLEAR_MM, SC.fn_key(keep_out)),
+                          lambda: keep_out(lines, np.where(moved != 0)[0], sdf_f))
+    else:                                  # the tooth line sorts the children in hair generation; the guides stay
+        lines, fr, moved = lines0, front.copy(), np.zeros(len(n), int)
+        sdf_f = glob_sdf(cache)
+    r0 = np.array([l[0] for l in lines0])
+    pc, rb, tl, (zc, ze1, ze2) = zig_line(r0, front)
+    os.makedirs(out, exist_ok=True)
+    np.savez(os.path.join(out, 'zig-line.npz'), pc=pc, rb=rb, t=tl, c=zc, e1=ze1, e2=ze2,
+             depth=ZIG_STROKE_MM * np.sin(np.radians(ZIG_ANGLE)) * MM, half=ZIG_STROKE_MM * np.cos(np.radians(ZIG_ANGLE)) * MM,
+             taper=ZIG_TAPER_MM * MM, reach=ZIG_MM * MM)
     surf = SF.Surface(SF.load_head(SF_HEAD))
     F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
     hp = PH.TOTAL_HAIRS / 2014.0
