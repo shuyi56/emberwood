@@ -28,7 +28,7 @@ def latest(d, name):
     return sorted(glob.glob(os.path.join(d, 'cache', name + '-*.pkl')), key=os.path.getmtime)[-1]
 
 
-def render_view(bpy, heads, body, az, size, samples, path):
+def render_view(bpy, heads, body, az, size, samples, path, ortho=2.35, cz=0.15):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'; sc.cycles.samples = samples; sc.cycles.use_denoising = False
@@ -53,10 +53,10 @@ def render_view(bpy, heads, body, az, size, samples, path):
     ld = bpy.data.lights.new('key', 'SUN'); ld.energy = 3.0
     lo = bpy.data.objects.new('key', ld); sc.collection.objects.link(lo)
     lo.rotation_euler = (math.radians(55), 0, math.radians(-35) + a)
-    cd = bpy.data.cameras.new('cam'); cd.type = 'ORTHO'; cd.ortho_scale = 2.35
+    cd = bpy.data.cameras.new('cam'); cd.type = 'ORTHO'; cd.ortho_scale = ortho
     co = bpy.data.objects.new('cam', cd); sc.collection.objects.link(co); sc.camera = co
     r = 6.0
-    co.location = (r * math.sin(a), -r * math.cos(a), 0.15)
+    co.location = (r * math.sin(a), -r * math.cos(a), cz)
     co.rotation_euler = (math.radians(90), 0, a)
     sc.render.filepath = path
     bpy.ops.render.render(write_still=True)
