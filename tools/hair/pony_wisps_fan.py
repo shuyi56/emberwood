@@ -36,7 +36,10 @@ for g,dep in zip(src,(30,50,70)):
     nr=np.stack([at(gr[k],C) for k in range(3)],1); nr-= (nr*Tn).sum(1)[:,None]*Tn; nr/=np.linalg.norm(nr,axis=1)[:,None]+1e-12
     b2=np.cross(Tn,nr); arc=np.r_[0,np.cumsum(np.linalg.norm(np.diff(C,axis=0),axis=1))]
     ramp=np.clip((arc-20*MM)/(40*MM),0,1)*np.clip((arc[-1]-arc)/(25*MM),0,1)
-    rr=9*MM*ramp; ph=2*np.pi*arc/(45*MM)
+    # John: "top curve large, bottom curve smoother instead of two humps": the curl opens down the wisp, radius 12 mm
+    # falling to 3 mm and pitch 45 mm growing to 110 mm, so the first loop is the big one and the rest is a long wave
+    u=arc/arc[-1]; rr=MM*(12-9*u)*ramp; pitch=MM*(45+65*u)
+    ph=2*np.pi*np.r_[0,np.cumsum(np.diff(arc)/pitch[1:])]
     Q=C+rr[:,None]*(np.cos(ph)[:,None]*b2+np.sin(ph)[:,None]*nr)+rr[:,None]*nr
     for _ in range(6):
         dv=at(dg,Q); gg=np.stack([at(gr[k],Q) for k in range(3)],1); gg/=np.linalg.norm(gg,axis=1)[:,None]+1e-12
@@ -48,4 +51,4 @@ for g,dep in zip(src,(30,50,70)):
         hh=q+off*(1-0.6*t)+rng.normal(0,0.4*MM,3)*np.sin(np.pi*t*rng.uniform(1,3)); cut=max(int(len(hh)*(1-rng.uniform(0,0.06))),4)
         parts.append(hh[:cut]); nn.append(cut); parts.append(hh[:cut]*np.array([-1,1,1.0])); nn.append(cut)
 print('wisp, depth on tail mm, length mm:', rep)
-np.savez_compressed('/tmp/lp/bl/w11fix.npz',P=np.concatenate(parts),n=np.array(nn))
+np.savez_compressed('/tmp/lp/bl/w12fix.npz',P=np.concatenate(parts),n=np.array(nn))
