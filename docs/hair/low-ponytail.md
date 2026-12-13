@@ -55,6 +55,33 @@ Stages are cached on their own inputs (`stage_cache`): the tie (0 s), the paths 
 | v5 (round 1, settled and rendered) | scalp line stopped where the handover starts | reads as a low ponytail; 2,011 of 2,014 reach the band. Faults: a bare line on the front midline (the glabella pole, 51 mm below the hairline, fanned the front hair apart) and a shelf behind the ears (a 25 mm max-filtered lift kept the hair off the head) |
 | v6 (round 2) | pole at the front hairline's centre; drape only as wide as the ear | see below |
 
+## Kinds of pull (John, 2026-12-13: "research different pulls not a full comb over")
+
+Round 1 was one kind: slicked straight back. A pull is five choices, each an option of `low_pony.py`:
+
+| Choice | Options | Source |
+| --- | --- | --- |
+| Part | none (slicked back); centre (`--part centre`); side (not built) | "Part the hair in the middle and tuck the front sections behind the ears" (Aveda, low ponytail tutorial); "super sharp, middle-straight parting", tie at the nape (Jason Collier, Woman & Home) |
+| Ear | over the ear's top; behind it (`--ear behind`) | Aveda, as above |
+| Tension | tight (built); loose: tie loosely, tease the crown, "pull some hair loose from the elastic for volume" (not built) | Aveda; Skye Edwards (Woman & Home) |
+| How much | all the hair (built); half-up: the top section only (not built) | Skye Edwards |
+| Left out | none (built); face-framing pieces (not built; `front_locks.py` has the method) | Skye Edwards |
+
+John's photo (`hair-rebuild/low-ponytail/ref/parted-low-pony.png`, gridded beside it; refmeasure is not in this
+checkout, so it was read off a 50 px grid, DRAFT): centre part from the hairline to about the crown; strands 36 deg
+below the horizontal on top and 62 deg above the ear (in the photo's 3/4 camera); the whole ear showing, the hair's
+edge on the ear's rear rim; the tie's narrowest point about 0.2 head below the earlobe along the head's axis (61 mm
+below our nape hairline, `--tie-drop-mm 61`); bundle 0.15 head wide at the tie and 0.37 head 0.25 head below it.
+
+With a part, the lines are drawn in the fan's own coordinates (theta from the pole, beta the bearing round the
+pole-band axis): hair by the part moves out round the head by 35 deg exp(-|beta| / 50 deg) over its first 60 mm (all
+DRAFT), a map that keeps the order round the head, fading out behind the crown. A dropped tie hangs below the hairline:
+the hair is still brushed to the nape and runs down to the tie from there.
+
+Bug found on the way: v5 and v6 laid the arcs on the skin along rays from the skull centre, so the lines started 3.6 mm
+(v5, round 1) and 11.8 mm (v6) off their roots, median. The lines are now laid along rays from the fan's own centre
+and start at their roots (1.0 mm, the skin clearance).
+
 ## Known, open
 
 - **The tail is a thin rope the width of the band.** It needs volume: in real hair the tail swells below the band
