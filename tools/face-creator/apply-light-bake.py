@@ -16,7 +16,8 @@ ears their 11,801 each, blender_head.py). A face whose mesh has another vertex c
 Where the bake is on, the skin's material is Blender's (skull_build.vcol_material: Principled, roughness 0.55, IOR 1.5
 so F0 0.04, no sheen, subsurface weight 0.15 at Blender's default scale 0.05 mm, which is no visible scatter): the
 creator's sheen (0.35 x sss, 1.2 on the Warden) and its wrapped-light scatter (sss 3.4 on the Warden) are set to zero
-and its roughness to 0.55. The ears are put on the same footing: Blender's material, and no painted bowl shade (the
+and its roughness to 0.55. Blender takes the paint as the albedo as it is, so the creator's fair-skin gain
+(skinGain, 1 - 0.16 x fairness, 0.84 on the Warden) is 1 there too (John 2026-12-12, "dont darken the skin anymore"). The ears are put on the same footing: Blender's material, and no painted bowl shade (the
 bake's occlusion shades the bowl).
 
     python3 apply-light-bake.py table LIGHT_BAKE.npz blender-head/light_bake.json   (from the render queue's output)
@@ -105,7 +106,7 @@ def apply(page, tab):
          "var f = 0.6 * e.FL[q] * P.flushAmt, s = earMeshes[k].geometry.userData.amb ? 0 : clamp(e.SH[q] * 1.3, 0, 1);      // (baked: the bake's occlusion shades the bowl)"),
         # Blender's skin material where the bake is on
         ("  hairMesh.visible = !!P.hair; hairExtras.forEach(",
-         "  %s if (head.geometry.userData.amb) { skinMat.sheen = 0; skinU.skinWrapRGB.value.set(0, 0, 0); if (skinMat.roughnessMap) { skinMat.roughnessMap = null; skinMat.needsUpdate = true; } skinMat.roughness = 0.55; skinMat.ior = 1.5; skinMat.specularIntensity = 1; }\n  else if (!skinMat.roughnessMap) { skinMat.roughnessMap = roughTex; skinMat.roughness = 1; skinMat.ior = 1.4; skinMat.needsUpdate = true; }\n"
+         "  %s if (head.geometry.userData.amb) { skinGain.value = 1; earMat.color.setScalar(1); skinMat.sheen = 0; skinU.skinWrapRGB.value.set(0, 0, 0); if (skinMat.roughnessMap) { skinMat.roughnessMap = null; skinMat.needsUpdate = true; } skinMat.roughness = 0.55; skinMat.ior = 1.5; skinMat.specularIntensity = 1; }\n  else if (!skinMat.roughnessMap) { skinMat.roughnessMap = roughTex; skinMat.roughness = 1; skinMat.ior = 1.4; skinMat.needsUpdate = true; }\n"
          "  if (earMeshes[0].geometry.userData.amb) { earMat.sheen = 0; earMat.roughness = 0.55; earMat.ior = 1.5; earMat.specularIntensity = 1; earAmbK.value = key.intensity / LIGHT_BAKE.key; } else earAmbK.value = 0;\n"
          "  hairMesh.visible = !!P.hair; hairExtras.forEach(" % MARK),
     ]

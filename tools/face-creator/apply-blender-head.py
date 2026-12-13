@@ -44,9 +44,9 @@ def blender_rig():
     """blender/face/skull_build.py scene(): key sun (55, 0, -30) at 3.0, fill sun (80, 0, 25) at 1.0, a grey world
     (0.5) at strength 0.5, no rim. As the studio rig: the key at the creator's 2.6, the others at their ratio to it, the
     world as a hemisphere at its irradiance (pi x radiance) over the key's"""
-    kE = 3.0; Ew = math.pi * 0.5 * 0.5
-    return dict(key=dict(d=sun_dir(55, -30), i=2.6), fill=dict(d=sun_dir(80, 25), i=round(2.6 * 1.0 / kE, 4)), rim=dict(d=[0.0, 1.0, -1.0], i=0.0),
-                hemi=round(2.6 * Ew / kE, 4), bg='#8a8a8a')
+    kE = 3.0; Ew = math.pi * 0.5 * 0.5      # (Blender's own strengths, not scaled to the creator's 2.6: the 2.6 left the face 13% darker than Blender's render; John 2026-12-12, "dont darken the skin anymore")
+    return dict(key=dict(d=sun_dir(55, -30), i=kE), fill=dict(d=sun_dir(80, 25), i=1.0), rim=dict(d=[0.0, 1.0, -1.0], i=0.0),
+                hemi=round(Ew, 4), bg='#8a8a8a')
 
 
 def main():
