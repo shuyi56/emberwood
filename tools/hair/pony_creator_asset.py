@@ -63,6 +63,8 @@ LOCK_EDGE = float(os.environ.get('LOCK_EDGE', '0.7'))   # EXPERIMENTAL: how loos
 LOCK_BINS = 24           # DRAFT: lock sections along the hair
 BODY_SDF = os.environ.get('BODY_SDF', '')   # the hang's body SDF (HH; head, neck, shoulders): lamps shadowed by it
 SHADOW_K = 8.0           # DRAFT: penumbra sharpness (Quilez 2010 uses 8 to 32)
+THIN_TOL_MM = float(os.environ.get('THIN_TOL_MM', '0.1'))   # DRAFT: shape kept within this (0: no thinning)
+THIN_MAX_MM = 12.0       # DRAFT: no two kept points further apart
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
@@ -102,6 +104,30 @@ def tail_out(P, c, ax):
     tg = np.gradient(cl, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
     v = P - cl[k]; v -= (v * tg[k]).sum(1, keepdims=True) * tg[k]
     return s, v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+
+
+def thin_mask(P, counts, tol, smax):
+    """per point: kept by Ramer-Douglas-Peucker within tol, ends always kept, gaps no longer than smax"""
+    keep = np.zeros(len(P), bool); s0 = 0
+    for c in counts:
+        Q = P[s0:s0 + c]; k = np.zeros(c, bool); k[0] = k[-1] = True
+        stack = [(0, c - 1)]
+        while stack:
+            a, b = stack.pop()
+            if b - a < 2:
+                continue
+            ab = Q[b] - Q[a]; L = np.linalg.norm(ab)
+            v = Q[a + 1:b] - Q[a]
+            if L > 0:
+                d = np.linalg.norm(v - np.outer(v @ ab / L ** 2, ab), axis=1)
+            else:
+                d = np.linalg.norm(v, axis=1)
+            i = int(np.argmax(d))
+            if d[i] > tol or L > smax:
+                m = a + 1 + i if d[i] > tol else (a + b) // 2
+                k[m] = True; stack += [(a, m), (m, b)]
+        keep[s0:s0 + c] = k; s0 += c
+    return keep
 
 
 def body_shadow(P, S, Ls, start=3.0, far=0.6, iters=40):
@@ -239,6 +265,18 @@ def main():
             iso = np.maximum(iso, LOCK_EDGE * edge)
             print('lock edges: %d sections, %.0f%% of points at the edge (> 0.5)' % (len(uk), 100 * (edge > 0.5).mean()))
         sleek = (1 - sm(0.0, TAIL_BLEND_MM, s_mm)) * (sid < ns - WISP_CURVES)
+        # thinning (John 2026-12-13, "reduce the size of face creator, what ballooned it"): the page was 60.6 MB, 54.7 MB
+        # of it this asset, 2.55M points every 3 mm with 10 bytes each. The page draws a hair as straight segments
+        # between its points, so a point is needed only where the hair bends: each hair keeps the points that hold its
+        # shape to THIN_TOL_MM (Ramer-Douglas-Peucker; a quarter of a pixel at the head shots, a pixel there is about
+        # 0.4 mm) and none further apart than THIN_MAX_MM (the baked light and depth vary over ~10 mm and are
+        # interpolated along the segment). The bakes are taken at the kept points, computed before on the even ones.
+        if THIN_TOL_MM > 0:
+            km = thin_mask(P, counts, THIN_TOL_MM * MM, THIN_MAX_MM * MM)
+            c2 = np.add.reduceat(km.astype(int), np.r_[0, np.cumsum(counts)[:-1]])
+            print('thinned: %d -> %d points (%.0f%%)' % (len(P), km.sum(), 100 * km.mean()))
+            P, counts, dsh, occ, outv, iso, sleek = P[km], c2, dsh[km], occ[km], outv[km], iso[km], sleek[km]
+            st.update(counts=b64(counts, '<u2'), pos=b64(np.round(P / q), '<i2'))
         st.update(ao=b64(np.round(dsh * 255), 'u1'), ids=b64(np.stack([hsh(lock), hsh(clump)], 1), 'u1'),
                   light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
                   out=b64(np.round(outv * 127), 'i1'), tier=b64(tier, 'u1'), iso=b64(np.round(iso * 255), 'u1'),
