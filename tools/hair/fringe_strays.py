@@ -1,3 +1,4 @@
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, json, gzip
 sys.path.insert(0, '/home/user/emberwood/tools/hair')
 import numpy as np
@@ -5,7 +6,7 @@ import part_lift as PL, ponytail_flow as PF, scalp_field as SF, root_solve as RS
 MM=SF.MM; L = __import__('os').environ.get('FRINGE_SCRATCH', '/tmp/claude-0/-home-user/f494d1aa-4f09-545a-a714-77e6aafe2d25/scratchpad') + '/lift'
 head=L+'/warden-head.json.gz'; PF.HEAD=head; PF.CACHE=L+'/field'
 import front_locks as FL; FL.install(); PL.install()
-B=PF.build(head); body=json.load(gzip.open(head))['bodies']['mannequin']
+B=PF.build(head); body=MQ.body_table()
 hsdf=LH.body_sdf(B['surf'], body, L+'/stages', SC.arr_key(B['surf'].u, B['surf'].r))
 for nm in sys.argv[1:]:
     P=[np.asarray(p,float) for p in np.load(nm+'-raw.npy',allow_pickle=True)]

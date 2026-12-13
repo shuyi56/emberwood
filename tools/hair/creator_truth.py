@@ -11,6 +11,7 @@ creator has hair and the groom does not, cyan where the groom has hair outside t
 view: overlap, the area the groom misses and the area it adds, in cm2 on the image plane, and the outline's mean and
 95th-percentile distance in mm).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import json
 import os
@@ -115,7 +116,7 @@ def main():
     RD.HEAD_CLOUD = SF.load_head(head)
     surf = SF.Surface(RD.HEAD_CLOUD)
     F = SF.build(surf)
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     if '--fibres' in a:
         z = np.load(a[a.index('--fibres') + 1])
         paths, share, total = z['paths'].astype(float), z['hairs'] / z['hairs'].sum(), float(z['hairs'].sum())

@@ -15,6 +15,7 @@ How (the usual game hair pipeline: 80 Level, "Tips and tricks on hair for games"
   4. The strand texture (u across, v along) and the alpha cut-out of the tips belong to the material (as in the
      creator); this tool writes the geometry and the UVs.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import json
 import math
 import os
@@ -307,7 +308,7 @@ def render_cards(head, out, lods, cap=None, size=600):
     from PIL import Image
     RD.HEAD_CLOUD = SF.load_head(head)
     surf = SF.Surface(RD.HEAD_CLOUD)
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     rows = []
     for k in lods:
         P = np.load(os.path.join(out, 'cards-lod%d.npz' % k))['P'].astype(float)

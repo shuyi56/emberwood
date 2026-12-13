@@ -15,6 +15,7 @@ field, locks and fibres take 44 s; the 18 hair renders take 610 s, 30 to 40 s ea
 change, so a change to the falls, the cut or the locks skips them. --quick draws only the front, side and back
 close-ups in colour (quick.png). render.json's 'seconds' gives the time per stage.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import gzip
 import json
 import os
@@ -274,7 +275,7 @@ def main():
     src = lambda m: _md5(m.__file__)
     pts = SF.load_head(head)
     surf, F = PW._cached(cache, 'head', (hk, src(SF)), lambda: (lambda sf: (sf, SF.build(sf)))(SF.Surface(pts)))
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     coll, depth = WF.colliders(surf, body)
     lap('head')
     nstr = opt('--strands', 0)

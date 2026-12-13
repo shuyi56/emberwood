@@ -24,6 +24,7 @@ Sources (the numbers; see the guidelines for the full table):
   Styled L = sqrt(2 T r): the tightest bend L^2/2T is the brush's radius, never tighter.
   Lift zone: full above skin normal z 0.5, natural below 0.25 (DRAFT, no source: the top section a stylist lifts).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import argparse
 import inspect
 import json
@@ -231,7 +232,7 @@ def stage_guides(head, F, R, level, length_mm):
     return out, meta
 
 
-EAR_MESH = None                   # set in main from the head file's 'ears' (blender_head.py): the real ear meshes
+EAR_MESH = None                   # set in main from the head file's 'ears' (tools/mannequin head.json.gz): the real ear meshes
 
 
 def ear_depth(X):
@@ -427,7 +428,7 @@ def stage_sdf(head):
     import json as _j, gzip as _g
     import loose_hang as LH
     surf = SF.Surface(SF.load_head(head))
-    body = _j.load(_g.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     return LH.RS.HR.body_field(lambda X: solve_inside(surf, body, X), (-0.75, -0.75, -0.9), (0.75, 0.8, 1.2),
                                SOLVE_VOXEL_MM * MM)
 

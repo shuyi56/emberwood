@@ -8,6 +8,7 @@ line's (degrees), as median/95th percentile per fall. A strand that follows the 
 off everywhere; a root angle of tens of degrees means the strand leaves the scalp across the flow (round 52: the
 fringe, 57 degrees at 10%, because each strand was its guide's whole line carried to the root). Uses the field's
 caches in CACHE, so it runs in under a minute."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import sys, json, gzip, hashlib, numpy as np
 import os
 _T = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
@@ -17,7 +18,7 @@ from scipy.spatial import cKDTree
 head, cache = sys.argv[1:3]; stages = tuple(sys.argv[3].split(',')) if len(sys.argv) > 3 else ()
 md5 = lambda p: hashlib.md5(open(p,'rb').read()).hexdigest()[:12]; hk = md5(head)
 surf, F = PW._cached(cache,'head',(hk, md5(SF.__file__)), lambda: None)
-coll, depth = WF.colliders(surf, json.load(gzip.open(head))['bodies']['mannequin'])
+coll, depth = WF.colliders(surf, MQ.body_table())
 q = lambda *a: None
 Fd = PW.field2(F, surf, depth, 16000, cache=cache, head_key=hk, log=q)
 Fd, _ = PW.lock_fall(Fd, log=q)

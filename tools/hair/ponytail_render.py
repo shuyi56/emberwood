@@ -8,6 +8,7 @@ Each root's line is drawn --per-root times. The copies differ only in their plac
 jitter of the angle and the radius, DRAFT) and in the cut of their tips (render.py's 10% jitter), and share the root's
 hairs between them, so the coverage on screen is the field's own hair count.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '../mannequin')); import mannequin as MQ  # noqa: E402  (the one mannequin: the creator head on the Blender body)
 import json
 import os
 import sys
@@ -99,7 +100,7 @@ def main():
     RD.HEAD_CLOUD = SF.load_head(head)
     surf = B['surf']
     RD.SCALP_F = B['F']
-    body = json.load(gzip.open(head))['bodies']['mannequin']
+    body = MQ.body_table()
     np.savez_compressed(os.path.join(out, 'fibres.npz'), paths=paths.astype(np.float32), hairs=hairs, basin=basin)
     rep = dict(fibres=len(paths), hairs=round(float(hairs.sum())), hairs_per_fibre=round(float(hairs.mean()), 2),
                per_root=per)
