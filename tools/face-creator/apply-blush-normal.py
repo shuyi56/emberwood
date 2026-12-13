@@ -42,6 +42,15 @@ side wall stays clear, and the slider now has range (a* peak 15.1 at blush 1.4 b
    axis 25 degrees up and out (sigma 0.095 to 0.11) and its short axis down and in (0.042 to 0.05), in place of the level
    X-by-Z Gaussians. A level cut (tried first) left a straight line; the oval ends on a curve along the bone.
 
+6. Eyeshadow on the socket's form (John 2026-12-13: "work on eyeshadow next, normal aware shadow"). The wash was a shape in
+   the eye's own flat coordinates with a level top edge, so it read as a stripe painted across the lid. Makeup is laid by
+   the socket's planes: the lid colour on the mobile lid, a deeper colour pressed into the crease (the turn under the brow
+   bone, where the surface faces down), blended out to end below the brow bone (where it turns up), which is left bare or
+   highlighted. The head's normal at 1.5 mm (a crease brush's scale) gives those planes: n_y < 0 is the socket's
+   down-facing sulcus, n_y > 0 above it the brow bone. The wash now fills the down-facing socket (n_y 0.03 to -0.3), ends as
+   the surface turns up (n_y -0.05 to 0.3, above the mobile lid), and the deep colour follows the crease (n_y -0.05 to -0.4),
+   most toward the outer corner, as the outer V. P.shadowForm 0 gives the old wash.
+
 P.blushForm 0 gives the old paint exactly (for before and after); 1, the default, the new one.
     python3 apply-blush-normal.py face-creator.html     (idempotent; anchored; writes nothing if an anchor is missing)
 """
@@ -78,20 +87,25 @@ function blushNormals(gv) {
     }
   }
   for (var k2 = 0; k2 < GW * GH; k2++) { var L = Math.hypot(nb[k2 * 3], nb[k2 * 3 + 1], nb[k2 * 3 + 2]); if (L < 1e-6) { nb[k2 * 3 + 2] = 1; } else { nb[k2 * 3] /= L; nb[k2 * 3 + 1] /= L; nb[k2 * 3 + 2] /= L; } }
-  // the brush's scale: blush answers the cheek's large form, not the lid crease or the tear trough's fold, so the facing
-  // is low-passed at sigma 6 mm (a blush brush is 2 to 3 cm across; head height taken as 230 mm, menton to vertex).
-  // Three box passes each way approximate the Gaussian (Wells 1986, "Efficient synthesis of Gaussian filters by cascaded uniform filters").
-  var sg = 6 / (230 / (TPX / 4)), rB = Math.max(1, Math.round((Math.sqrt(4 * sg * sg + 1) - 1) / 2)), tmp = new Float32Array(nb.length);      // (a box of width w has variance (w^2 - 1) / 12; three of them, sigma^2 = (w^2 - 1) / 4)
-  for (var pass = 0; pass < 6; pass++) {
-    var hor = pass % 2 === 0, len = hor ? GW : GH, cnt = hor ? GH : GW;
-    for (var li = 0; li < cnt; li++) for (var q = 0; q < 3; q++) {
-      var acc = 0, idx = function (j) { j = j < 0 ? 0 : j >= len ? len - 1 : j; return (hor ? li * GW + j : j * GW + li) * 3 + q; };
-      for (var j = -rB; j <= rB; j++) acc += nb[idx(j)];
-      for (var j2 = 0; j2 < len; j2++) { tmp[idx(j2)] = acc / (2 * rB + 1); acc += nb[idx(j2 + rB + 1)] - nb[idx(j2 - rB)]; }
+  // the brush's scale. Blush answers the cheek's large form, not the lid crease or the tear trough's fold: sigma 6 mm (a blush
+  // brush is 2 to 3 cm across; head height 232 mm, LIP_LAYERS.HEAD_MM). Eyeshadow answers the lid and the socket: sigma
+  // 1.5 mm (a shader or crease brush is 5 to 8 mm across). Three box passes each way approximate the Gaussian (Wells 1986,
+  // "Efficient synthesis of Gaussian filters by cascaded uniform filters"); a box of width w has variance (w^2 - 1) / 12.
+  function blurN(src, mm) {
+    var sg = mm / (232 / (TPX / 4)), rB = Math.max(1, Math.round((Math.sqrt(4 * sg * sg + 1) - 1) / 2)), a0 = new Float32Array(src), tmp = new Float32Array(src.length);
+    for (var pass = 0; pass < 6; pass++) {
+      var hor = pass % 2 === 0, len = hor ? GW : GH, cnt = hor ? GH : GW;
+      for (var li = 0; li < cnt; li++) for (var q = 0; q < 3; q++) {
+        var acc = 0, idx = function (j) { j = j < 0 ? 0 : j >= len ? len - 1 : j; return (hor ? li * GW + j : j * GW + li) * 3 + q; };
+        for (var j = -rB; j <= rB; j++) acc += a0[idx(j)];
+        for (var j2 = 0; j2 < len; j2++) { tmp[idx(j2)] = acc / (2 * rB + 1); acc += a0[idx(j2 + rB + 1)] - a0[idx(j2 - rB)]; }
+      }
+      var sw = a0; a0 = tmp; tmp = sw;
     }
-    var sw = nb; nb = tmp; tmp = sw;
+    for (var k3 = 0; k3 < GW * GH; k3++) { var L3 = Math.hypot(a0[k3 * 3], a0[k3 * 3 + 1], a0[k3 * 3 + 2]) || 1; a0[k3 * 3] /= L3; a0[k3 * 3 + 1] /= L3; a0[k3 * 3 + 2] /= L3; }
+    return a0;
   }
-  for (var k3 = 0; k3 < GW * GH; k3++) { var L3 = Math.hypot(nb[k3 * 3], nb[k3 * 3 + 1], nb[k3 * 3 + 2]) || 1; nb[k3 * 3] /= L3; nb[k3 * 3 + 1] /= L3; nb[k3 * 3 + 2] /= L3; }
+  var nfine = blurN(nb, 1.5); nb = blurN(nb, 6);
   function at(X, Z) { var gx = (X + 0.5) * TPX / 4 - 0.5, gy = (1 - Z) * TPX / 4 - 0.5; return [gx, gy]; }
   function apple(X0, Z0) {      // (the mean normal over a disc of 0.03 head heights round a point)
     var s = [0, 0, 0], c0 = at(X0, Z0), r = 0.03 * TPX / 4;
@@ -99,13 +113,13 @@ function blushNormals(gv) {
       if ((xx - c0[0]) * (xx - c0[0]) + (yy - c0[1]) * (yy - c0[1]) > r * r) continue; var k = yy * GW + xx; s[0] += nb[k * 3]; s[1] += nb[k * 3 + 1]; s[2] += nb[k * 3 + 2]; }
     var L = Math.hypot(s[0], s[1], s[2]); return [s[0] / L, s[1] / L, s[2] / L];
   }
-  BLUSH_N = { gv: gv, ok: true, GW: GW, GH: GH, n: nb, dL: apple(-0.2, 0.375), dR: apple(0.2, 0.375), hL: apple(-0.22, 0.44), hR: apple(0.22, 0.44), at: at };
+  BLUSH_N = { gv: gv, ok: true, GW: GW, GH: GH, n: nb, dL: apple(-0.2, 0.375), dR: apple(0.2, 0.375), hL: apple(-0.22, 0.44), hR: apple(0.22, 0.44), at: at, nf: nfine };
   window.__blushN = BLUSH_N;
   return BLUSH_N;
 }
-function blushNormalAt(BN, x, y, out) {      // (bilinear, texture pixel -> grid)
+function blushNormalAt(BN, x, y, out, arr) {      // (bilinear, texture pixel -> grid)
   var gx = (x + 0.5) / 4 - 0.5, gy = (y + 0.5) / 4 - 0.5, x0 = Math.max(0, Math.min(BN.GW - 2, Math.floor(gx))), y0 = Math.max(0, Math.min(BN.GH - 2, Math.floor(gy)));
-  var fx = clamp(gx - x0, 0, 1), fy = clamp(gy - y0, 0, 1), n = BN.n, k = (y0 * BN.GW + x0) * 3, W = BN.GW * 3;
+  var fx = clamp(gx - x0, 0, 1), fy = clamp(gy - y0, 0, 1), n = arr || BN.n, k = (y0 * BN.GW + x0) * 3, W = BN.GW * 3;
   for (var q = 0; q < 3; q++) out[q] = (n[k + q] * (1 - fx) + n[k + 3 + q] * fx) * (1 - fy) + (n[k + W + q] * (1 - fx) + n[k + W + 3 + q] * fx) * fy;
   var L = Math.hypot(out[0], out[1], out[2]) || 1; out[0] /= L; out[1] /= L; out[2] /= L; return out;
 }
@@ -133,7 +147,24 @@ edits = [
      "      } else if (P.blush > 0) { t = clamp(0.55 * P.blush * front * (gBl[x] + gBr[x]) * zBl, 0, 1); r0 += (blushC[0] - r0) * t; g0 += (blushC[1] - g0) * t; b0_ += (blushC[2] - b0_) * t; }"),
     ("        hiAmt = clamp(P.highlight * front * ((gHl[x] + gHr[x]) * zH + 0.7 * gHn[x] * zHn * sm(0.38, 0.44, Z) + 0.6 * gHb[x] * zHb), 0, 1);",
      "        hiAmt = clamp(P.highlight * ((gHl[x] + gHr[x]) * (BN ? hiN * zHF : front * zH) + front * (0.7 * gHn[x] * zHn * sm(0.38, 0.44, Z) + 0.6 * gHb[x] * zHb)), 0, 1);      // (@@BLUSH_NORMAL@@: the cheekbone's highlight on the same form, its bar opened to a lobe)"),
-    ("blushTone: '#d77a7c', blush: 0, contour: 0, highlight: 0", "blushTone: '#d77a7c', blush: 0, blushForm: 1, blushSpread: 38, contour: 0, highlight: 0"),
+    ("blushTone: '#d77a7c', blush: 0, contour: 0, highlight: 0", "blushTone: '#d77a7c', blush: 0, blushForm: 1, blushSpread: 38, shadowForm: 1, contour: 0, highlight: 0"),
+    # eyeshadow on the socket's form (John 2026-12-13: "work on eyeshadow next, normal aware shadow"), see 6. in the docstring
+    ("function washAt(u, dz, base, dark, low) {",
+     "var WASH_NY = null;      // (@@BLUSH_NORMAL@@: the up component of the head's normal under the pixel, 1.5 mm scale; null when off)\n"
+     "function washAt(u, dz, base, dark, low) {"),
+    ("  var col = mix3(base, dark, deep), a = 0.8 * lid * across + 0.1 * deep * lid * across;",
+     "  if (WASH_NY !== null && P.shadowForm > 0) {      // (@@BLUSH_NORMAL@@: the lid wash fills the socket's down-facing turn and ends where the brow bone turns up)\n"
+     "    var ny = WASH_NY, sock = sm(0.03, -0.3, ny) * sm(0.05 * tall, 0.3 * tall, above) * (1 - sm(0.5 * tall, 1.8 * tall, above));      // (a long fade: no level edge)\n"
+     "    var lidF = lid * (1 - sm(-0.05, 0.3, ny) * sm(0.9 * tall, 1.4 * tall, above));\n"
+     "    var crease = sm(-0.05, -0.4, ny) * sm(0.15 * tall, 0.6 * tall, above) * (1 - sm(0.6 * tall, 1.6 * tall, above)) * sm(-0.7, 0.4, u);\n"
+     "    lid = lerp(lid, clamp(Math.max(lidF, 0.85 * sock), 0, 1), P.shadowForm);\n"
+     "    deep = lerp(deep, clamp(Math.max(deep, 0.75 * crease), 0, 1), P.shadowForm);\n"
+     "  }\n"
+     "  var col = mix3(base, dark, deep), a = 0.8 * lid * across + 0.1 * deep * lid * across;"),
+    ("y0 = Math.max(0, Math.floor(texY(E.oz + 1.1 * E.k)))", "y0 = Math.max(0, Math.floor(texY(E.oz + (BN && P.shadowForm > 0 ? 1.7 : 1.1) * E.k)))"),      # (the socket reaches past the old box's top: the box cut the wash on a level line)
+    ("      washAt(u, dz, shadowBase, shadowDark, shadowLow);",
+     "      WASH_NY = BN && P.shadowForm > 0 ? blushNormalAt(BN, xx, yy, bnV, BN.nf)[1] : null;      // (@@BLUSH_NORMAL@@)\n"
+     "      washAt(u, dz, shadowBase, shadowDark, shadowLow);"),
 ]
 for a, b in edits:
     if s.count(a) != 1:
