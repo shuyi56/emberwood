@@ -814,6 +814,146 @@ def layfwd_stage(rehang_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 16 (John 2026-12-13: "Research crown whorls and how that spiral is produced and how it relates to all our
+# problems", "The head is become ever more spiraled each step", then "Yes" to this rebuild). A follicle's slope is
+# set once, when the growing brain stretches the fetal scalp at 10 to 12 weeks (Smith & Gong 1974; Paul 2016, PMC5008782),
+# and a scalp has one point the streams leave, the whorl; a radial point with a sideways component is a whorl, and
+# two opposed streams meeting make a cross (Wang, Chang & Nathans 2010, PMC2976288). Measured on r14: the pulled-back
+# guides ahead of the crown left the skin 116 deg off their growth (median, first 3 mm; 79 % over 90), so the fringe
+# and the pull-back met on the skin as two opposed streams (the pale line, the cross), and the r15 blend then added a
+# sideways term at the fringe's corner (a second whorl: pulled-back nodes circling the corner 17 % -> 23 %). The r15
+# blend is dropped. EXPERIMENTAL, NOT KEPT in the pipeline (result below). Here every pulled-back guide leaves along its growth at its exit angle (standard profile root
+# rule, [P23]/[W25]) and turns into its brushed path on an arc: the tangent goes from the growth direction to the
+# path's on a great circle (over the top where they are opposed) at radius ROOTTURN_R_MM. The radius is the
+# elastica's boundary layer under the tie's pull, sqrt(EI / T): EI = 8e-9 N m2 (Goldstein, Warren & Ball 2012, the
+# ponytail's bending modulus), 7.5 mm is T = 0.14 mN, about 9 hanging hairs' weight (EXPERIMENTAL: no measured tie
+# tension; a tight tie, 10 mN, would turn in 1 mm, under the 2.5 mm rod segment). Every guide off its growth by
+# more than ROOTTURN_DEG turns at the full radius (a radius scaled down with the disagreement made 174 kinks at the
+# root). The path beyond is carried by
+# the arc's end and eases back over ROOTTURN_MERGE_MM; the arc's length comes off the tip.
+# Result (2026-12-13): roots off their growth 130 -> 23 deg (first 3 mm), section-line cover 32 -> 39 children per 1.5 mm,
+# 0 nodes in skin; but every root draws a hook: median turn per guide in the top view 42 -> 172 deg, loops up to 13.6 mm
+# high, bends under 5 mm 232 -> 371. Stopped after one round (the key number got worse) and shown to John.
+ROOTTURN_R_MM = 7.5        # EXPERIMENTAL: see above. Three rod segments: at 6 mm the 2.5 mm rods drew the arc at 4 to 5 mm (1,693 bends under the 5 mm gauge)
+ROOTTURN_DEG = 15.0        # DRAFT: under this disagreement the path already leaves along its growth (the exit angles' own range)
+ROOTTURN_PATH_MM = 6.0     # TOOL: the path's direction is read over this run from the root (as the measurement above)
+ROOTTURN_MERGE_MM = 45.0   # Iben et al. 2019 via hang_rods: what a set holds
+ROOTTURN_STEP_MM = 1.0     # TOOL
+ROOTTURN_SMOOTH_MM = 3.0   # TOOL: the join's smoothing (Gaussian sigma)
+ROOTTURN_SEG_MM = 2.5      # the rod segment (standard profile root rule)
+ROOTTURN_CLEAR_MM = 0.5    # DRAFT: at the root no hair lies under the hair yet (the 1 mm standard clearance is the stack's); a
+                           # hair leaving at 15 deg is 0.65 mm up after one segment, so 1.5 mm pushed 1100 arcs into a kink
+ROOTTURN_KEEP_N = 30       # TOOL: the keep-out reads the redrawn head of each line only (75 mm at 2.5 mm)
+ROOTTURN_Z = 0.6           # the cap: below it the hair hangs beside the head and the comb's direction is the fall's
+
+
+def root_angles(lines, idx, F, mm=3.0):
+    """Each line's first mm against its root's growth direction (deg), and the root's field index."""
+    from scipy.spatial import cKDTree
+    r = np.array([lines[i][0] for i in idx]); k = cKDTree(F['P']).query(r)[1]
+    out = []
+    for i, kk in zip(idx, k):
+        L = lines[i]; s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        j = max(min(int(np.searchsorted(s, mm * MM)), len(L) - 1), 1)
+        g = SF.unit((F['dir'][kk] - F['N'][kk] * (F['dir'][kk] @ F['N'][kk]))[None])[0]
+        v = L[j] - L[0]; v = v - F['N'][kk] * (v @ F['N'][kk])
+        out.append(np.degrees(np.arccos(np.clip(v @ g / max(np.linalg.norm(v), 1e-12), -1, 1))))
+    return np.array(out), k
+
+
+def rootturn_stage(rehang_dir, out, cache, quick):
+    t0 = time.time()
+    from scipy.ndimage import gaussian_filter1d
+    Z = np.load(os.path.join(rehang_dir, 'rehang-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front']
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    r0 = np.array([l[0] for l in lines0])
+    bi = np.where((~front.astype(bool)) & (r0[:, 2] > ROOTTURN_Z))[0]
+    a0, k = root_angles(lines0, bi, F, ROOTTURN_PATH_MM)
+
+    def build():
+        out_l = list(lines0); info = []
+        for q, i in enumerate(bi):
+            if a0[q] < ROOTTURN_DEG:
+                continue
+            R = ROOTTURN_R_MM * MM
+            L = lines0[i]; nrm = F['N'][k[q]]; e = np.radians(F['exit_deg'][k[q]])
+            gt = SF.unit((F['dir'][k[q]] - nrm * (F['dir'][k[q]] @ nrm))[None])[0]
+            s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            j = max(min(int(np.searchsorted(s, ROOTTURN_PATH_MM * MM)), len(L) - 1), 1)
+            t0_ = np.cos(e) * gt + np.sin(e) * nrm
+            t1 = SF.unit((L[j] - L[0])[None])[0]
+            th = np.arccos(np.clip(t0_ @ t1, -1, 1))
+            m = max(int(R * th / (ROOTTURN_STEP_MM * MM)), 3)
+            u = np.linspace(0, 1, m + 1)[:, None]
+            T = (np.sin((1 - u) * th) * t0_ + np.sin(u * th) * t1) / max(np.sin(th), 1e-9)      # great circle
+            T = SF.unit(T)
+            # the arc must not dip into the skin: a tangent pointing into the head is laid on the skin
+            dn = T @ nrm; T = SF.unit(T - np.minimum(dn, 0)[:, None] * nrm)
+            arc = L[0] + np.r_[np.zeros((1, 3)), np.cumsum(0.5 * (T[1:] + T[:-1]) * (R * th / m), 0)]
+            off = (arc[-1] - L[0])[None, :] * (1 - BF_sm(0.0, ROOTTURN_MERGE_MM * MM, s))[:, None]
+            body = L + off
+            keep = s <= s[-1] - R * th
+            new = np.r_[arc, body[1:][keep[1:]]]
+            sn = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(new, axis=0), axis=1))]
+            # only the head of the line is redrawn (the arc and two segments past it); the old nodes follow
+            cut = min(int(np.searchsorted(sn, R * th + 4 * ROOTTURN_SEG_MM * MM)), len(new) - 1)
+            su = np.arange(0.0, sn[cut] - 0.5 * ROOTTURN_SEG_MM * MM, ROOTTURN_SEG_MM * MM)
+            Y = np.stack([np.interp(su, sn, new[:, c]) for c in range(3)], 1)
+            Y = np.r_[Y, new[cut:]]
+            Ys = gaussian_filter1d(Y, ROOTTURN_SMOOTH_MM / ROOTTURN_SEG_MM, axis=0, mode='nearest')
+            # smoothed only round the arc's end, where it meets the carried path (the arc itself is already round)
+            jn = R * th / (ROOTTURN_SEG_MM * MM); ii = np.arange(len(Y))
+            hold = (BF_sm(jn - 3, jn - 1, ii) * (1 - BF_sm(jn + 2, jn + 4, ii)) * (ii >= 2))[:, None]
+            out_l[i] = Y * (1 - hold) + Ys * hold
+            info.append((i, np.degrees(th), R / MM, ((arc - L[0]) @ nrm).max() / MM, ((arc - L[0]) @ gt).max() / MM))
+        return out_l, np.array(info)
+    lines, info = SC.cached(cache, 'rootturn', (SC.arr_key(X, n), ROOTTURN_R_MM, ROOTTURN_DEG, ROOTTURN_PATH_MM, ROOTTURN_MERGE_MM,
+                                                ROOTTURN_STEP_MM, ROOTTURN_SMOOTH_MM, ROOTTURN_SEG_MM, ROOTTURN_Z,
+                                                SC.fn_key(rootturn_stage), SC.fn_key(root_angles)), build)
+    turned = info[:, 0].astype(int)
+    sdf = glob_sdf(cache)
+    inskin = None
+    if sdf is not None:
+        lines = SC.cached(cache, 'rootturn-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
+                                                      ROOTTURN_CLEAR_MM, ROOTTURN_KEEP_N, SC.fn_key(keep_out)),
+                          lambda: keep_out(lines, list(turned), sdf, clear_mm=ROOTTURN_CLEAR_MM, iters=6, upto=ROOTTURN_KEEP_N))
+        from scipy.ndimage import map_coordinates
+        Pn = np.concatenate([lines[i][2:] for i in turned])
+        d = map_coordinates(sdf['d'].astype(float), ((Pn - sdf['lo']) / sdf['voxel']).T, order=1, mode='nearest')
+        inskin = int((d < 0).sum())
+    a1, _ = root_angles(lines, bi, F, 3.0); a0s, _ = root_angles(lines0, bi, F, 3.0)
+    ahead = r0[bi, 1] < float(F['whorl'][1])
+    G = dict(pulled_back_guides_on_cap=int(len(bi)), turned=int(len(turned)),
+             root_vs_growth_deg_first_3mm=dict(
+                 before_p50=round(float(np.median(a0s[ahead])), 1), after_p50=round(float(np.median(a1[ahead])), 1),
+                 before_over_90_pct=round(float((a0s[ahead] > 90).mean() * 100), 1),
+                 after_over_90_pct=round(float((a1[ahead] > 90).mean() * 100), 1), roots_ahead_of_whorl=int(ahead.sum())),
+             turn_deg_p50=round(float(np.median(info[:, 1])), 1), radius_mm_p50=round(float(np.median(info[:, 2])), 1),
+             height_over_root_mm=[round(float(x), 1) for x in np.percentile(info[:, 3], [50, 90, 100])],
+             reach_along_growth_mm_p50=round(float(np.median(info[:, 4])), 1), nodes_in_skin=inskin)
+    def bends(LL):                         # over the redrawn head of each line (the tail beyond is the hang's)
+        R_ = []
+        for i in turned:
+            e_ = np.diff(LL[i][:ROOTTURN_KEEP_N], axis=0); ln = np.linalg.norm(e_, axis=1)
+            c = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(c, -1, 1))
+            R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+        return round(float(np.min(R_)), 1), int((np.array(R_) < 5).sum())
+    G['bend_radius_mm_min_before_after'] = [bends(lines0)[0], bends(lines)[0]]
+    G['bends_under_5mm_before_after'] = [bends(lines0)[1], bends(lines)[1]]
+    os.makedirs(out, exist_ok=True)
+    G['cuts'] = part_cuts(lines, grp, surf, F, os.path.join(out, 'cuts.png'), 'Pulled-back roots leaving along their growth, then turned back')
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'rootturn.json'), 'w'), indent=1, default=float)
+    tm = np.zeros(len(n), bool); tm[turned] = True
+    np.savez_compressed(os.path.join(out, 'rootturn-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), grp=grp, front=front, moved=Z['moved'], turned=tm)
+    print(json.dumps(G, indent=1, default=float))
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -1570,7 +1710,7 @@ def zig_cross(X, n, front, seed=17):
     return out, fr, moved
 
 
-def keep_out(lines, idx, sdf, clear_mm=END_CLEAR_MM, iters=4):
+def keep_out(lines, idx, sdf, clear_mm=END_CLEAR_MM, iters=4, upto=None):
     """The given lines kept off the skin: a node under the clearance goes out along the field's gradient, then the
     segment lengths are restored from the root. The field and its gradient are read trilinearly (a nearest-voxel read
     left a 1.5 mm staircase: wiggles of 20 to 70 degrees on hair lying 2 mm off the skin)."""
@@ -1588,6 +1728,8 @@ def keep_out(lines, idx, sdf, clear_mm=END_CLEAR_MM, iters=4):
         for _ in range(iters):
             d, g = probe(Y)
             bad = d < clear_mm * MM; bad[:2] = False
+            if upto is not None:
+                bad[upto:] = False
             if not bad.any():
                 break
             Y[bad] += ((clear_mm * MM - d[bad]) / np.maximum(np.linalg.norm(g[bad], axis=1), 1e-9))[:, None] * SF.unit(g[bad])
@@ -2105,6 +2247,8 @@ def main():
         return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'blend':                   # REHANG_DIR ZIG_DIR OUT --stage blend (band guides grown along the blended field)
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'rootturn':                # REHANG_DIR OUT --stage rootturn (pulled-back roots leave along their growth)
+        return rootturn_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'layfwd':                  # REHANG_DIR OUT --stage layfwd (hair behind the section line laid forward over it)
         return layfwd_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'unpart':                  # REST_DIR REST2_DIR TIE_SETTLED.npz OUT --stage unpart
