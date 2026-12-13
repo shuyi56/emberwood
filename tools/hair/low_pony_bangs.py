@@ -939,6 +939,236 @@ def sweep_hold(X0, nn, seg):
     return X0.copy(), W
 
 
+# --------------------------------------------------------------------------------------------- round 6: declump the ends
+# John 2026-12-13: "Declump maps for the locks at the ends". Measured on the swept front locks and the hung tail: the
+# guides crowd together toward their tips. Tail: nearest neighbour 1.21 mm at half length, 0.22 mm at the tip (9 guides
+# within 3 mm); front: 3.5 mm at half length, 2.8 mm at the tip, the closest tenth 0.8 mm. A hung lock draws in to a
+# point (the rods converge under gravity and the fill), the "pencil tip" the creator's cheap locks also have (each
+# ribbon 11 mm wide pinches to 2 mm over its last tenth).
+# The map: XGen's Clumping modifier sets a lock's tightness along its length with a Clump Scale ramp (root at its left,
+# tip at its right; Autodesk Maya help, "XGen interactive grooming Clump modifier attributes"). Here the ramp is a weight
+# w along each strand, 0 up to END_FROM of its length and eased in over a hair's bending length (45 mm, groom.py), so
+# the roots, the head and the tie never move. What it acts on is read off the hair with the stack model (stack_field,
+# declump.py): a guide carries 45 hairs (90 826 over 2 014) of 80 um shafts at PACKING 0.165, so it needs 1.37 mm2 of
+# a lock's section, a spacing of 1.17 mm (end_gap0). Guides closer than that hold their hair packed tighter than a loose
+# lock can be. The pinch map is (spacing / gap to the nearest other guide)^2. The declump pushes such pairs apart in the
+# plumb plane, each along the line between them (a pair cannot pass through itself: the order across the lock is kept),
+# then restores the lengths from the root and keeps the hair 1.5 mm off the skin. (A first try scaled each lock about
+# its middle by the stack ratio: it moved hair 30 mm, opened the tips 8.6 degrees, past the 7 degree limit, and pressed
+# the tail into the back. Not kept.)
+END_R_MM = 6.0              # stack_field.R_MM: the radius the stack is counted in
+END_FROM = 0.4              # MEASURED on this groom: the tips' crowding starts between 30 and 50 % of the length
+END_BEND_MM = 45.0          # groom.py: a lone hair holds a shape over about 4.5 cm
+END_K_MAX = 2.5             # declump.K_MAX
+END_ZBIN = 0.05             # declump.Z_BIN (11 mm): a lock's middle per height
+END_CLEAR_MM = 1.5          # declump.CLEAR_MM / loose_hang
+END_ITERS = 12              # DRAFT: relaxation passes (stops early once no pair is closer than the spacing)
+END_OPEN_DEG = 7.0          # bangs_creator_asset's limit on a lock's opening half angle at the tip
+
+
+def end_stack(X, gid, hp):
+    """Per node: the stack thickness, mm (distinct guides within END_R_MM in 3D x hairs per guide over 2R, x A/PACKING),
+    (end_map averages the map over the same neighbourhood, so it is smooth across a lock and no hair crosses another)."""
+    import stack_field as SFD
+    from scipy.spatial import cKDTree
+    nbs = cKDTree(X).query_ball_point(X, END_R_MM * MM)
+    return np.array([len(np.unique(gid[nb])) for nb in nbs], float) * hp / (2 * END_R_MM) * SFD.A_HAIR_MM2 / SFD.PACKING
+
+
+def end_gap0(hp):
+    """A guide's share of a packed lock's section, as a spacing: sqrt(hairs per guide x A_hair / PACKING), mm. With the
+    standard profile's 45 hairs a guide (90 826 over 2 014), 80 um shafts and PACKING 0.165: 1.17 mm. Guides closer than
+    this hold their hair packed tighter than a loose lock can be (stack_field's packing)."""
+    import stack_field as SFD
+    return float(np.sqrt(hp * SFD.A_HAIR_MM2 / SFD.PACKING))
+
+
+def end_map(X, n, gap0):
+    """The declump map, per node: w in 0..1, the share of the packing spacing the node is pushed back to. 0 before
+    END_FROM of the strand's length, then eased in over END_BEND_MM (a lone hair's bending length), so the roots, the head
+    and the tie never move; and the gap to the nearest other guide (mm) and the overpacking (gap0 / gap)^2 >= 1, the map
+    John sees: where a lock pinches."""
+    from scipy.spatial import cKDTree
+    st = np.r_[0, np.cumsum(n)]
+    gid = np.repeat(np.arange(len(n)), n)
+    frac = np.zeros(len(X)); w = np.zeros(len(X))
+    for i in range(len(n)):
+        a, b = st[i], st[i + 1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(X[a:b], axis=0), axis=1))] / MM
+        frac[a:b] = s / max(s[-1], 1e-9)
+        r = np.clip((s - END_FROM * s[-1]) / END_BEND_MM, 0, 1)
+        w[a:b] = r * r * (3 - 2 * r)
+    d, j = cKDTree(X).query(X, 12)
+    other = gid[j] != gid[:, None]
+    gap = np.where(other, d, np.inf).min(1) / MM
+    over = np.clip((gap0 / np.maximum(gap, 1e-3)) ** 2, 1, None)
+    return w, gap, over, frac
+
+
+def end_apply(X, n, w, gap0, sdf, iters=END_ITERS):
+    """The declump: near the ends, guides closer than the packing spacing are pushed apart in the plumb plane, each pair
+    along the line between them (a pair never passes through itself, so the order across a lock is kept), by the map's
+    weight; Jacobi passes with the lengths restored from the root and the hair kept out of the skin after each."""
+    from scipy.spatial import cKDTree
+    st = np.r_[0, np.cumsum(n)]
+    gid = np.repeat(np.arange(len(n)), n)
+    L = [np.linalg.norm(np.diff(X[st[i]:st[i + 1]], axis=0), axis=1) for i in range(len(n))]
+    mv = w > 1e-6
+    live = np.unique(gid[mv])
+    gd = np.stack(np.gradient(sdf['d'].astype(float), sdf['voxel']), -1)
+    g0 = gap0 * MM
+    Y = X.copy(); pushed = 0
+    for _ in range(iters):
+        pr = cKDTree(Y).query_pairs(g0, output_type='ndarray')
+        pr = pr[(gid[pr[:, 0]] != gid[pr[:, 1]]) & (mv[pr[:, 0]] | mv[pr[:, 1]])]
+        if not len(pr):
+            break
+        v = Y[pr[:, 0]] - Y[pr[:, 1]]; v[:, 2] = 0
+        dl = np.linalg.norm(v, axis=1)
+        u = v / np.maximum(dl, 1e-9)[:, None]
+        push = 0.5 * np.clip(g0 - dl, 0, None)[:, None] * u
+        D = np.zeros_like(Y); C = np.zeros(len(Y))
+        np.add.at(D, pr[:, 0], push * w[pr[:, 0], None]); np.add.at(D, pr[:, 1], -push * w[pr[:, 1], None])
+        np.add.at(C, pr[:, 0], 1); np.add.at(C, pr[:, 1], 1)
+        Y += D / np.maximum(np.sqrt(C), 1)[:, None]
+        ix = np.clip(((Y - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
+        dd = sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]].astype(float); gr = gd[ix[:, 0], ix[:, 1], ix[:, 2]]
+        bad = mv & (dd < END_CLEAR_MM * MM)
+        pushed += int(bad.sum())
+        Y[bad] += ((END_CLEAR_MM * MM - dd[bad]) / np.maximum(np.linalg.norm(gr[bad], axis=1), 1e-9))[:, None] * SF.unit(gr[bad])
+        for i in live:
+            a, b = st[i], st[i + 1]
+            for k in range(1, b - a):
+                e = Y[a + k] - Y[a + k - 1]
+                Y[a + k] = Y[a + k - 1] + e * (L[i][k - 1] / max(np.linalg.norm(e), 1e-12))
+    return Y, pushed
+
+
+def end_gauges(X, n, grp, T, frac, names, gap0):
+    from scipy.spatial import cKDTree
+    st = np.r_[0, np.cumsum(n)]
+    gnode = np.repeat(grp, n)
+    tips = X[st[1:] - 1]
+    out = {}
+    for g, nm in names.items():
+        m = gnode == g
+        e = m & (frac > 0.85)
+        tg = tips[grp == g]
+        d, _ = cKDTree(tg).query(tg, 2)
+        w3 = np.array([len(x) - 1 for x in cKDTree(tg).query_ball_point(tg, 3 * MM)])
+        out[nm] = dict(stack_end_mm_p50_p90=np.round(np.percentile(T[e], [50, 90]), 2).tolist(),
+                       stack_body_mm=round(float(np.median(T[m & (frac > 0.3) & (frac < 0.6)])), 2),
+                       tip_gap_mm_p10_p50=np.round(np.percentile(d[:, 1] / MM, [10, 50]), 2).tolist(),
+                       tips_closer_than_packing=round(float((d[:, 1] / MM < gap0 * 0.95).mean()), 3),
+                       tips_within_3mm_mean=round(float(w3.mean()), 1))
+    return out
+
+
+def ends_stage(front_dir, tie_settled, headmesh, body, out, cache, quick):
+    import pony_hang as PH
+    t0 = time.time()
+    Fz = np.load(os.path.join(front_dir, 'front-lines.npz')); S = np.load(tie_settled)
+    Xf, nf = Fz['P'].astype(float), Fz['n']; Xt, nt = S['X'].astype(float), S['n']
+    X = np.r_[Xf, Xt]; n = np.r_[nf, nt]
+    st = np.r_[0, np.cumsum(n)]
+    rootx = X[st[:-1], 0]
+    grp = np.r_[np.where(rootx[:len(nf)] < 0, 0, 1), np.full(len(nt), 2)]      # 0 front, her right; 1 front, left; 2 tail
+    names = {0: 'front R', 1: 'front L', 2: 'tail'}
+    gid = np.repeat(np.arange(len(n)), n)
+    hp = PH.TOTAL_HAIRS / 2014.0
+    T = SC.cached(cache, 'ends-stack', (SC.arr_key(X, n), hp, END_R_MM, SC.fn_key(end_stack)), lambda: end_stack(X, gid, hp), keep=2)
+    gap0 = end_gap0(hp)
+    w, gap, over, frac = SC.cached(cache, 'ends-map', (SC.arr_key(X, n), gap0, END_FROM, END_BEND_MM, SC.fn_key(end_map)),
+                                   lambda: end_map(X, n, gap0))
+    meshes = PH.load_meshes(headmesh, body)
+    PH.BOX = FRONT_BOX
+    sdf = SC.cached(cache, 'front-sdf', (SC.arr_key(*[x for m in meshes for x in m]), PH.VOXEL_MM, FRONT_BOX, SC.fn_key(PH.stage_field)),
+                    lambda: PH.stage_field(meshes), keep=1)
+    Y, pushed = SC.cached(cache, 'ends-apply', (SC.arr_key(X, n, w), gap0, END_ITERS, END_CLEAR_MM, float(sdf['d'].sum()), SC.fn_key(end_apply)),
+                          lambda: end_apply(X, n, w, gap0, sdf))
+    T2 = SC.cached(cache, 'ends-stack', (SC.arr_key(Y, n), hp, END_R_MM, SC.fn_key(end_stack)), lambda: end_stack(Y, gid, hp), keep=2)
+    w2, gap2, over2, _ = SC.cached(cache, 'ends-map', (SC.arr_key(Y, n), gap0, END_FROM, END_BEND_MM, SC.fn_key(end_map)),
+                                   lambda: end_map(Y, n, gap0))
+    G = dict(packing_gap_mm=round(gap0, 2), before=end_gauges(X, n, grp, T, frac, names, gap0), after=end_gauges(Y, n, grp, T2, frac, names, gap0))
+    ends = frac > 0.85
+    G['overpacked_end_nodes'] = dict(before=round(float((over[ends] > 1.1).mean()), 3), after=round(float((over2[ends] > 1.1).mean()), 3))
+    mvd = np.linalg.norm(Y - X, axis=1) / MM
+    G['move_mm_max'] = round(float(mvd.max()), 1); G['move_mm_p99'] = round(float(np.percentile(mvd[w > 0], 99)), 2)
+    tipm = mvd[st[1:] - 1]
+    Ls = np.array([np.linalg.norm(np.diff(X[st[i]:st[i + 1]], axis=0), axis=1).sum() / MM for i in range(len(n))])
+    G['open_half_deg_max'] = round(float(np.degrees(np.arctan((tipm / np.maximum(Ls * (1 - END_FROM), 1)).max()))), 2)
+    G['open_limit_deg'] = END_OPEN_DEG
+    lines = [Y[st[i]:st[i + 1]] for i in range(len(nf))]
+    roots = Xf[np.r_[0, np.cumsum(nf)[:-1]]]
+    G['front_swaps_before'] = swaps([X[st[i]:st[i + 1]] for i in range(len(nf))], roots)
+    G['front_swaps_after'] = swaps(lines, roots)
+    ix = np.clip(((Y - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
+    dsk = sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]]
+    G['moved_nodes_in_skin'] = int(((dsk < 0) & (mvd > 0.01)).sum()); G['skin_pushes'] = pushed
+    G['length_change_max_mm'] = round(float(np.abs(np.array([np.linalg.norm(np.diff(Y[st[i]:st[i + 1]], axis=0), axis=1).sum() / MM for i in range(len(n))]) - Ls).max()), 3)
+    sp = np.minimum(over, 4.0)
+    os.makedirs(out, exist_ok=True)
+    SC.cached(None, 'draw-ends', None, lambda: draw_ends(X, Y, n, over, over2, w, out, quick, G))
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'ends.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'ends-lines.npz'), P=Y, n=n, grp=grp, weight=w, overpack=over, overpack_after=over2, stack_before=T, stack_after=T2)
+    print(json.dumps(G, indent=1, default=float))
+
+
+def draw_ends(X, Y, n, over, over2, w, out, quick, G, size=520):
+    """Three rows on the clay skin: the overpacking before ((packing gap / gap to the nearest other guide)^2: where the
+    lock ends pinch), the declump map (its weight along each strand), the overpacking after. Lines are coloured by value
+    (a gauge, not a design element)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+    st = np.r_[0, np.cumsum(n)]
+    names = ['front', 'side', 'back'] if quick else ['front', 'three-quarter', 'side', 'back']
+    zmin = float(X[:, 2].min()) - 0.05
+    V, F = load_skin(max(zmin, -0.9))
+    rows = [('pinch before: (packing gap / gap)^2', X, np.log2(np.minimum(over, 16)), 'inferno', 0, 4),
+            ('declump map: weight along the lock', X, w, 'viridis', 0, 1),
+            ('pinch after: (packing gap / gap)^2', Y, np.log2(np.minimum(over2, 16)), 'inferno', 0, 4)]
+    fig, axs = plt.subplots(3, len(names), figsize=(3.3 * len(names) + 1.6, 9.6), dpi=130)
+    fig.subplots_adjust(left=0.01, right=0.86, top=0.91, bottom=0.01, wspace=0.02, hspace=0.06)
+    for c, nm in enumerate(names):
+        yaw, pitch = VIEWS[nm]
+        allp = np.r_[X[::7], V[::50]]
+        x, v, _ = project(allp, yaw, pitch)
+        box = ((x.min() - 0.03, x.max() + 0.03), (max(v.min(), zmin) - 0.03, v.max() + 0.03))
+        img, zb, to_px = clay(V, F, yaw, pitch, size, box)
+        Hh, Ww = zb.shape
+        for r, (lab, P, val, cm, lo, hi) in enumerate(rows):
+            ax = axs[r, c]
+            ax.imshow(img, interpolation='lanczos')
+            qx, qy, qd = to_px(P)
+            ix, iy = np.clip(qx.astype(int), 0, Ww - 1), np.clip(qy.astype(int), 0, Hh - 1)
+            vis = qd <= zb[iy, ix] + 0.006
+            seg = np.ones(len(P) - 1, bool); seg[st[1:-1] - 1] = False
+            ok = np.where(seg & vis[:-1] & vis[1:])[0]
+            segs = np.stack([np.c_[qx[ok], qy[ok]], np.c_[qx[ok + 1], qy[ok + 1]]], 1)
+            o = np.argsort(-(qd[ok] + qd[ok + 1]))
+            cmap = plt.get_cmap(cm)
+            col = cmap(np.clip((0.5 * (val[ok] + val[ok + 1]) - lo) / max(hi - lo, 1e-9), 0, 1))
+            ax.add_collection(LineCollection(segs[o], colors=col[o], linewidths=0.4))
+            ax.axis('off')
+            if r == 0:
+                ax.set_title(nm, fontsize=10)
+            if c == len(names) - 1:
+                cb = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(lo, hi)), ax=axs[r, :].tolist(), shrink=0.85, fraction=0.04, pad=0.01, label=lab)
+                if r != 1:
+                    cb.set_ticks([0, 1, 2, 3, 4]); cb.set_ticklabels(['1 (packed)', '2', '4', '8', '16+'])
+    b, a = G['before'], G['after']
+    fig.suptitle('Declump at the lock ends (packing gap %.2f mm): tip gap p50 tail %.2f -> %.2f mm, front R/L %.2f/%.2f -> %.2f/%.2f mm;\n'
+                 'end nodes overpacked %.0f%% -> %.0f%%'
+                 % (G['packing_gap_mm'], b['tail']['tip_gap_mm_p10_p50'][1], a['tail']['tip_gap_mm_p10_p50'][1], b['front R']['tip_gap_mm_p10_p50'][1],
+                    b['front L']['tip_gap_mm_p10_p50'][1], a['front R']['tip_gap_mm_p10_p50'][1], a['front L']['tip_gap_mm_p10_p50'][1],
+                    100 * G['overpacked_end_nodes']['before'], 100 * G['overpacked_end_nodes']['after']), fontsize=10)
+    fig.savefig(os.path.join(out, 'ends-maps.png'))
+    plt.close(fig)
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
@@ -947,6 +1177,9 @@ def main():
     if stage == 'front':                   # REST_DIR TIE_SETTLED.npz OUT --stage front --headmesh H --body B
         return front_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
                            a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'ends':                    # FRONT_DIR TIE_SETTLED.npz OUT --stage ends --headmesh H --body B
+        return ends_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
+                          a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'tail':                    # SETTLED.npz REST_DIR OUT --stage tail (draws the hung tail with the bangs)
         return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'rest':                    # HEAD SETTLED.npz STANDARD_GROOM.npz OUT --stage rest
