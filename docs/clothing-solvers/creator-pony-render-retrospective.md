@@ -97,3 +97,38 @@ lines drawn with no coverage, so a shallow strand reads as a dashed line. Settin
 which rules out the LoD's own dither. Cause: binary visibility (a pixel is hair or not). The fix is per-pixel coverage
 with ordered blending (Scthe's WebGPU rasterizer: analytic coverage plus per-pixel lists; Frostbite: a visibility
 buffer), which is a renderer change, not a constant.
+
+## The coverage renderer (2026-12-13)
+
+John: "make the renderer change", then "same speckle fix for the tail". `OIT` in hair-fidelity.js. When a groom with
+subpixel strands is showing, the page's one draw becomes six:
+1. the scene without the strands (they sit on their own layer, `OIT_LAYER`; the lamps' shadow cameras keep it, so the
+   hair still shadows the neck);
+2. that scene's depth;
+3. the strands' front depth;
+4. optical depth -ln(1 - a), summed into 4 depth layers behind the front hair (`OIT_LAYERS_MM` 1, 2.5, 5.5, 11.5);
+5. weighted blended OIT (McGuire & Bavoil 2013): colour x a x exp(-optical depth in front), and the product of (1 - a);
+6. one full-screen blend over the canvas.
+Each fragment's a is its hair's true width overlapping a 1-pixel box. The ribbon is drawn one pixel wider to hold it.
+The old random keep-or-drops (fuzz, coverage layer, loose hairs) become alphas.
+
+Results:
+- Speckle and dashes are gone on the head and the tail at live 1x.
+- Coverage buffer: the tail is fully covered, and the head's edges thin out.
+- Cost: five strand passes in place of one. The close tail view took 50 s a frame in the software renderer here.
+  Not measured on a GPU.
+
+The tail reads paler. In the 3/4 view, the red level in the tail's middle is 127 against 102 before (brown) and 174
+against 150 (auburn); the head is within 2 levels. Three rounds, then stopped:
+1. Tone-mapping each hair before the blend: 128 to 127.
+2. Averaging the fuzz and highlight edge over the part of the hair inside the pixel (`oS2`): 1 level.
+3. Every hair drawn solid in both renderers: 131 against 137. Each hair is shaded the same, so the difference is in how
+   deep the blend sees.
+
+A front-only weight gives 136 and a flat weight gives 88. The old page's 102 means it saw deeper into the tail than
+its per-hair coverage says it should. The cause is not found yet. Candidates: the layered weight's straight-line
+interpolation inside a layer, and ribbons lying flat on the tail (sleek_flat), which narrow on screen at a slant while
+the coverage formula assumes they face the camera.
+
+Diagnostic switches in the page: `window.__oitDbg = 1` (show coverage), `__oitSolid = 1` (every hair solid), and
+`__hairFidelity.oit(false)` (the old path).
