@@ -814,6 +814,159 @@ def layfwd_stage(rehang_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
+# "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
+# one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
+# Laplacian interpolation, and soften even a parting with a Gaussian profile on each side; Yu 2001 sums local fields,
+# and a smooth field has only point singularities (Zhang et al. 2006, vector field design: sources, sinks, saddles;
+# Poincare-Hopf). Measured on r14: 221 one-millimetre cells along the section line turned over 45 deg from their
+# neighbour (up to 161): a line of flips, the pale line, with three flips meeting at the fringe's corner (the diamond).
+# The draft field: each side's comb (inverse-distance mean of its guides' first 3 to 20 mm), fixed beyond BLEND_BAND_MM/2
+# of the line, the line itself combed down the side (the two combs' sum turned toward the side, BLEND_SIDE), and the
+# band between filled by Laplacian relaxation (Fu 2007). 9 cells over 45 deg, all at the corner, a source point.
+# Guides rooted in the band are grown along it on the skin at the natural level's height, then join the guide whose
+# path they reach (moved onto their end, merging over 45 mm as the zigzag's taken hairs do), and take its group.
+BLEND_BAND_MM = 15.0       # DRAFT: the transition band's width (Fu 2007's parting profile reaches about 2 sigma)
+BLEND_SIDE = 0.7           # DRAFT: the line's pull toward the side of the head, against the two combs' sum
+BLEND_TRACE_MM = 40.0      # DRAFT: how far a band guide follows the field before it joins a guide (the field lines shown)
+BLEND_STEP_MM = 1.0        # TOOL
+BLEND_H_MM = 1.7           # the natural level's height on top after the relift (relift.json: 1.7 / 1.7 / 1.8 mm)
+BLEND_MERGE_MM = 45.0      # Iben et al. 2019 via hang_rods: what a set holds (as ZIG_MERGE_MM)
+BLEND_GRID_MM = 1.0        # TOOL: the field's grid
+
+
+def blend_field(lines, front, zl):
+    """The draft field on a grid in the fringe's tangent plane (mm): returns (gx, gy, F[...,2], s_of(uv), uv(), frame)."""
+    from scipy.spatial import cKDTree
+    c, e1, e2, pc, rb = zl['c'], zl['e1'], zl['e2'], zl['pc'], zl['rb']
+    uv = lambda Q: np.c_[(Q - c) @ e1, (Q - c) @ e2] / MM
+    roots, dirs, fr = [], [], []
+    for i, L in enumerate(lines):
+        if L[0, 2] < 0.6:
+            continue
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))] / MM
+        a = uv(L[[min(np.searchsorted(s, 3), len(L) - 1), min(np.searchsorted(s, 20), len(L) - 1)]]); d = a[1] - a[0]
+        roots.append(uv(L[:1])[0]); dirs.append(d / max(np.linalg.norm(d), 1e-9)); fr.append(front[i])
+    roots, dirs, fr = np.array(roots), np.array(dirs), np.array(fr)
+    gx = np.arange(-80, 80.01, BLEND_GRID_MM); gy = np.arange(-50, 70.01, BLEND_GRID_MM)
+    GX, GY = np.meshgrid(gx, gy); G = np.c_[GX.ravel(), GY.ravel()]
+
+    def s_of(Q2):
+        ph = np.arctan2(Q2[:, 0], Q2[:, 1]); return np.interp(ph, pc, rb) / MM - np.hypot(Q2[:, 0], Q2[:, 1])
+
+    def idw(src, val, k=4):
+        d, j = cKDTree(src).query(G, k=k); w = 1 / np.maximum(d, 0.5) ** 2; v = (val[j] * w[..., None]).sum(1)
+        return v / np.linalg.norm(v, axis=1, keepdims=True)
+    vf, vb = idw(roots[fr], dirs[fr]), idw(roots[~fr], dirs[~fr])
+    sg = s_of(G)
+    cur = np.where((sg > 0)[:, None], vf, vb)
+    fixed = np.abs(sg) > BLEND_BAND_MM / 2; online = (np.abs(sg) < 0.8) & (np.abs(G[:, 0]) > 1.0)
+    lat = np.c_[np.sign(G[:, 0]), np.zeros(len(G))]
+    mid = vf + vb + BLEND_SIDE * lat; mid /= np.linalg.norm(mid, axis=1, keepdims=True)
+    V = cur.copy(); V[~fixed] = 0; V[online] = mid[online]
+    fx = (fixed | online).reshape(GX.shape); A = V.reshape(GX.shape + (2,)).copy()
+    for _ in range(4000):
+        B = A.copy(); B[1:-1, 1:-1] = 0.25 * (A[2:, 1:-1] + A[:-2, 1:-1] + A[1:-1, 2:] + A[1:-1, :-2]); A = np.where(fx[..., None], A, B)
+    return dict(gx=gx, gy=gy, F=A, cur=cur.reshape(GX.shape + (2,)), c=c, e1=e1, e2=e2, pc=pc, rb=rb)
+
+
+def blend_stage(rehang_dir, zig_dir, out, cache, quick):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import map_coordinates
+    t0 = time.time()
+    Z = np.load(os.path.join(rehang_dir, 'rehang-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'].copy(), Z['front'].copy()
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    zl = dict(np.load(os.path.join(zig_dir, 'zig-line.npz')))
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    BFd = SC.cached(cache, 'blend-field', (SC.arr_key(X, n), SC.arr_key(zl['rb']), BLEND_BAND_MM, BLEND_SIDE, BLEND_GRID_MM,
+                                           SC.fn_key(blend_field)), lambda: blend_field(lines0, front, zl))
+    c, e1, e2 = BFd['c'], BFd['e1'], BFd['e2']; gx, gy, A = BFd['gx'], BFd['gy'], BFd['F']
+    uv = lambda Q: np.c_[(Q - c) @ e1, (Q - c) @ e2] / MM
+    s_of = lambda Q2: np.interp(np.arctan2(Q2[:, 0], Q2[:, 1]), BFd['pc'], BFd['rb']) / MM - np.hypot(Q2[:, 0], Q2[:, 1])
+
+    def field(Q):
+        q = uv(Q[None])[0]; cx = (q[0] - gx[0]) / BLEND_GRID_MM; cy = (q[1] - gy[0]) / BLEND_GRID_MM
+        v = np.array([map_coordinates(A[..., k], [[cy], [cx]], order=1, mode='nearest')[0] for k in (0, 1)])
+        d3 = v[0] * e1 + v[1] * e2
+        Uq = SF.unit(Q - SF.CENTRE); d3 = d3 - Uq * (d3 @ Uq)
+        nv = np.linalg.norm(d3); return d3 / nv if nv > 1e-6 else None
+
+    def on_skin(Q, h):
+        Uq = SF.unit(Q - SF.CENTRE); return surf.point(Uq[None])[0] + Uq * h
+
+    r0 = np.array([l[0] for l in lines0])
+    band = (np.abs(s_of(uv(r0))) < BLEND_BAND_MM / 2) & (r0[:, 2] > 0.6)
+    others = np.where(~band)[0]
+    oN = np.concatenate([lines0[i] for i in others]); oI = np.repeat(others, [len(lines0[i]) for i in others])
+    oK = np.concatenate([np.arange(len(lines0[i])) for i in others])
+    kd = cKDTree(oN)
+
+    def build():
+        out_l = list(lines0); g2 = grp.copy(); f2 = front.copy(); donors = {}
+        for i in np.where(band)[0]:
+            p = lines0[i][0].copy(); tr = [p]; h = BLEND_H_MM * MM
+            for k in range(int(BLEND_TRACE_MM / BLEND_STEP_MM)):
+                d = field(p)
+                if d is None:
+                    break
+                hk = h * BF_sm(0.0, 5.0, (k + 1) * BLEND_STEP_MM)      # leave the root and rise to the lay height over 5 mm
+                p = on_skin(p + d * BLEND_STEP_MM * MM, hk); tr.append(p)
+            tr = np.array(tr); dend = SF.unit(tr[-1] - tr[-4])
+            dd, jj = kd.query(tr[-1], k=40)
+            best = None
+            for d_, j_ in zip(dd, jj):
+                gi, kk = oI[j_], oK[j_]
+                L = lines0[gi]
+                if kk + 1 >= len(L):
+                    continue
+                dj = SF.unit(L[kk + 1] - L[kk]); sc = d_ / MM + 10.0 * (1 - dj @ dend)
+                if best is None or sc < best[0]:
+                    best = (sc, gi, kk)
+            _, gi, kk = best
+            rest = lines0[gi][kk:]
+            sr = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(rest, axis=0), axis=1))]
+            body = rest + (tr[-1] - rest[0])[None, :] * BF_sm(BLEND_MERGE_MM * MM, 0.0, sr)[:, None]
+            new = np.r_[tr, body[1:]]
+            from scipy.ndimage import gaussian_filter1d
+            sn = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(new, axis=0), axis=1))]
+            su = np.arange(0.0, sn[-1], 2.5 * MM)
+            Y = np.stack([np.interp(su, sn, new[:, q]) for q in range(3)], 1)
+            Ys = gaussian_filter1d(Y, 1.2, axis=0, mode='nearest'); Ys[0] = Y[0]          # the root stays on its follicle
+            seg = np.linalg.norm(np.diff(Ys, axis=0), axis=1)
+            Ys = np.r_[Ys[:1], Ys[0] + np.cumsum(np.diff(Ys, axis=0) * (2.5 * MM / np.maximum(seg, 1e-12))[:, None], 0)]
+            L0 = np.linalg.norm(np.diff(lines0[i], axis=0), axis=1).sum()               # a hair keeps its own length
+            out_l[i] = Ys[:max(int(L0 / (2.5 * MM)) + 1, 2)]
+            g2[i] = grp[gi]; f2[i] = front[gi]; donors[int(i)] = int(gi)
+        return out_l, g2, f2, donors
+    lines, grp2, front2, donors = SC.cached(cache, 'blend', (SC.arr_key(X, n), SC.arr_key(A), BLEND_TRACE_MM, BLEND_STEP_MM,
+                                                             BLEND_H_MM, BLEND_MERGE_MM, SC.fn_key(blend_stage)), build)
+    sdf = glob_sdf(cache)
+    if sdf is not None:
+        lines = keep_out(lines, list(np.where(band)[0]), sdf, iters=6)
+    G = dict(band_guides=int(band.sum()), changed_side=int((front2 != front).sum()),
+             fringe_to_back=int((front & ~front2).sum()), back_to_fringe=int((~front & front2).sum()))
+    R_ = []
+    for i in np.where(band)[0]:
+        e_ = np.diff(lines[i], axis=0); ln = np.linalg.norm(e_, axis=1)
+        cc = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(cc, -1, 1))
+        R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+    R_ = np.array(R_); G['band_bend_radius_mm_p1_min'] = [round(float(np.percentile(R_, 1)), 1), round(float(R_.min()), 1)]
+    G['band_bends_under_5mm'] = int((R_ < 5).sum())
+    L0 = np.array([np.linalg.norm(np.diff(lines0[i], axis=0), axis=1).sum() for i in np.where(band)[0]]) / MM
+    L1 = np.array([np.linalg.norm(np.diff(lines[i], axis=0), axis=1).sum() for i in np.where(band)[0]]) / MM
+    G['band_length_change_mm_p10_p50_p90'] = np.round(np.percentile(L1 - L0, [10, 50, 90])).tolist()
+    os.makedirs(out, exist_ok=True)
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    G['cuts'] = part_cuts(lines, grp2, surf, F, os.path.join(out, 'cuts.png'), 'Band guides grown along the blended field')
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'blend.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'blend-lines.npz'), P=np.concatenate(lines).astype(np.float32), n=np.array([len(l) for l in lines]),
+                        grp=grp2, front=front2, moved=Z['moved'], band=band)
+    print(json.dumps(G, indent=1, default=float))
+
+
 def draw_rest(flat, nn, sec, bangs, T, rep, out, quick, size=620, label=None, title=None, every=2):
     import matplotlib
     matplotlib.use('Agg')
@@ -1950,6 +2103,8 @@ def main():
                           a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'tail':                    # SETTLED.npz REST_DIR OUT --stage tail (draws the hung tail with the bangs)
         return tail_stage(a[0], a[1], a[2], quick)
+    if stage == 'blend':                   # REHANG_DIR ZIG_DIR OUT --stage blend (band guides grown along the blended field)
+        return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'layfwd':                  # REHANG_DIR OUT --stage layfwd (hair behind the section line laid forward over it)
         return layfwd_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'unpart':                  # REST_DIR REST2_DIR TIE_SETTLED.npz OUT --stage unpart
