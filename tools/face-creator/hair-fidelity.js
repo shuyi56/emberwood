@@ -219,6 +219,14 @@ const A2C = false;   // off: tried 2026-12-13, see below and docs/clothing-solve
 // of a pixel got no sample at all and vanished. Its alpha is dithered by up to half a step per pixel first (dithered
 // alpha to coverage): the mean coverage is kept, and the dot left over is a quarter of the one-sample keep-or-drop.
 const A2C_SAMPLES = 4;
+// Strand level of detail (John 2026-12-13, "interpolate hair strands from the density map instead of trying to draw each
+// strand"; Wu et al., EGSR 2025, real-time level-of-detail strand hair: where hairs are thinner than a pixel, draw fewer
+// hairs each about a pixel wide, so the drawn coverage equals the real hairs' area). Each strand is kept or dropped as a
+// whole, by its own random rank against its width share (vThin: the hair's width over a pixel), so the kept ones are
+// continuous lines a pixel wide and their count follows the density; the random keep-or-drop per pixel (one sample)
+// read as dots over the skin. STRAND_LOD_SOFT: a narrow per-pixel band where a strand's share crosses its rank, so it
+// fades in and out along its length instead of ending on a pixel (DRAFT).
+const STRAND_LOD = true, STRAND_LOD_SOFT = 0.08;
 // Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
 // stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
 // the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
@@ -574,7 +582,8 @@ function buildStyle(asset, tone, creatorMat) {
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
         (cover ? '\t  diffuseColor.rgb *= ' + COVER_DARK.toFixed(3) + ';\n\t  if ( vNC > 0.5 ) discard;\n\t  if ( min( 1.6 * ( 1.0 - vSide * vSide ), 1.0 - smoothstep( ' + COVER_END.toFixed(3) + ', 0.98, vTip ) ) * ( 1.0 - smoothstep( 0.15, 0.6, vIso ) ) < hn ) discard; }' :
           '\t  diffuseColor.rgb *= 1.0 + ' + LOOSE_LIFT.toFixed(3) + ' * vIso * ( 1.0 - ' + (look.sleek_iso || 0).toFixed(3) + ' * vSleek );\n\t  if ( vTier < 0.5 && mix( fz, 1.0, ' + (look.sleek_solid || 0).toFixed(3) + ' * vSleek ) < hn ) discard;\n' +
-          (look.subpixel ? (A2C ? '\t}' : '\t  if ( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }')
+          (look.subpixel ? (A2C ? '\t}' : STRAND_LOD ? '\t  if ( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( vStrandOcc.y * 7.137 + 0.618 ) + ( hn - 0.5 ) * ' + STRAND_LOD_SOFT.toFixed(3) + ' ) discard; }'
+              : '\t  if ( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }')
             : '\t  if ( mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso ) < fract( hn + 0.618 ) ) discard; }')))
       // (look.view_side: hair seen from its inner side, the back hair behind the neck seen from the front, has an
       // "out" that faces away from the viewer and every lamp and came out black. A fibre has no inner side (Kajiya &
