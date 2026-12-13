@@ -56,9 +56,13 @@ SUB_CLUMP_MM = 4.5       # the Blender sub-clump (Clump 4.5 mm at 0.45, docs/hai
 RIBBON = os.environ.get('RIBBON', '0') == '1'   # off: John 2026-12-13 "it has to be strand by strand" (ribbons were the wrong reading)
 RIBBON_BINS = 24         # DRAFT: lock sections along the hair (about 15 to 20 mm each on the tail)
 RIBBON_TWIST = 0.2       # DRAFT: rad, the per-strand twist inside a ribbon (the page's STRAND_TWIST 0.7 gave streaks)
-LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.4'))
+LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.0'))   # was 0.4 (the wavy groom's): with the hair shader (look.hair_bsdf) the
+# floor put 40% of the key through the skull onto the back of the head; light scattered many times is the shader's
+# diffuse share (BSDF_KD), so the baked light keeps no floor
 LOCK_EDGE = float(os.environ.get('LOCK_EDGE', '0.7'))   # EXPERIMENTAL: how loose a lock's outermost hair is drawn (iso 0..1)
 LOCK_BINS = 24           # DRAFT: lock sections along the hair
+BODY_SDF = os.environ.get('BODY_SDF', '')   # the hang's body SDF (HH; head, neck, shoulders): lamps shadowed by it
+SHADOW_K = 8.0           # DRAFT: penumbra sharpness (Quilez 2010 uses 8 to 32)
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
@@ -98,6 +102,25 @@ def tail_out(P, c, ax):
     tg = np.gradient(cl, axis=0); tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-12)
     v = P - cl[k]; v -= (v * tg[k]).sum(1, keepdims=True) * tg[k]
     return s, v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+
+
+def body_shadow(P, S, Ls, start=3.0, far=0.6, iters=40):
+    """per point and light: 0 (the body lies between the point and the lamp) .. 1, soft at the edge"""
+    from scipy.ndimage import map_coordinates
+    lo, vx, D = np.asarray(S['lo'], float), float(S['voxel']), S['d']
+    out = np.ones((len(P), len(Ls)))
+    for k, L in enumerate(Ls):
+        t = np.full(len(P), start * MM); res = np.ones(len(P)); alive = np.ones(len(P), bool)
+        for _ in range(iters):
+            q = (P[alive] + t[alive, None] * L - lo) / vx
+            d = map_coordinates(D, q.T, order=1, mode='nearest')
+            res[alive] = np.minimum(res[alive], np.clip(SHADOW_K * d / t[alive], 0, 1))
+            t[alive] += np.maximum(d, 1.0 * MM)
+            alive[alive] = (t[alive] < far) & (d > 0.2 * MM)
+            if not alive.any():
+                break
+        out[:, k] = res * res * (3 - 2 * res)
+    return out
 
 
 def main():
@@ -153,6 +176,20 @@ def main():
         import hair_light as HL
         lt = SC.cached(cache, 'light', (SC.arr_key(P, counts), bake, SC.module_key(HL)), lambda: HL.light(keep, bake))
         occ = np.stack([lt['key'], lt['rim'], lt['fill'], lt['ambient']], 1)
+        # the head's and neck's own shadow on the hair (John 2026-12-13, "fix the shading"): hair_light.py counts only
+        # hair, leaving the skull to the page's shadow map, but the hair shader's lobes (look.hair_bsdf) take no shadow
+        # map, so the key light, in front of the face, shone through the skull onto the back of the head: measured from
+        # behind, its TT lobe alone was 0.57 of white on the head, 2.4x the R lobe and 3.5x the scattered diffuse.
+        # Each point's light is now also blocked by the body SDF (the hang's collider) along a ray toward each lamp,
+        # with a soft edge (sphere-traced penumbra, Quilez 2010: min over the march of k d / t)
+        if BODY_SDF:
+            import pickle
+            import hair_light as HL
+            S = pickle.load(open(BODY_SDF, 'rb'))
+            Ls = [HL.unit(HL.page_to_hair(v)) for v in HL.LIGHTS_PAGE.values()]
+            sh = SC.cached(cache, 'bodyshadow', (SC.arr_key(P, S['d']), SHADOW_K), lambda: body_shadow(P, S, Ls))
+            occ[:, :3] *= sh
+            print('body shadow: share of points shadowed (< 0.5) key %.2f rim %.2f fill %.2f' % tuple((sh < 0.5).mean(0)))
         print('light: key T median %.2f, 10th pct %.2f; ambient median %.2f' % (np.median(lt['key']), np.percentile(lt['key'], 10), np.median(lt['ambient'])))
         # the inner layer: the strands deepest in the hair (median depth shade along the strand), MID_SHARE of them
         sid = np.repeat(np.arange(ns), counts)

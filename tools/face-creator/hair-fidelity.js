@@ -221,7 +221,8 @@ const BSDF_V = Math.pow(0.726 * BSDF_ROUGH + 0.812 * BSDF_ROUGH ** 2 + 3.7 * BSD
 const BSDF_F0 = ((BSDF_IOR - 1) / (BSDF_IOR + 1)) ** 2;
 const BSDF_KD = 0.7;    // DRAFT: the multiple-scattered light (the standard material's diffuse) kept under the lobes (0.35 left the
                         // tail grey: in brown hair most of the light seen is scattered many times, Zinke et al. 2008)
-function hairBSDF(cover) {
+function hairBSDF(cover, look) {
+  const dbg = (look || {}).bsdf_debug || '';   // R, TT, TRT, KD: draw one term alone (a lobe check, not a look)
   const f = x => x.toFixed(5);
   const sg = v => f(Math.sqrt(v));
   return [
@@ -249,10 +250,13 @@ function hairBSDF(cover) {
     // TRT: Karis: T = C^(0.8 / cos thD), f at h = sqrt(3)/2, D = exp(17 cos phi - 16.78)
     '    float fTRT = ' + f(BSDF_F0) + ' + ' + f(1 - BSDF_F0) + ' * pow( 1.0 - 0.5 * cD, 5.0 );',
     '    vec3 nTRT = ( 1.0 - fTRT ) * ( 1.0 - fTRT ) * fTRT * pow( hC, vec3( 0.8 / cD ) ) * pow( hC, vec3( 0.8 / cD ) ) * exp( 17.0 * cP - 16.78 );',
-    '    float hLit = max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' );',
-    '    hAcc += directionalLights[ i ].color * hLit * ( mR * nR * vStrandOcc.x + hTone * ( mTT * nTT + mTRT * nTRT ) );',
+    // (no floor here: LIGHT_FLOOR stands for light scattered many times, which BSDF_KD's diffuse carries. On the lobes
+    // the floor let 8% of the key through the skull, and TT, whose peak is about 4 x the lamp, turned that into a pale
+    // wash over the back of the head: measured 0.57 of white from behind, John 2026-12-13 "fix the shading")
+    '    float hLit = vLight[ i ];',
+    '    hAcc += directionalLights[ i ].color * hLit * ( ' + (dbg && dbg !== 'R' ? '0.0 * ' : '') + 'mR * nR * vStrandOcc.x + hTone * ( ' + (dbg && dbg !== 'TT' ? '0.0 * ' : '') + 'mTT * nTT + ' + (dbg && dbg !== 'TRT' ? '0.0 * ' : '') + 'mTRT * nTRT ) );',
     '  }',
-    '  outgoingLight = outgoingLight * ' + f(BSDF_KD) + ' + ' + (cover ? '0.0 * ' : '') + 'PI * hAcc; }',
+    '  outgoingLight = outgoingLight * ' + (dbg && dbg !== 'KD' ? '0.0' : f(BSDF_KD)) + ' + ' + (cover || dbg === 'KD' ? '0.0 * ' : '') + 'PI * hAcc; }',
     '#endif'];
 }
 
@@ -543,7 +547,7 @@ function buildStyle(asset, tone, creatorMat) {
         (look.view_side ? ' { vec3 vv = normalize( vViewPosition ); normal = normalize( normal - 2.0 * min( 0.0, dot( normal, vv ) ) * vv ); }' : ''))
       // the two highlights, per directional light, on top of the standard shading and under the same baked AO
       .replace('#include <opaque_fragment>', [
-        ...(look.hair_bsdf ? hairBSDF(cover) : []),
+        ...(look.hair_bsdf ? hairBSDF(cover, look) : []),
         '#if NUM_DIR_LIGHTS > 0' + (look.hair_bsdf ? ' && 0' : ''),
         '{ vec3 sT = normalize( vStrandT ), sV = normalize( vViewPosition ), sAcc = vec3( 0.0 ), sSc = vec3( 0.0 ), sKK = vec3( 0.0 ), sScS = vec3( 0.0 ), sGl = vec3( 0.0 );',
         '  vec3 t1 = normalize( sT + ' + f(SPEC1_SHIFT) + ' * normal );',
