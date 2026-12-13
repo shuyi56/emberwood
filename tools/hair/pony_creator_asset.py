@@ -53,6 +53,10 @@ WISP_CURVES = 150        # pony_wisps_fan.py: 3 wisps x 25 hairs x 2 sides
 WISP_HAIRS = 25
 MID_SHARE = 0.4          # hair_layers.MID_SHARE (DRAFT there): the inner layer's share of the strands
 SUB_CLUMP_MM = 4.5       # the Blender sub-clump (Clump 4.5 mm at 0.45, docs/hair/low-ponytail.md)
+RIBBON = os.environ.get('RIBBON', '1') == '1'
+RIBBON_BINS = 24         # DRAFT: lock sections along the hair (about 15 to 20 mm each on the tail)
+RIBBON_TWIST = 0.2       # DRAFT: rad, the per-strand twist inside a ribbon (the page's STRAND_TWIST 0.7 gave streaks)
+LIGHT_FLOOR = float(os.environ.get('LIGHT_FLOOR', '0.4'))
 TAIL_BLEND_MM = 25.0     # "out" turns from the head's to the tail's over this far past the tie (bangs_creator_asset)
 
 
@@ -160,6 +164,17 @@ def main():
         lock = np.where(w >= 0, wl, lock); clump = np.where(w >= 0, wl, clump)
         hsh = lambda v: ((v.astype(np.int64) * 2654435761 + 12345) >> 7) % 251
         print('locks %d, clumps %d, inner layer %d strands' % (len(np.unique(lock)), len(np.unique(clump)), tier.sum()))
+        # ribbons (John 2026-12-13, "locks don't read as ribbons"): a clump's hairs lie side by side and shine together,
+        # so its hairs share one shading normal: "out" averaged over the lock (the Blender clump guide) in RIBBON_BINS
+        # steps along the hair, and the per-strand twist calmed (look.twist), so a lock catches the light as one band
+        if RIBBON:
+            frac = np.concatenate([np.linspace(0, 1, c) for c in counts])
+            key = np.repeat(lock, counts) * RIBBON_BINS + np.minimum((frac * RIBBON_BINS).astype(np.int64), RIBBON_BINS - 1)
+            uk, inv = np.unique(key, return_inverse=True)
+            acc = np.zeros((len(uk), 3)); np.add.at(acc, inv, outv)
+            shared = acc[inv] / np.maximum(np.linalg.norm(acc[inv], axis=1, keepdims=True), 1e-9)
+            print('ribbons: %d lock sections, mean turn of out %.0f deg' % (len(uk), np.degrees(np.arccos(np.clip((shared * outv).sum(1), -1, 1))).mean()))
+            outv = shared
         import strand_iso as SI
         iso = SC.cached(cache, 'iso', (SC.arr_key(P, counts), SC.module_key(SI)), lambda: SI.iso(P / MM, counts)[0])
         sleek = (1 - sm(0.0, TAIL_BLEND_MM, s_mm)) * (sid < ns - WISP_CURVES)
@@ -175,8 +190,8 @@ def main():
                     sleek_tone=BCA.LOOK_SLEEK_TONE,
                     sleek_twist=BCA.LOOK_SLEEK_TWIST, sleek_lane=BCA.LOOK_SLEEK_LANE, sleek_flat=1.0, sleek_solid=1.0,
                     sleek_glint=1.0, sleek_rough=1.0, sleek_iso=1.0, cap_shade=BCA.LOOK_CAP_SHADE,
-                    lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.1,
-                    light_floor=src.get('look', {}).get('light_floor', 0.4))
+                    lock_tone=lock_tone, clump_tone=clump_tone, strand_tone=0.05 if RIBBON else 0.1,
+                    twist=RIBBON_TWIST if RIBBON else 0.7, light_floor=LIGHT_FLOOR)
     rep['strands'] = st
     rep['cap'] = src['cap']
     rep['look'] = look
