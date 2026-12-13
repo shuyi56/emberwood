@@ -78,6 +78,7 @@ def measure(V, col, ec, front_z=-40.0):
 # is one gradient that the facet lines sit inside, and the lines lose their contrast.
 HOLLOW = dict(target=(-11.85, 1.0, -1.8), cav_full=4.0, x=(-24.0, -6.0, 4.0), y=(-4.0, 12.0, 4.0))      # (y from -4: below it the lower lid's own inner zone, lid_inner, already holds that shade)      # x, y: eye frame, (from, to, fade) mm
 CAV_SMOOTH = 300.0
+HOLLOW_ON = False      # rejected (John 2026-12-12, rejection 692: "you made the creases far darker than the blender render"): the creator's lines were its own baked cavity shade, which more shade made worse (tools/face-creator/apply-cavity-shade.py)
 
 
 def cavity(V, F):
@@ -116,7 +117,7 @@ def correct(V, col, ec, report=None, F=None):
     for k in REGIONS: num += W[k][:, None] * np.array(shift[k])[None]; den += W[k]
     d = num / den[:, None]
     if report is not None: report.update(before={k: [round(float(v), 1) for v in m[k]] for k in REGIONS}, shift={k: [round(v, 1) for v in shift[k]] for k in REGIONS})
-    if F is not None: d = d + hollow_shift(V, np.asarray(F), ec)      # (the inner orbit's hollow: needs the faces)
+    if F is not None and HOLLOW_ON: d = d + hollow_shift(V, np.asarray(F), ec)      # (the inner orbit's hollow: needs the faces)
     return unlab(Lb + d), d
 
 
