@@ -26,6 +26,7 @@ Outputs in OUT_DIR:
                 and the creator export's MANNEQUIN table)
   body.npz      body_v (metres, M_PER_HH), body_f (quads): the body as rings round its axis (ring_mesh), the layout
                 the curtain tools' body_map needs                               (in place of curtain-bangs/body.npz)
+  skin.npz      V (metres), F, lab: the one skin, head and body (when SKIN_MESH is set)
   body-mesh.npz the body's own skin, neck and hands as triangles, metres, for renders that want the true shape
   fit.json      the landmarks and the transform, and the neck section numbers
 Python callers import it: mannequin.load(OUT_DIR) or mannequin.head_json() / mannequin.body_npz() for the paths.
@@ -47,6 +48,14 @@ import stage_cache as SC  # noqa: E402
 PF = '/mnt/project-files'
 HEAD_MESH = os.environ.get('EMBERWOOD_HEAD_MESH', PF + '/hair-rebuild/curtain-bangs/headmesh.json.gz')
 BODY_BLEND = os.environ.get('EMBERWOOD_BODY_BLEND', PF + '/anatomy/mannequin-v14.blend')
+# The one skin (John 2026-12-13: "One mesh: wrap onto whole MakeHuman", then "Merge and send to mannequin"): the
+# retopology thread's wrap of MakeHuman's whole body group (blender/face/wrap_head.py --body, PR #124), the creator's
+# head above the occiput cut and MakeHuman's own skull base, neck and body below it, one surface with no join
+# (lab 0-6 head skin, creases and tucks; lab 7 skull base, neck and body). In the retopology frame (Blender mm),
+# taken to the hair frame by B2PAGE as nape.py does. When set, the body is this mesh's lab 7 part, not the .blend's.
+SKIN_MESH = os.environ.get('EMBERWOOD_SKIN_MESH', PF + '/face-sculpt-study/wrap/whole-body/subdivided_b2.npz')
+B2PAGE = PF + '/face-sculpt-study/blend-shapes/b2page.npz'
+PAGE_HH = 8.6
 OUT = os.environ.get('EMBERWOOD_MANNEQUIN', PF + '/mannequin')        # the built set every tool reads
 M_PER_HH = 0.219      # SOURCED: the creator's NOSE_LIFE.head_h, 219 mm (scalp_field.HH_MM): the head's real size
 AXIS = (0.0, 0.04)    # the body's axis in the head frame, as the creator's MANNEQUIN table and scalp_field.AXIS
@@ -217,6 +226,22 @@ def vnormals(P, F):
     return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
 
 
+def load_skin(path, b2page):
+    """The one skin in the hair frame (HH): V, triangles F, and lab per point."""
+    z = np.load(path); b = np.load(b2page)
+    P = float(b['s']) * (z['V'] - b['mb']) @ b['R'] + b['mw']
+    V = np.c_[P[:, 0], -P[:, 2], P[:, 1]] / PAGE_HH
+    Q = z['Q']; F = np.r_[Q[:, [0, 1, 2]], Q[:, [0, 2, 3]], z['Tr']] if len(z['Tr']) else np.r_[Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]]
+    return dict(V=V, F=F, lab=z['lab'])
+
+
+def skin_body(S):
+    """The skin's body: its faces wholly on lab 7 (skull base, neck and body), re-indexed."""
+    f = S['F'][(S['lab'][S['F']] == 7).all(1)]
+    used = np.unique(f); remap = -np.ones(len(S['V']), int); remap[used] = np.arange(len(used))
+    return S['V'][used], remap[f]
+
+
 def seam_height(head, body_all, F):
     """Where the body's neck takes over from the creator's: the highest section cut, from the creator neck's lowest
     ring up toward the chin, at which the body's neck is no narrower than the creator's (the sorceress build cuts the
@@ -230,7 +255,7 @@ def seam_height(head, body_all, F):
     return best, S
 
 
-def build(out, head_path=HEAD_MESH, blend=BODY_BLEND, quick=False, log=print):
+def build(out, head_path=HEAD_MESH, blend=BODY_BLEND, quick=False, log=print, skin_path=SKIN_MESH):
     cache = os.path.join(out, 'cache'); os.makedirs(cache, exist_ok=True)
     B = export_body(blend, cache)
     head = load_head(head_path, cache)
@@ -238,10 +263,15 @@ def build(out, head_path=HEAD_MESH, blend=BODY_BLEND, quick=False, log=print):
     F = SC.cached(cache, 'fit', hk + [SC.fn_key(fit), SC.fn_key(landmarks)], lambda: fit(head, B))
     allv = np.concatenate([to_head(B[n + '/v'], F) for n in BODY_PARTS if n + '/v' in B])
     cut, neck_sec = seam_height(head[0][0], allv, F)
-    bv, bf = SC.cached(cache, 'body', hk + [cut, SC.fn_key(body_mesh), SC.fn_key(to_head)], lambda: body_mesh(B, F, cut))
+    if skin_path and os.path.exists(skin_path):
+        S = SC.cached(cache, 'skin', [file_hash(skin_path), file_hash(B2PAGE), SC.fn_key(load_skin)], lambda: load_skin(skin_path, B2PAGE))
+        bv, bf = SC.cached(cache, 'body', [SC.arr_key(S['V'], S['F']), SC.fn_key(skin_body)], lambda: skin_body(S))
+        np.savez_compressed(os.path.join(out, 'skin.npz'), V=S['V'] * M_PER_HH, F=S['F'], lab=S['lab'])
+    else:
+        bv, bf = SC.cached(cache, 'body', hk + [cut, SC.fn_key(body_mesh), SC.fn_key(to_head)], lambda: body_mesh(B, F, cut))
     table = SC.cached(cache, 'table', [SC.arr_key(bv, bf), SC.fn_key(radius_table)], lambda: radius_table(bv, bf))
     skin = head[0]
-    fitj = dict(source=dict(head=head_path, head_md5=hk[0], blend=blend, blend_md5=hk[1]),
+    fitj = dict(source=dict(head=head_path, head_md5=hk[0], blend=blend, blend_md5=hk[1], skin=skin_path),
                 s_units_per_HH=F['s'], t_body=F['t'], c_head=F['c'], mm_per_unit=F['mm_per_unit'],
                 creator_head=F['head'], body_head=F['body_head'], width_ratio=F['width_ratio'],
                 depth_ratio=F['depth_ratio'], seam_z=cut, neck_sections=neck_sec)
@@ -255,7 +285,7 @@ def build(out, head_path=HEAD_MESH, blend=BODY_BLEND, quick=False, log=print):
                ears=[dict(p=np.round(P, 6).ravel().tolist(), n=np.round(vnormals(P, Fc), 5).ravel().tolist())
                      for P, Fc in head[3:5]],
                fit=dict(s=F['s'], t=F['t'], c=F['c'], seam_z=cut),
-               source=dict(headmesh=head_path, blend=blend))
+               source=dict(headmesh=head_path, blend=blend, skin=skin_path))
     with gzip.open(os.path.join(out, 'head.json.gz'), 'wt') as f:
         json.dump(res, f)
     log('mannequin: %s' % SC.report())
