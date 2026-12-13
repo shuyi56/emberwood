@@ -73,6 +73,7 @@ PART_TURN_MM = 60.0               # DRAFT: the hair turns from the part's comb t
 PART_FADE_Y = (0.0, 0.25)         # CREATOR (standard profile PART_BACK, widened): the part's fan fades out behind the crown
 EAR = 'over'                      # STYLE: 'over' the ear's top covered; 'behind' tucked behind the ear (Aveda: "tuck the
                                   # front sections behind the ears"), the whole ear showing
+EAR_FLOW_FADE_FRONT = 0.3         # DRAFT: in front of the ear (upstream) it fades over this
 EAR_FLOW_FADE = 0.8               # DRAFT: the ear's disturbance of the comb fades over this many ear radii beyond it
 EAR_TUCK_MM = 2.0                 # DRAFT: tucked hair's clearance from the ear's attachment
 TIE_DROP_MM = 0.0                 # MEASURED for the photo: the tie below the nape hairline (it reads 0.2 head below the
@@ -338,7 +339,10 @@ def arc_lines(P, R, T0, c, at, depth):
                         dx, dy = 1.0, sl_ * sb * s_up                     # the fan's comb, metres
                         z = complex((tc - thE) * rad / ax_e, (bc - beE) * rad * sb * s_up / ay_e)
                         bx, by = dx / ax_e, dy / ay_e; nb = np.hypot(bx, by); bx, by = bx / nb, by / nb
-                        win = np.exp(-(max(abs(z) - 1.0, 0.0) / EAR_FLOW_FADE) ** 2)
+                        # (in front of the ear the disturbance fades faster: its upwash lifted the temple hair off
+                        # the skin in front of the ear and left it thin there, John 2026-12-13 "why is the front bare")
+                        fd = EAR_FLOW_FADE if z.real >= 0 else EAR_FLOW_FADE_FRONT
+                        win = np.exp(-(max(abs(z) - 1.0, 0.0) / fd) ** 2)
                         dw = -1.0 / z ** 2 + 2j / z
                         ux, uy = bx + win * dw.real, by - win * dw.imag
                         vx, vy = ux * ax_e, uy * ay_e; nv = np.hypot(vx, vy)
@@ -464,7 +468,7 @@ def main():
     T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, TIE_DROP_MM, SC.src_key(inspect.getsource(stage_tie))),
                   lambda: stage_tie(P, N, G, total))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
-                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_FLOW_FADE,
+                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_FLOW_FADE, EAR_FLOW_FADE_FRONT,
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
