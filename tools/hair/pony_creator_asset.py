@@ -249,8 +249,11 @@ def main():
         # (PONY_DEPTH=beer: the Beer-Lambert bake, hair_depth.shade_beer, John 2026-12-13 "give depth proper
         # information so [the roots] don't look flat"; the calibrated shade() stays the default)
         beer = os.environ.get('PONY_DEPTH') == 'beer'
-        dsh, drep = SC.cached(cache, 'depth-beer' if beer else 'depth', (SC.arr_key(P, counts, outv), bake, SC.module_key(HDp)),
-                              (lambda: HDp.shade_beer(P, counts, outv, bake)) if beer else (lambda: HDp.shade(P, counts, outv, bake)))
+        # (the forward share per hair crossed: the page's SC_AF, 0.75, hair-fidelity.js; DRAFT there, no source gives
+        # it for this hair. a_f=1 would be no loss)
+        PONY_AF = float(os.environ.get('PONY_AF', '0.75'))
+        dsh, drep = SC.cached(cache, 'depth-beer' if beer else 'depth', (SC.arr_key(P, counts, outv), bake, SC.module_key(HDp), PONY_AF if beer else None),
+                              (lambda: HDp.shade_beer(P, counts, outv, bake, a_f=PONY_AF)) if beer else (lambda: HDp.shade(P, counts, outv, bake)))
         print('depth', drep)
         # light through the hair
         import hair_light as HL

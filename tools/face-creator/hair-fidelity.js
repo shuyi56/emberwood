@@ -960,6 +960,11 @@ function start(fc) {
       // (the strands go on their own layer: the camera's draw of the scene leaves them out, the lamps' shadow cameras
       // keep them, so their shadow on the neck and face stays)
       st.layers.set(OIT_LAYER); cv.layers.set(OIT_LAYER);
+      // (under the coverage renderer every strand faces the camera: a hair is a round fibre, as wide from every side,
+      // and the coverage is worked out for a ribbon square to the eye. Laid flat on the head or the tail (sleek_flat),
+      // a ribbon turned edge-on in a 3/4 view and the tail's locks read as twisted bands: John 2026-12-13, "ribbons fall
+      // wrong in this view")
+      if (window.__oitFlat === undefined) OIT_U.flat.value = 0;
       sc.traverse(o => { if (o.isLight) { o.layers.enable(OIT_LAYER); if (o.shadow) o.shadow.camera.layers.enable(OIT_LAYER); } });
       orig(sc, cam);                                                         // 1. the scene as before, without the strands
       R.getDrawingBufferSize(size); Object.values(T).forEach(t => { if (t.width !== size.x || t.height !== size.y) t.setSize(size.x, size.y); });

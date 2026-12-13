@@ -378,3 +378,11 @@ What changed:
    root shade is now 0.44 at the root, 0.49 at 2 mm and 0.53 at 10 mm (was 0.91 throughout). The older calibrated
    `shade()` stays the default for other styles.
 Outputs: /mnt/project-files/hair-rebuild/low-ponytail/round19-root-lift/.
+
+Tail depth (same day, John: "what depth information is missing here", "ribbons fall wrong in this view"):
+- With pure opacity, the Beer bake left the tail at the 0.38 floor except its outer 10% (0.64).
+- `shade_beer(a_f=0.75)` now keeps the dual-scattering forward share per hair crossed (Zinke et al. 2008; the page's
+  `SC_AF`). From core to surface the tail rings read 0.38 / 0.55 / 0.72 / 0.88, and front roots 0.79 at the root to
+  0.84 at 20 mm.
+- Under the coverage renderer every strand faces the camera (`oitFlat` 0), since a hair is a round fibre. The flat
+  ribbons turned edge-on in 3/4 and read as twisted bands.
