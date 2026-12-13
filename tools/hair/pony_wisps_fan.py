@@ -47,15 +47,15 @@ for wi,(g,dep) in enumerate(zip(src,(30,50,70))):
     for i_ in range(1,len(arc)):
         k_=ph[i_-1]/(2*np.pi); ph[i_]=ph[i_-1]+2*np.pi*(arc[i_]-arc[i_-1])/(45*MM*PHI**k_)
     rr=12*MM*PHI**(-ph/(2*np.pi))*ramp
-    # John: "go back ... change the phase so you see the second crest": the second wisp's curl turned by PH1 so its
-    # second crest swings outward, side-on to the front camera (PH1 chosen by sweep: the largest outward reach of the
-    # second turn in x)
-    if wi == 1: ph = ph + PH1
+    # John: "go back ... change the phase so you see the second crest", "keep the locks before we mirrored them": every
+    # wisp's curl turned by the same PH1 (the locks keep their shapes relative to each other), PH1 chosen by sweep so the
+    # second crests reach furthest outward in x, side-on to the front camera
+    ph = ph + PH1
     Q=C+rr[:,None]*(np.cos(ph)[:,None]*b2+np.sin(ph)[:,None]*nr)+rr[:,None]*nr
     for _ in range(6):
         dv=at(dg,Q); gg=np.stack([at(gr[k],Q) for k in range(3)],1); gg/=np.linalg.norm(gg,axis=1)[:,None]+1e-12
         push=np.maximum(1.5*MM-dv,0); push[0]=0; Q=Q+gg*push[:,None]
-    if wi == 1:
+    if True:
         k2=(ph-ph[0]>=2*np.pi)&(ph-ph[0]<4*np.pi); dx=(Q[k2]-C[k2])[:,0]*-1     # outward is -x on this side
         CREST.append(round(float(dx.max()/MM),1))
     q=resample(Q,2.5*MM); rep.append((int(g),dep,round(len(q)*2.5)))
