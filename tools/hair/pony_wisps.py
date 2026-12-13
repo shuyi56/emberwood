@@ -7,7 +7,8 @@ elastic" (Skye Edwards, Woman & Home; docs/hair/low-ponytail.md, tension).
     python3 tools/hair/pony_wisps.py SETTLED OUT [--zmax 0.45] [--xmin 0.20] [--count K] [--cut-z Z]
 
 --count K: only K strands a side, the lowest roots (John: "only a few strands"). --cut-z Z: cut where the hung hair
-reaches Z, then hang again (John: "cut to shoulder": the shoulder's top beside the neck, z -0.36 HH, measured on body.npz
+reaches Z, then hang again. --curl S: a curl rest shape (pony_hang's, S x 3A) before and after the cut, so the cut is
+where the CURLED hair ends (John: "cut to shoulder": the shoulder's top beside the neck, z -0.36 HH, measured on body.npz
 at |x| 0.3 to 0.4).
 
 Selection (HH): roots with |x| > XMIN (behind the ear's width), 0.10 < y < 0.35 (behind the ear, ahead of the
@@ -20,6 +21,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'solvers', 'hair'))
 import clamped_rods as CR  # noqa: E402
+sys.path.insert(0, HERE)
 MM = 1 / 219; SEG = 2.5 * MM; HP = 90826 / 2014
 
 
@@ -62,13 +64,28 @@ def main():
     t0 = time.time()
     kw = dict(hairs=np.full(len(nn), HP), under=under, passes=3000, gravity=0.05, clear=1.5 * MM, friction=0.6,
               fill_rest=0.052, fill_voxel=4 * MM, mm=MM)
-    Y, rep = CR.solve(X0, nn, sdf, SEG, **kw)
+    curl = float(a[a.index('--curl') + 1]) if '--curl' in a else 0.0
+    def rest_for(nn_):
+        if curl <= 0:
+            return None
+        import pony_hang as PH                              # the tail's curl: 3A, radius 9 mm, pitch 45 mm (Behind the Chair)
+        ph = np.arctan2(X0[:, 0, 1] - 0.3, X0[:, 0, 0])     # one phase per wisp, from its root's bearing
+        return PH.curl_rest(X0, nn_, PH.CURL_R_MM * curl, PH.CURL_PITCH_MM, ph)
+    Y, rep = CR.solve(X0, nn, sdf, SEG, rest=rest_for(nn), **kw)
     if cut_z is not None:                                   # cut at the shoulder: where the hung hair reaches cut_z,
         for k in range(len(nn)):                            # then hang the cut hair again (a shorter hair hangs on its own)
             below = np.where(Y[k, :nn[k], 2] < cut_z)[0]
             if len(below):
                 nn[k] = max(int(below[0]) + 1, 4); X0[k, nn[k]:] = X0[k, nn[k] - 1]
-        Y, rep = CR.solve(X0, nn, sdf, SEG, **kw)
+        Y, rep = CR.solve(X0, nn, sdf, SEG, rest=rest_for(nn), **kw)
+        full = np.array([len(st) for st in strands])
+        for _ in range(3):                                  # a shorter curl hangs higher: lengthen until the end is at cut_z
+            tip = np.array([Y[k, nn[k] - 1, 2] for k in range(len(nn))])
+            if np.all(np.abs(tip - cut_z) < 0.015):
+                break
+            ratio = np.array([(Y[k, 0, 2] - cut_z) / max(Y[k, 0, 2] - tip[k], 1e-3) for k in range(len(nn))])
+            nn = np.clip(np.round(nn * ratio).astype(int), 4, full)
+            Y, rep = CR.solve(X0, nn, sdf, SEG, rest=rest_for(nn), **kw)
     rep['seconds'] = round(time.time() - t0, 1)
     parts = []; nout = n.copy()
     for i in range(len(n)):
