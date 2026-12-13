@@ -90,7 +90,7 @@ def section(head, roots, apex_mm=APEX_MM, corner_frac=CORNER_FRAC):
 
 
 # --------------------------------------------------------------------------------------------- drawing
-VIEWS = {'front': (0.0, 0.0), 'three-quarter': (0.6, 0.1), 'side': (1.5708, 0.0), 'top': (0.0, 1.3), 'back': (3.1416, 0.0)}
+VIEWS = {'over': (0.0, -1.2), 'front': (0.0, 0.0), 'three-quarter': (0.6, 0.1), 'side': (1.5708, 0.0), 'top': (0.0, 1.3), 'back': (3.1416, 0.0)}
 
 
 def project(P, yaw, pitch):
@@ -1169,6 +1169,196 @@ def draw_ends(X, Y, n, over, over2, w, out, quick, G, size=520):
     plt.close(fig)
 
 
+# --------------------------------------------------------------------------------------------- round 7: the section line
+# John 2026-12-13 (on the Blender clay, request #499): "How is this bald spot typically fixed by stylists", then "Show
+# the new lines". Measured over the scalp (hairs per mm passing within 20 mm of the skin, hairline_gap's rule): behind
+# the fringe's side edge, 50 to 80 mm inside the hairline, 11 hairs/mm from the Blender children (19 from the guides)
+# against 180 elsewhere. Cause: the fringe leaves the line forward and the pulled-back hair leaves it backward, so the
+# strip just behind the line is covered only by its own roots. A stylist hides a section line with a zigzag parting
+# (locks from each side taken across), the rule bangs_creator_asset.py --join-zigzag already uses on the creator
+# Rogue: by 5 mm root cell, roots within 16 mm of the other set cross with a share of 0.5 at the line falling to 0
+# at 16 mm, each taking a nearby hair's path of the other set, moved to its own root and merging into it over 45 mm.
+# Here it runs along the whole line, the sides included (the creator kept it to the rear join), since the spot is at
+# the side edge. Applied to the solved lines (the swept front locks after the end declump and the hung tail), so no
+# solve is re-run: a taken hair follows a hung neighbour.
+ZIG_MM = 16.0               # bangs_creator_asset.JOIN_ZIG_MM (DRAFT there)
+ZIG_SHARE = 0.5             # bangs_creator_asset.JOIN_ZIG_SHARE (DRAFT there)
+ZIG_CELL_MM = 5.0           # bangs_creator_asset.JOIN_CELL_MM (DRAFT there)
+ZIG_MERGE_MM = 45.0         # bangs_creator_asset.JOIN_MERGE_MM
+COVER_R_MM = 6.0            # the guides' spacing: a scalp point counts the guides within this, laid on the skin
+COVER_OFF_MM = 20.0         # hairline_gap.HL_OFF_MM: hair this far off the skin still hides it
+COVER_MIN = 4.0             # hairline_gap.HL_COVER: hairs per mm for a cell to read as covered
+
+
+def zig_cross(X, n, front, seed=17):
+    """The zigzag: returns the new lines (list), the new front mask and which guides crossed (+1 taken forward into the
+    fringe, -1 taken back)."""
+    from scipy.spatial import cKDTree
+    st = np.r_[0, np.cumsum(n)]
+    L = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    r0 = np.array([l[0] for l in L])
+    rz = np.random.default_rng(seed)
+    cell = np.floor(r0 / (ZIG_CELL_MM * MM)).astype(np.int64)
+    key = (cell[:, 0] * 73856093) ^ (cell[:, 1] * 19349663) ^ (cell[:, 2] * 83492791)
+    _, inv = np.unique(key, return_inverse=True)
+    u = rz.random(inv.max() + 1)[inv]
+    out = list(L); fr = front.copy(); moved = np.zeros(len(n), int)
+    for mine, other in ((False, True), (True, False)):
+        oi = np.where(front == other)[0]
+        dj, nn = cKDTree(r0[oi]).query(r0, k=6)
+        p = ZIG_SHARE * BF_sm(ZIG_MM, 0.0, dj[:, 0] / MM)
+        take = (front == mine) & ((u < p) if not mine else (1 - u < p))
+        for i in np.where(take)[0]:
+            j = oi[nn[i, rz.integers(0, 6)]]
+            pj = L[j]
+            sj = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pj, axis=0), axis=1))] / MM
+            out[i] = pj + (r0[i] - pj[0])[None, :] * BF_sm(ZIG_MERGE_MM, 0.0, sj)[:, None]
+            fr[i] = other; moved[i] = 1 if other else -1
+    return out, fr, moved
+
+
+def keep_out(lines, idx, sdf, clear_mm=END_CLEAR_MM, iters=4):
+    """The taken lines kept off the skin: a node under the clearance goes out along the field's gradient, then the
+    segment lengths are restored from the root (a moved root's offset can carry a path into the head on a curve)."""
+    gd = np.stack(np.gradient(sdf['d'].astype(float), sdf['voxel']), -1)
+    out = list(lines)
+    for i in idx:
+        Y = out[i].copy(); L = np.linalg.norm(np.diff(Y, axis=0), axis=1)
+        for _ in range(iters):
+            ix = np.clip(((Y - sdf['lo']) / sdf['voxel'] + 0.5).astype(int), 0, np.array(sdf['d'].shape) - 1)
+            d = sdf['d'][ix[:, 0], ix[:, 1], ix[:, 2]].astype(float); g = gd[ix[:, 0], ix[:, 1], ix[:, 2]]
+            bad = d < clear_mm * MM; bad[:2] = False
+            if not bad.any():
+                break
+            Y[bad] += ((clear_mm * MM - d[bad]) / np.maximum(np.linalg.norm(g[bad], axis=1), 1e-9))[:, None] * SF.unit(g[bad])
+            for k in range(1, len(Y)):
+                e = Y[k] - Y[k - 1]
+                Y[k] = Y[k - 1] + e * (L[k - 1] / max(np.linalg.norm(e), 1e-12))
+        out[i] = Y
+    return out
+
+
+def BF_sm(e0, e1, x):
+    t = np.clip((np.asarray(x, float) - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def scalp_cover(lines, hp, surf, F):
+    """Hairs per mm over each scalp point: the guides whose nodes lie within COVER_R_MM of it, laid on the skin along
+    the skull's radius (as the eye sees it from outside), each counted once, x hairs per guide over 2R."""
+    from scipy.spatial import cKDTree
+    X = np.concatenate(lines); g = np.repeat(np.arange(len(lines)), [len(l) for l in lines])
+    ok = (X[:, 2] > 0.3) & (-surf.depth(X) < COVER_OFF_MM * MM)
+    U = SF.unit(X[ok] - SF.CENTRE); g = g[ok]
+    sp = np.where(F['mask'])[0]
+    Us = SF.unit(F['P'][sp] - SF.CENTRE); rad = np.linalg.norm(F['P'][sp] - SF.CENTRE, axis=1)
+    t = cKDTree(U)
+    c = np.array([len(np.unique(g[nb])) for nb in t.query_ball_point(Us, COVER_R_MM * MM / rad)], float)
+    return sp, c * hp / (2 * COVER_R_MM)
+
+
+def zig_stage(ends_dir, out, cache, quick):
+    import pony_hang as PH
+    t0 = time.time()
+    E = np.load(os.path.join(ends_dir, 'ends-lines.npz'))
+    X, n, grp = E['P'].astype(float), E['n'], E['grp']
+    front = grp < 2
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    lines, fr, moved = SC.cached(cache, 'zig', (SC.arr_key(X, n, grp), ZIG_MM, ZIG_SHARE, ZIG_CELL_MM, ZIG_MERGE_MM, SC.fn_key(zig_cross)),
+                                 lambda: zig_cross(X, n, front))
+    sdf_f = glob_sdf(cache)
+    lines = SC.cached(cache, 'zig-keep-out', (SC.arr_key(*lines), float(sdf_f['d'].sum()), END_CLEAR_MM, SC.fn_key(keep_out)),
+                      lambda: keep_out(lines, np.where(moved != 0)[0], sdf_f))
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    hp = PH.TOTAL_HAIRS / 2014.0
+    sp, c0 = SC.cached(cache, 'cover', (SC.arr_key(X, n), COVER_R_MM, COVER_OFF_MM, SC.fn_key(scalp_cover)), lambda: scalp_cover(lines0, hp, surf, F))
+    _, c1 = SC.cached(cache, 'cover', (SC.arr_key(*lines), COVER_R_MM, COVER_OFF_MM, SC.fn_key(scalp_cover)), lambda: scalp_cover(lines, hp, surf, F))
+    th, ins = F['theta'][sp], F['inside'][sp] / MM
+    spot = (np.abs(th) > 0.3) & (np.abs(th) < 0.9) & (ins > 45) & (ins < 90)
+    rest = (ins > 45) & (ins < 150) & ~spot
+    G = dict(taken_forward=int((moved > 0).sum()), taken_back=int((moved < 0).sum()),
+             front_guides=dict(before=int(front.sum()), after=int(fr.sum())),
+             cover_spot_hairs_per_mm_p10_p50=dict(before=np.round(np.percentile(c0[spot], [10, 50]), 1).tolist(), after=np.round(np.percentile(c1[spot], [10, 50]), 1).tolist()),
+             cover_elsewhere_p10_p50=np.round(np.percentile(c0[rest], [10, 50]), 1).tolist(),
+             scalp_points_under_min=dict(before=int((c0 < COVER_MIN).sum()), after=int((c1 < COVER_MIN).sum())), cover_min=COVER_MIN)
+    if sdf_f is not None:
+        P = np.concatenate([l[5:] for l in lines])
+        ix = np.clip(((P - sdf_f['lo']) / sdf_f['voxel'] + 0.5).astype(int), 0, np.array(sdf_f['d'].shape) - 1)
+        G['nodes_in_skin_past_root'] = int((sdf_f['d'][ix[:, 0], ix[:, 1], ix[:, 2]] < 0).sum())
+    os.makedirs(out, exist_ok=True)
+    SC.cached(None, 'draw-zig', None, lambda: draw_zig(lines, fr, moved, F, sp, c0, c1, out, quick, G))
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    json.dump(G, open(os.path.join(out, 'zig.json'), 'w'), indent=1, default=float)
+    np.savez_compressed(os.path.join(out, 'zig-lines.npz'), P=np.concatenate(lines).astype(np.float32), n=np.array([len(l) for l in lines]),
+                        front=fr, moved=moved, grp=np.where(fr, np.where(np.array([l[0, 0] for l in lines]) < 0, 0, 1), 2))
+    print(json.dumps(G, indent=1, default=float))
+
+
+def glob_sdf(cache):
+    import glob, pickle
+    f = sorted(glob.glob(os.path.join(cache, 'front-sdf-*.pkl')), key=os.path.getmtime)
+    return pickle.load(open(f[-1], 'rb')) if f else None
+
+
+ZIG_COL = {'back': '#2f6fb3', 'front': '#e8822a', 'fwd': '#7fbf3f', 'bk': '#b23ab0'}
+
+
+def draw_zig(lines, fr, moved, F, sp, c0, c1, out, quick, G, size=560):
+    """Top row: the lines, a flat colour per design element (pulled back, front locks, taken forward, taken back).
+    Bottom row: the scalp cover after (hairs per mm, red under COVER_MIN), on the skin with no hair."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+    from matplotlib.lines import Line2D
+    names = ['front', 'side', 'over', 'back'] if quick else ['front', 'three-quarter', 'side', 'over', 'back']
+    allX = np.concatenate(lines)
+    zmin = float(allX[:, 2].min()) - 0.05
+    V, Fc = load_skin(max(zmin, -0.9))
+    fig, axs = plt.subplots(2, len(names), figsize=(3.4 * len(names), 9.4), dpi=130)
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.9, bottom=0.07, wspace=0.02, hspace=0.05)
+    cmap = plt.get_cmap('magma')
+    for c, nm in enumerate(names):
+        yaw, pitch = VIEWS[nm]
+        x, v, _ = project(np.r_[allX[::9], V[::50]], yaw, pitch)
+        box = ((x.min() - 0.03, x.max() + 0.03), (max(v.min(), zmin) - 0.03, v.max() + 0.03))
+        img, zb, to_px = clay(V, Fc, yaw, pitch, size, box)
+        Hh, Ww = zb.shape
+        segs, cols, ds, lws = [], [], [], []
+        for i, l in enumerate(lines):
+            k = 'fwd' if moved[i] > 0 else 'bk' if moved[i] < 0 else ('front' if fr[i] else 'back')
+            qx, qy, qd = to_px(l)
+            ix, iy = np.clip(qx.astype(int), 0, Ww - 1), np.clip(qy.astype(int), 0, Hh - 1)
+            vis = qd <= zb[iy, ix] + 0.006
+            ok = np.where(vis[:-1] & vis[1:])[0]
+            segs.extend(np.stack([np.c_[qx[ok], qy[ok]], np.c_[qx[ok + 1], qy[ok + 1]]], 1)); cols.extend([ZIG_COL[k]] * len(ok))
+            ds.extend(0.5 * (qd[ok] + qd[ok + 1])); lws.extend([0.9 if moved[i] else 0.4] * len(ok))
+        o = np.argsort(-np.array(ds))
+        ax = axs[0, c]; ax.imshow(img, interpolation='lanczos')
+        ax.add_collection(LineCollection([segs[j] for j in o], colors=[cols[j] for j in o], linewidths=[lws[j] for j in o]))
+        ax.set_title(nm, fontsize=10); ax.axis('off')
+        ax = axs[1, c]; ax.imshow(img, interpolation='lanczos')
+        Q = F['P'][sp]
+        qx, qy, qd = to_px(Q)
+        ix, iy = np.clip(qx.astype(int), 0, Ww - 1), np.clip(qy.astype(int), 0, Hh - 1)
+        vis = qd <= zb[iy, ix] + 0.004
+        val = np.log10(np.maximum(c1, 1))
+        col = cmap(np.clip(val / 2.5, 0, 1)); col[c1 < COVER_MIN] = (0.85, 0.05, 0.05, 1)
+        ax.scatter(qx[vis], qy[vis], c=col[vis], s=2.2, linewidths=0)
+        ax.axis('off')
+    fig.legend([Line2D([], [], c=ZIG_COL[k], lw=2) for k in ('back', 'front', 'fwd', 'bk')],
+               ['pulled back', 'front locks', 'taken forward across the line (pulled-back root, front-lock path)',
+                'taken back across the line (fringe root, pulled-back path)'], loc='lower center', ncol=4, fontsize=8, frameon=False)
+    fig.text(0.5, 0.5, 'scalp cover after, hairs per mm (log scale, 1 to 300; red under %d)' % COVER_MIN, ha='center', fontsize=9)
+    cs = G['cover_spot_hairs_per_mm_p10_p50']
+    fig.suptitle('Zigzag across the fringe\'s section line: %d taken forward, %d taken back; cover behind the side edge p10/p50 %s -> %s hairs/mm (elsewhere p50 %s)'
+                 % (G['taken_forward'], G['taken_back'], cs['before'], cs['after'], G['cover_elsewhere_p10_p50'][1]), fontsize=10)
+    fig.savefig(os.path.join(out, 'zig-lines.png'))
+    plt.close(fig)
+
+
 def main():
     a = sys.argv[1:]
     head, groom, out = a[0], a[1], a[2]
@@ -1177,6 +1367,8 @@ def main():
     if stage == 'front':                   # REST_DIR TIE_SETTLED.npz OUT --stage front --headmesh H --body B
         return front_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
                            a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'zig':                     # ENDS_DIR OUT --stage zig (the zigzag across the fringe's section line)
+        return zig_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'ends':                    # FRONT_DIR TIE_SETTLED.npz OUT --stage ends --headmesh H --body B
         return ends_stage(a[0], a[1], a[a.index('--headmesh') + 1], a[a.index('--body') + 1], a[2],
                           a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
