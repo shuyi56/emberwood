@@ -1,0 +1,415 @@
+"""A simple low ponytail from the standard hair profile (John 2026-12-13: "begin a thread on pulling back hair and how
+to do it on blender, use the standard hair as the base"; "begin with a simple low ponytail").
+
+    python3 tools/hair/low_pony.py HEAD.json.gz SETTLED.npz GROOM.npz OUT [--quick] [--cache DIR]
+
+HEAD: the Blender hair head as a creator-format head (blender_head.py; the accepted settle's head-blender.json.gz).
+SETTLED, GROOM: the accepted standard profile (settled.npz for each guide's root and length, groom.npz for the hair
+count). Nothing about the standard hair changes except where it goes: every guide keeps its root, its exit angle and
+its length; the brush moves it to the tie.
+
+How a stylist makes it, and the stage that does each step here:
+
+1. Place the tie (stage `tie`). A low ponytail is secured "at the very nape of the neck" (Patrick Wilson, SheerLuxe,
+   "How to create a sleek, low ponytail"), and the nape is "the area at the back of the neck below the occipital bone"
+   (Milady reference points, as open-exam-prep's cosmetology guides quote them). Measured on our head: the back
+   midline profile, the occipital bone's prominence (the most posterior point, opisthocranion) and the nape hairline
+   (the lowest midline root). The band's lower edge sits on the nape hairline, so the nape hair goes up into it and
+   none is left below the band; its centre is one bundle radius above that.
+2. The band's size (stage `tie`). The gathered bundle's radius from packing: r = sqrt(N a / (pi phi)), N the hair count
+   (groom.npz total), a one hair's section (80 um shaft, scalp_field.SHAFT_UM), phi the packing in a tight band (0.5,
+   tie_funnel.py; Goldstein, Warren & Ball 2012 give 0.95 at a hard clamp, our photo's loose tie read 0.2).
+3. Brush every section to the tie with tension (stage `paths`). Under tension a hair lies on the shortest way over the
+   head to where it is held, so each guide runs along the great arc from its root to its place on the band, seen from
+   the skull's centre and laid on the skin (ponytail recipe, step 3: arcs to one point never cross and never turn
+   back, so the rank around the head is kept). Its place on the band keeps its bearing round the tie. Hair from above
+   the ear is brushed over the ear's top and down behind it (the ear lanes of the recipe, step 5).
+4. The layers (stage `paths`). A hair emerges under the hair already brushed over its root, so at any point the
+   hair from further away lies on top: height = the hair that has travelled less than it, by area and packing
+   (recipe step 6: the lift is the stack's thickness, flux x one hair's section / packing). Packing rises from loose
+   (0.165, groom.py) to the band's over the last 60 mm (recipe, DRAFT). The hair leaves the skin at its own exit
+   angle on the standard profile's natural curve h = T(1 - (1 - s/L)^2), L = 2T / tan(exit): pulled-back hair has
+   no styled lift (brushed flat, "off base", Zoltan, eHair College lesson 5).
+5. Into the band (stage `paths`): a cubic from the scalp line into the bundle's axis, matched in place and direction,
+   over the last 34 mm (recipe tie.ring_mm, DRAFT). Outer hair (from further away) at the band's edge, inner hair
+   nearer its centre.
+6. The tail (stage `paths`): what is left of each hair's length, straight down the bundle's axis; Blender hangs it
+   (blender_settle.py --hold, the head held as brushed and the tail settled from the band, which clamps it).
+
+Hair too short to reach the band is reported, not stretched: it is the short front layer a real low ponytail leaves
+out. Stages are cached on their own inputs (stage_cache). --quick draws front, side and back only.
+"""
+import argparse
+import inspect
+import json
+import os
+import sys
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import stage_cache as SC  # noqa: E402
+
+MM = 1 / 219.0                    # HH per mm
+SHAFT_MM = 0.080                  # SOURCED: scalp_field.SHAFT_UM, 80 um
+PHI_BAND = 0.5                    # DRAFT (tie_funnel.py): packing in a tight elastic band
+PHI_LOOSE = 0.165                 # CALIBRATED: groom.py PACKING, combed hair on the head
+PHI_RISE_MM = 60.0                # DRAFT (warden-ponytail.yaml root_lift.packing_rise_mm)
+RING_MM = 34.0                    # DRAFT (warden-ponytail.yaml tie.ring_mm): the handover into the band
+STEP_MM = 2.5                     # standard profile root rule: 2.5 mm along the strand near the root
+STACK_RHO_MM = 6.0                # TOOL: the disc the stack is measured in (well over the 4.6 mm guide spacing)
+CLEAR_MM = 1.0                    # standard profile: no node within 1 mm of the skin
+EAR_CLEAR_MM = 4.0                # DRAFT (standard profile EAR_CLEAR_MM 3 plus 1 for the stack under it)
+EAR_LANE_MM = 4.0                 # DRAFT (ponytail recipe ear.lanes_mm 5): spacing of the lanes over the ear
+EAR_DRAPE_MM = 12.0               # DRAFT: the lift over the ear is smoothed over this (round 1: 25 mm with a max filter, a shelf)
+TAIL_TILT = 0.35                  # DRAFT: the tail's first direction, down and this much out along the skin normal
+                                  # (Blender's settle decides where it really hangs)
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+
+def load(head, settled, groom):
+    import gzip
+    H = json.load(gzip.open(head))
+    P = np.array(H['head']['p'], float).reshape(-1, 3); N = np.array(H['head']['n'], float).reshape(-1, 3)
+    ears = [(np.array(e['p'], float).reshape(-1, 3), np.array(e['n'], float).reshape(-1, 3)) for e in H['ears']]
+    S = np.load(settled); X = S['X'].astype(float); n = S['n']; st = np.r_[0, np.cumsum(n)]
+    G = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    total = float(np.load(groom)['total'])
+    return P, N, ears, G, total
+
+
+def stage_tie(P, N, G, total):
+    """The skull's centre, and the band: centre, axis, radius, with the landmarks it was placed from."""
+    R = np.array([g[0] for g in G])
+    top = R[R[:, 2] > 0.6]                                # sphere fit to the scalp above the ears
+    A = np.c_[2 * top, np.ones(len(top))]; b = (top ** 2).sum(1)
+    c = np.linalg.lstsq(A, b, rcond=None)[0][:3]
+    mid = P[(np.abs(P[:, 0]) < 0.012) & (P[:, 1] > 0)]
+    zs = np.arange(0.0, 1.0, 0.01)
+    back = np.array([mid[np.abs(mid[:, 2] - z) < 0.008][:, 1].max() if (np.abs(mid[:, 2] - z) < 0.008).any() else np.nan
+                     for z in zs])
+    k_op = int(np.nanargmax(back)); z_op = zs[k_op]
+    z_nape_hair = float(R[np.abs(R[:, 0]) < 0.04][:, 2].min())
+    r_b = np.sqrt(total * np.pi * (SHAFT_MM / 2) ** 2 / (np.pi * PHI_BAND)) * MM      # HH
+    tree = cKDTree(P)
+    ok = ~np.isnan(back)
+    zc = z_nape_hair + r_b
+    for _ in range(6):                                    # the band's lowest point on the nape hairline
+        yb = np.interp(zc, zs[ok], back[ok])
+        _, i = tree.query([0, yb, zc]); n0 = unit(N[i] * [0, 1, 1])
+        T0 = np.array([0, yb, zc]); Tc = T0 + n0 * r_b
+        zc += z_nape_hair + r_b - Tc[2]
+    axis = unit(np.array([0, 0, -1.0]) + TAIL_TILT * n0)
+    return dict(c=c, Tc=Tc, T0=T0, n0=n0, axis=axis, r_b=r_b, z_op=float(z_op), y_op=float(back[k_op]),
+                z_nape_hair=z_nape_hair, profile=np.c_[zs, back])
+
+
+def skin_lookup(P, N, c):
+    D = unit(P - c); tree = cKDTree(D); rad = np.linalg.norm(P - c, axis=1)
+
+    def at(U):
+        d, i = tree.query(unit(U), k=6)
+        w = 1 / np.maximum(d, 1e-6); w /= w.sum(1, keepdims=True)
+        r = (rad[i] * w).sum(1); nn = unit((N[i] * w[..., None]).sum(1))
+        return c + unit(U) * r[:, None], nn
+    return at
+
+
+def slerp_path(a, b, step):
+    """Directions along the great arc from a to b (unit vectors), about `step` apart (radians)."""
+    ang = np.arccos(np.clip((a * b).sum(), -1, 1)); m = max(int(np.ceil(ang / step)), 1)
+    t = np.linspace(0, 1, m + 1)
+    if ang < 1e-6:
+        return np.repeat(a[None], len(t), 0)
+    s = np.sin(ang)
+    return (np.sin((1 - t) * ang)[:, None] * a + np.sin(t * ang)[:, None] * b) / s
+
+
+def ear_depth_fn(ears):
+    trees = [(Pe, Ne, cKDTree(Pe)) for Pe, Ne in ears]
+
+    def depth(X):
+        out = -np.ones(len(X))
+        for Pe, Ne, t in trees:
+            d, i = t.query(X); dep = ((Pe[i] - X) * Ne[i]).sum(1)
+            out = np.where(d < 15 * MM, np.maximum(out, dep), out)
+        return out
+    return depth
+
+
+def stage_paths(P, N, ears, G, total, T, exits):
+    c, Tc, ax, r_b = T['c'], T['Tc'], T['axis'], T['r_b']
+    at = skin_lookup(P, N, c); depth = ear_depth_fn(ears)
+    R = np.array([g[0] for g in G]); Ls = np.array([np.linalg.norm(np.diff(g, axis=0), axis=1).sum() for g in G])
+    # each hair's place on the band: its bearing round the axis kept (order), depth by how far it travels (outer = further)
+    e1 = unit(np.cross(ax, [1.0, 0, 0])); e2 = np.cross(ax, e1)
+    v = R - Tc; bear = np.arctan2(v @ e2, v @ e1)
+    far = np.linalg.norm(R - Tc, axis=1); q = (np.argsort(np.argsort(far)) + 0.5) / len(far)
+    ringR = r_b * np.sqrt(0.15 + 0.85 * q)
+    ring = Tc + ringR[:, None] * (np.cos(bear)[:, None] * e1 + np.sin(bear)[:, None] * e2)
+    # the band pushes in on the skin side: the ring point is never closer to the skin than CLEAR (handled by the settle)
+    bases, gl, c2 = arc_lines(P, R, T['T0'], c, at, depth)
+    wps = [(depth(b) > -EAR_CLEAR_MM * MM - 2 * MM).any() or None for b in bases]
+    # skin points, arc length so far, and the stack over each
+    Sk, Nk, sl = [], [], []
+    for i, S in enumerate(bases):
+        # the scalp line stops where the handover into the band starts (RING_MM outside the band's radius): every arc
+        # ends at the band's skin point, so counting the stack up to it piled all 2,014 guides into one disc (v4's hump)
+        far_ = np.linalg.norm(S - Tc, axis=1) > r_b + RING_MM * MM
+        k = len(S) if far_.all() else max(int(np.argmin(far_)), 2)
+        S = S[:k]
+        _, nn = at(S - c)
+        Sk.append(S); Nk.append(nn)
+        sl.append(np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))])
+    hpg = total / len(G); a_hair = np.pi * (SHAFT_MM / 2) ** 2           # mm^2
+    allP = np.concatenate(Sk); allS = np.concatenate(sl); allL = np.concatenate([np.full(len(s), s[-1]) for s in sl])
+    dseg = STEP_MM
+    toend = allL - allS                                                  # mm-free: HH left to the band
+    phi = PHI_LOOSE + (PHI_BAND - PHI_LOOSE) * np.clip(1 - (toend + RING_MM * MM) / (PHI_RISE_MM * MM), 0, 1)
+    tree = cKDTree(allP); rho = STACK_RHO_MM * MM
+    H = np.zeros(len(allP)); Htot = np.zeros(len(allP))
+    vol = dseg * hpg * a_hair                                           # mm^3 per neighbour point
+    for c0 in range(0, len(allP), 4000):                                # in chunks: the lists near the band are long
+        nb = tree.query_ball_point(allP[c0:c0 + 4000], rho)
+        for kk, js in enumerate(nb):
+            k = c0 + kk; js = np.asarray(js); den = np.pi * STACK_RHO_MM ** 2 * phi[k]
+            Htot[k] = len(js) * vol / den
+            H[k] = ((allS[js] < allS[k]).sum() + 0.5) * vol / den
+    off = np.r_[0, np.cumsum([len(s) for s in Sk])]
+    lines, meta = [], []
+    for i in range(len(G)):
+        S, nn, s = Sk[i], Nk[i], sl[i]
+        h = H[off[i]:off[i + 1]] * MM                                    # HH
+        Th = max(float(np.median(h[: max(len(h) // 4, 2)])), 0.5 * MM)
+        Lr = 2 * Th / np.tan(np.radians(exits[i]))
+        f = np.where(s < Lr, 1 - (1 - np.minimum(s / max(Lr, 1e-9), 1)) ** 2, 1.0)
+        B = S + nn * (CLEAR_MM * MM + h * f)[:, None]
+        # into the band: cut the scalp line RING_MM before the ring point, cubic Hermite to it along the axis
+        j = len(B) - 1
+        p0 = B[j]; t0 = unit(B[j] - B[j - 1]); p1 = ring[i]
+        Lh = np.linalg.norm(p1 - p0)
+        u = np.linspace(0, 1, max(int(Lh / (STEP_MM * MM)), 3) + 1)[1:, None]
+        hm = ((2 * u ** 3 - 3 * u ** 2 + 1) * p0 + (u ** 3 - 2 * u ** 2 + u) * Lh * t0 + (-2 * u ** 3 + 3 * u ** 2) * p1
+              + (u ** 3 - u ** 2) * Lh * ax)
+        head = np.r_[B[:j + 1], hm]
+        hl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(head, axis=0), axis=1))]
+        rest = Ls[i] - hl[-1]
+        if rest <= 0:                                                    # too short: it ends on the way, not held
+            k = int(np.searchsorted(hl, Ls[i]))
+            lines.append(head[:max(k, 2)]); meta.append(dict(reach=False, hold=hl[min(k, len(hl) - 1)], wp=wps[i] is not None))
+            continue
+        nt = max(int(rest / (5 * MM)), 1)
+        tail = ring[i] + ax * np.linspace(0, rest, nt + 1)[1:, None]
+        lines.append(np.r_[head, tail]); meta.append(dict(reach=True, hold=hl[-1], wp=wps[i] is not None))
+    return lines, meta, dict(H_top=Htot, pole=gl, c2=c2)
+
+
+def arc_lines(P, R, T0, c, at, depth):
+    """Brushed back with tension, a hair lies on the shortest way over the head to the band. Each line is the great arc
+    from its root to the band round a centre c2 halfway between the band's point on the skin and a pole on the face:
+    the pole is then the arcs' one antipode, so every scalp root has a single arc and the arcs fan back from the face
+    like meridians and meet only at the band (the recipe's funnel, step 3: arcs to one point never cross and never turn
+    back). The pole is the front hairline's centre, so the front hair leaves the hairline square to it. Round the skull
+    centre itself the front hairline was antipodal to a nape tie and its arcs went down over the face (v1); geodesic
+    streamlines on the mesh merged into trunks (v3). A line that would go through the ear is lifted over it: moved out
+    from the skull centre until it clears the ear by EAR_CLEAR_MM, the lift smoothed along the line so it drapes."""
+    from scipy.ndimage import gaussian_filter1d
+    # the pole: the front hairline's own centre, so each front hair leaves the hairline square to it, as it is
+    # brushed straight back (round 1's pole at the glabella, 51 mm below the hairline, fanned the front hair apart and
+    # opened a bare line on the midline). The hairline: the front-most root in each 5 degree bearing across the front
+    # (from the skull centre, bearings within 70 degrees of straight ahead); its circle fitted on the sphere round c
+    # (a plane fit: the circle's axis through c is the pole's direction)
+    th = np.degrees(np.arctan2(R[:, 0] - c[0], -(R[:, 1] - c[1])))
+    hl = []
+    for b0 in np.arange(-70, 70, 5):
+        m = (th >= b0) & (th < b0 + 5) & (R[:, 1] < c[1])
+        if m.any():
+            u = unit(R[m] - c); hl.append(R[m][np.argmin(u[:, 2])])
+    hl = np.array(hl); U = unit(hl - c)
+    Uc = U - U.mean(0); ax_ = np.linalg.svd(Uc)[2][2]
+    if (ax_ @ U.mean(0)) < 0:
+        ax_ = -ax_
+    gl, _ = at(ax_[None]); gl = gl[0]
+    c2 = 0.5 * (gl + T0)
+    rad = np.linalg.norm(T0 - c2)
+    out = []
+    for r in R:
+        dirs = slerp_path(unit(r - c2), unit(T0 - c2), STEP_MM * MM / rad)
+        S, _ = at(c2 + dirs * rad - c)
+        dep = depth(S)
+        if (dep > -EAR_CLEAR_MM * MM).any():
+            rr = np.linalg.norm(S - c, axis=1); lift = np.zeros(len(S))
+            for _ in range(60):
+                Sx = c + unit(S - c) * (rr + lift)[:, None]
+                bad = depth(Sx) > -EAR_CLEAR_MM * MM
+                if not bad.any():
+                    break
+                lift[bad] += 1.0 * MM
+            # smoothed and cleared again (as standard_profile.over_ear): a drape over the ear, no wider than it, so
+            # the hair goes back onto the head behind the ear (round 1's wide lift left a shelf behind the ears)
+            k = max(int(EAR_DRAPE_MM / STEP_MM), 1)
+            for _ in range(4):
+                lift = gaussian_filter1d(lift, k / 2)
+                Sx = c + unit(S - c) * (rr + lift)[:, None]
+                bad = depth(Sx) > -EAR_CLEAR_MM * MM
+                if not bad.any():
+                    break
+                for _ in range(30):
+                    lift[bad] += 1.0 * MM
+                    Sx = c + unit(S - c) * (rr + lift)[:, None]
+                    bad = depth(Sx) > -EAR_CLEAR_MM * MM
+                    if not bad.any():
+                        break
+            S = c + unit(S - c) * (rr + lift)[:, None]
+        out.append(S)
+    return out, gl, c2
+
+def gauges(T, lines, meta, ears, P):
+    depth = ear_depth_fn(ears)
+    reach = np.array([m['reach'] for m in meta]); hold = np.array([m['hold'] for m in meta])
+    X = np.concatenate([l[: max(int(np.searchsorted(np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))], m['hold'])), 2)]
+                        for l, m in zip(lines, meta)])
+    tree = cKDTree(P); d, _ = tree.query(X)
+    hh = 219.0
+    return dict(
+        tie=dict(centre_hh=np.round(T['Tc'], 4).tolist(), radius_mm=round(T['r_b'] * hh, 1),
+                 opisthocranion_z_hh=T['z_op'], nape_hairline_z_hh=round(T['z_nape_hair'], 4),
+                 tie_below_occiput_mm=round((T['z_op'] - T['Tc'][2]) * hh, 1),
+                 tie_above_nape_hairline_mm=round((T['Tc'][2] - T['z_nape_hair']) * hh, 1)),
+        guides=len(lines), reach_band=int(reach.sum()), too_short=int((~reach).sum()),
+        over_ear=int(sum(m['wp'] for m in meta)),
+        held_length_mm=np.round(np.percentile(hold * hh, [10, 50, 90]), 1).tolist(),
+        head_part_off_skin_mm=dict(p50=round(float(np.median(d) * hh), 2), p90=round(float(np.percentile(d, 90) * hh), 2),
+                                   min=round(float(d.min() * hh), 2)),
+        inside_ear_points=int((depth(X) > 0).sum()))
+
+
+def draw(P, T, lines, meta, out, quick):
+    import matplotlib
+    matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    views = [('front', 0, 2, 1, False), ('side', 1, 2, 0, False), ('back', 0, 2, 1, True)]
+    if not quick:
+        views.append(('top', 0, 1, 2, False))
+    fig, axs = plt.subplots(1, len(views), figsize=(6 * len(views), 7.5))
+    rng = np.random.default_rng(1)
+    sub = rng.choice(len(lines), min(900, len(lines)), replace=False)
+    for axp, (nm, a, b, dep, flip) in zip(axs, views):
+        sk = P[::7]
+        sgn = -1 if nm == 'front' else 1
+        axp.scatter(sk[:, a] * (-1 if flip else 1), sk[:, b], s=0.3, c='#c9c2b8')
+        for i in sub:
+            l = lines[i]; m = meta[i]
+            hl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+            k = int(np.searchsorted(hl, m['hold']))
+            col = '#2a6fdb' if m['reach'] and not m['wp'] else ('#e08a00' if m['wp'] else '#d6246e')
+            if nm in ('front', 'back'):
+                vis = (l[:, 1] * sgn) > -0.02 if nm == 'back' else l[:, 1] < 0.1
+            else:
+                vis = l[:, 0] > -0.05
+            Lp = np.where(vis[:, None], l, np.nan)
+            axp.plot(Lp[:k + 1, a] * (-1 if flip else 1), Lp[:k + 1, b], lw=0.35, c=col, alpha=0.8)
+            axp.plot(Lp[k:, a] * (-1 if flip else 1), Lp[k:, b], lw=0.35, c='#6b6b6b', alpha=0.5)
+        tc = T['Tc']; axp.scatter([tc[a] * (-1 if flip else 1)], [tc[b]], s=60, c='#00a651', zorder=5)
+        axp.set_aspect('equal'); axp.set_title(nm); axp.set_ylim(-0.9, 1.15)
+    fig.suptitle('Low ponytail lines: blue to the band, orange over the ear, magenta too short, grey tail (Blender hangs it); green the band')
+    fig.tight_layout(); fig.savefig(os.path.join(out, 'pony-lines.png'), dpi=110); plt.close(fig)
+
+
+def draw_tie(T, out):
+    import matplotlib
+    matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    pr = T['profile']; fig, ax = plt.subplots(figsize=(5, 7))
+    ax.plot(pr[:, 1], pr[:, 0], c='#555'); ax.grid(True, lw=0.3)
+    ax.axhline(T['z_op'], c='#2a6fdb', lw=0.8); ax.text(0.2, T['z_op'] + 0.01, 'opisthocranion (occipital prominence)')
+    ax.axhline(T['z_nape_hair'], c='#d6246e', lw=0.8); ax.text(0.2, T['z_nape_hair'] - 0.03, 'nape hairline (lowest midline root)')
+    tc = T['Tc']; ax.add_patch(plt.Circle((tc[1], tc[2]), T['r_b'], fill=False, ec='#00a651', lw=1.5))
+    ax.set_xlabel('y (HH, back +)'); ax.set_ylabel('z (HH)'); ax.set_aspect('equal'); ax.set_title('Back midline and the band')
+    fig.tight_layout(); fig.savefig(os.path.join(out, 'tie-placement.png'), dpi=110); plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('head'); ap.add_argument('settled'); ap.add_argument('groom'); ap.add_argument('out')
+    ap.add_argument('--quick', action='store_true'); ap.add_argument('--cache', default=None)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
+    P, N, ears, G, total = load(a.head, a.settled, a.groom)
+    lines_npz = os.path.join(os.path.dirname(os.path.abspath(a.settled)), 'lines.npz')
+    exits = np.load(lines_npz)['exit'] if os.path.exists(lines_npz) else np.full(len(G), 35.0)
+    hk = SC.arr_key(P, N, *[e[0] for e in ears]); gk = SC.arr_key(np.concatenate(G))
+    T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, SC.src_key(inspect.getsource(stage_tie))),
+                  lambda: stage_tie(P, N, G, total))
+    lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
+                                                     RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM,
+                                                     SC.src_key(inspect.getsource(arc_lines)),
+                                                     SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
+                                                     SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
+                                   lambda: stage_paths(P, N, ears, G, total, T, exits))
+    rep = gauges(T, lines, meta, ears, P)
+    n = np.array([len(l) for l in lines])
+    np.savez_compressed(os.path.join(a.out, 'pony-lines.npz'), P=np.concatenate(lines), n=n,
+                        hold=np.array([m['hold'] for m in meta]), reach=np.array([m['reach'] for m in meta]))
+    draw(P, T, lines, meta, a.out, a.quick); draw_tie(T, a.out)
+    rep['stages'] = SC.report()
+    json.dump(rep, open(os.path.join(a.out, 'pony.json'), 'w'), indent=1)
+    print(json.dumps(rep, indent=1))
+
+
+def to_groom(settled, groom_in, out, pts=46):
+    """The settled lines as a groom for render.py (child hairs, never the guides drawn as rods, for any look
+    judgement: the standard profile's retrospective): each guide resampled to `pts` points evenly by length."""
+    S = np.load(settled); X = S['X'].astype(float); n = S['n']; st = np.r_[0, np.cumsum(n)]
+    Y = np.zeros((len(n), pts, 3))
+    for i in range(len(n)):
+        g = X[st[i]:st[i + 1]]; sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+        t = np.linspace(0, sl[-1], pts)
+        Y[i] = np.c_[[np.interp(t, sl, g[:, k]) for k in range(3)]].T
+    os.makedirs(out, exist_ok=True)
+    np.savez_compressed(os.path.join(out, 'groom.npz'), roots=Y[:, 0], X=Y, total=np.load(groom_in)['total'])
+
+
+def sections(head, settled, out):
+    """Section cuts after the settle: three horizontal cuts through the head part (skin and hair), the midline
+    (sagittal) cut, and the hair's height over the skin along the midline, the numbers in sections.json."""
+    import matplotlib
+    matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    import gzip
+    H = json.load(gzip.open(head)); P = np.array(H['head']['p'], float).reshape(-1, 3)
+    S = np.load(settled); X = S['X'].astype(float); n = S['n']; st = np.r_[0, np.cumsum(n)]
+    segs = [(X[st[i]:st[i + 1] - 1], X[st[i] + 1:st[i + 1]]) for i in range(len(n))]
+    A = np.concatenate([a for a, _ in segs]); B = np.concatenate([b for _, b in segs])
+    tree = cKDTree(P); rep = {}
+    fig, axs = plt.subplots(1, 4, figsize=(22, 6))
+    for ax, z in zip(axs[:3], (0.9, 0.7, 0.5)):
+        sk = P[np.abs(P[:, 2] - z) < 0.004]
+        m = (A[:, 2] - z) * (B[:, 2] - z) < 0
+        t = (z - A[m, 2]) / (B[m, 2] - A[m, 2]); C = A[m] + t[:, None] * (B[m] - A[m])
+        d, _ = tree.query(C)
+        ax.scatter(sk[:, 0], sk[:, 1], s=0.5, c='#888'); ax.scatter(C[:, 0], C[:, 1], s=1.5, c=d * 219, cmap='viridis', vmin=0, vmax=20)
+        ax.set_aspect('equal'); ax.set_title('z %.1f HH: hair over the skin, mm (colour 0-20)' % z)
+        rep['z%.1f' % z] = dict(points=int(len(C)), off_skin_mm_p50_p90_max=np.round(np.percentile(d * 219, [50, 90, 100]), 1).tolist())
+    ax = axs[3]
+    sk = P[np.abs(P[:, 0]) < 0.004]
+    m = (A[:, 0]) * (B[:, 0]) < 0
+    t = -A[m, 0] / (B[m, 0] - A[m, 0]); C = A[m] + t[:, None] * (B[m] - A[m])
+    d, _ = tree.query(C)
+    ax.scatter(sk[:, 1], sk[:, 2], s=0.5, c='#888'); ax.scatter(C[:, 1], C[:, 2], s=1.5, c=d * 219, cmap='viridis', vmin=0, vmax=20)
+    ax.set_aspect('equal'); ax.set_title('midline cut (side): hair over the skin, mm')
+    rep['midline'] = dict(points=int(len(C)), off_skin_mm_p50_p90=np.round(np.percentile(d * 219, [50, 90]), 1).tolist())
+    fig.tight_layout(); fig.savefig(os.path.join(out, 'sections.png'), dpi=100); plt.close(fig)
+    json.dump(rep, open(os.path.join(out, 'sections.json'), 'w'), indent=1)
+    print(json.dumps(rep))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == 'sections':   # low_pony.py sections HEAD.json.gz SETTLED.npz OUT_DIR
+        sections(*sys.argv[2:5]); sys.exit()
+    if len(sys.argv) > 1 and sys.argv[1] == 'groom':      # low_pony.py groom SETTLED.npz STANDARD_GROOM.npz OUT_DIR
+        to_groom(*sys.argv[2:5])
+    else:
+        main()

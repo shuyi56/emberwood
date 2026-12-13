@@ -1,0 +1,66 @@
+# A low ponytail from the standard hair, in Blender
+
+John, 2026-12-13: "begin a thread on pulling back hair and how to do it on blender, use the standard hair as the base",
+then "begin with a simple low ponytail". This is the method, written so it repeats. It starts from the accepted
+standard profile (`docs/hair/standard-profile.md` section 6) and changes only where the hair goes. Every guide keeps its
+root, its exit angle and its length.
+
+## How a stylist does it, and the stage that does each step
+
+| Step (stylist) | Rule and source | Here |
+| --- | --- | --- |
+| Place the tie | A low ponytail is secured "at the very nape of the neck" (Patrick Wilson, SheerLuxe, "How to create a sleek, low ponytail"). The nape is "the area at the back of the neck below the occipital bone" (Milady reference points, as open-exam-prep's cosmetology guides quote them) | `low_pony.py` stage `tie`: the back midline profile is measured on the head. The band's lowest point sits on the nape hairline (the lowest midline root), so no nape hair is left below the band |
+| Size of the band | Bundle radius from packing r = sqrt(N a / (pi phi)). Packing is 0.5 in a tight band (`tie_funnel.py`). Goldstein, Warren & Ball 2012 give 0.95 at a hard clamp, and the Warden photo's loose tie read 0.2 | stage `tie`: N = 90,826 hairs (the standard groom), 80 um shaft, giving r = 17 mm |
+| Brush each section back with tension | Patrick Wilson: "keep tension with the brush and your hands" while securing, or the base goes baggy. Under tension a hair lies on the shortest way over the head to where it is held | stage `paths`: each guide follows a great arc from its root to the band (the ponytail recipe's funnel, step 3). Arcs to one point never cross and never turn back |
+| Brushed straight back from the hairline | The front hair leaves the hairline square to it | the arcs are drawn round a pole at the front hairline's own centre (a circle fitted to the front-most roots). The pole lands on the nose tip. The band is the pole's antipode, so the arcs fan back like meridians |
+| Over the ear | The side hair passes over the top of the ear and back onto the head behind it | a line that would enter the ear is moved out from the skull centre until it clears the ear by 4 mm. The lift is smoothed over 12 mm and cleared again (`standard_profile.over_ear`'s method) |
+| Layers | A hair grows out under the hair already brushed over its root, so hair from further away lies on top | height = the hair at that point that has travelled less, by area / packing (recipe step 6). Packing rises from 0.165 (loose, groom.py) to the band's 0.5 over the last 60 mm. The root rises on the standard natural curve h = T(1-(1-s/L)^2), L = 2T/tan(exit). Pulled-back hair is brushed flat, "off base" (Zoltan, eHair College lesson 5), so it has no styled lift |
+| Into the band | (ponytail recipe, step 7) | the scalp line stops 34 mm outside the band's radius. From there a cubic runs into the band, matched in place and direction. Outer hair (from further away) sits at the band's edge and inner hair nearer its centre, each keeping its bearing round the tie |
+| The tail | It hangs from the band | the rest of each hair's length runs straight down the bundle's axis, and Blender hangs it |
+
+## Running it
+
+```
+A=/mnt/project-files/hair-rebuild/standard-profile/blender-head
+python3 tools/hair/low_pony.py $A/head-blender.json.gz $A/accepted/settled.npz $A/accepted/groom.npz OUT --quick
+python3 tools/hair/blender_settle.py OUT/pony-lines.npz HEADMESH BODY OUT/settle --hold-len
+python3 tools/hair/low_pony.py sections $A/head-blender.json.gz OUT/settle/settled.npz OUT/settle
+python3 tools/hair/low_pony.py groom OUT/settle/settled.npz $A/accepted/groom.npz OUT/groom
+python3 tools/hair/render.py $A/head-blender.json.gz OUT/groom OUT/render --children 30000 --size 750
+```
+
+HEADMESH and BODY are the ones the standard settle used: `hair-rebuild/curtain-bangs/headmesh.json.gz` and `body.npz`.
+
+**In Blender** (`blender_settle.py --hold-len`): each strand is held as brushed, from its root to the band, over the
+length that `low_pony.py` writes as `hold`. The tail is a new hair whose root is a tiny surface triangle at the band.
+Blender's Hair Dynamics pins a root's position and its rotation (Pin Positions, Pin Rotation on the curve's first
+point, at the Root Bendiness compliance), so the band clamps both the place and the direction. The skin, the ears and
+the capped body are colliders. The settle is at rest by frame 80 (largest step 0.5 mm) and takes 4.7 min for 2,014
+guides.
+
+Why the head is held and not settled: Hair Dynamics has no hair-on-hair contact (standard profile retrospective). A
+head settled between a pinned root and a pinned band would be pulled onto the skin and lose its layers. Holding the
+brushed head and settling only the tail is the usual Blender split: groom the scalp, simulate what hangs.
+
+Stages are cached on their own inputs (`stage_cache`): the tie (0 s), the paths (11 s), the settle (cached by
+`blender_settle`'s own key). The render is the slow step (about 12 min at 30,000 children, 750 px).
+
+## Rounds
+
+| Round | Change | Result |
+| --- | --- | --- |
+| lines v1 | great arcs round the skull centre | the front hairline is antipodal to a nape tie, so its arcs went down over the face |
+| lines v3 | geodesic streamlines on the skin mesh (Dijkstra) | the streamlines merged into trunks along ridges, and the stack piled 60 mm |
+| lines v4 | arcs round a centre halfway between the glabella and the band | a clean fan, but every arc ended at one skin point, so the stack counted all 2,014 guides in one disc (a hump at the band) |
+| v5 (round 1, settled and rendered) | scalp line stopped where the handover starts | reads as a low ponytail; 2,011 of 2,014 reach the band. Faults: a bare line on the front midline (the glabella pole, 51 mm below the hairline, fanned the front hair apart) and a shelf behind the ears (a 25 mm max-filtered lift kept the hair off the head) |
+| v6 (round 2) | pole at the front hairline's centre; drape only as wide as the ear | see below |
+
+## Known, open
+
+- **The tail is a thin rope the width of the band.** It needs volume: in real hair the tail swells below the band
+  (the ponytail shape equation, Goldstein, Warren & Ball 2012, Pi0 0.85, R* from a photo). Blender's Hair Dynamics
+  has no hair-on-hair contact, so a settled tail cannot swell by itself. Options: lay the envelope into the tail's
+  rest shape before the settle (the recipe's free-fall step 8), or add contact.
+- **No band object** is modelled yet. The hair dives into a 17 mm ring.
+- **No reference photo of a low ponytail** was measured. The tie is placed by the stylists' rules on our own head.
+  Measure a photo with refmeasure when John picks a look.
