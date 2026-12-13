@@ -246,8 +246,11 @@ def main():
         outv = oh * (1 - wt) + o_tail * wt; outv /= np.maximum(np.linalg.norm(outv, axis=1, keepdims=True), 1e-9)
         # depth: the hair over each point, along "out"
         import hair_depth as HDp
-        dsh, drep = SC.cached(cache, 'depth', (SC.arr_key(P, counts, outv), bake, SC.module_key(HDp)),
-                              lambda: HDp.shade(P, counts, outv, bake))
+        # (PONY_DEPTH=beer: the Beer-Lambert bake, hair_depth.shade_beer, John 2026-12-13 "give depth proper
+        # information so [the roots] don't look flat"; the calibrated shade() stays the default)
+        beer = os.environ.get('PONY_DEPTH') == 'beer'
+        dsh, drep = SC.cached(cache, 'depth-beer' if beer else 'depth', (SC.arr_key(P, counts, outv), bake, SC.module_key(HDp)),
+                              (lambda: HDp.shade_beer(P, counts, outv, bake)) if beer else (lambda: HDp.shade(P, counts, outv, bake)))
         print('depth', drep)
         # light through the hair
         import hair_light as HL

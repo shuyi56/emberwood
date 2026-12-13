@@ -356,3 +356,25 @@ child's fine wiggle (0.22 mm rms) changed nothing (10.0 against 9.5 / 255) and w
 
 Regrown at real root density (42,082 hairs, about 160 / cm2, Lin & Sinclair 2020): saturation under the band 0.41 to
 0.48, the hairline above the ear unchanged (0.29 to 0.30). John: "no difference, revert". The pony stays at 20,109.
+
+## Roots that rise, and depth from the hair over them (2026-12-13)
+
+John: "fix the problems with how you shade how roots rise. How do you give depth proper information so they don't look
+flat". Measured first, on 400 front strands:
+- The roots left the scalp at a median of 3.9 degrees (p10 −2, p90 10) and stood 0.13 mm off it 2 mm along.
+- Measured anatomy: 10-20 degrees at the frontal hairline (Ramesh et al. mean 17.4), 10-15 at the frontotemporal
+  angle, 5-10 at the temples, 30-45 mid-scalp.
+- The depth bake was flat along each root: 0.91 at the root and 0.91 at 20 mm. Its probes started 2.5 mm out and it
+  smoothed over 8 mm, against a layer 0.9-2.2 mm thick.
+
+What changed:
+1. `tools/hair/root_lift.py`: each root leaves the scalp at its region's angle, eased to mid-scalp over the 10 mm
+   hairline transition zone. It lies over by `BEND_MM` 4 (EXPERIMENTAL). The hair past it is lifted by the rise of the
+   roots under it, and segment lengths are kept. After the lift, front exit angles are 13.0 median (target 14.4) and
+   heights off the scalp are 0.45 / 0.67 / 0.91 mm at 2 / 5 / 12 mm (were 0.13 / 0.28 / 0.58).
+   `python3 tools/hair/root_lift.py joint.npz lift.npz --report rep.json`.
+2. `hair_depth.shade_beer` (`PONY_DEPTH=beer` in pony_creator_asset.py): T = exp(−tau). Tau is hair length per volume
+   × the real hair width, read in 0.75 mm spheres from the point outward and smoothed 2 mm along the strand. The front
+   root shade is now 0.44 at the root, 0.49 at 2 mm and 0.53 at 10 mm (was 0.91 throughout). The older calibrated
+   `shade()` stays the default for other styles.
+Outputs: /mnt/project-files/hair-rebuild/low-ponytail/round19-root-lift/.

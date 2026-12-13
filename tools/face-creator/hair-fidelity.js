@@ -253,7 +253,7 @@ const LOD_SPREAD = STRAND_LOD, LOD_SIGMA2 = 0.0049;
 // hair to hold that box. The coverage layer keeps its own share (it stands for the hair under the drawn strands, drawn
 // solid before): its old keep-or-drop amount becomes its alpha. On only for looks with subpixel strands.
 const OIT = true, OIT_LAYERS_MM = [1, 2.5, 5.5, 11.5], OIT_LAYER = 5;
-const OIT_U = { mode: { value: 0 }, tOp: { value: null }, tFront: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tTau: { value: null }, edges: { value: [1, 2, 3, 4] }, tm: { value: 0 }, solid: { value: 0 } };
+const OIT_U = { mode: { value: 0 }, tOp: { value: null }, tFront: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tTau: { value: null }, edges: { value: [1, 2, 3, 4] }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 } };
 // Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
 // stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
 // the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
@@ -513,7 +513,12 @@ function buildStyle(asset, tone, creatorMat) {
     // (look.sleek_tone, sleek_twist, sleek_lane with strands.sleek, per point: combed flat on the head, neighbouring
     // hairs share a tone and a highlight, so the strand's own tone and twist are calmed there and its lane's tone raised)
     const toneS = (1 - sTone + 2 * sTone * rnd()) * (1 + 2 * cTone * tc0), toneL = 1 + 2 * lTone * tl0, twist = (2 * rnd() - 1) * sTwist;
-    const fineR = rnd(), fine = mid ? FUZZ_W * (lk.mid_w === undefined ? MID_W : lk.mid_w) : fineR < FINE_SHARE ? FINE_W : FUZZ_W;
+    // look.front_density (EXPERIMENTAL, John 2026-12-13 "double the density of hair at the front"): a strand rooted in
+    // front of the skull's centre (the coronal plane through CENTRE) stands for this many hairs, eased in over the 15 mm
+    // ahead of that plane. Under the coverage renderer a strand's coverage is its width, so this draws the front at that
+    // density without regrowing the groom (the 42k regrow read the same at the hairline).
+    const fd = lk.front_density ? 1 + (lk.front_density - 1) * sstep((P[3 * k + 2] - CENTRE[2]) * HEAD_MM / HH / 15) : 1;
+    const fineR = rnd(), fine = fd * (mid ? FUZZ_W * (lk.mid_w === undefined ? MID_W : lk.mid_w) : fineR < FINE_SHARE ? FINE_W : FUZZ_W);
     for (let j = 0, sj = 0; j < c; j++) {
       const q = k + j, a0 = k + Math.max(0, j - 1), a1 = k + Math.min(c - 1, j + 1), t = j / (c - 1);
       if (j) sj += Math.hypot(P[3 * q] - P[3 * q - 3], P[3 * q + 1] - P[3 * q - 2], P[3 * q + 2] - P[3 * q - 1]);
@@ -574,8 +579,8 @@ function buildStyle(asset, tone, creatorMat) {
   const hueGLSL = 'diffuseColor.rgb / max( max( diffuseColor.r, diffuseColor.g ), 0.001 )';
   const glintCol = look.glint_hue === undefined ? 'vec3( 1.0, 0.97, 0.92 )' : 'mix( vec3( 1.0 ), ' + hueGLSL + ', ' + look.glint_hue.toFixed(3) + ' )';
   const compile = cover => sh => {
-    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.tFront = OIT_U.tFront; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tTau = OIT_U.tTau; sh.uniforms.oitEdge = OIT_U.edges; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
-    sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\nuniform float uOit;\nvarying float vTpx;\n' +
+    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.tFront = OIT_U.tFront; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tTau = OIT_U.tTau; sh.uniforms.oitEdge = OIT_U.edges; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.oitFlat = OIT_U.flat; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
+    sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\nuniform float uOit;\nuniform float oitFlat;\nvarying float vTpx;\n' +
       'attribute float strandNC;\nvarying float vNC;\nattribute vec2 strandOcc;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nattribute vec4 strandLight;\nvarying vec4 vLight;\nvarying float vSide;\nattribute float strandArc;\nvarying float vArc;\nattribute float strandTier;\nvarying float vTier;\nvarying float vTip;\nattribute float strandIso;\nvarying float vIso;\nvarying float vThin;\n' +
       sh.vertexShader.replace('#include <project_vertex>', [
         'vec4 mvPosition = modelViewMatrix * vec4( transformed - ( coverIn + floor( strandTier + 0.01 ) * ' + (MID_IN * HH / HEAD_MM).toFixed(5) + ' ) * normal, 1.0 );',
@@ -589,7 +594,7 @@ function buildStyle(asset, tone, creatorMat) {
         // there, across the strand and square to the head's normal, not to face the camera. Facing the camera, a
         // strand running back over the crown narrows to a point where it heads away from the eye (END_ON), and from
         // the front the combed top read as a brush of pointed bristles: John, 2026-12-01, "everything is wrong".)
-        'float skf = ' + (look.sleek_flat || 0).toFixed(3) + ' * strandSleek;',
+        'float skf = ' + (look.sleek_flat || 0).toFixed(3) + ' * strandSleek * oitFlat;',
         'if ( skf > 0.001 ) { vec3 sdn = cross( tv, normalize( transformedNormal ) ); sdn /= max( length( sdn ), 1e-4 );',
         '  sd = normalize( mix( sd * ( dot( sd, sdn ) < 0.0 ? -1.0 : 1.0 ), sdn, skf ) ); sdl = mix( sdl, 1.0, skf ); }',
         'float wTrue = strandW * coverW * smoothstep( 0.0, ' + END_ON.toFixed(2) + ', sdl ), wPx = -mvPosition.z * pxWorld;',
@@ -619,7 +624,7 @@ function buildStyle(asset, tone, creatorMat) {
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
         (cover ? '\t  diffuseColor.rgb *= ' + COVER_DARK.toFixed(3) + ';\n\t  if ( vNC > 0.5 ) discard;\n' + dith('min( 1.6 * ( 1.0 - vSide * vSide ), 1.0 - smoothstep( ' + COVER_END.toFixed(3) + ', 0.98, vTip ) ) * ( 1.0 - smoothstep( 0.15, 0.6, vIso ) )', 'hn') + ' }' :
           '\t  diffuseColor.rgb *= 1.0 + ' + LOOSE_LIFT.toFixed(3) + ' * vIso * ( 1.0 - ' + (look.sleek_iso || 0).toFixed(3) + ' * vSleek );\n' + dith('( vTier < 0.5 ? mix( fz, 1.0, ' + (look.sleek_solid || 0).toFixed(3) + ' * vSleek ) : 1.0 )', 'hn') +
-          (look.subpixel ? (A2C ? '\t}' : STRAND_LOD ? '\t  if ( oitSolid > 0.5 ) oA = 1.0;\n\t  if ( uOit < 0.5 && oitSolid < 0.5 && max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( vStrandOcc.y * 7.137 + 0.618 ) + ( hn - 0.5 ) * ' + STRAND_LOD_SOFT.toFixed(3) + ' ) discard; }'
+          (look.subpixel ? (A2C ? '\t}' : STRAND_LOD ? '\t  if ( oitSolid > 0.5 && oitSolid < 1.5 ) oA = 1.0;\n\t  if ( uOit < 0.5 && ( oitSolid < 0.5 || oitSolid > 1.5 ) && max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( vStrandOcc.y * 7.137 + 0.618 ) + ( hn - 0.5 ) * ' + STRAND_LOD_SOFT.toFixed(3) + ' ) discard; }'
               : '\t  if ( uOit < 0.5 && max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }')
             : dith('mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso )', 'fract( hn + 0.618 )') + ' }')))
       // (look.view_side: hair seen from its inner side, the back hair behind the neck seen from the front, has an
@@ -673,6 +678,7 @@ function buildStyle(asset, tone, creatorMat) {
         '#include <opaque_fragment>'].join('\n') +
         // the coverage renderer's passes: 1 accumulate (premultiplied colour x weight, and the weight), 2 what shows
         // through (multiplied down by 1 - a), 3 the front depth; every pass drops what lies behind the head and body
+        '\n\tif ( oitSolid > 1.5 && uOit < 0.5 ) gl_FragColor = vec4( 0.0, 1.0, 0.0, 1.0 );\n' +
         '\n\t{ vec2 oUv = gl_FragCoord.xy / oitRes; float oZ = vViewPosition.z;\n' +
         '\t  if ( uOit > 0.5 ) { if ( oZ > -perspectiveDepthToViewZ( texture2D( tOp, oUv ).r, oitNear, oitFar ) + 0.002 ) discard;\n' +
         '\t    float oD = max( 0.0, oZ + perspectiveDepthToViewZ( texture2D( tFront, oUv ).r, oitNear, oitFar ) );\n' +
@@ -947,10 +953,10 @@ function start(fc) {
       mat.blendDst = mat.blendDstAlpha = m !== 2 ? THREE.OneFactor : THREE.OneMinusSrcColorFactor;
       mat.depthTest = mat.depthWrite = m === 0 || m === 3; mat.colorWrite = m !== 3; });
     R.render = (sc, cam) => {
-      OIT_U.solid.value = window.__oitSolid || 0;
-      const b = sc === scene && R.getRenderTarget() === null && oitOn && mode === 'strands' && built[fc.P.hairStyle];
+      OIT_U.solid.value = window.__oitSolid || 0; OIT_U.flat.value = window.__oitFlat === undefined ? 1 : window.__oitFlat;
+      const b = sc === scene && mode === 'strands' && built[fc.P.hairStyle];
       const st = b && b.parts.strands, cv = st && st.children[0];
-      if (!st || !st.visible || !b.oit) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
+      if (!st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
       // (the strands go on their own layer: the camera's draw of the scene leaves them out, the lamps' shadow cameras
       // keep them, so their shadow on the neck and face stays)
       st.layers.set(OIT_LAYER); cv.layers.set(OIT_LAYER);
@@ -963,7 +969,7 @@ function start(fc) {
       cam.layers.set(OIT_LAYER);
       OIT_U.tOp.value = T.op.depthTexture; OIT_U.tFront.value = T.front.depthTexture; OIT_U.res.value = [size.x, size.y];
       OIT_U.tm.value = R.toneMapping === THREE.ACESFilmicToneMapping ? 1 : R.toneMapping === THREE.AgXToneMapping ? 2 : 0; quad.material.toneMapped = !OIT_U.tm.value;
-      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.edges.value = OIT_LAYERS_MM.map(e => e * HH / HEAD_MM * sc.scale.x);
+      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.edges.value = (window.__oitEdges || OIT_LAYERS_MM).map(e => e * HH / HEAD_MM * sc.scale.x);
       const mats = [st.material, cv.material];
       const pass = (m, t, c, a) => { setPass(mats, m); OIT_U.mode.value = m; R.setRenderTarget(t); R.setClearColor(c, a); orig(sc, cam); };
       OIT_U.tFront.value = null; pass(3, T.front, 0x000000, 0); OIT_U.tFront.value = T.front.depthTexture;   // 3. the hair's front depth
