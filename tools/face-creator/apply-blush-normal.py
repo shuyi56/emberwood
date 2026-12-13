@@ -36,6 +36,12 @@ Measured on the Warden (blush_ramp_sheet.py, /mnt/project-files/blush-blend/ramp
 gone (L* plateau 76.3 to 75.4 at the lid), the a* fade from apple to lid runs over about 35 px instead of 30, the nose's
 side wall stays clear, and the slider now has range (a* peak 15.1 at blush 1.4 before, 19.8 after).
 
+5. John 2026-12-13: "end the blush early, you are blushing below the nose". Blush is placed on the apple and blended up
+   and out along the cheekbone toward the temple, staying above the bottom of the nose (the standard placement in makeup
+   guides). The blush and the cheek flush are now one oval each, centred up on the apple (X 0.19, Z 0.40 to 0.41), its long
+   axis 25 degrees up and out (sigma 0.095 to 0.11) and its short axis down and in (0.042 to 0.05), in place of the level
+   X-by-Z Gaussians. A level cut (tried first) left a straight line; the oval ends on a curve along the bone.
+
 P.blushForm 0 gives the old paint exactly (for before and after); 1, the default, the new one.
     python3 apply-blush-normal.py face-creator.html     (idempotent; anchored; writes nothing if an anchor is missing)
 """
@@ -107,6 +113,8 @@ function blushNormalAt(BN, x, y, out) {      // (bilinear, texture pixel -> grid
 
 edits = [
     ("function paintFace(eyes, geoVersion) {", FN + "function paintFace(eyes, geoVersion) {\n"
+     "  // (@@BLUSH_NORMAL@@: the cheek colour's footprint, an oval on the apple angled 25 degrees up and out along the cheekbone)\n"
+     "  function cheekEll(cx, cz, sMaj, sMin) { var ax = Math.abs(X) - cx, az = Z - cz, ca = 0.906, sa = 0.423, u = ax * ca + az * sa, v = -ax * sa + az * ca; return Math.exp(-(u * u) / (sMaj * sMaj) - (v * v) / (sMin * sMin)); }\n"
      "  var BN = P.blushForm > 0 ? blushNormals(geoVersion) : null, bnV = [0, 0, 1], bnK = Math.LN2 / (1 - Math.cos((P.blushSpread || 38) * Math.PI / 180));      // (@@BLUSH_NORMAL@@)\n"
      "  if (BN && !BN.ok) BN = null;"),
     ("    var zBl = zg(0.375, 0.055),",
@@ -117,10 +125,10 @@ edits = [
      "      var hiN = front;\n"
      "      if (BN) { blushNormalAt(BN, x, y, bnV); var dA = X < 0 ? BN.dL : BN.dR, hA = X < 0 ? BN.hL : BN.hR; cheekN = lerp(front, Math.exp(bnK * (bnV[0] * dA[0] + bnV[1] * dA[1] + bnV[2] * dA[2] - 1)), P.blushForm);\n"
      "        hiN = lerp(front, Math.exp(bnK * (bnV[0] * hA[0] + bnV[1] * hA[1] + bnV[2] * hA[2] - 1)), P.blushForm); }\n"
-     "      var flush = (BN ? 0.95 * (gFl[x] + gFr[x]) * zFlF * cheekN : 0) + front * ((BN ? 0 : 0.95 * (gFl[x] + gFr[x]) * zFl) + 0.8 * gNose[x] * zNose"),
+     "      var flush = (BN ? 0.95 * cheekEll(0.19, 0.40, 0.11, 0.05) * cheekN : 0) + front * ((BN ? 0 : 0.95 * (gFl[x] + gFr[x]) * zFl) + 0.8 * gNose[x] * zNose"),
     ("      if (P.blush > 0) { t = clamp(0.55 * P.blush * front * (gBl[x] + gBr[x]) * zBl, 0, 1); r0 += (blushC[0] - r0) * t; g0 += (blushC[1] - g0) * t; b0_ += (blushC[2] - b0_) * t; }",
      "      if (P.blush > 0 && BN) {      // (@@BLUSH_NORMAL@@: a pigment film, Beer-Lambert per channel, weighted by the form)\n"
-     "        t = clamp(0.42 * P.blush * cheekN * (gBl[x] + gBr[x]) * zBlF, 0, 1);      // (0.42, not the paint-over's 0.55: the film is stronger per unit (ln(blush/skin) against blush/skin - 1), so the Warden's default lands near her old peak)\n"
+     "        t = clamp(0.42 * P.blush * cheekN * cheekEll(0.19, 0.41, 0.095, 0.042), 0, 1);      // (0.42, not the paint-over's 0.55: the film is stronger per unit (ln(blush/skin) against blush/skin - 1), so the Warden's default lands near her old peak)\n"
      "        r0 *= Math.pow(clamp(blushC[0] / base[0], 0.05, 1.2), t); g0 *= Math.pow(clamp(blushC[1] / base[1], 0.05, 1.2), t); b0_ *= Math.pow(clamp(blushC[2] / base[2], 0.05, 1.2), t);\n"
      "      } else if (P.blush > 0) { t = clamp(0.55 * P.blush * front * (gBl[x] + gBr[x]) * zBl, 0, 1); r0 += (blushC[0] - r0) * t; g0 += (blushC[1] - g0) * t; b0_ += (blushC[2] - b0_) * t; }"),
     ("        hiAmt = clamp(P.highlight * front * ((gHl[x] + gHr[x]) * zH + 0.7 * gHn[x] * zHn * sm(0.38, 0.44, Z) + 0.6 * gHb[x] * zHb), 0, 1);",

@@ -3202,6 +3202,8 @@ function blushNormalAt(BN, x, y, out) {      // (bilinear, texture pixel -> grid
   var L = Math.hypot(out[0], out[1], out[2]) || 1; out[0] /= L; out[1] /= L; out[2] /= L; return out;
 }
 function paintFace(eyes, geoVersion) {
+  // (@@BLUSH_NORMAL@@: the cheek colour's footprint, an oval on the apple angled 25 degrees up and out along the cheekbone)
+  function cheekEll(cx, cz, sMaj, sMin) { var ax = Math.abs(X) - cx, az = Z - cz, ca = 0.906, sa = 0.423, u = ax * ca + az * sa, v = -ax * sa + az * ca; return Math.exp(-(u * u) / (sMaj * sMaj) - (v * v) / (sMin * sMin)); }
   var BN = P.blushForm > 0 ? blushNormals(geoVersion) : null, bnV = [0, 0, 1], bnK = Math.LN2 / (1 - Math.cos((P.blushSpread || 38) * Math.PI / 180));      // (@@BLUSH_NORMAL@@)
   if (BN && !BN.ok) BN = null;
   var F = FIELDS, d = faceImg.data, base = hex(P.skinTone), b0 = [207, 159, 132], rt = ratio(b0, base);
@@ -3238,7 +3240,7 @@ function paintFace(eyes, geoVersion) {
       var hiN = front;
       if (BN) { blushNormalAt(BN, x, y, bnV); var dA = X < 0 ? BN.dL : BN.dR, hA = X < 0 ? BN.hL : BN.hR; cheekN = lerp(front, Math.exp(bnK * (bnV[0] * dA[0] + bnV[1] * dA[1] + bnV[2] * dA[2] - 1)), P.blushForm);
         hiN = lerp(front, Math.exp(bnK * (bnV[0] * hA[0] + bnV[1] * hA[1] + bnV[2] * hA[2] - 1)), P.blushForm); }
-      var flush = (BN ? 0.95 * (gFl[x] + gFr[x]) * zFlF * cheekN : 0) + front * ((BN ? 0 : 0.95 * (gFl[x] + gFr[x]) * zFl) + 0.8 * gNose[x] * zNose + 0.35 * gChin[x] * zChin + 0.3 * gBrow[x] * zBrow);
+      var flush = (BN ? 0.95 * cheekEll(0.19, 0.40, 0.11, 0.05) * cheekN : 0) + front * ((BN ? 0 : 0.95 * (gFl[x] + gFr[x]) * zFl) + 0.8 * gNose[x] * zNose + 0.35 * gChin[x] * zChin + 0.3 * gBrow[x] * zBrow);
       // fair skin: the forehead carries the blood's pink too (thin skin over bone, most in the middle and at the
       // temples), so it does not sit plain white above a flushed face
       // fair skin: the nose is one of the reddest parts of the face (the tip and the wings over their cartilage,
@@ -3277,7 +3279,7 @@ function paintFace(eyes, geoVersion) {
         r0 += (fcr - r0) * t; g0 += (fcg - g0) * t; b0_ += (fcb - b0_) * t;
       }
       if (P.blush > 0 && BN) {      // (@@BLUSH_NORMAL@@: a pigment film, Beer-Lambert per channel, weighted by the form)
-        t = clamp(0.42 * P.blush * cheekN * (gBl[x] + gBr[x]) * zBlF, 0, 1);      // (0.42, not the paint-over's 0.55: the film is stronger per unit (ln(blush/skin) against blush/skin - 1), so the Warden's default lands near her old peak)
+        t = clamp(0.42 * P.blush * cheekN * cheekEll(0.19, 0.41, 0.095, 0.042), 0, 1);      // (0.42, not the paint-over's 0.55: the film is stronger per unit (ln(blush/skin) against blush/skin - 1), so the Warden's default lands near her old peak)
         r0 *= Math.pow(clamp(blushC[0] / base[0], 0.05, 1.2), t); g0 *= Math.pow(clamp(blushC[1] / base[1], 0.05, 1.2), t); b0_ *= Math.pow(clamp(blushC[2] / base[2], 0.05, 1.2), t);
       } else if (P.blush > 0) { t = clamp(0.55 * P.blush * front * (gBl[x] + gBr[x]) * zBl, 0, 1); r0 += (blushC[0] - r0) * t; g0 += (blushC[1] - g0) * t; b0_ += (blushC[2] - b0_) * t; }
       var hiAmt = 0;
