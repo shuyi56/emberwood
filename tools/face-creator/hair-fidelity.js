@@ -208,6 +208,66 @@ function cardAttributes(P, UV, AO) {
 // vThin = true width / pixel, so many hairs over a pixel average to their real coverage, as Blender's samples do.
 // The coverage layer stays solid: it stands for the hair under the drawn strands. Shots taken at 2x and scaled down (creator_shots.cjs SCALE=2) to average the dither. SUBPX_MIN: DRAFT floor.
 const SUBPX_MIN = 0.08;
+// Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
+// stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
+// the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
+// root offset (interp.d) is added, fading out (smoothstep) over interp.fade of the length. The per-point bakes (ao,
+// light, iso) are blended with the same weights.
+function expandInterp(S) {
+  const I = S.interp, cnt = new Uint16Array(bytes(S.counts)), pos = new Int16Array(bytes(S.pos)), K = I.k;
+  const per = { ao: 1, light: 4, iso: 1 }, src = {};
+  for (const k in per) if (S[k]) src[k] = new Uint8Array(bytes(S[k]));
+  const g = new Uint16Array(bytes(I.g)), w = new Uint8Array(bytes(I.w)), dl = new Int16Array(bytes(I.d));
+  const ns = cnt.length, off = new Uint32Array(ns + 1);
+  for (let i = 0; i < ns; i++) off[i + 1] = off[i] + cnt[i];
+  const arc = new Float32Array(off[ns]);
+  for (let i = 0; i < ns; i++) {
+    let L = 0; const a = off[i]; arc[a] = 0;
+    for (let j = a + 1; j < off[i + 1]; j++) { L += Math.hypot(pos[3 * j] - pos[3 * j - 3], pos[3 * j + 1] - pos[3 * j - 2], pos[3 * j + 2] - pos[3 * j - 1]); arc[j] = L; }
+    for (let j = a; j < off[i + 1]; j++) arc[j] /= L || 1;
+  }
+  let tot = off[ns]; for (let c = 0; c < I.n; c++) tot += cnt[g[K * c]];
+  const nC = new Uint16Array(ns + I.n), nP = new Int16Array(3 * tot), out = {};
+  for (const k in src) out[k] = new Uint8Array(per[k] * tot);
+  let q = 0, si = 0;
+  const copy = i => { const a = off[i], b = off[i + 1]; nC[si++] = b - a; nP.set(pos.subarray(3 * a, 3 * b), 3 * q);
+    for (const k in src) out[k].set(src[k].subarray(per[k] * a, per[k] * b), per[k] * q); q += b - a; };
+  for (let i = 0; i < I.at; i++) copy(i);
+  const at = (i, t) => { let lo = off[i], hi = off[i + 1] - 1; if (t <= 0) return [lo, lo, 0]; if (t >= 1) return [hi, hi, 0];
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arc[m] <= t) lo = m; else hi = m; }
+    return [lo, hi, (t - arc[lo]) / Math.max(arc[hi] - arc[lo], 1e-9)]; };
+  const wig = I.wig || 0, glen = new Float32Array(ns);
+  for (let i = 0; i < ns; i++) { let L = 0; for (let j = off[i] + 1; j < off[i + 1]; j++) L += Math.hypot(pos[3 * j] - pos[3 * j - 3], pos[3 * j + 1] - pos[3 * j - 2], pos[3 * j + 2] - pos[3 * j - 1]); glen[i] = L; }
+  const hsh = (a, b, d) => { let h = (a * 374761393 + b * 668265263 + d * 2246822519) >>> 0; h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; return ((h ^ (h >>> 16)) >>> 0) / 2147483648 - 1; };
+  const acc = new Float32Array(3), accA = {}; for (const k in src) accA[k] = new Float32Array(per[k]);
+  for (let c = 0; c < I.n; c++) {
+    const g0 = g[K * c]; let ws = 0; for (let k = 0; k < K; k++) ws += w[K * c + k]; ws = ws || 1;
+    const n0 = cnt[g0]; nC[si++] = n0;
+    let w2 = 0; for (let k = 0; k < K; k++) w2 += (w[K * c + k] / ws) ** 2;
+    const wamp = wig * Math.sqrt(Math.max(0, 1 - w2)) * 1.732, wl = glen[g0] / (I.wig_step || 1);   // 1.732: a uniform -1..1 value has rms 1/sqrt(3)
+    for (let j = 0; j < n0; j++) {
+      const t = arc[off[g0] + j]; acc.fill(0); for (const k in src) accA[k].fill(0);
+      for (let k = 0; k < K; k++) {
+        const wk = w[K * c + k] / ws; if (!wk) continue;
+        const [a, b, f] = at(g[K * c + k], t);
+        for (let d = 0; d < 3; d++) acc[d] += wk * (pos[3 * a + d] * (1 - f) + pos[3 * b + d] * f);
+        for (const key in src) { const m = per[key], A = src[key]; for (let d = 0; d < m; d++) accA[key][d] += wk * (A[m * a + d] * (1 - f) + A[m * b + d] * f); }
+      }
+      const u = Math.min(1, t / (I.fade || 0.3)), fd = 1 - u * u * (3 - 2 * u);
+      // the hair's own fine wiggle (interp.wig, q units, measured on the stored hairs): a blend of guides averages
+      // theirs away (by sqrt of the sum of squared weights), and the children read combed and pale against the full
+      // groom. Put back the missing share as smooth noise along the hair (knots every interp.wig_step of arc).
+      if (wig) { const x = t * wl, k0 = Math.floor(x), f = x - k0, sm = f * f * (3 - 2 * f);
+        for (let d = 0; d < 3; d++) { const a0 = hsh(c, k0, d), a1 = hsh(c, k0 + 1, d); acc[d] += wamp * (a0 + (a1 - a0) * sm); } }
+      for (let d = 0; d < 3; d++) nP[3 * q + d] = Math.round(acc[d] + dl[3 * c + d] * fd);
+      for (const key in src) { const m = per[key]; for (let d = 0; d < m; d++) out[key][m * q + d] = Math.round(accA[key][d]); }
+      q++;
+    }
+  }
+  for (let i = I.at; i < ns; i++) copy(i);
+  const r = { counts: nC.buffer, pos: nP.buffer }; for (const k in out) r[k] = out[k].buffer; return r;
+}
+
 function buildStyle(asset, tone, creatorMat) {
   const group = new THREE.Group(), parts = {};
   const col = new THREE.Color(tone);
@@ -331,10 +391,15 @@ function buildStyle(asset, tone, creatorMat) {
   // that many hairs of HAIR_MM side by side, turned to face the camera, and never under a pixel. (As one-pixel lines
   // they covered a ninth of what the hair covers, and seen close the skin and the ear showed through.) Lit like the
   // cards, with normals out from the head; a little lighter or darker strand to strand, dark at the root.
-  const S = asset.strands, cnt = new Uint16Array(bytes(S.counts)), raw = new Int16Array(bytes(S.pos));
+  // strands.interp (optional; tools/hair/pony_creator_asset.py GUIDE_FRAC, John 2026-12-13 "use less strands, interpolate
+  // nearby strands; only reserve the full guide for designated things like frame locks"): the asset stores the guides
+  // and the frame locks in full and each child as up to k guides of its own lock with weights and its root offset;
+  // the children are rebuilt here, before anything else reads the strands, so the rest of the page sees every hair.
+  const S = asset.strands, D = S.interp ? expandInterp(S) : null, B = k => (D && D[k]) || bytes(S[k]);
+  const cnt = new Uint16Array(B('counts')), raw = new Int16Array(B('pos'));
   const pts = new Float32Array(raw.length); for (let i = 0; i < raw.length; i++) pts[i] = raw[i] * S.q;
   const P = toPage(pts, 1), np = P.length / 3;
-  const sAO = S.ao ? new Uint8Array(bytes(S.ao)) : null, sID = S.ids ? new Uint8Array(bytes(S.ids)) : null;
+  const sAO = S.ao ? new Uint8Array(B('ao')) : null, sID = S.ids ? new Uint8Array(bytes(S.ids)) : null;
   // the light through the hair (tools/hair/hair_light.py), when the asset has it: per point, the transmittance toward
   // the key, the rim and the fill, and the ambient, from the hair's own flow and density. It then replaces the AO.
   // which way is out at each point (the head's on the head, the tail's own axis along the tail), when the asset has it
@@ -368,7 +433,7 @@ function buildStyle(asset, tone, creatorMat) {
   const sTier = S.tier ? new Uint8Array(bytes(S.tier)) : null, tierA = new Float32Array(np * 2);
   const sLay = S.layer ? new Uint8Array(bytes(S.layer)) : null;
   const sSleek = S.sleek ? new Uint8Array(bytes(S.sleek)) : tailDerived ? tailDerived.sleek : null, sleekA = new Float32Array(np * 2);   // (look.sleek_solid: combed flat, the hair is a closed sheet, so its ribbons are drawn whole there, not dithered at their edges: seen end-on from the front the dither read as bristles. look.sleek_w: and wider. look.sleek_glint: without the single-hair glints)
-  const sL = S.light ? new Uint8Array(bytes(S.light)) : null, lit = new Float32Array(np * 8).fill(1);
+  const sL = S.light ? new Uint8Array(B('light')) : null, lit = new Float32Array(np * 8).fill(1);
   const wHair = (S.hairs_per_strand || 1) * HAIR_MM * HH / HEAD_MM;
   const pos = new Float32Array(np * 6), tan = new Float32Array(np * 6), nrm = new Float32Array(np * 6);
   const side = new Float32Array(np * 2), wid = new Float32Array(np * 2), vc = new Float32Array(np * 6), idx = [];
@@ -384,7 +449,7 @@ function buildStyle(asset, tone, creatorMat) {
   // hanging beside the face "in" points at the face: the layer lay on the cheek past the top hair, a dark line down
   // each side that changed the face's shape (traced in false colour, John 2026-11-28).
   const sNC = S.nocover ? new Uint8Array(bytes(S.nocover)) : null, ncA = new Float32Array(np * 2);
-  const sIso = S.iso ? new Uint8Array(bytes(S.iso)) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
+  const sIso = S.iso ? new Uint8Array(B('iso')) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
   // strands.dye (per point, optional; tools/hair/hair_dye.py): hand-painted colour, 128 the hair's own tone, 255 fully
   // lifted (look.dye.lift, a gain on the tone per linear channel: balayage), 0 a full lowlight (look.dye.low)
   // (look.strand_tone, lock_tone, clump_tone, twist: this asset's own amounts of the tone and twist variation below. A
