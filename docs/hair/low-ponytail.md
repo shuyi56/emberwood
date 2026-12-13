@@ -190,3 +190,21 @@ midline to +-30 deg (no part: 14.8 mm on the midline). Not the ears (ears off: 1
 
 Open: the packing of hair pulled under tension (PHI_LOOSE 0.165 is combed, loose hair) has no source yet; a denser
 packing for a tight pull would lower the whole layer.
+
+### Merging the head's flow into the tail's (John 2026-12-13: "how do we merge properly ... the beautiful curves implied by inner hair")
+
+Gauge: `tools/hair/pony_joint_gauge.py LINES SETTLED OUT.png` (turning per step and the angle to the axis along every
+strand, from 80 mm above the band to 60 mm below; order across the band). On the rod hang of the evened lines:
+the head closes on the axis from -31 deg to 0 over 80 mm at 1 to 3 deg a step; the tail opens to +16 deg (median)
+inside 8 mm, 9.5 deg of it on one node, then runs straight. Two curves with a corner between them.
+
+`pony_hang.py --merge`: the tail's first 25 mm is laid as the continuation of the head's turning (the same sense, the
+rate falling in a line to zero) from the hair's direction in the band to the direction the hung tail itself took (its
+mean over 20 to 40 mm below the band in the first hang), and the rod is hung again from the end of that curve.
+Quick mode (every 8th guide): the angle runs as one S through the band; the median turning per step is 2.8 arriving,
+5.0 at the band, falling to 1 by 20 mm, with 3.7 at the rod's first node (was 9.5). Tail width 55 mm below the band
+unchanged within 3 %.
+
+Still there: bearing round the axis shifts 17 deg (median; 33 p90) between 30 mm above and 30 mm below the band, and
+the rank by distance from the axis correlates 0.52: a strand outside going in is only loosely outside coming out.
+One head line by the ear kinks 71 deg at 50 mm above the band (the worst-case curve in the gauge).

@@ -65,6 +65,7 @@ PHOTO_W_HH = (0.15, 0.37, 0.25)     # width at the tie, width, at this depth bel
 LAUNCH_DEG = 17.0
 LAUNCH_MM = 20.0
 BAND_MM = 7.5
+MERGE_MM = 25.0                # see the merge in main: the laid curve from the band into the hung tail
 BOX = ((-0.50131, -0.35, -1.00077), (0.5, 1.0, 0.8))   # the field's box (HH): the back of the head, the neck, the upper back
 # (the corner off the round numbers: a grid column exactly on the mirror plane x = 0 or on a row of quad edges counted
 # its crossings twice or not at all, and the parity left the body hollow)
@@ -270,7 +271,7 @@ def main():
     ap.add_argument('--every', type=int, default=1); ap.add_argument('--fill', type=float, default=FILL_REST)
     ap.add_argument('--passes', type=int, default=HANG['passes'])
     ap.add_argument('--cache', default=None); ap.add_argument('--soft', type=float, default=0.0); ap.add_argument('--allowance', action='store_true')
-    ap.add_argument('--chain', action='store_true'); ap.add_argument('--launch-deg', type=float, default=LAUNCH_DEG); ap.add_argument('--bend-len', type=float, default=CR.BEND_LEN_MM)
+    ap.add_argument('--chain', action='store_true'); ap.add_argument('--merge', action='store_true'); ap.add_argument('--launch-deg', type=float, default=LAUNCH_DEG); ap.add_argument('--bend-len', type=float, default=CR.BEND_LEN_MM)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     st = {}; t0 = time.time()
@@ -323,7 +324,47 @@ def main():
             bend_len=a.bend_len * MM, clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
             fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=8)
     st['hang'] = round(time.time() - t1, 1)
-    band = np.mean(X0[:, 1], axis=0); axis = np.mean(X0[:, 2] - X0[:, 1], axis=0); axis /= np.linalg.norm(axis)
+    # The merge (John 2026-12-13: "how do we merge properly ... the beautiful curves implied by inner hair"). The joint
+    # gauge on the hang above: the head's lines close on the axis from -31 deg to 0 over 80 mm, turning 1 to 3 deg a
+    # step; the tail then opens to +16 deg (median) inside 8 mm, 9.5 deg of it on one node, and runs straight. One
+    # curve through the band keeps the head's turning: the same sense (closing, parallel, opening), the same rate
+    # where they meet, then easing off. So the tail's first MERGE_MM is laid as that curve: from the hair's own
+    # direction in the band it turns to the direction the hung tail itself took (its mean over 20 to 40 mm below the
+    # band, from the hang above: the solve's answer, not a drawn angle), the turning rate falling in a line to zero
+    # (a clothoid's end). Over 25 mm to the median 15 deg that starts at 3 deg a step, the rate the head arrives
+    # with, and 2 cm is where Goldstein et al. put the clamp's elastic zone. The rod is then hung again from the end
+    # of that curve, pinned in the direction it already wanted, so no moment is left to turn it on one node.
+    if a.merge and not a.chain:
+        t2 = time.time(); sg = SEG_MM * MM
+        k1, k2 = int(20 / SEG_MM), int(40 / SEG_MM)
+        want = X[:, k2] - X[:, k1]; short = nn <= k2
+        want[short] = (X0[:, 1] - X0[:, 0])[short]
+        want /= np.linalg.norm(want, axis=1, keepdims=True)
+        d0 = band_part[:, 1] - band_part[:, 0]; d0 /= np.linalg.norm(d0, axis=1, keepdims=True)
+        kM = int(round(MERGE_MM / SEG_MM)); S_ = len(nn)
+        om = np.arccos(np.clip((d0 * want).sum(1), -1, 1))
+        M = np.zeros((S_, kM + 1, 3)); M[:, 0] = band_part[:, 0]
+        for k in range(1, kM + 1):
+            u = (k - 0.5) / kM; fr = 1 - (1 - u) ** 2                   # (the turning rate falls in a line to zero)
+            so = np.maximum(np.sin(om), 1e-9)
+            dk = (np.sin((1 - fr) * om) / so)[:, None] * d0 + (np.sin(fr * om) / so)[:, None] * want
+            dk = np.where((om < 1e-6)[:, None], d0, dk); dk /= np.linalg.norm(dk, axis=1, keepdims=True)
+            M[:, k] = M[:, k - 1] + sg * dk
+        nn0 = nn + kb                                                   # (nodes from one step above the band)
+        nn = np.maximum(nn0 - kM, 3); N2 = int(nn.max())
+        X0 = np.zeros((S_, N2, 3)); X0[:, 0] = M[:, kM - 1]; X0[:, 1] = M[:, kM]
+        for k in range(2, N2):
+            X0[:, k] = X0[:, k - 1] + sg * want
+        band_part = M[:, :kM]
+        key = (SC.arr_key(X0, nn, hairs, under[0], under[1]), sorted(kw.items()), a.fill, a.bend_len,
+               SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()))
+        X, rep = SC.cached(cache, 'rodhang', key, lambda: CR.solve(
+            X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'],
+            bend_len=a.bend_len * MM, clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
+            fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=8)
+        st['merge_hang'] = round(time.time() - t2, 1)
+        jn_['merge_turn_deg_p50_p90'] = [round(float(v), 1) for v in np.degrees(np.percentile(om, [50, 90]))]
+    band = np.mean(band_part[:, 0], axis=0); axis = np.mean(band_part[:, 1] - band_part[:, 0], axis=0); axis /= np.linalg.norm(axis)
     cuts = tail_cuts(X, nn, band, axis)
     jg = {}
     for smm in (2.5, 5, 10, 20, 30, 50):
