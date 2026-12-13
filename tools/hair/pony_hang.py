@@ -51,6 +51,19 @@ HANG = dict(passes=4000, gravity=0.05, bend=0.6, bend_tip=0.1, clear_mm=1.5, fri
 # 0.12 -> 0.27; the photo 0.37. DRAFT, calibrated.
 FILL_REST = 0.06
 PHOTO_W_HH = (0.15, 0.37, 0.25)     # width at the tie, width, at this depth below the tie (head heights)
+# The joint: how the tail field leaves the band the head field ends in (John 2026-12-13: "solve the 3d joint properly
+# that connects the 2 fields"). Round 1 pinned two nodes on the band's axis and left the rest to the fill: the hair
+# turned 33 deg (median; 71 worst) in its first 2.5 mm, a kink, and stood 30 mm off the axis by 20 mm down. A tie is a
+# clamp, and Goldstein, Warren & Ball 2012 (PRL 108, 078101; arXiv 1204.0371) give its boundary condition: R(0) = R_c,
+# R_s(0) = tan(theta_c), the outermost fibres launching at about 17 deg (16 to 17 measured); for s under about 2 cm
+# elasticity and pressure balance, below that weight and pressure. So each hair leaves the band along the cone of its
+# own place in the band (tan(theta) = (r / R_c) tan 17 deg: the axis hair straight, the rim hair at 17 deg), is the
+# clamp's over LAUNCH_MM (held to that line, the hold falling to nothing at 20 mm: Iben et al. 2019's soft hold to a
+# groom, hang_rods `styled`), and is the fill's and gravity's below. BAND_MM, the elastic's own width along the hair
+# over which the hair runs parallel, is DRAFT (a wrapped hair elastic, about 7.5 mm).
+LAUNCH_DEG = 17.0
+LAUNCH_MM = 20.0
+BAND_MM = 7.5
 BOX = ((-0.50131, -0.35, -1.00077), (0.5, 1.0, 0.8))   # the field's box (HH): the back of the head, the neck, the upper back
 # (the corner off the round numbers: a grid column exactly on the mirror plane x = 0 or on a row of quad edges counted
 # its crossings twice or not at all, and the parity left the body hollow)
@@ -134,6 +147,65 @@ def stage_tails(P, n, hold, idx):
     return X0, nn, heads
 
 
+def joint(X0, nn, sdf, clear):
+    """Each tail's launch line from the band (see LAUNCH_DEG) and its hold along the strand. Returns (target [S, N, 3],
+    weight [S, N], the start: the launch line carried on straight)."""
+    S, N, _ = X0.shape; sg = SEG_MM * MM
+    ax = np.mean(X0[:, 1] - X0[:, 0], axis=0); ax /= np.linalg.norm(ax)
+    c = X0[:, 1].mean(0)
+    rv = X0[:, 1] - c; rv -= (rv @ ax)[:, None] * ax
+    r = np.linalg.norm(rv, axis=1); rh = rv / np.maximum(r, 1e-9)[:, None]
+    Rc = np.percentile(r, 98)
+    th = np.arctan(np.minimum(r / Rc, 1.0) * np.tan(np.radians(LAUNCH_DEG)))
+    s = (np.arange(N) - 1) * sg                                   # (arc length from the band: node 1 is s = 0)
+    kL = int(LAUNCH_MM / SEG_MM) + 2
+
+    def line(th_):
+        T_ = X0.copy()
+        for k in range(2, N):
+            a = th_ * np.clip((s[k] - 0.5 * sg) / (BAND_MM * MM), 0.0, 1.0)  # (the turn made across the band's width)
+            T_[:, k] = T_[:, k - 1] + sg * (np.cos(a)[:, None] * ax + np.sin(a)[:, None] * rh)
+        return T_
+    # a hair on the neck's side of the band cannot launch into the neck: its angle is cut (to the far side of the axis
+    # if need be) until its launch line clears the skin. Round 1 of the joint held it to a line through the skin, and
+    # the contact kinked it 45 to 67 deg a step
+    T = line(th); done = np.zeros(S, bool); cut = np.ones(S)
+    for fct in (1.0, 0.75, 0.5, 0.25, 0.0, -0.5, -1.0, -1.5, -2.0):
+        Tf = line(th * fct) if fct != 1.0 else T
+        d_, _ = HR._sample(sdf, Tf[:, :kL].reshape(-1, 3))
+        ok = (d_.reshape(S, -1).min(1) > clear) & ~done
+        T[ok] = Tf[ok]; cut[ok] = fct; done |= ok
+    T[~done] = Tf[~done]; cut[~done] = -2.0
+    w = np.clip((LAUNCH_MM * MM - s) / (LAUNCH_MM * MM - BAND_MM * MM), 0.0, 1.0)
+    W = np.repeat(w[None], S, 0)
+    return T, W, dict(Rc_mm=round(float(Rc / MM), 1), launch_cut_for_skin=int((cut < 1).sum()), not_cleared=int((~done).sum()))
+
+
+def clamp_allowance(Tj, nn, hairs, rest):
+    """The tie's own packing is not overcrowding. hang_rods holds the fill under ONE rest fill, so at the band (0.44
+    of space is hair, against a loose rest of 0.06) it read seven times too much hair and threw every tail outward at
+    its first free node: the kink, whatever held the hair (two rounds: a soft hold to the launch line, then the launch
+    angle pinned: 13 and 24 deg at 2.5 mm). In Goldstein's bundle the pressure is bounded (Pi0 (1 - R/R*)) and under
+    2 cm it is the fibres' elasticity that balances it. So over the launch zone the rest fill is the launch cone's own
+    packing (the band's, thinning as the cone opens), handed over to the loose rest by LAUNCH_MM. The solver takes a
+    fixed fill `under`; a rest fill raised by A(x) is the same as a fixed fill of -A(x), so the allowance goes in
+    there: the launch lines' own hair volume, less the rest's share, weighted 1 through the band and down to 0 at
+    LAUNCH_MM. Returns (points, volumes <= 0)."""
+    sg = SEG_MM * MM
+    kL = int(LAUNCH_MM / SEG_MM) + 2
+    P = Tj[:, :kL]
+    s = (np.arange(kL) - 1) * sg
+    w = np.clip((LAUNCH_MM * MM - s) / (LAUNCH_MM * MM - BAND_MM * MM), 0.0, 1.0)
+    vol = hairs[:, None] * HR.HAIR_AREA_MM2 * SEG_MM * w[None]
+    # the cone's packing at each station (hair area over the launch lines' disc), so the rest's share can be left in
+    c = P.mean(0); r = np.linalg.norm(P - c[None], axis=2)
+    R = np.percentile(r, 98, axis=0) / MM
+    phi = hairs.sum() * HR.HAIR_AREA_MM2 / (np.pi * R ** 2)
+    keep = np.clip(1.0 - rest / phi, 0.0, 1.0)
+    return P.reshape(-1, 3), -(vol * keep[None]).reshape(-1), dict(band_packing=round(float(phi[1]), 3),
+                                                                  packing_at_launch_end=round(float(phi[-1]), 3))
+
+
 def under_fill(heads, hairs_per):
     pts, vol = [], []
     for q in heads:
@@ -196,7 +268,7 @@ def main():
     ap.add_argument('lines'); ap.add_argument('headmesh'); ap.add_argument('body'); ap.add_argument('out')
     ap.add_argument('--every', type=int, default=1); ap.add_argument('--fill', type=float, default=FILL_REST)
     ap.add_argument('--passes', type=int, default=HANG['passes'])
-    ap.add_argument('--cache', default=None)
+    ap.add_argument('--cache', default=None); ap.add_argument('--soft', type=float, default=0.0); ap.add_argument('--no-allowance', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     st = {}; t0 = time.time()
@@ -215,27 +287,54 @@ def main():
     under = under_fill(heads, hp)
     hairs = np.full(len(nn), hp * a.every)
     kw = dict(HANG); kw['passes'] = a.passes
-    key = (SC.arr_key(X0, nn, hairs, under[0], under[1]), sorted(kw.items()), a.fill, SC.src_key(open(HR.__file__).read()),
+    Tj, Wj, jn_ = joint(X0, nn, sdf, HANG['clear_mm'] * MM)
+    if not a.no_allowance:
+        ap_, av_, ja = clamp_allowance(Tj, nn, hairs, a.fill); jn_.update(ja)
+        # (and the head hair run into the band is the clamp's too: within one launch length above the band it is not
+        # a fill the tail is pushed off)
+        ax_ = np.mean(Tj[:, 1] - Tj[:, 0], axis=0); ax_ /= np.linalg.norm(ax_); c_ = Tj[:, 1].mean(0)
+        far = np.linalg.norm(under[0] - c_, axis=1) > LAUNCH_MM * MM
+        under = (np.r_[under[0][far], ap_], np.r_[under[1][far], av_])
+    # The solver pins a rod's first two nodes and nothing else (its tension solve moves a node that `styled` holds: the
+    # first joint held 7.5 mm at weight 1 and the hair still left at 13 deg, 2.5 mm down). So the band's own width is
+    # laid, not solved (the hair's run through the elastic, turning to its launch angle), and the rod that is hung
+    # starts at the band's lower edge: its two pinned nodes ARE the clamp's boundary condition, R(0) = R_c and
+    # R_s(0) = tan(theta). `soft` adds Iben's soft hold to the launch line below that (0: the rod's own bending only)
+    kb = int(round(BAND_MM / SEG_MM))
+    band_part = Tj[:, 1:kb + 1].copy()                               # (s = 0 .. BAND_MM - one step)
+    X0 = Tj[:, kb:].copy(); nn = nn - kb; Tj = X0; Wj = Wj[:, kb:] * a.soft
+    key = (SC.arr_key(X0, nn, hairs, under[0], under[1], Wj), sorted(kw.items()), a.fill, SC.src_key(open(HR.__file__).read()),
            sdf['d'].shape, float(sdf['d'].sum()))
     X, rep = SC.cached(cache, 'hang', key, lambda: HR.solve(
         X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'], bend=kw['bend'],
         bend_tip=kw['bend_tip'], clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
-        fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM), keep=8)
+        fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM, styled=(Tj, Wj)), keep=8)
     st['hang'] = round(time.time() - t1, 1)
     band = np.mean(X0[:, 1], axis=0); axis = np.mean(X0[:, 2] - X0[:, 1], axis=0); axis /= np.linalg.norm(axis)
     cuts = tail_cuts(X, nn, band, axis)
+    jg = {}
+    for smm in (2.5, 5, 10, 20, 30, 50):
+        k = int(round(smm / SEG_MM)) + 1
+        ok = nn > k + 1
+        d = X[ok, k] - X[ok, k - 1]; d /= np.linalg.norm(d, axis=1, keepdims=True)
+        ang = np.degrees(np.arccos(np.clip(d @ axis, -1, 1)))
+        rr = X[ok, k] - band; rr -= (rr @ axis)[:, None] * axis
+        turn = np.degrees(np.arccos(np.clip(((X[ok, k + 1] - X[ok, k]) * d).sum(1) / (SEG_MM * MM), -1, 1)))
+        jg[smm] = dict(angle_deg_p50_p90_max=[round(float(v), 1) for v in np.percentile(ang, [50, 90, 100])],
+                       radius_mm_p90=round(float(np.percentile(np.linalg.norm(rr, axis=1), 90)) / MM, 1),
+                       turn_per_step_deg_max=round(float(turn.max()), 1))
     sheets(X, X0, nn, heads, cuts, sdf, a.out, a.every)
     # head and tail joined, in the Blender settle's layout (X, n, X0) for low_pony.py groom and sections
     sel = sorted(idx); o = np.r_[0, np.cumsum(n)]
     J, J0, jn = [], [], []
     for k, i in enumerate(sel):
-        h = heads[i]; t = X[k, 1:nn[k]]; ta = X0[k, 1:nn[k]]
+        h = np.r_[heads[i], band_part[k]]; t = X[k, 1:nn[k]]; ta = X0[k, 1:nn[k]]
         J.append(np.r_[h, t]); J0.append(np.r_[h, ta]); jn.append(len(h) + len(t))
     np.savez_compressed(os.path.join(a.out, 'settled.npz'), X=np.concatenate(J), X0=np.concatenate(J0), n=np.array(jn))
     tw = PHOTO_W_HH
     rep_out = dict(strands=len(sel), every=a.every, fill_rest=a.fill, passes=kw['passes'],
                    report={k: (v if not isinstance(v, np.ndarray) else v.tolist()) for k, v in rep.items()},
-                   tail_cuts={k: {kk: vv for kk, vv in v.items() if kk != 'q'} for k, v in cuts.items()},
+                   joint=jg, joint_build=jn_, tail_cuts={k: {kk: vv for kk, vv in v.items() if kk != 'q'} for k, v in cuts.items()},
                    photo=dict(width_at_tie_hh=tw[0], width_hh=tw[1], at_below_tie_hh=tw[2],
                               width_at_mm=round(tw[2] / MM, 0)),
                    stages_s=st, seconds=round(time.time() - t0, 1))

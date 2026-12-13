@@ -133,3 +133,23 @@ Full run (2,014 guides, 4,000 passes, 9 min): 34 mm wide at the band, 69 at 25 m
 nodes in the skin, worst stretch 1.5 %. Open: the bundle spreads evenly like a broom (no locks yet).
 
     python3 tools/hair/pony_hang.py OUT/pony-lines.npz HEADMESH BODY OUT/hang [--every 8]
+
+### The joint at the band (John 2026-12-13: "solve the 3d joint properly that connects the 2 fields"): open
+
+Measured on the first hang: below the band the hair turns 33 deg (median, 71 worst) in its first 2.5 mm and stands
+30 mm off the axis by 20 mm down. Goldstein, Warren & Ball 2012 (arXiv 1204.0371): at a clamp R(0) = R_c and
+R_s(0) = tan(theta_c), the outer fibres launching at about 17 deg; under about 2 cm elasticity and pressure balance;
+a hair's bending length (A / lambda g)^(1/3) is about 5 cm.
+
+| Try (every 8th strand) | Angle to the axis 2.5 mm below the band (median) |
+| --- | --- |
+| two nodes pinned on the axis (first hang) | 32 deg |
+| soft hold to the launch line over 20 mm (`styled`) | 13 deg |
+| the launch angle pinned at the band's lower edge | 24 deg |
+| and the tie's own packing allowed (a negative fixed fill) | 30 deg |
+
+Stopped after three tries. Cause, by a cantilever test: one hair clamped level in `hang_rods.solve`, nothing round
+it, hangs 89 deg down at its first free segment. The solver's bending is a smoothing of each node toward the middle
+of its neighbours (second order: a chain), not a rod's (fourth order), so a pinned direction is not carried into the
+hair. `pony_hang.py` keeps the joint code (`joint`, `clamp_allowance`, `--soft`, `--no-allowance`) as EXPERIMENTAL
+until the bending is a rod's.
