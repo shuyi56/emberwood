@@ -1835,7 +1835,7 @@ ZIG_STROKE_MM = 25.4        # one stroke of the comb: "take the comb back at lea
 ZIG_ANGLE = 45.0            # DRAFT: a stroke's angle to the line; the tooth is stroke x sin deep and stroke x cos wide (18 mm)
 ZIG_TAPER_MM = 15.0         # DRAFT: the teeth fade out over this run at each end of the line (the hairline)
 ZIG_DONOR_MAX = 2           # DRAFT: no more than this many taken hairs on one hair's path (no ropes)
-ZIG_GUIDES_CROSS = False    # Round 12b: with the guides crossing, the re-hang got worse (tight bends 0 -> 19, lock crossings at
+ZIG_GUIDES_CROSS = os.environ.get("LPB_ZIG_CROSS") == "1"    # (env LPB_ZIG_CROSS=1 to try; r17 2026-12-13: on the lifted roots it still left the corner bare, cover 35 -> 31, tips past the eye 206 -> 299 mm, not kept) Round 12b: with the guides crossing, the re-hang got worse (tight bends 0 -> 19, lock crossings at
 # 200 mm 12 of 47 -> 31 of 79), and at 4.5 mm between guides a tooth is one or two guides deep. Strand modelers put the
 # part in hair generation, not in the guides (Houdini Guide Partition into Hair Generate: sidefx.com/forum/topic/82559,
 # /89987, "the partition changes how hair generation interpolates between guides, it doesn't alter the guides"), and
