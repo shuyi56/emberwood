@@ -240,3 +240,14 @@ neighbours coil together. Quick run (every 8th guide): under gravity the coils o
 wide at 55 mm (photo 0.37) and 0.55 at 100 mm, 0 nodes in the skin, tightest bend 3.8 mm, and the tail is shorter
 (curly hair's shrinkage: the rest's path is 1.6 times its drop). Open: full run (two rod solves, about 25 minutes), a
 tighter size, locks.
+
+### The straight tail as one undulating curve (John 2026-12-13, two drawn lines as "the idea", not exact)
+
+`tools/hair/pony_envelope.py LINES SETTLED OUT [--amp A] [--wave W]`: the tail's width is set to a single smooth
+envelope in depth below the band (HH): 0.15 at the band, the photo's 0.37 by 0.25 HH, then an undulation about it
+(amplitude 0.035, wavelength 0.5 HH, eased in over 0.15 HH) and an ease out over the last quarter (+0.06) for the
+ends. Nodes move sideways about the bundle's centreline by the ratio of the envelope to the width the hang gave them
+(so the order across the bundle is kept and nothing crosses), segment lengths kept, the head field untouched. The
+hang alone kept opening (0.38 at 0.3 HH to 0.50 at 0.7 HH, never narrowing). The sketch's lines: 0.37 HH wide down the
+neck, hooking out by 0.08 HH each side at the end; only the idea is used. DRAFT: amplitude, wavelength, the tip
+flare; the envelope is shaped after the hang, not solved (no skin check yet: only x moves, the back's y is kept).
