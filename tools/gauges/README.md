@@ -367,6 +367,28 @@ which also reads painted strand textures and runs inside `smoke.py`); take that 
 
 ## Faces, heads, measuring
 
+### Cheek colour blend: `face/blush_shots.cjs`, `face/blush_ramp_sheet.py`, `face/blush_blend.py`
+
+**What it is for.** How the blush and the cheek flush fade into the skin round them, before and after a change, on the
+Face Creator's own render. `blush_shots.cjs` takes fixed-camera shots (hair hidden, the creator's light) of one face
+under several settings in one page load, and skips shots newer than the page (its cache). `blush_ramp_sheet.py` lays
+the shots side by side with two lines from the apple (up to the lower lid, in to the nose) and plots CIE L* and a*
+along them; `blush_blend.py` maps dE against a plain face (blush and flush off) and gives the fall distance and
+steepest fall from the footprint's peak.
+
+**Run.**
+```
+node tools/gauges/face/blush_shots.cjs face-creator.html OUT Warden '{"plain":{"blush":0,"flushAmt":0},"old":{"blushForm":0},"new":{},"oldmax":{"blushForm":0,"blush":1.4},"newmax":{"blush":1.4}}'
+python3 tools/gauges/face/blush_ramp_sheet.py OUT ramps.png
+python3 tools/gauges/face/blush_blend.py OUT/plain-front.png OUT/old-front.png OUT/new-front.png --box 60,170,250,340 --nose right
+```
+
+**Trouble looks like.** A light bar between the colour and the lid (L* rising to a plateau then dropping: the highlight
+sitting on top of the blush's edge); a* falling over less than about 20 px at this camera; pink on the nose's side wall.
+
+**Misses.** L* along the lines is mostly the light's shading, so judge the blush's own fade on a* and on the dE map.
+The line ends are set for the Warden at this camera; move them for another face.
+
 ### Face flow: `face/face_flow.py`, `face/render_clay.cjs`
 
 **What it is for.** The brow-to-mouth lines a sculptor reads, traced on a reference photo and on a Face Creator head
