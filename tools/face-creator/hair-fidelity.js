@@ -208,6 +208,17 @@ function cardAttributes(P, UV, AO) {
 // vThin = true width / pixel, so many hairs over a pixel average to their real coverage, as Blender's samples do.
 // The coverage layer stays solid: it stands for the hair under the drawn strands. Shots taken at 2x and scaled down (creator_shots.cjs SCALE=2) to average the dither. SUBPX_MIN: DRAFT floor.
 const SUBPX_MIN = 0.08;
+// Alpha to coverage (John 2026-12-13, "inner shading breaks for other colors like brown"): the random keep-or-drop of a
+// sub-pixel hair (stochastic transparency, Enderton et al. 2010) needs many samples per pixel averaged. The live page
+// has one, so at its own resolution the hair read as dots over the skin: speckle / brightness at the temple 0.18 for
+// brown (0.09 auburn) against 0.08 in the 2x review shots. With A2C the hair's width share is written as alpha and the
+// GPU turns it into a coverage mask over the canvas's MSAA samples (antialias: true), the usual method for hair cards
+// and strands in real-time engines.
+const A2C = false;   // off: tried 2026-12-13, see below and docs/clothing-solvers/creator-pony-render-retrospective.md
+// The mask has only as many steps as the canvas has samples (4 with antialias: true on most GPUs), so a hair under 1/8
+// of a pixel got no sample at all and vanished. Its alpha is dithered by up to half a step per pixel first (dithered
+// alpha to coverage): the mean coverage is kept, and the dot left over is a quarter of the one-sample keep-or-drop.
+const A2C_SAMPLES = 4;
 // Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
 // stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
 // the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
@@ -563,7 +574,7 @@ function buildStyle(asset, tone, creatorMat) {
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
         (cover ? '\t  diffuseColor.rgb *= ' + COVER_DARK.toFixed(3) + ';\n\t  if ( vNC > 0.5 ) discard;\n\t  if ( min( 1.6 * ( 1.0 - vSide * vSide ), 1.0 - smoothstep( ' + COVER_END.toFixed(3) + ', 0.98, vTip ) ) * ( 1.0 - smoothstep( 0.15, 0.6, vIso ) ) < hn ) discard; }' :
           '\t  diffuseColor.rgb *= 1.0 + ' + LOOSE_LIFT.toFixed(3) + ' * vIso * ( 1.0 - ' + (look.sleek_iso || 0).toFixed(3) + ' * vSleek );\n\t  if ( vTier < 0.5 && mix( fz, 1.0, ' + (look.sleek_solid || 0).toFixed(3) + ' * vSleek ) < hn ) discard;\n' +
-          (look.subpixel ? '\t  if ( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }'
+          (look.subpixel ? (A2C ? '\t}' : '\t  if ( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }')
             : '\t  if ( mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso ) < fract( hn + 0.618 ) ) discard; }')))
       // (look.view_side: hair seen from its inner side, the back hair behind the neck seen from the front, has an
       // "out" that faces away from the viewer and every lamp and came out black. A fibre has no inner side (Kajiya &
@@ -610,7 +621,8 @@ function buildStyle(asset, tone, creatorMat) {
         '  sAcc *= ( 1.0 - ' + f(SPEC_EDGE) + ' * vSide * vSide ) / ( 1.0 + ' + f(SPEC_SOFT) + ' * dot( sAcc, vec3( 0.2126, 0.7152, 0.0722 ) ) );',
         '  outgoingLight += ' + (cover ? COVER_SPEC.toFixed(3) + ' * ' : '') + 'mix( 1.0, ' + MID_SPEC.toFixed(3) + ', vTier ) * mix( 1.0, ' + LOOSE_SPEC.toFixed(3) + ', vIso ) * sAcc * vStrandOcc.x * vStrandOcc.x; }',
         '#endif',
-        '#include <opaque_fragment>'].join('\n'));
+        '#include <opaque_fragment>'].join('\n') + (A2C && look.subpixel && !cover ? '\n\t{ float hnA = fract( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y ) + 0.618 );' +
+          '\n\t  gl_FragColor.a = clamp( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) + ( hnA - 0.5 ) / ' + A2C_SAMPLES.toFixed(1) + ', 0.0, 1.0 ); }' : ''));
   };
   // the tie, on the field's own tie point: a leather thong wound three times round the gathered hair (as the
   // creator's ponytail has it, which stands where that style's sculpted tail leaves the head, not this groom's)
@@ -628,6 +640,13 @@ function buildStyle(asset, tone, creatorMat) {
       parts.tie.add(m);
     }
     group.add(parts.tie);
+  }
+  if (A2C && look.subpixel) {
+    // the alpha written for the coverage mask also lands in the canvas's own alpha, and the page composites the canvas
+    // over its background: colour replaces what is under it as an opaque draw would, alpha adds to it (over skin 1)
+    strandMat.alphaToCoverage = true; strandMat.blending = THREE.CustomBlending; strandMat.blendEquation = THREE.AddEquation;
+    strandMat.blendSrc = THREE.OneFactor; strandMat.blendDst = THREE.ZeroFactor;
+    strandMat.blendSrcAlpha = THREE.OneFactor; strandMat.blendDstAlpha = THREE.OneFactor;
   }
   strandMat.onBeforeCompile = compile(false); strandMat.customProgramCacheKey = () => 'strand' + JSON.stringify(look);
   const coverMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0 });

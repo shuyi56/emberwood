@@ -64,3 +64,18 @@ between it and each lamp), the locks read correctly with no fill layers at all.
 - When John's wording can be read two ways ("don't read as ribbons"), ask before building.
 - Bake shadows from the head and body, not only from the hair, whenever a shader's lobes skip the shadow map.
 - Next for this groom: regrow at the real root density if the temple must read full.
+
+## Speckle at live resolution and alpha to coverage (2026-12-13)
+
+John: "inner shading breaks for other colors like brown". The sub-pixel hairs are kept or dropped at random per pixel
+(stochastic transparency), which needs many samples averaged; the review shots were taken at 2x and scaled down, so
+they averaged it and hid the dots the live page shows. Speckle / brightness at the temple, live 1x: auburn 0.095,
+brown 0.176; 2x shots 0.045 and 0.080. Lesson: shoot at the live device pixel ratio as well as 2x.
+
+Alpha to coverage (MSAA, 4 samples), John's choice, two rounds then stopped:
+1. alpha = the hair's width share: hairs under 1/8 pixel got no sample and the hair vanished.
+2. alpha dithered half a step per pixel: speckle 0.030 / 0.043, but the hair reads as a pale ghost. The mask a given
+   alpha produces is the same sample pattern for every hair, so overlapping thin hairs cover the same samples and the
+   coverage never builds up past one layer (and the canvas alpha leaves a grey halo at the silhouette).
+Cause: the method, not tuning. WebGL has no per-fragment sample mask (gl_SampleMask), which is what layered stochastic
+coverage needs. Off (`A2C = false`); the next step is averaging re-dithered frames while the view is still.
