@@ -1627,6 +1627,46 @@ def earcut_stage(bridge_dir, out, cache, quick):
 EARCUT_OFFSET_MM = 0.0     # the cut at the ear's lowest point (John: "below the ears")
 
 
+# Round 29b (John 2026-12-14: "cut everything below the ears", "no only for that one lock", "the green ends where it
+# meets the blue flow", "over the ear"). The bridge locks that run over the ear end where they meet the pulled-back
+# flow: each bridge lock is cut at its first node within BLUEEND_TOL_MM of a pulled-back guide node below the ear's top
+# (the tuck behind the ear), so the lock merges into that flow and does not hang on below it. Locks that never reach
+# the pulled-back flow keep their length. Measured on r28: 21 of 87 bridge locks reach it within 3 mm, all at z 128 to
+# 129 mm (the ear's top, 129.7).
+BLUEEND_TOL_MM = 3.0       # DRAFT
+
+
+def blueend_stage(bridge_dir, out, cache, quick):
+    import gzip
+    from scipy.spatial import cKDTree
+    Z = np.load(os.path.join(bridge_dir, 'bridge-lines.npz'))
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in json.load(gzip.open(EAR_HEAD))['ears']])
+    ztop = float(E[:, 2].max())
+    T = cKDTree(X[(~front[gid]) & (X[:, 2] < ztop)])
+    only = os.environ.get('LPB_BLUEEND_LOCKS')          # John: "only for that one lock": the marked lock (a guide index)
+    only = set(int(x) for x in only.split(',')) if only else None
+    lines = []; cut = []
+    for i in range(len(n)):
+        L = X[st[i]:st[i + 1]]
+        if laid[i] and (only is None or i in only):
+            d = T.query(L)[0]
+            k = np.where((L[:, 2] < ztop) & (d < BLUEEND_TOL_MM * MM))[0]
+            if len(k) and k[0] >= 3:
+                cut.append((np.linalg.norm(np.diff(L, axis=0), axis=1).sum() - np.linalg.norm(np.diff(L[:k[0] + 1], axis=0), axis=1).sum()) / MM)
+                L = L[:k[0] + 1]
+        lines.append(L)
+    G = dict(bridge_locks=int(laid.sum()), ended_at_blue_flow=len(cut), ear_top_mm=round(ztop / MM, 1),
+             cut_length_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 1).tolist() if cut else None)
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'blueend.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'blueend-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), **keep)
+    print(json.dumps(G, indent=1))
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -2958,6 +2998,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'blueend':                 # BRIDGE_DIR OUT --stage blueend (bridge locks end where they meet the pulled-back flow)
+        return blueend_stage(a[0], a[1], None, quick)
     if stage == 'earcut':                  # BRIDGE_DIR OUT --stage earcut (fringe and bridge cut at the ear's lowest point)
         return earcut_stage(a[0], a[1], None, quick)
     if stage == 'bridge':                  # ROOTLIFT_DIR OUT --stage bridge (outer fringe locks laid diagonally over the side seam)
