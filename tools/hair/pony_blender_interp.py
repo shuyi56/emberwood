@@ -118,6 +118,22 @@ for name, V in variants.items():
     ob = bpy.data.objects.new('guides', cu); bpy.context.scene.collection.objects.link(ob)
     me = bpy.data.meshes.new('pts'); me.vertices.add(NC); me.vertices.foreach_set('co', (croots * M).astype(np.float32).ravel())
     b = me.attributes.new('grp', 'INT', 'POINT'); b.data.foreach_set('value', cg.astype(np.int32))
+    BL = V.get('blend')
+    if BL and clab is not None:
+        # Seam blend (EXPERIMENTAL, r24; John 2026-12-14 "use blender tools to fix", "density wont work"). The groups
+        # above make the fringe/pullback seam a hard part: no child takes a direction from both sides, so nothing lies
+        # across it and the scalp shows (#512, the pale temple streak). Stylists close a part by overlapping the
+        # sections across it (Milady ch. 17: "to avoid splits, the curls must overlap"; stagger the sectioning), and
+        # strand tools do it by letting hair near the line take shape from both sides (XGen without a region map,
+        # Houdini's dense children smoothing a partition). Blender's asset for that is Blend Hair Curves (manual 4.2,
+        # hair/deformation: blends each curve's shape with its neighbours' within Blend Radius). Here each child gets
+        # 'seam' = peak x smoothstep(1 - |dF - dB| / band), dF and dB its root's distance to the nearest fringe and
+        # pulled-back guide root, so only children on the seam strip change, most at the line itself.
+        fr = np.where(lab_ > 0)[0]; bk = np.where(lab_ == 0)[0]
+        dF = cKDTree(roots[fr]).query(croots)[0] * 219.0; dB = cKDTree(roots[bk]).query(croots)[0] * 219.0
+        x_ = np.clip(1 - np.abs(dF - dB) / BL['band_mm'], 0, 1); seam = BL['peak'] * x_ * x_ * (3 - 2 * x_)
+        sa = me.attributes.new('seam', 'FLOAT', 'POINT'); sa.data.foreach_set('value', seam.astype(np.float32))
+        print('seam blend: %d children on the strip (band %.1f mm), %d at factor > 0.3' % (int((seam > 0).sum()), BL['band_mm'], int((seam > 0.3).sum())), flush=True)
     po = bpy.data.objects.new('pts', me); bpy.context.scene.collection.objects.link(po)
     t = bpy.data.node_groups.new('ip', 'GeometryNodeTree')
     t.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -131,6 +147,25 @@ for name, V in variants.items():
     Lk.new(ga.outputs['Attribute'], ic.inputs['Guide Group ID']); Lk.new(ga.outputs['Attribute'], ic.inputs['Point Group ID'])
     ic.inputs['Max Neighbors'].default_value = V['nb']
     prev = ic.outputs['Curves']
+    if BL and clab is not None:
+        # Blend at factor 1 on a copy, then move each point toward its blended place by the child's 'seam' weight
+        # (Sample Index on the same topology, Mix, Set Position): the weight acts per child whether or not the asset's
+        # Factor takes a field.
+        lib = os.path.join(bpy.utils.system_resource('DATAFILES'), 'assets', 'nodes', 'procedural_hair_node_assets.blend')
+        with bpy.data.libraries.load(lib) as (src, dst):
+            dst.node_groups = [x for x in src.node_groups if x == 'Blend Hair Curves']
+        bh = N.new('GeometryNodeGroup'); bh.node_tree = bpy.data.node_groups['Blend Hair Curves']
+        for k_, v_ in (('Factor', 1.0), ('Blend Radius', BL['radius_mm'] * 0.001), ('Blend Neighbors', BL['neighbors']), ('Preserve Length', True)):
+            if k_ in bh.inputs: bh.inputs[k_].default_value = v_
+        Lk.new(prev, bh.inputs[0])
+        pos = N.new('GeometryNodeInputPosition'); idx = N.new('GeometryNodeInputIndex')
+        si = N.new('GeometryNodeSampleIndex'); si.data_type = 'FLOAT_VECTOR'; si.domain = 'POINT'
+        Lk.new(bh.outputs[0], si.inputs['Geometry']); Lk.new(pos.outputs[0], si.inputs['Value']); Lk.new(idx.outputs[0], si.inputs['Index'])
+        sw = N.new('GeometryNodeInputNamedAttribute'); sw.data_type = 'FLOAT'; sw.inputs['Name'].default_value = 'seam'
+        mx = N.new('ShaderNodeMix'); mx.data_type = 'VECTOR'
+        Lk.new(sw.outputs['Attribute'], mx.inputs['Factor']); Lk.new(pos.outputs[0], mx.inputs[4]); Lk.new(si.outputs[0], mx.inputs[5])
+        sp = N.new('GeometryNodeSetPosition'); Lk.new(prev, sp.inputs['Geometry']); Lk.new(mx.outputs[1], sp.inputs['Position'])
+        prev = sp.outputs['Geometry']
     if V.get('clump'):
         import glob, os
         lib = os.path.join(bpy.utils.system_resource('DATAFILES'), 'assets', 'nodes', 'procedural_hair_node_assets.blend')

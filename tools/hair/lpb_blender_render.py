@@ -28,6 +28,9 @@ if os.path.exists(part):
 os.environ['PONY_ROOTS'] = 'uniform'                   # roots even over the scalp (pony_blender_interp, PONY_ROOTS)
 V = {'lpb': {'nb': 2, 'groups': 12, 'clump': 1, 'use': [0, 1, 2], 'noise_mm': 0.25, 'noise_scale': 18.0,
              'wisps': os.path.join(D, 'groups.npy')}}
+bl = os.path.join(D, 'blend.json')                     # optional: the seam blend (pony_blender_interp, Blend Hair Curves)
+if os.path.exists(bl):
+    V['lpb']['blend'] = json.load(open(bl))
 key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy', 'density.npz', 'part.npz') if os.path.exists(os.path.join(D, f)))
                   + open(os.path.join(here, 'pony_blender_interp.py'), 'rb').read() + json.dumps(V).encode() + nc.encode() + b'uniform').hexdigest()[:12]
 hair_dir = os.path.join(D, 'interp-' + key)
