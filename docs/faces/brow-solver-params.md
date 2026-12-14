@@ -1,0 +1,138 @@
+# The eyebrow solver: its real free parameters
+
+What a brow solver has to take as input, what it must derive from the face, the physical ranges of each number,
+and the shape of the hair field before the face bends it. Every range below names its source. Our Warden brow
+(build 8d4eb14, `R1/current-brow_geo.json`, measured with `/tmp/brow/params_measure.py`) sits beside each one.
+
+## 1. Derived, not free: where a brow begins and ends
+
+These come from the face's own landmarks. A solver computes them and does not let them be tuned.
+
+| landmark | rule | source |
+|---|---|---|
+| Head (medial start) | On the vertical through the alar base, which is also the vertical of the medial canthus; it starts at the supraorbital rim | Periorbital rejuvenation review, PMC5587258; JCAS eyebrow FUE (Gandelman-style design) |
+| Tail (lateral end) | On the oblique line from the alar base through the lateral canthus | same two sources; pubmed 25348339 |
+| Apex (highest point) | Between the lateral limbus and the lateral canthus, at the junction of the middle and lateral thirds. In measured young women the highest point is at the lateral limbus | PMC5587258; Park 2017 (PMC5300927) |
+| Support | A fat pad (ROOF) under the brow is tied down to the supraorbital ridge, but the ridge covers only the medial half to two thirds of the orbit. The lateral third has no deep support, so the tail falls and turns in | Lemke & Stasior 1982 (pubmed 7092640) |
+| Height against the bone | Women: 0.5–1 mm above the rim medially, about 3 mm above the rim at the apex, tail 1–2 mm above the lowest medial point. Men: on the rim, flatter, no peak | PMC5587258 |
+
+The tail end is the only derived landmark we cannot read off our mesh yet (we have no alar landmark in the export).
+An estimate from typical nose height puts the alar–canthus line about 60 mm from the midline at tail height.
+**This number is an estimate and still has to be measured on the mesh.**
+
+| | real | ours |
+|---|---|---|
+| head x, from the midline | over the medial canthus (13.9 mm) | 13.5 mm ✓ |
+| tail end x | on the alar–canthus line, about 60 mm (estimate) | 65.4 mm, about 5 mm long (to confirm) |
+| brow length along the spine | 50 mm women, 55 mm men (JCAS) | 51.3 mm ✓ |
+| zones | head 5–7 mm, body 25 mm, tail 20 mm (JCAS) | not separated in our field |
+
+## 2. The real free parameters
+
+The brow varies between people in these numbers alone. Each is a measured range, not a style knob.
+
+### Spine heights (the curve)
+
+The curve is set by four heights of the brow's **upper border**, measured above the horizontal through the medial
+canthi. These are Park et al. 2017 (PMC5300927): young women aged 20–30, eyes opened naturally, ruler-calibrated,
+Frankfort-horizontal photos. Our brow is measured the same way.
+
+| point | real, mean ± SD (mm) | ours (mm) | z |
+|---|---|---|---|
+| above the medial canthus | 26.4 ± 3.1 | 23.4 | −1.0 |
+| above the lateral limbus (apex) | 31.0 ± 3.1 | 28.2 | −0.9 |
+| above the lateral canthus | 28.4 ± 3.1 | 27.3 | −0.4 |
+| lateral end point | 21.6 ± 3.7 | about 21–23 | ≈0 |
+
+What the curve does, as ratios: the apex is 4.7 mm above the head, and the end is 4.8 mm under the head. The
+Westmore ideal of "head and tail on one level" is an aesthetic drawing. Measured brows drop at the tail, because the
+lateral third has no bony support. Age lowers the medial and central brow (by 1.4 mm at the medial canthus and
+1.2–1.6 mm at mid-pupil in women) and leaves the lateral canthus point where it was (Asaad 2019 meta-analysis,
+PMC6908395).
+
+**Our brow is at the low edge of normal: about 1 SD under the mean at the head and the apex.**
+
+### Width (the brow's thickness across)
+
+| | real | ours |
+|---|---|---|
+| maximum width | up to 13 mm women, 15 mm men (JCAS) | 6.4 mm, near the head |
+| profile | widest and thickest medially, then tapering to the tail (Hall 2009, Elements of Morphology) | 5.0 → 6.4 → 1.5 mm ✓ shape |
+
+Width is a real per-person parameter: thin brows are normal, and a sparse brow is defined only subjectively
+(Hall 2009). The shape of the profile is fixed: widest medially, tapering laterally.
+
+### Hairs
+
+| | real | ours |
+|---|---|---|
+| count per brow | about 250 (unsourced encyclopedic figure); a full reconstruction uses 250–350 single-hair grafts (hairtransplantsource) | 638 |
+| density | at most 30–35 follicular units per cm², nearly all single-hair (JCAS) | — |
+| length | 7–10 mm at most; growth 0.14–0.16 mm/day; short anagen of 1–3 months caps the length | 4.3 / 8.1 / 11.2 mm (5th/50th/95th) ✓ |
+| exit angle to the skin | 10–20°, nearly flat; above 20° the hair stands off the brow (hairtransplantsource, lhcsc) | median 3.3°, 95th 4.7° ✗ |
+
+The exit angle is the clearest fault. Our hairs lie flat on the skin, at a sixth of the real lift. A real hair
+leaves the skin at 10–20° and then bends down. That lift is what casts the small shadows and gives the brow
+thickness off the skin. It is likely a large part of why the brow reads as painted on.
+
+The count is 2.5 times the real one. That is not wrong in itself, because our hairs are drawn thinner than a
+real eyebrow hair. Hair diameter has no sourced number yet, so the trade between count and diameter is still open.
+
+### Field angles (the free parameters of the field)
+
+| zone | real direction | our photo measurement (structure tensor, against the spine) |
+|---|---|---|
+| head | near vertical, pointing up, turning outward (JCAS; Bernstein; hairtransplantsource) | 41° |
+| body, lower rows | up and outward (JCAS; Bernstein) | +1 to +19° |
+| body, upper rows | down and outward; the two streams meet in a horizontal ridge, the herringbone (Bernstein) | −5 to +7° |
+| tail | lateral, then turning down (lhcsc); rows close in | upper −54°, lower −19° |
+
+Four numbers set the field: the head angle, the lower-row angle, the upper-row angle (their difference is the
+herringbone crossing, about 15° in the photo), and the tail drop angle. About 10–15% of follicles are misdirected
+in a real brow (JCAS), so the field also carries a noise amplitude.
+
+## 3. The rest shape of the field
+
+The direction of every hair is set before birth, on nearly flat skin, by planar cell polarity. In mice, Frizzled6
+is expressed in the skin from about E11. The order it sets is local: each follicle takes its neighbours' direction,
+and without it the hair forms whorls and tufts that last into adulthood. Nothing smooths the pattern after birth
+(Guo, Hawkins & Nathans 2004, PMC438967).
+
+So the rest field is a 2D field on the brow's own flat sheet. Take `s` = 0..1 along the spine from the head and
+`t` = −1..1 across, from the lower edge to the upper edge. The angle against the spine is:
+
+- **head** (`s` < 0.12): θ runs from about 90° at the medial edge to about 40°;
+- **body** (0.12 < `s` < 0.62): θ = −k·`t` + θ₀, with k ≈ 8–10° (so the rows cross by about 15°) and θ₀ ≈ +3°. The
+  lower rows point up into the spine, and the upper rows point down into it;
+- **tail** (`s` > 0.62): every row turns toward the spine and then down, by up to −20° at the tip;
+- **out of the sheet**: every hair leaves the skin at 10–20° and then lies down along its length.
+
+The face then bends this sheet. The sheet is carried onto the skin over the brow ridge and the orbital rim, and
+each hair keeps its angle to the skin. The plane breaks John wants come from that carrying, not from the field.
+The field stays simple: that is the meaning of "build the field nearly flat and then follow the lines".
+
+## 4. Conflict: John's line against the measured range
+
+John's line sits 4.4–6.4 mm under today's brow's lower edge. Moving the brow onto it would put the brow's upper
+border about 17–19 mm above the medial canthus. That is 2–3 SD under the young-women mean of 26.4 mm, and below
+the 21.6 mm of the lowest point (the tail end). It is outside the measured range.
+
+The earlier crest analysis found the bony crest 0.3–2 mm under today's lower edge, which matches PMC5587258's
+"0.5–1 mm above the rim". So today's brow already sits where a woman's brow sits on our bone. John's line follows
+the socket's shadow edge, not the rim. If the brow should look as if it lies on that shadow edge, the cause to
+check is upstream: the depth and position of the orbital rim and the socket shading, not the brow's height.
+
+## Sources
+
+- Park J, Yun S, Son D. Changes in eyebrow position and movement with aging. Arch Plast Surg 2017;44(1):65–71. https://pmc.ncbi.nlm.nih.gov/articles/PMC5300927
+- Asaad M et al. Eyebrow height changes with aging: systematic review and meta-analysis. PRS Global Open 2019. https://pmc.ncbi.nlm.nih.gov/articles/PMC6908395
+- Periorbital facial rejuvenation; applied anatomy and pre-operative assessment. https://pmc.ncbi.nlm.nih.gov/articles/PMC5587258
+- The science and art of eyebrow transplantation by FUE. J Cutan Aesthet Surg. https://jcasonline.com/the-science-and-art-of-eyebrow-transplantation-by-follicular-unit-extraction/
+- Aesthetic analysis of the ideal eyebrow shape and position. https://pubmed.ncbi.nlm.nih.gov/25348339/
+- Lemke BN, Stasior OG. The anatomy of eyebrow ptosis. 1982. https://pubmed.ncbi.nlm.nih.gov/7092640/
+- Hall BD et al. Elements of morphology: standard terminology for the periorbital region. 2009. https://learn.rarediseases.org/wp-content/uploads/2024/04/Elements-of-Morphology-Periorbital-Hall-2009.pdf
+- Guo N, Hawkins C, Nathans J. Frizzled6 controls hair patterning in mice. PNAS 2004. https://pmc.ncbi.nlm.nih.gov/articles/PMC438967
+- Eyebrow transplant technique (exit angle, counts). https://www.hairtransplantsource.com/articles/eyebrow-transplant-technique-clinic
+- Why eyebrow grafts need different angles. https://lhcsc.co.uk/blog/why-eyebrow-hair-transplants-require-different-graft-angles-than-scalp-procedures
+- Bernstein Medical, eyebrow transplant (row directions). https://www.bernsteinmedical.com/hair-transplant/eyebrow-transplant/
+- Eyebrow (encyclopedic summary: count, length, growth). https://grokipedia.com/page/Eyebrow
