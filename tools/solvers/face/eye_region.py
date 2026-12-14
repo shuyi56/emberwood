@@ -20,6 +20,9 @@ The frame is the eyeball: centre c, z forward, e_r(theta) out from the pupil cen
      skin 1 mm in radius, turns toward the brow (foldThick is how far the fold stands off the lid: E);
   5. one curve from the roll's top through the hollow to the rim's skin, arriving along the face's own slope; the
      eyeball plus the lid is its floor.
+Steps 4 and 5 are only the starting guess, and the sheet runs on past the rim (BLEND mm, less toward the ear and
+the nose) over the nose's wall, the brow ridge, the cheek and the temple, where it is clamped to the face as it is.
+The rim's skin is held in position only, so the sheet bends through it: stopped at the rim, it left a ring there.
 Steps 4 and 5 are only the starting guess. The skin from the crease to the rim is then solved as one sheet by
 lid_shell.relax: least bending, hinged at the crease, clamped to the rim's skin and slope, and kept outside the
 eyeball and its cornea (plus lidThick), the inner corner's seat, and the tissue over the bony rim. Columns drawn one
@@ -54,6 +57,8 @@ RIM_TISSUE = (5.0, 5.4, 3.7, 9.4)    # mm, soft tissue over it: De Greef et al. 
 EYE_AHEAD = 3.0      # mm the eyeball comes forward on this head (E, a fit): her nose root, glabella, brow, and the rim's skin at the ear side, below and at the nose stand 4.4, 4.3, 1.6, 6.1, 1.4 and 0.5 mm too far ahead of the cornea against bone plus tissue; the median is 3.0
 BROW_UP = 20.5       # mm, the brow's most forward point above the pupil's centre (E): its lower border at 15.8 (lid to brow 11.8 + MRD1 4.0, van den Bosch 1999; the CT rim's edge is at 15.8 too) plus half a 9.5 mm brow. On this head it stood at 16.5 to 17, on the rim's edge
 FOLD_PAST_RIM = 2.0  # mm (E): the fold's edge stands no further forward than this ahead of the rim's skin. The fold is skin hung from the rim; toward the ear the rim falls back and the fold thins out with it
+BLEND_SIDE = 8.0     # mm (E): the same toward the ear and the nose, where the face turns away sooner
+NOSE_KEEP = 4.0      # mm (E): the nose's ridge this near the midline is left as it is
 BLEND = 14.0         # mm outside the rim's skin over which the face is brought to it (E); upward it ends at the brow's apex
 LACUS_ROUND = 3.5    # mm (E): the round between the eyeball's flank and the inner corner's seat, where the caruncle and the plica fill the angle; it must be more than the lid's thickness
 LACUS_BEHIND_CREST = 3.4   # mm (E): the inner corner's seat behind the anterior lacrimal crest, where the canthal tendon is fixed. No measured depth for the canthus was found; at the crest's own depth the lids would leave the eyeball at the cornea (a tangent from there touches it 4 mm from the pupil)
@@ -140,7 +145,8 @@ def build(geo, side, pr, mesh='nt'):
     er0 = np.cos(np.radians(C['th']))[:, None] * np.array([side, 0, 0.]) + np.sin(np.radians(C['th']))[:, None] * np.array([0, 1., 0])
     h1 = trimesh.Trimesh(V, F, process=False); o = c + rhoE[:, None] * er0 + np.array([0, 0, 200.0]); loc, ri, _ = h1.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True)
     zN = np.full(len(o), -1e9); np.maximum.at(zN, ri, loc[:, 2] - c[2]); dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
-    Wb = BLEND + (np.clip(rb - rhoE, 5.0, BLEND) - BLEND) * upw
+    Wb = BLEND_SIDE + (BLEND - BLEND_SIDE) * np.abs(np.sin(np.radians(C['th']))); Wb = Wb + (np.clip(rb - rhoE, 5.0, BLEND) - Wb) * upw
+    cs_ = np.cos(np.radians(C['th'])); Wb = np.minimum(Wb, np.where(cs_ < -0.05, (abs(c[0]) - NOSE_KEEP) / np.maximum(-cs_, 0.05) - rhoE, 1e9)); Wb = np.maximum(ring_smooth(Wb), 3.0)      # (not across the nose's ridge)
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); tv0 = np.degrees(np.arctan2(dv0[:, 1], side * dv0[:, 0])) % 360; per = lambda a_: np.interp(tv0, np.r_[C['th'], 360.0], np.r_[a_, a_[0]])
     tq = np.clip((rv0 - per(rhoE)) / per(Wb), 0, 1); wo = (1 - sm(0.0, 1.0, tq) + ((1 - tq) ** 2 - 1 + sm(0.0, 1.0, tq)) * per(upw)) * sm(2.0, 8.0, side * V[:, 0]) * sm(-30.0, -18.0, dv0[:, 2]); V[:, 2] += per(dz) * wo
     rim_move = dict(zip(('ear', 'up', 'nose', 'down'), (float(dz[k]) for k in (0, NTH // 4, NTH // 2, 3 * NTH // 4))))
@@ -184,16 +190,20 @@ def build(geo, side, pr, mesh='nt'):
         v = 1 - u; p = v ** 3 * Tp + 3 * v * v * u * B1[0] + 3 * v * u * u * B2[0] + u ** 3 * rhoE; q = v ** 3 * Tz + 3 * v * v * u * B1[1] + 3 * v * u * u * B2[1] + u ** 3 * zE
         cr = np.hypot(p, q); rm = r + tL; k = (0.5 * (cr + rm + np.sqrt((cr - rm) ** 2 + 0.25)) - 0.25 * np.exp(-np.maximum(cr - rm, 0))) / cr
         k = np.where(u < 1, 1 + (k - 1) * (1 - C['nasal']), 1.0); P.append((p * k, q * k))      # (the ball's floor, not at the inner corner where the lid is off the ball)
+    # past the rim: the same sheet runs on over the nose's wall, the brow ridge, the cheek and the temple to where the
+    # face is left as it is. Started on the face's own surface, then solved with the rest
+    NB = 14; ring_row = len(P) - 1
+    for k_ in range(1, NB + 1): P.append((rhoE + Wb * k_ / NB, ring_smooth(zface(rhoE + Wb * k_ / NB), 1.0)))
+    rOut = rhoE + Wb
     nR = len(P); G = np.stack([c + p[:, None] * er + q[:, None] * ez for p, q in P], 0)      # (row, column, 3)
     # the skin from the crease to the rim: one sheet, solved (lid_shell). Pinned: the tarsal plate with the crease as a
     # hinge, and the rim's skin with its slope (two rows). Obstacles: the eyeball and cornea under the lid's thickness,
     # the inner corner's seat, and the tissue over the bony rim (a round of the tissue's depth about the rim's edge)
     shell = None
     if pr.get('shell', 1.0) > 0:
-        fixed = np.zeros((nR, NTH), bool); fixed[:Kr + 1] = True; fixed[nR - 2:] = True
+        fixed = np.zeros((nR, NTH), bool); fixed[:Kr + 1] = True; fixed[ring_row] = True; fixed[nR - 2:] = True      # (the rim's skin is held in place only: the sheet bends through it, so there is no lip there)
         Mrim = c + rhoE[:, None] * er + (cornea - harm(RIM_BACK, C['th']))[:, None] * ez; Trim = harm(RIM_TISSUE, C['th']); zfloor = c[2] + zc + tL
         Trim = np.minimum(Trim, lid_shell_clear(G[:Kr + 1], Mrim) - 0.3)      # (what is pinned wins: at the inner corner the lid's own edge lies within the tissue's depth of the bone)
-        G[nR - 2] = G[nR - 1] - 0.4 * (tEp[:, None] * er + tEz[:, None] * ez)      # (the rim's slope is the face's own)
 
         def project(Pq, rw, cl):
             Pq = Pq.copy(); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1); need = r + bump(np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))) + tL
@@ -212,11 +222,11 @@ def build(geo, side, pr, mesh='nt'):
         for a, b in zip(order[:-1], order[1:]): pf.append((ci, b, a))
     # the head with the old region cut out, and the two edges stitched
     dv = V - c; rv = np.hypot(dv[:, 0], dv[:, 1]); tv = np.degrees(np.arctan2(dv[:, 1], side * dv[:, 0])) % 360
-    rEv = np.interp(tv, np.r_[C['th'], 360.0], np.r_[rhoE, rhoE[0]]); inside = (rv < rEv + 0.8) & (dv[:, 2] > -10)
+    rEv = np.interp(tv, np.r_[C['th'], 360.0], np.r_[rOut, rOut[0]]); inside = (rv < rEv + 0.8) & (dv[:, 2] > -24)
     cut = inside[F].any(1); keep = F[~cut]; cutv = np.zeros(len(V), bool); cutv[F[cut].ravel()] = True; keptv = np.zeros(len(V), bool); keptv[keep.ravel()] = True
     # the hole's edge, walked along its own edges (a jagged edge is not in angle order)
     ke = np.sort(np.r_[keep[:, [0, 1]], keep[:, [1, 2]], keep[:, [2, 0]]], 1); ue, cnt = np.unique(ke, axis=0, return_counts=True); be = ue[cnt == 1]
-    be = be[cutv[be].all(1) & (dv[be, 2] > -10).all(1) & (rv[be] < rEv[be] + 6).all(1)]; nb = {}
+    be = be[cutv[be].all(1) & (dv[be, 2] > -24).all(1) & (rv[be] < rEv[be] + 6).all(1)]; nb = {}
     for u_, v_ in be: nb.setdefault(int(u_), []).append(int(v_)); nb.setdefault(int(v_), []).append(int(u_))
     start = int(be[np.argmax(dv[be[:, 0], 2]), 0]); loop = [start]; prev = -1
     while True:
