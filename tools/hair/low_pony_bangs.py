@@ -2300,7 +2300,9 @@ def chincut_stage(src_npz, out, cache, quick, at='chin'):
     Z = np.load(src_npz)
     X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
     st = np.r_[0, np.cumsum(n)]; rng = np.random.default_rng(CHIN_SEED)
-    zc = face_break_height(X, n, front, laid) if at == 'face' else chin_height()
+    # --at z<mm>: a height John marks (round 38b: #527's front view marked just under the eyes, read off the sheet as
+    # 99.5 mm: panel row 204 of 640, frame 0.235 to -0.19 m)
+    zc = face_break_height(X, n, front, laid) if at == 'face' else (float(at[1:]) * MM if at.startswith('z') else chin_height())
     lines = []; cut = []
     for i in range(len(n)):
         L = X[st[i]:st[i + 1]]
