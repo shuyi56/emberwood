@@ -2295,7 +2295,7 @@ def face_break_height(X, n, front, laid):
     return chin_height()
 
 
-def chincut_stage(src_npz, out, cache, quick, at='chin'):
+def chincut_stage(src_npz, out, cache, quick, at='chin', inner_frac=0.0, inner_at='face'):
     t0 = time.time()
     Z = np.load(src_npz)
     X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
@@ -2303,19 +2303,40 @@ def chincut_stage(src_npz, out, cache, quick, at='chin'):
     # --at z<mm>: a height John marks (round 38b: #527's front view marked just under the eyes, read off the sheet as
     # 99.5 mm: panel row 204 of 640, frame 0.235 to -0.19 m)
     zc = face_break_height(X, n, front, laid) if at == 'face' else (float(at[1:]) * MM if at.startswith('z') else chin_height())
+    # Round 38c (John 2026-12-14: "cut only the outer layers and keep the inner layers so they should instead as wispy
+    # frame locks"). The layers are read where the locks cross the cut height: each lock's height off the skin there
+    # (measured on r36: the released bridge locks lie 1.6 to 3.6 mm off the skin, the fringe over them at 8 to 9 mm).
+    # The innermost INNER_FRAC of each side (lowest off the skin) are the frame locks: they are cut at inner_at
+    # (the face break, John's earlier mark) instead, so they hang below the outer layer's line as a few long wisps.
+    zin = {i: zc for i in range(len(n))}; inner = []
+    if inner_frac > 0:
+        sdf = glob_sdf(cache); probe = tuck_heights(sdf)
+        z_in = face_break_height(X, n, front, laid) if inner_at == 'face' else chin_height()
+        for sd in (-1, 1):
+            hs = []
+            for i in np.where(front | laid)[0]:
+                L = X[st[i]:st[i + 1]]
+                if np.sign(L[0, 0]) != sd:
+                    continue
+                j = np.where((L[:-1, 2] >= zc) & (L[1:, 2] < zc))[0]
+                if len(j):
+                    hs.append((probe(L[j[0]][None])[0][0], i))
+            hs.sort()
+            for _, i in hs[:int(round(inner_frac * len(hs)))]:
+                zin[i] = z_in; inner.append(int(i))
     lines = []; cut = []
     for i in range(len(n)):
-        L = X[st[i]:st[i + 1]]
-        if (front[i] or laid[i]) and (L[:, 2] < zc).any():
+        L = X[st[i]:st[i + 1]]; zc_i = zin[i]
+        if (front[i] or laid[i]) and (L[:, 2] < zc_i).any():
             s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
-            j = int(np.argmax(L[:, 2] < zc))
+            j = int(np.argmax(L[:, 2] < zc_i))
             e = max(s[j] - rng.uniform(0, CHIN_POINT_MM) * MM, s[min(3, len(s) - 1)])
             k = max(int(np.searchsorted(s, e)), 3)
             cut.append((s[-1] - s[k]) / MM); L = L[:k + 1]
         lines.append(L)
     nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
     tips = np.array([l[-1, 2] for i, l in enumerate(lines) if front[i] or laid[i]]) / MM
-    G = dict(at=at, cut_z_mm=round(zc / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
+    G = dict(at=at, cut_z_mm=round(zc / MM, 1), inner_locks=len(inner), inner_cut_z_mm=round(float(next(iter(zin[i] for i in inner), zc)) / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
              side_tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), total_s=round(time.time() - t0, 1))
     os.makedirs(out, exist_ok=True)
     json.dump(G, open(os.path.join(out, 'chincut.json'), 'w'), indent=1)
@@ -3660,7 +3681,10 @@ def main():
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
-        return chincut_stage(a[0], a[1], None, quick, a[a.index('--at') + 1] if '--at' in a else 'chin')
+        return chincut_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick,
+                             a[a.index('--at') + 1] if '--at' in a else 'chin',
+                             float(a[a.index('--inner-frac') + 1]) if '--inner-frac' in a else 0.0,
+                             a[a.index('--inner-at') + 1] if '--inner-at' in a else 'face')
     if stage == 'release':                 # LINES.npz OUT --stage release (bridge locks released to hang with the grazing locks)
         return release_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'spread':                  # LINES.npz OUT --stage spread --cache C (fringe spread over the side section)
