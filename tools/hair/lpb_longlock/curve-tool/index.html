@@ -145,7 +145,8 @@ function applySettings(o){const r=o.ring||o;if(!r||!Array.isArray(r.z)||!Array.i
   if(o.phase_mm!=null){opt.phase=+o.phase_mm;$('phase').value=opt.phase;$('phasev').textContent=opt.phase}
   sel=Math.min(Math.max(sel,1),ring.z.length-1);build();$('impmsg').textContent=`Imported ${ring.z.length} points`+(o.base?` (${o.base})`:'')}
 function tryImport(t){try{applySettings(JSON.parse(t))}catch(err){$('impmsg').textContent='Could not import: '+err.message}}
-$('dl').addEventListener('click',()=>{const b=new Blob([$('out').textContent],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='lock-curve-settings.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+let DL=null;$('dl').hidden=true;(async()=>{try{if(window.claude&&window.claude.use){DL=await window.claude.use('downloads');if(DL)$('dl').hidden=false}}catch(_){}})();
+$('dl').addEventListener('click',async()=>{if(!DL)return;try{await DL.save({filename:'lock-curve-settings.json',data:$('out').textContent});$('impmsg').textContent='Exported lock-curve-settings.json'}catch(err){$('impmsg').textContent='Export not saved: '+(err&&err.message||err)}});
 $('imp').addEventListener('click',()=>$('impf').click());
 $('impf').addEventListener('change',async e=>{const f=e.target.files[0];if(f)tryImport(await f.text());e.target.value=''});
 $('pasteimp').addEventListener('click',()=>tryImport($('paste').value));
