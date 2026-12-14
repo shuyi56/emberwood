@@ -50,7 +50,7 @@
   async function phase(name, setup) {
     const fc = window.__fc, hf = window.__hairFidelity, R = fc.renderer, gl = R.getContext();
     status('timing: ' + name + '...'); setup(); await sleep(400);
-    let az = 30; const turn = () => { az += STEP_DEG; fc.VIEWS._bench = { az: az, el: 5, dist: 44, ty: 0.15 }; fc.setView('_bench', true); if (hf.oitWhileMoving) hf.oitWhileMoving(true); };
+    let az = 30; const turn = () => { az += STEP_DEG; fc.VIEWS._bench = { az: az, el: 5, dist: 44, ty: 0.15 }; fc.setView('_bench', true); };
     const gaps = []; let last = 0, n = 0; const t0 = performance.now();
     // (the first frames of a pass compile its shaders: leave out the first 0.7 s of frames, and at least 2)
     while (n < WARM_MIN || (performance.now() - t0 < SECONDS * 1000 + WARM_MS && gaps.length < MAX_FRAMES)) { turn(); const t = await raf(); if (n >= WARM_MIN && t - t0 > WARM_MS && last) gaps.push(t - last); last = t; n++; if (QUICK && gaps.length >= MAX_FRAMES) break; }
