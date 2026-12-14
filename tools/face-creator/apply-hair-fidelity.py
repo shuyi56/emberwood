@@ -3,7 +3,7 @@ the creator sculpts it, or as the physics groom from tools/hair baked for the ga
 strands). The groom of each style comes from tools/hair/creator_asset.py and is written into the page, so it still
 opens from a file.
 
-    python3 tools/face-creator/apply-hair-fidelity.py IN.html OUT.html STYLE=ASSET.json [STYLE=ASSET.json ...]
+    python3 tools/face-creator/apply-hair-fidelity.py IN.html OUT.html STYLE=ASSET.json [STYLE=ASSET.json ...] [--files]
 
 e.g. wavyFull=asset-wavyFull.json ranger=asset-ranger.json. Running it again on its own output replaces the mode.
 """
@@ -27,11 +27,20 @@ def main():
     opn = None
     if '--open' in args:
         i = args.index('--open'); opn = args[i + 1].split('='); args = args[:i] + args[i + 2:]
+    # --files: each groom is written beside OUT.html as groom-STYLE.json and fetched by the page, for publishing (the
+    # host limits one document to 16 MiB; a page opened from a file cannot fetch, so leave it out for local pages)
+    files = '--files' in args
+    args = [x for x in args if x != '--files']
     for arg in args:
         style, path = arg.split('=', 1)
         asset = json.load(open(path))
         summary = {'lod%d' % i: '%d cards, %s triangles' % (L['cards'], format(L['triangles'], ',')) for i, L in enumerate(asset['lods'])}
         body = json.dumps(asset, separators=(',', ':')).replace('</', '<\\/')
+        if files:
+            name = 'groom-%s.json' % style
+            open(os.path.join(os.path.dirname(os.path.abspath(out)), name), 'w', encoding='utf-8').write(json.dumps(asset, separators=(',', ':')))
+            blocks.append('<script type="application/json" id="groom-asset-%s" data-src="%s" data-summary=\'%s\'></script>' % (style, name, json.dumps(summary)))
+            continue
         blocks.append('<script type="application/json" id="groom-asset-%s" data-summary=\'%s\'>%s</script>'
                       % (style, json.dumps(summary), body))
     js = open(os.path.join(HERE, 'hair-fidelity.js'), encoding='utf-8').read()
