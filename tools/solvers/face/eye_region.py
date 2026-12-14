@@ -20,15 +20,18 @@ The frame is the eyeball: centre c, z forward, e_r(theta) out from the pupil cen
      skin 1 mm in radius, turns toward the brow (foldThick is how far the fold stands off the lid: E);
   5. one curve from the roll's top through the hollow to the rim's skin, arriving along the face's own slope; the
      eyeball plus the lid is its floor.
-Steps 4 and 5 are only the starting guess, and the sheet runs on past the rim (BLEND mm, less toward the ear and
-the nose) over the nose's wall, the brow ridge, the cheek and the temple, where it is clamped to the face as it is.
-The rim's skin is held in position only, so the sheet bends through it: stopped at the rim, it left a ring there.
-Steps 4 and 5 are only the starting guess. The skin from the crease to the rim is then solved as one sheet by
-lid_shell.relax: least bending, hinged at the crease, clamped to the rim's skin and slope, and kept outside the
-eyeball and its cornea (plus lidThick), the inner corner's seat, and the tissue over the bony rim. Columns drawn one
-by one creased wherever their settings changed quickly; the sheet cannot crease except at the hinge. With the sheet,
-foldThick, hollowUp and hollowLo no longer shape the result (shell=0 turns the solve off and brings them back): a
-fold over the lid now needs an obstacle of its own (the fat pad), which is not built yet.
+The build is staged, and each stage is solved as one sheet (lid_shell.relax_soft), never a curve per column:
+  STAGE ONE, the hollow, knows the eyeball, the rim, the brow and the nose and nothing of the lids. One sheet runs
+    from a ring on the eyeball under closed-lid skin, over the fat pad (held to it) and the rim's tissue (a contact),
+    through the rim's skin (pinned to eye_hollow's curve itself) and out BLEND mm over the nose's wall, the brow ridge,
+    the cheek and the temple, where it is clamped to the face as it is. Cached in OUT's folder (cache/hollow_KEY.npz,
+    keyed on the head, the side, the hollow's parameters and the code): about 3.2 s built, 0 s loaded. stage=1
+    writes the hollow alone to look at.
+  STAGE TWO, the eye, solves the lids into the hollow as built: the tarsal plate pinned on the eyeball and cornea with
+    the crease a hinge, the hollow pinned from just inside the rim outward, and the skin between lying on the hollow
+    and dipping to the crease over CREASE_SOFT mm. About 1.4 s; a change to the opening or the lids reruns only this.
+Steps 4 and 5 above are no longer built (foldThick, hollowUp and hollowLo do nothing): the fold is the hollow's fat
+pad meeting the crease.
 The rim is the skull's: the bony orbit rim placed round the eyeball from CT (RIM_OUT, RIM_BACK below), with the soft
 tissue's depth over it (RIM_TISSUE). That ring of skin is the region's outer edge, and the face outside it is brought
 to it over BLEND mm. Above the eye the bone leans forward from the rim's edge to the brow, so the skin stands
@@ -39,9 +42,11 @@ their sources are the constants below (E = experimental). The repo's own skull (
 has this rim wrong against both CT studies: its upper rim is 4.6 mm in front of the cornea (measured 6.3 behind), its
 lower rim 3.4 behind (12.4), its ear side 15.4 behind (17.9). It is not changed here.
 """
+import hashlib
 import json
 import os
 import sys
+import time
 
 import numpy as np
 import trimesh
@@ -58,6 +63,8 @@ RIM_TISSUE = (5.0, 5.4, 3.7, 9.4)    # mm, soft tissue over it: De Greef et al. 
 EYE_AHEAD = 3.0      # mm the eyeball comes forward on this head (E, a fit): her nose root, glabella, brow, and the rim's skin at the ear side, below and at the nose stand 4.4, 4.3, 1.6, 6.1, 1.4 and 0.5 mm too far ahead of the cornea against bone plus tissue; the median is 3.0
 BROW_UP = 20.5       # mm, the brow's most forward point above the pupil's centre (E): its lower border at 15.8 (lid to brow 11.8 + MRD1 4.0, van den Bosch 1999; the CT rim's edge is at 15.8 too) plus half a 9.5 mm brow. On this head it stood at 16.5 to 17, on the rim's edge
 FOLD_PAST_RIM = 2.0  # mm (E): the fold's edge stands no further forward than this ahead of the rim's skin. The fold is skin hung from the rim; toward the ear the rim falls back and the fold thins out with it
+HOLLOW_IN = 6.0      # mm from the pupil's axis where the hollow's sheet starts, on the eyeball under closed-lid skin (inside the opening, so it is cut away by the lids)
+CREASE_SOFT = 2.5    # mm (E) over which the lid skin leaves the hollow's surface to dip into the crease
 BLEND_SIDE = 8.0     # mm (E): the same toward the ear and the nose, where the face turns away sooner
 NOSE_KEEP = 4.0      # mm (E): the nose's ridge this near the midline is left as it is
 BLEND = 14.0         # mm outside the rim's skin over which the face is brought to it (E); upward it ends at the brow's apex
@@ -117,7 +124,7 @@ def surf(a, rho0, zc, r):
     return rho, z, sn, cs
 
 
-def build(geo, side, pr, mesh='nt'):
+def build(geo, side, pr, mesh='nt', cache=None):
     d = json.load(open(geo)); V = np.array(d[mesh]['v'], float).reshape(-1, 3) * LS.K; F = np.array(d[mesh]['f']).reshape(-1, 3)
     balls = [(np.array(e['v'], float).reshape(-1, 3) * LS.K, np.array(e['f']).reshape(-1, 3)) for e in d['eyes']]
     E, EF = [b for b in balls if np.sign(b[0][:, 0].mean()) == side][0]; E[:, 2] += pr.get('eyeAhead', EYE_AHEAD); c, r = LS.fit_ball(E)
@@ -193,39 +200,68 @@ def build(geo, side, pr, mesh='nt'):
         v = 1 - u; p = v ** 3 * Tp + 3 * v * v * u * B1[0] + 3 * v * u * u * B2[0] + u ** 3 * rhoE; q = v ** 3 * Tz + 3 * v * v * u * B1[1] + 3 * v * u * u * B2[1] + u ** 3 * zE
         cr = np.hypot(p, q); rm = r + tL; k = (0.5 * (cr + rm + np.sqrt((cr - rm) ** 2 + 0.25)) - 0.25 * np.exp(-np.maximum(cr - rm, 0))) / cr
         k = np.where(u < 1, 1 + (k - 1) * (1 - C['nasal']), 1.0); P.append((p * k, q * k))      # (the ball's floor, not at the inner corner where the lid is off the ball)
-    # past the rim: the same sheet runs on over the nose's wall, the brow ridge, the cheek and the temple to where the
-    # face is left as it is. Started on the face's own surface, then solved with the rest
-    NB = 14; ring_row = len(P) - 1
-    for k_ in range(1, NB + 1): P.append((rhoE + Wb * k_ / NB, ring_smooth(zface(rhoE + Wb * k_ / NB), 1.0)))
-    rOut = rhoE + Wb
-    nR = len(P); G = np.stack([c + p[:, None] * er + q[:, None] * ez for p, q in P], 0)      # (row, column, 3)
-    # the skin from the crease to the rim: one sheet, solved (lid_shell). Pinned: the tarsal plate with the crease as a
-    # hinge, and the rim's skin with its slope (two rows). Obstacles: the eyeball and cornea under the lid's thickness,
-    # the inner corner's seat, and the tissue over the bony rim (a round of the tissue's depth about the rim's edge)
-    shell = None
-    if pr.get('shell', 1.0) > 0:
-        fixed = np.zeros((nR, NTH), bool); fixed[:Kr + 1] = True; fixed[ring_row] = True; fixed[nR - 2:] = True      # (the rim's skin is held in place only: the sheet bends through it, so there is no lip there)
-        Mrim = c + rhoE[:, None] * er + (cornea - EH.rim_back(C['th'], pr))[:, None] * ez; Trim = EH.rim_tissue(C['th'], pr); zfloor = c[2] + zc + tL
-        Trim = np.minimum(Trim, lid_shell_clear(G[:Kr + 1], Mrim) - 0.3)      # (what is pinned wins: at the inner corner the lid's own edge lies within the tissue's depth of the bone)
+    # STAGE ONE, the hollow, built on its own (it knows the eyeball, the rim, the brow and the nose, and nothing of the
+    # lids): one sheet from a ring on the eyeball under closed-lid skin, over the fat pad and the rim's tissue, through
+    # the rim's skin and out over the nose's wall, the brow ridge, the cheek and the temple to the face as it is.
+    Rs = lambda ps_: r + tL + bump(np.degrees(ps_)); NAi, NB = 22, 14; rOut = rhoE + Wb
+    Mrim = c + rhoE[:, None] * er + (cornea - EH.rim_back(C['th'], pr))[:, None] * ez; Trim = EH.rim_tissue(C['th'], pr)
 
-        # the fat under the brow: a round standing pad mm forward of the line from the crease to the rim's skin
-        pad = EH.fat_pad(C['th'], pr); A_, B_ = G[Kr], G[ring_row]; ch = B_ - A_; Lch = np.linalg.norm(ch, axis=1); nn_ = np.cross(np.cross(ch, ez + 0 * ch), ch); nn_ /= np.maximum(np.linalg.norm(nn_, axis=1), 1e-9)[:, None]
-        Rp = (Lch ** 2 / 4 + pad ** 2) / np.maximum(2 * pad, 1e-6); Cp = (A_ + B_) / 2 + nn_ * (pad - Rp)[:, None]; haspad = pad > 0.05
+    def one_sided(Pq, K, KT, centre, need, k, mask=None):
+        d_ = Pq - centre; n_ = np.maximum(np.linalg.norm(d_, axis=1), 1e-9); lo = n_ < need + 0.02
+        if mask is not None: lo &= mask
+        K[lo] += k; KT[lo] += k * (centre + d_ * (need / n_)[:, None])[lo]
 
-        def project(Pq, rw, cl):
-            Pq = Pq.copy(); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1); need = r + bump(np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))) + tL
-            lo = n_ < need; Pq[lo] = c + d_[lo] * (need[lo] / n_[lo])[:, None]
-            lo = Pq[:, 2] < zfloor[cl]; Pq[lo, 2] = zfloor[cl][lo]
-            d_ = Pq - Mrim[cl]; n_ = np.linalg.norm(d_, axis=1); lo = (n_ < Trim[cl] - 1e-6) & (n_ > 1e-9); Pq[lo] = Mrim[cl][lo] + d_[lo] * (Trim[cl][lo] / n_[lo])[:, None]
-            d_ = Pq - Cp[cl]; n_ = np.linalg.norm(d_, axis=1); lo = haspad[cl] & (rw > Kr) & (rw < ring_row) & (n_ < Rp[cl]) & (n_ > 1e-9); Pq[lo] = Cp[cl][lo] + d_[lo] * (Rp[cl][lo] / n_[lo])[:, None]
-            return Pq
-        G, shell = lid_shell.relax(G, fixed, project, hinge=Kr, iters=90)
+    zR = ring_smooth(zT, 2.0)      # (the rim's skin is the builder's curve itself. Read back off the face's facets it carried their ripple, up to 0.5 mm from column to column, and ribbed the whole hollow)
+
+    def hollow():
+        ps0 = np.arcsin(HOLLOW_IN / (r + tL)); rowsA = [(Rs(ps_) * np.sin(ps_) + 0 * rhoE, Rs(ps_) * np.cos(ps_) + 0 * rhoE) for ps_ in (ps0, ps0 + np.radians(2.0))]; p1, z1 = rowsA[1]
+        for k_ in range(2, NAi + 1):
+            f_ = (k_ - 1) / (NAi - 1); ro_ = p1 + (rhoE - p1) * f_; zs_ = np.sqrt(np.maximum((r + tL) ** 2 - ro_ ** 2, 0)); rowsA.append((ro_, np.maximum(z1 + (zR - z1) * f_, zs_)) if k_ < NAi else (ro_, zR))
+        for k_ in range(1, NB + 1): rowsA.append((rhoE + Wb * k_ / NB, ring_smooth(zface(rhoE + Wb * k_ / NB), 1.0)))
+        GA = np.stack([c + p_[:, None] * er + q_[:, None] * ez for p_, q_ in rowsA], 0); nA = len(rowsA); fixedA = np.zeros((nA, NTH), bool); fixedA[:2] = True; fixedA[NAi] = True; fixedA[nA - 2:] = True
+        # the fat under the brow: a round standing pad mm forward of the line from the eyeball's skin (where a crease would be) to the rim's skin
+        psc = np.arcsin(8.5 / (r + tL)); A_ = c + (Rs(psc) * np.sin(psc)) * er + (Rs(psc) * np.cos(psc)) * ez; B_ = GA[NAi]; pad = EH.fat_pad(C['th'], pr); ch = B_ - A_; Lch = np.linalg.norm(ch, axis=1)
+        nn_ = np.cross(np.cross(ch, ez + 0 * ch), ch); nn_ /= np.maximum(np.linalg.norm(nn_, axis=1), 1e-9)[:, None]; Rp = (Lch ** 2 / 4 + pad ** 2) / np.maximum(2 * pad, 1e-6); Cp = (A_ + B_) / 2 + nn_ * (pad - Rp)[:, None]
+
+        def springsA(Pq, rw, cl):
+            K = np.zeros(len(Pq)); KT = np.zeros((len(Pq), 3)); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1)
+            one_sided(Pq, K, KT, c, r + tL + bump(np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))), 30.0, rw < NAi)      # (the eyeball and cornea under the lid's thickness)
+            one_sided(Pq, K, KT, Mrim[cl], Trim[cl], 10.0)      # (the tissue over the bony rim)
+            m_ = (rw > 1) & (rw < NAi); d2 = Pq - Cp[cl]; n2 = np.maximum(np.linalg.norm(d2, axis=1), 1e-9); kp = 3.0 * EH._s(0.0, 0.5, pad[cl]) * m_      # (the fat pad: the skin lies on it, held both ways. As a contact
+            K += kp; KT += kp[:, None] * (Cp[cl] + d2 * (Rp[cl] / n2)[:, None])      # it lifted every few columns clear of their neighbours and ribbed the fold)
+            return K, KT
+        return lid_shell.relax_soft(GA, fixedA, springsA)
+    key = hashlib.sha1(json.dumps([open(geo, 'rb').read().__len__(), hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if k in EH.PARAMS or k in ('eyeAhead', 'lidThick')}, [hashlib.sha1(open(f_, 'rb').read()).hexdigest() for f_ in (__file__, EH.__file__, lid_shell.__file__)]], sort_keys=True).encode()).hexdigest()[:16]
+    cf = os.path.join(cache, 'hollow_%s.npz' % key) if cache else None; t0 = time.time()
+    if cf and os.path.exists(cf): HA = np.load(cf)['HA']; hol_info = dict(cached=True)
+    else:
+        HA, hol_info = hollow(); hol_info['cached'] = False
+        if cf: os.makedirs(cache, exist_ok=True); np.savez_compressed(cf, HA=HA)
+    hol_info['seconds'] = round(time.time() - t0, 2); t0 = time.time()
+    # STAGE TWO, the eye: the lids solved into the hollow as built. Pinned: the tarsal plate (rows to the crease, the
+    # crease a hinge) and the hollow from just inside the rim outward. Free: the skin between, which lies on the hollow
+    # (an attachment that fades in over CREASE_SOFT mm from the crease) and dips to the crease; the eyeball and the
+    # inner corner's seat are contacts
+    NF, jn = 16, NAi - 2; A_ = G0 = np.stack([c + p_[:, None] * er + q_[:, None] * ez for p_, q_ in P[:Kr + 1]], 0); Kc = G0[Kr]
+    free0 = np.stack([Kc + (HA[jn] - Kc) * ((i_ + 1) / (NF + 1)) for i_ in range(NF)], 0); G = np.concatenate([G0, free0, HA[jn:]], 0); nR = len(G)
+    fixed = np.ones((nR, NTH), bool); fixed[Kr + 1:Kr + 1 + NF] = False; zfloor = c[2] + zc + tL
+    Hr = np.hypot(HA[:NAi + 1, :, 0] - c[0], HA[:NAi + 1, :, 1] - c[1]); Hz = HA[:NAi + 1, :, 2]
+
+    def springsB(Pq, rw, cl):
+        K = np.zeros(len(Pq)); KT = np.zeros((len(Pq), 3)); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1); rq = np.hypot(d_[:, 0], d_[:, 1])
+        zt = np.array([np.interp(rq[i_], Hr[:, cl[i_]], Hz[:, cl[i_]]) for i_ in range(len(Pq))]); kf = 3.0 * EH._s(0.0, CREASE_SOFT, np.linalg.norm(Pq - Kc[cl], axis=1))
+        T_ = Pq.copy(); T_[:, 2] = zt; K += kf; KT += kf[:, None] * T_      # (the skin lies on the hollow)
+        one_sided(Pq, K, KT, c, r + tL + bump(np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))), 30.0)
+        lo = Pq[:, 2] < zfloor[cl] + 0.02; T_ = Pq.copy(); T_[:, 2] = zfloor[cl]; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
+        return K, KT
+    G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
+    if pr.get('stage', 2) < 2: G = HA; nR = len(G)      # (stage=1 writes the hollow alone, under closed-lid skin, to look at)
     pv = G.reshape(-1, 3); idx = lambda i, j: i * NTH + (j % NTH); pf = []
     for i in range(nR - 1):
         for j in range(NTH): pf += [(idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)), (idx(i, j), idx(i + 1, j + 1), idx(i, j + 1))]
     # the lacus: the inner corner's floor between the lids, behind the ball's edge
     nas = np.nonzero(-np.cos(th) * rho0 > 9.5)[0]
-    if len(nas) > 2:
+    if len(nas) > 2 and pr.get('stage', 2) >= 2:
         order = nas[np.argsort((C['th'][nas] - C['a_en'] + 180) % 360)]; ctr = pv[order].mean(0) - ez * 0.3; ci = len(pv); pv = np.r_[pv, ctr[None]]
         for a, b in zip(order[:-1], order[1:]): pf.append((ci, b, a))
     # the head with the old region cut out, and the two edges stitched
@@ -263,7 +299,7 @@ def main(a):
     pr.update(EH.defaults()); pr.update(hollowUp=0.0, foldThick=4.0)      # (E: a full fold, no hollow, until the fold's fullness has a source)
     for kv in a[2:]:
         if '=' in kv: k, v = kv.split('='); pr[k] = float(v)
-    v, f, info, d = build(a[0], side, pr); info['params'] = pr
+    v, f, info, d = build(a[0], side, pr, cache=os.path.join(os.path.dirname(os.path.abspath(a[1])), 'cache')); info['params'] = pr
     json.dump(dict(nt=dict(v=(v / LS.K).ravel().tolist(), f=f.ravel().tolist()), eyes=d['eyes'], info=info), open(a[1], 'w'))
     print(json.dumps({k: info[k] for k in ('side', 'rows', 'cols', 'cut_faces', 'loop', 'new_points', 'brow_before', 'brow_moved_back', 'rim_skin_moved', 'brow_lean_deg', 'brow_height', 'brow_lifted', 'shell', 'nose_bone_back')}))
 

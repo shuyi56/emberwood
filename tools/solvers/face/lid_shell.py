@@ -60,3 +60,22 @@ def relax(G, fixed, project, hinge=None, iters=30, tol=0.01):
         if not hit.any() and rel == 0: break
     bend = float(np.sqrt(((L @ X) ** 2).sum(1)).max())
     return X.reshape(nR, nT, 3), dict(iterations=len(hist), contact_points=int(active.sum()), history=hist[-4:], worst_bend=bend, free_points=int((~fix0).sum()))
+
+
+def relax_soft(G, fixed, springs, hinge=None, iters=60, tol=0.004, damp=0.7):
+    """the same sheet with soft constraints, for staged builds: minimise bending plus sum k |x - t|^2.
+
+    springs(P, rows, cols) -> (K, KT): for each free point its summed stiffness and summed stiffness times target, built
+    from where the points are now (a contact gives a target only while the point is in or at the obstacle; an
+    attachment always does). A contact's force grows with its depth, so it does not flicker between neighbours the way
+    pin-and-release does (that ribbed the fold)."""
+    nR, nT = G.shape[:2]; X = G.reshape(-1, 3).copy(); fx = fixed.reshape(-1).copy()
+    rows, cols = np.meshgrid(np.arange(nR), np.arange(nT), indexing='ij'); rows, cols = rows.ravel(), cols.ravel()
+    cen = np.c_[rows, cols][(rows > 0) & (rows < nR - 1) & (rows != (hinge if hinge is not None else -1))]
+    cen = cen[~(fixed[cen[:, 0] - 1, cen[:, 1]] & fixed[cen[:, 0] + 1, cen[:, 1]] & fixed[cen[:, 0], cen[:, 1]] & fixed[cen[:, 0], (cen[:, 1] + 1) % nT] & fixed[cen[:, 0], (cen[:, 1] - 1) % nT])]
+    L = laplacian(nR, nT, cen); free = np.nonzero(~fx)[0]; Lf, Lp = L[:, free], L[:, np.nonzero(fx)[0]]; A0 = (Lf.T @ Lf).tocsc(); b0 = -(Lf.T @ (Lp @ X[fx])); hist = []
+    for it in range(iters):
+        K, KT = springs(X[free], rows[free], cols[free]); x = spla.splu((A0 + sp.diags(K)).tocsc()).solve(b0 + KT)
+        mv = float(np.linalg.norm(x - X[free], axis=1).max()); X[free] += damp * (x - X[free]); hist.append(mv)
+        if mv < tol: break
+    return X.reshape(nR, nT, 3), dict(iterations=len(hist), last_moves=[round(h, 4) for h in hist[-3:]], worst_bend=float(np.sqrt(((L @ X) ** 2).sum(1)).max()), free_points=int(len(free)))

@@ -534,6 +534,9 @@ active set. `eye_region.py` uses it for the lid skin from the crease to the orbi
 points, and a function that pushes points out of the obstacles. Out: the solved grid and the iteration count, the
 contact points and the worst bend. 5,400 free points solve in about 3 seconds (22 passes); nothing to cache.
 
+`lid_shell.relax_soft(G, fixed, springs, hinge=row)` is the same sheet with soft constraints (attachments and contacts as
+springs whose targets are rebuilt each pass): use it for staged builds; contacts do not flicker between neighbours.
+
 **Trouble looks like.** A dent line: the sheet sticks to an obstacle. A kink at a pinned edge: only one row is pinned
 there, so the sheet has no slope to keep. A fold-over above a pinned tip: the pinned part pokes out under the sheet
 (shorten it; the lid's plate at the eye's corners did this).
@@ -562,6 +565,12 @@ angle). A dark awning over the lid: the brow stands far ahead of a lid that is n
 depth, not the lid. A pinch at the inner corner: the lacus plane and the nose wall meet badly. The inner corner boxed out in front of the eye: the
 lacus plane is ahead of the eyeball's flank (its depth is `LACUS_BEHIND_CREST` behind the lacrimal crest). A cliff
 under the brow: the brow's apex is at the rim's height, so the bone's lean has no room (`browUp`).
+
+Ribs fanning in from the rim: a pinned row was read
+back off the old face's facets (0.5 mm of ripple from column to column); pin it to the builder's curve instead.
+
+**Stages and cache.** Hollow first (about 3.2 s, cached beside OUT in `cache/`, 0 s when loaded), then the lids
+solved into it (about 1.4 s). `stage=1` writes the hollow alone.
 
 **Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
 paint and lashes are bound to the old points.
