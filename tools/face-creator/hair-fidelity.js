@@ -265,10 +265,6 @@ const LOD_SPREAD = STRAND_LOD, LOD_SIGMA2 = 0.0049;
 // pixel writes 0.045 and a hundred of them build up the real coverage; the ribbon is drawn one pixel wider than the
 // hair to hold that box. The coverage layer keeps its own share (it stands for the hair under the drawn strands, drawn
 // solid before): its old keep-or-drop amount becomes its alpha. On only for looks with subpixel strands.
-// Only when the coverage renderer is too slow to turn with (OIT_SLOW_MS below) are the strands drawn in the one-pass
-// path (strand level of detail) while the view moves, and by the coverage renderer once the camera has been still
-// for OIT_SETTLE_MS (John 2026-12-13, "optimize the renderer, rotation is too slow").
-const OIT_SETTLE_MS = 180;
 // Whole strands under the coverage renderer (John 2026-12-14, the speckle fix "turns the hair silky"). A strand at its
 // true width is a small share of a pixel (MEASURED on the low pony at the page's 3/4 distance: 0.08 mm against a
 // 1.1 mm pixel, 7%), so the exact blend averages about 14 strands a pixel and no single strand can be seen: the hair
@@ -294,11 +290,11 @@ const OIT_SETTLE_MS = 180;
 // a fragment's colour weight is its true alpha mixed OIT_LOD_MIX of the way to its kept-strand alpha (STYLE: 0 is the
 // exact blend's colour, smooth; 1 leaves a pixel no kept strand crosses to the few true hairs in it).
 const OIT_LOD_PX = 1.0, OIT_LOD_SOFT = 0.3, OIT_LOD_MIX = 0.85;
-// The coverage renderer is drawn while the view moves too, now that it is one pass. If the frames come slower than
-// OIT_SLOW_MS while the view turns (median of 8; 100 ms: under about 10 frames a second direct manipulation stops
-// feeling continuous, Card, Robertson & Mackinlay 1991, "The information visualizer", the 0.1 s perceptual
-// processing constant), the page falls back to the one-pass path while moving, as before.
-const OIT_SLOW_MS = 100;
+// The coverage renderer is drawn on every frame, while the view moves too: it is one pass, and the density volume does
+// not depend on the view. There is no fallback to the one-pass (speckled) path. A fallback for slow frames was added
+// on 2026-12-14 and removed the same day (John, "make sure you never let it happen in real Face Creator"): it was
+// decided once per session from the gap between camera moves and never decided back, so the hair went speckled
+// after a few slow drags and stayed so.
 const OIT = true, OIT_LAYER = 5, OIT_VOX_MM = 2.5, OIT_VOX_MAX = 160, OIT_STEPS = 16, OIT_GROW = 1.25;
 const OIT_U = { mode: { value: 0 }, tOp: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 }, tauK: { value: 1 }, hairs: { value: 1 }, lodPx: { value: 0 }, lodMix: { value: 0 } };
 // The density volume: extinction per unit length for a ray across the hair, sum of (width x length x cover) / voxel
@@ -1039,23 +1035,11 @@ function start(fc) {
       mat.blending = m ? THREE.CustomBlending : THREE.NoBlending; mat.blendEquation = mat.blendEquationAlpha = THREE.AddEquation;
       mat.blendSrc = mat.blendDst = THREE.OneFactor; mat.blendSrcAlpha = THREE.ZeroFactor; mat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
       mat.depthTest = mat.depthWrite = !m; });
-    let lastCam = '', lastMove = -1e9, settle = 0, slow = false; const gaps = [];
-    window.__hairFidelity.oitWhileMoving = v => { slow = !v; gaps.length = 0; };
     R.render = (sc, cam) => {
       OIT_U.solid.value = window.__oitSolid || 0; OIT_U.flat.value = window.__oitFlat === undefined ? 1 : window.__oitFlat;
       const b = sc === scene && mode === 'strands' && built[fc.P.hairStyle];
       const st = b && b.parts.strands, cv = st && st.children[0];
-      let moving = false;
-      if (st && st.visible && b.oit && oitOn && R.getRenderTarget() === null) {
-        const now = performance.now(), mk = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join();
-        if (mk !== lastCam) {
-          if (!slow && now - lastMove < 4 * OIT_SLOW_MS) { gaps.push(now - lastMove); if (gaps.length > 8) gaps.shift();
-            if (gaps.length === 8 && gaps.slice().sort((a, b) => a - b)[4] > OIT_SLOW_MS) { slow = true; console.info('hair: coverage renderer too slow while turning, one-pass path while the view moves'); } }
-          lastCam = mk; lastMove = now; clearTimeout(settle);
-          if (slow) settle = setTimeout(() => fc.controls.dispatchEvent({ type: 'change' }), OIT_SETTLE_MS + 20); }
-        moving = slow && now - lastMove < OIT_SETTLE_MS;
-      }
-      if (moving || !st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
+      if (!st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
       // (the strands go on their own layer: the camera's draw of the scene leaves them out, the lamps' shadow cameras
       // keep them, so their shadow on the neck and face stays)
       st.layers.set(OIT_LAYER); cv.layers.set(OIT_LAYER);
