@@ -60,7 +60,8 @@ import eye_hollow as EH  # noqa: E402
 RIM_OUT = (4.6, 3.7, 7.6, 6.6)       # mm, the rim outside the eyeball's circumference seen from the front: Eckstein et al. 2011 (Arch Facial Plast Surg 13: 51, PubMed 21242432), CT, 15 orbits
 RIM_BACK = (17.9, 6.3, 5.8, 12.4)    # mm, the rim behind the cornea's apex: Kim et al. 2017 (PMC5386925), CT, 71 women aged 20 to 30 (Eckstein: 20.6, 4.6, 5.9, 12.6)
 RIM_TISSUE = (5.0, 5.4, 3.7, 9.4)    # mm, soft tissue over it: De Greef et al. 2006, women 18 to 29: mid lateral orbit, supraorbital, lateral nasal, suborbital
-OLD_RIDGE = 0.0      # share of the rim's skin move left out above the eye (John 2026-12-14 asked for her old ridge; at 1 it moved the brow but not the hollow by the lid, and the moulding gauge got worse: walls 3 to 11, a ring at 16.5 mm. Off until the fold is built: E)
+RIM_UP_FOLLOW = 1.0      # above the eye the rim's skin follows the brow's soft tissue (1) or bone plus tissue at the bony margin (0): see build
+FACE_BLEND = 25.0      # mm (E) outside the rim over which the rest of the face (temple, cheek) is brought along with the rim's skin, so the move is a slope of a few degrees and not a step (2.8 mm over 8 mm was 19 degrees)
 GAZE_DIST = 866.0      # mm: the viewer the eyes meet, the Face Creator's front camera (34 page units); 30.6 mm half spacing gives 2.0 degrees inward each
 GAZE_PAINT_UP = 5.2      # degrees: the creator paints the pupil 0.96 mm above the cornea's apex (22 px of an iris 133.5 px = 5.85 mm in radius, rendered along the eye's axis), so the ball turns down by that to bring the pupil onto the gaze
 EYE_AHEAD = 3.0      # mm the eyeball comes forward on this head (E, a fit): her nose root, glabella, brow, and the rim's skin at the ear side, below and at the nose stand 4.4, 4.3, 1.6, 6.1, 1.4 and 0.5 mm too far ahead of the cornea against bone plus tissue; the median is 3.0
@@ -172,14 +173,19 @@ def build(geo, side, pr, mesh='nt', cache=None):
     zN = np.full(len(o), -1e9); np.maximum.at(zN, ri, loc[:, 2] - c[2])
     wn_ = EH._s(95.0, 125.0, C['th']) * (1 - EH._s(215.0, 245.0, C['th'])) * pr['noseFollow']      # (from the nose root, where the rim runs into the glabella and no rim depth is measured, down the nose's wall); zT = zT + (ring_smooth(zN) - zT) * wn_      # (the nose side is the nose's own wall)
     nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose'])); dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
-    # the old ridge (John 2026-12-14: "transform the hollows to a flatter ridge like the previous Warden"): above the
-    # eye her rim's skin stays where it was (the sourced bone and tissue would take it 4.6 mm back at the top and leave
-    # the hollow between fold and brow 0.6 to 3 mm deep, where hers stood 1.7 to 2.6 mm proud of that line)
-    dz = dz * (1 - pr.get('oldRidge', OLD_RIDGE) * EH._s(0.0, 0.5, np.maximum(np.sin(np.radians(C['th'])), 0.0)))
+    # above the eye the rim's skin follows the brow, not the bony margin (John 2026-12-14: "the skin surrounding the
+    # rings looks overly depressed to the brow ridge"). Kim's and Eckstein's superior depth (6.3, 4.6 mm behind the
+    # cornea) is the bony margin's edge, which lies under the brow's fat with no ligament holding the skin to it
+    # (PMC2884834), and the brow's soft tissue is placed 10 mm ahead of the cornea by its own source (Yaremchuk): bone
+    # plus tissue at the margin and that brow together asked for a ledge of 11 mm over 5 mm of height, the ring John
+    # saw. So above the eye the skin at the rim's radius stays on the face as the brow's move left it (rimUpFollow 1)
+    fol = pr.get('rimUpFollow', RIM_UP_FOLLOW) * EH._s(0.0, 0.5, np.maximum(np.sin(np.radians(C['th'])), 0.0))
+    dz = dz * (1 - fol); zT = ring_smooth(zN) + dz      # (the rim's skin row is what the face is brought to, the same curve)
     Wb = BLEND_SIDE + (BLEND - BLEND_SIDE) * np.abs(np.sin(np.radians(C['th']))); Wb = Wb + (np.clip(EH.brow_up(rhoE * np.cos(np.radians(C['th'])), pr) - rhoE, 5.0, BLEND) - Wb) * upw
     cs_ = np.cos(np.radians(C['th'])); Wb = np.minimum(Wb, np.where(cs_ < -0.05, (abs(c[0]) - NOSE_KEEP) / np.maximum(-cs_, 0.05) - rhoE, 1e9)); Wb = np.maximum(ring_smooth(Wb), 3.0)      # (not across the nose's ridge)
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); tv0 = np.degrees(np.arctan2(dv0[:, 1], side * dv0[:, 0])) % 360; per = lambda a_: np.interp(tv0, np.r_[C['th'], 360.0], np.r_[a_, a_[0]])
-    tq = np.clip((rv0 - per(rhoE)) / per(Wb), 0, 1); wo = (1 - sm(0.0, 1.0, tq) + ((1 - tq) ** 2 - 1 + sm(0.0, 1.0, tq)) * per(upw)) * sm(2.0, 8.0, side * V[:, 0]) * sm(-30.0, -18.0, dv0[:, 2]); V[:, 2] += per(dz) * wo
+    Wm = np.maximum(Wb, pr.get('faceBlend', FACE_BLEND) * (1 - upw)); Wm = np.minimum(Wm, np.where(cs_ < -0.05, (abs(c[0]) - NOSE_KEEP) / np.maximum(-cs_, 0.05) - rhoE, 1e9)); Wm = np.maximum(ring_smooth(Wm), 3.0)
+    tq = np.clip((rv0 - per(rhoE)) / per(Wm), 0, 1); wo = (1 - sm(0.0, 1.0, tq) + ((1 - tq) ** 2 - 1 + sm(0.0, 1.0, tq)) * per(upw)) * sm(2.0, 8.0, side * V[:, 0]) * sm(-30.0, -18.0, dv0[:, 2]); V[:, 2] += per(dz) * wo
     rim_move = dict(zip(('ear', 'up', 'nose', 'down'), (float(dz[k]) for k in (0, NTH // 4, NTH // 2, 3 * NTH // 4))))
     th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.])
     M, FILM, LIP, tL = LS.MARGIN, LS.FILM, pr['lidLip'], pr['lidThick']; rho0, zc, show, rf = C['rho0'], C['zc'], C['show'], C['rf']
