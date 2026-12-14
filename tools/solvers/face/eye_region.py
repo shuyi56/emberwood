@@ -60,6 +60,9 @@ import eye_hollow as EH  # noqa: E402
 RIM_OUT = (4.6, 3.7, 7.6, 6.6)       # mm, the rim outside the eyeball's circumference seen from the front: Eckstein et al. 2011 (Arch Facial Plast Surg 13: 51, PubMed 21242432), CT, 15 orbits
 RIM_BACK = (17.9, 6.3, 5.8, 12.4)    # mm, the rim behind the cornea's apex: Kim et al. 2017 (PMC5386925), CT, 71 women aged 20 to 30 (Eckstein: 20.6, 4.6, 5.9, 12.6)
 RIM_TISSUE = (5.0, 5.4, 3.7, 9.4)    # mm, soft tissue over it: De Greef et al. 2006, women 18 to 29: mid lateral orbit, supraorbital, lateral nasal, suborbital
+OLD_RIDGE = 0.0      # share of the rim's skin move left out above the eye (John 2026-12-14 asked for her old ridge; at 1 it moved the brow but not the hollow by the lid, and the moulding gauge got worse: walls 3 to 11, a ring at 16.5 mm. Off until the fold is built: E)
+GAZE_DIST = 866.0      # mm: the viewer the eyes meet, the Face Creator's front camera (34 page units); 30.6 mm half spacing gives 2.0 degrees inward each
+GAZE_PAINT_UP = 5.2      # degrees: the creator paints the pupil 0.96 mm above the cornea's apex (22 px of an iris 133.5 px = 5.85 mm in radius, rendered along the eye's axis), so the ball turns down by that to bring the pupil onto the gaze
 EYE_AHEAD = 3.0      # mm the eyeball comes forward on this head (E, a fit): her nose root, glabella, brow, and the rim's skin at the ear side, below and at the nose stand 4.4, 4.3, 1.6, 6.1, 1.4 and 0.5 mm too far ahead of the cornea against bone plus tissue; the median is 3.0
 BROW_UP = 20.5       # mm, the brow's most forward point above the pupil's centre (E): its lower border at 15.8 (lid to brow 11.8 + MRD1 4.0, van den Bosch 1999; the CT rim's edge is at 15.8 too) plus half a 9.5 mm brow. On this head it stood at 16.5 to 17, on the rim's edge
 FOLD_PAST_RIM = 2.0  # mm (E): the fold's edge stands no further forward than this ahead of the rim's skin. The fold is skin hung from the rim; toward the ear the rim falls back and the fold thins out with it
@@ -134,9 +137,16 @@ def build(geo, side, pr, mesh='nt', cache=None):
     d = json.load(open(geo)); V = np.array(d[mesh]['v'], float).reshape(-1, 3) * LS.K; F = np.array(d[mesh]['f']).reshape(-1, 3)
     balls = [(np.array(e['v'], float).reshape(-1, 3) * LS.K, np.array(e['f']).reshape(-1, 3)) for e in d['eyes']]
     E, EF = [b for b in balls if np.sign(b[0][:, 0].mean()) == side][0]; E[:, 2] += pr.get('eyeAhead', EYE_AHEAD); c, r = LS.fit_ball(E)
-    for e in d['eyes']:      # (the eyeball written out is the moved one)
+    # the gaze: the ball turned about its centre so the painted pupil looks at a viewer GAZE_DIST ahead at eye level.
+    # Inward by atan(half the eye spacing / distance) (the vergence of a fixation at that distance), down by the
+    # painted pupil's own lift over the cornea (measured on the render along the eye's axis: GAZE_PAINT_UP)
+    yaw = np.arctan2(abs(c[0]), pr.get('gazeDist', GAZE_DIST)); pit = -np.radians(pr.get('gazePaintUp', GAZE_PAINT_UP))
+    Ry = np.array([[np.cos(yaw), 0, -side * np.sin(yaw)], [0, 1, 0], [side * np.sin(yaw), 0, np.cos(yaw)]])
+    Rx = np.array([[1, 0, 0], [0, np.cos(pit), np.sin(pit)], [0, -np.sin(pit), np.cos(pit)]]); Rg = Ry @ Rx
+    E = (E - c) @ Rg.T + c
+    for e in d['eyes']:      # (the eyeball written out is the moved and turned one)
         ev = np.array(e['v'], float).reshape(-1, 3)
-        if np.sign(ev[:, 0].mean()) == side: ev[:, 2] += pr.get('eyeAhead', EYE_AHEAD) / LS.K; e['v'] = ev.ravel().tolist()
+        if np.sign(ev[:, 0].mean()) == side: ev[:, 2] += pr.get('eyeAhead', EYE_AHEAD) / LS.K; ev = (ev - c / LS.K) @ Rg.T + c / LS.K; e['v'] = ev.ravel().tolist()
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
     apex = E[:, 2].max(); h0 = trimesh.Trimesh(V, F, process=False); yy = np.arange(8.0, 24.0, 0.5); o = np.c_[np.full(len(yy), c[0]), c[1] + yy, np.full(len(yy), c[2] + 200.0)]
@@ -144,6 +154,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
     kb = int(np.argmax(zb)); brow_now = float(zb[kb] - apex); rb = float(yy[kb]); back = brow_now - pr.get('browAhead', BROW_AHEAD)
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); sn0 = dv0[:, 1] / np.maximum(rv0, 1e-9)
     wb = sm(-0.2, 0.5, sn0) * sm(6.0, rb, rv0) * (1 - sm(rb, rb + 22.0, rv0)) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20)
+    head_in = trimesh.Trimesh(V.copy(), F, process=False)      # (the head as it came in: the old ridge, eye_mould's floor above the eye)
     V = V.copy(); V[:, 2] -= back * wb
     lift_v = EH.brow_up(side * (V[:, 0] - c[0]), pr) - rb; lift = float(EH.brow_up(0.0, pr) - rb); rb0 = rb; V[:, 1] += lift_v * sm(rb - 9.0, rb, rv0) * (1 - sm(rb, rb + 18.0, rv0)) * sm(-0.2, 0.5, sn0) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20); rb = rb + lift
     # the rim: the skin on the bony rim stands at bone plus tissue depth, and the face outside it is brought to it
@@ -161,6 +172,10 @@ def build(geo, side, pr, mesh='nt', cache=None):
     zN = np.full(len(o), -1e9); np.maximum.at(zN, ri, loc[:, 2] - c[2])
     wn_ = EH._s(95.0, 125.0, C['th']) * (1 - EH._s(215.0, 245.0, C['th'])) * pr['noseFollow']      # (from the nose root, where the rim runs into the glabella and no rim depth is measured, down the nose's wall); zT = zT + (ring_smooth(zN) - zT) * wn_      # (the nose side is the nose's own wall)
     nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose'])); dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
+    # the old ridge (John 2026-12-14: "transform the hollows to a flatter ridge like the previous Warden"): above the
+    # eye her rim's skin stays where it was (the sourced bone and tissue would take it 4.6 mm back at the top and leave
+    # the hollow between fold and brow 0.6 to 3 mm deep, where hers stood 1.7 to 2.6 mm proud of that line)
+    dz = dz * (1 - pr.get('oldRidge', OLD_RIDGE) * EH._s(0.0, 0.5, np.maximum(np.sin(np.radians(C['th'])), 0.0)))
     Wb = BLEND_SIDE + (BLEND - BLEND_SIDE) * np.abs(np.sin(np.radians(C['th']))); Wb = Wb + (np.clip(EH.brow_up(rhoE * np.cos(np.radians(C['th'])), pr) - rhoE, 5.0, BLEND) - Wb) * upw
     cs_ = np.cos(np.radians(C['th'])); Wb = np.minimum(Wb, np.where(cs_ < -0.05, (abs(c[0]) - NOSE_KEEP) / np.maximum(-cs_, 0.05) - rhoE, 1e9)); Wb = np.maximum(ring_smooth(Wb), 3.0)      # (not across the nose's ridge)
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); tv0 = np.degrees(np.arctan2(dv0[:, 1], side * dv0[:, 0])) % 360; per = lambda a_: np.interp(tv0, np.r_[C['th'], 360.0], np.r_[a_, a_[0]])
@@ -178,6 +193,10 @@ def build(geo, side, pr, mesh='nt', cache=None):
 
     def zface(rho):
         o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = head.ray.intersects_location(o, np.repeat(-ez[None], len(o), 0), multiple_hits=True)
+        z = np.full(len(o), -1e9); np.maximum.at(z, ri, loc[:, 2] - c[2]); return z
+
+    def zface_on(hm, rho):
+        o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = hm.ray.intersects_location(o, np.repeat(-ez[None], len(o), 0), multiple_hits=True)
         z = np.full(len(o), -1e9); np.maximum.at(z, ri, loc[:, 2] - c[2]); return z
     zE, zE2 = zface(rhoE), zface(rhoE + 1.5); sl = ring_smooth(zE2 - zE); zE = ring_smooth(zE, 1.0); zE2 = zE + sl; tEp, tEz = 1.5 / np.hypot(1.5, zE2 - zE), (zE2 - zE) / np.hypot(1.5, zE2 - zE)
     # the fold's roll: from under itself on the platform, round its edge, until it heads for the brow. A full half
@@ -249,7 +268,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         import eye_mould as EM
         G0 = np.stack([c + p_[:, None] * er + q_[:, None] * ez for p_, q_ in P[:Kr + 1]], 0)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
-        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=Kr, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface=lambda q_: ring_smooth(zface(q_), 1.0), bump=bump, zfloor=c[2] + zc + tL,
+        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=Kr, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), bump=bump, zfloor=c[2] + zc + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
     else:
         key = hashlib.sha1(json.dumps([open(geo, 'rb').read().__len__(), hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if k in EH.PARAMS or k in ('eyeAhead', 'lidThick', 'drape', 'bendLen')}, [hashlib.sha1(open(f_, 'rb').read()).hexdigest() for f_ in (__file__, EH.__file__, lid_shell.__file__)]], sort_keys=True).encode()).hexdigest()[:16]

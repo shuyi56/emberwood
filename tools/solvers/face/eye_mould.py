@@ -47,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lid_shell  # noqa: E402
 import eye_hollow as EH  # noqa: E402
 
+RIDGE_FLOOR = 0.0      # weight of the head as it came in as a floor above the eye (0: off; tried at 1, it met the moved face in a ring at 17 mm: eye_region's oldRidge keeps the rim instead)
 CARVE_DEPTH = 0.6     # mm (E): how far the crease's first row is pulled into the moulded surface. No measured depth was found
 CARVE_ROWS = 2        # rows past the crease the levator's hold reaches (about 1 mm at the moulding's spacing) (E)
 LIG_ROWS = 1.5       # rows (about 1.2 mm) over which a ligament's hold spreads either side of the rim (E)
@@ -84,6 +85,13 @@ def stages(a):
     # the skin moves with the brow. Held above too, the rim's skin was a valley between the fold and the brow (radius 0.4 to 1.6 mm)
     cth, sth = np.cos(np.radians(C['th'])), np.sin(np.radians(C['th'])); lig = np.maximum(cth ** 2, a['LIG_MID'] * np.where(sth < 0, sth ** 2, 0.0)) * np.where(sth > 0, cth ** 2, 1.0)
     zfloor = a['zfloor']
+    # the old ridge (John 2026-12-14: "transform the hollows to a flatter ridge like the previous Warden"): the head
+    # as it came in, before the region was cut, is a floor for the sheet between the crease and the rim above the eye.
+    # Her upper lid stood 1.7 to 2.6 mm forward of the straight line from the fold (8 mm off the eye's axis) to the
+    # brow (19 mm), with no dip; the moulded sheet dipped 0.6 to 3 mm behind that line. Weighted by OLD_RIDGE and by
+    # how far up the column points, none below the eye (the lower lid keeps its own build)
+    ridge = pr.get('ridgeFloor', RIDGE_FLOOR) * EH._s(0.0, 0.5, np.maximum(np.sin(np.radians(C['th'])), 0.0))
+    rgr = np.linspace(0.0, float((rhoE + Wb).max()), 90); zold = np.stack([a['zface_in'](0 * rhoE + q_) for q_ in rgr], 1)      # (columns, radii)
     # the sheet: the tarsal plate (pinned), the crease to the rim in rows ROW_STEP apart, the rim, the face's rows
     NF = int(np.clip(np.round(np.median(Lch) / ROW_STEP), 8, 30)); NI = Kr + 1 + NF     # (NI: the rim's row)
     free0 = [Kc + ch * ((i + 1) / (NF + 1)) for i in range(NF)]
@@ -106,6 +114,12 @@ def stages(a):
         zf = ZF[k0, cl] * (1 - (kq - k0)) + ZF[np.minimum(k0 + 1, NB), cl] * (kq - k0)
         lo = out & (Pq[:, 2] < zf + 0.02); T_ = Pq.copy(); T_[:, 2] = zf; K[lo] += 10.0; KT[lo] += 10.0 * T_[lo]      # (the face outside the rim: brow ridge, nose wall, cheek, temple)
         lo = Pq[:, 2] < zfloor[cl] + 0.02; T_ = Pq.copy(); T_[:, 2] = zfloor[cl]; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
+        sh = (rw > Kr) & (rw < NI) & (ridge[cl] > 0)
+        if sh.any():
+            rq = np.hypot(d_[:, 0], d_[:, 1]); qi = np.clip(rq / rgr[-1] * (len(rgr) - 1), 0, len(rgr) - 1 - 1e-6); q0 = qi.astype(int)
+            zo = c[2] + zold[cl, q0] * (1 - (qi - q0)) + zold[cl, q0 + 1] * (qi - q0)
+            lo = sh & (Pq[:, 2] < zo + 0.02) & (zo > c[2] - 100); T_ = Pq.copy(); T_[:, 2] = zo; kr_ = 10.0 * ridge[cl]
+            K[lo] += kr_[lo]; KT[lo] += kr_[lo, None] * T_[lo]      # (the old ridge: the sheet lies no further back than her old surface)
         wl = np.exp(-0.5 * ((rw - NI) / LIG_ROWS) ** 2) * (np.abs(rw - NI) <= 3 * LIG_ROWS)      # (a ligament is a band with fat round it, not a line: held along one row, the sheet tented into a kink of radius 0.4 mm)
         T_ = Pq.copy()
         kl = a['LIG_K'] * lig[cl] * wl; T_[:, 2] = G[np.clip(rw, 0, nR - 1), cl, 2]
@@ -113,7 +127,7 @@ def stages(a):
         return K, KT
     base = [a['key'], pr.get('bendLen', a['BEND_LEN']), NF, [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
     # MOULDING
-    kM = _key('mould', base, G0, pad)
+    kM = _key('mould', base, G0, pad, ridge, zold)
     GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=Kr, tension=tens, iters=300, damp=0.35))
     # CARVING: the crease's rows pulled into the moulded surface (toward the eyeball's centre) and the sheet re-settled
     depth, rows = pr.get('carveDepth', CARVE_DEPTH), int(pr.get('carveRows', CARVE_ROWS)); tgt = {}
