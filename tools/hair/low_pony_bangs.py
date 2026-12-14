@@ -1415,7 +1415,7 @@ def overlay_stage(rootlift_dir, out, cache, quick):
 # the whole lock is the new path, its length kept. The locks become their own interpolation groups (grp 3 left, 4 right)
 # so no child mixes them with either side (the danglers of the Blend preview).
 BRIDGE_REACH_MM = float(os.environ.get('LPB_BRIDGE_REACH', 20.0))   # r27: 20 mm, the reach whose side bands sit closest to the head's density (gauges/hair/side_density.py, sweep 12/16/20/22/24: worst ratio 1.73/1.40/1.21/1.21/1.25, mean deviation 9 % at 20). r26 (John: "Move even more bridge", "the middle lock has more hair to be moved back"): fringe roots within 24 mm of a pulled-back root (87 locks; 12 mm gave 48). Measured on the children: the seam band rises to 62-71 strands per spot (the head's 49-55), the fringe 4-8 mm past the part drops 55 -> 43
-BRIDGE_DOWN_DEG = 45.0     # DRAFT: the diagonal between the pulled-back comb and straight down
+BRIDGE_DOWN_DEG = float(os.environ.get('LPB_BRIDGE_DOWN', 35.0))   # r28: 35 deg, from the side density gauge at 20 mm reach (30/35/40/45 deg: worst band 0.82/0.82/0.85/1.21, all other bands within 8 % at 35)
 BRIDGE_EAR_MM = 6.0        # DRAFT: the lock keeps this far in front of the ear's front edge
 BRIDGE_LAY_MAX_MM = 70.0   # DRAFT: the most a lock lies on the head before it hangs
 BRIDGE_SMOOTH_MM = 6.0     # DRAFT: the turn into the hang smoothed over this (Gaussian sigma)
