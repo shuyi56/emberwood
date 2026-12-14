@@ -1247,6 +1247,147 @@ def rootlift_stage(rehang_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 22 (John 2026-12-13, on r21's full drawing: "Move the locks and show me"). Measured on r21: below 145 mm the
+# fringe hangs 14 to 17 mm off the skin over the pulled-back roots in front of the ear (9 to 16 fringe guides over each
+# root) and nothing shows; from 145 to 210 mm no fringe guide lies over them (0), and that band is the pale streak.
+# The pulled-back hair cannot cover it (its elastica reaches 0.3 mm forward), so the fringe's outer locks are laid back
+# over it, as a stylist overlaps sections ("to avoid splits, the curls must overlap", Milady ch. 17; "diagonal or
+# slightly staggered boundaries can allow completed lengths to cross a visible division", Bass Brushes). Each outer
+# lock (fringe root within OVERLAY_REACH_MM of the nearest pulled-back root, between OVERLAY_Z) leaves its root along
+# the pulled-back hair's own comb direction there (so the two read as one direction where they overlap: r21, lines
+# that cross on the surface read as tangle), runs past the seam by OVERLAY_PAST_MM at OVERLAY_GAP_MM over the pulled-
+# back hair's stack, then turns down into its old fall: the shift at the turn is carried down the old path and eased
+# out over OVERLAY_MERGE_MM, so the lock's tip stays where it was; the length the detour uses comes off the tip.
+OVERLAY_REACH_MM = 12.0    # DRAFT: two and a half guide spacings (4.6 mm) from the seam: the locks whose root is at the edge
+OVERLAY_PAST_MM = 8.0      # DRAFT: past the nearest pulled-back root (the bare band measured 14 mm wide, y -42 to -56)
+OVERLAY_Z = (0.62, 0.98)   # the band with no fringe over the pulled-back roots (145 to 215 mm; ROOTLIFT_Z the cap)
+OVERLAY_GAP_MM = 1.0       # the standard's clearance over the hair under it (stack_field CLEAR_MM)
+OVERLAY_STACK_R_MM = 4.0   # TOOL: the pulled-back stack under a point is read within this radius
+OVERLAY_MERGE_MM = 45.0    # Iben et al. 2019 via hang_rods: what a set holds
+OVERLAY_TURN_MM = 10.0     # DRAFT: the turn down is smoothed over this (Gaussian sigma); at 6 mm, 39 bends under 5 mm at the turn
+OVERLAY_STEP_MM = 1.0      # TOOL
+
+
+def overlay_stage(rootlift_dir, out, cache, quick):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    t0 = time.time()
+    Z = np.load(os.path.join(rootlift_dir, 'rootlift-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    R = np.array([l[0] for l in lines0])
+    back = np.where(~front)[0]
+    TB = cKDTree(R[back])
+    d, j = TB.query(R)
+    sel = np.where(front & (d < OVERLAY_REACH_MM * MM) & (R[:, 2] > OVERLAY_Z[0]) & (R[:, 2] < OVERLAY_Z[1])
+                   & (np.abs(SF.theta(R)) > 0.3))[0]
+    # the pulled-back stack: its nodes within 40 mm of their roots, for the height under a point
+    Pb = np.concatenate([lines0[i][:16] for i in back]); hb = -surf.depth(Pb)
+    TPb = cKDTree(SF.unit(Pb - SF.CENTRE))
+    TF = cKDTree(F['P'])
+
+    def comb(i_b):                                       # a pulled-back guide's direction over its first 10 mm, in the skin
+        l = lines0[i_b]; s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+        k = max(min(int(np.searchsorted(s, 10 * MM)), len(l) - 1), 1); return l[k] - l[0]
+
+    def tangent(p, v):
+        nr = F['N'][TF.query(p)[1]]; v = v - (v @ nr) * nr; return v / max(np.linalg.norm(v), 1e-12), nr
+
+    def build():
+        out_l = list(lines0); info = []
+        for i in sel:
+            L = lines0[i]; r = L[0]
+            nb = TB.query(r, 3)[1]; ib = back[nb]
+            u, _ = tangent(r, np.mean([comb(b) for b in ib], 0))
+            to_seam, _ = tangent(r, R[ib].mean(0) - r)
+            if u @ to_seam < 0.2:                        # the comb must carry the lock over the seam, not along it
+                u, _ = tangent(r, u + to_seam)
+            D = (np.linalg.norm(R[ib[0]] - r) + OVERLAY_PAST_MM * MM)
+            pts = [r.copy()]; q = r.copy(); v = u.copy(); s_ = 0.0
+            while s_ < D:
+                v, nr = tangent(q, v)
+                q = surf.point(SF.unit((q + v * OVERLAY_STEP_MM * MM - SF.CENTRE)[None]))[0]
+                s_ += OVERLAY_STEP_MM * MM; pts.append(q)
+            S = np.array(pts)
+            # height: the pulled-back stack under each point plus the gap, rising from the root over the first 5 mm
+            H = []
+            for q in S:
+                jj = TPb.query_ball_point(SF.unit((q - SF.CENTRE)[None])[0], OVERLAY_STACK_R_MM * MM / np.linalg.norm(q - SF.CENTRE))
+                hh = hb[jj]; hh = hh[hh < 12 * MM]
+                H.append((hh.max() if len(hh) else 0.0) + OVERLAY_GAP_MM * MM)
+            ss = np.arange(len(S)) * OVERLAY_STEP_MM * MM
+            # (the rise spans the way to the first pulled-back root, at least 8 mm: over 5 mm, 39 bends under 5 mm at
+            # the root, the lock leaving nearly square to the skin)
+            H = np.array(H) * BF_sm(0.0, max(8 * MM, np.linalg.norm(R[ib[0]] - r)), ss)
+            H = np.maximum.accumulate(H) if len(H) else H
+            N_ = np.array([F['N'][TF.query(q)[1]] for q in S])
+            head = S + N_ * H[:, None]
+            # the old path, its remainder after the same arc, shifted to the head's end and eased out
+            sL = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            jr = int(np.searchsorted(sL, ss[-1]))
+            rest = L[jr:]; sr = sL[jr:] - sL[jr]
+            Dv = head[-1] - rest[0]
+            body = rest + Dv[None] * (1 - BF_sm(0.0, OVERLAY_MERGE_MM * MM, sr))[:, None]
+            Y = np.r_[head, body[1:]]
+            # resample at the rod segment, smooth the turn, keep the length
+            sy = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Y, axis=0), axis=1))]
+            seg = 2.5 * MM; t = np.arange(0, min(sy[-1], sL[-1]) + 1e-12, seg)
+            Y = np.stack([np.interp(t, sy, Y[:, c]) for c in range(3)], 1)
+            k0 = int(round(ss[-1] / seg)); sig = OVERLAY_TURN_MM * MM / seg
+            Ys = gaussian_filter1d(Y, sig, axis=0, mode='nearest')
+            w = np.exp(-0.5 * ((np.arange(len(Y)) - k0) / (2 * sig)) ** 2); w[:3] = 0
+            Y = Y + (Ys - Y) * w[:, None]
+            out_l[i] = Y
+            info.append((i, D / MM, float(H.max() / MM), float(np.degrees(np.arccos(np.clip(u @ to_seam, -1, 1))))))
+        return out_l, np.array(info)
+    lines, info = SC.cached(cache, 'overlay', (SC.arr_key(X, n), OVERLAY_REACH_MM, OVERLAY_PAST_MM, OVERLAY_Z, OVERLAY_GAP_MM,
+                                               OVERLAY_STACK_R_MM, OVERLAY_MERGE_MM, OVERLAY_TURN_MM, SC.fn_key(overlay_stage)), build)
+    sdf = glob_sdf(cache)
+    if sdf is not None:
+        lines = SC.cached(cache, 'overlay-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
+                                                     SC.fn_key(keep_out), EAR_KEY),
+                          lambda: keep_out(lines, list(sel), sdf, iters=6))
+    # gauges: fringe guides over the pulled-back roots in front of the ear, by height; bends; skin; tips
+    def over_roots(LL):
+        O = np.concatenate([LL[i] for i in np.where(front)[0]]); gO = np.repeat(np.where(front)[0], [len(LL[i]) for i in np.where(front)[0]])
+        T = cKDTree(SF.unit(O - SF.CENTRE)); res = {}
+        for z0, z1 in ((100, 125), (125, 145), (145, 175), (175, 210)):
+            m = (~front) & (np.abs(R[:, 0]) > 0.15) & (R[:, 1] < -0.05) & (R[:, 2] / MM > z0) & (R[:, 2] / MM < z1)
+            c = [len(np.unique(gO[T.query_ball_point(SF.unit((r - SF.CENTRE)[None])[0], 3 * MM / np.linalg.norm(r - SF.CENTRE))])) for r in R[m]]
+            res['%d-%d mm' % (z0, z1)] = [int(m.sum()), float(np.median(c)) if c else None]
+        return res
+    G = dict(locks_laid=int(len(sel)), of_fringe=int(front.sum()))
+    if len(info):
+        G['run_mm_p10_p50_p90'] = np.round(np.percentile(info[:, 1], [10, 50, 90]), 1).tolist()
+        G['height_mm_p50_max'] = [round(float(np.median(info[:, 2])), 1), round(float(info[:, 2].max()), 1)]
+    G['fringe_guides_over_each_pulled_back_root'] = dict(before=over_roots(lines0), after=over_roots(lines))
+    R_ = []
+    for i in sel:
+        e_ = np.diff(lines[i][:60], axis=0); ln = np.linalg.norm(e_, axis=1)
+        c = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(c, -1, 1))
+        R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+    R_ = np.array(R_) if R_ else np.array([99.0])
+    G['bend_radius_mm_min'] = round(float(R_.min()), 2); G['bends_under_5mm'] = int((R_ < 5).sum())
+    if sdf is not None:
+        from scipy.ndimage import map_coordinates
+        Pn = np.concatenate([lines[i][2:] for i in sel]) if len(sel) else np.zeros((0, 3))
+        dd = map_coordinates(sdf['d'].astype(float), ((Pn - sdf['lo']) / sdf['voxel']).T, order=1, mode='nearest') if len(Pn) else np.zeros(0)
+        G['nodes_in_skin'] = int((dd < 0).sum())
+    tip0 = np.array([lines0[i][-1] for i in sel]); tip1 = np.array([lines[i][-1] for i in sel])
+    if len(sel):
+        G['tip_moved_mm_p50_max'] = np.round(np.percentile(np.linalg.norm(tip1 - tip0, axis=1) / MM, [50, 100]), 1).tolist()
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'overlay.json'), 'w'), indent=1, default=float)
+    lm = np.zeros(len(n), bool); lm[sel] = True
+    np.savez_compressed(os.path.join(out, 'overlay-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), grp=grp, front=front, moved=Z['moved'], laid=lm)
+    print(json.dumps(G, indent=1, default=float))
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -2576,6 +2717,8 @@ def main():
         return tail_stage(a[0], a[1], a[2], quick)
     if stage == 'blend':                   # REHANG_DIR ZIG_DIR OUT --stage blend (band guides grown along the blended field)
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
+        return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootlift':                # REHANG_DIR OUT --stage rootlift (lift by the angle to the growth: tensioned elastica)
         return rootlift_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootsettle':              # ROOTTURN_DIR OUT --stage rootsettle --headmesh H --body B
