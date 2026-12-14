@@ -65,12 +65,27 @@ FREE = dict(
     hollowUp=(1.0, 0.0, 6.0, 'hollow under the brow, mm behind the straight line from the fold to the brow: up to the crease tuck\'s own depth, 6.2 mm on this face (derived); the eyeball and lid under it stop it sooner. No published depth: experimental'),
     hollowLo=(0.5, 0.0, 3.0, 'hollow under the lower lid, mm behind the straight line from the lid to the cheek: experimental; check: the under-eye 3 mm behind the cornea (Yaremchuk)'),
     lidLip=(0.6, 0.3, 1.0, 'radius of the margin\'s rounded front lip, mm: under half the margin; experimental'),
-    lidUp=(0.0, None, None, 'upper lid slid down the ball, mm: bounds set per face from MRD1 4.0 +/- 0.8 (eye-shape.md, Rana 2023, Vaca 2021)'),
-    lidLo=(0.0, None, None, 'lower lid slid up the ball, mm: bounds set per face from MRD2 5.4 +/- 1.0'))
+    mrd1=(4.0, 3.2, 4.8, 'upper lid edge above the pupil centre, mm: MRD1 4.0 +/- 0.8 (eye-shape.md, Rana 2023, Vaca 2021)'),
+    mrd2=(5.4, 4.4, 6.4, 'lower lid edge below the pupil centre, mm: MRD2 5.4 +/- 1.0'),
+    openW=(26.7, 24.9, 28.5, 'eye opening, corner to corner, mm: 26.7 +/- 1.8, women at 25 (van den Bosch 1999)'),
+    enIn=(15.2, 13.9, 16.5, 'inner corner in from the pupil centre, mm: half of (eye spacing 61.1 less inner corner to inner corner 30.7 +/- 2.6, PMC9029890)'),
+    enDown=(3.7, 2.6, 4.8, 'inner corner below the pupil centre, mm: 3.7 +/- 1.1 (van den Bosch 1999)'),
+    exUp=(1.9, 0.5, 3.3, 'outer corner above the inner corner, mm: 1.9 +/- 1.4 (van den Bosch 1999)'))
 MRD1, MRD2 = (4.0, 0.8), (5.4, 1.0)
 SLIDE = np.array([-3.0, -2.0, -1.0, 0.0, 1.0, 2.0])      # mm of arc out from the wet line at which the ball's radius is tabled (a lid slid toward the pupil rides up the cornea)
 REACH = 40.0      # mm round the ball that is read
 Q = 1e-5      # page units per int16 step
+
+
+def outline(pr):
+    """the eye opening's outline seen from the front, about the pupil centre (x toward the ear, y up, mm), as a table
+    (angle in degrees, rising; distance from the centre). Each lid's edge is a parabola between the two corners
+    (second-degree lid contours: Malbouisson 2000), through MRD1 over the pupil and MRD2 under it."""
+    xen, yen = -pr['enIn'], -pr['enDown']; xex, yex = xen + pr['openW'], yen + pr['exUp']; xm, hw = 0.5 * (xen + xex), 0.5 * pr['openW']; s0 = -xm / hw
+    yl = lambda q: yen + (yex - yen) * 0.5 * (q + 1); Hu, Hl = (pr['mrd1'] - yl(s0)) / (1 - s0 * s0), (pr['mrd2'] + yl(s0)) / (1 - s0 * s0)
+    su, sl = np.linspace(1, -1, 65), np.linspace(-1, 1, 65)[1:]
+    x = np.r_[xm + hw * su, xm + hw * sl]; y = np.r_[yl(su) + Hu * (1 - su * su), yl(sl) - Hl * (1 - sl * sl)]
+    return np.degrees(np.unwrap(np.arctan2(y, x))), np.hypot(x, y)
 
 
 def sm(e0, e1, x):
@@ -142,7 +157,7 @@ def solve_eye(V, F, N, E, EF, side, log=print):
     Hq = (cast(skin, c, Dq) - r).reshape(nT, len(A)); lid = Hq > 0.3
     k0 = np.argmax(lid, 1); has = lid.any(1) & (k0 > 0); kk = np.clip(k0 + 2, 0, len(A) - 1)      # (two steps in from the edge: a ray that grazes the lip reads low)
     aL = A[k0]; hL = Hq[np.arange(nT), kk]; k1 = np.clip(k0 + 12, 0, len(A) - 1); h1 = Hq[np.arange(nT), k1]      # (the front 1.2 mm of arc on)
-    good = has & (hL > 0.5) & (hL < 12) & (h1 > 0.5) & (h1 < 20)
+    good = has & (hL < 12) & (h1 > 0.05) & (h1 < 20)      # (beside the nose the skin runs onto the ball with no shelf: a lash line that is barely off the ball is still that meridian's own reading)
     fit = lambda v, sg=5.0: ring_fit(TH[good], v[good], TH, sg)
     AL, HL, H1 = fit(aL), fit(hL), fit(h1)
     q = lambda arc: np.cos(arc / r)[:, None] * W + np.sin(arc / r)[:, None] * G
@@ -197,9 +212,12 @@ def place(an, pr):
     wu = sm(-0.35, 0.35, up)      # (upper lid 1, lower lid 0, eased through the corners so nothing switches on a line)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.4 + 0.6 * tip)
     send = END_SIDE + (END_LO + (END_UP - END_LO) * wu - END_SIDE) * np.abs(up)
-    wn = 1 - sm(NOSE[0], NOSE[1], thf) * (1 - sm(NOSE[2], NOSE[3], thf))
+    wn = 1.0      # (the whole ring is placed: the nose side has its own reading and the opening's outline runs through the inner corner)
     # the lids slid on the ball: the wet line moved along its own meridian, toward the pupil for a positive slide
-    dl = (pr['lidUp'] * wu + pr['lidLo'] * (1 - wu)) * tip; cd, sd = np.cos(dl / r), np.sin(dl / r)
+    # the opening's outline: each meridian's wet point is slid along the ball to where the outline crosses it, seen
+    # from the front about the pupil centre. Past the ball's edge the slide carries on round the ball
+    oa, orh = outline(pr); thz = np.degrees(np.arctan2(Wf[:, 1], an['side'] * Wf[:, 0])); rT = np.interp((thz - oa[0]) % 360 + oa[0], oa, orh)
+    dl = r * (np.arccos(np.clip(Wf[:, 2], -1, 1)) - np.arcsin(np.minimum(rT / r, 1)) - np.maximum(rT - r, 0) / r); cd, sd = np.cos(dl / r), np.sin(dl / r)
     W2, G2 = cd[:, None] * Wf - sd[:, None] * Gf, sd[:, None] * Wf + cd[:, None] * Gf
     fs = np.clip((-dl - SLIDE[0]) / (SLIDE[1] - SLIDE[0]), 0, len(SLIDE) - 1 - 1e-6); js = fs.astype(int); ws = fs - js
     Ra = lambda i: ReA[i, js] * (1 - ws) + ReA[i, js + 1] * ws
@@ -236,16 +254,13 @@ def place(an, pr):
 
 
 def bounds(an):
-    """the free parameters' bounds for this eye: the tabled ones, and the lid slides from where its lids stand now"""
-    B = {k: (v[1], v[2]) for k, v in FREE.items()}
-    B['lidUp'] = (an['mrd1'] - (MRD1[0] + MRD1[1]), an['mrd1'] - (MRD1[0] - MRD1[1])); B['lidLo'] = (an['mrd2'] - (MRD2[0] + MRD2[1]), an['mrd2'] - (MRD2[0] - MRD2[1]))
-    return B
+    """the free parameters' bounds"""
+    return {k: (v[1], v[2]) for k, v in FREE.items()}
 
 
 def sourced(ans, log=print):
     """the free parameters at their sources' central values; the lid slides put MRD1 and MRD2 on their means"""
     B = bounds(ans[0]); pr = {k: float(np.clip(v[0], *B[k])) for k, v in FREE.items()}
-    pr['lidUp'] = float(np.clip(ans[0]['mrd1'] - MRD1[0], *B['lidUp'])); pr['lidLo'] = float(np.clip(ans[0]['mrd2'] - MRD2[0], *B['lidLo']))
     for k in pr: log('   %-10s %6.2f   (bounds %.2f to %.2f)  %s' % (k, pr[k], B[k][0], B[k][1], FREE[k][3]))
     return pr, B
 

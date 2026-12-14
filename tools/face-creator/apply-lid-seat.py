@@ -18,7 +18,8 @@ The reading belongs to one face (the Warden). A face whose lid points are not wh
 """
 import json, sys
 MARK = '/* lid seat (apply-lid-seat.py) */'
-LABELS = [('lidUp', 'Upper lid down the eyeball (mm)'), ('lidLo', 'Lower lid up the eyeball (mm)'), ('lidShowUp', 'Upper lid platform, lashes to fold (mm)'), ('lidShowLo', 'Lower lid on the eyeball (mm)'),
+LABELS = [('mrd1', 'Upper lid edge above the pupil (mm)'), ('mrd2', 'Lower lid edge below the pupil (mm)'), ('openW', 'Eye opening, corner to corner (mm)'), ('enIn', 'Inner corner in from the pupil (mm)'),
+          ('enDown', 'Inner corner below the pupil (mm)'), ('exUp', 'Outer corner above the inner (mm)'), ('lidShowUp', 'Upper lid platform, lashes to fold (mm)'), ('lidShowLo', 'Lower lid on the eyeball (mm)'),
           ('lidThick', 'Lid thickness at the crease (mm)'), ('foldThick', 'Fold over the crease, thickness (mm)'), ('hollowUp', 'Hollow under the brow (mm)'), ('hollowLo', 'Hollow under the lower lid (mm)'), ('lidLip', 'Lid edge rounding (mm)')]
 JS = r'''
 function lidSeatAdd(pos) {
@@ -28,7 +29,10 @@ function lidSeatAdd(pos) {
   function sm(e0, e1, x) { var t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * t * (t * (t * 6 - 15) + 10); }
   var K = T.mm, C = T.const, MARGIN = C.MARGIN, FILM = C.FILM, NOSE = C.NOSE, SL = C.SLIDE, nS = SL.length, B = T.bounds;
   function par(k) { var v = +P[k]; return Math.min(B[k][1], Math.max(B[k][0], isFinite(v) ? v : T.fit[k])); }      // (never outside the bounds)
-  var SUP = par('lidShowUp'), SLO = par('lidShowLo'), LIDT = par('lidThick'), FOLDT = par('foldThick'), HUP = par('hollowUp'), HLO = par('hollowLo'), LIP = par('lidLip'), LUP = par('lidUp'), LLO = par('lidLo');
+  var SUP = par('lidShowUp'), SLO = par('lidShowLo'), LIDT = par('lidThick'), FOLDT = par('foldThick'), HUP = par('hollowUp'), HLO = par('hollowLo'), LIP = par('lidLip');
+  var OA = [], OR = []; (function () { var xen = -par('enIn'), yen = -par('enDown'), ow = par('openW'), xex = xen + ow, yex = yen + par('exUp'), xm = 0.5 * (xen + xex), hw = 0.5 * ow, s0 = -xm / hw, yl = function (q) { return yen + (yex - yen) * 0.5 * (q + 1); }, Hu = (par('mrd1') - yl(s0)) / (1 - s0 * s0), Hl = (par('mrd2') + yl(s0)) / (1 - s0 * s0), i, q, a, prev = null;
+    for (i = 0; i < 129; i++) { var upL = i < 65; q = upL ? 1 - i / 32 : -1 + (i - 64) / 32; var x = xm + hw * q, y = upL ? yl(q) + Hu * (1 - q * q) : yl(q) - Hl * (1 - q * q); a = Math.atan2(y, x) * 180 / Math.PI; if (prev !== null) { while (a < prev - 180) a += 360; while (a > prev + 180) a -= 360; } prev = a; OA.push(a); OR.push(Math.hypot(x, y)); } })();
+  function rhoT(t) { var a = ((t - OA[0]) % 360 + 360) % 360 + OA[0], lo = 0, hi = OA.length - 1; if (a >= OA[hi]) return OR[hi]; while (hi - lo > 1) { var m = (lo + hi) >> 1; if (OA[m] <= a) lo = m; else hi = m; } return OR[lo] + (OR[hi] - OR[lo]) * (a - OA[lo]) / (OA[hi] - OA[lo]); }
   var half = 0.25 * Math.PI * LIP, Lm = MARGIN - FILM - LIP + half;
   T.eyes.forEach(function (e) {
     if (!e.I) { e.I = dec(e.idx, Uint32Array); e.Wt = dec(e.W, Float32Array); e.Gt = dec(e.G, Float32Array); e.Rt = dec(e.ReA, Float32Array); e.Pt = dec(e.P, Float32Array); e.Ia = dec(e.ia, Uint16Array); e.Ww = dec(e.w, Float32Array); e.On = dec(e.onshelf, Uint8Array); e.Fs = dec(e.fsh, Float32Array); e.Ds = dec(e.dsh, Float32Array); e.Tt = dec(e.t, Float32Array); e.Et = dec(e.E, Float32Array); }
@@ -45,12 +49,12 @@ function lidSeatAdd(pos) {
       var th = (ia * (360 / nT) + (360 / nT) * w) % 360, up = Math.sin(th * Math.PI / 180);
       var tip = sm(0, 20, Math.min(Math.abs((th + 180) % 360 - 180), Math.abs(th - 180))), wu = sm(-0.35, 0.35, up);
       var show = (SLO + (SUP - SLO) * wu) * (0.4 + 0.6 * tip), send = C.END_SIDE + (C.END_LO + (C.END_UP - C.END_LO) * wu - C.END_SIDE) * Math.abs(up);
-      var wn = 1 - sm(NOSE[0], NOSE[1], th) * (1 - sm(NOSE[2], NOSE[3], th));
+      var wn = 1;
       var on = e.On[k], t = e.Tt[k], dsh = e.Ds[k]; if (!(on || t < send) || wn <= 0) continue;
       var W = [0, 0, 0], G = [0, 0, 0], j, lw = 0, lg = 0;
       for (j = 0; j < 3; j++) { W[j] = e.Wt[ia * 3 + j] * (1 - w) + e.Wt[ib * 3 + j] * w; G[j] = e.Gt[ia * 3 + j] * (1 - w) + e.Gt[ib * 3 + j] * w; lw += W[j] * W[j]; lg += G[j] * G[j]; }
       lw = Math.sqrt(lw); lg = Math.sqrt(lg); for (j = 0; j < 3; j++) { W[j] /= lw; G[j] /= lg; }
-      var dl = (LUP * wu + LLO * (1 - wu)) * tip, cd = Math.cos(dl / r), sd = Math.sin(dl / r), W2 = [0, 0, 0], G2 = [0, 0, 0];
+      var rT = rhoT(Math.atan2(W[1], e.side * W[0]) * 180 / Math.PI), dl = r * (Math.acos(Math.min(1, Math.max(-1, W[2]))) - Math.asin(Math.min(rT / r, 1)) - Math.max(rT - r, 0) / r), cd = Math.cos(dl / r), sd = Math.sin(dl / r), W2 = [0, 0, 0], G2 = [0, 0, 0];
       for (j = 0; j < 3; j++) { W2[j] = cd * W[j] - sd * G[j]; G2[j] = sd * W[j] + cd * G[j]; }
       var fs = Math.min(nS - 1 - 1e-6, Math.max(0, (-dl - SL[0]) / (SL[1] - SL[0]))), js = Math.floor(fs), ws = fs - js;
       var Ra = function (i) { return e.Rt[i * nS + js] * (1 - ws) + e.Rt[i * nS + js + 1] * ws; }, Rf = Ra(ia) * (1 - w) + Ra(ib) * w;
