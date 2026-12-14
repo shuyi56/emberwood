@@ -716,6 +716,10 @@ PROFILE (nasofrontal, nasolabial and mentolabial angles, lips against Ricketts' 
 and the SURFACE (plane breaks outside the lids, nostrils and lips). `line_flow_gauge.py` is the close check round
 the eyes: reflection lines (zebra) and plane breaks in a ring 11 to 34 mm off each pupil, by sector.
 
+Flow 6, the front-to-side edge: per height, where the skin has turned 45 and 60 degrees from the front; pass is no step
+over 2 mm in 3 mm of height and no second bend deeper than 0.5 mm (a C has one bend). Warden before `face_planes.py`:
+step 5.5 mm, a second bend 1.3 mm deep.
+
 **Run.** `python3 tools/gauges/face/face_flows.py OUT.png GEO.json [GEO2.json ...]` and
 `python3 tools/gauges/face/line_flow_gauge.py OUT.png GEO.json --ref OLD.json` (eye_mould's geo.json). Each writes its
 sheet and OUT.json.

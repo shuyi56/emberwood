@@ -4,7 +4,7 @@
     python3 tools/gauges/face/face_flows.py OUT.png GEO.json [GEO2.json ...]      (eye_mould's geo.json: head in page units, eyes)
 
 John 2026-12-14: "read all the flows that a sculptor or modeler is looking for in the face and build the proper gauges".
-Five flows, each a curve cut from the mesh, with its numbers and a pass or fail (OUT.json):
+Six flows, each a curve cut from the mesh, with its numbers and a pass or fail (OUT.json):
 
 1. OUTLINE (front): the half width by height from the chin to the widest point. Ideal: an egg, "a smooth ogee curve and
    egg-shaped outline", "a lateral curve with a sufficiently wide zygomatic arch and no subzygomatic depression", "the
@@ -27,6 +27,13 @@ Five flows, each a curve cut from the mesh, with its numbers and a pass or fail 
    tip to the chin (lower lip about 2 mm behind: PMC6562227).
 5. SURFACE (front): reflection lines and plane breaks over the whole face (line_flow_gauge.py's measure): a break
    outside the lids, nostrils and lips is a line the light will pick up that a real face does not have.
+6. FRONT-TO-SIDE EDGE (front): where the front of the face turns into its side, from under the eye to the chin. It
+   leaves the brow's tail where the brow "turns the corner to the side of the skull", comes down the cheekbone, and
+   the cheek is "a long c-curve that ends at the front end of the mandible" (Proko, Planes and Forms of the Head).
+   Measured on the front depth map: per height, the outermost place where the skin has turned 45 (and 60) degrees
+   from the front and stays turned to the outline; then the biggest step over 3 mm of height (under BREAK_STEP), any
+   second bend (a stretch where the line bows inward: a C has none), and the most it leaves one arc (a parabola
+   fitted through it). Below where a line runs into the jaw's own edge it is the outline, which flow 1 reads.
 """
 import os, sys, json
 import numpy as np
@@ -34,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plane_breaks as PB
 
 K = 219 / 8.6; STRAIGHT = 0.08; KINK = 25.0
+BREAK_DEGS = (45, 60); BREAK_STEP = 2.0; BEND_DEPTH = 0.5      # (the front-to-side edge: read at these turns; a step over 3 mm of height; a second bend's depth, mm)
 
 
 def load(p):
@@ -167,17 +175,72 @@ def surface(V, F, cs):
     zeb = np.where(ok, 0.5 + 0.5 * np.sin(55.0 * (a[..., 1] * 0.8 + a[..., 0] * 0.6)), 0.3); return r, (band, zeb, m, ok)
 
 
+def heightmap(V, F, cs, step=0.5, cache=None):
+    """the face seen from the front as a depth map: xs, ys, Z[y, x] (mm; nan off the head). Cached on the points' hash."""
+    import hashlib, trimesh
+    key = hashlib.sha1(np.ascontiguousarray(V).tobytes() + np.ascontiguousarray(F).tobytes() + b'hm1%g' % step).hexdigest()[:16]
+    f = os.path.join(cache, 'heightmap-%s.npz' % key) if cache else None
+    if f and os.path.exists(f): d = np.load(f); return d['xs'], d['ys'], d['Z']
+    ey = cs[:, 1].mean(); xs = np.arange(-85.0, 85.01, step); ys = np.arange(ey - 125.0, ey + 70.0, step); X, Y = np.meshgrid(xs, ys)
+    o = np.c_[X.ravel(), Y.ravel(), np.full(X.size, 400.0)]; Z = np.full(X.size, np.nan); m = trimesh.Trimesh(V, F, process=False)
+    loc, ri, _ = m.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True)
+    np.fmax.at(Z, ri, loc[:, 2]); Z = Z.reshape(X.shape)
+    if f: os.makedirs(cache, exist_ok=True); np.savez(f, xs=xs, ys=ys, Z=Z)
+    return xs, ys, Z
+
+
+def turn_field(xs, ys, Z, sig=1.5):
+    """the smoothed depth map (sig mm) and, at each point, how far the surface has turned from the front toward the side (degrees)"""
+    from scipy.ndimage import gaussian_filter
+    st = xs[1] - xs[0]; M = ~np.isnan(Z); Zs = gaussian_filter(np.where(M, Z, 0.0), sig / st) / np.maximum(gaussian_filter(M.astype(float), sig / st), 1e-6); Zs[~M] = np.nan
+    return Zs, np.degrees(np.arctan(-np.gradient(Zs, st, axis=1) * np.sign(xs)[None, :]))
+
+
+def turn_line(xs, ys, th, deg, side):
+    """per height, the outermost place where the surface passes deg off the front and stays past it to the outline (mm off the midline)"""
+    idx = np.nonzero(xs * side > 8.0)[0]; idx = idx if side > 0 else idx[::-1]; out = np.full(len(ys), np.nan)
+    for j in range(len(ys)):
+        t = th[j, idx]; below = np.nonzero(~np.isnan(t) & (t < deg))[0]
+        if (~np.isnan(t)).sum() >= 10 and len(below): out[j] = abs(xs[idx[min(below[-1] + 1, len(idx) - 1)]])
+    return out
+
+
+def plane_break(V, F, L, cs, cache=None):
+    """6 the edge where the front of the face turns into the side, cheekbone to chin: one C, no step, no second bend"""
+    xs, ys, Z = heightmap(V, F, cs, cache=cache); Zs, th = turn_field(xs, ys, Z); ey = cs[:, 1].mean(); r = {}; draw = {}
+    lo, hi = L['chin'][0] + 2.0, ey - 8.0; sel = (ys >= lo) & (ys <= hi); Y = ys[sel]; st = ys[1] - ys[0]
+    sil = np.array([np.nanmax(np.where(np.isnan(r_), np.nan, np.abs(xs))) if (~np.isnan(r_)).any() else np.nan for r_ in Zs])[sel]
+    for deg in BREAK_DEGS:
+        t = np.nanmean([turn_line(xs, ys, th, deg, 1), turn_line(xs, ys, th, deg, -1)], 0)[sel]; ok = ~np.isnan(t) & (t < sil - 3.0); ok &= Y >= Y[~ok].max(initial=lo - 1) ; t = t[ok]; Y_ = Y; Y = Y[ok]; ok = np.ones(len(Y), bool)      # (below where the line runs into the jaw's own edge it is the outline, read by flow 1)
+        t = np.interp(Y, Y[ok], t[ok]); n = int(round(3.0 / st))
+        step = float(np.abs(t[n:] - t[:-n]).max()); ts = smooth(t, int(round(9.0 / st)) | 1); d1 = np.gradient(ts, Y); d2 = smooth(np.gradient(d1, Y), int(round(9.0 / st)) | 1)
+        # a C bulges outward all the way: x(y) is concave. A stretch where it is convex (d2 > 0) is the S's second bend; its size is its depth from its chord.
+        cc = d2 > 0.0; bends = []; i = 0
+        while i < len(Y):
+            j = i
+            while cc[i] and j + 1 < len(Y) and cc[j + 1]: j += 1
+            if cc[i] and j > i:
+                ch = ts[i] + (ts[j] - ts[i]) * (Y[i:j + 1] - Y[i]) / (Y[j] - Y[i]); dep = float((ch - ts[i:j + 1]).max())
+                if dep > BEND_DEPTH: bends.append(dict(y0=round(float(Y[i]), 1), y1=round(float(Y[j]), 1), depth=round(dep, 2)))
+            i = j + 1
+        fit = np.polyval(np.polyfit(Y, t, 2), Y)
+        r[str(deg)] = dict(from_y=round(float(Y[0]), 1), biggest_step=round(step, 2), second_bends=bends, off_one_arc=round(float(np.abs(t - fit).max()), 2), at_cheek=round(float(t[-1]), 1), at_low=round(float(t[0]), 1)); draw[deg] = (Y, t, fit); Y = Y_
+    r['pass'] = bool(all(r[str(d)]['biggest_step'] < BREAK_STEP and not r[str(d)]['second_bends'] for d in BREAK_DEGS))
+    return r, (draw, xs, ys, Zs)
+
+
 def run(geo):
     V, F, used, cs = load(geo); ys, zs, L = landmarks(V, F, cs); out = dict(landmarks=L); draw = {}
     out['profile'] = profile(ys, zs, L); draw['profile'] = (ys, zs)
     out['outline'], draw['outline'] = outline(V, used, L, cs); out['ogee'], draw['ogee'] = ogee(V, used, L, cs)
     out['brow_tip'], draw['brow_tip'] = brow_tip(V, F, L, cs); out['surface'], draw['surface'] = surface(V, F, cs)
+    out['plane_break'], draw['plane_break'] = plane_break(V, F, L, cs, cache=os.path.join(os.path.dirname(os.path.abspath(geo)), 'cache'))
     return out, draw
 
 
 def main(a):
     import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
-    out, geos = a[0], a[1:]; res = {}; fig, ax = plt.subplots(len(geos), 5, figsize=(30, 7.5 * len(geos)), squeeze=False)
+    out, geos = a[0], a[1:]; res = {}; fig, ax = plt.subplots(len(geos), 6, figsize=(36, 7.5 * len(geos)), squeeze=False)
     for gi, g in enumerate(geos):
         r, d = run(g); res[g] = r; A = ax[gi]; tag = lambda k: 'PASS' if r[k].get('pass') else 'FAIL'
         ys, w, ell = d['outline']; A[0].plot(w, ys, 'k', lw=2); A[0].plot(-w, ys, 'k', lw=2); A[0].plot(ell, ys, color='#2a2', ls='--'); A[0].plot(-ell, ys, color='#2a2', ls='--', label='egg through the widest point and chin')
@@ -192,9 +255,15 @@ def main(a):
         p = r['profile']; A[3].set_title('4 PROFILE %s: nasofrontal %s, nasolabial %s, mentolabial %s; lower lip %s mm to E' % (tag('profile'), p.get('nasofrontal'), p.get('nasolabial'), p.get('mentolabial'), p.get('lower_lip_to_E')), fontsize=10)
         band, zeb, m, ok = d['surface']; b = np.clip(band / 0.10, -1, 1); rgb = np.stack([1 - np.maximum(-b, 0), 1 - np.abs(b), 1 - np.maximum(b, 0)], -1); rgb[~ok] = 0.3; rgb[ok & ~m] *= 0.75
         A[4].imshow(rgb); A[4].axis('off'); A[4].set_title('5 SURFACE %s: breaks p99 %.3f /mm, %d mm2 of lines   [%s]' % (tag('surface'), r['surface']['p99'], r['surface']['lines_mm2'], os.path.basename(os.path.dirname(g)) or g), fontsize=10)
+        dr, xs_, ys_, Zs_ = d['plane_break']; gy_, gx_ = np.gradient(Zs_, xs_[1] - xs_[0]); nn = np.dstack([-gx_, -gy_, np.ones_like(gx_)]); nn /= np.linalg.norm(nn, axis=2)[..., None]; pb = r['plane_break']
+        A[5].imshow(np.clip(nn @ (np.array([0.35, 0.25, 0.9]) / 0.997), 0, 1), origin='lower', extent=[xs_[0], xs_[-1], ys_[0], ys_[-1]], cmap='gray', vmin=0.2, vmax=1)
+        for deg, col in zip(BREAK_DEGS, ('orange', 'red')):
+            Y_, t_, fit_ = dr[deg]
+            for sd in (1, -1): A[5].plot(sd * t_, Y_, color=col, lw=2); A[5].plot(sd * fit_, Y_, color='w', lw=0.7, ls='--')
+        A[5].set_ylim(ys_[0] + 8, ys_[-1] - 30); A[5].set_title('6 FRONT-TO-SIDE EDGE %s: 45 deg step %.1f mm, second bends %d, %.1f mm off one arc' % (tag('plane_break'), pb['45']['biggest_step'], len(pb['45']['second_bends']), pb['45']['off_one_arc']), fontsize=10)
         for a_ in A[:4]: a_.grid(alpha=.3)
     plt.tight_layout(); plt.savefig(out, dpi=55); json.dump(res, open(os.path.splitext(out)[0] + '.json', 'w'), indent=1)
-    for g in geos: print(g, json.dumps({k: {q: v for q, v in res[g][k].items() if q != 'arcs'} for k in ('outline', 'ogee', 'brow_tip', 'profile', 'surface')}))
+    for g in geos: print(g, json.dumps({k: {q: v for q, v in res[g][k].items() if q != 'arcs'} for k in ('outline', 'ogee', 'brow_tip', 'profile', 'surface', 'plane_break')}))
 
 
 if __name__ == '__main__':

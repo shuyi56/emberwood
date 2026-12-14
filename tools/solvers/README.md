@@ -609,3 +609,28 @@ solved into it (about 1.4 s). `stage=1` writes the hollow alone.
 **Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
 paint and lashes are bound to the old points.
 
+### Face outline and face planes: `face/face_outline.py`, `face/face_planes.py` (EXPERIMENTAL reach)
+
+**What it is for.** Two whole-face corrections run after the eye build, each answering one of `face_flows.py`'s
+flows. `face_outline.py` fills the front outline from cheekbone to chin out to the egg through her own widest point and
+chin (flow 1). `face_planes.py` refits the lower cheek and the chin's sides as one form, so the edge where the front of
+the face turns into the side runs from the cheekbone to the chin as one C (flow 6).
+
+**In and out.** `GEO.json` (eye_mould's) in, the same with moved points out; a JSON line with the flow before and after.
+
+**Run.** `python3 tools/solvers/face/face_outline.py GEO OUT [fill=1.0]`, then
+`python3 tools/solvers/face/face_planes.py GEO OUT [reach=12] [rounds=2] [carve=0] [fade=6] [mouthHalf=25] [chinHalf=11]`.
+Planes caches the front depth map and each round's fit in `OUT's folder/cache` (first run 13 s, 2 s cached).
+
+**Trouble looks like.** A groove from the mouth corner to the chin: the fit was allowed to carve beside the chin
+(`carve=1`); the chin is left out of the fit, so the form passes behind it and the skin beside it is pulled in. Keep
+`carve=0` (below the lower lip the skin is only ever built up). A third round makes the edge worse (a second bend 0.9 mm
+deep comes back): stop at two. A fit on the front depth map pulls the side plane in 3 mm; a fit on the face unrolled
+about an upright axis puts a ridge down the cheek. Both were tried.
+
+**Use it when.** Flow 1 or flow 6 fails, or the cheek-to-jaw line is drawn on a render.
+
+**Grounded in.** Expert consensus on face shape (PMC7605391) for the egg; Proko, Planes and Forms of the Head, for the
+edge ("a long c-curve that ends at the front end of the mandible"); moving least squares surfaces (Levin 2003; Alexa
+et al. 2003) for the fit. The reach (12 mm), the features' zones and the outline fill's reach have no source.
+
