@@ -2109,7 +2109,9 @@ def zig_stage(ends_dir, out, cache, quick):
 # after unpart, nodes within 4 mm of the ear went from 43 to 93. So the keep-out's field now has the ear in it: the
 # distance to the head export's ear points, less (EAR_OBSTACLE_MM - 1 mm), so a 1 mm keep-out clears the ear by 4 mm.
 EAR_HEAD = '/mnt/project-files/hair-rebuild/standard-profile/blender-head/head-blender.json.gz'   # low_pony.load's ears
-EAR_OBSTACLE_MM = 4.0      # low_pony.EAR_CLEAR_MM
+EAR_OBSTACLE_MM = 2.0 if os.environ.get('LPB_EAR', 'behind') == 'behind' else 4.0   # low_pony.EAR_TUCK_MM (tucked behind
+                           # the ear: 2 mm from its attachment) or EAR_CLEAR_MM (over the ear's top: 4 mm). At 4 mm with
+                           # the hair tucked, 94 nodes of the tuck itself read as inside the obstacle.
 EAR_KEY = ('ear', EAR_OBSTACLE_MM)
 
 
