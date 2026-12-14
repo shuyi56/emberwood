@@ -16,7 +16,8 @@ The frame is the eyeball: centre c, z forward, e_r(theta) out from the pupil cen
      ball's edge at the inner corner on the lacus plane (the caruncle's seat);
   2. margin MARGIN thick square to that surface, with a rounded lip;
   3. the lid on the surface's shell for the platform, MARGIN easing to lidThick;
-  4. the fold: a roll of radius foldThick / 2 that overhangs the platform's end (the crease is under it);
+  4. the fold: its underside rises from the crease at the platform's end for foldThick, then its edge, a roll of
+     skin 1 mm in radius, turns toward the brow (foldThick is how far the fold stands off the lid: E);
   5. one curve from the roll's top through the hollow to the face's own surface at the region's edge, arriving along
      the face's own slope; the eyeball plus the lid is its floor.
 The parameters, bounds and sources are lid_seat.FREE. Fixed here (E = experimental):
@@ -36,6 +37,8 @@ import lid_seat as LS  # noqa: E402
 
 REACH_UP, REACH_LO, REACH_SIDE = 12.5, 12.0, 8.0
 LACUS_Z = 4.0
+BROW_AHEAD = 10.0      # mm, the brow's soft tissue ahead of the cornea (Yaremchuk): 0.41 of the globe. The rim's first parameter
+CORNER_ROUND = 2.5      # degrees round the ring over which the outline's corners are rounded (E): a canthus is not a knife point, and a sharp one creases every row outside it
 NTH = 180
 sm = LS.sm
 
@@ -47,11 +50,12 @@ def angdist(a, b):
 def columns(pr, r):
     """per ring column: outline distance, corner angles, and the profile's local settings"""
     th = np.arange(NTH) * (360.0 / NTH); oa, orh = LS.outline(pr); rho0 = np.interp((th - oa[0]) % 360 + oa[0], oa, orh)
+    kk = np.arange(-4, 5); kw = np.exp(-0.5 * (kk * (360.0 / NTH) / CORNER_ROUND) ** 2); rho0 = sum(w_ * np.roll(rho0, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     a_ex, a_en = oa[0] % 360, oa[64] % 360      # (the table starts at the outer corner; its 65th point is the inner)
     up = np.sin(np.radians(th)); wu = sm(-0.35, 0.35, up); d_en, d_ex = angdist(th, a_en), angdist(th, a_ex)
     tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(60, 25, d_en)      # (1 at the inner corner)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.4 + 0.6 * tip)
-    rf = np.maximum(0.5 * pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-4)
+    rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     reach = REACH_SIDE + (REACH_LO + (REACH_UP - REACH_LO) * wu - REACH_SIDE) * np.abs(up)
     zc = -r + (LACUS_Z + r) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
@@ -73,9 +77,17 @@ def build(geo, side, pr, mesh='nt'):
     d = json.load(open(geo)); V = np.array(d[mesh]['v'], float).reshape(-1, 3) * LS.K; F = np.array(d[mesh]['f']).reshape(-1, 3)
     balls = [(np.array(e['v'], float).reshape(-1, 3) * LS.K, np.array(e['f']).reshape(-1, 3)) for e in d['eyes']]
     E, EF = [b for b in balls if np.sign(b[0][:, 0].mean()) == side][0]; c, r = LS.fit_ball(E)
+    # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
+    # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
+    apex = E[:, 2].max(); h0 = trimesh.Trimesh(V, F, process=False); yy = np.arange(8.0, 24.0, 0.5); o = np.c_[np.full(len(yy), c[0]), c[1] + yy, np.full(len(yy), c[2] + 200.0)]
+    loc, ri, _ = h0.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True); zb = np.full(len(o), -1e9); np.maximum.at(zb, ri, loc[:, 2])
+    kb = int(np.argmax(zb)); brow_now = float(zb[kb] - apex); rb = float(yy[kb]); back = brow_now - pr.get('browAhead', BROW_AHEAD)
+    dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); sn0 = dv0[:, 1] / np.maximum(rv0, 1e-9)
+    wb = sm(-0.2, 0.5, sn0) * sm(6.0, rb, rv0) * (1 - sm(rb, rb + 22.0, rv0)) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20)
+    V = V.copy(); V[:, 2] -= back * wb
     C = columns(pr, r); th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.])
     M, FILM, LIP, tL = LS.MARGIN, LS.FILM, pr['lidLip'], pr['lidThick']; rho0, zc, show, rf = C['rho0'], C['zc'], C['show'], C['rf']
-    A1 = np.maximum(show + rf, LIP + 0.2)
+    A1 = np.maximum(show, LIP + 0.2); re = np.minimum(1.0, 0.5 * rf)      # (the fold's edge is a roll of skin about 1 mm in radius; behind it the fold's underside drops straight to the crease)
     rows = [(0 * rho0, 0 * rho0 + FILM), (0 * rho0, 0 * rho0 + 0.5 * M), (0 * rho0, 0 * rho0 + M - LIP)]
     rows += [(LIP * (1 - np.cos(q)) + 0 * rho0, M - LIP + LIP * np.sin(q) + 0 * rho0) for q in np.radians([30, 60, 90])]
     for k in np.linspace(0, 1, 9)[1:]:
@@ -89,13 +101,18 @@ def build(geo, side, pr, mesh='nt'):
     zE, zE2 = zface(rhoE), zface(rhoE + 1.5); tEp, tEz = 1.5 / np.hypot(1.5, zE2 - zE), (zE2 - zE) / np.hypot(1.5, zE2 - zE)
     # the fold's roll: from under itself on the platform, round its edge, until it heads for the brow. A full half
     # turn would send the fold's front back along the eyeball and leave a cave under the brow
-    ro, z, nr, nz = surf(A1, rho0, zc, r); tp_, tz_ = nz, -nr; cp_, cz_ = ro + (tL + rf) * nr, z + (tL + rf) * nz
-    ca, cn = (rhoE - cp_) * tp_ + (zE - cz_) * tz_, (rhoE - cp_) * nr + (zE - cz_) * nz; pe = np.clip(np.arctan2(cn, -ca), 0.5 * np.pi, np.pi)
-    for k in np.linspace(0, 1, 9)[1:]: q = pe * k; rows.append((A1 - rf * np.sin(q), tL + rf * (1 - np.cos(q))))
     P = []
     for a, h in rows:
         ro2, z2, nr2, nz2 = surf(a, rho0, zc, r); P.append((ro2 + h * nr2, z2 + h * nz2))
-    Tp, Tz = P[-1]; wr = sm(0.05, 0.4, rf); tTp, tTz = tp_ + (-np.cos(pe) * tp_ + np.sin(pe) * nr - tp_) * wr, tz_ + (-np.cos(pe) * tz_ + np.sin(pe) * nz - tz_) * wr
+    # the fold, in the plane (rho, z): from the crease at the platform's end its underside runs toward the viewer (10
+    # degrees up from the eye's axis: a radial underside sends the fold's edge up and leaves an awning), then the
+    # edge rolls until it heads for the brow
+    Kp, Kz = P[-1]; up_, uz_ = np.sin(np.radians(10.0)), np.cos(np.radians(10.0)); wp_, wz_ = uz_, -up_
+    for k in np.linspace(0, 1, 5)[1:]: P.append((Kp + up_ * (rf - re) * k, Kz + uz_ * (rf - re) * k))
+    Wp, Wz = P[-1]; cp_, cz_ = Wp + re * wp_, Wz + re * wz_; ae = np.clip(np.arctan2((rhoE - cp_) * wp_ + (zE - cz_) * wz_, (rhoE - cp_) * up_ + (zE - cz_) * uz_), 0.0, 0.75 * np.pi)
+    for k in np.linspace(0, 1, 7)[1:]: al = ae * k; P.append((cp_ - re * wp_ * np.cos(al) + re * up_ * np.sin(al), cz_ - re * wz_ * np.cos(al) + re * uz_ * np.sin(al)))
+    ro, z, nr, nz = surf(A1, rho0, zc, r); tp_, tz_ = nz, -nr
+    Tp, Tz = P[-1]; wr = sm(0.05, 0.4, rf); tTp, tTz = tp_ + (up_ * np.cos(ae) + wp_ * np.sin(ae) - tp_) * wr, tz_ + (uz_ * np.cos(ae) + wz_ * np.sin(ae) - tz_) * wr
     tn = np.hypot(tTp, tTz); tTp, tTz = tTp / tn, tTz / tn
     chp, chz = rhoE - Tp, zE - Tz; Lc = np.hypot(chp, chz); dt = chz / Lc; hp, hz = dt * chp / Lc, -(1 - dt * chz / Lc)      # (into the orbit: -z less its part along the line)
     D = C['hol'] / 0.75; B1 = (Tp + 0.2 * Lc * tTp + hp * D, Tz + 0.2 * Lc * tTz + hz * D); B2 = (rhoE - 0.35 * Lc * tEp + hp * D, zE - 0.35 * Lc * tEz + hz * D)
@@ -137,18 +154,19 @@ def build(geo, side, pr, mesh='nt'):
     # windings: the generated faces must face out of the head like the skin's
     m = trimesh.Trimesh(allv, allf, process=False); gen = np.arange(len(keep), len(allf)); fn = m.face_normals[gen]; fc = m.triangles_center[gen] - c
     if (fn * fc).sum(1).mean() < 0: allf[gen] = allf[gen][:, ::-1]
-    info = dict(side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
+    info = dict(brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])
     return allv, allf, info, d
 
 
 def main(a):
     side = int(a[a.index('--side') + 1]) if '--side' in a else 1; pr = {k: v[0] for k, v in LS.FREE.items()}
+    pr.update(hollowUp=0.0, foldThick=4.0, browAhead=BROW_AHEAD)      # (E: a full fold, no hollow, until the fold's fullness has a source)
     for kv in a[2:]:
         if '=' in kv: k, v = kv.split('='); pr[k] = float(v)
     v, f, info, d = build(a[0], side, pr); info['params'] = pr
     json.dump(dict(nt=dict(v=(v / LS.K).ravel().tolist(), f=f.ravel().tolist()), eyes=d['eyes'], info=info), open(a[1], 'w'))
-    print(json.dumps({k: info[k] for k in ('side', 'rows', 'cols', 'cut_faces', 'loop', 'new_points')}))
+    print(json.dumps({k: info[k] for k in ('side', 'rows', 'cols', 'cut_faces', 'loop', 'new_points', 'brow_before', 'brow_moved_back')}))
 
 
 if __name__ == '__main__':
