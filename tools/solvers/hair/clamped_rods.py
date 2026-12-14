@@ -60,7 +60,9 @@ def _bend_inverses(n, N, kappa):
 
 def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravity=0.05, bend_len=BEND_LEN_MM / 219.0, clear=0.012,
           friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4, mm=1.0 / 219.0,
-          tol_mm=0.05, stick=0.05, log=None):
+          tol_mm=0.05, stick=0.05, log=None, styled=None):
+    # styled: (T [S, N, 3], W [S, N]) a soft hold toward a styled shape each pass, X += W (T - X), as hang_rods' own
+    # `styled` (a hand-set place the hair is held to: a sweep, a tuck). None: no hold, as before.
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
     live = np.arange(N)[None] < n[:, None]
@@ -105,6 +107,8 @@ def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravi
             push = push * np.minimum(1.0, 0.5 * seg / np.maximum(pn, 1e-12))
             rep['fill_max'] = float(Fs.max())
         X += push * live[..., None]
+        if styled is not None:
+            X += np.asarray(styled[1])[..., None] * (np.asarray(styled[0]) - X) * live[..., None]
         X[:, :2] = X0[:, :2]
         for m, idx in groups:                                           # (the rod: an implicit bending step, clamp held)
             rhs = X[idx, :m] if KR is None else X[idx, :m] + KR[idx, :m]

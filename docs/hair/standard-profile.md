@@ -68,6 +68,22 @@ below 0.25). The nape is always natural.
 A style file names a level (`lift: natural | half_off_base | on_base`), and overrides T or r only with a flag and a
 source. Existing styles stay as they are until John asks to move them onto the profile.
 
+### Symmetry correction for a centre-parted, styled section (John 2026-12-13)
+
+The roots keep the natural frontal skew ([K25], 22.2 deg left to right; on the accepted rest field, mirror pairs on
+the front differ by 16 deg in heading). That is right for hair left as it grows, but not for a section a stylist sets:
+a brush and dryer "train" the shaft's direction, and the growth pattern only comes back with new growth
+(hairfinder.com, *Strong root growth patterns*). On the low ponytail's fringe, the skew left the two sides 16 to 21
+deg apart: the left side ran nearly parallel to the pulled-back hair and blended, while the right met it at an angle
+and read ragged and thinner. The section's guide counts differed too (76 against 69), because the groom's roots are
+not mirror-placed.
+
+Rule: a style that parts a section at the centre and sets it (a curtain fringe, face-framing locks) builds that
+section from one half, mirrored across the midline: `standard_profile.symmetric_set(lines)` (the character's right
+half, x < 0, by `SET_SYMMETRIC_SIDE`). Apply it to the section's start lines, before any hang or solve. Hair that is
+not set (pulled back under a tie, worn loose as it grows) keeps the natural skew. The accepted rest field
+(section 6) stays the natural growth state.
+
 ## 6. Settling the profile (accepted 2026-12-13)
 
 John accepted the **full Blender settle** of the drawn lines as the standard profile's rest state ("full blender looks

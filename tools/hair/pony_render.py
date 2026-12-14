@@ -33,9 +33,22 @@ def main():
     hm = CB.material(bpy, 'hairclay', (0.36, 0.24, 0.17), 0.5)
     cu = bpy.data.hair_curves.new('pony'); cu.add_curves([int(n[i]) for i in keep])
     cu.position_data.foreach_set('vector', np.concatenate([P[o[i]:o[i + 1]] for i in keep]).astype(np.float32).ravel())
-    cu.attributes['radius'].data.foreach_set('value', np.full(int(n[keep].sum()), 0.00004 * max(1.0, a.every ** 0.5), np.float32)) if 'radius' in cu.attributes else None
-    if 'radius' not in cu.attributes:
-        r = cu.attributes.new('radius', 'FLOAT', 'POINT'); r.data.foreach_set('value', np.full(int(n[keep].sum()), 0.00004 * max(1.0, a.every ** 0.5), np.float32))
+    rad = np.full(int(n[keep].sum()), 0.00004 * max(1.0, a.every ** 0.5), np.float32)
+    if 'taper' in H.files:
+        # tapered tips (John 2026-12-14, layered ends reading as a shelf): the hairs flagged in 'taper' thin over their
+        # last TAPER_MM to TAPER_TIP of the radius, as a groom's root-to-tip width ramp does (Blender's Set Hair Curve
+        # Profile, XGen's width ramp); point-cut or natural ends are finer than the shaft, a blunt cut is not
+        TAPER_MM, TAPER_TIP = 15.0, 0.25
+        tp = H['taper'].astype(bool); fac = []
+        for i in keep:
+            Q = P[o[i]:o[i + 1]]; s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+            u = np.clip((s[-1] - s) / (TAPER_MM * 0.001), 0, 1) if tp[i] else np.ones(len(Q))
+            fac.append(TAPER_TIP + (1 - TAPER_TIP) * u)
+        rad = rad * np.concatenate(fac).astype(np.float32)
+    if 'radius' in cu.attributes:
+        cu.attributes['radius'].data.foreach_set('value', rad)
+    else:
+        r = cu.attributes.new('radius', 'FLOAT', 'POINT'); r.data.foreach_set('value', rad)
     ob = bpy.data.objects.new('pony', cu); bpy.context.collection.objects.link(ob); cu.materials.append(hm)
     # the tie: its cord centreline as a curve with a 2 mm round bevel
     T = np.load(a.tie); C = T['C'] * M

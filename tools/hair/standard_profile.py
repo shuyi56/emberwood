@@ -73,6 +73,22 @@ SMOOTH_MM = 6.0                   # TOOL: path smoothing (Gaussian, mm); well un
 SMOOTH_IN_MM = 8.0                # TOOL: the smoothing grows in over this, so the root keeps its exit direction
 
 
+SET_SYMMETRIC_SIDE = -1          # JOHN 2026-12-13 ("Mirror the orange side", "Update the standard with the symmetry
+                                 # correction"): a centre-parted, styled section is set from the character's right half
+                                 # (x < 0, orange in the low ponytail's sheets), mirrored across the midline
+
+
+def symmetric_set(lines, side=SET_SYMMETRIC_SIDE):
+    """The symmetry correction (docs/hair/standard-profile.md section 5): a styled section combed to a centre part,
+    set from one half. The natural growth field carries the frontal skew [K25] (on the accepted rest field, mirror
+    pairs on the front differ by 16 deg in heading); a set made with a brush and dryer redirects the shaft, and growth
+    reasserts only with new growth (hairfinder.com, Strong root growth patterns). So the kept half's lines are
+    mirrored in x onto the other half; the other half's own lines are dropped (the head is mirror-symmetric: mirrored
+    roots sit 0.04 mm from the skin, as the originals do). Returns the new list, kept half first."""
+    keep = [l for l in lines if np.sign(l[0, 0]) == side]
+    return keep + [l * np.array([-1.0, 1.0, 1.0]) for l in keep]
+
+
 def lift_curve(s_mm, T, L):
     x = np.clip(s_mm / L, 0, 1)
     return T * (1 - (1 - x) ** 2)
