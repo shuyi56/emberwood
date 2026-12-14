@@ -261,8 +261,9 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 John's rule (2026-12-14): "the side should be almost the same density". Over each scalp point it counts the child
 strands within a 1.5 mm spot (under 20 mm off the skin, and the low ones under 3 mm), in 4 mm bands 25 mm either side
-of the fringe/pullback seam at the temples, against the median of the rest of the head above z 0.62. Every band must
-sit within 10 % of that median (`--tol`); it exits 1 otherwise and writes the bands with `--json`. Run it on child
+of the fringe/pullback seam at the temples. Every band must sit within 10 % (`--tol`) of the section's own median
+(John: "all the hairs in that same section should not differ by density by too much"); `--against-head` checks them
+against the rest of the head instead. It exits 1 on a failing band and writes the bands with `--json`. Run it on child
 lines (`/tmp/zd/childlines.py`-style npz with `side`) before any render of a parted or pulled-back groom. A thin band
 shows the scalp first (show-through follows density against the scalp); a dense one reads as a ridge.
 

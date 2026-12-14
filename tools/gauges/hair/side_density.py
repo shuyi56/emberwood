@@ -7,7 +7,9 @@ the Blender build writes them. Over each scalp point the strands within a 1.5 mm
 along the skull's radius, as the eye sees them from outside), all strands under 20 mm off the skin and the low ones
 under 3 mm. The side is the band 25 mm either side of the fringe/pullback seam at the temples (|theta| > 0.45, above
 z 0.62), in 4 mm steps; the reference is the rest of the head above z 0.62 (the top and back away from the seam).
-Rule: every side band's median count within TOL (10%, "almost the same") of the reference's median. Show-through
+Rule (John 2026-12-14, "all the hairs in that same section should not differ by density by too much"): every band's
+median count within TOL (10%) of the section's own median, the median over its bands; the rest of the head is printed
+for reference only (--against-head checks the bands against it instead, the first form of the rule). Show-through
 follows hair density against the scalp (Dovepress, trichoscopy of hair density), so a side band under the head's
 density shows the scalp first, and one well over it reads as a ridge. Exit status 1 if a band fails.
 """
@@ -32,18 +34,23 @@ rng = np.random.default_rng(0)
 ref_m = np.where(~seam_side | (np.abs(sd) > 40))[0]; ref_m = rng.choice(ref_m, min(3000, len(ref_m)), replace=False)
 mr = np.zeros(len(Q), bool); mr[ref_m] = True
 ref = {hm: float(np.median(count(mr, hm))) for hm in (3, 20)}
-out = dict(reference_all=ref[20], reference_low=ref[3], tol=TOL, bands=[])
-ok = True
-print('reference (rest of the head): %.0f strands per 1.5 mm spot, %.0f low' % (ref[20], ref[3]))
-print('band mm from seam (+ fringe) |   n | all  ratio | low (under 3 mm)')
+out = dict(reference_head=ref[20], tol=TOL, bands=[])
+rows = []
 for lo in range(-24, 24, 4):
     m = seam_side & (sd >= lo) & (sd < lo + 4)
     if m.sum() < 10: continue
-    c20 = float(np.median(count(m, 20))); c3 = float(np.median(count(m, 3)))
-    r = c20 / ref[20]; good = abs(r - 1) <= TOL; ok &= good
-    out['bands'].append(dict(lo=lo, n=int(m.sum()), all=c20, all_ratio=round(r, 3), low=c3, low_ratio=round(c3 / max(ref[3], 1), 3), ok=bool(good)))
-    print('%4d..%-4d | %4d | %4.0f  %.2f%s | %4.0f' % (lo, lo + 4, m.sum(), c20, r, '' if good else ' FAIL', c3))
-out['pass'] = bool(ok); out['worst_ratio'] = min((b['all_ratio'] for b in out['bands']), key=lambda x: -abs(x - 1)) if out['bands'] else None
-print('side density:', 'PASS' if ok else 'FAIL', '(worst ratio %s, tolerance %.0f%%)' % (out['worst_ratio'], TOL * 100))
+    rows.append((lo, int(m.sum()), float(np.median(count(m, 20))), float(np.median(count(m, 3)))))
+sec = ref[20] if '--against-head' in a else float(np.median([r_[2] for r_ in rows]))
+out['reference'] = sec; out['reference_is'] = 'head' if '--against-head' in a else 'section'
+ok = True
+print('rest of the head: %.0f strands per 1.5 mm spot; section median: %.0f; checked against the %s' % (ref[20], float(np.median([r_[2] for r_ in rows])), out['reference_is']))
+print('band mm from seam (+ fringe) |   n | all  ratio | low (under 3 mm)')
+for lo, nm, c20, c3 in rows:
+    r = c20 / sec; good = abs(r - 1) <= TOL; ok &= good
+    out['bands'].append(dict(lo=lo, n=nm, all=c20, ratio=round(r, 3), low=c3, ok=bool(good)))
+    print('%4d..%-4d | %4d | %4.0f  %.2f%s | %4.0f' % (lo, lo + 4, nm, c20, r, '' if good else ' FAIL', c3))
+out['spread_max_over_min'] = round(max(r_[2] for r_ in rows) / max(min(r_[2] for r_ in rows), 1), 3)
+out['pass'] = bool(ok); out['worst_ratio'] = min((b['ratio'] for b in out['bands']), key=lambda x: -abs(x - 1)) if out['bands'] else None
+print('side density:', 'PASS' if ok else 'FAIL', '(worst ratio %s, max/min %.2f, tolerance %.0f%%)' % (out['worst_ratio'], out['spread_max_over_min'], TOL * 100))
 if '--json' in a: json.dump(out, open(a[a.index('--json') + 1], 'w'), indent=1)
 sys.exit(0 if ok else 1)
