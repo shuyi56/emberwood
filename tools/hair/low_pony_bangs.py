@@ -2266,11 +2266,41 @@ def chin_height():
     return float(Vm[m, 2].min()) * MM
 
 
-def chincut_stage(src_npz, out, cache, quick):
+# Round 38 (John 2026-12-14, #527's front view: "cut until right before the line breaks with the face"). In the front
+# view the curtain's inner edge lies along the face's outline down to the jaw, then the jaw turns in toward the chin
+# and the outline parts from the hair. Measured on r36 in 4 mm bands (front half of the head; the hair's inner edge is
+# the 2nd percentile of |x| over the side locks' nodes): the gap is -1 to -3 mm (hair over the face's edge) down to
+# z 32 mm, then 1.4 to 2.7 mm at 28 mm and 16 mm by 8 mm. --at face cuts at the height where the gap first passes
+# FACE_BREAK_MM on either side, read from the top.
+FACE_BREAK_MM = 1.0        # TOOL: past about one strand clump's width the hair reads as leaving the face
+
+
+def face_break_height(X, n, front, laid):
+    V, _ = load_skin(-0.5); st = np.r_[0, np.cumsum(n)]
+    side = np.zeros(len(X), bool)
+    for i in np.where(front | laid)[0]:
+        side[st[i]:st[i + 1]] = True
+    zs = np.arange(0.5, -0.05, -1 * MM); prev = None
+    for z in zs:
+        sk = (np.abs(V[:, 2] - z) < 2 * MM) & (V[:, 1] < 0); hs = side & (np.abs(X[:, 2] - z) < 2 * MM)
+        gaps = []
+        for sd in (-1, 1):
+            f = V[sk & (V[:, 0] * sd > 0), 0]; h = X[hs & (X[:, 0] * sd > 0), 0]
+            if len(f) and len(h):
+                gaps.append(np.percentile(np.abs(h), 2) - np.abs(f).max())
+        if gaps and max(gaps) > FACE_BREAK_MM * MM:
+            return float(prev if prev is not None else z)
+        if gaps:
+            prev = z
+    return chin_height()
+
+
+def chincut_stage(src_npz, out, cache, quick, at='chin'):
     t0 = time.time()
     Z = np.load(src_npz)
     X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
-    st = np.r_[0, np.cumsum(n)]; zc = chin_height(); rng = np.random.default_rng(CHIN_SEED)
+    st = np.r_[0, np.cumsum(n)]; rng = np.random.default_rng(CHIN_SEED)
+    zc = face_break_height(X, n, front, laid) if at == 'face' else chin_height()
     lines = []; cut = []
     for i in range(len(n)):
         L = X[st[i]:st[i + 1]]
@@ -2283,7 +2313,7 @@ def chincut_stage(src_npz, out, cache, quick):
         lines.append(L)
     nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
     tips = np.array([l[-1, 2] for i, l in enumerate(lines) if front[i] or laid[i]]) / MM
-    G = dict(chin_z_mm=round(zc / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
+    G = dict(at=at, cut_z_mm=round(zc / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
              side_tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), total_s=round(time.time() - t0, 1))
     os.makedirs(out, exist_ok=True)
     json.dump(G, open(os.path.join(out, 'chincut.json'), 'w'), indent=1)
@@ -3628,7 +3658,7 @@ def main():
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
-        return chincut_stage(a[0], a[1], None, quick)
+        return chincut_stage(a[0], a[1], None, quick, a[a.index('--at') + 1] if '--at' in a else 'chin')
     if stage == 'release':                 # LINES.npz OUT --stage release (bridge locks released to hang with the grazing locks)
         return release_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'spread':                  # LINES.npz OUT --stage spread --cache C (fringe spread over the side section)
