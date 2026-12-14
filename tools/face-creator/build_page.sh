@@ -25,6 +25,7 @@ python3 apply-new-topology.py face-creator.html blender-head/new_topology_shapes
 python3 apply-brow-bone.py face-creator.html      # (the brows on the orbital bone: brow_place.py, docs/faces/brow-study.md)
 python3 apply-brow-ridge.py face-creator.html      # (the brow hairs carried onto the ridge keeping the field's front-view direction: the plane break)
 python3 apply-brow-exit.py face-creator.html      # (the brow hairs leave the skin at 12 degrees, the middle of the transplant sources' 10-15)
+python3 apply-brow-field.py face-creator.html      # (the brow's rest field: angle tables per zone from the photo, docs/faces/brow-solver-params.md section 6)
 # SHELVED (John 2026-12-14: "shelve all the eye changes for now until the anatomy is fixed for eyes"): kept in the repo,
 # not in the build. Bring them back in this order after apply-brow-bone.py: apply-lash-shading.py, apply-lid-finish.py,
 # apply-lashes-off.py (only if the lashes should stay off), apply-lid-folds.py. Notes: docs/faces/brow-study.md.

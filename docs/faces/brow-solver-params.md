@@ -179,6 +179,25 @@ Three faults, each in the 2D field, not the carrying:
 - the upper rows point 5–10° too far down through the body, so the rows cross by 15° where the photo's cross by about 5°;
 - the tail never turns down or closes in. The photo's tail falls 19° in its lower rows and 54° in its upper rows; ours stays level.
 
+### The field corrected (`apply-brow-field.py`)
+
+The field is now two tables of angles against the spine, one for the lower rows and one for the upper rows, set
+from the photo at ten stations. A hair's row blends between them by its height in the brow. Measured in the front
+view after each round, as the mean absolute error against the photo in degrees (upper rows / lower rows):
+
+| round | upper | lower | what changed |
+|---|---|---|---|
+| before (one rule) | 12.8 | 8.9 | — |
+| 1 | 6.7 | 5.1 | tables = the photo |
+| 2 | **5.2** | **3.3** | tables moved by 0.7 of the photo minus round 1 |
+| 3 | 7.8 | 6.3 | each hair reads its zone from its root, not along its shaft (worse; not kept) |
+
+Round 2 is in the build. The one flaw left is the tail. Station 9 reads −13 / +4 where the photo has +7 / +14, and
+station 10 reads −35 / −13 where the photo has −54 / −19. An 8 mm hair crosses from the flat station 9 into the
+steep tip, so it cannot hold both. Round 3's root reading is the likely fix, but it needs its own calibration
+round, because the tables were set for the shaft reading. Round 3 made the numbers worse, so iteration stopped there
+under the iteration rule.
+
 ## Sources
 
 - Park J, Yun S, Son D. Changes in eyebrow position and movement with aging. Arch Plast Surg 2017;44(1):65–71. https://pmc.ncbi.nlm.nih.gov/articles/PMC5300927
