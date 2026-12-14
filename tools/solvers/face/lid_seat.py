@@ -51,17 +51,20 @@ import numpy as np
 K = 219 / 8.6      # mm per page unit (the head is 8.6 units, 219 mm, chin to crown)
 MARGIN = 2.0      # mm, sourced and fixed (Entokey)
 BFS = 9.4      # mm, sourced and fixed (Rajabi 2017)
-FOLD_LO, FOLD_SIDE = 11.0, 8.0
+END_UP, END_LO, END_SIDE = 13.1, 16.0, 12.0      # mm from the lash line to where the region ends on the face's own surface: up, the brow's lower edge (Rajabi 2017: platform 3.71 + crease to brow 9.40 = 13.1; the brow itself is not moved); down and at the side, E
+EASE = 0.75      # the share of that length after which the profile eases onto the face's own surface
 NOSE = (125.0, 162.0, 205.0, 238.0)
 FILM = 0.15      # mm: the margin's back edge stands this far off the ball, so the two surfaces never lie in one another (E)
 # The free parameters: name: (start, low bound, high bound, what it is and where the bounds come from). The page's lid
 # controls are these, with these ranges, so no setting can leave the bounds.
 FREE = dict(
-    lidShowUp=(3.7, 2.07, 5.35, 'upper lid platform, lash line to crease, mm: Rajabi 2017 3.71 +/- 1.64 (1 sd)'),
+    lidShowUp=(3.71, 2.07, 5.35, 'upper lid platform, lash line to the fold\'s edge, mm: Rajabi 2017 3.71 +/- 1.64 (1 sd)'),
     lidShowLo=(4.0, 4.0, 5.1, 'lower lid lying on the ball, mm: the lower plate, 4 mm (Entokey) to 5.1 mm (Kakizaki, PMC4536062)'),
-    lidThick=(2.5, 2.0, 3.0, 'lid thickness at the crease, mm: not under the margin\'s 2 mm; upper end experimental'),
-    lidFold=(2.2, 1.0, 3.0, 'how fast the upper fold returns to the brow past the crease (1 even, 3 full): experimental'),
-    lidLip=(0.8, 0.3, 1.0, 'radius of the margin\'s rounded front lip, mm: under half the margin; experimental'),
+    lidThick=(1.84, 1.5, 2.5, 'lid thickness at the crease, mm: skin and orbicularis 0.57 + aponeurosis 0.39 + Mueller and conjunctiva 0.88 = 1.84 (ultrasound biomicroscopy, PubMed 26914446); range experimental'),
+    foldThick=(2.0, 1.14, 3.0, 'thickness of the fold of skin that hangs over the crease, mm: at least the skin and orbicularis doubled, 2 x 0.57 (PubMed 26914446); the fat in it and the upper end experimental'),
+    hollowUp=(1.0, 0.0, 6.0, 'hollow under the brow, mm behind the straight line from the fold to the brow: up to the crease tuck\'s own depth, 6.2 mm on this face (derived); the eyeball and lid under it stop it sooner. No published depth: experimental'),
+    hollowLo=(0.5, 0.0, 3.0, 'hollow under the lower lid, mm behind the straight line from the lid to the cheek: experimental; check: the under-eye 3 mm behind the cornea (Yaremchuk)'),
+    lidLip=(0.6, 0.3, 1.0, 'radius of the margin\'s rounded front lip, mm: under half the margin; experimental'),
     lidUp=(0.0, None, None, 'upper lid slid down the ball, mm: bounds set per face from MRD1 4.0 +/- 0.8 (eye-shape.md, Rana 2023, Vaca 2021)'),
     lidLo=(0.0, None, None, 'lower lid slid up the ball, mm: bounds set per face from MRD2 5.4 +/- 1.0'))
 MRD1, MRD2 = (4.0, 0.8), (5.4, 1.0)
@@ -160,44 +163,74 @@ def solve_eye(V, F, N, E, EF, side, log=print):
     # on the front (its distance t from the lash line), by which of the two it lies nearer
     sd = Lpf - Wpf; sl = np.maximum((sd * sd).sum(1), 1e-9); fsh = (((P - Wpf) * sd).sum(1) / sl).clip(0, 1); dsh = np.linalg.norm(P - (Wpf + fsh[:, None] * sd), axis=1)
     tf = np.maximum(((P - Lpf) * FDf).sum(1), 0); dfr = np.linalg.norm(P - (Lpf + tf[:, None] * FDf), axis=1)
-    onshelf = dsh < dfr; t = np.linalg.norm(P - Lpf, axis=1)
+    onshelf = (dsh < dfr) & (dsh < 2.5); t = np.linalg.norm(P - Lpf, axis=1)      # (the front curves away from its first direction, so far points can lie nearer the shelf's line: they are front all the same)
+    # where the region ends on the face's own surface: per ring angle, the surface's point and direction at the end
+    # distance from the lash line, in the meridian's own plane (along W, along G), by a local line fit to the skin's
+    # points there (3 degrees round the ring, 1 mm along the surface). No rays: the old shelf overhangs the centre
+    upT = np.sin(t_); wuT = sm(-0.35, 0.35, upT); endT = END_SIDE + (END_LO + (END_UP - END_LO) * wuT - END_SIDE) * np.abs(upT)
+    fr = np.nonzero(out & ~onshelf & (t < END_LO + 4))[0]; dF, tF, thF = d[fr], t[fr], thf[fr]; Ee = np.zeros((nT, 4))
+    for i in range(nT):
+        dth = (thF - TH[i] + 180) % 360 - 180; m = np.abs(dth) < 9; x = tF[m] - endT[i]; wg = np.exp(-0.5 * (dth[m] / 3.0) ** 2 - 0.5 * x * x)
+        pq = np.c_[dF[m] @ W[i], dF[m] @ G[i]]; sw = wg.sum(); xm = (wg * x).sum() / sw; pm = (wg[:, None] * pq).sum(0) / sw
+        bsl = (wg[:, None] * (x - xm)[:, None] * (pq - pm)).sum(0) / max((wg * (x - xm) ** 2).sum(), 1e-9)
+        Ee[i] = np.r_[pm - bsl * xm, bsl / np.linalg.norm(bsl)]
+    sP = t; Et = Ee[:, 2:]; Ee = Ee[:, :2]
     ReA = np.stack([ball_radius(E, EF, c, q(np.full(nT, x))) for x in SLIDE], 1); ReA[ReA == 0] = r
     yW = W[:, 1] * ReW; xW = np.abs(W[:, 0] * ReW); ku = np.where((TH > 20) & (TH < 160), xW, 1e9).argmin(); kl = np.where((TH > 200) & (TH < 340), xW, 1e9).argmin()
     mrd1, mrd2 = yW[ku], -yW[kl]      # (the lids' heights over and under the ball's centre, on its own vertical)
-    near = out & (np.where(onshelf, dsh < 4.0, t < FREE['lidShowUp'][2] + BFS + 1))
+    near = out & (onshelf | (sP < lerp(endT)))
     log('   MRD1 %.2f, MRD2 %.2f mm; %d points in the lids' % (mrd1, mrd2, near.sum()))
-    return dict(side=side, c=c, r=r, W=W, G=G, ReA=ReA, idx=loc[near], P=P[near], ia=ia[near], w=w[near, 0], onshelf=onshelf[near], fsh=fsh[near], dsh=dsh[near], t=t[near], mrd1=mrd1, mrd2=mrd2)
+    return dict(side=side, c=c, r=r, W=W, G=G, ReA=ReA, idx=loc[near], P=P[near], ia=ia[near], w=w[near, 0], onshelf=onshelf[near], fsh=fsh[near], dsh=dsh[near], t=sP[near], E=np.c_[Ee, Et], mrd1=mrd1, mrd2=mrd2)
 
 
 def place(an, pr):
-    """the lids' points where the model puts them, for the free parameters pr (the page's lidSeatAdd is this, line for line)"""
-    c, r, W, G, ReA, P = an['c'], an['r'], an['W'], an['G'], an['ReA'], an['P']; nT = len(W); ia = an['ia']; ib = (ia + 1) % nT; w = an['w'][:, None]
+    """the region's points where the model puts them, for the free parameters pr (the page's lidSeatAdd is this, line for line).
+
+    Each meridian's section is one path in the meridian's plane, from the wet line out: up the margin, round the lip,
+    along the lid on the eyeball's shell to the crease, round the fold that hangs over the crease (a roll that
+    overhangs the platform), then one curve through the hollow to the face's own surface at the rim. A point keeps its
+    share of the way along that path."""
+    c, r, W, G, ReA, P, E = an['c'], an['r'], an['W'], an['G'], an['ReA'], an['P'], an['E']; nT = len(W); ia = an['ia']; ib = (ia + 1) % nT; w = an['w'][:, None]
     unit = lambda X: X / np.linalg.norm(X, axis=1)[:, None]
     thf = (ia * (360.0 / nT) + (360.0 / nT) * w[:, 0]) % 360; Wf, Gf = unit(W[ia] * (1 - w) + W[ib] * w), unit(G[ia] * (1 - w) + G[ib] * w)
     up = np.sin(np.radians(thf)); tip = sm(0, 20, np.minimum(np.abs((thf + 180) % 360 - 180), np.abs(thf - 180)))      # (0 at the canthus tips)
     wu = sm(-0.35, 0.35, up)      # (upper lid 1, lower lid 0, eased through the corners so nothing switches on a line)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.4 + 0.6 * tip)
-    fold = FOLD_SIDE + (FOLD_LO + (pr['lidShowUp'] + BFS - FOLD_LO) * wu - FOLD_SIDE) * np.abs(up)
+    send = END_SIDE + (END_LO + (END_UP - END_LO) * wu - END_SIDE) * np.abs(up)
     wn = 1 - sm(NOSE[0], NOSE[1], thf) * (1 - sm(NOSE[2], NOSE[3], thf))
     # the lids slid on the ball: the wet line moved along its own meridian, toward the pupil for a positive slide
-    dl = (pr['lidUp'] * wu + pr['lidLo'] * (1 - wu)) * tip; cd, sd = np.cos(dl / r)[:, None], np.sin(dl / r)[:, None]
-    Wf, Gf = cd * Wf - sd * Gf, sd * Wf + cd * Gf
+    dl = (pr['lidUp'] * wu + pr['lidLo'] * (1 - wu)) * tip; cd, sd = np.cos(dl / r), np.sin(dl / r)
+    W2, G2 = cd[:, None] * Wf - sd[:, None] * Gf, sd[:, None] * Wf + cd[:, None] * Gf
     fs = np.clip((-dl - SLIDE[0]) / (SLIDE[1] - SLIDE[0]), 0, len(SLIDE) - 1 - 1e-6); js = fs.astype(int); ws = fs - js
     Ra = lambda i: ReA[i, js] * (1 - ws) + ReA[i, js + 1] * ws
     Rf = Ra(ia) * (1 - w[:, 0]) + Ra(ib) * w[:, 0]
-    # the lid's section as one path: up the margin from the wet line, round the front lip (a quarter circle), then out
-    # along the shell. (arc, height) for a path length sg from the lip's middle, negative down the margin
-    LIP = pr['lidLip']; half = 0.25 * np.pi * LIP; Lm = MARGIN - FILM - LIP + half
-    onshelf, t = an['onshelf'], an['t']; sg = np.where(onshelf, -(1 - an['fsh']) * Lm, t); act = np.where(onshelf, an['dsh'] < 4.0, t < fold)
-    phi = np.clip(sg / LIP + 0.25 * np.pi, 0, 0.5 * np.pi)
-    arc = LIP * (1 - np.cos(phi)) + np.maximum(sg - half, 0); hgt = MARGIN - LIP + LIP * np.sin(phi) + np.minimum(sg + half, 0)
-    arc = np.where(arc <= show, arc, show + 0.5 * (arc - show)); an_ = arc / (r + MARGIN)
-    qd = np.cos(an_)[:, None] * Wf + np.sin(an_)[:, None] * Gf
-    hgt = hgt + (pr['lidThick'] - MARGIN) * np.clip(arc / show, 0, 1); rq = r + (Rf - r) * np.exp(-arc / 1.5)
-    shell = c + qd * (rq + np.maximum(hgt, FILM))[:, None]; su = np.clip((sg - show) / (fold - show), 0, 1)
-    blu, bll = 1 - (1 - su) ** pr['lidFold'], sm(0, 1, (sg - 0.4 * show) / (fold - 0.4 * show)); bl = bll + (blu - bll) * wu
-    bl = np.where(onshelf, 1 - sm(4.0, 2.0, an['dsh']), bl)      # (a point far off the shelf's line is not margin skin: it keeps its place)
-    X = shell + (P - shell) * bl[:, None]
+    LIP = pr['lidLip']; half = 0.25 * np.pi * LIP; Lm = MARGIN - FILM - LIP + half; tL = pr['lidThick']
+    rf = np.maximum(0.5 * pr['foldThick'] * wu * tip, 1e-4)      # (the fold's roll: none on the lower lid or at the corners)
+    A1 = np.maximum(show + rf, LIP + 0.2); sg1 = A1 - LIP + half      # (the platform runs under the roll to the crease)
+    # the roll's top, where the fold's front starts, and the region's end on the face, both in the slid meridian's plane
+    bT = A1 / (r + MARGIN); RT = r + (Rf - r) * np.exp(-A1 / 1.5) + tL + 2 * rf; Tp, Tq = RT * np.cos(bT), RT * np.sin(bT); tTp, tTq = -np.sin(bT), np.cos(bT)
+    El = E[ia] * (1 - w) + E[ib] * w; Ep, Eq = El[:, 0] * cd - El[:, 1] * sd, El[:, 0] * sd + El[:, 1] * cd; tEp, tEq = El[:, 2] * cd - El[:, 3] * sd, El[:, 2] * sd + El[:, 3] * cd
+    chp, chq = Ep - Tp, Eq - Tq; Lc = np.hypot(chp, chq); a0 = W.mean(0); a0 /= np.linalg.norm(a0); ap, aq = W2 @ a0, G2 @ a0; dt = (ap * chp + aq * chq) / Lc; np_, nq = -(ap - dt * chp / Lc), -(aq - dt * chq / Lc)      # (the hollow goes into the orbit: the eye's axis reversed, less its part along the line. It is not a unit vector: where the line runs along the axis there is no hollow to make, and nothing flips)
+    D = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip) / 0.75
+    B1p, B1q = Tp + 0.2 * Lc * tTp + np_ * D, Tq + 0.2 * Lc * tTq + nq * D; B2p, B2q = Ep - 0.35 * Lc * tEp + np_ * D, Eq - 0.35 * Lc * tEq + nq * D
+    L3 = 0.5 * (Lc + np.hypot(B1p - Tp, B1q - Tq) + np.hypot(B2p - B1p, B2q - B1q) + np.hypot(Ep - B2p, Eq - B2q)); Lt = sg1 + np.pi * rf + L3
+    onshelf, s0 = an['onshelf'], an['t']; sg = np.where(onshelf, -(1 - an['fsh']) * Lm, s0 * Lt / send); act = np.where(onshelf, True, s0 < send)
+    # 1: margin, lip and platform on the shell; 2: the roll; both as (arc along the shell, height over the ball)
+    s1 = np.minimum(sg, sg1); phi = np.clip(s1 / LIP + 0.25 * np.pi, 0, 0.5 * np.pi)
+    arc = LIP * (1 - np.cos(phi)) + np.maximum(s1 - half, 0); hgt = MARGIN - LIP + LIP * np.sin(phi) + np.minimum(s1 + half, 0)
+    hgt = np.maximum(hgt + (tL - MARGIN) * np.clip(arc / show, 0, 1), FILM)
+    psi = np.clip((sg - sg1) / rf, 0, np.pi); arc = arc - rf * np.sin(psi); hgt = hgt + rf * (1 - np.cos(psi))
+    rad = r + (Rf - r) * np.exp(-arc / 1.5) + hgt; be = arc / (r + MARGIN); p, q = rad * np.cos(be), rad * np.sin(be)
+    # 3: the fold's front, the hollow and the rim: one curve from the roll's top to the face's own surface. The eyeball
+    # with the lid on it bounds the hollow: the curve cannot come nearer the centre than the ball plus the lid
+    u = np.clip((sg - sg1 - np.pi * rf) / L3, 0, 1); v = 1 - u
+    cp = v ** 3 * Tp + 3 * v * v * u * B1p + 3 * v * u * u * B2p + u ** 3 * Ep; cq = v ** 3 * Tq + 3 * v * v * u * B1q + 3 * v * u * u * B2q + u ** 3 * Eq
+    cr = np.hypot(cp, cq); rm = r + tL; k = (0.5 * (cr + rm + np.sqrt((cr - rm) ** 2 + 0.25)) - 0.25 * np.exp(-np.maximum(cr - rm, 0))) / cr      # (a soft floor that fades out away from the ball)
+    on3 = sg > sg1 + np.pi * rf; p, q = np.where(on3, cp * k, p), np.where(on3, cq * k, q)
+    bn = np.cross(Wf, Gf); off = np.where(onshelf, 0.0, ((P - c) * bn).sum(1))      # (a front point keeps its distance out of its meridian's plane: far from the lid the nearest wet-line direction is not the point's own plane)
+    X = c + p[:, None] * W2 + q[:, None] * G2 + off[:, None] * bn
+    bl = np.where(onshelf, sm(1.5, 2.5, an['dsh']), sm(EASE, 1.0, s0 / send))      # (shelf: a point far off its line is not margin skin; front: onto the face's own surface at the end)
+    X = X + (P - X) * bl[:, None]
     return P + (X - P) * (wn * act)[:, None]
 
 
@@ -206,6 +239,14 @@ def bounds(an):
     B = {k: (v[1], v[2]) for k, v in FREE.items()}
     B['lidUp'] = (an['mrd1'] - (MRD1[0] + MRD1[1]), an['mrd1'] - (MRD1[0] - MRD1[1])); B['lidLo'] = (an['mrd2'] - (MRD2[0] + MRD2[1]), an['mrd2'] - (MRD2[0] - MRD2[1]))
     return B
+
+
+def sourced(ans, log=print):
+    """the free parameters at their sources' central values; the lid slides put MRD1 and MRD2 on their means"""
+    B = bounds(ans[0]); pr = {k: float(np.clip(v[0], *B[k])) for k, v in FREE.items()}
+    pr['lidUp'] = float(np.clip(ans[0]['mrd1'] - MRD1[0], *B['lidUp'])); pr['lidLo'] = float(np.clip(ans[0]['mrd2'] - MRD2[0], *B['lidLo']))
+    for k in pr: log('   %-10s %6.2f   (bounds %.2f to %.2f)  %s' % (k, pr[k], B[k][0], B[k][1], FREE[k][3]))
+    return pr, B
 
 
 def fit(ans, log=print):
@@ -229,8 +270,9 @@ def normals(V, F):
 def b64(a, t): return base64.b64encode(np.ascontiguousarray(a, t).tobytes()).decode()
 
 
-def main(geo, out, cache=None, mesh='nt'):
-    src = open(__file__, 'rb').read(); key = hashlib.sha1(open(geo, 'rb').read() + src + mesh.encode()).hexdigest()[:16]
+def main(geo, out, cache=None, mesh='nt', do_fit=False):
+    src = open(__file__, 'rb').read(); src = src[src.index(b'\nK = '):src.index(b'\ndef place(')]      # (the reading's own code: a change to the placement does not read the face again)
+    key = hashlib.sha1(open(geo, 'rb').read() + src + mesh.encode()).hexdigest()[:16]
     cf = cache and os.path.join(cache, 'lid_read_%s.npz' % key)
     if cf and os.path.exists(cf):
         z = np.load(cf, allow_pickle=True); ans = list(z['ans']); print('reading: cached', cf)
@@ -242,12 +284,12 @@ def main(geo, out, cache=None, mesh='nt'):
         if cf: os.makedirs(cache, exist_ok=True); np.savez(cf, ans=np.array(ans, dtype=object))
         nV = len(V)
     nV = len(json.load(open(geo))[mesh]['v']) // 3
-    pr, B = fit(ans)
+    pr, B = fit(ans) if do_fit else sourced(ans)
     eyes = [dict(side=int(a['side']), c=[float(v) for v in a['c']], r=float(a['r']), nT=len(a['W']), count=len(a['idx']), W=b64(a['W'], '<f4'), G=b64(a['G'], '<f4'), ReA=b64(a['ReA'], '<f4'),
-                 idx=b64(a['idx'], '<u4'), P=b64(a['P'], '<f4'), ia=b64(a['ia'], '<u2'), w=b64(a['w'], '<f4'), onshelf=b64(a['onshelf'], 'u1'), fsh=b64(a['fsh'], '<f4'), dsh=b64(a['dsh'], '<f4'), t=b64(a['t'], '<f4'),
+                 idx=b64(a['idx'], '<u4'), P=b64(a['P'], '<f4'), ia=b64(a['ia'], '<u2'), w=b64(a['w'], '<f4'), onshelf=b64(a['onshelf'], 'u1'), fsh=b64(a['fsh'], '<f4'), dsh=b64(a['dsh'], '<f4'), t=b64(a['t'], '<f4'), E=b64(a['E'], '<f4'),
                  mrd1=float(a['mrd1']), mrd2=float(a['mrd2'])) for a in ans]
     json.dump(dict(key=key, mesh=mesh, n=nV, mm=K, fit=pr, bounds={k: [float(B[k][0]), float(B[k][1])] for k in B}, notes={k: FREE[k][3] for k in FREE},
-                   const=dict(MARGIN=MARGIN, BFS=BFS, FOLD_LO=FOLD_LO, FOLD_SIDE=FOLD_SIDE, NOSE=NOSE, FILM=FILM, SLIDE=[float(v) for v in SLIDE]), eyes=eyes), open(out, 'w'))
+                   const=dict(MARGIN=MARGIN, END_UP=END_UP, END_LO=END_LO, END_SIDE=END_SIDE, EASE=EASE, NOSE=NOSE, FILM=FILM, SLIDE=[float(v) for v in SLIDE]), eyes=eyes), open(out, 'w'))
     new = np.concatenate([place(a, pr) for a in ans]); idx = np.concatenate([a['idx'] for a in ans])
     np.savez(os.path.splitext(out)[0] + '_placed.npz', idx=idx, new=new)
     print('wrote', out, len(idx), 'points')
@@ -255,4 +297,4 @@ def main(geo, out, cache=None, mesh='nt'):
 
 if __name__ == '__main__':
     a = sys.argv[1:]; cache = a[a.index('--cache') + 1] if '--cache' in a else None
-    main(a[0], a[1], cache, a[a.index('--mesh') + 1] if '--mesh' in a else 'nt')
+    main(a[0], a[1], cache, a[a.index('--mesh') + 1] if '--mesh' in a else 'nt', '--fit' in a)

@@ -81,7 +81,7 @@ def sheet(sets, path):
         a.set_title(title, fontsize=12)
         a.grid(alpha=.3)
         if axis == 0:
-            a.set_xlim(-4, 20); a.set_ylim(-18, 22)
+            a.set_xlim(-4, 30); a.set_ylim(-22, 24)
             a.set_xlabel('mm forward of the eyeball centre'); a.set_ylabel('mm up')
         else:
             a.set_xlim(-24, 24); a.set_ylim(-4, 20)
