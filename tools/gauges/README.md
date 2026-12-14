@@ -380,6 +380,33 @@ line), `ridge` (outward sharper than `RIDGE_R`: a piece's corner), `ledge` (hair
 **Use it when.** Any change to hair or to clothes next to it. PR #27 has a newer copy (`tools/render-review/hair_check.py`,
 which also reads painted strand textures and runs inside `smoke.py`); take that one when it lands.
 
+### Coverage renderer against the one-pass path: `tools/hair/coverage_lab.cjs`, `hair/coverage_gauge.py`
+
+**What it is for.** Any change to how the Face Creator draws groom strands (`tools/face-creator/hair-fidelity.js`): the
+blend, the alphas, the level of detail, a highlight. It shows whether the coverage renderer still gives the colour and
+the strand contrast of the one-pass path, per hair colour, from fixed cameras.
+
+**In and out.** A Face Creator page with a groom (`apply-hair-fidelity.py`). The lab steps the page's frames by hand
+(one picture is one draw) and reads the canvas; shots are cached on the page's hash and each shot's own settings, so a
+second run draws only what changed. The gauge reads the lab's folders and writes a sheet and the numbers.
+```
+node tools/hair/coverage_lab.cjs PAGE.html DIR [tones=name:#hex,...] [views=profile,back3q] [modes=fast,oit,cov,wsum] [scale=2] [flags=__oitLodPx:0]
+python3 tools/gauges/hair/coverage_gauge.py SHEET.png --json OUT.json "one-pass=DIR:fast" "coverage=DIR:oit"
+```
+Five test tones by default (black, dark brown, ginger, blonde, grey). In the software renderer here a coverage frame
+of the 28k-strand low pony takes about 35 s at 540 x 432 (it was 60 s with four strand passes), a one-pass frame 19 s,
+the page's load 65 s.
+
+**Trouble looks like.** The tail's `luma` or `sat` moving by more than a tenth between the two paths: the blend is
+weighting the wrong hairs. Look at the `wsum` shot (the summed weight over the covered share): white where the weights
+are the true transmittances, grey where hair is being left out (0.31 on the tail under the old fixed depth layers,
+0.93 with the density volume). `strand` falling to a third: the strands are a few percent of a pixel each and have
+been averaged away (`__oitLodPx:0` shows that exact blend).
+
+**Grounded in.** McGuire & Bavoil 2013 (weighted blended order-independent transparency: exact when the weights are
+the transmittances); Enderton et al. 2010 (stochastic transparency: the one-pass path's keep-or-drop is exact in the
+mean, so its 2x shot averaged down is the reference); Wu et al. 2025 (thick strands under a 2 pixel width).
+
 ### On open PRs
 
 - `tools/hair/creator_truth.py` (PR #88), the tracer: the Face Creator's own hair drawn from the groom's cameras, its
