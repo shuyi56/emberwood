@@ -190,13 +190,14 @@ view after each round, as the mean absolute error against the photo in degrees (
 | before (one rule) | 12.8 | 8.9 | — |
 | 1 | 6.7 | 5.1 | tables = the photo |
 | 2 | **5.2** | **3.3** | tables moved by 0.7 of the photo minus round 1 |
-| 3 | 7.8 | 6.3 | each hair reads its zone from its root, not along its shaft (worse; not kept) |
+| 3 | 7.8 | 6.3 | each hair reads its zone from its root, not along its shaft, with round 2's tables (worse) |
+| 4 | 4.7 | 2.7 | root reading, tables recalibrated by 0.8 of the photo minus round 3 (John: one more round) |
+| 4b | **5.7** | **2.7** | round 4 with the tip's upper rows held at −60: the calibration asked for −87 and −111, which point the tip's hairs back toward the head and drew a cross-hatch at the tip |
 
-Round 2 is in the build. The one flaw left is the tail. Station 9 reads −13 / +4 where the photo has +7 / +14, and
-station 10 reads −35 / −13 where the photo has −54 / −19. An 8 mm hair crosses from the flat station 9 into the
-steep tip, so it cannot hold both. Round 3's root reading is the likely fix, but it needs its own calibration
-round, because the tables were set for the shaft reading. Round 3 made the numbers worse, so iteration stopped there
-under the iteration rule.
+Round 4b is in the build. Station 9 now reads +10 / +23 (photo +7 / +14; round 2 read −13 / +4), and the tip's
+lower rows read −18 (photo −19). The one large gap left is the tip's upper rows, −17 against the photo's −54. That
+photo value reads the tip's closing outline more than its hairs, and the held −60 keeps every hair pointing outward.
+In the 3/4 view the tail now closes into a point instead of drooping (`brow-study/field/brow-tail-r2-r4.png`).
 
 ## Sources
 

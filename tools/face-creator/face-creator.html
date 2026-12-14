@@ -3011,8 +3011,9 @@ function lipFamily() {
 }
 
 /* ---- the brows (brow_image): Poisson-disk roots, hairs that follow the brow's growth, a powder under them ---- */
+var browRootU = null;      // (apply-brow-field.py: the root of the hair being grown: its follicle sets its direction)
 var BROW_FIELD = { f: [0, 0.05, 0.15, 0.25, 0.45, 0.6, 0.75, 0.85, 0.95, 1.0],      // (apply-brow-field.py: the rest field, degrees against the spine, from the photo)
-  up: [71, 46, 23, 3, 0, -2, 0, 19, -50, -74], lo: [72, 47, -3, 5, 5, 3, 22, 22, -19, -28], corr: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };      // (round 2: up and lo moved by 0.7 of the photo minus round 1's measured result, per station)
+  up: [67, 42, 17, 1, 1, -2, 2, 15, -60, -60], lo: [67, 42, -10, 6, 6, 7, 26, 13, -34, -43], corr: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };      // (round 4: each hair reads its zone at its root; up and lo moved by 0.8 of the photo minus round 3's measured result; the tip's upper rows held at -60: the calibration asked for -87 and -111, which point the tail's hairs back toward the head, and every brow hair points outward, the tail's 'primarily lateral' (JCAS))
 function browFieldAt(T, f) { var K = BROW_FIELD.f; for (var i = 1; i < K.length; i++) if (f <= K[i]) { var t = (f - K[i - 1]) / (K[i] - K[i - 1]); return T[i - 1] + (T[i] - T[i - 1]) * t; } return T[T.length - 1]; }
 var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 12, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
 function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.45, -0.25, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
@@ -3062,7 +3063,7 @@ function paintBrows(eyes) {
     function slope(u) { var e = 0.02; return (browCentre(u + e)[0] - browCentre(u - e)[0]) / (2 * e); }
     function flow(u, dz) {
       var cr = browCentre(u), ub = u * Kb, tang = Math.atan(slope(u)), side = (dz - (cr[0] + 0.15 * cr[1])) / Math.max(cr[1], 1e-3);
-      var f = Math.min(1, Math.max(0, (ub + 0.6) / (1.1 * P.browLen + 0.6))), up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */
+      var f = Math.min(1, Math.max(0, ((browRootU === null ? u : browRootU) * Kb + 0.6) / (1.1 * P.browLen + 0.6))), up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */
       return tang + (lo * (1 - tu) + up * tu + browFieldAt(BROW_FIELD.corr, f)) * Math.PI / 180;
     }
     c2.lineCap = 'round';
@@ -3072,7 +3073,7 @@ function paintBrows(eyes) {
       var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1) * browRealLen(ub);      /* real lengths (apply-brow-bone.py) */
       var wid = 0.0078 * (1 - 0.35 * sm(0.65, 1.08, ub / P.browLen)) * RX * PXU * 1.25;
       var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.75, -0.35, ub));
-      var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5);
+      var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5); browRootU = u0;      /* the zone's angle from the root (apply-brow-field.py) */
       var REC = [[E.x + s * u * RX, E.ez + z + u * RX * P.tilt, 0, 0, 0, 0]];      /* strands (apply-strands.py) */
       for (var k = 0; k < steps; k++) {
         var t = (k + 1) / steps, a = flow(u, browCentre(u)[0] + ROW) + jit, e = 0.01;      /* the root's row (apply-brow-bone.py) */
