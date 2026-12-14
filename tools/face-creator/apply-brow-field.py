@@ -15,6 +15,15 @@ the value at f = 0 is EXPERIMENTAL). Each table entry is a target in the front v
 correction per station from the measured result (the carrying onto the ridge adds its own turn), and is labelled
 with the round it came from.
 
+The field is smooth (round 5, John 2026-12-14: "what breaks continuity" / "fix it"). Rounds 2 to 4 moved each table
+knot by the error at its own station, which fitted the photo station by station but made the field swing: the lower
+rows went 42 -> -10 -> 6 degrees within 10 mm of the head, and the rows swapped sides three times, so the field
+lines crossed and broke. Hair direction is set by local order between neighbouring follicles (planar cell polarity,
+Guo et al. 2004, PMC438967): the field has no such swings. The tables are now one smoothing spline (scipy
+UnivariateSpline, k = 3, s = 600) through the photo's ten stations and an upright head at f = 0 (weight 3), read at
+21 knots. Through the body the lower rows stay above the upper rows' angle (the herringbone closes, 3 to 14 degrees);
+at the head the upper rows stand more upright than the lower (the fan opens).
+
 """
 import sys
 p = sys.argv[1]; s = open(p).read()
@@ -24,8 +33,8 @@ F0 = ("      var body = tang + BROW_REAL.row * (0.419 * sm(0.2, -0.9, side) - 0.
 F1 = ("      var f = Math.min(1, Math.max(0, ((browRootU === null ? u : browRootU) * Kb + 0.6) / (1.1 * P.browLen + 0.6))), up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */\n"
       "      return tang + (lo * (1 - tu) + up * tu + browFieldAt(BROW_FIELD.corr, f)) * Math.PI / 180;\n")
 DEF = ("var browRootU = null;      // (apply-brow-field.py: the root of the hair being grown: its follicle sets its direction)\n"
-       "var BROW_FIELD = { f: [0, 0.05, 0.15, 0.25, 0.45, 0.6, 0.75, 0.85, 0.95, 1.0],      // (apply-brow-field.py: the rest field, degrees against the spine, from the photo)\n"
-       "  up: [67, 42, 17, 1, 1, -2, 2, 15, -60, -60], lo: [67, 42, -10, 6, 6, 7, 26, 13, -34, -43], corr: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };      // (round 4: each hair reads its zone at its root; up and lo moved by 0.8 of the photo minus round 3's measured result; the tip's upper rows held at -60: the calibration asked for -87 and -111, which point the tail's hairs back toward the head, and every brow hair points outward, the tail's 'primarily lateral' (JCAS))\n"
+       "var BROW_FIELD = { f: [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0],      // (apply-brow-field.py: the rest field, degrees against the spine: one smoothing spline through the photo's stations)\n"
+       "  up: [69, 50, 34, 21, 10, 3, -3, -6, -7, -6, -3, 0, 3, 5, 6, 4, -1, -11, -25, -46, -60], lo: [69, 46, 27, 13, 4, -2, -5, -5, -4, 0, 3, 8, 11, 14, 16, 16, 13, 7, -2, -16, -34], corr: [-4, -8, -11, -10, -4, 3, 8, 9, 8, 5, 3, 1, 0, 1, 2, 2, 1, -2, -8, -14, -19] };      // (round 5: smooth, the rows never swap in the body, at most 11 degrees of turn per mm; the tip's upper rows held at -60; round 6: corr is one smooth curve for both rows, 0.8 of round 5's mean error, for the turn the ridge adds)\n"
        "function browFieldAt(T, f) { var K = BROW_FIELD.f; for (var i = 1; i < K.length; i++) if (f <= K[i]) { var t = (f - K[i - 1]) / (K[i] - K[i - 1]); return T[i - 1] + (T[i] - T[i - 1]) * t; } return T[T.length - 1]; }\n")
 if F1 not in s:
     assert s.count(F0) == 1, 'flow body'; s = s.replace(F0, F1)

@@ -192,12 +192,18 @@ view after each round, as the mean absolute error against the photo in degrees (
 | 2 | **5.2** | **3.3** | tables moved by 0.7 of the photo minus round 1 |
 | 3 | 7.8 | 6.3 | each hair reads its zone from its root, not along its shaft, with round 2's tables (worse) |
 | 4 | 4.7 | 2.7 | root reading, tables recalibrated by 0.8 of the photo minus round 3 (John: one more round) |
-| 4b | **5.7** | **2.7** | round 4 with the tip's upper rows held at −60: the calibration asked for −87 and −111, which point the tip's hairs back toward the head and drew a cross-hatch at the tip |
+| 4b | 5.7 | 2.7 | round 4 with the tip's upper rows held at −60: the calibration asked for −87 and −111, which point the tip's hairs back toward the head and drew a cross-hatch at the tip |
 
-Round 4b is in the build. Station 9 now reads +10 / +23 (photo +7 / +14; round 2 read −13 / +4), and the tip's
-lower rows read −18 (photo −19). The one large gap left is the tip's upper rows, −17 against the photo's −54. That
-photo value reads the tip's closing outline more than its hairs, and the held −60 keeps every hair pointing outward.
-In the 3/4 view the tail now closes into a point instead of drooping (`brow-study/field/brow-tail-r2-r4.png`).
+| 5 | 8.3 | 7.9 | one smoothing spline through the photo's stations (John: "what breaks continuity" / "fix it") |
+| 6 | **4.4** | **2.8** | round 5 plus one smooth correction for both rows, 0.8 of round 5's mean error (the turn the ridge adds) |
+
+Round 6 is in the build. Rounds 2 to 4 moved each knot by its own station's error. That fitted the photo station by
+station but made the field swing: the lower rows went 42 → −10 → 6° within 10 mm of the head, and the rows swapped
+sides three times, so the field lines broke and crossed. Neighbouring follicles share a direction (local order,
+PMC438967), so the tables are now one smoothing spline (s = 600, 21 knots) with at most 11° of turn per mm. Through
+the body the rows close at 3 to 14° (the herringbone), and at the head they open into a fan. The field lines run
+unbroken from the head's fan through the body to the tip (`brow-study/field/brow-field-3d-zoom.png`, `brow-field-flat.png`).
+The tip's upper rows are still flatter than the photo (−33 against −54; see round 4b).
 
 ## Sources
 
