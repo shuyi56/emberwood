@@ -506,6 +506,22 @@ draws the retopologized head.
 **Use it when.** A creator head's lids stand off the eyeball. It is read for one face at a time; it is not in
 `build_page.sh` until John accepts it.
 
+### Lid shell: `face/lid_shell.py` (library)
+
+**What it is for.** A sheet of skin solved as one surface: least bending (the squared Laplacian of its positions,
+Botsch and Kobbelt 2004; Grinspun et al. 2003), pinned along curves, hinged where told, kept outside obstacles by an
+active set. `eye_region.py` uses it for the lid skin from the crease to the orbit's rim.
+
+**In and out.** `lid_shell.relax(G, fixed, project, hinge=row)`: a ring grid (rows, columns, 3), a mask of pinned
+points, and a function that pushes points out of the obstacles. Out: the solved grid and the iteration count, the
+contact points and the worst bend. 5,400 free points solve in about 3 seconds (22 passes); nothing to cache.
+
+**Trouble looks like.** A dent line: the sheet sticks to an obstacle. A kink at a pinned edge: only one row is pinned
+there, so the sheet has no slope to keep. A fold-over above a pinned tip: the pinned part pokes out under the sheet
+(shorten it; the lid's plate at the eye's corners did this).
+
+**Use it when.** Any skin or membrane between attachment curves over a body: lids, lips' corners, a nostril's rim.
+
 ### Eye region, generated: `face/eye_region.py` (EXPERIMENTAL, one eye, clay only)
 
 **What it is for.** The eye region as new geometry on the eyeball, where `lid_seat.py`'s warp of the old lids tears
