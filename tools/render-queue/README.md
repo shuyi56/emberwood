@@ -68,6 +68,10 @@ data file changed, a repeat of the old command is answered from the cache: #503 
 of waiting. Change the command (a new folder name or a harmless `--nc N`) to get a fresh run, and read the reply's
 "cached" line before judging a picture.
 
+**Clear your own round caches as you go.** The shared folder reached 8.9 GB of its 10 GB limit on 2026-12-14, and #521
+failed with `No space left on device` while writing its pictures. Keep the Blender stage caches of the newest two
+rounds only and delete the older rounds' caches yourself; the nightly cleanup does not touch a working thread's folders.
+
 Add `"quality": "check"` for a quick look: every `views` job of the request renders at 8 Cycles samples with the
 denoiser, about four times faster per image, and is cached apart from the final render. Leave it out (or say
 `"final"`) for anything John signs off on. `frames`, `glb` and the sheet always render at full quality.
