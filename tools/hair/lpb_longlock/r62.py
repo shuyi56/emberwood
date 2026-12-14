@@ -4,7 +4,7 @@
 The points of each +x lock slide down by PHASE * w(z): w eases in from 0 at key 0 (54.3 mm) to 1 by 20 mm lower, stays
 1 through the jaw in-turn and the neck crest, and eases out to 0 at r54's end key (-53.7 mm), so the curve's own shape
 is kept and only its timing moves; the stretch this adds is under 6 % (3 mm over 50 mm) and smooth.
-    python3 r62.py R54_DIR OUT_DIR [--phase 3]
+    python3 r62.py R54_DIR OUT_DIR [--phase 3] [--locks LOCKS.json]
 """
 import sys, os, json, numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -15,10 +15,12 @@ def ss(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
 def main():
     a = sys.argv[1:]; ph = PHASE
     if '--phase' in a: i = a.index('--phase'); ph = float(a[i+1]); del a[i:i+2]
+    lk = None
+    if '--locks' in a: i = a.index('--locks'); lk = a[i+1]; del a[i:i+2]
     base, out = a
     Z = np.load(os.path.join(base, 'lines.npz')); n = Z['n']; st = np.r_[0, np.cumsum(n)]; P = Z['P'].astype(float)
-    ring = json.load(open(os.path.join(base, 'r54.json')))['ring']; kz = ring['z_mm']
-    reg = json.load(open(os.path.join(base, '..', 'r40d', 'regrow.json')))['locks']
+    ring = json.load(open(os.path.join(base, 'r54.json')))['ring']; kz = ring['z_mm']   # r63's mirrored base carries r54's ring
+    reg = json.load(open(lk or os.path.join(base, '..', 'r40d', 'regrow.json')))['locks']
     lines = [P[st[i]:st[i+1]].copy() for i in range(len(n))]
     for i in reg:
         L = lines[i]
