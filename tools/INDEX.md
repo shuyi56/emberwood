@@ -158,6 +158,8 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Sclera reds (tint and vessel cover per ring, photo against map) | gauge | face | numpy, scipy, PIL | this branch: `gauges/face/sclera_reds.py` |
 | Lid junction (gap between the eyeball and the lining edge behind the lids, across the eye) | gauge | face | numpy | this branch: `gauges/face/lid_junction.py` |
 | Brow band (the brow's lower line walked square to the solved top line, faired, field rebuilt between the two) | solver | face | numpy, scipy | this branch: `solvers/face/brow_band.py` |
+| Lid seat (the lids rebuilt as a shell on the eyeball in its spherical coordinates, seven bounded parameters fitted to the face; EXPERIMENTAL preview) | solver | face | numpy, scipy, trimesh, node | this branch: `solvers/face/lid_seat.py`, `tools/face-creator/dump-geo.cjs`, `apply-lid-seat.py` |
+| Lid stand-off (lid edge off the eyeball round the ring, and lid section cuts before against after) | gauge | face | numpy, trimesh, matplotlib | this branch: `gauges/face/lid_standoff.py` |
 | Plane breaks (the chisel read from tone: corner place, edge width, climb onto the cheek) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/plane_breaks.py` |
 | Eye depth (cornea against the brow, the under-eye rim and the outer rim, with the published soft-tissue numbers; globe size) | gauge | face | numpy, scipy | PR #112: `gauges/face/eye_depth_gauge.py` |
 | Clay and key matcap views of creator heads | gauge | face | node, Playwright | main: `gauges/face/render_clay.cjs` |

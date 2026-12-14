@@ -468,3 +468,40 @@ node, the signed turn rate and the phase per lock (the tail's fixed helix is the
 natural curvature under gravity); Bergou et al. 2008, Discrete Elastic Rods (the Bishop frame). E 3.9 GPa, density
 1.3 g/cm3, 70 um (Robbins ch. 9). DRAFT: GJ/EI 0.7, the curl (radius 12 mm, pitch 100 mm, off the reference photo),
 contact stiffness, lock packing 0.1.
+
+## Faces
+
+### Lid seat: `face/lid_seat.py`, `tools/face-creator/apply-lid-seat.py` (EXPERIMENTAL preview)
+
+**What it is for.** Seating the eyeball: the lids rebuilt as a shell on the eyeball, its radius plus the lid's
+thickness, in spherical coordinates about the eye's centre (Pinskiy and Miller 2009, Disney). It replaces a lid edge
+that was a 3 to 6 mm shelf standing off the ball. The eyeball does not move and nothing is smoothed afterwards.
+
+**In and out.** In: `geo.json` from `node tools/face-creator/dump-geo.cjs PAGE DIR` (the drawn head, the eyeballs).
+Out: a table (wet line, tangent, the ball's radius along the slide, each lid point's place across the lid, bounds,
+fitted values) and `*_placed.npz`. Seven free parameters, each a slider in the page with its bound as the range:
+
+| Parameter | Bounds | Source |
+|---|---|---|
+| `lidShowUp` upper platform | 2.07 to 5.35 mm | Rajabi 2017 (PMC5533483), 3.71 +/- 1.64 |
+| `lidShowLo` lower lid on the ball | 4.0 to 5.1 mm | Entokey 4 mm; Kakizaki 5.1 mm (PMC4536062) |
+| `lidUp`, `lidLo` lid slide | per face | MRD1 4.0 +/- 0.8, MRD2 5.4 +/- 1.0 (`docs/faces/eye-shape.md`) |
+| `lidThick` thickness at the crease | 2.0 to 3.0 mm | experimental (margin 2 mm, Entokey, is the floor) |
+| `lidFold` fold fullness | 1 to 3 | experimental |
+| `lidLip` margin lip radius | 0.3 to 1.0 mm | experimental |
+
+**Run.**
+```
+node tools/face-creator/dump-geo.cjs tools/face-creator/face-creator.html DIR
+python3 tools/solvers/face/lid_seat.py DIR/geo.json LID_SEAT.json --cache CACHE      # 3 to 4 min first, seconds cached
+python3 tools/face-creator/apply-lid-seat.py PAGE_COPY.html LID_SEAT.json
+```
+The Warden: fitted move 1.42 mm rms; the page matches this file to 0.0005 mm; lid edge off the ball p50 4.5 to 2.3 mm.
+
+**Trouble looks like.** The console says the lids are not where the reading was taken: the head changed and the reading
+must be taken again (the page then leaves that eye alone). Ragged lid edges: something is guessing per vertex again;
+every point must come from the ring's curves. A reading on the old head (`--mesh head`) does nothing in the page: it
+draws the retopologized head.
+
+**Use it when.** A creator head's lids stand off the eyeball. It is read for one face at a time; it is not in
+`build_page.sh` until John accepts it.

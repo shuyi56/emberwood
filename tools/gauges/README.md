@@ -662,3 +662,22 @@ normal in the image plane; the band is the curvature minus its Gaussian mean (si
 **Numbers (Warden, 2026-12-12)**: before the fairing, band median 0.0106, p99 0.143; after (K 1000), 0.0063 and 0.113; broad
 0.0273 to 0.0268; the skin moves 0.86 mm at most.
 **Run**: `python3 tools/gauges/face/plane_breaks.py /tmp/wf/gf13/guide_face.npz out.png` (about 30 s).
+### Lid stand-off and lid section cuts: `face/lid_standoff.py`
+
+How far the lid edge stands off the eyeball round the whole ring (36 meridians from the eye's centre), and six section
+cuts through the lids, before against after. Run it before and after any change to the lids or the eyeball.
+
+```
+node tools/face-creator/dump-geo.cjs PAGE DIR                      # once per page state
+python3 tools/gauges/face/lid_standoff.py OUT before=A/geo.json after=B/geo.json
+```
+
+| Reading | Source value | Source |
+|---|---|---|
+| Lid margin thickness on the globe | about 2 mm (pass line 2.5 mm) | Entokey, Anatomy of the Eyelids |
+| Margin lies on the globe | contact, about 0.1 mm of tear film | Knop 2011 (PMC3077527) |
+
+Stations 160 to 210 degrees are the inner corner and are left out. The Warden before the lid seat: p50 4.5 mm, 0 of 30
+stations inside 2.5 mm; after: p50 2.3 mm, 20 of 30. Read the cuts for skin through the ball, a shelf at the lid edge,
+and kinks where the fold returns to the face.
+
