@@ -3011,7 +3011,7 @@ function lipFamily() {
 }
 
 /* ---- the brows (brow_image): Poisson-disk roots, hairs that follow the brow's growth, a powder under them ---- */
-var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 8, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
+var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 12, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
 function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.45, -0.25, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
 /* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.74096,0.76193,0.77920,0.79587,0.81594,0.83965,0.86251,0.87994,0.89120,0.89860,0.90415,0.90876,0.91222,0.91479,0.91604,0.91491,0.91113,0.90625,0.90227,0.89943,0.89583,0.88974,0.88100,0.87066,0.86026,0.85088,0.84239,0.83392,0.82449,0.81311,0.79948,0.78462,0.76959,0.75280,0.72566] };      // (the brows on the orbital bone: brow_place.py on our measured skull, apply-brow-bone.py; Kashkouli 2017 (PMC5587258): head 0.75 mm over the rim, apex 3 mm at x 42, tail end 1.5 mm over the head)
 function browCentre(u) {

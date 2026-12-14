@@ -69,11 +69,14 @@ Width is a real per-person parameter: thin brows are normal, and a sparse brow i
 | count per brow | about 250 (unsourced encyclopedic figure); a full reconstruction uses 250–350 single-hair grafts (hairtransplantsource) | 638 |
 | density | at most 30–35 follicular units per cm², nearly all single-hair (JCAS) | — |
 | length | 7–10 mm at most; growth 0.14–0.16 mm/day; short anagen of 1–3 months caps the length | 4.3 / 8.1 / 11.2 mm (5th/50th/95th) ✓ |
-| exit angle to the skin | 10–20°, nearly flat; above 20° the hair stands off the brow (hairtransplantsource, lhcsc) | median 3.3°, 95th 4.7° ✗ |
+| exit angle to the skin | 10–20°, nearly flat; above 20° the hair stands off the brow (hairtransplantsource, lhcsc) | 8° at the root (an experimental value) → now 12° (`apply-brow-exit.py`) |
 
-The exit angle is the clearest fault. Our hairs lie flat on the skin, at a sixth of the real lift. A real hair
-leaves the skin at 10–20° and then bends down. That lift is what casts the small shadows and gives the brow
-thickness off the skin. It is likely a large part of why the brow reads as painted on.
+The exit angle was set at 8° as an experiment, because the journal sources say only "as flat as possible". The
+transplant sources give 10–15° for the sites they cut and 10–20° for native hair, so `apply-brow-exit.py` sets 12°.
+The hair still bends back down to the skin along one arc over its length. Measured as the chord of the first
+segment, the median goes from 6.4° to 9.7°. (A first reading of 3.3° took the chord over three segments, which
+already curve back down, so it understated the lift.) The change is small: the side and 3/4 views gain a little
+separation between hairs (`brow-study/exit/brow-exit-zoom.png`).
 
 The count is 2.5 times the real one. That is not wrong in itself, because our hairs are drawn thinner than a
 real eyebrow hair. Hair diameter has no sourced number yet, so the trade between count and diameter is still open.
