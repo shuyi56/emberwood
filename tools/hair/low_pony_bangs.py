@@ -1419,6 +1419,8 @@ BRIDGE_DOWN_DEG = 45.0     # DRAFT: the diagonal between the pulled-back comb an
 BRIDGE_EAR_MM = 6.0        # DRAFT: the lock keeps this far in front of the ear's front edge
 BRIDGE_LAY_MAX_MM = 70.0   # DRAFT: the most a lock lies on the head before it hangs
 BRIDGE_SMOOTH_MM = 6.0     # DRAFT: the turn into the hang smoothed over this (Gaussian sigma)
+BRIDGE_CLOSE_MM = 3.0      # DRAFT: the fringe's rear edge overlaps the bridge's front by this
+BRIDGE_CLOSE_FADE_MM = 30.0  # DRAFT: the push fades in over this much drop
 BRIDGE_EXIT_DEG = 17.5     # the frontal hair's exit angle from the skin, 15 to 20 deg (StatPearls; Charles Medical Group)
 
 
@@ -1519,8 +1521,44 @@ def bridge_stage(rootlift_dir, out, cache, quick):
         lines = SC.cached(cache, 'bridge-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
                                                     SC.fn_key(keep_out), EAR_KEY),
                           lambda: keep_out(lines, list(sel), sdf, iters=6))
+    # The fringe left in place closes onto the bridge (r27, John 2026-12-14: "this lock has to be pushed back like you
+    # did to fix the new gap"). Measured on r26: from the cheekbone down (z 100 to 0 mm) the fringe's rear edge stands
+    # 4 to 12 mm in front of the bridge's front edge, a see-through gap in the side view. Each side's gap is read per
+    # 10 mm of height (bridge front-most y less fringe rear-most y), and the fringe's hanging nodes move back by it plus
+    # BRIDGE_CLOSE_MM, so the two layers overlap as the sections over the seam do (Milady ch. 17, "the curls must
+    # overlap"); none moves where the layers already overlap. The move fades in over the hang's first BRIDGE_CLOSE_FADE_MM
+    # of drop below the bridge's lay, lengths restored from the root, keep-out after.
+    keepF = np.setdiff1d(np.where(front)[0], sel)
+    gidL = np.repeat(np.arange(len(lines)), [len(l) for l in lines]); Pall = np.concatenate(lines)
+    isB = np.isin(gidL, sel); isF = np.isin(gidL, keepF)
+    zb = np.arange(-0.6, 0.7, 10 * MM); moved_f = 0
+    for sd in (-1, 1):
+        gap = np.zeros(len(zb))
+        for k, z0 in enumerate(zb):
+            m = (np.abs(Pall[:, 2] - z0) < 5 * MM) & (Pall[:, 0] * sd > 0)
+            if (m & isB).any() and (m & isF).any():
+                gap[k] = Pall[m & isB, 1].min() - Pall[m & isF, 1].max()
+        push = np.where(gap > 0, gap + BRIDGE_CLOSE_MM * MM, 0.0)
+        push = np.convolve(push, np.ones(3) / 3, mode='same')
+        ztop = zb[np.nonzero(push)[0].max()] if push.any() else -1
+        for i in keepF:
+            L = lines[i]
+            if L[0, 0] * sd < 0 and abs(L[0, 0]) > 2 * MM:
+                continue
+            side_ok = L[:, 0] * sd > 0
+            t = np.clip((ztop + 5 * MM - L[:, 2]) / (BRIDGE_CLOSE_FADE_MM * MM), 0, 1); w = t * t * (3 - 2 * t)
+            dy = np.interp(L[:, 2], zb, push) * w * side_ok
+            if dy.max() <= 0:
+                continue
+            Y = L.copy(); Y[:, 1] += dy
+            sl = np.linalg.norm(np.diff(L, axis=0), axis=1)
+            for k in range(1, len(Y)):
+                e = Y[k] - Y[k - 1]; Y[k] = Y[k - 1] + e * (sl[k - 1] / max(np.linalg.norm(e), 1e-12))
+            lines[i] = Y; moved_f += 1
+    if sdf is not None and moved_f:
+        lines = keep_out(lines, list(keepF), sdf, iters=6)
     grp[sel] = 3 + (R[sel, 0] > 0)                       # the bridge: its own group each side
-    G = dict(locks=int(len(sel)), of_fringe=int(front.sum()), ear_front_mm=round(float(ear_y / MM), 1), ear_top_mm=round(float(ear_top / MM), 1))
+    G = dict(locks=int(len(sel)), fringe_closed=int(moved_f), of_fringe=int(front.sum()), ear_front_mm=round(float(ear_y / MM), 1), ear_top_mm=round(float(ear_top / MM), 1))
     if len(info):
         G['lay_mm_p10_p50_p90'] = np.round(np.percentile(info[:, 1], [10, 50, 90]), 1).tolist()
         G['height_mm_p50_max'] = [round(float(np.median(info[:, 2])), 1), round(float(info[:, 2].max()), 1)]
