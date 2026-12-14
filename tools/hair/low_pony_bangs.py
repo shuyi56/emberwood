@@ -1925,6 +1925,110 @@ def layerend_stage(src_npz, out, cache, quick):
     print(json.dumps(G, indent=1))
 
 
+# Round 34 (John 2026-12-14, on #523's temple: the green's ends stop on top of the pulled-back hair and cast dark notches;
+# "let each lock sink to the hair beneath over its last 15 mm so the ends tuck in instead of stopping on top"). Measured
+# on r33 (the render's guides, tools/gauges/hair/layer_align.py --sdf): each layer lock keeps its height off the skin to
+# its tip, so its tip stands 2.1 mm (median; p90 4.7 mm) over the pulled-back guides within 15 mm of it: a step whose
+# edge the key light shades. In a cut, a lock's ends are thinned by point cutting into them, so the lock's thickness
+# runs out over that depth and its last hairs lie in the hair beneath (deep point cutting / point texturizing goes
+# 1/2 to 1 inch, 12.7 to 25 mm, into the ends: open-exam-prep, Illinois cosmetology 5.3; Milady ch. 16, texturizing
+# blends a weight line). So over its last TUCK_MM each lock's height off the skin falls from its own height to the
+# height of the hair beneath at its tip (the median height of the pulled-back guide nodes within TUCK_UNDER_MM), by a
+# smootherstep (C2, so the curvature comb has no jump where the sink starts). A drop h over a length L bends at a least
+# radius of L^2 / (5.77 h) (the quintic's peak second derivative, 10 / sqrt(3)), so L grows to keep TUCK_R_MM where the
+# drop is deep, up to the deep point cut's 25 mm. The lock's path over the skin is kept: only its height changes.
+# Measured while building it: r33's tips do not only stand one layer up, they rise 3 to 6 mm off it over their last
+# 10 to 20 mm (each lock runs on straight where the skull falls away toward the ear, a ruler laid on a ball), and
+# those raised ends stand outside the head's outline in the front view. So the target is read node by node: the end
+# keeps the gap it lies at (its median over the TUCK_LAY_MM before the end zone), never more, then sinks to the hair
+# beneath by the smootherstep.
+TUCK_MM = float(os.environ.get('LPB_TUCK_MM', 15.0))   # JOHN 2026-12-14 (inside the 12.7 to 25 mm point-cut depth)
+TUCK_MAX_MM = float(os.environ.get('LPB_TUCK_MAX', 25.4))   # RESEARCH: deep point cutting's 1 inch
+TUCK_R_MM = float(os.environ.get('LPB_TUCK_R', 50.0))      # DRAFT: the sink's least bend radius. Tried 17.5 (flow_smooth's
+                            # set bound), 35 and 50: comb spikes 37 / 33 / 24 (r33: 13), nodes under 17.5 mm 44 / 35 / 24 (r33: 12);
+                            # at 50 the sinks run 16.6 mm (median) to 21 mm, still inside the point cut's 12.7 to 25.4 mm
+TUCK_UNDER_MM = 15.0        # TOOL: the hair beneath read within this of the tip (the guides' nodes are 1 to 5 mm away)
+TUCK_SMOOTH_MM = 6.0        # TOOL: the normal smoothed along the strand (as LAYEREND_SMOOTH_MM)
+TUCK_LAY_MM = 20.0          # TOOL: the stretch before the end whose gap is the lock's own laid height
+TUCK_FLOOR_MM = 1.5         # END_CLEAR_MM below: never closer to the skin than the keep-out
+
+
+def tuck_heights(sdf):
+    from scipy.ndimage import map_coordinates
+    D = sdf['d'].astype(float); gd = np.gradient(D, sdf['voxel'])
+    def probe(Y):
+        c = ((Y - sdf['lo']) / sdf['voxel']).T
+        return (map_coordinates(D, c, order=1, mode='nearest'),
+                np.stack([map_coordinates(g, c, order=1, mode='nearest') for g in gd], 1))
+    return probe
+
+
+def layertuck_lines(X, n, front, laid, sdf):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    probe = tuck_heights(sdf)
+    und = (~front[gid]) & (~laid[gid]); tree = cKDTree(X[und]); hu = probe(X[und])[0]
+    Y = X.copy(); rows = []
+    for i in np.where(laid)[0]:
+        a, b = st[i], st[i + 1]; L = X[a:b]
+        if len(L) < 4 or not (tree.query(L[-1])[0] < TUCK_UNDER_MM * MM):
+            continue                                     # a tip hanging free (the graze locks): nothing to tuck into
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        seg = max(float(np.median(np.diff(s))), 1e-9); sg = TUCK_SMOOTH_MM * MM / seg
+        h, g = probe(L)
+        # the hair beneath, read at every node (median height of the pulled-back guide nodes within TUCK_UNDER_MM),
+        # smoothed along the strand; where none is near, the lock's own height is kept
+        d, j = tree.query(L, 16); ok = d < TUCK_UNDER_MM * MM
+        hb = np.array([np.median(hu[j[k][ok[k]]]) if ok[k].any() else np.nan for k in range(len(L))])
+        hb = np.where(np.isnan(hb), h, hb); hb = np.maximum(gaussian_filter1d(hb, sg, mode='nearest'), TUCK_FLOOR_MM * MM)
+        gap = gaussian_filter1d(h - hb, sg, mode='nearest')   # read off a 1.5 mm voxel field: smoothed, not node by node
+        # the gap the lock lies at where it lies (its median over TUCK_LAY_MM before the end); r33's tips rise off it
+        # over their last 10 to 20 mm (the lock runs on straight where the skull falls away toward the ear: a ruler on
+        # a ball), which is the notch's edge
+        lay = (s >= s[-1] - (TUCK_MAX_MM + TUCK_LAY_MM) * MM) & (s < s[-1] - TUCK_MAX_MM * MM)
+        g_lay = float(np.clip(np.median(gap[lay]) if lay.any() else 0.0, 0.0, None))
+        drop = max(float(gap[-1]), 0.0)
+        Lt = min(max(TUCK_MM * MM, math.sqrt(5.77 * TUCK_R_MM * MM * max(min(drop, g_lay), 1e-6))), TUCK_MAX_MM * MM, 0.5 * s[-1])
+        u = np.clip((s - (s[-1] - Lt)) / Lt, 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+        # the end lies at its laid gap, then sinks to the hair beneath by the smootherstep: only ever lowered; the
+        # lowering eased in over the end zone's first TUCK_LAY_MM so it starts at zero
+        target = np.minimum(gap, (1 - w) * g_lay)
+        v = np.clip((s - (s[-1] - (TUCK_MAX_MM + TUCK_LAY_MM) * MM)) / (TUCK_LAY_MM * MM), 0, 1)
+        dh = (gap - target) * v ** 3 * (v * (6 * v - 15) + 10)
+        nrm = SF.unit(gaussian_filter1d(g, sg, axis=0, mode='nearest'))
+        gl = np.maximum(np.linalg.norm(g, axis=1), 1e-3)
+        Y[a:b] = L - (dh / gl)[:, None] * nrm
+        rows.append((i, (gap[-1]) / MM, Lt / MM, g_lay / MM))
+    return Y, np.array(rows)
+
+
+def layertuck_stage(src_npz, out, cache, quick):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gauges', 'hair'))
+    import layer_align as LA
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    sdf = glob_sdf(cache)
+    key = (SC.arr_key(X, n, front, laid), SC.fn_key(layertuck_lines), SC.fn_key(tuck_heights), SC.fn_key(glob_sdf))
+    Y, rows = SC.cached(cache, 'layertuck', key, lambda: layertuck_lines(X, n, front, laid, sdf))
+    st = np.r_[0, np.cumsum(n)]
+    dl = [abs(np.linalg.norm(np.diff(Y[st[i]:st[i + 1]], axis=0), axis=1).sum()
+              - np.linalg.norm(np.diff(X[st[i]:st[i + 1]], axis=0), axis=1).sum()) / MM for i in np.where(laid)[0]]
+    tk = rows[rows[:, 1] > 0]
+    G = dict(locks_tucked=int(len(tk)), layer_locks=int(laid.sum()),
+             drop_mm_p10_p50_p90=np.round(np.percentile(tk[:, 1], [10, 50, 90]), 2).tolist(),
+             sink_length_mm_p50_max=np.round(np.percentile(tk[:, 2], [50, 100]), 1).tolist(),
+             length_change_mm_max=round(float(max(dl)), 2), tuck_mm=TUCK_MM,
+             gauge_before=LA.gauge(X, n, front, laid, sdf=sdf), gauge_after=LA.gauge(Y, n, front, laid, sdf=sdf),
+             times=SC.report(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'layertuck.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'layertuck-lines.npz'), P=Y.astype(np.float32), n=n, **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3260,6 +3364,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'layertuck':               # LINES.npz OUT --stage layertuck --cache C (layer ends sunk into the hair beneath)
+        return layertuck_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'layerend':                # LINES.npz OUT --stage layerend --cache C (layer ends staggered, turned into the flow)
         return layerend_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'silcut':                  # LINES.npz OUT --stage silcut (bridge locks cut to the head's outline)

@@ -15,12 +15,15 @@ layer's ends read as one with the hair beneath, and each is measured here:
           contact, so the bridge already has many: compare before and after); nodes under KINK_MM fail it.
   comb    the curvature comb along each lock past its root (G2): its peak over its median, and the spikes (local
           peaks over 3 x the median). An even line has one gentle rise and fall.
+  step    (with the skin field, --sdf) the tip's height over the hair beneath: the tip's height off the skin less
+          the median height of the under-layer's guide nodes within STEP_R_MM. A layer lying one layer up to its tip
+          leaves this step as an edge the light shades (#523's notches, round 34). Pass: p90 <= STEP_MM.
   stagger how far each tip ends from its neighbours' tips along its own direction (the 3 locks rooted
           nearest): a blunt line
           has near 0. Point cutting into a layer's ends breaks the line (Milady: point cutting and slide cutting
           remove weight lines). Pass: median >= STAGGER_MM.
 
-    python3 tools/gauges/hair/layer_align.py LINES.npz [--json OUT.json]
+    python3 tools/gauges/hair/layer_align.py LINES.npz [--sdf SKIN_FIELD.pkl] [--json OUT.json]
 
 LINES.npz: P, n, front, laid (low_pony_bangs stages). The layer is the laid locks, the under-layer the pulled-back
 guides (not front, not laid).
@@ -39,6 +42,8 @@ SET_R_MM = 17.5        # flow_smooth.SET_R_MM
 KINK_MM = 5.0          # a kink: the rounds' standing count (bends under 5 mm, as frdeclump and the bridge)
 SPIKE = 3.0            # DRAFT: a curvature peak over 3 x the lock's median is a spike
 ROOT_MM = 6.0          # the root's lift is not read (as LAYEREND_ROOT_MM)
+STEP_R_MM = 15.0       # TOOL: as low_pony_bangs.TUCK_UNDER_MM
+STEP_MM = 1.0          # DRAFT: about one lock's thickness at the tip after the point cut's taper
 STAGGER_MM = 6.0       # DRAFT: about the mean gap of uniform 0 to 20 mm cuts (6.7 mm)
 
 
@@ -46,7 +51,7 @@ def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
-def gauge(P, n, front, laid):
+def gauge(P, n, front, laid, sdf=None):
     st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
     T = np.zeros_like(P)
     for i in range(len(n)):
@@ -107,12 +112,28 @@ def gauge(P, n, front, laid):
              stagger_mm_p50_p90=pc(along.mean(1), [50, 90]))
     G['ok'] = dict(angle=bool(G['angle_tip_deg_p50_p90_max'] and G['angle_tip_deg_p50_p90_max'][1] <= TIP_DEG),
                    bend=kinks == 0, stagger=bool(G['stagger_mm_p50_p90'][0] >= STAGGER_MM))
+    if sdf is not None:
+        from scipy.ndimage import map_coordinates
+        D = sdf['d'].astype(float)
+        h = lambda Q: map_coordinates(D, ((Q - sdf['lo']) / sdf['voxel']).T, order=1, mode='nearest')
+        hu = h(P[und]); step = []
+        for i in np.where(laid)[0]:
+            q = P[st[i + 1] - 1]; d, j = tree.query(q, 16); ok = d < STEP_R_MM * MM
+            if ok.any():
+                step.append((h(q[None])[0] - np.median(hu[j[ok]])) / MM)
+        G['tip_step_mm_p50_p90_max'] = pc(step, [50, 90, 100]); G['step_read'] = len(step)
+        G['ok']['step'] = bool(step and G['tip_step_mm_p50_p90_max'][1] <= STEP_MM)
+    return G
     return G
 
 
 if __name__ == '__main__':
     Z = np.load(sys.argv[1])
-    G = gauge(Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool))
+    sdf = None
+    if '--sdf' in sys.argv:
+        import pickle
+        sdf = pickle.load(open(sys.argv[sys.argv.index('--sdf') + 1], 'rb'))
+    G = gauge(Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool), sdf=sdf)
     print(json.dumps(G, indent=1))
     if '--json' in sys.argv:
         json.dump(G, open(sys.argv[sys.argv.index('--json') + 1], 'w'), indent=1)
