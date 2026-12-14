@@ -105,6 +105,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Unbound hair for face-framing locks (left out of the tie, hung from its roots as curls) and per-hair reuse of the root solve | solver | hair | numpy, scipy | this branch: `tools/hair/front_locks.py`, `root_solve.hang_free` and `root_solve._reuse`; `stage_cache.unit_hash` for draws tied to a root; asset flag `--front-locks` |
 | Join cover (hair combed opposite ways: cover, height, hair under the cap) | gauge | hair | numpy | PR #97: `gauges/hair/join_cover.py` |
 | Side density (the sides of the head within 10 % of the rest of the head's hair density, in 4 mm bands across a part or seam; John's rule) | gauge | hair | numpy, scipy | this branch: `gauges/hair/side_density.py` |
+| Layer ends (a layer's ends against the flow beneath: tip angle, kinks, stagger along the flow; weight lines) | gauge | hair | numpy, scipy | this branch: `gauges/hair/layer_align.py` |
 | Face edge (an under layer of the hair drawn onto the cheek: face width and edge tone against the creator's) | gauge | hair | numpy, pillow | PR #99: `gauges/hair/face_edge.py` |
 | Flow smoothness (bend radius of a hair flow against a hair's bending length; reversals) | gauge | hair | numpy | PR #99: `gauges/hair/flow_smooth.py` |
 | Part cleft (the hair's height over the skull by distance from the part) and bang seam (height step between bang hairs and the hair beside them) | gauge | hair | numpy, scipy | PR #99: `gauges/hair/part_profile.py`, `gauges/hair/crown_step.py` |

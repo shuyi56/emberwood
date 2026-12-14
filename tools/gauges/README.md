@@ -269,6 +269,18 @@ shows the scalp first (show-through follows density against the scalp); a dense 
 
     python3 tools/gauges/hair/side_density.py CHILDREN.npz [--tol 0.10] [--json OUT.json]
 
+### Layer ends on the hair beneath: `hair/layer_align.py`
+
+John (2026-12-14, #519's temple: layered ends reading as a shelf): "make this fixes with proper smoothness gauges of how
+the fields align". For the laid locks of a `low_pony_bangs` stage file it reads three things. The first is the angle
+between each lock's last 20 mm and the pulled-back flow under it (in the head's tangent plane, the flow being the
+inverse-square mean of the 8 nearest under-layer tangents): tip p90 must be at most 15 degrees. The second is the bends
+over the last 30 mm: nodes under the 17.5 mm set bound are counted for a before and after, and any kink under 5 mm fails
+it. The third is the stagger, how far each tip ends from its 3 root neighbours' tips along its own direction: a median
+under 6 mm is a weight line (Milady: point cutting breaks it). Run it before and after any cut or turn of a layer's ends.
+
+    python3 tools/gauges/hair/layer_align.py LINES.npz [--json OUT.json]
+
 ### Growth follows the flow: `hair/growth_follow.py`
 
 Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what

@@ -1804,6 +1804,106 @@ def silcut_stage(src_npz, out, cache, quick):
     print(json.dumps(G, indent=1))
 
 
+# Round 32 (John 2026-12-14, on #519's temple: "what do you do when you have layering hair that causes weird problems
+# like this", then "make this fixes with proper smoothness gauges of how the fields align"). silcut left the bridge
+# locks ending on one curve over the pulled-back hair: a weight line (Milady ch. 16). Measured on r31 with
+# tools/gauges/hair/layer_align.py: the green's tips run 65 deg (median) to 107 deg (p90) off the flow beneath them,
+# in the head's tangent plane, and neighbouring tips end 3.2 mm apart along their own direction (median). Two of the
+# three standard fixes are in the lines here (the third, the tip taper, is a render setting in pony_render.py):
+#  1. stagger: each lock is cut a further 0 to LAYEREND_STAGGER_MM (uniform, seeded), so neighbours end at different
+#     lengths: point cutting into a layer's ends (Milady: point and slide cutting break a weight line).
+#  2. turn into the flow: the lock's last stretch is turned, by a smoothstep weight, from its own direction to the
+#     under-layer's local flow (the pulled-back guides' tangents, inverse-square mean of the 8 nearest, in the head's
+#     tangent plane), so the end follows the grain it lies on (Fu et al. 2007: one smooth field; where two meet they
+#     agree). The stretch is LAYEREND_MM or the turn's angle times LAYEREND_R_MM, whichever is longer, so no bend is
+#     tighter than LAYEREND_R_MM (between flow_smooth's set bound 17.5 mm and the free bending length 45 mm). Each node
+#     keeps its height off the skin (the keep-out field), so the lock stays one layer over the hair beneath.
+LAYEREND_STAGGER_MM = 20.0  # DRAFT: point cutting depth (Milady: cut into the ends; 0 to 20 mm here)
+LAYEREND_MM = 20.0          # DRAFT: the end stretch turned into the flow beneath, at least
+LAYEREND_R_MM = 25.0        # DERIVED: the bend radius the turn keeps (> flow_smooth SET_R_MM 17.5)
+LAYEREND_MIN_MM = 30.0      # TOOL: a lock never staggered shorter than this
+LAYEREND_SEED = 32
+LAYEREND_ON_MM = 20.0       # TOOL: a tip with no pulled-back guide this near is hanging free, not lying on a layer
+LAYEREND_SMOOTH_MM = 6.0    # TOOL: the height correction smoothed along the strand (as BRIDGE_SMOOTH_MM)
+
+
+def layerend_stage(src_npz, out, cache, quick):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import map_coordinates
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    T = np.zeros_like(X)
+    for i in range(len(n)):
+        if n[i] > 1:
+            T[st[i]:st[i + 1]] = SF.unit(np.gradient(X[st[i]:st[i + 1]], axis=0))
+    und = (~front[gid]) & (~laid[gid]); tree = cKDTree(X[und]); Tu = T[und]
+    R0 = X[st[:-1]]; C = np.r_[R0[:, 0].mean(), R0[:, 1].mean(), R0[:, 2].min()]
+    def tplane(v, q):
+        nr = SF.unit(q - C); return SF.unit(v - (v * nr).sum(-1, keepdims=True) * nr)
+    def flow(q):
+        d, j = tree.query(q, 8); w = 1.0 / np.maximum(d, 0.5 * MM) ** 2
+        return tplane((Tu[j] * w[..., None]).sum(-2), q)
+    sdf = glob_sdf(cache)
+    D = sdf['d'].astype(float); gd = np.gradient(D, sdf['voxel'])
+    def probe(Y):
+        c = ((Y - sdf['lo']) / sdf['voxel']).T
+        return (map_coordinates(D, c, order=1, mode='nearest'),
+                np.stack([map_coordinates(g, c, order=1, mode='nearest') for g in gd], 1))
+    rng = np.random.default_rng(LAYEREND_SEED)
+    lines = []; cuts = []; turns = []
+    for i in range(len(n)):
+        L = X[st[i]:st[i + 1]].copy()
+        if not laid[i] or len(L) < 4 or tree.query(L[-1])[0] > LAYEREND_ON_MM * MM:
+            lines.append(L); continue                    # a lock that hangs free past the hair beneath (the graze locks
+                                                         # John kept full length) is not a layer end here
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        c = min(rng.uniform(0, LAYEREND_STAGGER_MM) * MM, max(s[-1] - LAYEREND_MIN_MM * MM, 0))
+        k = max(int(np.searchsorted(s, s[-1] - c)), 3)
+        L = L[:k + 1]; s = s[:k + 1]; cuts.append(c / MM)
+        tip_t = tplane(SF.unit(L[-1] - L[-2]), L[-1]); f_t = flow(L[-1])
+        th = float(np.arccos(np.clip((tip_t * f_t).sum(), -1, 1)))
+        Lt = min(max(LAYEREND_MM * MM, th * LAYEREND_R_MM * MM), 0.6 * s[-1])
+        j0 = int(np.searchsorted(s, s[-1] - Lt)); j0 = max(j0, 2)
+        h0 = probe(L)[0]
+        Y = L.copy(); seg = np.linalg.norm(np.diff(L, axis=0), axis=1)
+        from scipy.ndimage import gaussian_filter1d
+        ks = np.arange(j0 + 1, len(L)); t0 = SF.unit(L[ks] - L[ks - 1])
+        u = np.clip((s[ks] - s[j0]) / max(s[-1] - s[j0], 1e-9), 0, 1); w = (u * u * (3 - 2 * u))[:, None]
+        sig = LAYEREND_SMOOTH_MM * MM / max(np.median(seg), 1e-9)
+        for _ in range(2):                               # the flow read where the lock goes, then again on that path;
+            fk = flow(0.5 * (Y[ks] + Y[ks - 1]))         # the target directions smoothed along the strand (the
+            fk = np.where(((fk * t0).sum(1) > -0.9)[:, None], fk, t0)      # 8-nearest flow jitters node to node)
+            dk = SF.unit(gaussian_filter1d((1 - w) * t0 + w * fk, sig, axis=0, mode='nearest'))
+            for m, k_ in enumerate(ks):
+                Y[k_] = Y[k_ - 1] + seg[k_ - 1] * dk[m]
+        # each node back to its own height off the skin, so the lock stays one layer over the hair beneath; the
+        # correction is smoothed along the strand (Gaussian over LAYEREND_SMOOTH_MM: node-by-node it kinked every lock,
+        # 75 of 75 under the 17.5 mm set bound) and the lengths restored by resampling along the arc
+        for _ in range(3):
+            d_, g_ = probe(Y)
+            dY = ((h0 - d_) / np.maximum(np.linalg.norm(g_, axis=1), 1e-9))[:, None] * SF.unit(g_)
+            dY[:j0 + 1] = 0
+            Y = Y + gaussian_filter1d(dY, LAYEREND_SMOOTH_MM * MM / max(np.median(seg), 1e-9), axis=0, mode='nearest') * (np.arange(len(Y)) > j0)[:, None]
+        sy = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Y, axis=0), axis=1))]
+        Y = np.stack([np.interp(np.minimum(s, sy[-1]), sy, Y[:, c_]) for c_ in range(3)], 1) if sy[-1] >= s[-1] else Y
+        turns.append((np.degrees(th), Lt / MM))
+        lines.append(Y)
+    P = np.concatenate(lines); nn = np.array([len(l) for l in lines])
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gauges', 'hair'))
+    import layer_align as LA
+    tu = np.array(turns)
+    G = dict(locks=len(cuts), stagger_mm_p50_max=np.round(np.percentile(cuts, [50, 100]), 1).tolist(),
+             turn_deg_p50_p90=np.round(np.percentile(tu[:, 0], [50, 90]), 1).tolist(),
+             turn_stretch_mm_p50_max=np.round(np.percentile(tu[:, 1], [50, 100]), 1).tolist(),
+             gauge_before=LA.gauge(X, n, front, laid), gauge_after=LA.gauge(P, nn, front, laid))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'layerend.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'layerend-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3139,6 +3239,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'layerend':                # LINES.npz OUT --stage layerend --cache C (layer ends staggered, turned into the flow)
+        return layerend_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'silcut':                  # LINES.npz OUT --stage silcut (bridge locks cut to the head's outline)
         return silcut_stage(a[0], a[1], None, quick)
     if stage == 'frdeclump':               # LINES.npz OUT --stage frdeclump (the fringe spread to its root spacing)

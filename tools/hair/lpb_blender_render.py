@@ -118,7 +118,7 @@ if os.path.exists(sdf_f):
 # 66 mm) lies more than STRAY_MM outside the front-view outline of the guides.
 STRAY_MM = 5
 ENDS_TOL_MM = 2.0         # DRAFT: the trim sits this far below the guides' lowest tip
-k3 = hashlib.md5((hair + str(os.path.getmtime(hair)) + 'stray%d-ends%.1f' % (STRAY_MM, ENDS_TOL_MM)).encode()).hexdigest()[:12]
+k3 = hashlib.md5((hair + str(os.path.getmtime(hair)) + 'stray%d-ends%.1f-taper' % (STRAY_MM, ENDS_TOL_MM)).encode()).hexdigest()[:12]
 cut = os.path.join(hair_dir, 'cut-' + k3 + '.npz')
 if not os.path.exists(cut):
     import numpy as np
@@ -145,7 +145,9 @@ if not os.path.exists(cut):
     keep &= (cb == 0) | (pos < 2)
     n2 = np.bincount(cid[keep], minlength=len(n))
     print('loose ends: %d children trimmed at their guides\' lowest tip, %d nodes cut' % (int(((n2 < n) & ~bad).sum()), int(((~keep) & ~bad[cid]).sum())), flush=True)
-    np.savez_compressed(cut, P=P[keep].astype(np.float32), n=n2[~bad])
+    # the bridge's children (labels 4 and 5: low_pony_bangs grp 3 and 4, +1) get tapered tips in pony_render.py
+    tap = (Z['lab'] >= 4) if 'lab' in Z.files else np.zeros(len(n), bool)
+    np.savez_compressed(cut, P=P[keep].astype(np.float32), n=n2[~bad], taper=tap[~bad])
 else:
     print('stray cut: cached', cut, flush=True)
 hair = cut
