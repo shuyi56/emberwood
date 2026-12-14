@@ -257,6 +257,17 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 ## Hair
 
+### Side density: `hair/side_density.py`
+
+John's rule (2026-12-14): "the side should be almost the same density". Over each scalp point it counts the child
+strands within a 1.5 mm spot (under 20 mm off the skin, and the low ones under 3 mm), in 4 mm bands 25 mm either side
+of the fringe/pullback seam at the temples, against the median of the rest of the head above z 0.62. Every band must
+sit within 10 % of that median (`--tol`); it exits 1 otherwise and writes the bands with `--json`. Run it on child
+lines (`/tmp/zd/childlines.py`-style npz with `side`) before any render of a parted or pulled-back groom. A thin band
+shows the scalp first (show-through follows density against the scalp); a dense one reads as a ridge.
+
+    python3 tools/gauges/hair/side_density.py CHILDREN.npz [--tol 0.10] [--json OUT.json]
+
 ### Growth follows the flow: `hair/growth_follow.py`
 
 Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what
