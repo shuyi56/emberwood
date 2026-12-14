@@ -60,7 +60,9 @@ if not os.path.exists(os.path.join(hair_dir, 'lpbdc.npz')):
     runpy.run_path(os.path.join(here, 'pony_blender_interp.py'), run_name='__main__')
 else:
     print('interp: cached', hair_dir, flush=True)
-hair = os.path.join(hair_dir, 'lpb-tailnoise-declump%.2f-gather2.npz' % SIDE_DECLUMP)
+_lm = os.path.join(D, 'lock_mirror.json')
+LMK = hashlib.md5(open(_lm, 'rb').read()).hexdigest()[:8] if os.path.exists(_lm) else 'none'   # the lock mirror's settings key the stages after it
+hair = os.path.join(hair_dir, 'lpb-tailnoise-declump%.2f-mirror1-%s.npz' % (SIDE_DECLUMP, LMK))
 if not os.path.exists(hair):
     import numpy as np
     A_ = np.load(os.path.join(hair_dir, 'lpb.npz')); B_ = np.load(os.path.join(hair_dir, 'lpb05.npz'))
@@ -76,39 +78,36 @@ if not os.path.exists(hair):
     print('side declump: %.2f on %d of %d children (fringe and bridge)' % (SIDE_DECLUMP, int((A_['lab'] > 0).sum()), len(A_['n'])), flush=True)
     # Even gather of the long locks (John 2026-12-14 on #537's back view: "even gather between the locks, right side is
     # right, left is too wispy"). Measured on #537/#538: the children of the -x long locks (label 6) spread |x| p5-p95
-    # 10.5 mm at z -10 mm and 16.6 at z 10; the +x ones (label 7) 16.1 and 23.5 (238 children against 194: the +x
-    # scalp around those roots has sparser neighbours, so larger root triangles). Mirroring the +x guides (r63) did not
-    # change it, so the spread comes from the children's root offsets. Each long-lock label's children are scaled about
-    # their own centroid per 2 mm of height, in x and in y apart, so their p95 offset is no more than the tighter side's (the -x side, which
-    # John called right), eased in over the 20 mm below LOCK_GATHER_TOP_MM. The -x side is left as it is.
-    LOCK_GATHER_TOP_MM = 54.3   # r54 ring key 0, where the long locks leave the bangs' flow
-    labn_ = np.repeat(A_['lab'], A_['n']); zb_ = np.arange(-0.7, 0.4, 2 * MM_); cen_ = {}; r95_ = {}
-    for L_ in (6, 7):
-        m_ = labn_ == L_
-        if not m_.any(): continue
-        Q_ = Pm_[m_]; k_ = np.clip(np.searchsorted(zb_, Q_[:, 2]), 0, len(zb_) - 1)
-        c_x = np.full((len(zb_), 2), np.nan); r_ = np.full((len(zb_), 2), np.nan)
-        for kk in np.unique(k_):
-            q = Q_[k_ == kk, :2]
-            if len(q) < 8: continue
-            c_x[kk] = q.mean(0); r_[kk] = np.percentile(np.abs(q - c_x[kk]), 95, axis=0)
-        cen_[L_] = c_x; r95_[L_] = r_
-    if 6 in r95_ and 7 in r95_:
-        tgt_ = np.fmin(r95_[6], r95_[7]); ng_ = 0
-        for L_ in (6, 7):
-            m_ = np.where(labn_ == L_)[0]; Q_ = Pm_[m_]; k_ = np.clip(np.searchsorted(zb_, Q_[:, 2]), 0, len(zb_) - 1)
-            sc_ = np.where(np.isfinite(tgt_ / r95_[L_]), np.minimum(1.0, tgt_ / r95_[L_]), 1.0)[k_]   # per axis: x (seen from front and back) and y (from the side)
-            e_ = np.clip((LOCK_GATHER_TOP_MM * MM_ - Q_[:, 2]) / (20 * MM_), 0, 1); e_ = e_ * e_ * (3 - 2 * e_)
-            sc_ = 1 - e_[:, None] * (1 - sc_); c_ = cen_[L_][k_]; ok_ = np.isfinite(c_[:, 0])
-            Q_[ok_, :2] = c_[ok_] + (Q_[ok_, :2] - c_[ok_]) * sc_[ok_]; Pm_[m_] = Q_; ng_ += int((sc_.min(1) < 0.99).sum())
-        print('lock gather: %d long-lock nodes pulled in to the tighter side\'s spread' % ng_, flush=True)
-    np.savez_compressed(hair, P=Pm_.astype(np.float32), n=A_['n'])
+    # 10.5 mm at z -10 mm and 16.6 at z 10; the +x ones (label 7) 16.1 and 23.5, with 238 children against 194: the
+    # uniform roots are drawn per root triangle, and the +x scalp around those roots has sparser neighbours, so larger
+    # triangles. Mirroring the +x guides (r63, #538) left it as it was, and scaling the +x children to the -x spread per
+    # height (#539) closed only half the gap and still read as two strands. So the +x long lock's children are now the
+    # -x ones mirrored (x -> -x), with the guides' own side offset applied to them the same way (r62: points slide down
+    # by phase_mm * w(z) over the big S), read from DIR/lock_mirror.json. Without that file nothing changes.
+    lm_f = os.path.join(D, 'lock_mirror.json')
+    nn_ = A_['n'].copy(); labs_ = A_['lab'].copy()
+    if os.path.exists(lm_f):
+        LM = json.load(open(lm_f)); st_ = np.r_[0, np.cumsum(nn_)]
+        src_ = np.where(labs_ == LM.get('from', 6))[0]; dst_ = np.where(labs_ == LM.get('to', 7))[0]
+        kz_ = LM['ring_z_mm']; ph_ = LM['phase_mm'] * MM_
+        def ss_(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
+        new_ = []
+        for i in src_:
+            Q = Pm_[st_[i]:st_[i+1]].copy(); Q[:, 0] *= -1; z = Q[:, 2] / MM_
+            Q[:, 2] -= ph_ * ss_((kz_[0] - z) / 20.0) * (1 - ss_((kz_[2] - z) / (kz_[2] - kz_[3])))
+            new_.append(Q)
+        keep_ = np.ones(len(nn_), bool); keep_[dst_] = False
+        parts_ = [Pm_[st_[i]:st_[i+1]] for i in np.where(keep_)[0]] + new_
+        nn_ = np.r_[nn_[keep_], nn_[src_]]; labs_ = np.r_[labs_[keep_], np.full(len(src_), LM.get('to', 7))]
+        Pm_ = np.concatenate(parts_)
+        print('lock mirror: %d +x long-lock children replaced by the %d -x ones mirrored, %.1f mm side offset' % (len(dst_), len(src_), LM['phase_mm']), flush=True)
+    np.savez_compressed(hair, P=Pm_.astype(np.float32), n=nn_, lab=labs_)
 sdf_f = os.path.join(D, 'sdf.pkl')                     # optional: the skin field; children kept off the skin
 if os.path.exists(sdf_f):
     # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation
     # and clumps pull children between guides into the skin: 3.7% of nodes in r501). A node under the clearance goes
     # out along the field's gradient, read trilinearly; the root and the next node stay. Cached on the interp and field.
-    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len' + '-gather2' + ('' if SIDE_DECLUMP == 0.7 else 'dc%.2f' % SIDE_DECLUMP)).encode()).hexdigest()[:12]
+    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len' + '-mirror1-' + LMK + ('' if SIDE_DECLUMP == 0.7 else 'dc%.2f' % SIDE_DECLUMP)).encode()).hexdigest()[:12]
     kept = os.path.join(hair_dir, 'keep-' + k2 + '.npz')
     if not os.path.exists(kept):
         import pickle, numpy as np
