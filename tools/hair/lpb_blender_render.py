@@ -28,19 +28,34 @@ if os.path.exists(part):
 os.environ['PONY_ROOTS'] = 'uniform'                   # roots even over the scalp (pony_blender_interp, PONY_ROOTS)
 V = {'lpb': {'nb': 2, 'groups': 12, 'clump': 1, 'use': [0, 1, 2], 'noise_mm': 0.25, 'noise_scale': 18.0,
              'wisps': os.path.join(D, 'groups.npy')}}
+# Noise by region (John 2026-12-14: "More noise on the tail"): the tail thread's accepted setting (docs/hair/low-ponytail.md,
+# noise by region: "the band and tension look better on 0.25, the tail looks right on 0.5"): a second build at 0.5 mm,
+# same roots, clumps and seeds, blended in below the tie (smoothstep 10 to 40 mm along its axis), within the tail's
+# radius only (p90 38.9 mm at 40 mm below the band; eased out from 45 to 60 mm) so the fringe keeps 0.25 mm.
+TAIL_NOISE_MM = 0.5
+V['lpb05'] = dict(V['lpb'], noise_mm=TAIL_NOISE_MM)
 bl = os.path.join(D, 'blend.json')                     # optional: the seam blend (pony_blender_interp, Blend Hair Curves)
 if os.path.exists(bl):
     V['lpb']['blend'] = json.load(open(bl))
 key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy', 'density.npz', 'part.npz') if os.path.exists(os.path.join(D, f)))
                   + open(os.path.join(here, 'pony_blender_interp.py'), 'rb').read() + json.dumps(V).encode() + nc.encode() + b'uniform').hexdigest()[:12]
 hair_dir = os.path.join(D, 'interp-' + key)
-if not os.path.exists(os.path.join(hair_dir, 'lpb.npz')):
+if not os.path.exists(os.path.join(hair_dir, 'lpb05.npz')):
     os.makedirs(hair_dir, exist_ok=True)
     sys.argv = ['pony_blender_interp.py', os.path.join(D, 'guides.npz'), os.path.join(D, 'lines.npz'), hair_dir, json.dumps(V)]
     runpy.run_path(os.path.join(here, 'pony_blender_interp.py'), run_name='__main__')
 else:
     print('interp: cached', hair_dir, flush=True)
-hair = os.path.join(hair_dir, 'lpb.npz')
+hair = os.path.join(hair_dir, 'lpb-tailnoise.npz')
+if not os.path.exists(hair):
+    import numpy as np
+    A_ = np.load(os.path.join(hair_dir, 'lpb.npz')); B_ = np.load(os.path.join(hair_dir, 'lpb05.npz'))
+    T_ = np.load(os.path.join(D, 'tie.npz')); c_, ax_ = T_['c'], T_['ax']; MM_ = 1.0 / 219.0
+    q_ = A_['P'] - c_; h_ = q_ @ ax_; r_ = np.linalg.norm(q_ - np.outer(h_, ax_), axis=1)
+    t_ = np.clip((h_ - 10 * MM_) / (30 * MM_), 0, 1); u_ = np.clip((r_ - 45 * MM_) / (15 * MM_), 0, 1)
+    w_ = t_ * t_ * (3 - 2 * t_) * (1 - u_ * u_ * (3 - 2 * u_))
+    np.savez_compressed(hair, P=(A_['P'] * (1 - w_)[:, None] + B_['P'] * w_[:, None]).astype(np.float32), n=A_['n'])
+    print('tail noise: %.1f mm on %d of %d nodes (weight > 0.5)' % (TAIL_NOISE_MM, int((w_ > 0.5).sum()), len(w_)), flush=True)
 sdf_f = os.path.join(D, 'sdf.pkl')                     # optional: the skin field; children kept off the skin
 if os.path.exists(sdf_f):
     # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation
@@ -83,5 +98,28 @@ if os.path.exists(sdf_f):
     else:
         print('keep-out: cached', kept, flush=True)
     hair = kept
+# Stage 3, stray children cut (John 2026-12-14: "cut stray strands on the face"). Measured on #513: 78 of 28,220
+# children cross the face and the front of the neck where no guide goes (front view, more than 5 mm outside the
+# guides' outline); their roots sit on the centre part (x within 9 mm), 64% of them among guides of both sides, so the
+# clumps pull them toward the other side's lock. A child is cut when any node in front of the head (y < -33 mm, |x| <
+# 66 mm) lies more than STRAY_MM outside the front-view outline of the guides.
+STRAY_MM = 5
+k3 = hashlib.md5((hair + str(os.path.getmtime(hair)) + 'stray%d' % STRAY_MM).encode()).hexdigest()[:12]
+cut = os.path.join(hair_dir, 'cut-' + k3 + '.npz')
+if not os.path.exists(cut):
+    import numpy as np
+    from scipy.ndimage import binary_dilation
+    Z = np.load(hair); P = Z['P'].astype(np.float64); n = Z['n']; st = np.r_[0, np.cumsum(n)]; cid = np.repeat(np.arange(len(n)), n)
+    Xg = np.load(os.path.join(D, 'guides.npz'))['X'].astype(np.float64); MM = 1.0 / 219.0; x0, z0 = -0.6, -1.0
+    occ = np.zeros((int(1.2 / MM) + 1, int(2.2 / MM) + 1), bool)
+    def ij(Q): return np.clip(((Q[:, 0] - x0) / MM).astype(int), 0, occ.shape[0] - 1), np.clip(((Q[:, 2] - z0) / MM).astype(int), 0, occ.shape[1] - 1)
+    i_, k_ = ij(Xg[Xg[:, 1] < 0]); occ[i_, k_] = True; occ = binary_dilation(occ, iterations=STRAY_MM)
+    i_, k_ = ij(P); out = (P[:, 1] < -0.15) & (np.abs(P[:, 0]) < 0.3) & ~occ[i_, k_]
+    bad = np.zeros(len(n), bool); bad[np.unique(cid[out])] = True; keep = ~bad[cid]
+    np.savez_compressed(cut, P=P[keep].astype(np.float32), n=n[~bad])
+    print('stray cut: %d of %d children outside the guides on the face' % (int(bad.sum()), len(n)), flush=True)
+else:
+    print('stray cut: cached', cut, flush=True)
+hair = cut
 sys.argv = ['pony_render.py', hair, os.path.join(D, 'tie.npz'), OUT, '--views', views]
 runpy.run_path(os.path.join(here, 'pony_render.py'), run_name='__main__')
