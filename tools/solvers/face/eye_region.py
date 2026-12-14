@@ -76,6 +76,7 @@ PAD_MIN = 0.6        # mm (E): the least fullness that counts as a fat pad in th
 BEND_LEN = 3.0       # mm (E, derived): the length over which the skin rounds where it meets a mass, set to the thickness of what bends with it over the orbit: skin 0.85 + subcutaneous 0.81 + orbicularis 1.03 = 2.7 at the thinnest point, 3.7 to 4.6 toward the brow (ultrasound, 52 adults, PMC11748098). No measured bend radius for lid skin was found
 BROW_AHEAD = 10.0      # mm, the brow's soft tissue ahead of the cornea (Yaremchuk): 0.41 of the globe. The rim's first parameter
 CORNER_ROUND = 2.5      # degrees round the ring over which the outline's corners are rounded (E): a canthus is not a knife point, and a sharp one creases every row outside it
+SAC_FROM, SAC_TO, SAC_OFF = 80.0, 125.0, 0.1      # degrees off the eye's axis, mm off the ball (E): the fornix starts past the corners' wet points (about 72 degrees) so it never shows inside the opening
 NTH = 180
 sm = LS.sm
 
@@ -287,6 +288,15 @@ def build(geo, side, pr, mesh='nt', cache=None):
     pv = G.reshape(-1, 3); idx = lambda i, j: i * NTH + (j % NTH); pf = []
     for i in range(nR - 1):
         for j in range(NTH): pf += [(idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)), (idx(i, j), idx(i + 1, j + 1), idx(i, j + 1))]
+    # the fornix: the conjunctiva lining the orbit behind the lids, a band just off the eyeball from SAC_FROM degrees off
+    # its axis back to SAC_TO. Unseen except through the corners, where the opening runs to the ball's edge (the outer
+    # corner's wet point is 11 mm off the axis, 72 degrees round the ball): without it the corner showed the head's
+    # inside as a black triangle. Lit by the bake it is the canthal angle's shadow
+    if pr.get('stage', 2) >= 2:
+        o0 = len(pv); phs = np.radians(np.linspace(SAC_FROM, SAC_TO, 9)); sac = np.concatenate([c + (r + SAC_OFF) * (np.sin(f_) * er + np.cos(f_) * ez) for f_ in phs], 0)
+        pv = np.r_[pv, sac]
+        for i in range(len(phs) - 1):
+            for j in range(NTH): a_, b_ = o0 + i * NTH + j, o0 + i * NTH + (j + 1) % NTH; pf += [(a_, a_ + NTH, b_ + NTH), (a_, b_ + NTH, b_)]
     # the lacus: the inner corner's floor between the lids, behind the ball's edge
     nas = np.nonzero(-np.cos(th) * rho0 > 9.5)[0]
     if len(nas) > 2 and pr.get('stage', 2) >= 2:
