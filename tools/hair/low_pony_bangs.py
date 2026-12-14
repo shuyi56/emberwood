@@ -2462,6 +2462,8 @@ def contour_stage(src_npz, out, cache, quick, groups_npy):
 # ear's outermost |x| plus COVER_CLEAR_MM (never narrowed), eased in from COVER_TOP_MM to the ear's top and held below
 # the lobe; the stretch is smoothed in height and along each lock. Those locks are then cut at COVER_CUT_MM, under the
 # lobe (Milady ch. 16: a perimeter that covers the ear is taken below the lobe), point cut as the chin cut.
+# Round 40b (John: "go back except like this outer lock fall and regrow to full length", circling #533's outer lock):
+# --full keeps the same fall over the ear and leaves those locks uncut, at r36's full length.
 COVER_TOP_MM = 150.0       # MEASURED: 20 mm above the ear's top (130 mm)
 COVER_CLEAR_MM = 3.0       # DRAFT: a lock's half-thickness over the rim
 COVER_LOBE_MM = 68.0       # MEASURED: the ear's lowest point (the 60 to 70 mm bin reaches |x| 59, the next 70)
@@ -2469,7 +2471,7 @@ COVER_CUT_MM = 60.0        # DRAFT: under the lobe by 8 mm, the point cut taking
 COVER_SMOOTH_MM = 10.0     # DRAFT: the stretch smoothed in height (sigma) and the move along each lock
 
 
-def fringecover_stage(full_npz, base_npz, groups_npy, out, cache):
+def fringecover_stage(full_npz, base_npz, groups_npy, out, cache, cut_mm=COVER_CUT_MM):
     from scipy.ndimage import gaussian_filter1d
     import gzip
     t0 = time.time()
@@ -2512,8 +2514,8 @@ def fringecover_stage(full_npz, base_npz, groups_npy, out, cache):
             s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]; seg = max(float(np.median(np.diff(s))), 1e-9)
             dx = gaussian_filter1d(dx, COVER_SMOOTH_MM * MM / seg, mode='nearest'); dx[0] = 0
             L[:, 0] += dx
-            if (L[:, 2] < COVER_CUT_MM * MM).any():
-                j = int(np.argmax(L[:, 2] < COVER_CUT_MM * MM))
+            if cut_mm is not None and (L[:, 2] < cut_mm * MM).any():
+                j = int(np.argmax(L[:, 2] < cut_mm * MM))
                 e = max(s[j] - rng.uniform(0, CHIN_POINT_MM) * MM, s[3]); L = L[:max(int(np.searchsorted(s, e)), 3) + 1]
             lines[i] = L
     sdf = glob_sdf(cache)
@@ -3864,7 +3866,8 @@ def main():
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'fringecover':             # FULL.npz BASE.npz OUT --stage fringecover --groups G.npy (bangs over the ear, front view)
-        return fringecover_stage(a[0], a[1], a[a.index('--groups') + 1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache')
+        return fringecover_stage(a[0], a[1], a[a.index('--groups') + 1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache',
+                                 None if '--full' in a else COVER_CUT_MM)   # round 40b: --full leaves the bangs at full length
     if stage == 'contour':                 # LINES.npz OUT --stage contour --groups G.npy (side over the ears, along the face)
         return contour_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick, a[a.index('--groups') + 1])
     if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
