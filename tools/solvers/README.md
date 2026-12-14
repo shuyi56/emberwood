@@ -505,3 +505,23 @@ draws the retopologized head.
 
 **Use it when.** A creator head's lids stand off the eyeball. It is read for one face at a time; it is not in
 `build_page.sh` until John accepts it.
+
+### Eye region, generated: `face/eye_region.py` (EXPERIMENTAL, one eye, clay only)
+
+**What it is for.** The eye region as new geometry on the eyeball, where `lid_seat.py`'s warp of the old lids tears
+(any reshape of the opening over about 1.5 mm). It cuts the old region out of the head, builds a ring of 44 rows by
+180 columns from the parameters (opening outline, margin, lid, fold, hollow) and stitches it to the face.
+
+**In and out.** In: `geo.json` from `dump-geo.cjs`, `key=value` overrides of `lid_seat.FREE`. Out: one mesh in a
+`geo.json` of the same shape, read by `gauges/face/mesh_clay.cjs` and `gauges/face/lid_standoff.py`.
+
+**Run.** `python3 tools/solvers/face/eye_region.py DIR/geo.json OUT/geo.json [--side -1] [hollowUp=0 ...]`, then
+`node tools/gauges/face/mesh_clay.cjs OUT/geo.json OUT/clay.png`. About 20 seconds; nothing to cache but the dump.
+
+**Trouble looks like.** Thin dark slivers on the region's edge: the stitch (the hole's edge is walked, then zipped by
+angle). A dark awning over the lid: the brow stands far ahead of a lid that is now on the eyeball; that is the rim's
+depth, not the lid. A pinch at the inner corner: the lacus plane and the nose wall meet badly.
+
+**Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
+paint and lashes are bound to the old points.
+
