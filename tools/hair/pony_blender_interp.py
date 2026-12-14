@@ -95,6 +95,15 @@ if PART and _LAB and _LAB[0]:
         s_, w_, ok = part_sw(Q)
         return np.where(ok, np.where(s_ > w_, side_g[own_], 0), lab_[own_])
     clab = part_side(croots, own)
+    # A label reaches only as far as its own guides (round 36, John 2026-12-14 "release this hair"): measured on #525,
+    # 297 children labelled with the bridge locks (4 and 5) were rooted 15 to 159 mm from any bridge guide, among the
+    # pulled-back guides (part_side gives a root past the tooth line its own guide's nearest front label, and a
+    # pulled-back guide's nearest front guide is often a bridge lock). A child more than LABEL_REACH_MM from every guide
+    # of its label goes back to the pulled-back hair (label 0), so no child far back on the head follows a front lock.
+    LABEL_REACH_MM = 15.0                    # TOOL: about three guide spacings (the fringe's root spacing 4.7 mm)
+    for v_ in np.unique(clab[clab > 0]):
+        sel = np.where(clab == v_)[0]; dv = cKDTree(roots[lab_ == v_]).query(croots[sel])[0] * 219.0
+        clab[sel[dv > LABEL_REACH_MM]] = 0
     print('part: %d children sorted by the tooth line, %d of them changed side' % (int(part_sw(croots)[2].sum()), int((clab != lab_[own]).sum())), flush=True)
 def grouping(k):
     if k <= 0: return np.zeros(G, int), np.zeros(NC, int)

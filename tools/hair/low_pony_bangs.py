@@ -2181,6 +2181,76 @@ def spread_stage(src_npz, out, cache, quick, MASS=None):
     print(json.dumps(G, indent=1))
 
 
+# Round 36 (John 2026-12-14, #525's side with the temple above the ear circled: "release this hair"). The green bridge
+# locks were laid back over the temple and cut at the ear (r29 earcut, 69 of 75) or tucked into the pulled-back hair
+# (r34); only the grazing locks (3 a side, kept long in r29b) hang free in front of the ear. Released, a lock falls
+# the way the hair beside it falls: its path past the root's lift is the grazing locks' fall, read relative to their
+# roots and blended by inverse-square distance between the roots (the field interpolated from its neighbours, Fu et
+# al. 2007), joined to its own path over RELEASE_JOIN_MM (its root lift and first turn kept), and as long as the
+# grazing locks less a point-cut stagger of 0 to LAYEREND_STAGGER_MM (the same cut as the layer's ends). It keeps its
+# group, so its children interpolate with the grazing locks'.
+RELEASE_JOIN_MM = 30.0     # DRAFT: about the lock's first turn over the temple
+RELEASE_SEED = 36
+
+
+def release_lines(X, n, front, laid, sdf):
+    from scipy.spatial import cKDTree
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    und = (~front[gid]) & (~laid[gid]); tree = cKDTree(X[und])
+    graze = [i for i in np.where(laid)[0] if tree.query(X[st[i + 1] - 1])[0] > LAYEREND_ON_MM * MM
+             and X[st[i + 1] - 1, 2] < X[st[i], 2] - 0.5]
+    rel = [i for i in np.where(laid)[0] if i not in graze]
+    rng = np.random.default_rng(RELEASE_SEED)
+    arc = lambda L: np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+    lines = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    for i in rel:
+        L = lines[i]; sd = np.sign(L[0, 0]); G = [g for g in graze if np.sign(X[st[g], 0]) == sd]
+        if not G:
+            continue
+        d = np.array([np.linalg.norm(X[st[g]] - L[0]) for g in G]); wg = 1 / np.maximum(d, 1 * MM) ** 2; wg /= wg.sum()
+        seg = float(np.median(np.diff(arc(L))))
+        Lg = sum(wg[k] * arc(X[st[g]:st[g + 1]])[-1] for k, g in enumerate(G))
+        Ln = max(Lg - rng.uniform(0, LAYEREND_STAGGER_MM) * MM, arc(L)[-1])
+        t = np.arange(0, Ln + 1e-9, seg)
+        def rel_path(g):                                  # a grazing lock's fall relative to its root, at arc t
+            Q = X[st[g]:st[g + 1]]; s = arc(Q); tt = np.minimum(t, s[-1])
+            P = np.stack([np.interp(tt, s, Q[:, c]) for c in range(3)], 1)
+            ex = t > s[-1]
+            if ex.any():
+                P[ex] = Q[-1] + np.outer(t[ex] - s[-1], SF.unit((Q[-1] - Q[-2])[None])[0])
+            return P - Q[0]
+        T = L[0] + sum(wg[k] * rel_path(g) for k, g in enumerate(G))
+        s0 = arc(L); own = np.stack([np.interp(np.minimum(t, s0[-1]), s0, L[:, c]) for c in range(3)], 1)
+        u = np.clip(t / (RELEASE_JOIN_MM * MM), 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+        Q = own * (1 - w)[:, None] + T * w[:, None]
+        sq = arc(Q); Q = np.stack([np.interp(np.minimum(t, sq[-1]), sq, Q[:, c]) for c in range(3)], 1)
+        lines[i] = Q
+    LL = keep_out(lines, rel, sdf, iters=4)
+    return LL, rel, graze
+
+
+def release_stage(src_npz, out, cache, quick):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gauges', 'hair'))
+    import layer_align as LA
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    sdf = glob_sdf(cache)
+    key = (SC.arr_key(X, n, front, laid), SC.fn_key(release_lines), SC.fn_key(keep_out), SC.fn_key(glob_sdf))
+    LL, rel, graze = SC.cached(cache, 'release', key, lambda: release_lines(X, n, front, laid, sdf))
+    nn = np.array([len(l) for l in LL]); P = np.concatenate(LL)
+    lay = np.zeros_like(laid); lay[rel] = True
+    cb = lambda PP, NN: {k: v for k, v in LA.gauge(PP, NN, np.zeros_like(laid), lay).items() if k in ('comb_spikes', 'kinks_under_5mm', 'bend_min_radius_mm_p10_min', 'comb_peak_over_median_p50_p90')}
+    tips = np.array([l[-1, 2] for k, l in enumerate(LL) if k in rel]) / MM
+    G = dict(released=len(rel), grazing=len(graze), tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 0).tolist(),
+             before=cb(X, n), after=cb(P, nn), times=SC.report(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'release.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'release-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3516,6 +3586,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'release':                 # LINES.npz OUT --stage release (bridge locks released to hang with the grazing locks)
+        return release_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'spread':                  # LINES.npz OUT --stage spread --cache C (fringe spread over the side section)
         return spread_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick,
                             a[a.index('--mass') + 1] if '--mass' in a else None)
