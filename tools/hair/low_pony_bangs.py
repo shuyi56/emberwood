@@ -1680,6 +1680,80 @@ def blueend_stage(bridge_dir, out, cache, quick):
     print(json.dumps(G, indent=1))
 
 
+# Round 30 (John 2026-12-14: "declump orange"). Measured on r29b: the fringe's guides leave the scalp 4.7 mm apart
+# (nearest neighbour, median) and draw together down the lock to 3.0 to 3.4 mm at three quarters of its length (closest
+# tenth 1.9 mm): the lock narrows into a rope. Both sides measure the same, so both are spread (the standing symmetry
+# rule). The round 6 declump (end_map / end_apply: pairs pushed apart in the plumb plane along the line between them,
+# order kept, lengths restored, kept off the skin), with its target spacing set to the fringe's own root spacing
+# instead of the packing spacing (1.17 mm), so each lock keeps the width it has at the roots (XGen Clumping's Clump Scale
+# ramp to 0: the lock no tighter at the tip than at the root). Only the fringe moves; the weight starts at END_FROM of
+# the length as in round 6.
+def frdeclump_stage(src_npz, out, cache, quick):
+    from scipy.spatial import cKDTree
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    fr = front & ~laid
+    R = X[st[:-1]][fr]
+    gap0 = float(np.median(cKDTree(R).query(R, 2)[0][:, 1]) / MM)
+    w, gap, over, frac = end_map(X, n, gap0)
+    w = w * fr[gid]
+    sdf = glob_sdf(cache)
+    Y, pushed = end_apply(X, n, w, gap0, sdf, iters=FRDECLUMP_ITERS)
+    # The pair pushes are node by node, so the moved lines wiggle (first draft: the lower fringe zigzagged in every
+    # view). The move is smoothed along each strand (Gaussian over FRDECLUMP_SMOOTH_MM of arc), so each lock bends
+    # gradually into its new place, then the lengths are restored from the root.
+    from scipy.ndimage import gaussian_filter1d
+    def bends(XX):
+        c = 0
+        for i in np.where(fr)[0]:
+            e_ = np.diff(XX[st[i]:st[i + 1]], axis=0); ln = np.linalg.norm(e_, axis=1)
+            a_ = np.arccos(np.clip((e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18), -1, 1))
+            c += int((0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM < 5).sum())
+        return c
+    b_raw = bends(Y)
+    for i in np.where(fr)[0]:
+        a_, b_ = st[i], st[i + 1]; L0 = X[a_:b_]
+        seg = np.linalg.norm(np.diff(L0, axis=0), axis=1); sig = FRDECLUMP_SMOOTH_MM * MM / max(np.median(seg), 1e-9)
+        ramp = np.clip(np.cumsum(w[a_:b_] > 0) / max(2 * sig, 1), 0, 1)       # the smoothed move eased in from 0
+        Dm = gaussian_filter1d(Y[a_:b_] - L0, sig, axis=0, mode='nearest') * (ramp * ramp * (3 - 2 * ramp))[:, None]
+        Yi = L0 + Dm
+        # lengths restored by resampling the smoothed curve along its own arc at the original spacing (a node-by-node
+        # restore folds a curve the smoothing shortened back on itself: 927 kinks), carried on straight past its end
+        sy = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Yi, axis=0), axis=1))]; t_ = np.r_[0.0, np.cumsum(seg)]
+        Yr = np.stack([np.interp(t_, sy, Yi[:, c]) for c in range(3)], 1)
+        over_ = t_ > sy[-1]
+        if over_.any():
+            e_ = SF.unit((Yi[-1] - Yi[-2])[None])[0]; Yr[over_] = Yi[-1] + np.outer(t_[over_] - sy[-1], e_)
+        Y[a_:b_] = Yr
+    if sdf is not None:
+        LL = keep_out([Y[st[i]:st[i + 1]] for i in range(len(n))], list(np.where(fr)[0]), sdf, iters=4)
+        Y = np.concatenate(LL)
+    def gaps(XX):
+        res = {}
+        for f in (0.5, 0.75, 1.0):
+            Q = []
+            for i in np.where(fr)[0]:
+                L = XX[st[i]:st[i + 1]]; sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+                Q.append([np.interp(f * sl[-1], sl, L[:, k]) for k in range(3)])
+            Q = np.array(Q); d = cKDTree(Q).query(Q, 2)[0][:, 1] / MM
+            res['%.2f' % f] = np.round(np.percentile(d, [10, 50]), 2).tolist()
+        return res
+    tips0 = X[st[1:] - 1][fr]; tips1 = Y[st[1:] - 1][fr]
+    G = dict(target_spacing_mm=round(gap0, 2), fringe_guides=int(fr.sum()), nn_gap_p10_p50_before=gaps(X), after=gaps(Y),
+             tip_moved_mm_p50_max=np.round(np.percentile(np.linalg.norm(tips1 - tips0, axis=1) / MM, [50, 100]), 1).tolist(),
+             skin_pushes=pushed, bends_under_5mm=dict(before=bends(X), pushed=b_raw, smoothed=bends(Y)))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'frdeclump.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'frdeclump-lines.npz'), P=Y.astype(np.float32), n=n, **keep)
+    print(json.dumps(G, indent=1))
+
+
+FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
+FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -3011,6 +3085,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'frdeclump':               # LINES.npz OUT --stage frdeclump (the fringe spread to its root spacing)
+        return frdeclump_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'blueend':                 # BRIDGE_DIR OUT --stage blueend (bridge locks end where they meet the pulled-back flow)
         return blueend_stage(a[0], a[1], None, quick)
     if stage == 'earcut':                  # BRIDGE_DIR OUT --stage earcut (fringe and bridge cut at the ear's lowest point)
