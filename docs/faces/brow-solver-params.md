@@ -125,6 +125,32 @@ The earlier crest analysis found the bony crest 0.3–2 mm under today's lower e
 the socket's shadow edge, not the rim. If the brow should look as if it lies on that shadow edge, the cause to
 check is upstream: the depth and position of the orbital rim and the socket shading, not the brow's height.
 
+## 5. Section cuts: where the ridge turns, against the brow and John's line
+
+Sagittal cuts through the clay head at six stations (`tools/gauges/face/brow_rim_cuts.py`, sheet
+`brow-study/rim/brow-rim-section-cuts.png`). The heights are in mm on the face's vertical; the medial canthus is at 112.3.
+
+| station | brow lower edge | most forward point | skin faces 30° down | 45° down | John's line |
+|---|---|---|---|---|---|
+| medial canthus | 130.6 | 132.7 | 128.5 | 126.9 | 124.1 |
+| eye centre | 133.9 | 133.3 | 131.0 | 129.2 | 127.7 |
+| lateral limbus | 134.9 | 134.2 | 130.0 | 126.7 | 128.7 |
+| lateral canthus | 134.8 | 132.7 | 127.6 | 125.1 | 129.5 |
+| tail | 134.2 | 128.5 | — | — | 129.6 |
+
+John's line runs where the skin has turned 30–60° down, on the underside of the ridge. Our brow sits wholly on
+the front plane above that turn, so it never crosses the plane break, which is what John keeps asking for.
+
+Take the skin's 30° turn as the mark of the bony rim. **This is an assumption: the cuts show only the skin, not the
+bone.** On that reading, our brow's lower edge sits 2.1 mm above the rim at the medial canthus, 2.9 at the eye
+centre, 4.9 at the lateral limbus and 7.2 at the lateral canthus. A woman's brow sits 0.5–1 mm above the rim
+medially and about 3 mm at the apex (PMC5587258). Measured against the eye, our brow is low-normal (Park 2017,
+section 2). Both are true together only if the ridge's turn sits too low under the brow. It is 1–2 mm too low
+medially and 2–6 mm too low laterally, and it rolls off softly: from 30° to 60° takes 8–9 mm at the eye centre.
+
+The upstream cause is the sculpt of the ridge, not the brow's height. Raising and firming the ridge's turn, so that
+it runs through the lower third of the brow, puts the break inside the brow and leaves the brow in the measured range.
+
 ## Sources
 
 - Park J, Yun S, Son D. Changes in eyebrow position and movement with aging. Arch Plast Surg 2017;44(1):65–71. https://pmc.ncbi.nlm.nih.gov/articles/PMC5300927
