@@ -635,3 +635,50 @@ normal in the image plane; the band is the curvature minus its Gaussian mean (si
 **Numbers (Warden, 2026-12-12)**: before the fairing, band median 0.0106, p99 0.143; after (K 1000), 0.0063 and 0.113; broad
 0.0273 to 0.0268; the skin moves 0.86 mm at most.
 **Run**: `python3 tools/gauges/face/plane_breaks.py /tmp/wf/gf13/guide_face.npz out.png` (about 30 s).
+
+### Brow on the bone: `face/brow_shots.cjs`, `face/brow_bone.py`
+
+**Purpose.** `brow_shots.cjs` shoots one brow close (front, 3/4, side, from below) with the scalp hair hidden and
+writes the brow's hairs (points, length, height above the skin), the brow frame's grid carried onto the skin and the
+head's dump. `brow_bone.py` sets that head on the measured skull (the guide head of `guide_face.py`, one similarity),
+traces the orbital margin radially, cuts sections every millimetre along the brow through bone, skin and hairs, and
+measures the brow's anchors: the lower edge over the margin, whether the brow straddles the skin's crest, the turn of
+the skin's facing across the brow band, the peak against the limbus-to-canthus band, the tail against the head.
+
+**Run.**
+
+```bash
+node tools/gauges/face/brow_shots.cjs face-creator.html out Warden
+BROW_FRAME=old/current-frame.json node tools/gauges/face/brow_shots.cjs face-creator.html new Warden   # same camera
+python3 tools/gauges/face/brow_bone.py out current SKULL_DIR GUIDE_DIR FLOW_JSON out/bone
+```
+
+**Trouble looks like.** `crest_in_brow` false over the ridge (x 15 to 42): the brow sits wholly on one plane and reads
+flat. A lower edge more than about 4 mm over the margin, a peak outside the limbus-to-canthus band, a tail below the
+head. Hair heights all equal, or over about 0.5 mm (a canopy).
+
+**Use it when.** Any change to the brows, the brow ridge, the head under the faces or the eyes' seat.
+
+**Grounded in.** Kashkouli et al. 2017 (PMC5587258); De Greef et al. 2006; Rufer et al. 2005; PMC8719974; PMC5561712;
+PMC9870835. First use and numbers: `docs/faces/brow-study.md`.
+
+### Eyeshadow ramp: `face/eyeshadow_dump.cjs`, `face/eyeshadow_ramp.py`
+
+**Purpose.** Dumps the painted face around one eye (bare and with each make-up variant) with the lid wash's own frame
+per pixel, and measures the wash per column: the lash line, crease and brow-bone turn from the normals, TPS, BFS, the
+strength, its reach and feather, steps, lid against crease and outer against inner, and colour (ΔLab, chroma, hue).
+
+**Run.**
+
+```bash
+node tools/gauges/face/eyeshadow_dump.cjs face-creator.html out Warden '{"warden":{}}'
+python3 tools/gauges/face/eyeshadow_ramp.py out out/ramp
+```
+
+**Trouble looks like.** A plateau with a cliff (reach 50 to 10 % inside 0.15 BFS), the lid as dark as the crease,
+max_step over 0.05 (marbling), chroma falling under the wash (an alpha mix greys the skin).
+
+**Use it when.** Any change to eyeshadow, liner wash or the lid's paint.
+
+**Grounded in.** Evans et al. 2021 (TPS, BFS); Temptalia, e.l.f. and Charlotte Tilbury placement guides; Kubelka-Munk
+(Pang et al. 2025). Numbers: `docs/faces/brow-study.md`.
