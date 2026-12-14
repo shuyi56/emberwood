@@ -48,6 +48,7 @@ EYE_AHEAD = 3.0      # mm the eyeball comes forward on this head (E, a fit): her
 BROW_UP = 20.5       # mm, the brow's most forward point above the pupil's centre (E): its lower border at 15.8 (lid to brow 11.8 + MRD1 4.0, van den Bosch 1999; the CT rim's edge is at 15.8 too) plus half a 9.5 mm brow. On this head it stood at 16.5 to 17, on the rim's edge
 FOLD_PAST_RIM = 2.0  # mm (E): the fold's edge stands no further forward than this ahead of the rim's skin. The fold is skin hung from the rim; toward the ear the rim falls back and the fold thins out with it
 BLEND = 14.0         # mm outside the rim's skin over which the face is brought to it (E); upward it ends at the brow's apex
+LACUS_ROUND = 3.5    # mm (E): the round between the eyeball's flank and the inner corner's seat, where the caruncle and the plica fill the angle; it must be more than the lid's thickness
 LACUS_BEHIND_CREST = 3.4   # mm (E): the inner corner's seat behind the anterior lacrimal crest, where the canthal tendon is fixed. No measured depth for the canthus was found; at the crest's own depth the lids would leave the eyeball at the cornea (a tangent from there touches it 4 mm from the pupil)
 BROW_AHEAD = 10.0      # mm, the brow's soft tissue ahead of the cornea (Yaremchuk): 0.41 of the globe. The rim's first parameter
 CORNER_ROUND = 2.5      # degrees round the ring over which the outline's corners are rounded (E): a canthus is not a knife point, and a sharp one creases every row outside it
@@ -86,14 +87,16 @@ def columns(pr, r, cornea):
 
 
 def surf(a, rho0, zc, r):
-    """the surface the lid lies on, a mm along it from the wet point: the eyeball, then the lacus plane. (rho, z, n_rho, n_z)"""
-    ps = np.arccos(np.clip(zc / r, -1, 1)); p0 = np.arcsin(np.minimum(rho0 / r, 1)); onb = (p0 < ps) & (rho0 < r)
-    astar = np.where(onb, r * (ps - p0), 0.0); rs = np.where(onb, r * np.sin(ps), rho0)
-    ph = np.minimum(p0 + a / r, ps); b = np.maximum(a - astar, 0); w = sm(0, 1.5, b) if np.ndim(b) else float(sm(0, 1.5, b))
-    w = np.where(onb, w, 1.0); ball = a < astar
-    rho = np.where(ball, r * np.sin(ph), rs + b); z = np.where(ball, r * np.cos(ph), np.where(onb, r * np.cos(ps), zc))
-    nr, nz = np.sin(ph) * (1 - w), np.cos(ph) * (1 - w) + w; nn = np.hypot(nr, nz)
-    return rho, z, nr / nn, nz / nn
+    """the surface the lid lies on, a mm along it from the wet point: the eyeball, a hollow round of radius LACUS_ROUND,
+    then the lacus plane. (rho, z, n_rho, n_z). The round matters: a lid of thickness h laid over a sharp inside
+    corner crosses itself (the offsets of the two faces overlap by h), which was the crease at the inner corner"""
+    Rf = LACUS_ROUND; ph1 = np.arccos(np.clip((zc + Rf) / (r + Rf), -1, 1)); rho1, rhoc = r * np.sin(ph1), (r + Rf) * np.sin(ph1)
+    p0 = np.arcsin(np.minimum(rho0 / r, 1)); onb = (p0 < ph1) & (rho0 < r); onf = ~onb & (rho0 < rhoc)
+    s0 = np.where(onb, r * p0, np.where(onf, r * ph1 + Rf * (ph1 - np.arcsin(np.clip((rhoc - rho0) / Rf, -1, 1))), r * ph1 + Rf * ph1 + rho0 - rhoc))
+    s = s0 + a; sb, sf = r * ph1, r * ph1 + Rf * ph1; ball, fil = s < sb, (s >= sb) & (s < sf)
+    ph = np.where(ball, s / r, np.where(fil, ph1 - (s - sb) / Rf, 0.0)); sn, cs = np.sin(ph), np.cos(ph)
+    rho = np.where(ball, r * sn, np.where(fil, rhoc - Rf * sn, rhoc + s - sf)); z = np.where(ball, r * cs, np.where(fil, zc + Rf - Rf * cs, zc))
+    return rho, z, sn, cs
 
 
 def build(geo, side, pr, mesh='nt'):
