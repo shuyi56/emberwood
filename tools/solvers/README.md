@@ -534,6 +534,14 @@ active set. `eye_region.py` uses it for the lid skin from the crease to the orbi
 points, and a function that pushes points out of the obstacles. Out: the solved grid and the iteration count, the
 contact points and the worst bend. 5,400 free points solve in about 3 seconds (22 passes); nothing to cache.
 
+`relax_soft(..., tension=t)` adds the membrane term (skin pulled taut over the masses under it, so it bridges a
+concave gap and rounds over about `sqrt(1/t)` cells where it meets a mass; Li et al. 2013 thin skin, Bergou et al. 2006).
+`eye_region.py` uses it by default (`drape=1`, `bendLen` 3 mm): the globe, lids, fat pad, rim tissue and the face
+outside the rim are contacts, and the retaining ligaments hold the rim's skin. `drape=0` is the older bending-only
+build. Trouble looks like: a wall at the crease when the pinned rows' spacing differs from the free rows' (the slope is
+read in rows, not mm); a slab where a thin fat pad's sphere fills everything under the crease-to-rim line (open at the
+upper-nasal lid).
+
 `lid_shell.relax_soft(G, fixed, springs, hinge=row)` is the same sheet with soft constraints (attachments and contacts as
 springs whose targets are rebuilt each pass): use it for staged builds; contacts do not flicker between neighbours.
 
