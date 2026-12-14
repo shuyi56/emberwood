@@ -1,6 +1,7 @@
 // Hair fidelity: show a hairstyle as the creator sculpts it, or as the physics groom (tools/hair) baked for the game:
 // cards at three levels of detail, or the strands themselves. Added to the page by apply-hair-fidelity.py, with each
-// groomed style's asset (tools/hair/creator_asset.py) in a <script type="application/json" id="groom-asset-STYLE">.
+// groomed style's asset (tools/hair/creator_asset.py) in a <script type="application/json" id="groom-asset-STYLE">
+// (or beside the page as a file, with --files: see groomFiles at the end).
 import * as THREE from 'three';
 
 const HH = 8.6;                                   // the creator's units per head height (rq_hair_export.cjs)
@@ -1078,4 +1079,10 @@ function start(fc) {
   frame();
 }
 
-(function wait() { if (window.__fc && window.__fc.hairMesh && window.__fc.hairMesh.parent) start(window.__fc); else setTimeout(wait, 200); })();
+// (a groom kept as a file beside the page, <script id="groom-asset-STYLE" data-src="groom-STYLE.json">, is fetched into
+// its tag before the mode starts: the published page stays under the host's size limit for one document. A groom
+// that fails to load is left out, and its style shows as not groomed.)
+const groomFiles = Promise.all([...document.querySelectorAll('script[id^="groom-asset-"][data-src]')].map(el =>
+  fetch(el.dataset.src).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(t => { el.textContent = t; })
+    .catch(e => { console.warn('hair: groom ' + el.dataset.src + ' not loaded', e); el.remove(); })));
+(function wait() { if (window.__fc && window.__fc.hairMesh && window.__fc.hairMesh.parent) groomFiles.then(() => start(window.__fc)); else setTimeout(wait, 200); })();
