@@ -34,19 +34,27 @@ V = {'lpb': {'nb': 2, 'groups': 12, 'clump': 1, 'use': [0, 1, 2], 'noise_mm': 0.
 # radius only (p90 38.9 mm at 40 mm below the band; eased out from 45 to 60 mm) so the fringe keeps 0.25 mm.
 TAIL_NOISE_MM = 0.5
 V['lpb05'] = dict(V['lpb'], noise_mm=TAIL_NOISE_MM)
+# Declump the side locks (John 2026-12-14: "Declump side locks"; #515's side view: the fringe and bridge locks in front
+# of the ear hang as separate thin ropes with see-through gaps between them). The ropes are the two Clump Hair Curves
+# passes (12 mm F 0.35, 4.5 mm F 0.45) pulling the children of each guide onto it. XGen sets a clump's strength per
+# region with a map (Autodesk Maya help, XGen Clumping modifier: Clump mask and Clump Scale); here a third build with no
+# clumps (same roots, noise and seeds) is blended in on the children of the fringe and the bridge (labels > 0) by
+# SIDE_DECLUMP, so their clumps keep 1 - SIDE_DECLUMP of their pull. The tail and the pulled-back hair keep theirs.
+SIDE_DECLUMP = 0.7         # DRAFT
+V['lpbdc'] = dict(V['lpb'], use=[2])
 bl = os.path.join(D, 'blend.json')                     # optional: the seam blend (pony_blender_interp, Blend Hair Curves)
 if os.path.exists(bl):
     V['lpb']['blend'] = json.load(open(bl))
 key = hashlib.md5(b''.join(open(os.path.join(D, f), 'rb').read() for f in ('guides.npz', 'lines.npz', 'groups.npy', 'density.npz', 'part.npz') if os.path.exists(os.path.join(D, f)))
                   + open(os.path.join(here, 'pony_blender_interp.py'), 'rb').read() + json.dumps(V).encode() + nc.encode() + b'uniform').hexdigest()[:12]
 hair_dir = os.path.join(D, 'interp-' + key)
-if not os.path.exists(os.path.join(hair_dir, 'lpb05.npz')):
+if not os.path.exists(os.path.join(hair_dir, 'lpbdc.npz')):
     os.makedirs(hair_dir, exist_ok=True)
     sys.argv = ['pony_blender_interp.py', os.path.join(D, 'guides.npz'), os.path.join(D, 'lines.npz'), hair_dir, json.dumps(V)]
     runpy.run_path(os.path.join(here, 'pony_blender_interp.py'), run_name='__main__')
 else:
     print('interp: cached', hair_dir, flush=True)
-hair = os.path.join(hair_dir, 'lpb-tailnoise.npz')
+hair = os.path.join(hair_dir, 'lpb-tailnoise-declump%.2f.npz' % SIDE_DECLUMP)
 if not os.path.exists(hair):
     import numpy as np
     A_ = np.load(os.path.join(hair_dir, 'lpb.npz')); B_ = np.load(os.path.join(hair_dir, 'lpb05.npz'))
@@ -54,8 +62,13 @@ if not os.path.exists(hair):
     q_ = A_['P'] - c_; h_ = q_ @ ax_; r_ = np.linalg.norm(q_ - np.outer(h_, ax_), axis=1)
     t_ = np.clip((h_ - 10 * MM_) / (30 * MM_), 0, 1); u_ = np.clip((r_ - 45 * MM_) / (15 * MM_), 0, 1)
     w_ = t_ * t_ * (3 - 2 * t_) * (1 - u_ * u_ * (3 - 2 * u_))
-    np.savez_compressed(hair, P=(A_['P'] * (1 - w_)[:, None] + B_['P'] * w_[:, None]).astype(np.float32), n=A_['n'])
+    Pm_ = A_['P'] * (1 - w_)[:, None] + B_['P'] * w_[:, None]
     print('tail noise: %.1f mm on %d of %d nodes (weight > 0.5)' % (TAIL_NOISE_MM, int((w_ > 0.5).sum()), len(w_)), flush=True)
+    C_ = np.load(os.path.join(hair_dir, 'lpbdc.npz')); side_ = np.repeat(A_['lab'] > 0, A_['n'])
+    wd_ = SIDE_DECLUMP * side_
+    Pm_ = Pm_ * (1 - wd_)[:, None] + C_['P'] * wd_[:, None]
+    print('side declump: %.2f on %d of %d children (fringe and bridge)' % (SIDE_DECLUMP, int((A_['lab'] > 0).sum()), len(A_['n'])), flush=True)
+    np.savez_compressed(hair, P=Pm_.astype(np.float32), n=A_['n'])
 sdf_f = os.path.join(D, 'sdf.pkl')                     # optional: the skin field; children kept off the skin
 if os.path.exists(sdf_f):
     # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation

@@ -191,7 +191,8 @@ for name, V in variants.items():
     P = np.zeros(len(ev.points) * 3, np.float32); ev.attributes['position'].data.foreach_get('vector', P)
     off = np.zeros(len(ev.curves) + 1, np.int32); ev.curve_offset_data.foreach_get('value', off) if hasattr(ev, 'curve_offset_data') else None
     sz = np.array([cv.points_length for cv in ev.curves])
-    np.savez_compressed(f'{OUT}/{name}.npz', P=P.reshape(-1, 3) / M, n=sz)
+    clab_out = clab if clab is not None else (lab_[own] if (_LAB and _LAB[0]) else np.zeros(NC, int))
+    np.savez_compressed(f'{OUT}/{name}.npz', P=P.reshape(-1, 3) / M, n=sz, lab=np.asarray(clab_out, np.int32))
     if V.get('render'):
         import mathutils
         sc = bpy.context.scene; sc.render.engine = 'BLENDER_WORKBENCH'; sc.display.shading.light = 'MATCAP'
