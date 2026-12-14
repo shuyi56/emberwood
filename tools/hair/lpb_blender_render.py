@@ -40,7 +40,13 @@ V['lpb05'] = dict(V['lpb'], noise_mm=TAIL_NOISE_MM)
 # region with a map (Autodesk Maya help, XGen Clumping modifier: Clump mask and Clump Scale); here a third build with no
 # clumps (same roots, noise and seeds) is blended in on the children of the fringe and the bridge (labels > 0) by
 # SIDE_DECLUMP, so their clumps keep 1 - SIDE_DECLUMP of their pull. The tail and the pulled-back hair keep theirs.
-SIDE_DECLUMP = 0.7         # DRAFT
+SIDE_DECLUMP = float(a[a.index('--side-declump') + 1]) if '--side-declump' in a else 0.7   # DRAFT
+# Round 35 (John 2026-12-14, #524's side: "spread the outer lock over the entire section framed by the inner ones").
+# Measured on #524 at cheek height, near side: the clumped build puts the fringe's children 75 to 150 per 3 mm in the
+# front band and 10 to 45 behind it; the unclumped build (lpbdc) has the same children at 75 to 126 across the whole
+# section. Clump Hair Curves chooses its clump curves by distance, not by the interpolation's groups, so fringe
+# children near the band are pulled onto the front locks (and, in the clumped layer alone, 87 of 898 run back with the
+# pulled-back hair, 233 end above the jaw). --side-declump 1 drops the clumps on the side hair (EXPERIMENTAL).
 V['lpbdc'] = dict(V['lpb'], use=[2])
 bl = os.path.join(D, 'blend.json')                     # optional: the seam blend (pony_blender_interp, Blend Hair Curves)
 if os.path.exists(bl):
@@ -74,7 +80,7 @@ if os.path.exists(sdf_f):
     # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation
     # and clumps pull children between guides into the skin: 3.7% of nodes in r501). A node under the clearance goes
     # out along the field's gradient, read trilinearly; the root and the next node stay. Cached on the interp and field.
-    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len').encode()).hexdigest()[:12]
+    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len' + ('' if SIDE_DECLUMP == 0.7 else 'dc%.2f' % SIDE_DECLUMP)).encode()).hexdigest()[:12]
     kept = os.path.join(hair_dir, 'keep-' + k2 + '.npz')
     if not os.path.exists(kept):
         import pickle, numpy as np
