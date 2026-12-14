@@ -1399,6 +1399,159 @@ def overlay_stage(rootlift_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 24 (John 2026-12-14: "use blender tools to fix", "density wont work", then "what do you suggest" / "ok" to a
+# bridge section; card: "Lie down the side, fall before the ear"). Blender's Blend Hair Curves on the part strip
+# (r24 preview, bangs-r24) raised the cover only from 35-40 to 39-49 strands and left strands hanging past the ear: a
+# deformer mixes shapes, it cannot lay hair from one side across the part. The overlap has to be in the guides. r22 laid
+# the fringe's outer locks back and then turned them 150 deg into their old fall (a hairpin standing 10 to 22 mm off the
+# head; rejection 719). Here the same locks (fringe roots within OVERLAY_REACH_MM of a pulled-back root, in the band
+# 145 to 215 mm where no fringe lies over the pulled-back roots) are combed on a diagonal: at each step the direction is
+# the pulled-back hair's own comb there turned BRIDGE_DOWN_DEG toward gravity, in the skin (overlapping sections
+# laid on a diagonal across the division: Milady ch. 17 "to avoid splits, the curls must overlap", Bass Brushes
+# "diagonal or slightly staggered boundaries can allow completed lengths to cross a visible division"; over-direction
+# down and forward, Redken). The lock lies at the pulled-back stack's height plus the standard's 1 mm gap, never
+# behind the ear's front edge less BRIDGE_EAR_MM (the obstacle as the pullback's, EAR_OBSTACLE_MM, plus a hand width
+# of lock), and once it reaches the ear's top it hangs straight down in front of the ear. No turn back to the old path:
+# the whole lock is the new path, its length kept. The locks become their own interpolation groups (grp 3 left, 4 right)
+# so no child mixes them with either side (the danglers of the Blend preview).
+BRIDGE_DOWN_DEG = 45.0     # DRAFT: the diagonal between the pulled-back comb and straight down
+BRIDGE_EAR_MM = 6.0        # DRAFT: the lock keeps this far in front of the ear's front edge
+BRIDGE_LAY_MAX_MM = 70.0   # DRAFT: the most a lock lies on the head before it hangs
+BRIDGE_SMOOTH_MM = 6.0     # DRAFT: the turn into the hang smoothed over this (Gaussian sigma)
+BRIDGE_EXIT_DEG = 17.5     # the frontal hair's exit angle from the skin, 15 to 20 deg (StatPearls; Charles Medical Group)
+
+
+def bridge_stage(rootlift_dir, out, cache, quick):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    import gzip
+    t0 = time.time()
+    Z = np.load(os.path.join(rootlift_dir, 'rootlift-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'].copy(), Z['front'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]
+    lines0 = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    surf = SF.Surface(SF.load_head(SF_HEAD))
+    F = SC.cached(cache, 'scalp-field', (os.path.getsize(SF_HEAD), SC.module_key(SF)), lambda: SF.build(surf), keep=1)
+    R = np.array([l[0] for l in lines0])
+    back = np.where(~front)[0]
+    TB = cKDTree(R[back])
+    d, j = TB.query(R)
+    sel = np.where(front & (d < OVERLAY_REACH_MM * MM) & (R[:, 2] > OVERLAY_Z[0]) & (R[:, 2] < OVERLAY_Z[1])
+                   & (np.abs(SF.theta(R)) > 0.3))[0]
+    E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in json.load(gzip.open(EAR_HEAD))['ears']])
+    ear_y = E[:, 1].min(); ear_top = E[:, 2].max()
+    Pb = np.concatenate([lines0[i][:16] for i in back]); hb = -surf.depth(Pb)
+    TPb = cKDTree(SF.unit(Pb - SF.CENTRE))
+    TF = cKDTree(F['P'])
+    cb = []
+    for i_b in back:                                     # each pulled-back guide's comb over its first 10 mm
+        l = lines0[i_b]; s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
+        k = max(min(int(np.searchsorted(s, 10 * MM)), len(l) - 1), 1); cb.append(SF.unit((l[k] - l[0])[None])[0])
+    cb = np.array(cb)
+
+    def tangent(p, v):
+        nr = F['N'][TF.query(p)[1]]; v = v - (v @ nr) * nr; return v / max(np.linalg.norm(v), 1e-12), nr
+
+    a = np.radians(BRIDGE_DOWN_DEG)
+    keepF = np.setdiff1d(np.where(front)[0], sel)
+
+    def build():
+        out_l = list(lines0); info = []
+        for i in sel:
+            L = lines0[i]; r = L[0]
+            sL = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            pts = [r.copy()]; q = r.copy(); s_ = 0.0; v_prev = None
+            while s_ < min(BRIDGE_LAY_MAX_MM * MM, 0.8 * sL[-1]) and q[2] > ear_top:
+                dd, jj = TB.query(q, 3); w = 1 / np.maximum(dd, 1e-6)
+                ub, nr = tangent(q, (cb[jj] * w[:, None]).sum(0))
+                dn, _ = tangent(q, np.array([0.0, 0.0, -1.0]))
+                v, _ = tangent(q, np.cos(a) * ub + np.sin(a) * dn)
+                if q[1] + v[1] * MM > ear_y - BRIDGE_EAR_MM * MM:       # in front of the ear: no further back
+                    v = dn
+                if v_prev is not None and v @ v_prev < 0.9:           # turn at most 26 deg per mm
+                    v, _ = tangent(q, v_prev + v)
+                q = surf.point(SF.unit((q + v * MM - SF.CENTRE)[None]))[0]
+                s_ += MM; pts.append(q); v_prev = v
+            S = np.array(pts); ss = np.arange(len(S)) * MM
+            H = []
+            for p in S:
+                jj = TPb.query_ball_point(SF.unit((p - SF.CENTRE)[None])[0], OVERLAY_STACK_R_MM * MM / np.linalg.norm(p - SF.CENTRE))
+                hh = hb[jj]; hh = hh[hh < 12 * MM]
+                H.append((hh.max() if len(hh) else 0.0) + OVERLAY_GAP_MM * MM)
+            # the stack's height under the lock read in a 4 mm disc jumps from guide to guide: smoothed over 3 mm, so
+            # the lock lies over the stack instead of tracing each guide (first draft: 34 bends under 5 mm along the lay)
+            # the root leaves the skin at the frontal exit angle (15 to 20 deg: StatPearls; Charles Medical Group), not
+            # flat: a smoothstep rise starts tangent to the skin and the keep-out then kinks it (42 bends under 5 mm at
+            # nodes 1 and 2 on the first draft, 0 on r23's same locks)
+            H = gaussian_filter1d(np.array(H), 3.0, mode='nearest')
+            H = np.minimum(H, ss * np.tan(np.radians(BRIDGE_EXIT_DEG)))
+            H = np.r_[0.0, gaussian_filter1d(H, 2.0, mode='nearest')[1:]]
+            N_ = np.array([F['N'][TF.query(p)[1]] for p in S])
+            lay = S + N_ * H[:, None]
+            # the rest of the length falls as the fringe beside it falls (r24 first draft: straight down read as rods):
+            # the nearest fringe lock left in place on this side, from the node at the lay's end height, moved onto it
+            rest = sL[-1] - ss[-1]
+            fj = keepF[np.argmin(np.linalg.norm(R[keepF] - r, axis=1) + 9 * (np.sign(R[keepF, 0]) != np.sign(r[0])))]
+            Lf = lines0[fj]; kz = int(np.argmin(np.abs(Lf[:, 2] - lay[-1, 2]) + 9 * (np.arange(len(Lf)) < 2)))
+            tail = Lf[kz:] - Lf[kz] + lay[-1]
+            st_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(tail, axis=0), axis=1))]
+            if st_[-1] < rest:                               # too short: carry on along its last direction
+                e_ = SF.unit((tail[-1] - tail[-2])[None])[0]
+                tail = np.r_[tail, tail[-1] + np.outer(np.arange(1, int((rest - st_[-1]) / MM) + 2) * MM, e_)]
+            Y = np.r_[lay, tail[1:]]
+            sy = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Y, axis=0), axis=1))]
+            seg = 2.5 * MM; t = np.arange(0, min(sy[-1], sL[-1]) + 1e-12, seg)
+            Y = np.stack([np.interp(t, sy, Y[:, c]) for c in range(3)], 1)
+            k0 = int(round(ss[-1] / seg)); sig = BRIDGE_SMOOTH_MM * MM / seg
+            Ys = gaussian_filter1d(Y, sig, axis=0, mode='nearest')
+            ww = np.exp(-0.5 * ((np.arange(len(Y)) - k0) / (2 * sig)) ** 2); ww[:3] = 0
+            Y = Y + (Ys - Y) * ww[:, None]
+            out_l[i] = Y
+            to_b = R[back[TB.query(r)[1]]] - r
+            info.append((i, ss[-1] / MM, float(H.max() / MM), float(r[1] / MM), float(S[:, 1].max() / MM)))
+        return out_l, np.array(info)
+    lines, info = SC.cached(cache, 'bridge', (SC.arr_key(X, n), OVERLAY_REACH_MM, OVERLAY_Z, OVERLAY_GAP_MM, OVERLAY_STACK_R_MM,
+                                              BRIDGE_DOWN_DEG, BRIDGE_EAR_MM, BRIDGE_LAY_MAX_MM, BRIDGE_SMOOTH_MM, BRIDGE_EXIT_DEG,
+                                              SC.fn_key(bridge_stage)), build)
+    sdf = glob_sdf(cache)
+    if sdf is not None:
+        lines = SC.cached(cache, 'bridge-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
+                                                    SC.fn_key(keep_out), EAR_KEY),
+                          lambda: keep_out(lines, list(sel), sdf, iters=6))
+    grp[sel] = 3 + (R[sel, 0] > 0)                       # the bridge: its own group each side
+    G = dict(locks=int(len(sel)), of_fringe=int(front.sum()), ear_front_mm=round(float(ear_y / MM), 1), ear_top_mm=round(float(ear_top / MM), 1))
+    if len(info):
+        G['lay_mm_p10_p50_p90'] = np.round(np.percentile(info[:, 1], [10, 50, 90]), 1).tolist()
+        G['height_mm_p50_max'] = [round(float(np.median(info[:, 2])), 1), round(float(info[:, 2].max()), 1)]
+        G['rearmost_y_mm_max'] = round(float(info[:, 4].max()), 1)
+    # off the skin along each laid lock (the r22 fault: 10 to 22 mm)
+    off = [-surf.depth(lines[i][:int(info[k, 1] / 2.5)]) / MM for k, i in enumerate(sel)] if len(sel) else []
+    if off:
+        offc = np.concatenate(off); G['laid_off_skin_mm_p50_p90_max'] = np.round(np.percentile(offc, [50, 90, 100]), 1).tolist()
+    R_ = []
+    for i in sel:
+        e_ = np.diff(lines[i][:60], axis=0); ln = np.linalg.norm(e_, axis=1)
+        c = (e_[1:] * e_[:-1]).sum(1) / np.maximum(ln[1:] * ln[:-1], 1e-18); a_ = np.arccos(np.clip(c, -1, 1))
+        R_ += list(0.5 * (ln[1:] + ln[:-1]) / np.maximum(a_, 1e-9) / MM)
+    R_ = np.array(R_) if R_ else np.array([99.0])
+    G['bend_radius_mm_min'] = round(float(R_.min()), 2); G['bends_under_5mm'] = int((R_ < 5).sum())
+    if sdf is not None and len(sel):
+        from scipy.ndimage import map_coordinates
+        Pn = np.concatenate([lines[i][2:] for i in sel])
+        dd = map_coordinates(sdf['d'].astype(float), ((Pn - sdf['lo']) / sdf['voxel']).T, order=1, mode='nearest')
+        G['nodes_in_skin'] = int((dd < 0).sum())
+    tips = np.array([lines[i][-1] for i in sel]) if len(sel) else np.zeros((0, 3))
+    G['tips_behind_ear_front'] = int((tips[:, 1] > ear_y).sum()) if len(tips) else 0
+    G['length_change_mm_max'] = round(float(max([abs(np.linalg.norm(np.diff(lines[i], axis=0), axis=1).sum() - np.linalg.norm(np.diff(lines0[i], axis=0), axis=1).sum()) for i in sel] or [0]) / MM), 1)
+    G['times'] = SC.report(); G['total_s'] = round(time.time() - t0, 1)
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'bridge.json'), 'w'), indent=1, default=float)
+    lm = np.zeros(len(n), bool); lm[sel] = True
+    np.savez_compressed(os.path.join(out, 'bridge-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), grp=grp, front=front, moved=Z['moved'], laid=lm)
+    print(json.dumps(G, indent=1, default=float))
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -2730,6 +2883,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'bridge':                  # ROOTLIFT_DIR OUT --stage bridge (outer fringe locks laid diagonally over the side seam)
+        return bridge_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootlift':                # REHANG_DIR OUT --stage rootlift (lift by the angle to the growth: tensioned elastica)
         return rootlift_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootsettle':              # ROOTTURN_DIR OUT --stage rootsettle --headmesh H --body B
