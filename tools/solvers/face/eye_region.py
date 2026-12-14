@@ -18,12 +18,17 @@ The frame is the eyeball: centre c, z forward, e_r(theta) out from the pupil cen
   3. the lid on the surface's shell for the platform, MARGIN easing to lidThick;
   4. the fold: its underside rises from the crease at the platform's end for foldThick, then its edge, a roll of
      skin 1 mm in radius, turns toward the brow (foldThick is how far the fold stands off the lid: E);
-  5. one curve from the roll's top through the hollow to the face's own surface at the region's edge, arriving along
-     the face's own slope; the eyeball plus the lid is its floor.
-The parameters, bounds and sources are lid_seat.FREE. Fixed here (E = experimental):
-  REACH_UP 12.5, REACH_LO 12, REACH_SIDE 8 mm  E  how far past the outline the region runs in the front plane: up, just short
-           of the brow's lower edge (lashes to brow 11.8 +/- 3.9 along the skin, van den Bosch 1999)
-  LACUS_Z 4.0 mm  E  the inner corner's seat, ahead of the eyeball's centre: no depth for the medial canthus was found
+  5. one curve from the roll's top through the hollow to the rim's skin, arriving along the face's own slope; the
+     eyeball plus the lid is its floor.
+The rim is the skull's: the bony orbit rim placed round the eyeball from CT (RIM_OUT, RIM_BACK below), with the soft
+tissue's depth over it (RIM_TISSUE). That ring of skin is the region's outer edge, and the face outside it is brought
+to it over BLEND mm. Above the eye the bone leans forward from the rim's edge to the brow, so the skin stands
+depth / cos(lean) ahead of the edge; the lean is solved so the brow's skin is browAhead in front of the cornea at
+browUp above the pupil. The eyeball itself comes forward eyeAhead (this side only, until the other eye is built).
+The parameters, bounds and sources are lid_seat.FREE, plus eyeAhead, browAhead and browUp here. The fixed values and
+their sources are the constants below (E = experimental). The repo's own skull (blender/face/skull_landmarks.orbit)
+has this rim wrong against both CT studies: its upper rim is 4.6 mm in front of the cornea (measured 6.3 behind), its
+lower rim 3.4 behind (12.4), its ear side 15.4 behind (17.9). It is not changed here.
 """
 import json
 import os
@@ -35,19 +40,36 @@ import trimesh
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lid_seat as LS  # noqa: E402
 
-REACH_UP, REACH_LO, REACH_SIDE = 12.5, 12.0, 8.0
-LACUS_Z = 4.0
+# The orbit's bony rim against the eyeball, at the ear side, above, the nose side and below (theta 0, 90, 180, 270):
+RIM_OUT = (4.6, 3.7, 7.6, 6.6)       # mm, the rim outside the eyeball's circumference seen from the front: Eckstein et al. 2011 (Arch Facial Plast Surg 13: 51, PubMed 21242432), CT, 15 orbits
+RIM_BACK = (17.9, 6.3, 5.8, 12.4)    # mm, the rim behind the cornea's apex: Kim et al. 2017 (PMC5386925), CT, 71 women aged 20 to 30 (Eckstein: 20.6, 4.6, 5.9, 12.6)
+RIM_TISSUE = (5.0, 5.4, 3.7, 9.4)    # mm, soft tissue over it: De Greef et al. 2006, women 18 to 29: mid lateral orbit, supraorbital, lateral nasal, suborbital
+EYE_AHEAD = 3.0      # mm the eyeball comes forward on this head (E, a fit): her nose root, glabella, brow, and the rim's skin at the ear side, below and at the nose stand 4.4, 4.3, 1.6, 6.1, 1.4 and 0.5 mm too far ahead of the cornea against bone plus tissue; the median is 3.0
+BROW_UP = 20.5       # mm, the brow's most forward point above the pupil's centre (E): its lower border at 15.8 (lid to brow 11.8 + MRD1 4.0, van den Bosch 1999; the CT rim's edge is at 15.8 too) plus half a 9.5 mm brow. On this head it stood at 16.5 to 17, on the rim's edge
+FOLD_PAST_RIM = 2.0  # mm (E): the fold's edge stands no further forward than this ahead of the rim's skin. The fold is skin hung from the rim; toward the ear the rim falls back and the fold thins out with it
+BLEND = 14.0         # mm outside the rim's skin over which the face is brought to it (E); upward it ends at the brow's apex
+LACUS_BEHIND_CREST = 3.4   # mm (E): the inner corner's seat behind the anterior lacrimal crest, where the canthal tendon is fixed. No measured depth for the canthus was found; at the crest's own depth the lids would leave the eyeball at the cornea (a tangent from there touches it 4 mm from the pupil)
 BROW_AHEAD = 10.0      # mm, the brow's soft tissue ahead of the cornea (Yaremchuk): 0.41 of the globe. The rim's first parameter
 CORNER_ROUND = 2.5      # degrees round the ring over which the outline's corners are rounded (E): a canthus is not a knife point, and a sharp one creases every row outside it
 NTH = 180
 sm = LS.sm
 
 
+def harm(v, t):
+    """a smooth closed curve through four values at theta 0, 90, 180, 270 (degrees)"""
+    t = np.radians(t); return sum(v) / 4 + (v[0] - v[2]) / 2 * np.cos(t) + (v[1] - v[3]) / 2 * np.sin(t) + (v[0] + v[2] - v[1] - v[3]) / 4 * np.cos(2 * t)
+
+
+def ring_smooth(a, sig=3.0):
+    """a value round the ring, smoothed over sig columns (the face's own facets must not rib the new skin)"""
+    kk = np.arange(-9, 10); kw = np.exp(-0.5 * (kk / sig) ** 2); return sum(w_ * np.roll(a, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
+
+
 def angdist(a, b):
     return np.abs((a - b + 180) % 360 - 180)
 
 
-def columns(pr, r):
+def columns(pr, r, cornea):
     """per ring column: outline distance, corner angles, and the profile's local settings"""
     th = np.arange(NTH) * (360.0 / NTH); oa, orh = LS.outline(pr); rho0 = np.interp((th - oa[0]) % 360 + oa[0], oa, orh)
     kk = np.arange(-4, 5); kw = np.exp(-0.5 * (kk * (360.0 / NTH) / CORNER_ROUND) ** 2); rho0 = sum(w_ * np.roll(rho0, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
@@ -57,9 +79,10 @@ def columns(pr, r):
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.4 + 0.6 * tip)
     rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
-    reach = REACH_SIDE + (REACH_LO + (REACH_UP - REACH_LO) * wu - REACH_SIDE) * np.abs(up)
-    zc = -r + (LACUS_Z + r) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
-    return dict(th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, reach=reach, zc=zc, a_en=a_en, a_ex=a_ex)
+    rim = r + harm(RIM_OUT, th)      # (the rim's skin, out from the pupil's axis)
+    lacus = cornea - RIM_BACK[2] - LACUS_BEHIND_CREST      # (ahead of the eyeball's centre)
+    zc = -r + (lacus + r) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
+    return dict(th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, a_en=a_en, a_ex=a_ex)
 
 
 def surf(a, rho0, zc, r):
@@ -76,7 +99,10 @@ def surf(a, rho0, zc, r):
 def build(geo, side, pr, mesh='nt'):
     d = json.load(open(geo)); V = np.array(d[mesh]['v'], float).reshape(-1, 3) * LS.K; F = np.array(d[mesh]['f']).reshape(-1, 3)
     balls = [(np.array(e['v'], float).reshape(-1, 3) * LS.K, np.array(e['f']).reshape(-1, 3)) for e in d['eyes']]
-    E, EF = [b for b in balls if np.sign(b[0][:, 0].mean()) == side][0]; c, r = LS.fit_ball(E)
+    E, EF = [b for b in balls if np.sign(b[0][:, 0].mean()) == side][0]; E[:, 2] += pr.get('eyeAhead', EYE_AHEAD); c, r = LS.fit_ball(E)
+    for e in d['eyes']:      # (the eyeball written out is the moved one)
+        ev = np.array(e['v'], float).reshape(-1, 3)
+        if np.sign(ev[:, 0].mean()) == side: ev[:, 2] += pr.get('eyeAhead', EYE_AHEAD) / LS.K; e['v'] = ev.ravel().tolist()
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
     apex = E[:, 2].max(); h0 = trimesh.Trimesh(V, F, process=False); yy = np.arange(8.0, 24.0, 0.5); o = np.c_[np.full(len(yy), c[0]), c[1] + yy, np.full(len(yy), c[2] + 200.0)]
@@ -85,7 +111,25 @@ def build(geo, side, pr, mesh='nt'):
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); sn0 = dv0[:, 1] / np.maximum(rv0, 1e-9)
     wb = sm(-0.2, 0.5, sn0) * sm(6.0, rb, rv0) * (1 - sm(rb, rb + 22.0, rv0)) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20)
     V = V.copy(); V[:, 2] -= back * wb
-    C = columns(pr, r); th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.])
+    lift = pr.get('browUp', BROW_UP) - rb; V[:, 1] += lift * sm(rb - 9.0, rb, rv0) * (1 - sm(rb, rb + 18.0, rv0)) * sm(-0.2, 0.5, sn0) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20); rb = rb + lift
+    # the rim: the skin on the bony rim stands at bone plus tissue depth, and the face outside it is brought to it
+    apex = float(apex); cornea = apex - c[2]; C = columns(pr, r, cornea); rhoE = C['rim']; upw = sm(-0.2, 0.6, np.sin(np.radians(C['th'])))
+    # above the eye the bone leans forward from the rim's edge to the brow, so the tissue's depth, square to the bone, stands
+    # further ahead of the edge: depth / cos(lean). The lean is the one that puts the brow's skin where it is (browAhead at its height rb)
+    bt, tt, gap = RIM_BACK[1], RIM_TISSUE[1], max(rb - float(rhoE[NTH // 4]), 0.0); lo_, hi_ = 0.0, np.radians(75.0)
+    for _ in range(40):
+        lean = 0.5 * (lo_ + hi_)
+        if -bt + tt / np.cos(lean) + gap * np.tan(lean) < pr.get('browAhead', BROW_AHEAD): lo_ = lean
+        else: hi_ = lean
+    zT = cornea - harm(RIM_BACK, C['th']) + harm(RIM_TISSUE, C['th']) / np.cos(lean * upw)
+    er0 = np.cos(np.radians(C['th']))[:, None] * np.array([side, 0, 0.]) + np.sin(np.radians(C['th']))[:, None] * np.array([0, 1., 0])
+    h1 = trimesh.Trimesh(V, F, process=False); o = c + rhoE[:, None] * er0 + np.array([0, 0, 200.0]); loc, ri, _ = h1.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True)
+    zN = np.full(len(o), -1e9); np.maximum.at(zN, ri, loc[:, 2] - c[2]); dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
+    Wb = BLEND + (np.clip(rb - rhoE, 5.0, BLEND) - BLEND) * upw
+    dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); tv0 = np.degrees(np.arctan2(dv0[:, 1], side * dv0[:, 0])) % 360; per = lambda a_: np.interp(tv0, np.r_[C['th'], 360.0], np.r_[a_, a_[0]])
+    tq = np.clip((rv0 - per(rhoE)) / per(Wb), 0, 1); wo = (1 - sm(0.0, 1.0, tq) + ((1 - tq) ** 2 - 1 + sm(0.0, 1.0, tq)) * per(upw)) * sm(2.0, 8.0, side * V[:, 0]) * sm(-30.0, -18.0, dv0[:, 2]); V[:, 2] += per(dz) * wo
+    rim_move = dict(zip(('ear', 'up', 'nose', 'down'), (float(dz[k]) for k in (0, NTH // 4, NTH // 2, 3 * NTH // 4))))
+    th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.])
     M, FILM, LIP, tL = LS.MARGIN, LS.FILM, pr['lidLip'], pr['lidThick']; rho0, zc, show, rf = C['rho0'], C['zc'], C['show'], C['rf']
     A1 = np.maximum(show, LIP + 0.2); re = np.minimum(1.0, 0.5 * rf)      # (the fold's edge is a roll of skin about 1 mm in radius; behind it the fold's underside drops straight to the crease)
     rows = [(0 * rho0, 0 * rho0 + FILM), (0 * rho0, 0 * rho0 + 0.5 * M), (0 * rho0, 0 * rho0 + M - LIP)]
@@ -93,12 +137,12 @@ def build(geo, side, pr, mesh='nt'):
     for k in np.linspace(0, 1, 9)[1:]:
         a = LIP + (A1 - LIP) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
     # the region's edge on the face: straight in from the front
-    head = trimesh.Trimesh(V, F, process=False); rhoE = rho0 + C['reach']
+    head = trimesh.Trimesh(V, F, process=False)
 
     def zface(rho):
         o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = head.ray.intersects_location(o, np.repeat(-ez[None], len(o), 0), multiple_hits=True)
         z = np.full(len(o), -1e9); np.maximum.at(z, ri, loc[:, 2] - c[2]); return z
-    zE, zE2 = zface(rhoE), zface(rhoE + 1.5); tEp, tEz = 1.5 / np.hypot(1.5, zE2 - zE), (zE2 - zE) / np.hypot(1.5, zE2 - zE)
+    zE, zE2 = zface(rhoE), zface(rhoE + 1.5); sl = ring_smooth(zE2 - zE); zE = ring_smooth(zE, 1.0); zE2 = zE + sl; tEp, tEz = 1.5 / np.hypot(1.5, zE2 - zE), (zE2 - zE) / np.hypot(1.5, zE2 - zE)
     # the fold's roll: from under itself on the platform, round its edge, until it heads for the brow. A full half
     # turn would send the fold's front back along the eyeball and leave a cave under the brow
     P = []
@@ -107,7 +151,7 @@ def build(geo, side, pr, mesh='nt'):
     # the fold, in the plane (rho, z): from the crease at the platform's end its underside runs toward the viewer (10
     # degrees up from the eye's axis: a radial underside sends the fold's edge up and leaves an awning), then the
     # edge rolls until it heads for the brow
-    Kp, Kz = P[-1]; up_, uz_ = np.sin(np.radians(10.0)), np.cos(np.radians(10.0)); wp_, wz_ = uz_, -up_
+    Kp, Kz = P[-1]; rf = np.minimum(rf, np.maximum(ring_smooth(zE - Kz) + FOLD_PAST_RIM, 0.6)); re = np.minimum(1.0, 0.5 * rf); up_, uz_ = np.sin(np.radians(10.0)), np.cos(np.radians(10.0)); wp_, wz_ = uz_, -up_
     for k in np.linspace(0, 1, 5)[1:]: P.append((Kp + up_ * (rf - re) * k, Kz + uz_ * (rf - re) * k))
     Wp, Wz = P[-1]; cp_, cz_ = Wp + re * wp_, Wz + re * wz_; ae = np.clip(np.arctan2((rhoE - cp_) * wp_ + (zE - cz_) * wz_, (rhoE - cp_) * up_ + (zE - cz_) * uz_), 0.0, 0.75 * np.pi)
     for k in np.linspace(0, 1, 7)[1:]: al = ae * k; P.append((cp_ - re * wp_ * np.cos(al) + re * up_ * np.sin(al), cz_ - re * wz_ * np.cos(al) + re * uz_ * np.sin(al)))
@@ -154,7 +198,7 @@ def build(geo, side, pr, mesh='nt'):
     # windings: the generated faces must face out of the head like the skin's
     m = trimesh.Trimesh(allv, allf, process=False); gen = np.arange(len(keep), len(allf)); fn = m.face_normals[gen]; fc = m.triangles_center[gen] - c
     if (fn * fc).sum(1).mean() < 0: allf[gen] = allf[gen][:, ::-1]
-    info = dict(brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
+    info = dict(brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])
     return allv, allf, info, d
 
@@ -166,7 +210,7 @@ def main(a):
         if '=' in kv: k, v = kv.split('='); pr[k] = float(v)
     v, f, info, d = build(a[0], side, pr); info['params'] = pr
     json.dump(dict(nt=dict(v=(v / LS.K).ravel().tolist(), f=f.ravel().tolist()), eyes=d['eyes'], info=info), open(a[1], 'w'))
-    print(json.dumps({k: info[k] for k in ('side', 'rows', 'cols', 'cut_faces', 'loop', 'new_points', 'brow_before', 'brow_moved_back')}))
+    print(json.dumps({k: info[k] for k in ('side', 'rows', 'cols', 'cut_faces', 'loop', 'new_points', 'brow_before', 'brow_moved_back', 'rim_skin_moved', 'brow_lean_deg', 'brow_height', 'brow_lifted')}))
 
 
 if __name__ == '__main__':

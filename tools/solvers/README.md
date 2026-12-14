@@ -511,6 +511,11 @@ draws the retopologized head.
 **What it is for.** The eye region as new geometry on the eyeball, where `lid_seat.py`'s warp of the old lids tears
 (any reshape of the opening over about 1.5 mm). It cuts the old region out of the head, builds a ring of 44 rows by
 180 columns from the parameters (opening outline, margin, lid, fold, hollow) and stitches it to the face.
+The region's outer edge is the skull's: the bony orbit rim placed round the eyeball from CT (Kim 2017, PMC5386925:
+the cornea 17.9, 6.3, 5.8 and 12.4 mm ahead of the rim at the ear side, above, the nose side and below; Eckstein
+2011, PubMed 21242432: the rim 4.6, 3.7, 7.6 and 6.6 mm outside the eyeball's circumference) with De Greef's tissue
+depths over it. The face outside that ring is brought to it, the eyeball comes forward `eyeAhead` (3 mm on this
+head, a fit to six landmarks) and the brow's apex goes to `browUp` above the pupil and `browAhead` ahead of the cornea.
 
 **In and out.** In: `geo.json` from `dump-geo.cjs`, `key=value` overrides of `lid_seat.FREE`. Out: one mesh in a
 `geo.json` of the same shape, read by `gauges/face/mesh_clay.cjs` and `gauges/face/lid_standoff.py`.
@@ -520,7 +525,9 @@ draws the retopologized head.
 
 **Trouble looks like.** Thin dark slivers on the region's edge: the stitch (the hole's edge is walked, then zipped by
 angle). A dark awning over the lid: the brow stands far ahead of a lid that is now on the eyeball; that is the rim's
-depth, not the lid. A pinch at the inner corner: the lacus plane and the nose wall meet badly.
+depth, not the lid. A pinch at the inner corner: the lacus plane and the nose wall meet badly. The inner corner boxed out in front of the eye: the
+lacus plane is ahead of the eyeball's flank (its depth is `LACUS_BEHIND_CREST` behind the lacrimal crest). A cliff
+under the brow: the brow's apex is at the rim's height, so the bone's lean has no room (`browUp`).
 
 **Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
 paint and lashes are bound to the old points.
