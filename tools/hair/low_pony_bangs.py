@@ -2453,6 +2453,81 @@ def contour_stage(src_npz, out, cache, quick, groups_npy):
     print(json.dumps(G, indent=1))
 
 
+# Round 40 (John 2026-12-14, #532 rejected: "this is worse go back only touch the front hair you just need to hide the
+# ear from the front view with the bangs"). Back to r38c (#530); the side sections, the frame wisps, the tail and the
+# density stay as they are. Only the outer fringe locks (groups 1/2, not the wisps) change, and only in x:
+# measured on r36's full fringe the outermost lock stands at |x| 78.6 / 80.9 / 82.9 mm at z 130 / 110 / 100, while the
+# ear reaches 83.6 / 84.3 / 84.2 (EAR_HEAD, 10 mm bins) and still 70 mm at z 70, so its rim shows beside the bangs in
+# front view. At each height the side's fringe is stretched in |x| from its inner edge so its outermost lock lies at the
+# ear's outermost |x| plus COVER_CLEAR_MM (never narrowed), eased in from COVER_TOP_MM to the ear's top and held below
+# the lobe; the stretch is smoothed in height and along each lock. Those locks are then cut at COVER_CUT_MM, under the
+# lobe (Milady ch. 16: a perimeter that covers the ear is taken below the lobe), point cut as the chin cut.
+COVER_TOP_MM = 150.0       # MEASURED: 20 mm above the ear's top (130 mm)
+COVER_CLEAR_MM = 3.0       # DRAFT: a lock's half-thickness over the rim
+COVER_LOBE_MM = 68.0       # MEASURED: the ear's lowest point (the 60 to 70 mm bin reaches |x| 59, the next 70)
+COVER_CUT_MM = 60.0        # DRAFT: under the lobe by 8 mm, the point cut taking up to CHIN_POINT_MM more
+COVER_SMOOTH_MM = 10.0     # DRAFT: the stretch smoothed in height (sigma) and the move along each lock
+
+
+def fringecover_stage(full_npz, base_npz, groups_npy, out, cache):
+    from scipy.ndimage import gaussian_filter1d
+    import gzip
+    t0 = time.time()
+    A = np.load(full_npz); C = np.load(base_npz); g = np.load(groups_npy)
+    XA, nA = A['P'].astype(float), A['n']; XC, nC = C['P'].astype(float), C['n']
+    sa = np.r_[0, np.cumsum(nA)]; sc = np.r_[0, np.cumsum(nC)]
+    H = json.load(gzip.open(EAR_HEAD)); E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in H['ears']])
+    zb = np.arange(-0.1, 0.8, 2 * MM)
+    def earx(sd):
+        m = E[:, 0] * sd > 0; r = np.zeros(len(zb))
+        iz = ((E[m, 2] - zb[0]) / (2 * MM)).astype(int); np.maximum.at(r, iz, np.abs(E[m, 0]))
+        from scipy.ndimage import maximum_filter1d
+        return maximum_filter1d(r, 5)
+    outer = [i for i in range(len(nA)) if g[i] in (1, 2)]
+    lines = [XC[sc[i]:sc[i + 1]] for i in range(len(nC))]
+    rng = np.random.default_rng(CHIN_SEED); G = dict(locks=len(outer))
+    for sd in (-1, 1):
+        S = [i for i in outer if np.sign(XA[sa[i], 0]) == sd]
+        ex = earx(sd)
+        lo = np.full(len(zb), np.nan); hi = np.full(len(zb), np.nan)
+        for k, z in enumerate(zb):
+            xs = []
+            for i in S:
+                L = XA[sa[i]:sa[i + 1]]; j = np.where((L[:-1, 2] >= z) & (L[1:, 2] < z))[0]
+                if len(j): xs.append(abs(L[j[0], 0]))
+            if len(xs) > 3: lo[k], hi[k] = np.percentile(xs, 2), max(xs)
+        ok = np.isfinite(lo)
+        lo = np.interp(zb, zb[ok], lo[ok]); hi = np.interp(zb, zb[ok], hi[ok])
+        tgt = ex + COVER_CLEAR_MM * MM
+        held = zb < COVER_LOBE_MM * MM; kl = np.argmin(np.abs(zb - COVER_LOBE_MM * MM))
+        tgt[held] = tgt[kl]
+        k = np.maximum((tgt - lo) / np.maximum(hi - lo, 1 * MM), 1.0)
+        u = np.clip((COVER_TOP_MM * MM - zb) / (20 * MM), 0, 1); k = 1 + (k - 1) * u * u * (3 - 2 * u)
+        k = gaussian_filter1d(k, COVER_SMOOTH_MM / 2, mode='nearest'); k = np.maximum(k, 1.0)
+        G['stretch_%s_max' % ('R' if sd < 0 else 'L')] = round(float(k.max()), 2)
+        for i in S:
+            L = XA[sa[i]:sa[i + 1]].copy()
+            ax = np.abs(L[:, 0]); kk = np.interp(L[:, 2], zb, k); ll = np.interp(L[:, 2], zb, lo)
+            dx = np.where(ax > ll, (ax - ll) * (kk - 1), 0.0) * sd
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]; seg = max(float(np.median(np.diff(s))), 1e-9)
+            dx = gaussian_filter1d(dx, COVER_SMOOTH_MM * MM / seg, mode='nearest'); dx[0] = 0
+            L[:, 0] += dx
+            if (L[:, 2] < COVER_CUT_MM * MM).any():
+                j = int(np.argmax(L[:, 2] < COVER_CUT_MM * MM))
+                e = max(s[j] - rng.uniform(0, CHIN_POINT_MM) * MM, s[3]); L = L[:max(int(np.searchsorted(s, e)), 3) + 1]
+            lines[i] = L
+    sdf = glob_sdf(cache)
+    lines = keep_out(lines, outer, sdf, iters=4)
+    nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
+    tips = np.array([lines[i][-1, 2] for i in outer]) / MM
+    G.update(tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'fringecover.json'), 'w'), indent=1)
+    keep = {kk: C[kk] for kk in C.files if kk not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'fringecover-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3788,6 +3863,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'fringecover':             # FULL.npz BASE.npz OUT --stage fringecover --groups G.npy (bangs over the ear, front view)
+        return fringecover_stage(a[0], a[1], a[a.index('--groups') + 1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache')
     if stage == 'contour':                 # LINES.npz OUT --stage contour --groups G.npy (side over the ears, along the face)
         return contour_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick, a[a.index('--groups') + 1])
     if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
