@@ -1663,9 +1663,9 @@ def blueend_stage(bridge_dir, out, cache, quick):
             d = T.query(L)[0]
             k = np.where((L[:, 2] < ztop) & (d < BLUEEND_TOL_MM * MM))[0]
             if OVER_EAR:                                 # John: "look at what lines flow over the ears and cut": a lock
-                ke = over_ear_nodes(L)                   # that passes over the ear ends where it reaches it, if sooner
-                if len(ke):
-                    k = np.sort(np.r_[k, ke[:1]])
+                ke = over_ear_nodes(L)                   # that passes over the ear ends where it reaches it; one that
+                k = ke[:1]                               # only grazes the ear's front keeps its length (John: "keep the
+                                                         # one that grazes the ear tip")
             if len(k) and k[0] >= 3:
                 cut.append((np.linalg.norm(np.diff(L, axis=0), axis=1).sum() - np.linalg.norm(np.diff(L[:k[0] + 1], axis=0), axis=1).sum()) / MM)
                 L = L[:k[0] + 1]
