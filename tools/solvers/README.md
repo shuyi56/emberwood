@@ -551,6 +551,32 @@ there, so the sheet has no slope to keep. A fold-over above a pinned tip: the pi
 
 **Use it when.** Any skin or membrane between attachment curves over a body: lids, lips' corners, a nostril's rim.
 
+### Eye mould: `face/eye_mould.py` (EXPERIMENTAL, clay only)
+
+**What it is for.** The eye region built the way a sculptor models it: the armature (eyeball, cornea, the CT rim with
+its tissue, the brow line and nose wall, all from `eye_region.py`), then the masses blocked in (tarsal plates, the
+eyeball under the lid's thickness, the fat under the brow on the line from the crease to the rim, the rim's tissue,
+the face outside the rim, the retaining ligaments as springs spread over a band of rows), then one skin moulded over
+all of them (`lid_shell.relax_soft` with tension, nothing pinned between the tarsal plate and the face's edge), then
+the crease carved (its first rows held CARVE_DEPTH into the moulded skin, the sheet re-settled). It replaces the older
+order (a hollow carved first, the lids solved into it), which left a carved ring and a wall at the crease.
+
+**Run.** `python3 tools/solvers/face/eye_mould.py GEO.json OUTDIR [key=value ...] [--quick]`: both eyes in one run,
+then `mould_gauge.py` and the clay views. About 42 s cold (each eye 16 s, gauge 5 s, clay 5 s); the moulding and the
+carve are cached in `OUTDIR/cache` per eye, so a change to the carve (`carveDepth`, `carveRows`) re-runs only the
+carve. `stage=3` writes the moulding without the carve.
+
+**Sources.** Novedge, ZBrush orbital and brow plane construction (eyeballs first, then rim, brow, cheekbone and nose
+wall built up, lids for thickness, creases sparingly; "a continuous cavity rather than a line carved around the eye");
+Life Drawing Academy (the lids have thickness and wrap the sphere); Proko (inner corner forward of the outer);
+Li et al. 2013, Neog et al. 2016, Warburton et al. 2015 (skin as a membrane over a sealed skull, fixed at the
+ligaments); PMC2884834 (the ligaments round the rim; their central part weakest); PMC11748098 (tissue thickness).
+Experimental: CARVE_DEPTH, CARVE_ROWS, LIG_ROWS, ROW_STEP, the ligament's share by side.
+
+**Trouble looks like.** A valley at the rim (a ligament held along one row, or held above the eye where the brow fat
+lies); kinks at the outer upper rim and the nose wall where the face outside is the old face warped (an armature
+problem: the moulding lies on it as a mass); the inner corner behind the outer (LACUS_BEHIND_CREST).
+
 ### Eye region, generated: `face/eye_region.py` (EXPERIMENTAL, one eye, clay only)
 
 **What it is for.** The eye region as new geometry on the eyeball, where `lid_seat.py`'s warp of the old lids tears

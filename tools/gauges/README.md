@@ -681,3 +681,17 @@ Stations 160 to 210 degrees are the inner corner and are left out. The Warden be
 stations inside 2.5 mm; after: p50 2.3 mm, 20 of 30. Read the cuts for skin through the ball, a shelf at the lid edge,
 and kinks where the fold returns to the face.
 
+
+
+### Moulding gauge: `face/mould_gauge.py`
+
+**What it is for.** Whether the skin round the eye reads as one moulded surface. 24 meridian section cuts per eye
+(every 15 degrees, from the opening to 34 mm). Flags: a *cliff* (an inward turn tighter than 2.7 mm, the thinnest
+skin, fat and muscle over the rim, PMC11748098), a *wall* (steeper than 70 degrees for over 0.6 mm), a *ring*
+(cliffs at one distance on 40% of the meridians). The first inward turn above the opening is the crease, and the
+first within 6 mm below it the lower lid's crease; those are allowed. Landmarks: brow ahead of the cornea (10 mm,
+Yaremchuk), crease above the margin (8 to 11 mm in women of European descent, PMC5330792), inner corner forward of
+the outer (Proko).
+
+**Run.** `python3 tools/gauges/face/mould_gauge.py GEO.json OUTDIR [--compare OLD.json]`: gauge.json and gauge.png
+(cuts with flags; the old head grey under the new). About 5 s.
