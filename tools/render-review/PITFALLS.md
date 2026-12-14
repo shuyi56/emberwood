@@ -666,3 +666,21 @@ repeated on more than one garment. The reviewer applies them once John merges th
 - **Seen:** 3 rejections on the retopology (2026-12-13 03:47Z to 05:37Z). QuadriFlow sealed the eye openings into slits, pinched the mouth corners and left spikes at the brow and nostrils (03:47Z). MakeHuman's slit corner gathered many edges into one point that folded over the closed commissure, leaving spikes at both mouth corners and a small tooth mid-seam (05:37Z).
 - **Spot:** The diff runs a field-aligned remesh or grafts a donor topology over the lid and lip pockets.
 - **Fix:** Keep the eye and mouth regions out of the automatic step, check eye opening width and the valence at the mouth corners before a render, and compare the section across the commissure with the face before the change.
+
+## R053 A part or section line judged as a line, not as the strip of scalp or groove it leaves in the side and front views
+
+- **Seen:** 4 rejections on the low ponytail bangs (2026-12-13 19:19Z to 22:51Z, 3 by John). Scalp showed in triangles at the front of the centre part, with the hair near it clumped and standing off the skin (19:19Z), and still showed in patches either side of it in the next round (20:21Z). The fringe's section line read as a dark groove from the crown to the ear in the side view, with strays across the eyes (22:33Z), and as a pale streak down each side to the temple in the next round (22:51Z).
+- **Spot:** The diff moves the part, the fringe's section line or the root density along it, and reports the line's own coordinates.
+- **Fix:** Print the scalp cells with no root within 3 mm of the part and of the section line, compare root density across the line with 5 mm on either side (refuse a step over about 25%), shade the exposed scalp at the hair's own tone, and look at a close crop of the part from the front and of the section line from the side before the first render, not the whole head.
+
+## R054 A hair renderer fix judged on one colour or a magnified shot
+
+- **Seen:** 3 rejections on the creator's coverage renderer (2026-12-13 10:18Z to 2026-12-14 08:50Z, 2 by John). Brown hair read as speckle at the live 1x scale while the 2x review shots hid it (10:18Z). Alpha to coverage made thin hairs vanish, then a pale ghost, because the same sample mask served every alpha and the layers did not accumulate (10:26Z). The coverage renderer's tail came out paler than the strand-LoD page (red 127 against 102, 11:59Z), and in the low pony r63c it was washed out in every colour: ginger luma 0.265 against 0.174, black twice as bright, strand contrast 0.16 against 0.47 (08:50Z).
+- **Spot:** The diff changes how the hair is blended, sampled or layered and shows one colour at review size.
+- **Fix:** Render the old pass and the new pass on the same groom for black, dark brown, ginger, blonde and grey at the live 1x size, print tail luma, saturation and strand contrast beside the reference render, and refuse a tail brightness more than about 10% off or a strand contrast under half the reference.
+
+## R055 A change wider than the words John used, or the wrong reading of them
+
+- **Seen:** 3 rejections on the low ponytail bangs (2026-12-14 00:35Z to 04:49Z, all by John). The outer fringe locks laid back over the side seam were "moved poorly" (00:35Z). Fanning the side locks back over the ear and reshaping the whole curtain made it worse, when John wanted only the front hair changed to hide the ear in the front view (04:41Z). "Go back except like this outer lock fall and regrow to full length" was read as regrowing only the outer bangs on top of the r38c cuts (04:49Z).
+- **Spot:** The diff touches more locks, layers or views than the message names, or restates the instruction in different words from John's.
+- **Fix:** Before the build, write the instruction as a list of the named locks, the view and what stays as it was, count the locks the diff moves against that list, and refuse a diff that moves more than the list; when two readings fit, render the narrower one and name the other in the reply.
