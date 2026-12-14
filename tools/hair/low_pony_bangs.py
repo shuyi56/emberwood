@@ -1414,6 +1414,7 @@ def overlay_stage(rootlift_dir, out, cache, quick):
 # of lock), and once it reaches the ear's top it hangs straight down in front of the ear. No turn back to the old path:
 # the whole lock is the new path, its length kept. The locks become their own interpolation groups (grp 3 left, 4 right)
 # so no child mixes them with either side (the danglers of the Blend preview).
+BRIDGE_REACH_MM = float(os.environ.get('LPB_BRIDGE_REACH', 24.0))   # r26 (John: "Move even more bridge", "the middle lock has more hair to be moved back"): fringe roots within 24 mm of a pulled-back root (87 locks; 12 mm gave 48). Measured on the children: the seam band rises to 62-71 strands per spot (the head's 49-55), the fringe 4-8 mm past the part drops 55 -> 43
 BRIDGE_DOWN_DEG = 45.0     # DRAFT: the diagonal between the pulled-back comb and straight down
 BRIDGE_EAR_MM = 6.0        # DRAFT: the lock keeps this far in front of the ear's front edge
 BRIDGE_LAY_MAX_MM = 70.0   # DRAFT: the most a lock lies on the head before it hangs
@@ -1436,7 +1437,7 @@ def bridge_stage(rootlift_dir, out, cache, quick):
     back = np.where(~front)[0]
     TB = cKDTree(R[back])
     d, j = TB.query(R)
-    sel = np.where(front & (d < OVERLAY_REACH_MM * MM) & (R[:, 2] > OVERLAY_Z[0]) & (R[:, 2] < OVERLAY_Z[1])
+    sel = np.where(front & (d < BRIDGE_REACH_MM * MM) & (R[:, 2] > OVERLAY_Z[0]) & (R[:, 2] < OVERLAY_Z[1])
                    & (np.abs(SF.theta(R)) > 0.3))[0]
     E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in json.load(gzip.open(EAR_HEAD))['ears']])
     ear_y = E[:, 1].min(); ear_top = E[:, 2].max()
@@ -1510,7 +1511,7 @@ def bridge_stage(rootlift_dir, out, cache, quick):
             to_b = R[back[TB.query(r)[1]]] - r
             info.append((i, ss[-1] / MM, float(H.max() / MM), float(r[1] / MM), float(S[:, 1].max() / MM)))
         return out_l, np.array(info)
-    lines, info = SC.cached(cache, 'bridge', (SC.arr_key(X, n), OVERLAY_REACH_MM, OVERLAY_Z, OVERLAY_GAP_MM, OVERLAY_STACK_R_MM,
+    lines, info = SC.cached(cache, 'bridge', (SC.arr_key(X, n), BRIDGE_REACH_MM, OVERLAY_Z, OVERLAY_GAP_MM, OVERLAY_STACK_R_MM,
                                               BRIDGE_DOWN_DEG, BRIDGE_EAR_MM, BRIDGE_LAY_MAX_MM, BRIDGE_SMOOTH_MM, BRIDGE_EXIT_DEG,
                                               SC.fn_key(bridge_stage)), build)
     sdf = glob_sdf(cache)
