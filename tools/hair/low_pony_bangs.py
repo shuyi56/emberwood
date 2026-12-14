@@ -1634,6 +1634,7 @@ EARCUT_OFFSET_MM = 0.0     # the cut at the ear's lowest point (John: "below the
 # the pulled-back flow keep their length. Measured on r28: 21 of 87 bridge locks reach it within 3 mm, all at z 128 to
 # 129 mm (the ear's top, 129.7).
 BLUEEND_TOL_MM = 3.0       # DRAFT
+OVER_EAR = os.environ.get('LPB_OVER_EAR', '1') == '1'   # bridge locks that pass over the ear end at it
 
 
 def blueend_stage(bridge_dir, out, cache, quick):
@@ -1645,6 +1646,14 @@ def blueend_stage(bridge_dir, out, cache, quick):
     E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in json.load(gzip.open(EAR_HEAD))['ears']])
     ztop = float(E[:, 2].max())
     T = cKDTree(X[(~front[gid]) & (X[:, 2] < ztop)])
+    TE = {sd: (cKDTree(E[E[:, 0] * sd > 0][:, 1:]), E[E[:, 0] * sd > 0]) for sd in (-1, 1)}
+
+    def over_ear_nodes(L):
+        # nodes over the ear: inside its side-view outline (within 2.5 mm, y and z) and no nearer the mid-plane than the
+        # ear point under them, so they hide the ear from the side
+        sd = 1 if L[0, 0] > 0 else -1; t, Es = TE[sd]
+        dd, jj = t.query(L[:, 1:])
+        return np.where((L[:, 0] * sd > 0) & (dd < 2.5 * MM) & (np.abs(L[:, 0]) >= np.abs(Es[jj, 0]) - 0.5 * MM))[0]
     only = os.environ.get('LPB_BLUEEND_LOCKS')          # John: "only for that one lock": the marked lock (a guide index)
     only = set(int(x) for x in only.split(',')) if only else None
     lines = []; cut = []
@@ -1653,11 +1662,15 @@ def blueend_stage(bridge_dir, out, cache, quick):
         if laid[i] and (only is None or i in only):
             d = T.query(L)[0]
             k = np.where((L[:, 2] < ztop) & (d < BLUEEND_TOL_MM * MM))[0]
+            if OVER_EAR:                                 # John: "look at what lines flow over the ears and cut": a lock
+                ke = over_ear_nodes(L)                   # that passes over the ear ends where it reaches it, if sooner
+                if len(ke):
+                    k = np.sort(np.r_[k, ke[:1]])
             if len(k) and k[0] >= 3:
                 cut.append((np.linalg.norm(np.diff(L, axis=0), axis=1).sum() - np.linalg.norm(np.diff(L[:k[0] + 1], axis=0), axis=1).sum()) / MM)
                 L = L[:k[0] + 1]
         lines.append(L)
-    G = dict(bridge_locks=int(laid.sum()), ended_at_blue_flow=len(cut), ear_top_mm=round(ztop / MM, 1),
+    G = dict(bridge_locks=int(laid.sum()), ended=len(cut), over_ear=OVER_EAR, ear_top_mm=round(ztop / MM, 1),
              cut_length_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 1).tolist() if cut else None)
     os.makedirs(out, exist_ok=True)
     json.dump(G, open(os.path.join(out, 'blueend.json'), 'w'), indent=1)
