@@ -689,6 +689,24 @@ head. Hair heights all equal, or over about 0.5 mm (a canopy).
 **Grounded in.** Kashkouli et al. 2017 (PMC5587258); De Greef et al. 2006; Rufer et al. 2005; PMC8719974; PMC5561712;
 PMC9870835. First use and numbers: `docs/faces/brow-study.md`.
 
+### Brow rim cuts: `face/brow_rim_cuts.py`
+
+**Purpose.** Sagittal cuts through the head at six brow stations (medial canthus to tail). Each cut marks the brow's
+hair band, a target line, the most forward point of the ridge, and where the skin turns 30, 45 and 60 degrees down
+into the socket. It shows whether the ridge's turn runs inside the brow (the plane break) or under it.
+
+```
+python3 tools/gauges/face/brow_rim_cuts.py OUT/current-brow_geo.json probe/geo.json field_lines.json cuts.png
+```
+
+**Trouble looks like.** The 30-degree turn lies more than about 1 mm under the brow's lower edge medially, or more
+than about 3 mm under it at the apex: the brow sits on the front plane only and never crosses the break.
+
+**Use it when.** Any change to the brow's height or the sculpt of the ridge.
+
+**Grounded in.** PMC5587258 (a woman's brow 0.5–1 mm over the rim medially, about 3 mm at the apex). The 30-degree
+turn as the mark of the rim is an assumption. First use: `docs/faces/brow-solver-params.md`.
+
 ### Eyeshadow ramp: `face/eyeshadow_dump.cjs`, `face/eyeshadow_ramp.py`
 
 **Purpose.** Dumps the painted face around one eye (bare and with each make-up variant) with the lid wash's own frame
