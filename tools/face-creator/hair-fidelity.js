@@ -1,6 +1,7 @@
 // Hair fidelity: show a hairstyle as the creator sculpts it, or as the physics groom (tools/hair) baked for the game:
 // cards at three levels of detail, or the strands themselves. Added to the page by apply-hair-fidelity.py, with each
-// groomed style's asset (tools/hair/creator_asset.py) in a <script type="application/json" id="groom-asset-STYLE">.
+// groomed style's asset (tools/hair/creator_asset.py) in a <script type="application/json" id="groom-asset-STYLE">
+// (or beside the page as a file, with --files: see groomFiles at the end).
 import * as THREE from 'three';
 
 const HH = 8.6;                                   // the creator's units per head height (rq_hair_export.cjs)
@@ -240,24 +241,96 @@ const LOD_SPREAD = STRAND_LOD, LOD_SIGMA2 = 0.0049;
 // the pixel: Frostbite (Tafuri, EA SEED 2019), Scthe's WebGPU rasterizer (analytic coverage per pixel), AMD TressFX
 // (per-pixel lists). WebGL 2 has no per-pixel lists, so the blend is order independent: weighted blended OIT (McGuire &
 // Bavoil 2013, JCGT 2(2)). The covered share (1 - product of (1 - a)) is exact; only the colour mix is weighted, and the
-// weight is the light left after the hair in front of the fragment. A weight from the distance behind the first hair
-// alone (exp(-sigma dz)) let a few stray hairs a few mm in front of the tail take its colour (the tail read pale:
-// 135,98,80 against 102,67,51), so the hair in front is counted: an opacity pass sums each pixel's optical depth
-// -ln(1 - a) into 4 depth layers behind the first hair (deep opacity maps, Yuksel & Keyser 2008: layers behind the
-// first hair, growing deeper back), and a fragment's weight is exp(-optical depth in front of it), interpolated in its
-// layer. OIT_LAYERS_MM: the layers' back edges. The first is 1 mm, about one optical depth of the pony's bundle
-// (MEASURED: 20,109 strands in the band's 835 mm^2, 24 per mm^2, x a 0.04 mm strand = 0.96 per mm); each next one
-// doubles, as Yuksel & Keyser's grow (DRAFT).
+// weight is the light left after the hair in front of the fragment: exp(-optical depth between it and the eye), so
+// the blend is the ordered one (sum of colour x a x T over sum of a x T, and the sum of a x T is the covered share).
+// That optical depth comes from a density volume, solved once per groom (John 2026-12-14, "solve the non speckled
+// version once and then rotations are transforms"): every strand's width x length x its mean cover, splatted into a
+// grid of OIT_VOX_MM voxels in the hair's own space (hair voxelized into a density volume and marched for the light
+// lost through it: Petrovic, Henne & Anderson 2005, "Volumetric methods for simulation and rendering of hair", Pixar,
+// for self-shadowing; Jansson, Chajdas, Lacroix & Ragnemalm, EGSR 2019, "Real-time hybrid hair rendering", for
+// shadows and ambient occlusion. Here the same integral is taken toward the eye). Each strand vertex
+// marches it toward the eye (OIT_STEPS steps, the first one voxel long, each next OIT_GROW longer, so the hair just in
+// front is read finely and the march still crosses the whole groom). Nothing in it depends on the view, so turning
+// the head is a transform and the strands are drawn once per frame, not four times.
+// It replaced four depth layers behind the first hair (deep opacity maps, Yuksel & Keyser 2008) with fixed back
+// edges 1, 2.5, 5.5 and 11.5 mm, set from the density at the pony's band (0.96 per mm). MEASURED 2026-12-14 on the
+// low pony's tail from the side (tools/hair/coverage_lab.cjs probe): the optical depth in those layers was 0.09,
+// 0.06, 0.20 and 10.6. The tail is about 40 mm deep and far thinner than at the band, so nearly all of its hair fell
+// in the last layer and was weighted as if it lay within 11.5 mm: the weights summed to 0.31 of the covered share
+// (1 when they are right), the outermost lit hairs alone made the colour, and the tail read pale and flat (linear
+// luma 0.265 against 0.174 in the one-pass path, saturation 0.53 against 0.64). With edges 6, 18, 42, 90 the sum was
+// 0.94 and the luma 0.179: the cause was the layers' reach, not the shading.
+// OIT_VOX_MM: DRAFT, about the spacing of the locks (the tail's are 3 to 6 mm apart).
 // a = the overlap of the pixel (a 1-pixel box) with the hair's true width across it, so a 0.04 mm hair over a 0.9 mm
 // pixel writes 0.045 and a hundred of them build up the real coverage; the ribbon is drawn one pixel wider than the
 // hair to hold that box. The coverage layer keeps its own share (it stands for the hair under the drawn strands, drawn
 // solid before): its old keep-or-drop amount becomes its alpha. On only for looks with subpixel strands.
-// While the view moves (orbit, zoom, a camera preset's glide) the strands are drawn in the one-pass path (strand level
-// of detail) and the coverage renderer draws the frame once the camera has been still for OIT_SETTLE_MS: progressive
-// refinement, as viewers do with costly passes (John 2026-12-13, "optimize the renderer, rotation is too slow").
+// Only when the coverage renderer is too slow to turn with (OIT_SLOW_MS below) are the strands drawn in the one-pass
+// path (strand level of detail) while the view moves, and by the coverage renderer once the camera has been still
+// for OIT_SETTLE_MS (John 2026-12-13, "optimize the renderer, rotation is too slow").
 const OIT_SETTLE_MS = 180;
-const OIT = true, OIT_LAYERS_MM = [1, 2.5, 5.5, 11.5], OIT_LAYER = 5;
-const OIT_U = { mode: { value: 0 }, tOp: { value: null }, tFront: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tTau: { value: null }, edges: { value: [1, 2, 3, 4] }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 } };
+// Whole strands under the coverage renderer (John 2026-12-14, the speckle fix "turns the hair silky"). A strand at its
+// true width is a small share of a pixel (MEASURED on the low pony at the page's 3/4 distance: 0.08 mm against a
+// 1.1 mm pixel, 7%), so the exact blend averages about 14 strands a pixel and no single strand can be seen: the hair
+// reads as one smooth cloth (strand-scale contrast 0.10 on the tail against 0.28 in the one-pass path shot at 2x and
+// averaged down, the look the review shots had). Wu et al. 2025 (EGSR, arXiv 2405.10565, sect. 5.2) draw sub-pixel
+// hair as fewer, thicker strands instead, "just below" a width threshold of 2 pixels, with the count cut so the
+// covered area is kept. Here: a strand thinner than OIT_LOD_PX pixels is drawn OIT_LOD_PX wide and kept with
+// probability (true width / drawn width), by its own fixed rank, so the mean coverage and the mean colour stay the
+// exact blend's (MEASURED: tail luma 0.163 against the reference's 0.163; exact 0.176) and what is seen is whole
+// strands with soft edges, not dots or dashes: each kept strand's alpha is still its drawn width's overlap with the
+// pixel, blended in order. OIT_LOD_SOFT: a strand fades in as its share crosses its rank (over this fraction of the
+// share), so zooming does not pop strands. OIT_LOD_PX: STYLE within Wu et al.'s bound (0 is the exact blend; 0.5 gave
+// contrast 0.21, 1 gave 0.28, the reference's).
+// Tried first and rejected: giving every strand the hairs of a real head (90,000 to 150,000 by hair colour, Flindt,
+// Amazing Numbers in Biology 2006, table 4.2.2, via BioNumbers 101509; the groom draws about a sixth of that
+// width). Strands read again, but the outer lit hairs then hide the depth and the tail is pale once more (luma 0.265).
+// The switch is still there: window.__oitHairs.
+// Coverage and colour split (John 2026-12-14, on the pixel-wide strands: "coverage is worse on new hair but colour is
+// better ... I want the old coverage with new color"). Fewer, wider strands cover a pixel in lumps: 14 hairs of 7%
+// leave 36% showing through evenly, one kept strand leaves a pixel 40% open and its neighbour fully open, and thin
+// hair (the hairline, the tail's edge) reads patchy. So what shows through is again the product of (1 - a) over every
+// strand at its true width, as the first coverage renderer had it, and the level of detail only weights the colour:
+// a fragment's colour weight is its true alpha mixed OIT_LOD_MIX of the way to its kept-strand alpha (STYLE: 0 is the
+// exact blend's colour, smooth; 1 leaves a pixel no kept strand crosses to the few true hairs in it).
+const OIT_LOD_PX = 1.0, OIT_LOD_SOFT = 0.3, OIT_LOD_MIX = 0.85;
+// The coverage renderer is drawn while the view moves too, now that it is one pass. If the frames come slower than
+// OIT_SLOW_MS while the view turns (median of 8; 100 ms: under about 10 frames a second direct manipulation stops
+// feeling continuous, Card, Robertson & Mackinlay 1991, "The information visualizer", the 0.1 s perceptual
+// processing constant), the page falls back to the one-pass path while moving, as before.
+const OIT_SLOW_MS = 100;
+const OIT = true, OIT_LAYER = 5, OIT_VOX_MM = 2.5, OIT_VOX_MAX = 160, OIT_STEPS = 16, OIT_GROW = 1.25;
+const OIT_U = { mode: { value: 0 }, tOp: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 }, tauK: { value: 1 }, hairs: { value: 1 }, lodPx: { value: 0 }, lodMix: { value: 0 } };
+// The density volume: extinction per unit length for a ray across the hair, sum of (width x length x cover) / voxel
+// volume. `cover` is the fuzz's mean across a strand, FUZZ_A x 2/3 (the fragment's alpha is its width share x that).
+// The strands are taken as square to the ray (a ribbon's projected area falls with the sine of the angle between
+// the ray and the hair; the sine is left out, so hair seen end-on counts for a little more than it covers).
+function densityVolume(P, cnt, wid, tier) {
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < P.length; i++) { const d = i % 3; if (P[i] < lo[d]) lo[d] = P[i]; if (P[i] > hi[d]) hi[d] = P[i]; }
+  let vox = OIT_VOX_MM * HH / HEAD_MM; vox = Math.max(vox, Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / (OIT_VOX_MAX - 4));
+  const n = [0, 1, 2].map(d => Math.ceil((hi[d] - lo[d]) / vox) + 4), o = lo.map(v => v - 2 * vox);       // (two empty voxels all round: the edge reads zero)
+  const D = new Float32Array(n[0] * n[1] * n[2]), k = 1 / (vox * vox * vox);
+  let q = 0;
+  cnt.forEach((c, si) => {
+    const cov = tier && tier[si] ? 1 : FUZZ_A * 2 / 3;
+    for (let j = 1; j < c; j++) {
+      const a = 3 * (q + j - 1), b = a + 3, len = Math.hypot(P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]);
+      const m = Math.max(1, Math.ceil(len / (0.5 * vox))), w = 0.5 * (wid[2 * (q + j - 1)] + wid[2 * (q + j)]) * len * cov * k / m;
+      for (let e = 0; e < m; e++) {
+        const t = (e + 0.5) / m, x = (P[a] + (P[b] - P[a]) * t - o[0]) / vox - 0.5, y = (P[a + 1] + (P[b + 1] - P[a + 1]) * t - o[1]) / vox - 0.5, z = (P[a + 2] + (P[b + 2] - P[a + 2]) * t - o[2]) / vox - 0.5;
+        const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), fx = x - ix, fy = y - iy, fz = z - iz;
+        for (let c8 = 0; c8 < 8; c8++) { const dx = c8 & 1, dy = (c8 >> 1) & 1, dz = c8 >> 2;
+          D[ix + dx + n[0] * (iy + dy + n[1] * (iz + dz))] += w * (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz); }
+      }
+    }
+    q += c;
+  });
+  const H = new Uint16Array(D.length); for (let i = 0; i < D.length; i++) H[i] = THREE.DataUtils.toHalfFloat(Math.min(D[i], 60000));
+  const tex = new THREE.Data3DTexture(H, n[0], n[1], n[2]); tex.format = THREE.RedFormat; tex.type = THREE.HalfFloatType;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.wrapS = tex.wrapT = tex.wrapR = THREE.ClampToEdgeWrapping; tex.unpackAlignment = 1; tex.needsUpdate = true;
+  return { tex, min: new THREE.Vector3(...o), size: new THREE.Vector3(n[0] * vox, n[1] * vox, n[2] * vox), vox, n, data: D };
+}
 // Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
 // stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
 // the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
@@ -566,6 +639,7 @@ function buildStyle(asset, tone, creatorMat) {
   sg.setAttribute('strandLight', new THREE.BufferAttribute(lit, 4)); sg.setAttribute('strandIso', new THREE.BufferAttribute(isoA, 1)); sg.setAttribute('strandNC', new THREE.BufferAttribute(ncA, 1)); sg.setAttribute('strandSleek', new THREE.BufferAttribute(sleekA, 1));
   sg.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
   sg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, CENTRE[1], 0), 2 * HH);
+  const vol = densityVolume(P, cnt, wid, sTier);
   const strandMat = new THREE.MeshStandardMaterial({ color: sCol ? new THREE.Color(1, 1, 1) : col, vertexColors: true, side: THREE.DoubleSide, roughness: STRAND_ROUGH,
     metalness: 0, envMapIntensity: 0.15 });
   // The asset's own look (asset.look, optional): how far the primary highlight and the glints take the hair's hue.
@@ -583,8 +657,8 @@ function buildStyle(asset, tone, creatorMat) {
   const hueGLSL = 'diffuseColor.rgb / max( max( diffuseColor.r, diffuseColor.g ), 0.001 )';
   const glintCol = look.glint_hue === undefined ? 'vec3( 1.0, 0.97, 0.92 )' : 'mix( vec3( 1.0 ), ' + hueGLSL + ', ' + look.glint_hue.toFixed(3) + ' )';
   const compile = cover => sh => {
-    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.tFront = OIT_U.tFront; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tTau = OIT_U.tTau; sh.uniforms.oitEdge = OIT_U.edges; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.oitFlat = OIT_U.flat; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
-    sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\nuniform float uOit;\nuniform float oitFlat;\nvarying float vTpx;\n' +
+    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tVol = { value: vol.tex }; sh.uniforms.volMin = { value: vol.min }; sh.uniforms.volSize = { value: vol.size }; sh.uniforms.volVox = { value: vol.vox }; sh.uniforms.oitTauK = OIT_U.tauK; sh.uniforms.oitHairs = OIT_U.hairs; sh.uniforms.oitLodPx = OIT_U.lodPx; sh.uniforms.oitLodMix = OIT_U.lodMix; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.oitFlat = OIT_U.flat; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
+    sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\nuniform float uOit;\nuniform float oitFlat;\nvarying float vTpx;\nuniform highp sampler3D tVol;\nuniform vec3 volMin;\nuniform vec3 volSize;\nuniform float volVox;\nuniform float oitTauK;\nvarying float vOitT;\nuniform float oitLodPx;\nvarying float vTe;\n' +
       'attribute float strandNC;\nvarying float vNC;\nattribute vec2 strandOcc;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nattribute vec4 strandLight;\nvarying vec4 vLight;\nvarying float vSide;\nattribute float strandArc;\nvarying float vArc;\nattribute float strandTier;\nvarying float vTier;\nvarying float vTip;\nattribute float strandIso;\nvarying float vIso;\nvarying float vThin;\n' +
       sh.vertexShader.replace('#include <project_vertex>', [
         'vec4 mvPosition = modelViewMatrix * vec4( transformed - ( coverIn + floor( strandTier + 0.01 ) * ' + (MID_IN * HH / HEAD_MM).toFixed(5) + ' ) * normal, 1.0 );',
@@ -602,12 +676,20 @@ function buildStyle(asset, tone, creatorMat) {
         'if ( skf > 0.001 ) { vec3 sdn = cross( tv, normalize( transformedNormal ) ); sdn /= max( length( sdn ), 1e-4 );',
         '  sd = normalize( mix( sd * ( dot( sd, sdn ) < 0.0 ? -1.0 : 1.0 ), sdn, skf ) ); sdl = mix( sdl, 1.0, skf ); }',
         'float wTrue = strandW * coverW * smoothstep( 0.0, ' + END_ON.toFixed(2) + ', sdl ), wPx = -mvPosition.z * pxWorld;',
-        'vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 ); vTpx = wTrue / wPx;',
-        'mvPosition.xyz += sd * ( 0.5 * ( uOit > 0.5 && coverIn == 0.0 ? wTrue + wPx : max( wTrue, wPx ) ) * strandSide );',
-        'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
+        'vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 ); vTpx = wTrue / wPx; vTe = max( vTpx, oitLodPx );',
+        'mvPosition.xyz += sd * ( 0.5 * ( uOit > 0.5 && coverIn == 0.0 ? ( vTe + 1.0 ) * wPx : max( wTrue, wPx ) ) * strandSide );',
+        'gl_Position = projectionMatrix * mvPosition;',
+        // (the light left between this point and the eye: the density volume marched toward the eye in the hair's own space)
+        'vOitT = 1.0;',
+        'if ( uOit > 0.5 ) { mat4 oInv = inverse( modelMatrix ); vec3 oP = transformed, oE = ( oInv * vec4( cameraPosition, 1.0 ) ).xyz, oDir = normalize( oE - oP );',
+        '  float oTau = 0.0, oS = 0.0, oDs = volVox;',
+        '  for ( int i = 0; i < ' + OIT_STEPS + '; i ++ ) { vec3 oQ = ( oP + oDir * ( oS + 0.5 * oDs ) - volMin ) / volSize;',
+        '    if ( all( greaterThan( oQ, vec3( 0.0 ) ) ) && all( lessThan( oQ, vec3( 1.0 ) ) ) ) oTau += texture( tVol, oQ ).r * oDs;',
+        '    oS += oDs; oDs *= ' + OIT_GROW.toFixed(3) + '; }',
+        '  vOitT = exp( -oitTauK * oTau ); }'].join('\n'));
     const f = x => x.toFixed(3);
-    const dith = (keep, rnd) => '\t  if ( uOit < 0.5 ) { if ( ' + keep + ' < ' + rnd + ' ) discard; } else oA *= clamp( ' + keep + ', 0.0, 1.0 );\n';
-    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\nvarying float vTpx;\nuniform float uOit;\nuniform sampler2D tOp;\nuniform sampler2D tFront;\nuniform vec2 oitRes;\nuniform float oitNear;\nuniform float oitFar;\nuniform sampler2D tTau;\nuniform vec4 oitEdge;\nuniform float oitTM;\nuniform float oitSolid;\nfloat oS2 = 0.0;\n#ifndef TONE_MAPPING\n' + THREE.ShaderChunk.tonemapping_pars_fragment + '\n#endif\nfloat oA = 1.0;\n' + sh.fragmentShader
+    const dith = (keep, rnd) => '\t  if ( uOit < 0.5 ) { if ( ' + keep + ' < ' + rnd + ' ) discard; } else { float oK = clamp( ' + keep + ', 0.0, 1.0 ); oA *= oK; oAL *= oK; }\n';
+    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\nvarying float vTpx;\nuniform float uOit;\nuniform sampler2D tOp;\nuniform vec2 oitRes;\nuniform float oitNear;\nuniform float oitFar;\nvarying float vOitT;\nvarying float vTe;\nuniform float oitHairs;\nuniform float oitLodMix;\nfloat oAL = 1.0;\nlayout( location = 1 ) out highp vec4 oitSum;\nuniform float oitTM;\nuniform float oitSolid;\nfloat oS2 = 0.0;\n#ifndef TONE_MAPPING\n' + THREE.ShaderChunk.tonemapping_pars_fragment + '\n#endif\nfloat oA = 1.0;\n' + sh.fragmentShader
       // each light by the hair's own transmittance toward it (the lights in the scene's order: key, rim, fill; the key
       // casts the only shadow, so it stays first), the ambient by the hair's averaged transmittance
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
@@ -622,7 +704,9 @@ function buildStyle(asset, tone, creatorMat) {
         // of side^2 there. Taken at the hair's centre alone, every hair was 1.5x as opaque (fuzz 0.9 against its mean
         // 0.6) and its highlight unfaded, and the tail read pale: 128,93,75 against 102,67,51.)
         '\t{ oS2 = vSide * vSide;\n' +
-        (cover ? '' : '\t  float oX = vSide * 0.5 * ( vTpx + 1.0 ), oT = 0.5 * vTpx;\n\t  if ( uOit > 0.5 ) { float oLo = max( oX - 0.5, -oT ), oHi = min( oX + 0.5, oT ); oA = clamp( oHi - oLo, 0.0, 1.0 );\n' +
+        (cover ? '' : '\t  float oX = vSide * 0.5 * ( vTe + 1.0 ), oT = 0.5 * vTe;\n\t  if ( uOit > 0.5 ) { float oLo = max( oX - 0.5, -oT ), oHi = min( oX + 0.5, oT ); oAL = clamp( oHi - oLo, 0.0, 1.0 );\n' +
+          '\t    oA = clamp( min( oX + 0.5, 0.5 * vTpx ) - max( oX - 0.5, -0.5 * vTpx ), 0.0, 1.0 );\n' +
+          '\t    float oP = vTpx / max( vTe, 1e-5 ); oAL *= clamp( ( oP - fract( vStrandOcc.y * 7.137 + 0.618 ) ) / max( ' + OIT_LOD_SOFT.toFixed(3) + ' * oP, 1e-4 ) + 0.5, 0.0, 1.0 );\n' +
           '\t    float a = clamp( oLo / max( oT, 1e-5 ), -1.0, 1.0 ), b = clamp( oHi / max( oT, 1e-5 ), -1.0, 1.0 ); oS2 = b - a > 1e-4 ? ( b * b * b - a * a * a ) / ( 3.0 * ( b - a ) ) : a * a; }\n') +
         '\t  float fz = ' + FUZZ_A.toFixed(3) + ' * ( 1.0 - oS2 );\n' +
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
@@ -680,16 +764,14 @@ function buildStyle(asset, tone, creatorMat) {
         '  outgoingLight += ' + (cover ? COVER_SPEC.toFixed(3) + ' * ' : '') + 'mix( 1.0, ' + MID_SPEC.toFixed(3) + ', vTier ) * mix( 1.0, ' + LOOSE_SPEC.toFixed(3) + ', vIso ) * sAcc * vStrandOcc.x * vStrandOcc.x; }',
         '#endif',
         '#include <opaque_fragment>'].join('\n') +
-        // the coverage renderer's passes: 1 accumulate (premultiplied colour x weight, and the weight), 2 what shows
-        // through (multiplied down by 1 - a), 3 the front depth; every pass drops what lies behind the head and body
-        '\n\tif ( oitSolid > 1.5 && uOit < 0.5 ) gl_FragColor = vec4( 0.0, 1.0, 0.0, 1.0 );\n' +
+        // the coverage renderer's one pass over the strands, into two targets under one blend (colour added, alpha
+        // multiplied down): 0 takes colour x weight and, in alpha, what shows through (the product of 1 - a); 1 takes
+        // the weight. What lies behind the head and body is dropped.
+        '\n\toitSum = vec4( 0.0 );\n\tif ( oitSolid > 1.5 && uOit < 0.5 ) gl_FragColor = vec4( 0.0, 1.0, 0.0, 1.0 );\n' +
         '\n\t{ vec2 oUv = gl_FragCoord.xy / oitRes; float oZ = vViewPosition.z;\n' +
         '\t  if ( uOit > 0.5 ) { if ( oZ > -perspectiveDepthToViewZ( texture2D( tOp, oUv ).r, oitNear, oitFar ) + 0.002 ) discard;\n' +
-        '\t    float oD = max( 0.0, oZ + perspectiveDepthToViewZ( texture2D( tFront, oUv ).r, oitNear, oitFar ) );\n' +
-        '\t    vec4 oLo = vec4( 0.0, oitEdge.xyz ), oIn = clamp( ( oD - oLo ) / ( oitEdge - oLo ), 0.0, 1.0 );\n' +
-        '\t    if ( uOit < 1.5 ) { gl_FragColor.rgb = oitTM < 0.5 ? gl_FragColor.rgb : oitTM < 1.5 ? ACESFilmicToneMapping( gl_FragColor.rgb ) : oitTM < 2.5 ? AgXToneMapping( gl_FragColor.rgb ) : gl_FragColor.rgb; float oW = oA * max( exp( -dot( texture2D( tTau, oUv ), oIn ) ), 1e-4 ); gl_FragColor = vec4( gl_FragColor.rgb * oW, oW ); }\n' +
-        '\t    else if ( uOit < 2.5 ) gl_FragColor = vec4( oA );\n' +
-        '\t    else if ( uOit > 3.5 ) gl_FragColor = -log( 1.0 - min( oA, 0.999 ) ) * ( step( oLo, vec4( oD ) ) - step( oitEdge, vec4( oD ) ) * vec4( 1.0, 1.0, 1.0, 0.0 ) ); } }' + (A2C && look.subpixel && !cover ? '\n\t{ float hnA = fract( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y ) + 0.618 );' +
+        '\t    gl_FragColor.rgb = oitTM < 0.5 ? gl_FragColor.rgb : oitTM < 1.5 ? ACESFilmicToneMapping( gl_FragColor.rgb ) : oitTM < 2.5 ? AgXToneMapping( gl_FragColor.rgb ) : gl_FragColor.rgb;\n' +
+        '\t    oA = 1.0 - pow( 1.0 - min( oA, 0.999 ), oitHairs ); float oW = mix( oA, oAL, oitLodMix ) * max( vOitT, 1e-4 ); gl_FragColor = vec4( gl_FragColor.rgb * oW, oA ); oitSum = vec4( oW, oW, oW, oA ); } }' + (A2C && look.subpixel && !cover ? '\n\t{ float hnA = fract( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y ) + 0.618 );' +
           '\n\t  gl_FragColor.a = clamp( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) + ( hnA - 0.5 ) / ' + A2C_SAMPLES.toFixed(1) + ', 0.0, 1.0 ); }' : ''));
   };
   // the tie, on the field's own tie point: a leather thong wound three times round the gathered hair (as the
@@ -821,7 +903,7 @@ function buildStyle(asset, tone, creatorMat) {
   group.add(parts.strands);
   const segs = idx.length / 6;
   const oit = !!(OIT && look.subpixel);
-  return { group, parts, partSkin, oit, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone, dyed: !!sCol };
+  return { group, parts, partSkin, oit, vol, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone, dyed: !!sCol };
 }
 
 // The body the groom was draped on (creator_asset.py --body: the character's sections, as the groom's colliders read
@@ -940,23 +1022,25 @@ function start(fc) {
     const R = fc.renderer, orig = R.render.bind(R), size = new THREE.Vector2();
     const rt = (depth, half) => new THREE.WebGLRenderTarget(1, 1, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType,
       depthBuffer: !!depth, depthTexture: depth ? new THREE.DepthTexture(1, 1) : null, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    const T = { op: rt(true), front: rt(true), tau: rt(false, true), acc: rt(false, true), rev: rt(false, true) };
+    const T = { op: rt(true), acc: new THREE.WebGLMultipleRenderTargets(1, 1, 2, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }) };
     const opMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-      uniforms: { tAcc: { value: T.acc.texture }, tRev: { value: T.rev.texture }, dbg: { value: 0 } },
+      uniforms: { tAcc: { value: T.acc.texture[0] }, tSum: { value: T.acc.texture[1] }, dbg: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
-      fragmentShader: 'uniform sampler2D tAcc, tRev; uniform float dbg; varying vec2 vUv;\nvoid main() { vec4 a = texture2D( tAcc, vUv ); float c = 1.0 - texture2D( tRev, vUv ).r;\n' +
-        '  if ( dbg > 0.5 ) { gl_FragColor = vec4( vec3( c ), 1.0 ); return; }\n  if ( c < 0.002 ) discard;\n  gl_FragColor = vec4( a.rgb / max( a.a, 1e-6 ), c );\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+      fragmentShader: 'uniform sampler2D tAcc, tSum; uniform float dbg; varying vec2 vUv;\nvoid main() { vec4 a = texture2D( tAcc, vUv ); float w = texture2D( tSum, vUv ).r, c = 1.0 - a.a;\n' +
+        '  if ( dbg > 0.5 ) { gl_FragColor = vec4( vec3( dbg > 1.5 ? w / max( c, 1e-4 ) : c ), 1.0 ); return; }\n  if ( c < 0.002 ) discard;\n  gl_FragColor = vec4( a.rgb / max( w, 1e-6 ), c );\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
       transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }));
     quad.frustumCulled = false;
+    window.__hairFidelity.oitTargets = T;                                    // (for tools/hair/coverage_lab.cjs's probes)
     const qScene = new THREE.Scene(); qScene.add(quad); const qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    // (m 1: the strands' one pass, colour added and alpha multiplied down; 0: the page's own opaque draw)
     const setPass = (mats, m) => mats.forEach(mat => {
-      mat.blending = m === 1 || m === 2 || m === 4 ? THREE.CustomBlending : THREE.NoBlending; mat.blendEquation = mat.blendEquationAlpha = THREE.AddEquation;
-      mat.blendSrc = mat.blendSrcAlpha = m !== 2 ? THREE.OneFactor : THREE.ZeroFactor;
-      mat.blendDst = mat.blendDstAlpha = m !== 2 ? THREE.OneFactor : THREE.OneMinusSrcColorFactor;
-      mat.depthTest = mat.depthWrite = m === 0 || m === 3; mat.colorWrite = m !== 3; });
-    let lastCam = '', lastMove = -1e9, settle = 0;
+      mat.blending = m ? THREE.CustomBlending : THREE.NoBlending; mat.blendEquation = mat.blendEquationAlpha = THREE.AddEquation;
+      mat.blendSrc = mat.blendDst = THREE.OneFactor; mat.blendSrcAlpha = THREE.ZeroFactor; mat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+      mat.depthTest = mat.depthWrite = !m; });
+    let lastCam = '', lastMove = -1e9, settle = 0, slow = false; const gaps = [];
+    window.__hairFidelity.oitWhileMoving = v => { slow = !v; gaps.length = 0; };
     R.render = (sc, cam) => {
       OIT_U.solid.value = window.__oitSolid || 0; OIT_U.flat.value = window.__oitFlat === undefined ? 1 : window.__oitFlat;
       const b = sc === scene && mode === 'strands' && built[fc.P.hairStyle];
@@ -964,9 +1048,12 @@ function start(fc) {
       let moving = false;
       if (st && st.visible && b.oit && oitOn && R.getRenderTarget() === null) {
         const now = performance.now(), mk = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join();
-        if (mk !== lastCam) { lastCam = mk; lastMove = now; clearTimeout(settle);
-          settle = setTimeout(() => fc.controls.dispatchEvent({ type: 'change' }), OIT_SETTLE_MS + 20); }
-        moving = now - lastMove < OIT_SETTLE_MS;
+        if (mk !== lastCam) {
+          if (!slow && now - lastMove < 4 * OIT_SLOW_MS) { gaps.push(now - lastMove); if (gaps.length > 8) gaps.shift();
+            if (gaps.length === 8 && gaps.slice().sort((a, b) => a - b)[4] > OIT_SLOW_MS) { slow = true; console.info('hair: coverage renderer too slow while turning, one-pass path while the view moves'); } }
+          lastCam = mk; lastMove = now; clearTimeout(settle);
+          if (slow) settle = setTimeout(() => fc.controls.dispatchEvent({ type: 'change' }), OIT_SETTLE_MS + 20); }
+        moving = slow && now - lastMove < OIT_SETTLE_MS;
       }
       if (moving || !st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
       // (the strands go on their own layer: the camera's draw of the scene leaves them out, the lamps' shadow cameras
@@ -984,21 +1071,24 @@ function start(fc) {
       R.shadowMap.autoUpdate = false; sc.background = null; R.autoClear = true;
       sc.overrideMaterial = opMat; R.setRenderTarget(T.op); orig(sc, cam); sc.overrideMaterial = keep.ov;       // 2. its depth
       cam.layers.set(OIT_LAYER);
-      OIT_U.tOp.value = T.op.depthTexture; OIT_U.tFront.value = T.front.depthTexture; OIT_U.res.value = [size.x, size.y];
+      OIT_U.tOp.value = T.op.depthTexture; OIT_U.res.value = [size.x, size.y];
       OIT_U.tm.value = R.toneMapping === THREE.ACESFilmicToneMapping ? 1 : R.toneMapping === THREE.AgXToneMapping ? 2 : 0; quad.material.toneMapped = !OIT_U.tm.value;
-      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.edges.value = (window.__oitEdges || OIT_LAYERS_MM).map(e => e * HH / HEAD_MM * sc.scale.x);
+      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.lodPx.value = window.__oitLodPx === undefined ? OIT_LOD_PX : window.__oitLodPx; OIT_U.lodMix.value = window.__oitLodMix === undefined ? OIT_LOD_MIX : window.__oitLodMix; OIT_U.hairs.value = window.__oitHairs || 1; OIT_U.tauK.value = OIT_U.hairs.value * (window.__oitTauK === undefined ? 1 : window.__oitTauK);
       const mats = [st.material, cv.material];
-      const pass = (m, t, c, a) => { setPass(mats, m); OIT_U.mode.value = m; R.setRenderTarget(t); R.setClearColor(c, a); orig(sc, cam); };
-      OIT_U.tFront.value = null; pass(3, T.front, 0x000000, 0); OIT_U.tFront.value = T.front.depthTexture;   // 3. the hair's front depth
-      OIT_U.tTau.value = null; pass(4, T.tau, 0x000000, 0); OIT_U.tTau.value = T.tau.texture;                  // 4. optical depth by layer
-      pass(1, T.acc, 0x000000, 0); pass(2, T.rev, 0xffffff, 1);                                                // 5. accumulate, show-through
+      setPass(mats, 1); OIT_U.mode.value = 1; R.setRenderTarget(T.acc); R.setClearColor(0x000000, 1); orig(sc, cam);   // 3. the strands, once
       OIT_U.mode.value = 0; setPass(mats, 0); cam.layers.mask = keep.lay;
       quad.material.uniforms.dbg.value = window.__oitDbg || 0;
-      R.setRenderTarget(null); R.autoClear = false; orig(qScene, qCam);                                       // 6. blend over the canvas
+      R.setRenderTarget(null); R.autoClear = false; orig(qScene, qCam);                                       // 4. blend over the canvas
       R.autoClear = keep.ac; R.setClearColor(keep.cc, keep.ca); R.shadowMap.autoUpdate = keep.au; sc.background = keep.bg;
     };
   }
   frame();
 }
 
-(function wait() { if (window.__fc && window.__fc.hairMesh && window.__fc.hairMesh.parent) start(window.__fc); else setTimeout(wait, 200); })();
+// (a groom kept as a file beside the page, <script id="groom-asset-STYLE" data-src="groom-STYLE.json">, is fetched into
+// its tag before the mode starts: the published page stays under the host's size limit for one document. A groom
+// that fails to load is left out, and its style shows as not groomed.)
+const groomFiles = Promise.all([...document.querySelectorAll('script[id^="groom-asset-"][data-src]')].map(el =>
+  fetch(el.dataset.src).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(t => { el.textContent = t; })
+    .catch(e => { console.warn('hair: groom ' + el.dataset.src + ' not loaded', e); el.remove(); })));
+(function wait() { if (window.__fc && window.__fc.hairMesh && window.__fc.hairMesh.parent) groomFiles.then(() => start(window.__fc)); else setTimeout(wait, 200); })();

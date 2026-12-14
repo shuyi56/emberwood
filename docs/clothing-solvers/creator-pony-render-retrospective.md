@@ -132,3 +132,65 @@ the coverage formula assumes they face the camera.
 
 Diagnostic switches in the page: `window.__oitDbg = 1` (show coverage), `__oitSolid = 1` (every hair solid), and
 `__hairFidelity.oit(false)` (the old path).
+
+## The pale, silky tail under the coverage renderer (2026-12-14)
+
+John: "why the speckle fix also dims the color and turns the hair silky, try different colors". Two separate causes,
+found with `tools/hair/coverage_lab.cjs` and `tools/gauges/hair/coverage_gauge.py` (low pony r63c, 28,113 strands,
+540 x 432, software renderer; tail patch from the side).
+
+**Pale: the depth layers stopped 11.5 mm in.** The blend's weight was the light left after the hair in front, read
+from four layers behind the first hair with back edges 1, 2.5, 5.5 and 11.5 mm, set from the density at the band
+(0.96 per mm). On the tail the optical depth in those layers measured 0.09, 0.06, 0.20 and 10.6: the tail is about
+40 mm deep and thin, so nearly all its hair sat in the last layer and was weighted as if packed within 11.5 mm. The
+weights summed to 0.31 of the covered share (1 when right) and the outermost lit hairs alone made the colour. Edges
+6, 18, 42, 90 gave 0.94 and the one-pass path's colour, which confirmed it. The earlier candidates (interpolation in
+a layer, flat ribbons) were not it: the flat-ribbon switch changed no number.
+
+Fix: a density volume, solved once per groom (2.5 mm voxels, each strand's width x length x mean cover), marched
+toward the eye per strand vertex. No layers to tune, nothing view dependent, and the strands are drawn once into two
+targets under one blend state instead of four times (front depth, layer opacity, accumulate, show-through).
+
+**Silky: every strand is 7% of a pixel.** With the weights right the blend is the exact ordered one, and it averages
+about 14 strands a pixel: strand contrast 0.10 against 0.28 in the one-pass path at 2x averaged down (the look of the
+review shots). Two tries:
+1. Rejected: the real head's hair count per strand (90,000 to 150,000 hairs by colour, Flindt 2006 via BioNumbers
+   101509; about 6x the drawn width). Strands read, but the outer lit hairs hide the depth and the tail is pale
+   again (luma 0.265). The shading was tuned with the depth showing; this would need the shading redone.
+2. Kept: Wu et al. 2025's thick strands. A strand under one pixel is drawn one pixel wide and kept with probability
+   (true width / one pixel) by its own rank, its alpha still the drawn width's overlap with the pixel. Mean coverage
+   and colour are the exact blend's; what shows is whole soft-edged strands.
+
+Tail from the side, linear luma / saturation / strand contrast:
+
+| Tone | one-pass | coverage before | coverage after |
+|---|---|---|---|
+| black #16110f | 0.020 / 0.21 / 1.25 | 0.040 / 0.17 / 0.35 | 0.021 / 0.18 / 0.73 |
+| dark brown #3a2619 | 0.040 / 0.55 / 0.86 | 0.074 / 0.44 / 0.26 | 0.039 / 0.51 / 0.53 |
+| ginger #a85a2a | 0.174 / 0.64 / 0.47 | 0.265 / 0.53 / 0.16 | 0.163 / 0.62 / 0.28 |
+| blonde #c8a46c | 0.331 / 0.36 / 0.35 | 0.457 / 0.28 / 0.12 | 0.313 / 0.35 / 0.20 |
+| grey #9c9a96 | 0.314 / 0.03 / 0.36 | 0.436 / 0.02 / 0.12 | 0.297 / 0.03 / 0.20 |
+
+Dark hair was hit hardest (black twice as bright, and grey-looking). The head was within 2 levels throughout: its
+hair is a few mm deep, inside the old layers' reach. The one-pass contrast at 1x includes its speckle; the 2x
+reference for ginger is 0.28.
+
+**Turning the head.** The coverage renderer is now drawn while the view moves. It falls back to the one-pass path
+while moving only if the frames come slower than 100 ms (median of 8). Not measured on a GPU from here.
+
+Lessons:
+- A blend that normalises its weights hides a wrong weight: read the summed weight against the covered share (the
+  `wsum` shot) before touching the shading. Three rounds on the shading on 12-13 could not have found this.
+- Do not set a depth scale from one place on the groom. Measure the optical depth where the complaint is.
+- An exact blend of sub-pixel hair is smooth by nature. Strands that read come from fewer, pixel-wide strands with
+  the same mean coverage, not from a sharper blend.
+- Take the reference from the stochastic path at 2x, on the page's own shading, when no Blender render of the same
+  light is at hand.
+
+**Coverage and colour split (same day).** John on the pixel-wide strands: "coverage is worse on new hair but colour is
+better ... I want the old coverage with new color". Fewer, wider strands cover in lumps, so thin hair (hairline, the
+tail's edge) read wiry and patchy. Now what shows through is again the product of (1 - a) over every strand at its
+true width, and the level of detail only weights the colour (`OIT_LOD_MIX` 0.85 of the way from the true alpha to the
+kept-strand alpha). Ginger tail from the side: luma 0.168, saturation 0.61, strand contrast 0.22 (exact blend 0.10,
+strands owning their coverage 0.28). Lesson: a level of detail may choose what colours a pixel, but the covered
+share has to come from all the hair.
