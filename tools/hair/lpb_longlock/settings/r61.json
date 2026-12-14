@@ -1,0 +1,65 @@
+{
+ "base": "r61",
+ "applies": "front-view |x| of the 6 long outer locks a side below point 0; the +x side runs phase_mm lower at keys 1-2 only (the big S), each side re-eased through its own keys; locks end at end_z_mm",
+ "end_z_mm": -60,
+ "phase_mm": 3,
+ "ring": {
+  "z": [
+   54.3,
+   28.3,
+   -3.7,
+   -35,
+   -55,
+   -65,
+   -72,
+   -118
+  ],
+  "x": [
+   61.2,
+   43.5,
+   75.1,
+   52.5,
+   63.5,
+   78,
+   97,
+   100
+  ],
+  "seg": [
+   [
+    9,
+    0.6,
+    0.55
+   ],
+   [
+    12,
+    0.35,
+    0.45
+   ],
+   [
+    10,
+    0.35,
+    0.3
+   ],
+   [
+    2,
+    1,
+    0.5
+   ],
+   [
+    2,
+    1,
+    0.5
+   ],
+   [
+    2,
+    1,
+    0.5
+   ],
+   [
+    8,
+    0.4,
+    0.2
+   ]
+  ]
+ }
+}

@@ -52,7 +52,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 <div class="row"><span>midpoint t₀</span><input type="range" id="t0" min="0.05" max="0.95" step="0.01"><span id="t0v"></span></div>
 <div class="btns"><button data-p="r58">r58 neck</button><button data-p="r54">r54</button><button data-p="r56">r56 sharper</button><button data-p="r57">r57 earlier</button><button id="add">Add point</button><button id="del">Remove point</button><button id="undo">Undo</button><button id="reset">Reset</button></div>
 <div class="row"><span>locks end z</span><input type="range" id="endz" min="-127" max="0" step="1" value="-60"><span id="endzv">-60</span></div><div class="row"><span>side phase</span><input type="range" id="phase" min="-8" max="8" step="0.5" value="3"><span id="phasev">3</span></div><div><label class="ck"><input type="checkbox" id="pts" checked> show points</label><label class="ck"><input type="checkbox" id="ghost"> start ghost</label></div></section>
-<section><h2>Export</h2><div class="btns"><button class="pri" id="copy">Copy settings</button></div><pre id="out"></pre></section>
+<section><h2>Export and import</h2><div class="btns"><button class="pri" id="dl">Export file</button><button id="copy">Copy settings</button><button id="imp">Import file</button><button id="pasteimp">Import pasted</button><input type="file" id="impf" accept=".json,application/json" hidden></div><textarea id="paste" placeholder="Paste exported settings here, then Import pasted" style="width:100%;min-height:56px;margin-top:8px;font:12.5px ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:6px;box-sizing:border-box;background:var(--bg);color:var(--ink)"></textarea><p id="impmsg" style="font-size:13px;margin:4px 0 0;min-height:1em"></p><pre id="out"></pre></section>
 </div></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
@@ -92,7 +92,13 @@ scene.add(lockGroup,ghostGroup,handleGroup,guideGroup);
 function ringSide(R,s){if(s<0)return R;const z=R.z.slice();for(const i of [1,2])z[i]=R.z[i]-opt.phase;
   for(let i=1;i<z.length;i++)if(z[i]>z[i-1]-2)z[i]=z[i-1]-2;return {z,x:R.x,seg:R.seg}}
 function Ts(R,z,s){return T(ringSide(R,s),z)}
-function strandsNow(R){return D.strands.map(S=>S.filter(p=>p[2]>=opt.end).map(([x,y,z])=>{const s=Math.sign(x)||1;const a=Ts(R,z,s),b=T(ringDef,z);const dx=(a===null||b===null)?0:a-b;return [x+s*dx,y,z]}))}
+// round 61b: rebuild, not offset. Each lock below key 0 is the ring's curve plus its own offset from its side's mean
+// (the spread), eased in over 10 mm below key 0. Adding T(ring)-T(default) to strands that carry r54's own S left a
+// notch at the jaw where the two in-turns sat at different heights.
+let MX=null;function meanX(){MX={};for(const s of[1,-1]){const a=new Float64Array(361),c=new Float64Array(361);for(const S of D.strands){if((Math.sign(S[0][0])||1)!==s)continue;for(let j=1;j<S.length;j++){const p=S[j-1],q=S[j];if(p[2]===q[2])continue;const lo=Math.ceil(Math.min(p[2],q[2])),hi=Math.floor(Math.max(p[2],q[2]));for(let z=lo;z<=hi;z++){if(z<-130||z>230)continue;const u=(z-p[2])/(q[2]-p[2]);a[z+130]+=Math.abs(p[0]+u*(q[0]-p[0]));c[z+130]++}}}MX[s]=Array.from(a,(v,k)=>c[k]?v/c[k]:NaN)}}
+function mx(s,z){const f=Math.max(-130,Math.min(230,z))+130,i=Math.floor(f),t=f-i,a=MX[s][i],b=MX[s][Math.min(i+1,360)];return isNaN(b)?a:a+(b-a)*t}
+function strandsNow(R){if(!MX)meanX();return D.strands.map(S=>S.filter(p=>p[2]>=opt.end).map(([x,y,z])=>{const s=Math.sign(x)||1;const t=Ts(R,z,s);if(t===null)return [x,y,z];
+  let u=Math.min(1,Math.max(0,(R.z[0]-z)/10));const w=u*u*(3-2*u),ax=Math.abs(x),off=ax-mx(s,z);return [s*((1-w)*ax+w*(t+off)),y,z]}))}
 function meanY(z,s){let n=0,t=0;for(const S of D.strands){if(Math.sign(S[0][0])!==s)continue;for(let i=1;i<S.length;i++){const a=S[i-1],b=S[i];if((a[2]-z)*(b[2]-z)<=0&&a[2]!==b[2]){const u=(z-a[2])/(b[2]-a[2]);t+=a[1]+u*(b[1]-a[1]);n++;break}}}return n?t/n:-40}
 function clear(g){while(g.children.length){const c=g.children.pop();c.geometry&&c.geometry.dispose()}}
 function tubes(g,S,mat,r){S.forEach(s=>{const c=new THREE.CatmullRomCurve3(s.map(toV));g.add(new THREE.Mesh(new THREE.TubeGeometry(c,s.length*2,r,6,false),mat))})}
@@ -118,7 +124,7 @@ function panel(){
   $('segh').textContent=`Segment ${sel-1}→${sel}`;$('segname').textContent=`z ${ring.z[sel-1]} → ${ring.z[sel]} mm, |x| ${ring.x[sel-1]} → ${ring.x[sel]} mm`;
   const g=$('ease').getContext('2d'),w=300,h=110;g.clearRect(0,0,w,h);g.strokeStyle='#999';g.lineWidth=1;g.beginPath();g.moveTo(10,h-10);g.lineTo(w-10,h-10);g.moveTo(10,8);g.lineTo(10,h-10);g.stroke();
   g.strokeStyle='#c2552b';g.lineWidth=2.5;g.beginPath();for(let i=0;i<=100;i++){const t=i/100,X=10+t*(w-20),Y=h-10-rich(t,k,nu,t0)*(h-20);i?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();
-  $('out').textContent=JSON.stringify({base:'r61',applies:'front-view |x| of the 6 long outer locks a side below point 0; the +x side runs phase_mm lower at keys 1-2 only (the big S), each side re-eased through its own keys; locks end at end_z_mm',end_z_mm:opt.end,phase_mm:opt.phase,ring},null,1);
+  $('out').textContent=JSON.stringify({base:'r61b',applies:'front-view |x| of the 6 long outer locks a side below point 0; the +x side runs phase_mm lower at keys 1-2 only (the big S), each side re-eased through its own keys; each lock below key 0 = T(ring) + its offset from its side mean; locks end at end_z_mm',end_z_mm:opt.end,phase_mm:opt.phase,ring},null,1);
   try{localStorage.setItem('lockcurve-ring3d-r58b',JSON.stringify(ring))}catch(_){}}
 function push(){hist.push(JSON.stringify(ring));if(hist.length>80)hist.shift()}
 for(const id of['k','nu','t0'])$(id).addEventListener('input',e=>{if(!e.target.dataset.p){push();e.target.dataset.p=1}ring.seg[sel-1][{k:0,nu:1,t0:2}[id]]=+e.target.value;build()});
@@ -133,6 +139,16 @@ $('undo').addEventListener('click',()=>{if(hist.length){ring=JSON.parse(hist.pop
 $('reset').addEventListener('click',()=>{push();ring=cp(ringDef);sel=1;build()});
 $('pts').addEventListener('change',build);for(const [id,k] of [['endz','end'],['phase','phase']])$(id).addEventListener('input',e=>{opt[k]=+e.target.value;$(id+'v').textContent=e.target.value;build()});$('ghost').addEventListener('change',build);
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();$('undo').click()}});
+function applySettings(o){const r=o.ring||o;if(!r||!Array.isArray(r.z)||!Array.isArray(r.x)||!Array.isArray(r.seg)||r.z.length!==r.x.length||r.seg.length!==r.z.length-1)throw new Error('needs ring.z, ring.x and ring.seg (one fewer)');
+  push();ring={z:r.z.map(Number),x:r.x.map(Number),seg:r.seg.map(q=>q.map(Number))};
+  if(o.end_z_mm!=null){opt.end=+o.end_z_mm;$('endz').value=opt.end;$('endzv').textContent=opt.end}
+  if(o.phase_mm!=null){opt.phase=+o.phase_mm;$('phase').value=opt.phase;$('phasev').textContent=opt.phase}
+  sel=Math.min(Math.max(sel,1),ring.z.length-1);build();$('impmsg').textContent=`Imported ${ring.z.length} points`+(o.base?` (${o.base})`:'')}
+function tryImport(t){try{applySettings(JSON.parse(t))}catch(err){$('impmsg').textContent='Could not import: '+err.message}}
+$('dl').addEventListener('click',()=>{const b=new Blob([$('out').textContent],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='lock-curve-settings.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+$('imp').addEventListener('click',()=>$('impf').click());
+$('impf').addEventListener('change',async e=>{const f=e.target.files[0];if(f)tryImport(await f.text());e.target.value=''});
+$('pasteimp').addEventListener('click',()=>tryImport($('paste').value));
 $('copy').addEventListener('click',async e=>{try{await navigator.clipboard.writeText($('out').textContent);e.target.textContent='Copied'}catch(_){e.target.textContent='Select the text below'}setTimeout(()=>e.target.textContent='Copy settings',1500)});
 async function get(u,kind){const r=await fetch(u);if(!r.ok)throw new Error(u);if(kind==='json')return r.json();const t=await r.text();const bin=atob(t.trim());const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a.buffer}
 (async()=>{try{

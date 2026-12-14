@@ -12,7 +12,7 @@ for c,f in enumerate(files):
         A=ax[r,c]; Vm=V/MM; Em=E/MM
         sel=Vm[:,1]<-0 if a==0 else Vm[:,0]>0
         A.scatter(Vm[::3,a]*(1 if a==0 else -1),Vm[::3,2],s=0.05,c='#cccccc'); A.scatter(Em[:,a]*(1 if a==0 else -1),Em[:,2],s=0.1,c='#ff9999')
-        HL=json.load(open("r41/pullback.json"))["pulled_back"] if "r41" in f else []; HL=json.load(open("r40d/regrow.json"))["locks"] if any(k in f for k in ("r43","r44","r45","r46","r47","r48","r49","r50","r51","r52","r53")) else HL
+        HL=json.load(open("r41/pullback.json"))["pulled_back"] if "r41" in f else []; HL=json.load(open("r40d/regrow.json"))["locks"] if any(k in f for k in ("r43","r44","r45","r46","r47","r48","r49","r50","r51","r52","r53","r54","r56","r57","r61")) else HL
         for i in sorted(set(np.where(gg>0)[0])|set(HL)):
             L=X[st[i]:st[i+1]]
             if r==1 and L[0,0]<0: continue
