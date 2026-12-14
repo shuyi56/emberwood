@@ -12,6 +12,7 @@ import sys, json, base64, zlib, gzip
 import numpy as np
 from scipy.spatial import cKDTree
 
+CHUNK = 400000
 K = 96                      # neighbours looked at per point
 R_MM = 3.0                  # the neighbourhood: about one lock's width
 LONE_N, MASS_N = 6, 22      # DRAFT: other strands within R_MM. Up to LONE_N is a loose wisp (a few hairs running
@@ -23,13 +24,16 @@ def iso(P_mm, counts, k=K):
     """P_mm (n, 3) in mm, counts: points per strand -> (n,) 0..1."""
     counts = np.asarray(counts)
     sid = np.repeat(np.arange(len(counts)), counts)
-    d, j = cKDTree(P_mm).query(P_mm, k=k, distance_upper_bound=R_MM, workers=-1)
-    ok = np.isfinite(d)
-    s = np.where(ok, sid[np.minimum(j, len(sid) - 1)], -1)
-    s[s == sid[:, None]] = -1
-    s.sort(axis=1)
-    n = ((s[:, 1:] != s[:, :-1]) & (s[:, 1:] >= 0)).sum(1) + (s[:, 0] >= 0)   # distinct other strands in reach
-    n = np.where(ok[:, -1], MASS_N, n)                                         # (k points all in reach: a mass)
+    tree = cKDTree(P_mm); n = np.empty(len(P_mm), np.int64)
+    for a in range(0, len(P_mm), CHUNK):                 # in chunks: k neighbours of 5.5M points is 8 GB at once
+        b = min(a + CHUNK, len(P_mm))
+        d, j = tree.query(P_mm[a:b], k=k, distance_upper_bound=R_MM, workers=-1)
+        ok = np.isfinite(d)
+        s = np.where(ok, sid[np.minimum(j, len(sid) - 1)], -1)
+        s[s == sid[a:b, None]] = -1
+        s.sort(axis=1)
+        m = ((s[:, 1:] != s[:, :-1]) & (s[:, 1:] >= 0)).sum(1) + (s[:, 0] >= 0)   # distinct other strands in reach
+        n[a:b] = np.where(ok[:, -1], MASS_N, m)                                     # (k points all in reach: a mass)
     t = np.clip((MASS_N - n) / float(MASS_N - LONE_N), 0, 1)
     v = t * t * (3 - 2 * t)
     st = np.r_[0, np.cumsum(counts)[:-1]]              # eased along each strand: no on/off flicker point to point

@@ -18,7 +18,7 @@ const PRESET = {
   const mode = mode0 || 'strands';
   const views = (views0 || 'front,three,profile,back3q,back').split(',');
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const p = await b.newPage({ viewport: { width: 1300, height: 950 } });
+  const p = await b.newPage({ viewport: { width: 1300, height: 950 }, deviceScaleFactor: +(process.env.SCALE || 1) });   // SCALE=2: supersampled (scale the shot down to average sub-pixel hair)
   p.on('pageerror', e => console.log('pageerror:', e.message));
   await p.goto('file://' + path.resolve(page));
   await p.waitForFunction(() => document.getElementById('busy').hidden, null, { timeout: 600000 });
@@ -30,6 +30,8 @@ const PRESET = {
   await p.evaluate(s => { __fc.P.hairStyle = s; const h = document.getElementById('sel-hair'); if (h) h.value = s; __fc.update(); }, style);
   await p.waitForFunction(() => document.getElementById('busy').hidden && window.__hairFidelity, null, { timeout: 600000 });
   await p.evaluate(m => window.__hairFidelity.set(m), mode);
+  // OIT=0: the one-pass strand LoD path instead of the coverage renderer (OIT is too slow in the headless software renderer for a big groom)
+  if (process.env.OIT === '0') await p.evaluate(() => window.__hairFidelity.oit && window.__hairFidelity.oit(false));
   // LIGHT_RIG=rig.json (tools/face-creator/mannequin_light.py rig): the mannequin's light in place of the creator's own.
   // The creator's key, rim and fill take the rig's Key, Rim and Fill (the order the hair's baked light keeps), the floor
   // bounce is a fourth directional light (drawn with the hair's ambient channel), the hemisphere light is the grey
@@ -56,7 +58,7 @@ const PRESET = {
     if (v.includes('=')) { const [n, s] = v.split('='); const [az, el, dist, ty] = s.split('/').map(Number); name = n; cam = { az, el, dist, ty }; }
     await p.evaluate(c => { __fc.VIEWS._shot = c; __fc.setView('_shot', true); }, cam);
     await p.waitForTimeout(2500);
-    await p.locator('#gl').screenshot({ path: `${prefix}-${name}.png` });
+    await p.locator('#gl').screenshot({ path: `${prefix}-${name}.png`, timeout: +(process.env.SHOT_TIMEOUT || 30000) });
     console.log(`${prefix}-${name}.png`);
   }
   await b.close();

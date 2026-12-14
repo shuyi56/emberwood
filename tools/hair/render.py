@@ -598,6 +598,9 @@ def contours(paths, out_png, out_json):
 def main():
     import gzip
     a = sys.argv[1:]
+    if '--edge-mm' in a:                   # a style's hairline transition (John 2026-12-13, pulled-back styles: a dense edge
+        SF.TRANSITION = float(a[a.index('--edge-mm') + 1]) * SF.MM      # like the photo's, 2 mm; default [W25] 20 mm)
+        i = a.index('--edge-mm'); a = a[:i] + a[i + 2:]
     head, gdir, out = a[0], a[1], a[2]
     nch = int(a[a.index('--children') + 1]) if '--children' in a else 24000
     size = int(a[a.index('--size') + 1]) if '--size' in a else 900

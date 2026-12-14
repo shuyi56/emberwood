@@ -415,6 +415,31 @@ al., "Quaffure" (arXiv 2412.10061): body contact as a penalty below a clearance 
 a penalty on density over the rest density, quasi-static rest by damped position-based relaxation. Friction, the fill
 and the stiffnesses are DRAFT.
 
+### Clamped rods: `hair/clamped_rods.py`
+
+**What it is for.** Hair hung from a clamp (a tie, a band, a clip): hang rods' rest state with a rod's bending, so the
+direction the clamp gives the hair is carried into it. Hang rods bends a strand by drawing each node toward the middle
+of its neighbours, a chain's term: one hair clamped level hangs 89 degrees down at its first 2.5 mm, and a ponytail's
+tail left its band with a 33 degree kink whatever was pinned.
+
+**In and out.** `X, rep = solve(X0, n, sdf, seg, hairs=, under=, bend_len=, fill_rest=, ...)`: as `hang_rods.solve`
+(nodes 0 and 1 are the clamp: the place and the launch direction), without `rest`, `styled`, `comb`, `hold`, `floor`,
+`cohere`. `bend_len` is the hair's bending length (50 mm). Out: the strands at rest and hang rods' report.
+
+**Run.** `python3 tools/solvers/hair/clamped_rods.py` prints the cantilever gauge (a level-clamped 200 mm hair:
+6 degrees at 2.5 mm, 45 at 20 mm, 69 at 50 mm; a 50 mm hair's tip near (L/l)^3 / 6 rad). `tools/hair/pony_hang.py`
+calls it for a low ponytail's tail.
+
+**Trouble looks like.** A kink at the first free node: `bend_len` 0, or the two clamp nodes not on the launch line.
+`moved_mm` near 1 after 4,000 passes is the fill's churn in a dense bundle, not the bending.
+
+**Use it when.** The hair leaves something that holds its direction. From the scalp among other hair, hang rods.
+
+**Grounded in.** Goldstein, Warren & Ball 2012, "Shape of a ponytail and the statistical physics of hair fiber
+bundles" (PRL 108, 078101; arXiv 1204.0371): bending modulus A = E pi d^4 / 64 (about 8e-9 N m2), linear density 65
+ug/cm, bending length l = (A / lambda g)^(1/3), about 5 cm; the shape equation's elastic term l^3 R_ssss. The bending
+step is implicit, (I + kappa K) X_new = X with kappa = gravity (l / step)^3, so at rest A X_ssss = lambda g.
+
 ### Tail lock rods: `hair/tail_lock_rods.py` (PR #97)
 
 **Purpose.** The locks of a ponytail in 3D: each lock is one Kirchhoff rod clamped at the tie and free at the tip,

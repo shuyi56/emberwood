@@ -257,6 +257,34 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 ## Hair
 
+### Side density: `hair/side_density.py`
+
+John's rule (2026-12-14): "the side should be almost the same density". Over each scalp point it counts the child
+strands within a 1.5 mm spot (under 20 mm off the skin, and the low ones under 3 mm), in 4 mm bands 25 mm either side
+of the fringe/pullback seam at the temples. Every band must sit within 10 % (`--tol`) of the section's own median
+(John: "all the hairs in that same section should not differ by density by too much"); `--against-head` checks them
+against the rest of the head instead. It exits 1 on a failing band and writes the bands with `--json`. Run it on child
+lines (`/tmp/zd/childlines.py`-style npz with `side`) before any render of a parted or pulled-back groom. A thin band
+shows the scalp first (show-through follows density against the scalp); a dense one reads as a ridge.
+
+    python3 tools/gauges/hair/side_density.py CHILDREN.npz [--tol 0.10] [--json OUT.json]
+
+### Layer ends on the hair beneath: `hair/layer_align.py`
+
+John (2026-12-14, #519's temple: layered ends reading as a shelf): "make this fixes with proper smoothness gauges of how
+the fields align". For the laid locks of a `low_pony_bangs` stage file it reads three things. The first is the angle
+between each lock's last 20 mm and the pulled-back flow under it (in the head's tangent plane, the flow being the
+inverse-square mean of the 8 nearest under-layer tangents): tip p90 must be at most 15 degrees. The second is the bends
+over the last 30 mm: nodes under the 17.5 mm set bound are counted for a before and after, and any kink under 5 mm fails
+it. A curvature comb along each lock past its root (G2) gives the peak over the median and the spikes (local peaks
+over 3 x the median). The last is the stagger, how far each tip ends from its 3 root neighbours' tips along its own direction: a median
+under 6 mm is a weight line (Milady: point cutting breaks it). With `--sdf` (the skin field, a `front-sdf-*.pkl` or a
+render folder's `sdf.pkl`) it also reads the step: each tip's height over the hair beneath (the median height of the
+under-layer's guide nodes within 15 mm), the edge a raised end shades as a dark notch (#523). Pass: p90 at most 1 mm.
+Run it before and after any cut, turn or sink of a layer's ends.
+
+    python3 tools/gauges/hair/layer_align.py LINES.npz [--sdf SKIN_FIELD.pkl] [--json OUT.json]
+
 ### Growth follows the flow: `hair/growth_follow.py`
 
 Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what
@@ -366,6 +394,28 @@ which also reads painted strand textures and runs inside `smoke.py`); take that 
 ---
 
 ## Faces, heads, measuring
+
+### Cheek colour blend: `face/blush_shots.cjs`, `face/blush_ramp_sheet.py`, `face/blush_blend.py`
+
+**What it is for.** How the blush and the cheek flush fade into the skin round them, before and after a change, on the
+Face Creator's own render. `blush_shots.cjs` takes fixed-camera shots (hair hidden, the creator's light) of one face
+under several settings in one page load, and skips shots newer than the page (its cache). `blush_ramp_sheet.py` lays
+the shots side by side with two lines from the apple (up to the lower lid, in to the nose) and plots CIE L* and a*
+along them; `blush_blend.py` maps dE against a plain face (blush and flush off) and gives the fall distance and
+steepest fall from the footprint's peak.
+
+**Run.**
+```
+node tools/gauges/face/blush_shots.cjs face-creator.html OUT Warden '{"plain":{"blush":0,"flushAmt":0},"old":{"blushForm":0},"new":{},"oldmax":{"blushForm":0,"blush":1.4},"newmax":{"blush":1.4}}'
+python3 tools/gauges/face/blush_ramp_sheet.py OUT ramps.png
+python3 tools/gauges/face/blush_blend.py OUT/plain-front.png OUT/old-front.png OUT/new-front.png --box 60,170,250,340 --nose right
+```
+
+**Trouble looks like.** A light bar between the colour and the lid (L* rising to a plateau then dropping: the highlight
+sitting on top of the blush's edge); a* falling over less than about 20 px at this camera; pink on the nose's side wall.
+
+**Misses.** L* along the lines is mostly the light's shading, so judge the blush's own fade on a* and on the dE map.
+The line ends are set for the Warden at this camera; move them for another face.
 
 ### Face flow: `face/face_flow.py`, `face/render_clay.cjs`
 

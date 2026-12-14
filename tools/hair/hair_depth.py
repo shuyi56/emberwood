@@ -55,6 +55,46 @@ def shade(P, counts, out, hairs_per_strand=1.0):
     return out_shade, rep
 
 
+def shade_beer(P, counts, out, hairs_per_strand=1.0, hair_mm=0.07, r_mm=0.75, far_mm=8.0, smooth_mm=2.0,
+               floor=DEPTH_MIN, a_f=None):
+    """Depth shade from the hair's own optical depth (Beer-Lambert), not calibrated to a median.
+
+    John 2026-12-13, "how do you give depth proper information so [the roots] don't look flat": on the low pony the
+    shade() above was 0.91 at a front root and still 0.91 20 mm along it. Its probes start 2.5 mm out with a 2 mm radius
+    and it smooths 8 mm along the strand, against a front layer 0.9-2.2 mm thick: the hair just over a root was never
+    told apart from the root. Here the light reaching a point is T = exp(-tau), tau the hair's projected width per area
+    over it along `out` (the deep opacity / deep shadow model, Lokovic & Veach 2000; Yuksel & Keyser 2008: extinction
+    = hair length per volume x hair width). Spheres of r_mm every 2 r_mm out to far_mm, the first touching the point,
+    count the hair in each slab: sigma = count x point spacing x width / sphere volume, tau = sum of sigma x slab depth.
+    The width is the real hair's, hair_mm (Robbins: 50-100 um) x the hairs each strand stands for. Smoothed along the
+    strand by smooth_mm only. floor: the light that many scatterings still bring into deep hair (Zinke et al. 2008).
+    a_f: the share of the light a hair passes on forward (dual scattering, Zinke et al. 2008: T_f = d_f a_f^n over n
+    hairs crossed). tau is the expected number of hairs crossed, so the light left is a_f^tau = exp(-tau ln(1/a_f)).
+    None: every hair crossed blocks it (pure opacity). On the low pony's tail (24 hairs per mm^2) pure opacity left the
+    whole bundle at the floor but its outer 10% (John 2026-12-13, "what depth information is missing here").
+    """
+    tree = cKDTree(P)
+    step = float(np.median(np.linalg.norm(np.diff(P[:2000], axis=0), axis=1)))
+    r = r_mm / HH_MM
+    vol = 4.0 / 3.0 * np.pi * r ** 3
+    w = hair_mm / HH_MM * hairs_per_strand
+    tau = np.zeros(len(P))
+    for d in np.arange(r, far_mm / HH_MM, 2 * r):
+        cnt = tree.query_ball_point(P + out * (d + 0.5 * r), r, return_length=True).astype(float)
+        tau += cnt * step * w / vol * (2 * r)
+    sig = max(smooth_mm / max(step * HH_MM, 1e-3), 0.3)
+    k = np.arange(-int(np.ceil(3 * sig)), int(np.ceil(3 * sig)) + 1); wk = np.exp(-0.5 * (k / sig) ** 2)
+    sm = np.empty_like(tau); s0 = 0
+    for c in counts:
+        x = tau[s0:s0 + c]
+        sm[s0:s0 + c] = np.convolve(x, wk, 'same') / np.convolve(np.ones(c), wk, 'same'); s0 += c
+    k_hair = 1.0 if a_f is None else float(np.log(1.0 / a_f))
+    out_shade = np.clip(np.exp(-k_hair * sm), floor, 1.0)
+    rep = dict(method='beer', a_f=a_f, tau_median=round(float(np.median(sm)), 2), tau_p90=round(float(np.percentile(sm, 90)), 2),
+               shade_median=round(float(np.median(out_shade)), 2), shade_p10=round(float(np.percentile(out_shade, 10)), 2))
+    return out_shade, rep
+
+
 def out_from_head(P, cap):
     """Straight out of the hair mass: from the skull's centre on the head, from the vertical axis below it (as
     wavy_flow's strand AO)."""

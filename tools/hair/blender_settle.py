@@ -129,7 +129,27 @@ def root_uvs(bpy, skin, roots):
     return out, snapped
 
 
-def settle(lines, headmesh, body, frames, log, ears=True, extra=None, hold_z=None):
+def pin_group(bpy, g):
+    """A copy of Hair Dynamics that also pins the points marked 'pin' (a boolean point attribute) at 'pin_pos': the
+    band of a ponytail (John 2026-12-13, "you need to let some fall": only the roots and the band are held, the hair
+    between them settles under gravity). The bundled group pins only each curve's first point (Endpoint Selection, start
+    1, into Pin Positions, at the captured surface position); here the selection is that OR 'pin', the position a switch
+    to 'pin_pos' on the pinned points. Rotation stays pinned at the root only."""
+    g2 = g.copy(); g2.name = 'Hair Dynamics Pinned'
+    N_, L_ = g2.nodes, g2.links
+    pp = [n for n in N_ if getattr(n, 'node_tree', None) and n.node_tree.name == 'Pin Positions'][0]
+    sel_src = pp.inputs['Selection'].links[0].from_socket; pos_src = pp.inputs['Position'].links[0].from_socket
+    na = N_.new('GeometryNodeInputNamedAttribute'); na.data_type = 'BOOLEAN'; na.inputs['Name'].default_value = 'pin'
+    nv = N_.new('GeometryNodeInputNamedAttribute'); nv.data_type = 'FLOAT_VECTOR'; nv.inputs['Name'].default_value = 'pin_pos'
+    bo = N_.new('FunctionNodeBooleanMath'); bo.operation = 'OR'
+    sw = N_.new('GeometryNodeSwitch'); sw.input_type = 'VECTOR'
+    L_.new(sel_src, bo.inputs[0]); L_.new(na.outputs['Attribute'], bo.inputs[1]); L_.new(bo.outputs[0], pp.inputs['Selection'])
+    L_.new(na.outputs['Attribute'], sw.inputs['Switch']); L_.new(pos_src, sw.inputs['False']); L_.new(nv.outputs['Attribute'], sw.inputs['True'])
+    L_.new(sw.outputs[0], pp.inputs['Position'])
+    return g2
+
+
+def settle(lines, headmesh, body, frames, log, ears=True, extra=None, hold_z=None, hold_s=None, pin_s=None):
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
     skin, colliders, col = build_scene(bpy, headmesh, body)
@@ -153,7 +173,11 @@ def settle(lines, headmesh, body, frames, log, ears=True, extra=None, hold_z=Non
     P[st[:-1]] = snapped
     Pfull, nfull = P.copy(), n.copy()
     heads = None
-    if hold_z is not None:
+    if hold_s is not None:
+        # held along each strand to its own length (low_pony.py: the head as brushed, to the band): the band clamps
+        # the hair there, so the tail hangs from that point in the band's direction; hold_s in HH per strand
+        hold_k = [max(int(np.ceil(hold_s[i] * M_PER_HH / (SEG_MM / 1000))), 2) for i in range(len(n))]
+    if hold_z is not None or hold_s is not None:
         # the head held as drawn, only the hang settled (John 2026-12-12, "run the settle only for that region"; the
         # settle pulled the front-top hair taut along the shortest path round the temple, 64 -> 49 deg at z 0.6, because
         # nothing holds combed hair on the head in this solver: no hair under it, and friction acts only on the skin,
@@ -163,7 +187,10 @@ def settle(lines, headmesh, body, frames, log, ears=True, extra=None, hold_z=Non
         heads, Hs, n2, roots = [], [], [], []
         for i in range(len(n)):
             g = P[st[i]:st[i + 1]]
-            k = int(np.argmax(g[:, 2] < hold_z * M_PER_HH)) if (g[:, 2] < hold_z * M_PER_HH).any() else len(g) - 1
+            if hold_s is not None:
+                k = min(hold_k[i], len(g) - 1)
+            else:
+                k = int(np.argmax(g[:, 2] < hold_z * M_PER_HH)) if (g[:, 2] < hold_z * M_PER_HH).any() else len(g) - 1
             k = max(k, 2)
             heads.append(g[:k]); Hs.append(g[k - 1:]); n2.append(len(g) - k + 1); roots.append(g[k - 1])
         P = np.concatenate(Hs); n = np.array(n2); st = np.r_[0, np.cumsum(n)]
@@ -188,11 +215,23 @@ def settle(lines, headmesh, body, frames, log, ears=True, extra=None, hold_z=Non
     cu.attributes['position'].data.foreach_set('vector', P.astype(np.float32).ravel())
     a = cu.attributes.new('surface_uv_coordinate', 'FLOAT2', 'CURVE'); a.data.foreach_set('vector', uv.astype(np.float32).ravel())
     a = cu.attributes.new('rest_position', 'FLOAT_VECTOR', 'POINT'); a.data.foreach_set('vector', P.astype(np.float32).ravel())
+    if pin_s is not None:
+        # the band: the points at each strand's 'hold' length and the next one (a band is about 7.5 mm wide, so it
+        # clamps the direction too). (A slack made by a longer rest_position did nothing: 0, 1 and 3.3% settled
+        # identically, the group takes its rest lengths from the first frame's positions)
+        pin = np.zeros(len(P), bool)
+        for i in range(len(n)):
+            k = min(max(int(round(pin_s[i] * M_PER_HH / (SEG_MM / 1000))), 1), n[i] - 2)
+            pin[st[i] + k:st[i] + k + 2] = True
+        a = cu.attributes.new('pin', 'BOOLEAN', 'POINT'); a.data.foreach_set('value', pin)
+        a = cu.attributes.new('pin_pos', 'FLOAT_VECTOR', 'POINT'); a.data.foreach_set('vector', P.astype(np.float32).ravel())
     cu.surface = surface; cu.surface_uv_map = surface.data.uv_layers.active.name
     ob = bpy.data.objects.new('hair', cu); bpy.context.scene.collection.objects.link(ob)
     g = bpy.data.node_groups['Hair Dynamics']
+    if pin_s is not None:
+        g = pin_group(bpy, g)
     mod = ob.modifiers.new('Hair Dynamics', 'NODES'); mod.node_group = g
-    set_inputs(mod, g, **{'Mode': 'Physics (Experimental)', 'Surface Collision': hold_z is None, 'Effectors Collection': col,
+    set_inputs(mod, g, **{'Mode': 'Physics (Experimental)', 'Surface Collision': hold_z is None and hold_s is None, 'Effectors Collection': col,
                           'Substeps': SUBSTEPS, **(extra or {})})
     sc = bpy.context.scene; sc.frame_start = 1; sc.frame_end = frames
     prev = None; hist = []
@@ -225,14 +264,22 @@ def main():
     ap.add_argument('--set', action='append', default=[], help='Hair Dynamics input NAME=FLOAT (a test against the defaults)')
     ap.add_argument('--hold-z', type=float, default=None, help='hold each strand as drawn above this height (HH), settle below')
     ap.add_argument('--no-ears', action='store_true', help='diagnosis: the ears left out of the colliders')
+    ap.add_argument('--pin-band', action='store_true', help="hold only the roots and the band (the LINES file's 'hold'), "
+                    "the hair between them and the tail settle")
+    ap.add_argument('--hold-len', action='store_true', help="hold each strand as drawn over the LINES file's own 'hold' "
+                    "(HH of length from the root, low_pony.py's band), settle the tail from there")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     fk = lambda f: hashlib.md5(open(f, 'rb').read()).hexdigest()
     extra = {kv.split('=')[0]: float(kv.split('=')[1]) for kv in a.set}
-    key = (fk(a.lines), fk(a.headmesh), fk(a.body), a.frames, SC.file_key(__file__), a.no_ears, sorted(extra.items()), a.hold_z)
+    hold_s = np.load(a.lines)['hold'] if a.hold_len else None
+    pin_s = np.load(a.lines)['hold'] if a.pin_band else None
+    key = (fk(a.lines), fk(a.headmesh), fk(a.body), a.frames, SC.file_key(__file__), a.no_ears, sorted(extra.items()), a.hold_z, a.hold_len,
+           a.pin_band)
     R = SC.cached(cache, 'bsettle', key, lambda: settle(a.lines, a.headmesh, a.body, a.frames, lambda m: print(m, file=sys.stderr),
-                                                              ears=not a.no_ears, extra=extra, hold_z=a.hold_z))
+                                                              ears=not a.no_ears, extra=extra, hold_z=a.hold_z, hold_s=hold_s,
+                                                              pin_s=pin_s))
     np.savez_compressed(os.path.join(a.out, 'settled.npz'), X=R['X'], n=R['n'], X0=R['X0'])
     json.dump(dict(steps=R['steps'], stretch_p50_p99_max=R['stretch_p50_p99_max'], seconds=R['seconds'], stages=SC.report()), open(os.path.join(a.out, 'settle.json'), 'w'), indent=1)
     print(json.dumps(dict(last=R['steps'][-3:], stretch=R['stretch_p50_p99_max'], seconds=R['seconds'], stages=SC.report())))
