@@ -151,7 +151,10 @@ if os.path.exists(sdf_f):
 # 66 mm) lies more than STRAY_MM outside the front-view outline of the guides.
 STRAY_MM = 5
 ENDS_TOL_MM = 2.0         # DRAFT: the trim sits this far below the guides' lowest tip
-k3 = hashlib.md5((hair + str(os.path.getmtime(hair)) + 'stray%d-ends%.1f-taper' % (STRAY_MM, ENDS_TOL_MM)).encode()).hexdigest()[:12]
+# --no-cut (John 2026-12-14, the standard tie: "without any of the cuts or trims"): the stray cut and the loose-ends
+# trim are skipped; every child keeps its full length.
+NO_CUT = '--no-cut' in a
+k3 = hashlib.md5((hair + str(os.path.getmtime(hair)) + 'stray%d-ends%.1f-taper' % (STRAY_MM, ENDS_TOL_MM) + ('-nocut' if NO_CUT else '')).encode()).hexdigest()[:12]
 cut = os.path.join(hair_dir, 'cut-' + k3 + '.npz')
 if not os.path.exists(cut):
     import numpy as np
@@ -162,7 +165,9 @@ if not os.path.exists(cut):
     def ij(Q): return np.clip(((Q[:, 0] - x0) / MM).astype(int), 0, occ.shape[0] - 1), np.clip(((Q[:, 2] - z0) / MM).astype(int), 0, occ.shape[1] - 1)
     i_, k_ = ij(Xg[Xg[:, 1] < 0]); occ[i_, k_] = True; occ = binary_dilation(occ, iterations=STRAY_MM)
     i_, k_ = ij(P); out = (P[:, 1] < -0.15) & (np.abs(P[:, 0]) < 0.3) & ~occ[i_, k_]
-    bad = np.zeros(len(n), bool); bad[np.unique(cid[out])] = True; keep = ~bad[cid]
+    bad = np.zeros(len(n), bool); bad[np.unique(cid[out])] = True
+    if NO_CUT: bad[:] = False
+    keep = ~bad[cid]
     print('stray cut: %d of %d children outside the guides on the face' % (int(bad.sum()), len(n)), flush=True)
     # Loose ends (John 2026-12-14: "Add a filter for loose ends like these as well", "that end below our guidelines";
     # #515's back view: ends hanging below the tail's and the side locks' edge). Measured on #515: 7,945 children reach
@@ -175,7 +180,7 @@ if not os.path.exists(cut):
     below = P[:, 2] < ref[cid] - ENDS_TOL_MM * MM
     cb = np.cumsum(below); cb = cb - np.r_[0, cb][st[:-1]][cid]          # below-count so far along each curve
     pos = np.arange(len(P)) - st[:-1][cid]
-    keep &= (cb == 0) | (pos < 2)
+    if not NO_CUT: keep &= (cb == 0) | (pos < 2)
     n2 = np.bincount(cid[keep], minlength=len(n))
     print('loose ends: %d children trimmed at their guides\' lowest tip, %d nodes cut' % (int(((n2 < n) & ~bad).sum()), int(((~keep) & ~bad[cid]).sum())), flush=True)
     # the bridge's children (labels 4 and 5: low_pony_bangs grp 3 and 4, +1) get tapered tips in pony_render.py
