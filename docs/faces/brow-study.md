@@ -209,3 +209,28 @@ Lessons (the crease took four placements, rejection 731): the face's painted lid
 about 3.6 mm under the mesh's real lids on this head, so anything that must sit on the mesh is found on the mesh
 (baked into texture space) and measured from `orbitMarginZ`. The 1.5 mm normals smear the 2 to 3 mm plate into the
 margin and the fold. Check a derivative's sign on a known column before trusting a search.
+
+## The field on the ridge (John 2026-12-14: "make the brow line follow the ridges ... lines over the lines and twisting on that brow ridge", "solve the field of how the ridge deforms the eyebrows get that beautiful planebreak")
+
+Measured first (repeat correction): hair direction against the brow's line, front view, ten stations from head to
+tail. The photo is read with a structure tensor on the image (`orient.py` method: angle along the hairs, weighted by
+coherence, above and below the brow's middle line); ours from the strand mesh (`brow_geo.json`, root to tip).
+
+| station | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| photo upper rows | 41 | 24 | 2 | 0 | -4 | -5 | -2 | 1 | 7 | -54 |
+| photo lower rows | 41 | 3 | 5 | 1 | 3 | 2 | 6 | 19 | 14 | -19 |
+| before, upper | 32 | 3 | -12 | -19 | -26 | -32 | -44 | -49 | -52 | -53 |
+| before, lower | 35 | 11 | 4 | -2 | -5 | -14 | -36 | -40 | -47 | -49 |
+| after, upper | 32 | 8 | -6 | -11 | -10 | -7 | -8 | -7 | -5 | -4 |
+| after, lower | 35 | 14 | 8 | 4 | 5 | 8 | 0 | 3 | -1 | 2 |
+
+Cause (3D, not tuning): the field (`flow`, drawn in the front view) was right, but `growBrowStrands` carried each step
+onto the skin by dropping it onto the tangent plane. Where the ridge turns back toward the temple that drop loses the
+sideways part and keeps the downward part, so the lateral half's hairs turned 26 to 53 degrees down across the brow.
+`apply-brow-ridge.py` carries each step along the one tangent direction whose front view is the field's direction,
+for the hair's length along the skin: the hairs follow the ridge back into the temple and bend over the crest with the
+skin. The rows now cross by 15 degrees through the body (photo 1 to 18).
+
+Still apart from the photo: the head's hairs stand at 32 to 35 degrees (photo 41), and the photo's tail closes in at
+its last tenth (upper rows -54, lower -19), where ours runs out flat.

@@ -4053,7 +4053,7 @@ function growBrowStrands(S, out) {
       var t = k / K;
       if (k > 0) {
         var Vf = [H[k][0] - H[k - 1][0], H[k][1] - H[k - 1][1], 0], L = Math.hypot(Vf[0], Vf[1]);
-        var T = sAdd(Vf, nrm, -sDot(Vf, nrm)), lt = Math.hypot(T[0], T[1], T[2]);
+        var nzr = Math.max(nrm[2], 0.2), T = [Vf[0], Vf[1], -(nrm[0] * Vf[0] + nrm[1] * Vf[1]) / nzr], lt = Math.hypot(T[0], T[1], T[2]);      /* brow on the ridge (apply-brow-ridge.py) */
         if (lt > 1e-9) q = sAdd(q, T, L / lt);
         var p2 = S.project(q); if (p2) { q = p2.q; nrm = p2.n; }
       }
