@@ -704,3 +704,22 @@ distances every 15 degrees over MRD1, the upper lid's peak and the lower lid's l
 and the canthal tilt, against published norms (Br J Ophthalmol 2023 107:6; PMC12132956; PMC5330800; van den Bosch
 1999). `python3 tools/gauges/face/lid_contour_gauge.py OUT.png [k=v]` writes the sheet and OUT.json. The ends of the
 radial table (0-30 and 150-180 degrees) follow the corners, which come from van den Bosch; judge the shape on 45-135.
+
+## Face flows (`face/face_flows.py`) and line flow (`face/line_flow_gauge.py`)
+
+**What it is for.** The five flows a sculptor, a modeller and a facial surgeon read on a head, each cut from the mesh
+and given a pass or fail: the front OUTLINE against an egg (straight runs and dents: a V lower face is "almost straight
+lines from the zygoma arch to a narrow chin", PMC7605391); the OGEE in the three-quarter view (out at the brow, in at
+the outer corner, out on the cheek, in toward the mouth; the cheek apex's height); the BROW-TO-TIP lines (the nose's
+front plane edge each side: widths at root, mid-bridge and tip, kinks, and the step where the brow's line joins); the
+PROFILE (nasofrontal, nasolabial and mentolabial angles, lips against Ricketts' E line, glabella ahead of the root);
+and the SURFACE (plane breaks outside the lids, nostrils and lips). `line_flow_gauge.py` is the close check round
+the eyes: reflection lines (zebra) and plane breaks in a ring 11 to 34 mm off each pupil, by sector.
+
+**Run.** `python3 tools/gauges/face/face_flows.py OUT.png GEO.json [GEO2.json ...]` and
+`python3 tools/gauges/face/line_flow_gauge.py OUT.png GEO.json --ref OLD.json` (eye_mould's geo.json). Each writes its
+sheet and OUT.json.
+
+**Limits.** The profile's angle limits are the commonly quoted ones (Powell and Humphreys 1984) and were not re-read;
+the outline's classes (egg within 2.5 mm and no straight run over 30 mm) and the ogee's apex band are this gauge's own
+(E). The brow-to-tip line is found from the normal alone (30 degrees off the front), so a soft bridge reads wide.
