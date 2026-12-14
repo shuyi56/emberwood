@@ -131,3 +131,33 @@ guides; a pigment layer would be Kubelka-Munk (Pang et al. 2025, arXiv 2507.0733
 - A row angle is set for a hair length and a brow width: change the length and the rows' tips move. Check the cover
   profile across the brow (where the tips end) after any change to length, width or angle.
 - Measure the anchor rules against the bone they assume: Kashkouli's "3 mm at the apex" assumes a level rim.
+
+## Lashes and lids (John 2026-12-14: "Proper fixes now to eyelash shading as well", "Eye lids also need the gradient and gloss and roughness")
+
+What made them before:
+
+| | where it came from |
+|---|---|
+| lash shading | the strand shader (`apply-strands.py`): Kajiya-Kay with Marschner's R and TRT lobes, a root shade; **no shadow cast or received** (the strand mesh had castShadow off and its ShaderMaterial no shadow lookup) |
+| lid value gradient | the eyeshadow wash (`washAt`; socket-aware through `apply-blush-normal.py`; Warden `#6a4a70`, strength 0.75, smoke 0.8, lower 0.35) and the light on the carved socket (`socketCarve`, `sockets` 1.35; shadow map, `apply-light-bake.py`, `apply-shadow-tone.py`). `apply-cavity-shade.py` has `CAV_SHADE` 0 |
+| lid roughness | the one face roughness map, `0.56 - 0.18 gloss oil - 0.16 highlight` (Warden oil 0: the lids at 0.56 like the cheeks); only the waterline set apart (0.18) |
+| lid gloss | the one skin material: specularIntensity 0.55, ior 1.4, sheen 0.35 / 0.55; nothing for the lids |
+
+Changes:
+
+- `apply-lash-shading.py`: the lashes cast the key light's shadow by their coverage (the ribbon widened to one shadow
+  texel, each fragment kept with probability vCov: stochastic transparency, Enderton et al. 2010; opacity shadow maps,
+  Kim and Neumann 2001), and the strand shader reads the key's shadow map (deep shadow maps, Lokovic and Veach 2000),
+  offset 2 texels toward the light. With this light (33 deg above the horizon, from the front left) the lashes' shadow
+  falls on the lid skin above the lash line, not on the eye, as the geometry gives. Brows cast none.
+- `apply-lid-finish.py`: the mobile lid takes 0.65 of the crease's wash (EXPERIMENTAL; the guides say medium lid,
+  darker crease), and roughness 0.48 (Beckmann m 0.23, the low end of Weyrich et al. 2006, for the open lid's stretched
+  skin; the crease keeps 0.56).
+
+Measured (`eyeshadow_ramp.py`, Warden): lid against crease 0.82 to 0.67 mid-lid, 0.94 to 0.79 mid-outer. TPS:BFS is
+now 0.51 mid-lid (BFS 9.3 mm), against Evans's 0.31: the lowered brow (above) shortened the fold-to-brow span, the
+conflict already flagged there.
+
+Open: the outer lashes' white R highlight still covers most of their length (neutral 95 to 115 grey, front view). It
+is the key's own reflection (it stays with fill and rim off, and these lashes are in the key's light); the lobe's
+strength (0.12, no Fresnel term) is the next thing to check against Marschner's R.

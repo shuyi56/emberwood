@@ -2845,6 +2845,7 @@ function buildBumpTile() {
 }
 /* ---- the eyeshadow wash, per pixel round one eye (eyeshadow_image), and the rosier lid margin ---- */
 var WASH_NY = null;      // (@@BLUSH_NORMAL@@: the up component of the head's normal under the pixel, 1.5 mm scale; null when off)
+/* lid finish (apply-lid-finish.py) */ var LIDF = { lid: 0.65, rough: 0.48, tps: 0.3 };
 function washAt(u, dz, base, dark, low) {
   var uc = clamp(u, -1, 1), T = lidTop(uc), B = lidBot(uc), above = dz - T, below = -B - dz;
   var tall = 0.46 + 0.16 * sm(-0.2, 0.9, u);
@@ -2861,7 +2862,8 @@ function washAt(u, dz, base, dark, low) {
     lid = lerp(lid, clamp(Math.max(lidF, 0.85 * sock), 0, 1), P.shadowForm);
     deep = lerp(deep, clamp(Math.max(deep, 0.75 * crease), 0, 1), P.shadowForm);
   }
-  var col = mix3(base, dark, deep), a = 0.8 * lid * across + 0.1 * deep * lid * across;
+  var col = mix3(base, dark, deep), a = 0.8 * lid * across * (LIDF.lid + (1 - LIDF.lid) * deep) + 0.1 * deep * lid * across;      /* lid finish (apply-lid-finish.py) */
+  WASH.mob = dz > 0 ? sm(-0.005, 0.02, above) * (1 - sm(LIDF.tps * tall, 0.55 * tall, above)) * sm(1.15, 0.85, Math.abs(u)) * (1 - deep) : 0;      /* lid finish (apply-lid-finish.py) */
   var lw = clamp(sm(-0.01 - ext, 0.015, below) * (1 - sm(0.06, 0.3, below)) * sm(-1.0, -0.5, u) * sm(1.35, 1.0, u) * P.lower, 0, 1);
   col = mix3(col, low, lw);
   a = Math.max(a, 0.5 * lw * (0.7 + 0.3 * sm(0, 0.9, u)));
@@ -3329,6 +3331,7 @@ function paintFace(eyes, geoVersion) {
         var ks = WASH.sh * (WASH.up ? 0.6 : 0.5), sc2 = scale3(WASH.up ? [128, 70, 62] : [184, 104, 96], rt); sc2 = mix3(sc2, scale3(mix3([188, 92, 88], [92, 44, 42], sm(0.004, 0.034, WASH.sd2)), rt), 0.75 * WASH.cr); ks = Math.max(ks, (0.55 + 0.35 * sm(0.004, 0.034, WASH.sd2)) * WASH.sh * WASH.cr);      // (at the corners the red deepens to a dark red-brown the further in it lies: the flesh turns away into the socket there)
         d[o] += (sc2[0] - d[o]) * ks; d[o + 1] += (sc2[1] - d[o + 1]) * ks; d[o + 2] += (sc2[2] - d[o + 2]) * ks;
       }
+      if (WASH.mob > 0 && (xx & 3) === 0 && (yy & 3) === 0) { var rl = (yy >> 2) * RW + (xx >> 2); RGH[rl] = lerp(RGH[rl], LIDF.rough, WASH.mob); }      /* lid finish (apply-lid-finish.py) */
       if (WASH.wl > 0) {      // (the waterline: moist, pinker, and glossy)
         MK[o + 1] = Math.max(MK[o + 1], 255 * WASH.wl);
         var kw = WASH.wl * (WASH.up ? 0.75 : 0.9) * (1 - 0.7 * sm(0.75, 0.97, WASH.cr)), wc = scale3(WASH.up ? [168, 84, 80] : [206, 104, 100], rt);
@@ -4103,6 +4106,14 @@ var STRAND_MAT = new THREE.ShaderMaterial({ uniforms: STRAND_U, transparent: tru
     '  #include <tonemapping_fragment>',
     '  #include <colorspace_fragment>',
     '}'].join('\n') });
+/* lash shading (apply-lash-shading.py) */ var STRAND_DEPTH_U = { uResY: { value: 2048 }, uMinPx: { value: 1.0 } };
+var STRAND_DEPTH = new THREE.ShaderMaterial({ uniforms: STRAND_DEPTH_U, side: THREE.DoubleSide, vertexShader: STRAND_MAT.vertexShader,
+  fragmentShader: ['#include <packing>', 'varying float vSide, vT, vCov, vKind;',
+    'float lHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
+    'void main() {', '  if (vKind > 0.5 || lHash(gl_FragCoord.xy) > vCov) discard;', '  gl_FragColor = packDepthToRGBA(gl_FragCoord.z);', '}'].join('\n') });
+Object.assign(STRAND_U, THREE.UniformsUtils.clone(THREE.UniformsLib.lights)); STRAND_U.uShBias = { value: 0.0137 }; STRAND_MAT.lights = true;
+STRAND_MAT.vertexShader = '#include <common>\n#include <shadowmap_pars_vertex>\nuniform vec3 uLd[3]; uniform float uShBias;\n' + STRAND_MAT.vertexShader.replace(/\n}\s*$/, '\n  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\n  vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * vec4(p + uLd[0] * uShBias, 1.0);\n  #endif\n}');
+STRAND_MAT.fragmentShader = '#include <common>\n#include <packing>\n#include <lights_pars_begin>\n#include <shadowmap_pars_fragment>\n' + STRAND_MAT.fragmentShader.replace('  for (int i = 0; i < 3; i++) {', '  float shK = 1.0;\n  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\n  shK = getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, directionalLightShadows[0].shadowRadius, vDirectionalShadowCoord[0]);\n  #endif\n  for (int i = 0; i < 3; i++) {').replace('* uLc[i] * ao;', '* uLc[i] * ao * (i == 0 ? shK : 1.0);'); STRAND_MAT.needsUpdate = true;
 function buildStrands() {
   var geo = head.geometry; if (!geo || !geo.attributes.position) return;
   if (STRANDS.mesh) { scene.remove(STRANDS.mesh); STRANDS.mesh.geometry.dispose(); STRANDS.mesh = null; }
@@ -4127,6 +4138,7 @@ function buildStrands() {
   g.setAttribute('aRad', new THREE.BufferAttribute(Rd, 1)); g.setAttribute('aT', new THREE.BufferAttribute(At, 1)); g.setAttribute('aCol', new THREE.BufferAttribute(Cl, 4)); g.setAttribute('aKind', new THREE.BufferAttribute(Kd, 1));
   g.setIndex(new THREE.BufferAttribute(Ix, 1)); g.computeBoundingSphere();
   var m = new THREE.Mesh(g, STRAND_MAT); m.renderOrder = 5; m.frustumCulled = false;
+  m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = STRAND_DEPTH; STRAND_DEPTH_U.uResY.value = key.shadow.mapSize.y;      /* lash shading (apply-lash-shading.py) */
   var tv = new THREE.Vector2(), A = new THREE.Vector3(), Bv = new THREE.Vector3();
   m.onBeforeRender = function (rr) {
     rr.getDrawingBufferSize(tv); STRAND_U.uResY.value = tv.y;

@@ -5,7 +5,8 @@
 // Hides the scalp hair only (the brow and lash strands stay), frames the face's left brow (x > 0) from its own centre,
 // and shoots each variant from each view: VIEWS is a comma list of name=az/el (default front=0/0,q34=35/0,side=80/0,
 // low=15/-25: from below, where a brow with no volume shows nothing). BROW_FRAME=DIR/VARIANT-frame.json (written by every
-// run) frames on an earlier run's brow box, so before and after share one camera. Also writes OUT_DIR/brow_geo.json: per brow hair
+// run) frames on an earlier run's brow box, so before and after share one camera. BROW_EVAL=JS runs in the page before
+// the shots (a probe, such as one light switched off). Also writes OUT_DIR/brow_geo.json: per brow hair
 // its root, length, height above the skin along it (the canopy), its direction against the brow's line, and the brow's
 // counts and extents, read from the strand mesh. A variant already on disk and newer than PAGE is skipped.
 const { chromium } = require('playwright');
@@ -38,6 +39,7 @@ const fs = require('fs'), path = require('path'), os = require('os');
   for (const k of todo) {
     await p.evaluate(([b0, s]) => { Object.assign(__fc.P, JSON.parse(b0), s); __fc.update(); }, [base, variants[k]]);
     await p.waitForTimeout(400); await p.waitForFunction(idle, null, { timeout: 600000 }); await p.waitForTimeout(600);
+    if (process.env.BROW_EVAL) await p.evaluate(process.env.BROW_EVAL);      // (a probe: JS run before the shots, e.g. one light off)
     const geo = await p.evaluate(() => {
       const FC = window.__fc, M = window.__bs.STRANDS.mesh; if (!M) return null;
       FC.head.parent.traverse((m) => { if (!m.isMesh) return; const mat = [].concat(m.material)[0];
