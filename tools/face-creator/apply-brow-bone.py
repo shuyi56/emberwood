@@ -27,7 +27,7 @@ s = pat.sub(lambda m: new, s)
 # overlap where the factors blend), so the head's factor is raised by 5/4.4 and the tail's lowered by 6.5/7.8.
 # The count: at the old count the longer hairs cover the brow three times over and the body reads as one dark band.
 # EXPERIMENTAL: 0.65 of the page's count (about 620 hairs a brow); no source here gives a native brow's hairs per cm2.
-DEF = ("var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 8, count: 0.65 };      // (apply-brow-bone.py: real hair lengths, "
+DEF = ("var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 8, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, "
        "and the angle the hairs leave the skin)\n"
        "function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.45, -0.25, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }\n")
 A = 'var BROWT = {'; assert s.count(A) == 1
@@ -50,4 +50,28 @@ if F1 not in s:
 D0 = "dmin = 0.022 / Math.sqrt(P.browDensity), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;\n    while (tries < 60000 && roots.length < 1400 * P.browDensity) {"
 D1 = "dmin = 0.022 / Math.sqrt(P.browDensity * BROW_REAL.count), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;\n    while (tries < 60000 && roots.length < 1400 * P.browDensity * BROW_REAL.count) {"
 if D1 not in s: assert s.count(D0) == 1, 'brow root count lines'; s = s.replace(D0, D1)
+# each hair keeps its own row. flow(u, dz) gives the herringbone's direction from where a hair is now, so a lower-row
+# hair climbing into the upper rows was turned down, and an upper-row hair falling into the lower rows was turned up:
+# the meeting line was a sink every long hair ran into and along, and the brow piled 2 to 5 times its edge cover into
+# one dark line along its middle (John 2026-12-14: "Fix the line in the middle"; the coverage profile in
+# docs/faces/brow-study.md). The rows are locks (brow_locks.py, PMC5561712: upper rows down and out, lower rows up and
+# out, meeting in a ridge, never blended across it): the hair reads its direction at its root's height over the brow's
+# middle line, carried along it, so the tangent, the head and the tail still change along the brow.
+W0 = "        var t = (k + 1) / steps, a = flow(u, z) + jit, e = 0.01;\n"
+# Second pass, measured: rows kept, the tips still met in the middle (tips 0.4 to 0.6 of the brow's height, cover 2 to 4
+# times the edges'), and curling the hairs along the brow (tried at 0.6) did not move them. The cause is the lengths
+# against the brow's width: the page's row angles (+24 deg lower, -16 deg upper, off the brow's line) were set for 2.7 mm
+# hairs, which travel 1.0 and 0.6 mm across a 6.8 mm brow; at 8.7 mm the same angles travel 2.5 and 1.9 mm and every
+# row ends on the middle. A real body is 1.3 cm high in women (Kashkouli 2017; Gupta 2017) and takes those angles; this
+# brow is about half that (the creator's own width, kept). So the rows' angles are scaled to keep the page's measured
+# travel across the brow: sin a' = sin a x 2.7 / 8 (factor BROW_REAL.row, 0.34), which kept its cover flat (before:
+# tips spread 0.2 to 0.9). The head's upright hairs keep their angle.
+W1 = "        var t = (k + 1) / steps, a = flow(u, browCentre(u)[0] + ROW) + jit, e = 0.01;      /* the root's row (apply-brow-bone.py) */\n"
+R0 = "var body = tang + 0.419 * sm(0.2, -0.9, side) - 0.279 * sm(-0.1, 0.9, side),"
+R1 = "var body = tang + BROW_REAL.row * (0.419 * sm(0.2, -0.9, side) - 0.279 * sm(-0.1, 0.9, side)),"
+if R1 not in s: assert s.count(R0) == 1, 'brow row angles'; s = s.replace(R0, R1)
+V0 = "      var steps = 8, u = u0, z = z0, p = px(u, z),"
+V1 = "      var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z),"
+if W1 not in s:
+    assert s.count(W0) == 1 and s.count(V0) == 1, 'brow hair walk lines'; s = s.replace(W0, W1).replace(V0, V1)
 open(f, 'w').write(s); print('applied')

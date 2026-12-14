@@ -70,7 +70,16 @@ to look, not the brow.
 - Lie: "eyebrows placed at the slightest elevated angle grow out like canopies and look unacceptable" (PMC8719974);
   "almost as flat as possible" (PMC5561712). Each strand leaves the skin at 8 deg and bends back to it on one circular
   arc over its own length (EXPERIMENTAL: no source gives a number).
-- Direction is the page's own (head upright, herringbone body, tail out), which already matched PMC5561712.
+- Direction is the page's own (head upright, herringbone body, tail out), which already matched PMC5561712, with two
+  changes after John's "Fix the line in the middle" (a dark line along the brow's middle). Measured: hair cover across
+  the brow peaked 2 to 4 times its edges at the rows' meeting line, and every tip ended at 0.4 to 0.6 of the brow's
+  height. (1) Each hair keeps its root's row (rows as locks, as `brow_locks.py`): the field had turned hairs crossing
+  the meeting line into it. That alone did not move the tips, and neither did curling the hairs along the brow (tried,
+  dropped). (2) The cause was the length against the width: the row angles (+24 / -16 deg off the brow's line) were set
+  for 2.7 mm hairs that cross 1.0 and 0.6 mm of a 6.8 mm brow; at 8.7 mm they cross 2.5 and 1.9 mm and all end on the
+  middle. A real body is about 1.3 cm high and takes those angles; this brow (the creator's width, kept) is half that.
+  So the angles are scaled to keep the page's measured travel: sin a' = sin a x 2.7 / 8 (`BROW_REAL.row`). Cover is
+  flat again (peak to plateau about 1.1 to 1.3, as before the lengths changed).
 - Count: EXPERIMENTAL 0.65 of the page's (about 640 a brow). At the old count the longer hairs covered the brow three
   times over and the body read as one dark band. No source found gives a native brow's hairs per cm2.
 
@@ -119,4 +128,6 @@ guides; a pigment layer would be Kubelka-Munk (Pang et al. 2025, arXiv 2507.0733
   on the old one (the brow's here) went stale silently. Re-run the solver on the new head, do not carry the numbers.
 - "Flat" was a placement fault before it was a hair fault: no hair model reads as volume on a surface that does not
   turn under it. Cut sections through bone, skin and hair first.
+- A row angle is set for a hair length and a brow width: change the length and the rows' tips move. Check the cover
+  profile across the brow (where the tips end) after any change to length, width or angle.
 - Measure the anchor rules against the bone they assume: Kashkouli's "3 mm at the apex" assumes a level rim.

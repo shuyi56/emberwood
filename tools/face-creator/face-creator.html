@@ -3011,7 +3011,7 @@ function lipFamily() {
 }
 
 /* ---- the brows (brow_image): Poisson-disk roots, hairs that follow the brow's growth, a powder under them ---- */
-var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 8, count: 0.65 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
+var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 8, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
 function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.45, -0.25, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
 /* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.74096,0.76193,0.77920,0.79587,0.81594,0.83965,0.86251,0.87994,0.89120,0.89860,0.90415,0.90876,0.91222,0.91479,0.91604,0.91491,0.91113,0.90625,0.90227,0.89943,0.89583,0.88974,0.88100,0.87066,0.86026,0.85088,0.84239,0.83392,0.82449,0.81311,0.79948,0.78462,0.76959,0.75280,0.72566] };      // (the brows on the orbital bone: brow_place.py on our measured skull, apply-brow-bone.py; Kashkouli 2017 (PMC5587258): head 0.75 mm over the rim, apex 3 mm at x 42, tail end 1.5 mm over the head)
 function browCentre(u) {
@@ -3059,7 +3059,7 @@ function paintBrows(eyes) {
     function slope(u) { var e = 0.02; return (browCentre(u + e)[0] - browCentre(u - e)[0]) / (2 * e); }
     function flow(u, dz) {
       var cr = browCentre(u), ub = u * Kb, tang = Math.atan(slope(u)), side = (dz - (cr[0] + 0.15 * cr[1])) / Math.max(cr[1], 1e-3);
-      var body = tang + 0.419 * sm(0.2, -0.9, side) - 0.279 * sm(-0.1, 0.9, side), head = (62 - 12 * sm(-0.7, -0.35, ub)) * Math.PI / 180;
+      var body = tang + BROW_REAL.row * (0.419 * sm(0.2, -0.9, side) - 0.279 * sm(-0.1, 0.9, side)), head = (62 - 12 * sm(-0.7, -0.35, ub)) * Math.PI / 180;
       var w = sm(-0.3, -0.55, ub), tail = sm(0.7, 1.0, ub / P.browLen), a = body * (1 - w) + head * w;
       return a * (1 - tail) + tang * tail;
     }
@@ -3070,10 +3070,10 @@ function paintBrows(eyes) {
       var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1) * browRealLen(ub);      /* real lengths (apply-brow-bone.py) */
       var wid = 0.0078 * (1 - 0.35 * sm(0.65, 1.08, ub / P.browLen)) * RX * PXU * 1.25;
       var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.75, -0.35, ub));
-      var steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5);
+      var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5);
       var REC = [[E.x + s * u * RX, E.ez + z + u * RX * P.tilt, 0, 0, 0, 0]];      /* strands (apply-strands.py) */
       for (var k = 0; k < steps; k++) {
-        var t = (k + 1) / steps, a = flow(u, z) + jit, e = 0.01;
+        var t = (k + 1) / steps, a = flow(u, browCentre(u)[0] + ROW) + jit, e = 0.01;      /* the root's row (apply-brow-bone.py) */
         var pu = (noise2(u * 6, (z + e) * 6, 101) - noise2(u * 6, (z - e) * 6, 101)) / (2 * e), pz = -(noise2((u + e) * 6, z * 6, 101) - noise2((u - e) * 6, z * 6, 101)) / (2 * e);
         var du = Math.cos(a) + 0.01 * pu * t, dv = Math.sin(a) + 0.01 * pz * t, nn = Math.hypot(du, dv) || 1;
         u += du / nn * length / steps; z += dv / nn * length / steps;
