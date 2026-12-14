@@ -9,7 +9,7 @@
   const QUICK = location.hash === '#quick', SECONDS = QUICK ? 1 : 6, MAX_FRAMES = QUICK ? 3 : 150, WARM_MS = 700, WARM_MIN = 2, SYNC_DRAWS = QUICK ? 2 : 8, STEP_DEG = 3;
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:99999;background:#fffdf8;border:1px solid #b9a98f;border-radius:10px;padding:12px 14px;font:14px/1.45 -apple-system,system-ui,sans-serif;color:#2a2420;box-shadow:0 4px 18px rgba(0,0,0,.25);max-height:70vh;overflow:auto';
-  box.innerHTML = '<b>Hair GPU test</b> <span id="gb-status">waiting for the page…</span><pre id="gb-out" style="white-space:pre-wrap;font:12px/1.4 ui-monospace,Menlo,monospace;margin:8px 0;user-select:text;-webkit-user-select:text"></pre>' +
+  box.innerHTML = '<b>Hair GPU test</b> <span id="gb-status">waiting for the page...</span><pre id="gb-out" style="white-space:pre-wrap;font:12px/1.4 ui-monospace,Menlo,monospace;margin:8px 0;user-select:text;-webkit-user-select:text"></pre>' +
     '<button id="gb-copy" type="button" disabled style="font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #8c4a3c;background:#a8574a;color:#fff">Copy results</button> ' +
     '<button id="gb-again" type="button" disabled style="font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #b9a98f;background:#fff">Run again</button> ' +
     '<button id="gb-hide" type="button" style="font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #b9a98f;background:#fff">Hide</button> <span id="gb-copied"></span>';
@@ -49,7 +49,7 @@
   // one way of drawing, timed while the head turns
   async function phase(name, setup) {
     const fc = window.__fc, hf = window.__hairFidelity, R = fc.renderer, gl = R.getContext();
-    status('timing: ' + name + '…'); setup(); await sleep(400);
+    status('timing: ' + name + '...'); setup(); await sleep(400);
     let az = 30; const turn = () => { az += STEP_DEG; fc.VIEWS._bench = { az: az, el: 5, dist: 44, ty: 0.15 }; fc.setView('_bench', true); if (hf.oitWhileMoving) hf.oitWhileMoving(true); };
     const gaps = []; let last = 0, n = 0; const t0 = performance.now();
     // (the first frames of a pass compile its shaders: leave out the first 0.7 s of frames, and at least 2)
@@ -58,16 +58,16 @@
     const px = new Uint8Array(4), draws = [];
     for (let i = 0; i < SYNC_DRAWS && (i < 2 || performance.now() - t0 < 6 * SECONDS * 1000); i++) {
       turn(); const a = performance.now(); R.render(sc, fc.camera); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); draws.push(performance.now() - a); }
-    const tri = R.info.render.triangles;
+    R.info.autoReset = false; R.info.reset(); turn(); R.render(sc, fc.camera); const tri = R.info.render.triangles; R.info.autoReset = true;   // (all of one draw's passes: the last pass alone is the full-screen blend)
     say(name + ': ' + (gaps.length ? (1000 / med(gaps)).toFixed(1) + ' fps (median frame ' + med(gaps).toFixed(1) + ' ms, slowest 5% ' + pct(gaps, 0.95).toFixed(1) + ' ms, ' + gaps.length + ' frames)' : 'too few frames to time') +
-      '; one finished draw ' + med(draws).toFixed(1) + ' ms' + (draws.length > 2 ? ' (first ' + draws[0].toFixed(1) + ')' : '') + '; ' + tri.toLocaleString() + ' triangles in the last pass');
+      '; one finished draw ' + med(draws).toFixed(1) + ' ms' + (draws.length > 2 ? ' (first ' + draws[0].toFixed(1) + ')' : '') + '; ' + tri.toLocaleString() + ' triangles in one draw');
   }
   async function run() {
     $('gb-copy').disabled = $('gb-again').disabled = true; lines = []; $('gb-copied').textContent = '';
     const fc = window.__fc, hf = window.__hairFidelity;
     try {
       device(); await webgpu();
-      status('building the ponytail groom…');
+      status('building the ponytail groom...');
       fc.P.hairStyle = 'ponytail'; const h = document.getElementById('sel-hair'); if (h) h.value = 'ponytail'; fc.update(); hf.set('strands');
       const t0 = performance.now();
       while (!(hf.built.ponytail && document.getElementById('busy').hidden)) { await sleep(100); if (performance.now() - t0 > 120000) throw new Error('the groom did not build in 2 minutes'); }
