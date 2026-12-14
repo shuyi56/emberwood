@@ -82,7 +82,12 @@ st = 2; ax3.plot_surface(XX[::st, ::st], YY[::st, ::st], E * Z[::st, ::st], face
 ax3.contour(XX, YY, E * Z, levels=E * np.arange(-12, 1, 1.0), colors='sienna', linewidths=0.4, zorder=2)
 ax3.plot(xs, rim(xs), E * zat(np.c_[xs, rim(xs)]) + 0.2, 'r-', lw=2, zorder=3)
 for H in hairs: ax3.plot(H[:, 0], H[:, 1], E * zat(H) + 0.3, color='#1a0e08', lw=0.7, zorder=4)
-ax3.view_init(elev=38, azim=-60); ax3.set_box_aspect((66, 46, 30)); ax3.set_title('The mountain (height x2): the crest in red, the field carried over it')
+# the bones under the terrain, placed from the skull's measurements (Howells' women, blender/face/skull_landmarks.py):
+# dacryon at half of DKB (21.1 mm) from the midline, the orbit OBB (38.8) wide, frontomalare at half of FMB (94.8);
+# the supraorbital notch at the junction of the margin's medial and middle thirds (Gray's Anatomy)
+DK, OB, FM = 21.1 / 2, 38.8, 94.8 / 2
+ax3.plot(xs, margin(xs), E * zat(np.c_[xs, margin(xs)]) + 0.2, 'b--', lw=1.4, zorder=3)
+ax3.view_init(elev=40, azim=-68); ax3.set_box_aspect((66, 46, 30)); ax3.set_title('The mountain (height x2): the crest in red, the field carried over it')
 ax3.set_xlabel('mm from the midline'); ax3.set_ylabel('mm up'); ax3.set_zlabel('forward x2')
 # 3. cross sections at the canthus, the limbus and the lateral canthus
 ax2 = fig.add_subplot(2, 2, 3)
@@ -105,3 +110,31 @@ for xx in (14, 35, 44):
     j = np.argmin(abs(x - xx)); col = tilt[:, j]; below = y < rim(xx) + 0.5
     y30 = y[below][np.argmin(abs(col[below] - 30))]; y60 = y[below][np.argmin(abs(col[below] - 60))]
     print(f'x {xx}: crest {rim(xx):.1f}, brow {low(xx):.1f}-{top(xx):.1f}, 30deg at {y30:.1f}, 60deg at {y60:.1f}, turn {y30 - y60:.1f} mm')
+
+# 2. the large mountain with the bones it traces, labelled
+notch_x = DK + OB / 3
+tl = np.array([[FM, margin(FM) + 1.5], [FM + 3, margin(FM) + 9], [FM + 7, margin(FM) + 18], [FM + 11, margin(FM) + 27]])      # the temporal line, from the zygomatic process up and back (EXPERIMENTAL path)
+fig2 = plt.figure(figsize=(16, 11)); ax3 = fig2.add_subplot(111, projection='3d', computed_zorder=False)
+st = 2; ax3.plot_surface(XX[::st, ::st], YY[::st, ::st], E * Z[::st, ::st], facecolors=rgb[::st, ::st], rstride=1, cstride=1, linewidth=0, antialiased=False, shade=False, zorder=1)
+ax3.contour(XX, YY, E * Z, levels=E * np.arange(-12, 1, 1.0), colors='sienna', linewidths=0.4, zorder=2)
+ax3.plot(xs, rim(xs), E * zat(np.c_[xs, rim(xs)]) + 0.2, 'r-', lw=2.2, zorder=3)
+ax3.plot(xs, margin(xs), E * zat(np.c_[xs, margin(xs)]) + 0.2, 'b--', lw=1.8, zorder=3)
+ax3.plot(tl[:, 0], tl[:, 1], E * zat(tl) + 0.3, color='darkgreen', lw=2.2, zorder=5)
+for H in hairs: ax3.plot(H[:, 0], H[:, 1], E * zat(H) + 0.3, color='#1a0e08', lw=0.7, zorder=4)
+def lab3(x0, y0, txt, c, dz):
+    z0 = float(E * zat(np.array([[x0, y0]]))[0])
+    ax3.plot([x0], [y0], [z0 + 0.5], 'o', color=c, ms=6, zorder=6); ax3.plot([x0, x0], [y0, y0], [z0 + 0.5, z0 + dz], color=c, lw=1.0, zorder=6)
+    ax3.text(x0, y0, z0 + dz + 0.8, txt, color=c, fontsize=10, zorder=7, ha='center', bbox=dict(boxstyle='round,pad=0.25', fc='white', ec=c, alpha=0.9))
+lab3(10, 44, 'FRONTAL BONE\n(forehead plane)', 'k', 20)
+lab3(5, crest(5), 'GLABELLA', 'k', 22)
+lab3(20, crest(20) + 1.0, 'SUPERCILIARY ARCH\n(skin crest, red: inside the brow)', 'firebrick', 14)
+lab3(notch_x, margin(notch_x), 'SUPRAORBITAL NOTCH\n(medial third of the rim)', 'navy', 15)
+lab3(38, margin(38), 'SUPRAORBITAL MARGIN\n(the bony rim, blue dashes)', 'b', 6)
+lab3(FM, margin(FM), 'ZYGOMATIC PROCESS OF THE FRONTAL BONE\nthe frontozygomatic corner: the brow bends here', 'darkgreen', 24)
+lab3(tl[3, 0], tl[3, 1], 'TEMPORAL LINE\n(forehead plane meets temple)', 'darkgreen', 10)
+lab3(28, 6, 'ORBIT\n(the roof falls into the socket)', 'k', 4)
+lab3(67, 16, 'TEMPLE\n(temporal fossa)', 'k', 4)
+ax3.view_init(elev=42, azim=-72); ax3.set_box_aspect((66, 46, 26))
+ax3.set_xlabel('mm from the midline'); ax3.set_ylabel('mm above the medial canthi'); ax3.set_zlabel('forward x2')
+ax3.set_title('The idealized brow ridge as terrain, with the bones the brow traces (height x2). Red: skin crest; blue dashes: bony rim; green: temporal line; black: the brow field', fontsize=11)
+plt.tight_layout(); plt.savefig((sys.argv[1][:-4] if len(sys.argv) > 1 else 'ideal-ridge') + '-bones3d.png', dpi=95)
