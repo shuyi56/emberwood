@@ -37,7 +37,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 .hint{color:var(--mute);font-size:13px;margin:6px 0 0}
 #ease{width:100%;height:110px;display:block;background:var(--bg);border-radius:8px;border:1px solid var(--line)}
 </style></head><body>
-<header><h1>Lock curve tool</h1><p>The long outer locks' S-curve in 3D, eased segment by segment (r58: r54 extended, with a turn along the neck)</p></header>
+<header><h1>Lock curve tool</h1><p>The long outer locks' S-curve in 3D, eased segment by segment (r59: ends at the shoulder, sides out of phase)</p></header>
 <main>
 <div id="vp"><div id="load">Loading the mannequin…</div>
 <div class="cams"><button data-c="front">Front</button><button data-c="side">Side</button><button data-c="q">3/4</button><button data-c="back">Back</button><button data-c="top">Top</button></div></div>
@@ -51,7 +51,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 <div class="row"><span>skew ν</span><input type="range" id="nu" min="0.1" max="4" step="0.05"><span id="nuv"></span></div>
 <div class="row"><span>midpoint t₀</span><input type="range" id="t0" min="0.05" max="0.95" step="0.01"><span id="t0v"></span></div>
 <div class="btns"><button data-p="r58">r58 neck</button><button data-p="r54">r54</button><button data-p="r56">r56 sharper</button><button data-p="r57">r57 earlier</button><button id="add">Add point</button><button id="del">Remove point</button><button id="undo">Undo</button><button id="reset">Reset</button></div>
-<div><label class="ck"><input type="checkbox" id="pts" checked> show points</label><label class="ck"><input type="checkbox" id="ghost"> start ghost</label></div></section>
+<div class="row"><span>locks end z</span><input type="range" id="endz" min="-127" max="0" step="1" value="-60"><span id="endzv">-60</span></div><div class="row"><span>side phase</span><input type="range" id="phase" min="-20" max="20" step="0.5" value="6"><span id="phasev">6</span></div><div><label class="ck"><input type="checkbox" id="pts" checked> show points</label><label class="ck"><input type="checkbox" id="ghost"> start ghost</label></div></section>
 <section><h2>Export</h2><div class="btns"><button class="pri" id="copy">Copy settings</button></div><pre id="out"></pre></section>
 </div></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -59,7 +59,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 <script>
 {
 const $=id=>document.getElementById(id);
-let D, ringDef, ring, sel=1, hist=[];
+let D, ringDef, ring, sel=1, hist=[]; const opt={end:-60,phase:6};
 const PRE={r54:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[12,0.35,0.45],[8,0.3,0.35]]},r56:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]},
  r57:{z:[54.3,44.3,12.3,-37.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]}};
 const cp=o=>JSON.parse(JSON.stringify(o));
@@ -81,7 +81,11 @@ const segMat=new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacit
 const selMat=new THREE.LineBasicMaterial({color:0xc2552b});
 const lockGroup=new THREE.Group(), ghostGroup=new THREE.Group(), handleGroup=new THREE.Group(), guideGroup=new THREE.Group();
 scene.add(lockGroup,ghostGroup,handleGroup,guideGroup);
-function strandsNow(R){return D.strands.map(S=>S.map(([x,y,z])=>{const a=T(R,z),b=T(ringDef,z);const dx=(a===null||b===null)?0:a-b;const s=Math.sign(x)||1;return [x+s*dx,y,z]}))}
+// round 59 (John: "end there and add slight phase shift between sides"): the locks end at END_Z (between turns 4 and 5,
+// where he circled), and the character's left side (+x) runs its turns PHASE mm lower than the right, so the two
+// sides do not mirror exactly.
+function Ts(R,z,s){return T(R,s>0?z+opt.phase:z)}
+function strandsNow(R){return D.strands.map(S=>S.filter(p=>p[2]>=opt.end).map(([x,y,z])=>{const s=Math.sign(x)||1;const a=Ts(R,z,s),b=T(ringDef,z);const dx=(a===null||b===null)?0:a-b;return [x+s*dx,y,z]}))}
 function meanY(z,s){let n=0,t=0;for(const S of D.strands){if(Math.sign(S[0][0])!==s)continue;for(let i=1;i<S.length;i++){const a=S[i-1],b=S[i];if((a[2]-z)*(b[2]-z)<=0&&a[2]!==b[2]){const u=(z-a[2])/(b[2]-a[2]);t+=a[1]+u*(b[1]-a[1]);n++;break}}}return n?t/n:-40}
 function clear(g){while(g.children.length){const c=g.children.pop();c.geometry&&c.geometry.dispose()}}
 function tubes(g,S,mat,r){S.forEach(s=>{const c=new THREE.CatmullRomCurve3(s.map(toV));g.add(new THREE.Mesh(new THREE.TubeGeometry(c,s.length*2,r,6,false),mat))})}
@@ -90,15 +94,15 @@ function build(){
   clear(ghostGroup);if($('ghost').checked)tubes(ghostGroup,D.strands,ghostMat,0.35);
   clear(handleGroup);clear(guideGroup);
   if($('pts').checked){
-    ring.z.forEach((z,i)=>{for(const s of[1,-1]){const m=new THREE.Mesh(new THREE.SphereGeometry(s>0?3.2:2.2,16,12),new THREE.MeshBasicMaterial({color:s>0?0xc2552b:0xe09a7d}));m.position.copy(toV([s*ring.x[i],meanY(z,s)-6,z]));m.userData={i,s};handleGroup.add(m)}});
-    for(let i=1;i<ring.z.length;i++)for(const s of[1,-1]){const pts=[];for(let z=ring.z[i-1]-0.01;z>=ring.z[i];z-=1)pts.push(toV([s*T(ring,z),meanY(z,s)-6,z]));guideGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),i===sel?selMat:segMat))}}
+    ring.z.forEach((z,i)=>{for(const s of[1,-1]){const m=new THREE.Mesh(new THREE.SphereGeometry(s>0?3.2:2.2,16,12),new THREE.MeshBasicMaterial({color:s>0?0xc2552b:0xe09a7d}));m.position.copy(toV([s*ring.x[i],meanY(z,s)-6,s>0?z-opt.phase:z]));m.userData={i,s};handleGroup.add(m)}});
+    for(let i=1;i<ring.z.length;i++)for(const s of[1,-1]){const pts=[];for(let z=ring.z[i-1]-0.01;z>=ring.z[i];z-=1){const zz=s>0?z-opt.phase:z;if(zz>=opt.end)pts.push(toV([s*T(ring,z),meanY(zz,s)-6,zz]))};guideGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),i===sel?selMat:segMat))}}
   panel()}
 const ray=new THREE.Raycaster(), mouse=new THREE.Vector2(); let drag=null; const plane=new THREE.Plane();
 function pick(e){const r=R3.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mouse,cam)}
 R3.domElement.addEventListener('pointerdown',e=>{pick(e);const h=ray.intersectObjects(handleGroup.children)[0];if(!h)return;
   drag=h.object.userData;ctl.enabled=false;push();if(drag.i>0)sel=drag.i;const n=new THREE.Vector3();cam.getWorldDirection(n);plane.setFromNormalAndCoplanarPoint(n,h.object.position);R3.domElement.setPointerCapture(e.pointerId)});
 R3.domElement.addEventListener('pointermove',e=>{if(!drag)return;pick(e);const p=new THREE.Vector3();if(!ray.ray.intersectPlane(plane,p))return;
-  const i=drag.i;ring.x[i]=+Math.abs(p.x).toFixed(1);
+  const i=drag.i;ring.x[i]=+Math.abs(p.x).toFixed(1);if(drag.s>0)p.y+=opt.phase;
   if(i>0){const hi=ring.z[i-1]-2,lo=i+1<ring.z.length?ring.z[i+1]+2:-68;ring.z[i]=+Math.min(hi,Math.max(lo,p.y)).toFixed(1)}build()});
 R3.domElement.addEventListener('pointerup',()=>{drag=null;ctl.enabled=true});
 function panel(){
@@ -107,7 +111,7 @@ function panel(){
   $('segh').textContent=`Segment ${sel-1}→${sel}`;$('segname').textContent=`z ${ring.z[sel-1]} → ${ring.z[sel]} mm, |x| ${ring.x[sel-1]} → ${ring.x[sel]} mm`;
   const g=$('ease').getContext('2d'),w=300,h=110;g.clearRect(0,0,w,h);g.strokeStyle='#999';g.lineWidth=1;g.beginPath();g.moveTo(10,h-10);g.lineTo(w-10,h-10);g.moveTo(10,8);g.lineTo(10,h-10);g.stroke();
   g.strokeStyle='#c2552b';g.lineWidth=2.5;g.beginPath();for(let i=0;i<=100;i++){const t=i/100,X=10+t*(w-20),Y=h-10-rich(t,k,nu,t0)*(h-20);i?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();
-  $('out').textContent=JSON.stringify({base:'r58',applies:'front-view |x| of the 6 long outer locks a side below point 0, mirrored',ring},null,1);
+  $('out').textContent=JSON.stringify({base:'r59',applies:'front-view |x| of the 6 long outer locks a side below point 0; the +x side runs phase_mm lower; locks end at end_z_mm',end_z_mm:opt.end,phase_mm:opt.phase,ring},null,1);
   try{localStorage.setItem('lockcurve-ring3d-r58b',JSON.stringify(ring))}catch(_){}}
 function push(){hist.push(JSON.stringify(ring));if(hist.length>80)hist.shift()}
 for(const id of['k','nu','t0'])$(id).addEventListener('input',e=>{if(!e.target.dataset.p){push();e.target.dataset.p=1}ring.seg[sel-1][{k:0,nu:1,t0:2}[id]]=+e.target.value;build()});
@@ -120,7 +124,7 @@ $('add').addEventListener('click',()=>{push();const i=sel,z=+((ring.z[i-1]+ring.
 $('del').addEventListener('click',()=>{if(ring.z.length<=3||sel<1)return;push();ring.z.splice(sel,1);ring.x.splice(sel,1);ring.seg.splice(sel-1,1);sel=Math.min(sel,ring.z.length-1);build()});
 $('undo').addEventListener('click',()=>{if(hist.length){ring=JSON.parse(hist.pop());sel=Math.min(sel,ring.z.length-1);build()}});
 $('reset').addEventListener('click',()=>{push();ring=cp(ringDef);sel=1;build()});
-$('pts').addEventListener('change',build);$('ghost').addEventListener('change',build);
+$('pts').addEventListener('change',build);for(const [id,k] of [['endz','end'],['phase','phase']])$(id).addEventListener('input',e=>{opt[k]=+e.target.value;$(id+'v').textContent=e.target.value;build()});$('ghost').addEventListener('change',build);
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();$('undo').click()}});
 $('copy').addEventListener('click',async e=>{try{await navigator.clipboard.writeText($('out').textContent);e.target.textContent='Copied'}catch(_){e.target.textContent='Select the text below'}setTimeout(()=>e.target.textContent='Copy settings',1500)});
 async function get(u,kind){const r=await fetch(u);if(!r.ok)throw new Error(u);if(kind==='json')return r.json();const t=await r.text();const bin=atob(t.trim());const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a.buffer}
