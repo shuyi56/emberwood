@@ -186,3 +186,11 @@ Lessons:
   the same mean coverage, not from a sharper blend.
 - Take the reference from the stochastic path at 2x, on the page's own shading, when no Blender render of the same
   light is at hand.
+
+**Coverage and colour split (same day).** John on the pixel-wide strands: "coverage is worse on new hair but colour is
+better ... I want the old coverage with new color". Fewer, wider strands cover in lumps, so thin hair (hairline, the
+tail's edge) read wiry and patchy. Now what shows through is again the product of (1 - a) over every strand at its
+true width, and the level of detail only weights the colour (`OIT_LOD_MIX` 0.85 of the way from the true alpha to the
+kept-strand alpha). Ginger tail from the side: luma 0.168, saturation 0.61, strand contrast 0.22 (exact blend 0.10,
+strands owning their coverage 0.28). Lesson: a level of detail may choose what colours a pixel, but the covered
+share has to come from all the hair.

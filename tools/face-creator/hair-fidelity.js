@@ -286,14 +286,21 @@ const OIT_SETTLE_MS = 180;
 // Amazing Numbers in Biology 2006, table 4.2.2, via BioNumbers 101509; the groom draws about a sixth of that
 // width). Strands read again, but the outer lit hairs then hide the depth and the tail is pale once more (luma 0.265).
 // The switch is still there: window.__oitHairs.
-const OIT_LOD_PX = 1.0, OIT_LOD_SOFT = 0.3;
+// Coverage and colour split (John 2026-12-14, on the pixel-wide strands: "coverage is worse on new hair but colour is
+// better ... I want the old coverage with new color"). Fewer, wider strands cover a pixel in lumps: 14 hairs of 7%
+// leave 36% showing through evenly, one kept strand leaves a pixel 40% open and its neighbour fully open, and thin
+// hair (the hairline, the tail's edge) reads patchy. So what shows through is again the product of (1 - a) over every
+// strand at its true width, as the first coverage renderer had it, and the level of detail only weights the colour:
+// a fragment's colour weight is its true alpha mixed OIT_LOD_MIX of the way to its kept-strand alpha (STYLE: 0 is the
+// exact blend's colour, smooth; 1 leaves a pixel no kept strand crosses to the few true hairs in it).
+const OIT_LOD_PX = 1.0, OIT_LOD_SOFT = 0.3, OIT_LOD_MIX = 0.85;
 // The coverage renderer is drawn while the view moves too, now that it is one pass. If the frames come slower than
 // OIT_SLOW_MS while the view turns (median of 8; 100 ms: under about 10 frames a second direct manipulation stops
 // feeling continuous, Card, Robertson & Mackinlay 1991, "The information visualizer", the 0.1 s perceptual
 // processing constant), the page falls back to the one-pass path while moving, as before.
 const OIT_SLOW_MS = 100;
 const OIT = true, OIT_LAYER = 5, OIT_VOX_MM = 2.5, OIT_VOX_MAX = 160, OIT_STEPS = 16, OIT_GROW = 1.25;
-const OIT_U = { mode: { value: 0 }, tOp: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 }, tauK: { value: 1 }, hairs: { value: 1 }, lodPx: { value: 0 } };
+const OIT_U = { mode: { value: 0 }, tOp: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 }, tauK: { value: 1 }, hairs: { value: 1 }, lodPx: { value: 0 }, lodMix: { value: 0 } };
 // The density volume: extinction per unit length for a ray across the hair, sum of (width x length x cover) / voxel
 // volume. `cover` is the fuzz's mean across a strand, FUZZ_A x 2/3 (the fragment's alpha is its width share x that).
 // The strands are taken as square to the ray (a ribbon's projected area falls with the sine of the angle between
@@ -650,7 +657,7 @@ function buildStyle(asset, tone, creatorMat) {
   const hueGLSL = 'diffuseColor.rgb / max( max( diffuseColor.r, diffuseColor.g ), 0.001 )';
   const glintCol = look.glint_hue === undefined ? 'vec3( 1.0, 0.97, 0.92 )' : 'mix( vec3( 1.0 ), ' + hueGLSL + ', ' + look.glint_hue.toFixed(3) + ' )';
   const compile = cover => sh => {
-    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tVol = { value: vol.tex }; sh.uniforms.volMin = { value: vol.min }; sh.uniforms.volSize = { value: vol.size }; sh.uniforms.volVox = { value: vol.vox }; sh.uniforms.oitTauK = OIT_U.tauK; sh.uniforms.oitHairs = OIT_U.hairs; sh.uniforms.oitLodPx = OIT_U.lodPx; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.oitFlat = OIT_U.flat; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
+    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tVol = { value: vol.tex }; sh.uniforms.volMin = { value: vol.min }; sh.uniforms.volSize = { value: vol.size }; sh.uniforms.volVox = { value: vol.vox }; sh.uniforms.oitTauK = OIT_U.tauK; sh.uniforms.oitHairs = OIT_U.hairs; sh.uniforms.oitLodPx = OIT_U.lodPx; sh.uniforms.oitLodMix = OIT_U.lodMix; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.oitFlat = OIT_U.flat; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
     sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\nuniform float uOit;\nuniform float oitFlat;\nvarying float vTpx;\nuniform highp sampler3D tVol;\nuniform vec3 volMin;\nuniform vec3 volSize;\nuniform float volVox;\nuniform float oitTauK;\nvarying float vOitT;\nuniform float oitLodPx;\nvarying float vTe;\n' +
       'attribute float strandNC;\nvarying float vNC;\nattribute vec2 strandOcc;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nattribute vec4 strandLight;\nvarying vec4 vLight;\nvarying float vSide;\nattribute float strandArc;\nvarying float vArc;\nattribute float strandTier;\nvarying float vTier;\nvarying float vTip;\nattribute float strandIso;\nvarying float vIso;\nvarying float vThin;\n' +
       sh.vertexShader.replace('#include <project_vertex>', [
@@ -670,9 +677,7 @@ function buildStyle(asset, tone, creatorMat) {
         '  sd = normalize( mix( sd * ( dot( sd, sdn ) < 0.0 ? -1.0 : 1.0 ), sdn, skf ) ); sdl = mix( sdl, 1.0, skf ); }',
         'float wTrue = strandW * coverW * smoothstep( 0.0, ' + END_ON.toFixed(2) + ', sdl ), wPx = -mvPosition.z * pxWorld;',
         'vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 ); vTpx = wTrue / wPx; vTe = max( vTpx, oitLodPx );',
-        // (a strand the level of detail drops is drawn with no width: it costs no fragments)
-        'float oKeep = uOit > 0.5 && coverIn == 0.0 && vTpx * ' + (1 + 0.5 * OIT_LOD_SOFT).toFixed(3) + ' < vTe * fract( strandOcc.y * 7.137 + 0.618 ) ? 0.0 : 1.0;',
-        'mvPosition.xyz += sd * ( 0.5 * oKeep * ( uOit > 0.5 && coverIn == 0.0 ? ( vTe + 1.0 ) * wPx : max( wTrue, wPx ) ) * strandSide );',
+        'mvPosition.xyz += sd * ( 0.5 * ( uOit > 0.5 && coverIn == 0.0 ? ( vTe + 1.0 ) * wPx : max( wTrue, wPx ) ) * strandSide );',
         'gl_Position = projectionMatrix * mvPosition;',
         // (the light left between this point and the eye: the density volume marched toward the eye in the hair's own space)
         'vOitT = 1.0;',
@@ -683,8 +688,8 @@ function buildStyle(asset, tone, creatorMat) {
         '    oS += oDs; oDs *= ' + OIT_GROW.toFixed(3) + '; }',
         '  vOitT = exp( -oitTauK * oTau ); }'].join('\n'));
     const f = x => x.toFixed(3);
-    const dith = (keep, rnd) => '\t  if ( uOit < 0.5 ) { if ( ' + keep + ' < ' + rnd + ' ) discard; } else oA *= clamp( ' + keep + ', 0.0, 1.0 );\n';
-    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\nvarying float vTpx;\nuniform float uOit;\nuniform sampler2D tOp;\nuniform vec2 oitRes;\nuniform float oitNear;\nuniform float oitFar;\nvarying float vOitT;\nvarying float vTe;\nuniform float oitHairs;\nlayout( location = 1 ) out highp vec4 oitSum;\nuniform float oitTM;\nuniform float oitSolid;\nfloat oS2 = 0.0;\n#ifndef TONE_MAPPING\n' + THREE.ShaderChunk.tonemapping_pars_fragment + '\n#endif\nfloat oA = 1.0;\n' + sh.fragmentShader
+    const dith = (keep, rnd) => '\t  if ( uOit < 0.5 ) { if ( ' + keep + ' < ' + rnd + ' ) discard; } else { float oK = clamp( ' + keep + ', 0.0, 1.0 ); oA *= oK; oAL *= oK; }\n';
+    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\nvarying float vTpx;\nuniform float uOit;\nuniform sampler2D tOp;\nuniform vec2 oitRes;\nuniform float oitNear;\nuniform float oitFar;\nvarying float vOitT;\nvarying float vTe;\nuniform float oitHairs;\nuniform float oitLodMix;\nfloat oAL = 1.0;\nlayout( location = 1 ) out highp vec4 oitSum;\nuniform float oitTM;\nuniform float oitSolid;\nfloat oS2 = 0.0;\n#ifndef TONE_MAPPING\n' + THREE.ShaderChunk.tonemapping_pars_fragment + '\n#endif\nfloat oA = 1.0;\n' + sh.fragmentShader
       // each light by the hair's own transmittance toward it (the lights in the scene's order: key, rim, fill; the key
       // casts the only shadow, so it stays first), the ambient by the hair's averaged transmittance
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
@@ -699,8 +704,9 @@ function buildStyle(asset, tone, creatorMat) {
         // of side^2 there. Taken at the hair's centre alone, every hair was 1.5x as opaque (fuzz 0.9 against its mean
         // 0.6) and its highlight unfaded, and the tail read pale: 128,93,75 against 102,67,51.)
         '\t{ oS2 = vSide * vSide;\n' +
-        (cover ? '' : '\t  float oX = vSide * 0.5 * ( vTe + 1.0 ), oT = 0.5 * vTe;\n\t  if ( uOit > 0.5 ) { float oLo = max( oX - 0.5, -oT ), oHi = min( oX + 0.5, oT ); oA = clamp( oHi - oLo, 0.0, 1.0 );\n' +
-          '\t    float oP = vTpx / max( vTe, 1e-5 ); oA *= clamp( ( oP - fract( vStrandOcc.y * 7.137 + 0.618 ) ) / max( ' + OIT_LOD_SOFT.toFixed(3) + ' * oP, 1e-4 ) + 0.5, 0.0, 1.0 );\n' +
+        (cover ? '' : '\t  float oX = vSide * 0.5 * ( vTe + 1.0 ), oT = 0.5 * vTe;\n\t  if ( uOit > 0.5 ) { float oLo = max( oX - 0.5, -oT ), oHi = min( oX + 0.5, oT ); oAL = clamp( oHi - oLo, 0.0, 1.0 );\n' +
+          '\t    oA = clamp( min( oX + 0.5, 0.5 * vTpx ) - max( oX - 0.5, -0.5 * vTpx ), 0.0, 1.0 );\n' +
+          '\t    float oP = vTpx / max( vTe, 1e-5 ); oAL *= clamp( ( oP - fract( vStrandOcc.y * 7.137 + 0.618 ) ) / max( ' + OIT_LOD_SOFT.toFixed(3) + ' * oP, 1e-4 ) + 0.5, 0.0, 1.0 );\n' +
           '\t    float a = clamp( oLo / max( oT, 1e-5 ), -1.0, 1.0 ), b = clamp( oHi / max( oT, 1e-5 ), -1.0, 1.0 ); oS2 = b - a > 1e-4 ? ( b * b * b - a * a * a ) / ( 3.0 * ( b - a ) ) : a * a; }\n') +
         '\t  float fz = ' + FUZZ_A.toFixed(3) + ' * ( 1.0 - oS2 );\n' +
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
@@ -765,7 +771,7 @@ function buildStyle(asset, tone, creatorMat) {
         '\n\t{ vec2 oUv = gl_FragCoord.xy / oitRes; float oZ = vViewPosition.z;\n' +
         '\t  if ( uOit > 0.5 ) { if ( oZ > -perspectiveDepthToViewZ( texture2D( tOp, oUv ).r, oitNear, oitFar ) + 0.002 ) discard;\n' +
         '\t    gl_FragColor.rgb = oitTM < 0.5 ? gl_FragColor.rgb : oitTM < 1.5 ? ACESFilmicToneMapping( gl_FragColor.rgb ) : oitTM < 2.5 ? AgXToneMapping( gl_FragColor.rgb ) : gl_FragColor.rgb;\n' +
-        '\t    oA = 1.0 - pow( 1.0 - min( oA, 0.999 ), oitHairs ); float oW = oA * max( vOitT, 1e-4 ); gl_FragColor = vec4( gl_FragColor.rgb * oW, oA ); oitSum = vec4( oW, oW, oW, oA ); } }' + (A2C && look.subpixel && !cover ? '\n\t{ float hnA = fract( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y ) + 0.618 );' +
+        '\t    oA = 1.0 - pow( 1.0 - min( oA, 0.999 ), oitHairs ); float oW = mix( oA, oAL, oitLodMix ) * max( vOitT, 1e-4 ); gl_FragColor = vec4( gl_FragColor.rgb * oW, oA ); oitSum = vec4( oW, oW, oW, oA ); } }' + (A2C && look.subpixel && !cover ? '\n\t{ float hnA = fract( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y ) + 0.618 );' +
           '\n\t  gl_FragColor.a = clamp( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) + ( hnA - 0.5 ) / ' + A2C_SAMPLES.toFixed(1) + ', 0.0, 1.0 ); }' : ''));
   };
   // the tie, on the field's own tie point: a leather thong wound three times round the gathered hair (as the
@@ -1067,7 +1073,7 @@ function start(fc) {
       cam.layers.set(OIT_LAYER);
       OIT_U.tOp.value = T.op.depthTexture; OIT_U.res.value = [size.x, size.y];
       OIT_U.tm.value = R.toneMapping === THREE.ACESFilmicToneMapping ? 1 : R.toneMapping === THREE.AgXToneMapping ? 2 : 0; quad.material.toneMapped = !OIT_U.tm.value;
-      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.lodPx.value = window.__oitLodPx === undefined ? OIT_LOD_PX : window.__oitLodPx; OIT_U.hairs.value = window.__oitHairs || 1; OIT_U.tauK.value = OIT_U.hairs.value * (window.__oitTauK === undefined ? 1 : window.__oitTauK);
+      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.lodPx.value = window.__oitLodPx === undefined ? OIT_LOD_PX : window.__oitLodPx; OIT_U.lodMix.value = window.__oitLodMix === undefined ? OIT_LOD_MIX : window.__oitLodMix; OIT_U.hairs.value = window.__oitHairs || 1; OIT_U.tauK.value = OIT_U.hairs.value * (window.__oitTauK === undefined ? 1 : window.__oitTauK);
       const mats = [st.material, cv.material];
       setPass(mats, 1); OIT_U.mode.value = 1; R.setRenderTarget(T.acc); R.setClearColor(0x000000, 1); orig(sc, cam);   // 3. the strands, once
       OIT_U.mode.value = 0; setPass(mats, 0); cam.layers.mask = keep.lay;
