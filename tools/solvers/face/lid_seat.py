@@ -205,13 +205,14 @@ def place(an, pr):
     Ra = lambda i: ReA[i, js] * (1 - ws) + ReA[i, js + 1] * ws
     Rf = Ra(ia) * (1 - w[:, 0]) + Ra(ib) * w[:, 0]
     LIP = pr['lidLip']; half = 0.25 * np.pi * LIP; Lm = MARGIN - FILM - LIP + half; tL = pr['lidThick']
-    rf = np.maximum(0.5 * pr['foldThick'] * wu * tip, 1e-4)      # (the fold's roll: none on the lower lid or at the corners)
+    nz = 1 - sm(NOSE[0] - 30, NOSE[0], thf) * (1 - sm(NOSE[3], NOSE[3] + 30, thf))      # (the fold and the hollows run out toward the nose before the untouched zone's ease begins: a roll faded by blending positions crumples)
+    rf = np.maximum(0.5 * pr['foldThick'] * wu * tip * nz, 1e-4)      # (the fold's roll: none on the lower lid or at the corners)
     A1 = np.maximum(show + rf, LIP + 0.2); sg1 = A1 - LIP + half      # (the platform runs under the roll to the crease)
     # the roll's top, where the fold's front starts, and the region's end on the face, both in the slid meridian's plane
     bT = A1 / (r + MARGIN); RT = r + (Rf - r) * np.exp(-A1 / 1.5) + tL + 2 * rf; Tp, Tq = RT * np.cos(bT), RT * np.sin(bT); tTp, tTq = -np.sin(bT), np.cos(bT)
     El = E[ia] * (1 - w) + E[ib] * w; Ep, Eq = El[:, 0] * cd - El[:, 1] * sd, El[:, 0] * sd + El[:, 1] * cd; tEp, tEq = El[:, 2] * cd - El[:, 3] * sd, El[:, 2] * sd + El[:, 3] * cd
     chp, chq = Ep - Tp, Eq - Tq; Lc = np.hypot(chp, chq); a0 = W.mean(0); a0 /= np.linalg.norm(a0); ap, aq = W2 @ a0, G2 @ a0; dt = (ap * chp + aq * chq) / Lc; np_, nq = -(ap - dt * chp / Lc), -(aq - dt * chq / Lc)      # (the hollow goes into the orbit: the eye's axis reversed, less its part along the line. It is not a unit vector: where the line runs along the axis there is no hollow to make, and nothing flips)
-    D = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip) / 0.75
+    D = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip) * nz / 0.75
     B1p, B1q = Tp + 0.2 * Lc * tTp + np_ * D, Tq + 0.2 * Lc * tTq + nq * D; B2p, B2q = Ep - 0.35 * Lc * tEp + np_ * D, Eq - 0.35 * Lc * tEq + nq * D
     L3 = 0.5 * (Lc + np.hypot(B1p - Tp, B1q - Tq) + np.hypot(B2p - B1p, B2q - B1q) + np.hypot(Ep - B2p, Eq - B2q)); Lt = sg1 + np.pi * rf + L3
     onshelf, s0 = an['onshelf'], an['t']; sg = np.where(onshelf, -(1 - an['fsh']) * Lm, s0 * Lt / send); act = np.where(onshelf, True, s0 < send)

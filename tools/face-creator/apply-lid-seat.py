@@ -54,12 +54,12 @@ function lidSeatAdd(pos) {
       for (j = 0; j < 3; j++) { W2[j] = cd * W[j] - sd * G[j]; G2[j] = sd * W[j] + cd * G[j]; }
       var fs = Math.min(nS - 1 - 1e-6, Math.max(0, (-dl - SL[0]) / (SL[1] - SL[0]))), js = Math.floor(fs), ws = fs - js;
       var Ra = function (i) { return e.Rt[i * nS + js] * (1 - ws) + e.Rt[i * nS + js + 1] * ws; }, Rf = Ra(ia) * (1 - w) + Ra(ib) * w;
-      var rf = Math.max(0.5 * FOLDT * wu * tip, 1e-4), A1 = Math.max(show + rf, LIP + 0.2), sg1 = A1 - LIP + half;
+      var nz = 1 - sm(NOSE[0] - 30, NOSE[0], th) * (1 - sm(NOSE[3], NOSE[3] + 30, th)), rf = Math.max(0.5 * FOLDT * wu * tip * nz, 1e-4), A1 = Math.max(show + rf, LIP + 0.2), sg1 = A1 - LIP + half;
       var bT = A1 / (r + MARGIN), RT = r + (Rf - r) * Math.exp(-A1 / 1.5) + LIDT + 2 * rf, Tp = RT * Math.cos(bT), Tq = RT * Math.sin(bT), tTp = -Math.sin(bT), tTq = Math.cos(bT);
       var El = [0, 0, 0, 0]; for (j = 0; j < 4; j++) El[j] = e.Et[ia * 4 + j] * (1 - w) + e.Et[ib * 4 + j] * w;
       var Ep = El[0] * cd - El[1] * sd, Eq = El[0] * sd + El[1] * cd, tEp = El[2] * cd - El[3] * sd, tEq = El[2] * sd + El[3] * cd;
       var chp = Ep - Tp, chq = Eq - Tq, Lc = Math.hypot(chp, chq), ap = W2[0] * a0[0] + W2[1] * a0[1] + W2[2] * a0[2], aq = G2[0] * a0[0] + G2[1] * a0[1] + G2[2] * a0[2], dt = (ap * chp + aq * chq) / Lc, np_ = -(ap - dt * chp / Lc), nq = -(aq - dt * chq / Lc);
-      var D = (HLO + (HUP - HLO) * wu) * (0.4 + 0.6 * tip) / 0.75;
+      var D = (HLO + (HUP - HLO) * wu) * (0.4 + 0.6 * tip) * nz / 0.75;
       var B1p = Tp + 0.2 * Lc * tTp + np_ * D, B1q = Tq + 0.2 * Lc * tTq + nq * D, B2p = Ep - 0.35 * Lc * tEp + np_ * D, B2q = Eq - 0.35 * Lc * tEq + nq * D;
       var L3 = 0.5 * (Lc + Math.hypot(B1p - Tp, B1q - Tq) + Math.hypot(B2p - B1p, B2q - B1q) + Math.hypot(Ep - B2p, Eq - B2q)), Lt = sg1 + Math.PI * rf + L3;
       var sg = on ? -(1 - e.Fs[k]) * Lm : t * Lt / send, s1 = Math.min(sg, sg1), phi = Math.min(0.5 * Math.PI, Math.max(0, s1 / LIP + 0.25 * Math.PI));
