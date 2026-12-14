@@ -208,3 +208,4 @@ that runs the gauges, the queue's live copy runs from `/mnt/project-files/render
 - Numpy-only where it can be, so it runs outside Blender and in a test.
 - When a PR listed above lands, move its tool here with `git mv` in its own commit (so `git log --follow` keeps its
   history), leave a shim at the old path if anything imports it, and update its row.
+| Lid contour gauge | `tools/gauges/face/lid_contour_gauge.py` | eye opening outline against clinical lid-contour norms (MPLD per angle, peak, low point, tilt) |

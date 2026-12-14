@@ -695,3 +695,12 @@ the outer (Proko).
 
 **Run.** `python3 tools/gauges/face/mould_gauge.py GEO.json OUTDIR [--compare OLD.json]`: gauge.json and gauge.png
 (cuts with flags; the old head grey under the new). About 5 s.
+
+
+## Lid contour gauge (`face/lid_contour_gauge.py`)
+
+The eye opening's outline (`lid_seat.outline`) measured as oculoplastic surgeons measure lids: radial midpupil-to-lid
+distances every 15 degrees over MRD1, the upper lid's peak and the lower lid's lowest point across from the pupil,
+and the canthal tilt, against published norms (Br J Ophthalmol 2023 107:6; PMC12132956; PMC5330800; van den Bosch
+1999). `python3 tools/gauges/face/lid_contour_gauge.py OUT.png [k=v]` writes the sheet and OUT.json. The ends of the
+radial table (0-30 and 150-180 degrees) follow the corners, which come from van den Bosch; judge the shape on 45-135.

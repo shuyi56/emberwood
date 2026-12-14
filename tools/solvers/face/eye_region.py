@@ -76,6 +76,7 @@ PAD_MIN = 0.6        # mm (E): the least fullness that counts as a fat pad in th
 BEND_LEN = 3.0       # mm (E, derived): the length over which the skin rounds where it meets a mass, set to the thickness of what bends with it over the orbit: skin 0.85 + subcutaneous 0.81 + orbicularis 1.03 = 2.7 at the thinnest point, 3.7 to 4.6 toward the brow (ultrasound, 52 adults, PMC11748098). No measured bend radius for lid skin was found
 BROW_AHEAD = 10.0      # mm, the brow's soft tissue ahead of the cornea (Yaremchuk): 0.41 of the globe. The rim's first parameter
 CORNER_ROUND = 2.5      # degrees round the ring over which the outline's corners are rounded (E): a canthus is not a knife point, and a sharp one creases every row outside it
+CARUNCLE_RISE, CARUNCLE_RINGS = 1.9, 4      # mm (E: in the section cut through the inner corner the margins stand 1.9 mm over the lacus floor at the commissure; the mound comes up to them), rings
 SAC_FROM, SAC_TO, SAC_OFF = 80.0, 125.0, 0.1      # degrees off the eye's axis, mm off the ball (E): the fornix starts past the corners' wet points (about 72 degrees) so it never shows inside the opening
 NTH = 180
 sm = LS.sm
@@ -111,7 +112,7 @@ def columns(pr, r, cornea):
     rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)
-    lacus = cornea - pr['backNose'] - LACUS_BEHIND_CREST      # (ahead of the eyeball's centre)
+    lacus = cornea - pr['backNose'] - pr.get('lacusBack', LACUS_BEHIND_CREST)      # (ahead of the eyeball's centre)
     zc = -r + (lacus + r) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
     return dict(th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, a_en=a_en, a_ex=a_ex)
 
@@ -300,8 +301,20 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # the lacus: the inner corner's floor between the lids, behind the ball's edge
     nas = np.nonzero(-np.cos(th) * rho0 > 9.5)[0]
     if len(nas) > 2 and pr.get('stage', 2) >= 2:
-        order = nas[np.argsort((C['th'][nas] - C['a_en'] + 180) % 360)]; ctr = pv[order].mean(0) - ez * 0.3; ci = len(pv); pv = np.r_[pv, ctr[None]]
-        for a, b in zip(order[:-1], order[1:]): pf.append((ci, b, a))
+        # the caruncle fills it: a soft ovoid mound (5 mm high, 3 mm broad: Eye 2008, doi 10.1038/eye.2008.316), not a pit.
+        # A flat floor 0.3 mm behind the wet row sat 1.2-1.7 mm under the corner's margins (section cut), so the bake
+        # shadowed it and the corner read as a dark triangle. Rings from the wet row in to a centre raised CARUNCLE_RISE,
+        # in an elliptical cap (rise * sqrt(1 - t^2) at fraction t of the way out)
+        order = nas[np.argsort((C['th'][nas] - C['a_en'] + 180) % 360)]; B = pv[order]; ctr = B.mean(0)
+        prev = order; ts = np.linspace(1, 0, CARUNCLE_RINGS + 1)[1:]
+        for t_ in ts:
+            if t_ > 1e-9:
+                ring = ctr + t_ * (B - ctr) + ez * CARUNCLE_RISE * np.sqrt(1 - t_ * t_); ri = len(pv) + np.arange(len(order)); pv = np.r_[pv, ring]
+                for k in range(len(order) - 1): pf += [(prev[k], ri[k + 1], prev[k + 1]), (prev[k], ri[k], ri[k + 1])]
+                prev = ri
+            else:
+                ci = len(pv); pv = np.r_[pv, (ctr + ez * CARUNCLE_RISE)[None]]
+                for a, b in zip(prev[:-1], prev[1:]): pf.append((ci, b, a))
     # the head with the old region cut out, and the two edges stitched
     dv = V - c; rv = np.hypot(dv[:, 0], dv[:, 1]); tv = np.degrees(np.arctan2(dv[:, 1], side * dv[:, 0])) % 360
     rEv = np.interp(tv, np.r_[C['th'], 360.0], np.r_[rOut, rOut[0]]); inside = (rv < rEv + 0.8) & (dv[:, 2] > -24)

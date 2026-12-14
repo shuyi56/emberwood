@@ -70,7 +70,9 @@ FREE = dict(
     openW=(26.7, 24.9, 28.5, 'eye opening, corner to corner, mm: 26.7 +/- 1.8, women at 25 (van den Bosch 1999)'),
     enIn=(15.2, 13.9, 16.5, 'inner corner in from the pupil centre, mm: half of (eye spacing 61.1 less inner corner to inner corner 30.7 +/- 2.6, PMC9029890)'),
     enDown=(3.7, 2.6, 4.8, 'inner corner below the pupil centre, mm: 3.7 +/- 1.1 (van den Bosch 1999)'),
-    exUp=(1.9, 0.5, 3.3, 'outer corner above the inner corner, mm: 1.9 +/- 1.4 (van den Bosch 1999)'))
+    exUp=(1.9, 0.5, 3.3, 'outer corner above the inner corner, mm: 1.9 +/- 1.4 (van den Bosch 1999)'),
+    peakUp=(-0.35, -0.8, 2.7, 'upper lid peak across from the pupil, mm (temporal +): -0.35 +/- 0.45, European adults (Br J Ophthalmol 2023 107:6, Bezier curves; sign not stated, so read as over the pupil); women of an Asian population 1.67 +/- 1.02 temporal (PMC12132956), the upper bound'),
+    lowLo=(1.0, 0.0, 2.5, 'lower lid lowest point across from the pupil, mm (temporal +): slightly temporal of the pupil, at the inferior limbus (PMC5330800, no number given): 1.0 experimental'))
 MRD1, MRD2 = (4.0, 0.8), (5.4, 1.0)
 SLIDE = np.array([-3.0, -2.0, -1.0, 0.0, 1.0, 2.0])      # mm of arc out from the wet line at which the ball's radius is tabled (a lid slid toward the pupil rides up the cornea)
 REACH = 40.0      # mm round the ball that is read
@@ -79,12 +81,24 @@ Q = 1e-5      # page units per int16 step
 
 def outline(pr):
     """the eye opening's outline seen from the front, about the pupil centre (x toward the ear, y up, mm), as a table
-    (angle in degrees, rising; distance from the centre). Each lid's edge is a parabola between the two corners
-    (second-degree lid contours: Malbouisson 2000), through MRD1 over the pupil and MRD2 under it."""
+    (angle in degrees, rising; distance from the centre). Each lid's edge rises off the corner line by a cubic that is
+    zero at both corners, h = (1 - s^2)(A + B s) in s = -1 (inner) .. 1 (outer): through MRD1 over the pupil (MRD2
+    under it) with its extreme where the front view puts it, peakUp (lowLo) across from the pupil. B = 0 is the old
+    parabola between the corners (Malbouisson 2000), whose extreme fell at the corners' midpoint, 1 mm nasal of the
+    pupil for the upper lid and 3.9 mm nasal for the lower, where the measured lids have it over the pupil and just
+    temporal of it (lid contour gauge, tools/gauges/face/lid_contour_gauge.py). Cubic Bezier lids: Br J Ophthalmol
+    2023 107:6; PMC12132956."""
     xen, yen = -pr['enIn'], -pr['enDown']; xex, yex = xen + pr['openW'], yen + pr['exUp']; xm, hw = 0.5 * (xen + xex), 0.5 * pr['openW']; s0 = -xm / hw
-    yl = lambda q: yen + (yex - yen) * 0.5 * (q + 1); Hu, Hl = (pr['mrd1'] - yl(s0)) / (1 - s0 * s0), (pr['mrd2'] + yl(s0)) / (1 - s0 * s0)
+    yl = lambda q: yen + (yex - yen) * 0.5 * (q + 1); g = 0.5 * (yex - yen)      # (the corner line, and its slope per unit s)
+
+    def lid(target, top, xp):
+        # unknowns A, B: h(s0) = target off the corner line; d/ds (line + sign h) = 0 at sp
+        sp = (xp - xm) / hw; sg = 1.0 if top else -1.0
+        M = np.array([[1 - s0 * s0, (1 - s0 * s0) * s0], [-2 * sp, 1 - 3 * sp * sp]]); rhs = np.array([target, -sg * g])
+        A, B = np.linalg.solve(M, rhs); return lambda q: (1 - q * q) * (A + B * q)
+    hu = lid(pr['mrd1'] - yl(s0), True, pr.get('peakUp', xm)); hl = lid(pr['mrd2'] + yl(s0), False, pr.get('lowLo', xm))
     su, sl = np.linspace(1, -1, 65), np.linspace(-1, 1, 65)[1:]
-    x = np.r_[xm + hw * su, xm + hw * sl]; y = np.r_[yl(su) + Hu * (1 - su * su), yl(sl) - Hl * (1 - sl * sl)]
+    x = np.r_[xm + hw * su, xm + hw * sl]; y = np.r_[yl(su) + hu(su), yl(sl) - hl(sl)]
     return np.degrees(np.unwrap(np.arctan2(y, x))), np.hypot(x, y)
 
 
