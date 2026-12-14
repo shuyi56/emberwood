@@ -276,7 +276,8 @@ the fields align". For the laid locks of a `low_pony_bangs` stage file it reads 
 between each lock's last 20 mm and the pulled-back flow under it (in the head's tangent plane, the flow being the
 inverse-square mean of the 8 nearest under-layer tangents): tip p90 must be at most 15 degrees. The second is the bends
 over the last 30 mm: nodes under the 17.5 mm set bound are counted for a before and after, and any kink under 5 mm fails
-it. The third is the stagger, how far each tip ends from its 3 root neighbours' tips along its own direction: a median
+it. A curvature comb along each lock past its root (G2) gives the peak over the median and the spikes (local peaks
+over 3 x the median). The last is the stagger, how far each tip ends from its 3 root neighbours' tips along its own direction: a median
 under 6 mm is a weight line (Milady: point cutting breaks it). Run it before and after any cut or turn of a layer's ends.
 
     python3 tools/gauges/hair/layer_align.py LINES.npz [--json OUT.json]

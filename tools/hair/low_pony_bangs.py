@@ -1760,10 +1760,13 @@ def frdeclump_stage(src_npz, out, cache, quick):
 SILCUT_VIEWS = 24          # TOOL: views every 15 deg round the head
 SILCUT_TOL_MM = 2.0        # DERIVED: bridge_stage's 1 mm gap over the stack plus about one lock's thickness
 SILCUT_BIN_MM = 3.0        # TOOL: height bins of the outline
+SILCUT_POINT_MM = float(os.environ.get('LPB_SILCUT_POINT', 0))   # DRAFT: point cut into the outline (0: blunt, r31)
+SILCUT_SEED = 33
 
 
 def silcut_stage(src_npz, out, cache, quick):
     from scipy.ndimage import maximum_filter1d
+    from scipy.spatial import cKDTree
     Z = np.load(src_npz)
     X, n, laid = Z['P'].astype(float), Z['n'], Z['laid'].astype(bool)
     st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
@@ -1786,8 +1789,16 @@ def silcut_stage(src_npz, out, cache, quick):
                     first[i] = j
             views_hit[k] += len(np.unique(gid[outside]))
     lines = []; cut = []
+    rng = np.random.default_rng(SILCUT_SEED); tr_u = cKDTree(X[~laid[gid] & ~Z['front'].astype(bool)[gid]])
     for i in range(len(n)):
         L = X[st[i]:st[i + 1]]
+        if SILCUT_POINT_MM > 0 and laid[i] and tr_u.query(L[-1])[0] < LAYEREND_ON_MM * MM:
+            # the outline cut point-cut (round 33): each lock lying on the hair beneath ends a further 0 to
+            # SILCUT_POINT_MM short (Milady: point cutting a perimeter), so the outline does not leave a blunt line
+            s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            e_ = s_[first[i]] if first[i] >= 0 else s_[-1]
+            e_ = max(e_ - rng.uniform(0, SILCUT_POINT_MM) * MM, LAYEREND_MIN_MM * MM)
+            first[i] = min(int(np.searchsorted(s_, e_)), len(L) - 1) if e_ < s_[-1] else first[i]
         if first[i] >= 0:
             k = max(first[i], 3)
             cut.append(np.linalg.norm(np.diff(L[k:], axis=0), axis=1).sum() / MM)
@@ -1818,11 +1829,19 @@ def silcut_stage(src_npz, out, cache, quick):
 #     agree). The stretch is LAYEREND_MM or the turn's angle times LAYEREND_R_MM, whichever is longer, so no bend is
 #     tighter than LAYEREND_R_MM (between flow_smooth's set bound 17.5 mm and the free bending length 45 mm). Each node
 #     keeps its height off the skin (the keep-out field), so the lock stays one layer over the hair beneath.
-LAYEREND_STAGGER_MM = 20.0  # DRAFT: point cutting depth (Milady: cut into the ends; 0 to 20 mm here)
+LAYEREND_STAGGER_MM = float(os.environ.get('LPB_LAYEREND_STAGGER', 20.0))  # DRAFT: point cutting depth (Milady: cut into the ends)
 LAYEREND_MM = 20.0          # DRAFT: the end stretch turned into the flow beneath, at least
 LAYEREND_R_MM = 25.0        # DERIVED: the bend radius the turn keeps (> flow_smooth SET_R_MM 17.5)
 LAYEREND_MIN_MM = 30.0      # TOOL: a lock never staggered shorter than this
 LAYEREND_SEED = 32
+# Round 33 (John 2026-12-14, #520's temple: "how do you transfer over these kinks so they read as beautiful lines flowing
+# down the head", then "sure"). Round 32 packed a median 55 deg turn into the last 24 mm (radius near 25 mm) after a
+# straight diagonal: a hook, and the hooks stacked above the ear. With LPB_LAYEREND_WHOLE the same turn runs from the
+# root's lift to the tip: the direction is blended from the lock's own (the fringe's comb laid back) to the flow beneath
+# by a smoothstep of the arc, the blended field of Fu et al. 2007 read along each lock, so the curvature rises and falls
+# once along the lock (no spike: G2, the curvature comb) and a 55 deg turn over 80 mm bends at about 90 mm radius.
+LAYEREND_WHOLE = os.environ.get('LPB_LAYEREND_WHOLE', '0') == '1'
+LAYEREND_ROOT_MM = 6.0      # the root's lift kept as it is (BRIDGE_SMOOTH_MM)
 LAYEREND_ON_MM = 20.0       # TOOL: a tip with no pulled-back guide this near is hanging free, not lying on a layer
 LAYEREND_SMOOTH_MM = 6.0    # TOOL: the height correction smoothed along the strand (as BRIDGE_SMOOTH_MM)
 
@@ -1864,6 +1883,8 @@ def layerend_stage(src_npz, out, cache, quick):
         tip_t = tplane(SF.unit(L[-1] - L[-2]), L[-1]); f_t = flow(L[-1])
         th = float(np.arccos(np.clip((tip_t * f_t).sum(), -1, 1)))
         Lt = min(max(LAYEREND_MM * MM, th * LAYEREND_R_MM * MM), 0.6 * s[-1])
+        if LAYEREND_WHOLE:                               # round 33: the turn spread over the whole lock past its root
+            Lt = s[-1] - LAYEREND_ROOT_MM * MM
         j0 = int(np.searchsorted(s, s[-1] - Lt)); j0 = max(j0, 2)
         h0 = probe(L)[0]
         Y = L.copy(); seg = np.linalg.norm(np.diff(L, axis=0), axis=1)
