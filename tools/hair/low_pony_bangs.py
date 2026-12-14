@@ -2311,7 +2311,7 @@ def chincut_stage(src_npz, out, cache, quick, at='chin', inner_frac=0.0, inner_a
     zin = {i: zc for i in range(len(n))}; inner = []
     if inner_frac > 0:
         sdf = glob_sdf(cache); probe = tuck_heights(sdf)
-        z_in = face_break_height(X, n, front, laid) if inner_at == 'face' else chin_height()
+        z_in = face_break_height(X, n, front, laid) if inner_at == 'face' else (float(inner_at[1:]) * MM if inner_at.startswith('z') else chin_height())
         for sd in (-1, 1):
             hs = []
             for i in np.where(front | laid)[0]:
@@ -2337,11 +2337,119 @@ def chincut_stage(src_npz, out, cache, quick, at='chin', inner_frac=0.0, inner_a
     nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
     tips = np.array([l[-1, 2] for i, l in enumerate(lines) if front[i] or laid[i]]) / MM
     G = dict(at=at, cut_z_mm=round(zc / MM, 1), inner_locks=len(inner), inner_cut_z_mm=round(float(next(iter(zin[i] for i in inner), zc)) / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
-             side_tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), total_s=round(time.time() - t0, 1))
+             side_tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), inner=inner, total_s=round(time.time() - t0, 1))
     os.makedirs(out, exist_ok=True)
     json.dump(G, open(os.path.join(out, 'chincut.json'), 'w'), indent=1)
     keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
     np.savez_compressed(os.path.join(out, 'chincut-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
+# Round 39 (John 2026-12-14, #530: "make the sides longer hide the ears", "smooth curves so they follow the face
+# contours better", "only in the front view that is"). Measured on r36: the ear spans y -3 to 32 mm, z 70 to 130 mm
+# and reaches 84 mm out from the mid-plane; at z 110 mm the fringe falls at y -81 to -33 and the bridge locks at -32 to
+# -4, so the ear's back two thirds are bare; in front view the curtain hangs straight off the temple and stands up to
+# 20 mm off the cheek. Two moves on the side curtain's locks:
+#  1. over the ear (side view): the bridge and frame locks of a side are fanned back, in their front-to-back order,
+#     across EAR_COVER_Y at the ear's top, from the fringe's back edge to the ear's back edge, so the side has no gap and
+#     covers the ear (a bob's side is combed down over the ear; Milady ch. 16: the perimeter guide below the ear). The
+#     shift ramps in along each lock from its root to the ear's top by smootherstep, a rotation about the root, so the
+#     lock bends back at a slant (at most 35 mm over 60 to 90 mm of fall) and never turns horizontal;
+#  2. along the face (front view only): each node's target |x| is the head's outermost |x| beside it (skin and ears in
+#     a 2 mm slab at the node's y and z) plus CONTOUR_CLEAR_MM plus CONTOUR_HUG of its present stand-off. That target
+#     is then made smooth from the top down as hair hangs: an upper envelope (the target's Gaussian along the lock, never
+#     below the clearance, repeated), and below the widest point the curtain may lean in no faster than CONTOUR_LEAN
+#     (a hanging lock goes straight down off its last support, so it cannot follow the neck in under the jaw).
+#     Only x moves in this step, so the side view keeps step 1's paths.
+CONTOUR_EAR_TOP_MM = 130.0 # MEASURED: the ear's top
+EAR_COVER_Y = (-32.0, 30.0) # MEASURED: the fringe's back edge at z 110 (-33 mm) to the ear's back edge (32 mm) less 2
+CONTOUR_HUG = 0.5          # DRAFT: half the stand-off kept
+CONTOUR_CLEAR_MM = 3.0     # DRAFT: over the keep-out's 1.5 mm, a lock's own half-thickness
+CONTOUR_ENV_MM = 15.0      # DRAFT: the envelope's Gaussian along the lock (sigma)
+CONTOUR_FINAL_MM = 8.0     # DRAFT: the last smoothing of the move along the lock (sigma)
+CONTOUR_LEAN = 0.35        # DRAFT: inward lean per unit of fall below the widest point (about 19 deg off vertical)
+
+
+def contour_lines(X, n, front, laid, groups):
+    from scipy.ndimage import gaussian_filter1d, maximum_filter
+    import gzip
+    st = np.r_[0, np.cumsum(n)]
+    V, _ = load_skin(-0.5)
+    H = json.load(gzip.open(EAR_HEAD)); E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in H['ears']])
+    S = np.r_[V, E]
+    gy = np.arange(-0.6, 0.4, 2 * MM); gz = np.arange(-0.3, 0.9, 2 * MM)
+    surf = {}
+    for sd in (-1, 1):
+        m = S[:, 0] * sd > 0; iy = ((S[m, 1] - gy[0]) / (2 * MM)).astype(int); iz = ((S[m, 2] - gz[0]) / (2 * MM)).astype(int)
+        ok = (iy >= 0) & (iy < len(gy)) & (iz >= 0) & (iz < len(gz))
+        A = np.zeros((len(gy), len(gz))); np.maximum.at(A, (iy[ok], iz[ok]), np.abs(S[m, 0][ok]))
+        surf[sd] = maximum_filter(A, size=3)
+    def sx(sd, y, z):
+        iy = np.clip(((y - gy[0]) / (2 * MM)).astype(int), 0, len(gy) - 1); iz = np.clip(((z - gz[0]) / (2 * MM)).astype(int), 0, len(gz) - 1)
+        return surf[sd][iy, iz]
+    arc = lambda L: np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+    ztop = CONTOUR_EAR_TOP_MM * MM
+    Y = X.copy()
+    for sd in (-1, 1):
+        cover = [i for i in range(len(n)) if groups[i] in (4, 5, 6, 7) and np.sign(X[st[i], 0]) == sd]
+        def y_at(i, z):
+            L = X[st[i]:st[i + 1]]; j = np.where((L[:-1, 2] >= z) & (L[1:, 2] < z))[0]
+            return L[j[0], 1] if len(j) else np.nan
+        yr = np.array([y_at(i, ztop) for i in cover]); okc = np.isfinite(yr)
+        order = [cover[k] for k in np.argsort(yr) if okc[k]]
+        for r, i in enumerate(order):
+            L = X[st[i]:st[i + 1]]; s = arc(L)
+            ty = (EAR_COVER_Y[0] + (EAR_COVER_Y[1] - EAR_COVER_Y[0]) * (r + 0.5) / len(order)) * MM
+            k = np.where(L[:, 2] < ztop)[0][0]
+            u = np.clip(s / max(s[k], 1e-6), 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+            Y[st[i]:st[i + 1], 1] = L[:, 1] + w * (ty - L[k, 1])
+        for i in [i for i in range(len(n)) if groups[i] > 0 and np.sign(X[st[i], 0]) == sd]:
+            L = Y[st[i]:st[i + 1]].copy(); s = arc(L)
+            seg = max(float(np.median(np.diff(s))), 1e-9)
+            floor = sx(sd, L[:, 1], L[:, 2]) + CONTOUR_CLEAR_MM * MM
+            ax = np.abs(L[:, 0])
+            t = floor + np.maximum(ax - floor, 0) * CONTOUR_HUG
+            # the root's own stand-off is kept at the root and eased into the target over the first 40 mm
+            u = np.clip(s / (40 * MM), 0, 1); w = u * u * (3 - 2 * u)
+            t = ax + w * (t - ax)
+            e = t.copy()
+            for _ in range(12):
+                e = np.maximum(gaussian_filter1d(e, CONTOUR_ENV_MM * MM / seg, mode='nearest'), floor * (w > 0.99) + t * (w <= 0.99))
+            kmax = int(np.argmax(np.where(L[:, 2] > 60 * MM, e, -1)))
+            for k in range(kmax + 1, len(e)):
+                dz = max(L[k - 1, 2] - L[k, 2], 0.0)
+                e[k] = max(e[k], e[k - 1] - CONTOUR_LEAN * dz, floor[k])
+            e = np.maximum(gaussian_filter1d(e, CONTOUR_FINAL_MM * MM / seg, mode='nearest'), floor)
+            e = ax + w * (e - ax)          # the root and its first 40 mm keep their place
+            L[:, 0] = sd * e
+            # the whole move (fan and hug) smoothed along the lock once more, so neither leaves a corner
+            D = gaussian_filter1d(L - X[st[i]:st[i + 1]], CONTOUR_FINAL_MM * MM / seg, axis=0, mode='nearest')
+            D[0] = 0
+            Q = X[st[i]:st[i + 1]] + D; sq = arc(Q); s0 = arc(X[st[i]:st[i + 1]])
+            Qr = np.stack([np.interp(np.minimum(s0, sq[-1]), sq, Q[:, c]) for c in range(3)], 1)
+            ex = s0 > sq[-1]
+            if ex.any():
+                Qr[ex] = Q[-1] + np.outer(s0[ex] - sq[-1], SF.unit((Q[-1] - Q[-2])[None])[0])
+            Y[st[i]:st[i + 1]] = Qr
+    return Y
+
+
+def contour_stage(src_npz, out, cache, quick, groups_npy):
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    groups = np.load(groups_npy)
+    sdf = glob_sdf(cache)
+    Y = contour_lines(X, n, front, laid, groups)
+    st = np.r_[0, np.cumsum(n)]
+    LL = keep_out([Y[st[i]:st[i + 1]] for i in range(len(n))], list(np.where(groups > 0)[0]), sdf, iters=4)
+    P = np.concatenate(LL)
+    G = dict(locks=int((groups > 0).sum()), moved_mm_p50_p90_max=np.round(np.percentile(np.linalg.norm(P - X, axis=1)[np.repeat(groups > 0, n)] / MM, [50, 90, 100]), 1).tolist(),
+             total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'contour.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'contour-lines.npz'), P=P.astype(np.float32), n=n, **keep)
     print(json.dumps(G, indent=1))
 
 
@@ -3680,6 +3788,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'contour':                 # LINES.npz OUT --stage contour --groups G.npy (side over the ears, along the face)
+        return contour_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick, a[a.index('--groups') + 1])
     if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
         return chincut_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick,
                              a[a.index('--at') + 1] if '--at' in a else 'chin',
