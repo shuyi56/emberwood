@@ -37,7 +37,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 .hint{color:var(--mute);font-size:13px;margin:6px 0 0}
 #ease{width:100%;height:110px;display:block;background:var(--bg);border-radius:8px;border:1px solid var(--line)}
 </style></head><body>
-<header><h1>Lock curve tool</h1><p>The long outer locks' S-curve in 3D, eased segment by segment (r54 base)</p></header>
+<header><h1>Lock curve tool</h1><p>The long outer locks' S-curve in 3D, eased segment by segment (r58: r54 extended, with a turn along the neck)</p></header>
 <main>
 <div id="vp"><div id="load">Loading the mannequin…</div>
 <div class="cams"><button data-c="front">Front</button><button data-c="side">Side</button><button data-c="q">3/4</button><button data-c="back">Back</button><button data-c="top">Top</button></div></div>
@@ -50,8 +50,8 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 <div class="row"><span>steepness k</span><input type="range" id="k" min="1" max="30" step="0.5"><span id="kv"></span></div>
 <div class="row"><span>skew ν</span><input type="range" id="nu" min="0.1" max="4" step="0.05"><span id="nuv"></span></div>
 <div class="row"><span>midpoint t₀</span><input type="range" id="t0" min="0.05" max="0.95" step="0.01"><span id="t0v"></span></div>
-<div class="btns"><button data-p="r54">r54</button><button data-p="r56">r56 sharper</button><button data-p="r57">r57 earlier</button><button id="add">Add point</button><button id="del">Remove point</button><button id="undo">Undo</button><button id="reset">Reset</button></div>
-<div><label class="ck"><input type="checkbox" id="pts" checked> show points</label><label class="ck"><input type="checkbox" id="ghost"> r54 ghost</label></div></section>
+<div class="btns"><button data-p="r58">r58 neck</button><button data-p="r54">r54</button><button data-p="r56">r56 sharper</button><button data-p="r57">r57 earlier</button><button id="add">Add point</button><button id="del">Remove point</button><button id="undo">Undo</button><button id="reset">Reset</button></div>
+<div><label class="ck"><input type="checkbox" id="pts" checked> show points</label><label class="ck"><input type="checkbox" id="ghost"> start ghost</label></div></section>
 <section><h2>Export</h2><div class="btns"><button class="pri" id="copy">Copy settings</button></div><pre id="out"></pre></section>
 </div></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -60,7 +60,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 {
 const $=id=>document.getElementById(id);
 let D, ringDef, ring, sel=1, hist=[];
-const PRE={r56:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]},
+const PRE={r54:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[12,0.35,0.45],[8,0.3,0.35]]},r56:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]},
  r57:{z:[54.3,44.3,12.3,-37.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]}};
 const cp=o=>JSON.parse(JSON.stringify(o));
 function rich(t,k,nu,t0){const r=u=>Math.pow(1+Math.exp(-k*(u-t0)),-1/nu);return (r(t)-r(0))/(r(1)-r(0))}
@@ -69,7 +69,7 @@ const vp=$('vp'), R3=new THREE.WebGLRenderer({antialias:true});R3.setPixelRatio(
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8a8a8a);
 const cam=new THREE.PerspectiveCamera(30,0.8,5,5000);
 const ctl=new THREE.OrbitControls(cam,R3.domElement);ctl.target.set(0,60,0);ctl.enableDamping=true;
-scene.add(new THREE.HemisphereLight(0xffffff,0x444444,0.5));const dl=new THREE.DirectionalLight(0xffffff,0.55);dl.position.set(300,400,600);scene.add(dl);
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444,0.5));const dl=new THREE.DirectionalLight(0xffffff,0.55);dl.position.set(300,400,600);scene.add(dl);const dl2=new THREE.DirectionalLight(0xffffff,0.35);dl2.position.set(-300,300,-600);scene.add(dl2);
 const toV=p=>new THREE.Vector3(p[0],p[2],-p[1]);   // head (x, y back, z up) -> three (x, up, toward the camera)
 const views={front:[0,60,950],side:[-950,60,0],q:[-650,120,650],back:[0,60,-950],top:[0,950,1]};
 function setView(n){const v=views[n];cam.position.set(v[0],v[1],v[2]);ctl.target.set(0,60,0);ctl.update()}
@@ -107,14 +107,14 @@ function panel(){
   $('segh').textContent=`Segment ${sel-1}→${sel}`;$('segname').textContent=`z ${ring.z[sel-1]} → ${ring.z[sel]} mm, |x| ${ring.x[sel-1]} → ${ring.x[sel]} mm`;
   const g=$('ease').getContext('2d'),w=300,h=110;g.clearRect(0,0,w,h);g.strokeStyle='#999';g.lineWidth=1;g.beginPath();g.moveTo(10,h-10);g.lineTo(w-10,h-10);g.moveTo(10,8);g.lineTo(10,h-10);g.stroke();
   g.strokeStyle='#c2552b';g.lineWidth=2.5;g.beginPath();for(let i=0;i<=100;i++){const t=i/100,X=10+t*(w-20),Y=h-10-rich(t,k,nu,t0)*(h-20);i?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();
-  $('out').textContent=JSON.stringify({base:'r54',applies:'front-view |x| of the 6 long outer locks a side below point 0, mirrored',ring},null,1);
-  try{localStorage.setItem('lockcurve-ring3d',JSON.stringify(ring))}catch(_){}}
+  $('out').textContent=JSON.stringify({base:'r58',applies:'front-view |x| of the 6 long outer locks a side below point 0, mirrored',ring},null,1);
+  try{localStorage.setItem('lockcurve-ring3d-r58b',JSON.stringify(ring))}catch(_){}}
 function push(){hist.push(JSON.stringify(ring));if(hist.length>80)hist.shift()}
 for(const id of['k','nu','t0'])$(id).addEventListener('input',e=>{if(!e.target.dataset.p){push();e.target.dataset.p=1}ring.seg[sel-1][{k:0,nu:1,t0:2}[id]]=+e.target.value;build()});
 for(const id of['k','nu','t0'])$(id).addEventListener('change',e=>{delete e.target.dataset.p});
 $('keys').addEventListener('change',e=>{const t=e.target;if(!t.dataset.f)return;push();ring[t.dataset.f][+t.dataset.i]=+t.value;build()});
 $('keys').addEventListener('click',e=>{const tr=e.target.closest('tr');if(tr&&+tr.dataset.i>0&&sel!==+tr.dataset.i){sel=+tr.dataset.i;build()}});
-document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{push();ring=cp(b.dataset.p==='r54'?ringDef:PRE[b.dataset.p]);sel=Math.min(sel,ring.z.length-1);build()}));
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{push();ring=cp(b.dataset.p==='r58'?ringDef:PRE[b.dataset.p]);sel=Math.min(sel,ring.z.length-1);build()}));
 document.querySelectorAll('[data-c]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.c)));
 $('add').addEventListener('click',()=>{push();const i=sel,z=+((ring.z[i-1]+ring.z[i])/2).toFixed(1);const x=+T(ring,z).toFixed(1);ring.z.splice(i,0,z);ring.x.splice(i,0,x);ring.seg.splice(i-1,0,ring.seg[i-1].slice());build()});
 $('del').addEventListener('click',()=>{if(ring.z.length<=3||sel<1)return;push();ring.z.splice(sel,1);ring.x.splice(sel,1);ring.seg.splice(sel-1,1);sel=Math.min(sel,ring.z.length-1);build()});
@@ -126,7 +126,7 @@ $('copy').addEventListener('click',async e=>{try{await navigator.clipboard.write
 async function get(u,kind){const r=await fetch(u);if(!r.ok)throw new Error(u);if(kind==='json')return r.json();const t=await r.text();const bin=atob(t.trim());const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a.buffer}
 (async()=>{try{
   const [d,vb,fb]=await Promise.all([get('data.json','json'),get('verts.b64.txt'),get('faces.b64.txt')]);
-  D=d;ringDef=cp(D.ring);ring=cp(ringDef);try{const s=localStorage.getItem('lockcurve-ring3d');if(s)ring=JSON.parse(s)}catch(_){}
+  D=d;ringDef=cp(D.ring);ring=cp(ringDef);try{const s=localStorage.getItem('lockcurve-ring3d-r58b');if(s)ring=JSON.parse(s)}catch(_){}
   const v=new Float32Array(vb),p=new Float32Array(v.length);for(let i=0;i<v.length;i+=3){p[i]=v[i];p[i+1]=v[i+2];p[i+2]=-v[i+1]}
   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(p,3));geo.setIndex(new THREE.BufferAttribute(new Uint32Array(fb),1));geo.computeVertexNormals();
   scene.add(new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0xe9e7e2,roughness:0.85,side:THREE.DoubleSide})));
