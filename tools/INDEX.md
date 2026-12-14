@@ -165,6 +165,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Clay views of a mesh dump (five views of one eye, flat grey) | gauge | face | node, playwright | this branch: `gauges/face/mesh_clay.cjs` |
 | Eye region in a sculptor's order: armature, masses, one moulded skin, the crease carved; both eyes, every stage cached, gauge and clay in one run (EXPERIMENTAL, clay) | solver | face | numpy, scipy, trimesh, node | this branch: `solvers/face/eye_mould.py` |
 | Moulding gauge: 24 section cuts per eye; creases, cliffs tighter than the skin's thickness, walls, a carved ring, brow ahead of cornea, crease height, inner corner forward | gauge | face | numpy, trimesh, matplotlib | this branch: `gauges/face/mould_gauge.py` |
+| Lid contour gauge: the eye opening's outline against clinical lid-contour norms (radial MPLD per 15 degrees over MRD1, upper peak and lower low point across from the pupil, canthal tilt) | gauge | face | numpy, matplotlib | this branch: `gauges/face/lid_contour_gauge.py` |
 | Lid stand-off (lid edge off the eyeball round the ring, and lid section cuts before against after) | gauge | face | numpy, trimesh, matplotlib | this branch: `gauges/face/lid_standoff.py` |
 | Face in eyeball units (landmark distances as multiples of the 24.2 mm globe, against Howells, Yaremchuk and Stephan) | gauge | face | numpy, trimesh | this branch: `gauges/face/eyeball_units.py` |
 | Plane breaks (the chisel read from tone: corner place, edge width, climb onto the cheek) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/plane_breaks.py` |
@@ -208,4 +209,3 @@ that runs the gauges, the queue's live copy runs from `/mnt/project-files/render
 - Numpy-only where it can be, so it runs outside Blender and in a test.
 - When a PR listed above lands, move its tool here with `git mv` in its own commit (so `git log --follow` keeps its
   history), leave a shim at the old path if anything imports it, and update its row.
-| Lid contour gauge | `tools/gauges/face/lid_contour_gauge.py` | eye opening outline against clinical lid-contour norms (MPLD per angle, peak, low point, tilt) |
