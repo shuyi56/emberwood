@@ -1750,6 +1750,60 @@ def frdeclump_stage(src_npz, out, cache, quick):
     print(json.dumps(G, indent=1))
 
 
+# Round 31 (John 2026-12-14: "cut green until it doesn't interfere with the head silhouette"). Measured on r30 from the
+# front: between the temple and the jaw the bridge locks reach 0.47 head units from the mid-plane where everything else
+# (skin, pulled-back hair, fringe, tail) reaches 0.39: an 18 mm bell outside the head's outline. A haircut is checked
+# against its outline (Milady ch. 16: the perimeter guideline sets the silhouette; hair past it is cut to it), so each
+# bridge lock is cut at its first node that leaves that outline in any of SILCUT_VIEWS views turned round the head
+# (orthographic, level), the outline being the outermost skin or other hair at that height on that side of the view,
+# widened by SILCUT_TOL_MM (the bridge lies one layer, 1 mm gap plus a lock's thickness, over the hair under it).
+SILCUT_VIEWS = 24          # TOOL: views every 15 deg round the head
+SILCUT_TOL_MM = 2.0        # DERIVED: bridge_stage's 1 mm gap over the stack plus about one lock's thickness
+SILCUT_BIN_MM = 3.0        # TOOL: height bins of the outline
+
+
+def silcut_stage(src_npz, out, cache, quick):
+    from scipy.ndimage import maximum_filter1d
+    Z = np.load(src_npz)
+    X, n, laid = Z['P'].astype(float), Z['n'], Z['laid'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    V, _ = load_skin(float(X[:, 2].min()) - 0.05)
+    R = np.r_[V, X[~laid[gid]]]
+    z0 = float(min(R[:, 2].min(), X[:, 2].min())); nb = int((max(R[:, 2].max(), X[:, 2].max()) - z0) / (SILCUT_BIN_MM * MM)) + 2
+    tol = SILCUT_TOL_MM * MM
+    first = np.full(len(n), -1); views_hit = np.zeros(SILCUT_VIEWS, int)
+    for k, yaw in enumerate(np.arange(SILCUT_VIEWS) * 2 * np.pi / SILCUT_VIEWS):
+        ur, vr, _ = project(R, yaw, 0.0); ug, vg, _ = project(X, yaw, 0.0)
+        br = ((vr - z0) / (SILCUT_BIN_MM * MM)).astype(int); bg = ((vg - z0) / (SILCUT_BIN_MM * MM)).astype(int)
+        for sd in (-1, 1):
+            env = np.zeros(nb); m = ur * sd > 0
+            np.maximum.at(env, br[m], ur[m] * sd)
+            env = maximum_filter1d(env, 3)                  # one bin each way, so a gap between bins is not an edge
+            outside = laid[gid] & (ug * sd > env[bg] + tol)
+            for i in np.unique(gid[outside]):
+                j = np.where(outside[st[i]:st[i + 1]])[0][0]
+                if first[i] < 0 or j < first[i]:
+                    first[i] = j
+            views_hit[k] += len(np.unique(gid[outside]))
+    lines = []; cut = []
+    for i in range(len(n)):
+        L = X[st[i]:st[i + 1]]
+        if first[i] >= 0:
+            k = max(first[i], 3)
+            cut.append(np.linalg.norm(np.diff(L[k:], axis=0), axis=1).sum() / MM)
+            L = L[:k + 1]
+        lines.append(L)
+    G = dict(bridge_locks=int(laid.sum()), cut=len(cut), tol_mm=SILCUT_TOL_MM,
+             cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 1).tolist() if cut else None,
+             locks_outside_per_view=views_hit.tolist())
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'silcut.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'silcut-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3085,6 +3139,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'silcut':                  # LINES.npz OUT --stage silcut (bridge locks cut to the head's outline)
+        return silcut_stage(a[0], a[1], None, quick)
     if stage == 'frdeclump':               # LINES.npz OUT --stage frdeclump (the fringe spread to its root spacing)
         return frdeclump_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'blueend':                 # BRIDGE_DIR OUT --stage blueend (bridge locks end where they meet the pulled-back flow)
