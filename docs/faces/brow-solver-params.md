@@ -151,6 +151,34 @@ medially and 2–6 mm too low laterally, and it rolls off softly: from 30° to 6
 The upstream cause is the sculpt of the ridge, not the brow's height. Raising and firming the ridge's turn, so that
 it runs through the lower third of the brow, puts the break inside the brow and leaves the brow in the measured range.
 
+## 6. The idealized ridge, and our field against the photo
+
+`tools/gauges/face/brow_ideal_ridge.py` draws an idealized ridge as terrain (sheet `brow-study/ideal/ideal-ridge-field.png`).
+The brow's top follows Park 2017, its width tapers from 9 to 2 mm (experimental), and its lower edge sits 0.75 / 3 /
+2.5 / 1.5 mm over the bony margin (PMC5587258). The skin's crest stands over the bone's front, not its edge, because
+5.4 mm of tissue (De Greef 2006) covers a margin that rounds from facing down to facing forward. It is drawn at 0.35
+of the brow's width up from the lower edge (experimental). The steep turn into the socket falls on the margin.
+
+So in the ideal, **the crest runs inside the brow's lower third**. The lower rows lie on the under plane, the upper
+rows on the forehead plane, and the plane break runs along the brow. On our head the crest sits at the brow's lower
+edge, or under it (section 5), and the turn is 8–9 mm wide. That is the head, and the eye-shape thread owns it.
+
+The field, front view, measured against the brow's spine at ten stations (`geo_angles.py` method). The photo is
+read with a structure tensor:
+
+| station | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| photo, upper rows | 41 | 24 | 2 | 0 | -4 | -5 | -2 | 1 | 7 | -54 |
+| ours, upper rows | 32 | 8 | -6 | -11 | -10 | -7 | -8 | -7 | -5 | -4 |
+| photo, lower rows | 41 | 3 | 5 | 1 | 3 | 2 | 6 | 19 | 14 | -19 |
+| ours, lower rows | 35 | 14 | 8 | 4 | 5 | 8 | 0 | 3 | -1 | 2 |
+
+Three faults, each in the 2D field, not the carrying:
+
+- the head lies 6–9° too flat;
+- the upper rows point 5–10° too far down through the body, so the rows cross by 15° where the photo's cross by about 5°;
+- the tail never turns down or closes in. The photo's tail falls 19° in its lower rows and 54° in its upper rows; ours stays level.
+
 ## Sources
 
 - Park J, Yun S, Son D. Changes in eyebrow position and movement with aging. Arch Plast Surg 2017;44(1):65–71. https://pmc.ncbi.nlm.nih.gov/articles/PMC5300927
