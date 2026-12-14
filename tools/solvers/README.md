@@ -506,6 +506,24 @@ draws the retopologized head.
 **Use it when.** A creator head's lids stand off the eyeball. It is read for one face at a time; it is not in
 `build_page.sh` until John accepts it.
 
+### Eye hollow curves: `face/eye_hollow.py`
+
+**What it is for.** The eye hollow as curves built from parameters: the orbit rim's outline (a rounded rectangle,
+wider than tall, outer end tipped down), its depth behind the cornea, the tissue over it, the brow's most forward line
+(level ends, peak over the outer third) and the fat pad under the brow. `PARAMS` holds each default, its low and high
+and its source (Howells, Botwe 2017, Kim 2017, De Greef 2006, Eckstein 2011, Vaca 2021, Yalcinkaya 2016), with E on
+the ones no measurement backs. `noseFollow` makes the hollow's nose side the nose's own wall, from the nose root
+down, and `eye_region.py` reports the bone depth that implies (`nose_bone_back`) to check against Kim's 5.8 +/- 2.0.
+
+**Run.** `python3 tools/solvers/face/eye_hollow.py OUT.png [key=value ...]` draws the curves; `eye_region.py` takes
+the same `key=value` overrides. Instant; nothing to cache.
+
+**Trouble looks like.** A shelf at the upper inner corner: the rim there was set from the four measured sides, where
+no depth is measured (keep `noseFollow` at 1). Ribs on the fold: the fat pad's round touches the crease and the rim's
+skin exactly, so the contact flickers from column to column (open).
+
+**Use it when.** Any change to the shape or depth of the eye socket, the brow ridge's line or the fold's fullness.
+
 ### Lid shell: `face/lid_shell.py` (library)
 
 **What it is for.** A sheet of skin solved as one surface: least bending (the squared Laplacian of its positions,
