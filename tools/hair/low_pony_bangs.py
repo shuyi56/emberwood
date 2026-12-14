@@ -1148,6 +1148,14 @@ ROOTLIFT_PATH_MM = 15.0    # TOOL: the brushed path's direction b is read over t
 ROOTLIFT_MERGE_MM = 45.0   # Iben et al. 2019 via hang_rods: what a set holds
 ROOTLIFT_Z = 0.6           # the cap (as ROOTTURN_Z)
 ROOTLIFT_CLEAR_MM = 0.5    # as ROOTTURN_CLEAR_MM
+# Round 23 (John 2026-12-13, "Yes" to pressing the lift down at the pullback's front edge). Measured on r21: the lift
+# stands the hair within 30 mm behind the fringe's edge at 33 deg and 5 mm (9 deg and 1.8 mm before the lift), where
+# nothing in front covers its roots. Cover wants it flat there: transplant practice sets exit angles of 5 to 10 deg at
+# the temples and 15 to 20 deg at the frontal hairline, shallow angles lying flat "maximise shadow-blocking" (Charles
+# Medical Group; StatPearls, Hair Transplantation: 15 to 20 deg frontal); and a sleek ponytail's hairline is gelled and
+# brushed flat before it is tied (Davines, slick back ponytail: gel in sections from the front hairline, "brush from
+# your hairline back"). So the elastica's added lift is pressed out next to the fringe's edge and eased in behind it.
+ROOTLIFT_PRESS_MM = (15.0, 30.0)   # DRAFT: no added lift within 15 mm of the nearest fringe root, all of it from 30 mm
 
 
 def rootlift_stage(rehang_dir, out, cache, quick):
@@ -1163,6 +1171,9 @@ def rootlift_stage(rehang_dir, out, cache, quick):
     bi = np.where((~front.astype(bool)) & (r0[:, 2] > ROOTLIFT_Z))[0]
     k = cKDTree(F['P']).query(r0[bi])[1]
     lam = ROOTLIFT_LAMBDA_MM * MM
+    fi_ = np.where(front.astype(bool))[0]
+    press = (BF_sm(ROOTLIFT_PRESS_MM[0] * MM, ROOTLIFT_PRESS_MM[1] * MM, cKDTree(r0[fi_]).query(r0[bi])[0])
+             if len(fi_) and ROOTLIFT_PRESS_MM else np.ones(len(bi)))
 
     def build():
         out_l = list(lines0); info = []
@@ -1188,19 +1199,19 @@ def rootlift_stage(rehang_dir, out, cache, quick):
             old = np.stack([np.interp(ss, s, L[:, c]) for c in range(3)], 1)
             nat_off = np.r_[np.zeros((1, 3)), np.cumsum(seg * 0.5 * ((np.cos(thn[1:]) + np.cos(thn[:-1]))[:, None] * b
                                                                     + (np.sin(thn[1:]) + np.sin(thn[:-1]))[:, None] * m), 0)]
-            head = old + (el - nat_off)
+            head = old + (el - nat_off) * press[q]
             D = head[-1] - old[-1]                       # carried down the rest of the old path, eased out
             jr = int(np.searchsorted(s, ss[-1]))
             rest = L[jr:]; sr = s[jr:] - ss[-1]
             body = rest + D[None] * (1 - BF_sm(0.0, ROOTLIFT_MERGE_MM * MM, sr))[:, None]
-            deficit = 2 * lam * ((1 - np.cos(eps / 2)) - (1 - np.cos(e / 2)))
+            deficit = 2 * lam * ((1 - np.cos(eps / 2)) - (1 - np.cos(e / 2))) * press[q]
             sb = ss[-1] + np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.r_[head[-1:], body], axis=0), axis=1))][1:]
             keepb = sb <= s[-1] - max(deficit, 0)
             out_l[i] = np.r_[head, body[keepb]]
             info.append((i, np.degrees(alpha), np.degrees(eps), dH / MM, np.degrees(e)))
         return out_l, np.array(info)
     lines, info = SC.cached(cache, 'rootlift', (SC.arr_key(X, n), ROOTLIFT_LAMBDA_MM, ROOTLIFT_RUN, ROOTLIFT_STEP_MM, ROOTLIFT_PATH_MM,
-                                                ROOTLIFT_MERGE_MM, ROOTLIFT_Z, SC.fn_key(rootlift_stage)), build)
+                                                ROOTLIFT_MERGE_MM, ROOTLIFT_Z, ROOTLIFT_PRESS_MM, SC.arr_key(front), SC.fn_key(rootlift_stage)), build)
     sdf = glob_sdf(cache)
     if sdf is not None:
         lines = SC.cached(cache, 'rootlift-keepout', (SC.arr_key(np.concatenate(lines), np.array([len(l) for l in lines])),
