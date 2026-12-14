@@ -74,7 +74,12 @@ def stages(a):
     rhoE, Wb, zR, Mrim, Trim, NB, NTH = a['rhoE'], a['Wb'], a['zR'], a['Mrim'], a['Trim'], a['NB'], a['NTH']
     Kc = G0[Kr]; RIM0 = c + rhoE[:, None] * er + zR[:, None] * ez
     # MASSES
-    outer = [c + (rhoE + Wb * k / NB)[:, None] * er + a['zface'](rhoE + Wb * k / NB)[:, None] * ez for k in range(1, NB + 1)]
+    # the face's rows: smoothed round the ring near the rim (read straight off the facets they ribbed the hollow), but
+    # the face itself by the last rows, where the sheet is pinned and sewn to the head: smoothed there, the pinned rows
+    # stood off the surface wherever it turns quickly round the ring (the nose's flank, the brow), a step along the seam
+    def zrow(k):
+        q_ = rhoE + Wb * k / NB; ws = 1 - EH._s(0.35, 0.85, k / NB); zr = a['zface_raw'](q_); zs_ = a['zface'](q_); return np.where(zr > -1e8, zr + (zs_ - zr) * ws, zs_)
+    outer = [c + (rhoE + Wb * k / NB)[:, None] * er + zrow(k)[:, None] * ez for k in range(1, NB + 1)]
     ZF = np.stack([RIM0] + outer, 0)[:, :, 2]
     pad = EH.fat_pad(C['th'], pr) * (1 - C['nasal']); ch = RIM0 - Kc; Lch = np.linalg.norm(ch, axis=1)
     nn = np.cross(np.cross(ch, ez + 0 * ch), ch); nn /= np.maximum(np.linalg.norm(nn, axis=1), 1e-9)[:, None]
