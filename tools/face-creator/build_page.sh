@@ -25,3 +25,5 @@ python3 apply-new-topology.py face-creator.html blender-head/new_topology_shapes
 python3 apply-brow-bone.py face-creator.html      # (the brows on the orbital bone: brow_place.py, docs/faces/brow-study.md)
 python3 apply-lash-shading.py face-creator.html      # (the lashes cast and receive the key's shadow)
 python3 apply-lid-finish.py face-creator.html      # (the upper lids' gradient, roughness and gloss)
+python3 apply-lashes-off.py face-creator.html      # (the lashes off for now, John 2026-12-14)
+python3 apply-lid-folds.py face-creator.html      # (the lid crease and fold shaded on the mesh: micro-shadow, occlusion, bump; the wet under-eye)

@@ -161,3 +161,51 @@ conflict already flagged there.
 Open: the outer lashes' white R highlight still covers most of their length (neutral 95 to 115 grey, front view). It
 is the key's own reflection (it stays with fill and rim off, and these lashes are in the key's light); the lobe's
 strength (0.12, no Fresnel term) is the next thing to check against Marschner's R.
+
+## Lid folds and the wet under-eye (John 2026-12-14: "Remove the lashes for now and improve the edge shading so the folds and creases read as 3d read how shaders do it")
+
+Lashes off (`apply-lashes-off.py`, `LASHES_OFF`; the liner and margin coordinates stay). Then `apply-lid-folds.py`.
+
+Measured on John's photo and our front render, a vertical line 0.95 iris radii (r) out from the pupil
+(the photo is in the shared folder, `brow-study/ref/eye-photo.jpg`):
+
+| | photo | before | after |
+|---|---|---|---|
+| crease height | -1.8 r | -1.88 r | -1.78 r |
+| crease value against the lid under it | 0.31 | 0.70 | 0.41 |
+| crease width (FWHM) | 0.15 r | 0.22 r | 0.12 r |
+| lit roll just under it, against the lid | 1.1 to 1.3x | 1.03x | 1.20x |
+
+What was wrong: the mesh already has the fold (going up from the wet line the lid plate faces forward, up normal
+about -0.2, then the fold's underside faces down, about -0.8, 3 mm over the margin), but nothing in the shading made
+that corner read: no normal detail below the mesh's resolution (the bump is off, `texture` 0), no occlusion in it.
+
+How shaders do it, and what the page now does (a full-resolution map `lidDet` beside the face, painted and cached
+with it, plus a step in the skin shader):
+
+- **Where**: the head is baked into the eye's box at full texture resolution (`lidBake`: position and normal per
+  pixel). The crease is the steepest fall of the up normal 0.8 to 5 mm over the mesh's wet line (`orbitMarginZ`),
+  followed outward from mid-lid within 0.5 mm a column and faded over 2 mm where the corner gives out.
+- **Normals**: a height map turned into a per-pixel normal (Mikkelsen 2010, surface gradient in world units): a groove
+  0.45 mm deep with a steep upper wall (0.35 mm, the fold coming over) and a gentle lower one (0.9 mm, the plate rolling
+  out), so the key darkens the fold's side and lifts a lit roll on the plate. EXPERIMENTAL depth and walls, set
+  against the photo's ratios.
+- **Occlusion**: 0.7 at the corner, Gaussian 0.54 mm (FWHM 0.9 mm, the photo's band). Indirect diffuse times the
+  visibility; indirect specular times Lagarde and de Rousiers 2014's specular occlusion; every direct light times Chan
+  2018's micro-shadow, clamp(N.L / sqrt(1 - V), 0, 1) squared (Call of Duty WWII, as in Filament).
+- **Under-eye** (the thin infraorbital skin, glossy in the photo): roughness 0.48 from 0.3 to about 7 mm under the
+  lower wet line (the mobile lid's Weyrich value), with microrelief beads (0.7 mm cells, 0.22 mm radius, 0.035 mm high,
+  roughness pulled 0.85 of the way to 0.05; inside Leveque's 0.2 to 1 mm plateaus, EXPERIMENTAL sizes).
+- **Tear meniscus**: roughness 0.05 (water) on the lower margin strip from 0.8 to 0.9 of the way to the wet line
+  (`vMarg`, about the last 0.2 to 0.4 mm: Mainstone 1996, 0.24 mm; Shen 2009, about 0.3 mm).
+
+Open: the meniscus highlight does not show from the front. The strip's wet edge sits behind the eyeball, and a normal
+sweep from the shelf to the globe only lit a pink sliver at the outer corner (rejection 732). The real meniscus is a
+fillet of water on the globe's side of the contact line, so it belongs in the eye's own shader as a thin ring where
+the lower lid meets the globe. The under-eye sheen reads only as small specks: the page's key is one directional
+light, and the photo's broad wet sheen comes from a large soft source.
+
+Lessons (the crease took four placements, rejection 731): the face's painted lid frame (`washAt`'s `lidTop`) sits
+about 3.6 mm under the mesh's real lids on this head, so anything that must sit on the mesh is found on the mesh
+(baked into texture space) and measured from `orbitMarginZ`. The 1.5 mm normals smear the 2 to 3 mm plate into the
+margin and the fold. Check a derivative's sign on a known column before trusting a search.
