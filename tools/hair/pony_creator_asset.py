@@ -50,7 +50,8 @@ HH_MM = 219.0
 MM = 1 / HH_MM
 STEP_MM = 3.0            # DRAFT: point spacing along a strand (the creator's locks: 2 to 5 mm)
 CORD_MM = 4.0            # the tie: 4 mm elastic (MODANU listing, docs/hair/low-ponytail.md)
-WISP_CURVES = 150        # pony_wisps_fan.py: 3 wisps x 25 hairs x 2 sides
+WISP_CURVES = int(os.environ.get('WISP_CURVES', '150'))   # 0 for a groom with no fanned wisps (the low pony with bangs)
+#       # pony_wisps_fan.py: 3 wisps x 25 hairs x 2 sides
 WISP_HAIRS = 25
 MID_SHARE = 0.4          # hair_layers.MID_SHARE (DRAFT there): the inner layer's share of the strands
 SUB_CLUMP_MM = 4.5       # the Blender sub-clump (Clump 4.5 mm at 0.45, docs/hair/low-ponytail.md)

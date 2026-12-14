@@ -278,9 +278,12 @@ inverse-square mean of the 8 nearest under-layer tangents): tip p90 must be at m
 over the last 30 mm: nodes under the 17.5 mm set bound are counted for a before and after, and any kink under 5 mm fails
 it. A curvature comb along each lock past its root (G2) gives the peak over the median and the spikes (local peaks
 over 3 x the median). The last is the stagger, how far each tip ends from its 3 root neighbours' tips along its own direction: a median
-under 6 mm is a weight line (Milady: point cutting breaks it). Run it before and after any cut or turn of a layer's ends.
+under 6 mm is a weight line (Milady: point cutting breaks it). With `--sdf` (the skin field, a `front-sdf-*.pkl` or a
+render folder's `sdf.pkl`) it also reads the step: each tip's height over the hair beneath (the median height of the
+under-layer's guide nodes within 15 mm), the edge a raised end shades as a dark notch (#523). Pass: p90 at most 1 mm.
+Run it before and after any cut, turn or sink of a layer's ends.
 
-    python3 tools/gauges/hair/layer_align.py LINES.npz [--json OUT.json]
+    python3 tools/gauges/hair/layer_align.py LINES.npz [--sdf SKIN_FIELD.pkl] [--json OUT.json]
 
 ### Growth follows the flow: `hair/growth_follow.py`
 

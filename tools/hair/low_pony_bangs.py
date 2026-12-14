@@ -1925,6 +1925,611 @@ def layerend_stage(src_npz, out, cache, quick):
     print(json.dumps(G, indent=1))
 
 
+# Round 34 (John 2026-12-14, on #523's temple: the green's ends stop on top of the pulled-back hair and cast dark notches;
+# "let each lock sink to the hair beneath over its last 15 mm so the ends tuck in instead of stopping on top"). Measured
+# on r33 (the render's guides, tools/gauges/hair/layer_align.py --sdf): each layer lock keeps its height off the skin to
+# its tip, so its tip stands 2.1 mm (median; p90 4.7 mm) over the pulled-back guides within 15 mm of it: a step whose
+# edge the key light shades. In a cut, a lock's ends are thinned by point cutting into them, so the lock's thickness
+# runs out over that depth and its last hairs lie in the hair beneath (deep point cutting / point texturizing goes
+# 1/2 to 1 inch, 12.7 to 25 mm, into the ends: open-exam-prep, Illinois cosmetology 5.3; Milady ch. 16, texturizing
+# blends a weight line). So over its last TUCK_MM each lock's height off the skin falls from its own height to the
+# height of the hair beneath at its tip (the median height of the pulled-back guide nodes within TUCK_UNDER_MM), by a
+# smootherstep (C2, so the curvature comb has no jump where the sink starts). A drop h over a length L bends at a least
+# radius of L^2 / (5.77 h) (the quintic's peak second derivative, 10 / sqrt(3)), so L grows to keep TUCK_R_MM where the
+# drop is deep, up to the deep point cut's 25 mm. The lock's path over the skin is kept: only its height changes.
+# Measured while building it: r33's tips do not only stand one layer up, they rise 3 to 6 mm off it over their last
+# 10 to 20 mm (each lock runs on straight where the skull falls away toward the ear, a ruler laid on a ball), and
+# those raised ends stand outside the head's outline in the front view. So the target is read node by node: the end
+# keeps the gap it lies at (its median over the TUCK_LAY_MM before the end zone), never more, then sinks to the hair
+# beneath by the smootherstep.
+TUCK_MM = float(os.environ.get('LPB_TUCK_MM', 15.0))   # JOHN 2026-12-14 (inside the 12.7 to 25 mm point-cut depth)
+TUCK_MAX_MM = float(os.environ.get('LPB_TUCK_MAX', 25.4))   # RESEARCH: deep point cutting's 1 inch
+TUCK_R_MM = float(os.environ.get('LPB_TUCK_R', 50.0))      # DRAFT: the sink's least bend radius. Tried 17.5 (flow_smooth's
+                            # set bound), 35 and 50: comb spikes 37 / 33 / 24 (r33: 13), nodes under 17.5 mm 44 / 35 / 24 (r33: 12);
+                            # at 50 the sinks run 16.6 mm (median) to 21 mm, still inside the point cut's 12.7 to 25.4 mm
+TUCK_UNDER_MM = 15.0        # TOOL: the hair beneath read within this of the tip (the guides' nodes are 1 to 5 mm away)
+TUCK_SMOOTH_MM = 6.0        # TOOL: the normal smoothed along the strand (as LAYEREND_SMOOTH_MM)
+TUCK_LAY_MM = 20.0          # TOOL: the stretch before the end whose gap is the lock's own laid height
+TUCK_FLOOR_MM = 1.5         # END_CLEAR_MM below: never closer to the skin than the keep-out
+
+
+def tuck_heights(sdf):
+    from scipy.ndimage import map_coordinates
+    D = sdf['d'].astype(float); gd = np.gradient(D, sdf['voxel'])
+    def probe(Y):
+        c = ((Y - sdf['lo']) / sdf['voxel']).T
+        return (map_coordinates(D, c, order=1, mode='nearest'),
+                np.stack([map_coordinates(g, c, order=1, mode='nearest') for g in gd], 1))
+    return probe
+
+
+def layertuck_lines(X, n, front, laid, sdf):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    probe = tuck_heights(sdf)
+    und = (~front[gid]) & (~laid[gid]); tree = cKDTree(X[und]); hu = probe(X[und])[0]
+    Y = X.copy(); rows = []
+    for i in np.where(laid)[0]:
+        a, b = st[i], st[i + 1]; L = X[a:b]
+        if len(L) < 4 or not (tree.query(L[-1])[0] < TUCK_UNDER_MM * MM):
+            continue                                     # a tip hanging free (the graze locks): nothing to tuck into
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        seg = max(float(np.median(np.diff(s))), 1e-9); sg = TUCK_SMOOTH_MM * MM / seg
+        h, g = probe(L)
+        # the hair beneath, read at every node (median height of the pulled-back guide nodes within TUCK_UNDER_MM),
+        # smoothed along the strand; where none is near, the lock's own height is kept
+        d, j = tree.query(L, 16); ok = d < TUCK_UNDER_MM * MM
+        hb = np.array([np.median(hu[j[k][ok[k]]]) if ok[k].any() else np.nan for k in range(len(L))])
+        hb = np.where(np.isnan(hb), h, hb); hb = np.maximum(gaussian_filter1d(hb, sg, mode='nearest'), TUCK_FLOOR_MM * MM)
+        gap = gaussian_filter1d(h - hb, sg, mode='nearest')   # read off a 1.5 mm voxel field: smoothed, not node by node
+        # the gap the lock lies at where it lies (its median over TUCK_LAY_MM before the end); r33's tips rise off it
+        # over their last 10 to 20 mm (the lock runs on straight where the skull falls away toward the ear: a ruler on
+        # a ball), which is the notch's edge
+        lay = (s >= s[-1] - (TUCK_MAX_MM + TUCK_LAY_MM) * MM) & (s < s[-1] - TUCK_MAX_MM * MM)
+        g_lay = float(np.clip(np.median(gap[lay]) if lay.any() else 0.0, 0.0, None))
+        drop = max(float(gap[-1]), 0.0)
+        Lt = min(max(TUCK_MM * MM, math.sqrt(5.77 * TUCK_R_MM * MM * max(min(drop, g_lay), 1e-6))), TUCK_MAX_MM * MM, 0.5 * s[-1])
+        u = np.clip((s - (s[-1] - Lt)) / Lt, 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+        # the end lies at its laid gap, then sinks to the hair beneath by the smootherstep: only ever lowered; the
+        # lowering eased in over the end zone's first TUCK_LAY_MM so it starts at zero
+        target = np.minimum(gap, (1 - w) * g_lay)
+        v = np.clip((s - (s[-1] - (TUCK_MAX_MM + TUCK_LAY_MM) * MM)) / (TUCK_LAY_MM * MM), 0, 1)
+        dh = (gap - target) * v ** 3 * (v * (6 * v - 15) + 10)
+        nrm = SF.unit(gaussian_filter1d(g, sg, axis=0, mode='nearest'))
+        gl = np.maximum(np.linalg.norm(g, axis=1), 1e-3)
+        Y[a:b] = L - (dh / gl)[:, None] * nrm
+        rows.append((i, (gap[-1]) / MM, Lt / MM, g_lay / MM))
+    return Y, np.array(rows)
+
+
+def layertuck_stage(src_npz, out, cache, quick):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gauges', 'hair'))
+    import layer_align as LA
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    sdf = glob_sdf(cache)
+    key = (SC.arr_key(X, n, front, laid), SC.fn_key(layertuck_lines), SC.fn_key(tuck_heights), SC.fn_key(glob_sdf))
+    Y, rows = SC.cached(cache, 'layertuck', key, lambda: layertuck_lines(X, n, front, laid, sdf))
+    st = np.r_[0, np.cumsum(n)]
+    dl = [abs(np.linalg.norm(np.diff(Y[st[i]:st[i + 1]], axis=0), axis=1).sum()
+              - np.linalg.norm(np.diff(X[st[i]:st[i + 1]], axis=0), axis=1).sum()) / MM for i in np.where(laid)[0]]
+    tk = rows[rows[:, 1] > 0]
+    G = dict(locks_tucked=int(len(tk)), layer_locks=int(laid.sum()),
+             drop_mm_p10_p50_p90=np.round(np.percentile(tk[:, 1], [10, 50, 90]), 2).tolist(),
+             sink_length_mm_p50_max=np.round(np.percentile(tk[:, 2], [50, 100]), 1).tolist(),
+             length_change_mm_max=round(float(max(dl)), 2), tuck_mm=TUCK_MM,
+             gauge_before=LA.gauge(X, n, front, laid, sdf=sdf), gauge_after=LA.gauge(Y, n, front, laid, sdf=sdf),
+             times=SC.report(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'layertuck.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'layertuck-lines.npz'), P=Y.astype(np.float32), n=n, **keep)
+    print(json.dumps(G, indent=1))
+
+
+# Round 35 (John 2026-12-14, #524's side view: "spread the outer lock over the entire section framed by the inner ones
+# align the fields"). Measured on r34 from the side: the fringe's hanging locks (38 a side) fall in front of the cheek
+# as one band, and the long bridge locks that graze the ear (3 a side) fall about 25 mm behind them; the section
+# between is covered only by the band's back edge, so it reads see-through. Hair models fill a section between its
+# framing curves by interpolating them (Yuksel, Schaefer & Keyser 2009, Hair Meshes: strands fill the volume between a
+# section's faces; Fu et al. 2007: the field between drawn directions is the harmonic, here across one dimension the
+# linear, blend of its boundaries). So below where each lock leaves the head, the fringe locks of a side are spread
+# across the section by their order front to back: lock r of N goes to lerp(front edge, back edge, r / N) at its own
+# height, the front edge being the side's frontmost fringe lock and the back edge the mean of the grazing locks, both
+# read at that height; so the directions across the section blend from the front edge's to the back edge's and no two
+# locks cross. The move eases in by a smootherstep over SPREAD_EASE_MM of height below the point where the lock is
+# SPREAD_OFF_MM off the skin, each lock keeps its length (resampled along its new arc), and the skin keep-out applies.
+SPREAD_OFF_MM = 5.0        # TOOL: a lock hangs free past this height off the skin
+SPREAD_EDGE_SMOOTH_MM = 8.0   # TOOL: the edges read off single locks, smoothed over this height
+SPREAD_KERNEL_MM = 3.0      # DRAFT: the locks' distribution across the section smoothed by this (about the fringe's root spacing, 4.7 mm)
+SPREAD_SMOOTH_MM = float(os.environ.get('LPB_SPREAD_SMOOTH', 15.0))   # DRAFT: the offset smoothed along each lock (as FRDECLUMP_SMOOTH_MM)
+SPREAD_BIN_MM = 3.0         # TOOL: the coverage bins across the section
+SPREAD_EASE_MM = 30.0      # DRAFT: the spread eased in over this drop (about two lock widths of the band, 12 mm each)
+
+
+def spread_lines(X, n, front, laid, sdf, mass=None):
+    from scipy.spatial import cKDTree
+    from scipy.ndimage import gaussian_filter1d
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    probe = tuck_heights(sdf)
+    und = (~front[gid]) & (~laid[gid]); tree = cKDTree(X[und])
+    graze = [i for i in np.where(laid)[0] if tree.query(X[st[i + 1] - 1])[0] > LAYEREND_ON_MM * MM
+             and X[st[i + 1] - 1, 2] < X[st[i], 2] - 0.5]          # the long locks that hang past the ear
+    Y = X.copy(); info = {}
+    def hang(i):                                     # the part of a lock that hangs free (past SPREAD_OFF_MM off the skin)
+        L = X[st[i]:st[i + 1]]; off = np.where(probe(L)[0] > SPREAD_OFF_MM * MM)[0]
+        return (off[0] if len(off) else len(L)), L
+    def at_z(L, z):                                  # a hanging lock's point at height z (its hanging part falls monotonic)
+        o = np.argsort(L[:, 2])
+        return np.stack([np.interp(z, L[o, 2], L[o, c], left=np.nan, right=np.nan) for c in range(3)], -1)
+    dz = 1.0 * MM
+    for sd in (-1, 1):
+        F = [i for i in np.where(front & ~laid)[0] if X[st[i], 0] * sd > 0]
+        G = [i for i in graze if X[st[i], 0] * sd > 0]
+        if not F or not G:
+            continue
+        H = {i: hang(i) for i in F + G}
+        zg = np.arange(min(H[i][1][-1, 2] for i in F + G), max(H[i][1][H[i][0], 2] if H[i][0] < len(H[i][1]) else -9 for i in F + G), dz)
+        # At each height the side section runs from the frontmost hanging fringe lock (kept where it is) to the grazing
+        # locks' mean (the back edge). The locks between are spread by one monotone map of y (front to back, in the
+        # side view): y' = front + (back - front) C(y), C the locks' own distribution across the section smoothed by
+        # SPREAD_KERNEL_MM (an equalisation: as many locks in each stretch of the section). A monotone map keeps their
+        # order at every height, so no two cross; the offsets are smoothed along each lock over SPREAD_EDGE_SMOOTH_MM.
+        Fp = np.stack([at_z(H[i][1][H[i][0]:], zg) for i in F])            # (nF, nz, 3)
+        Be = np.nanmean(np.stack([at_z(H[g][1][H[g][0]:], zg) for g in G]), 0)
+        yb = Be[:, 1]
+        Dy = np.full(Fp.shape[:2], np.nan)
+        from math import erf
+        Phi = np.vectorize(lambda t: 0.5 * (1 + erf(t / math.sqrt(2))))
+        for k in range(len(zg)):
+            y = Fp[:, k, 1]; m = ~np.isnan(y)
+            if m.sum() < 3 or np.isnan(yb[k]) or yb[k] <= np.nanmin(y):
+                continue
+            yy = y[m]; y0 = yy.min(); wm = (np.ones(len(F)) if mass is None else np.asarray([mass[i] for i in F], float))[m]
+            sgm = SPREAD_KERNEL_MM * MM
+            # each lock weighted by the hair it carries (its children: the interpolation's own count, --mass), so
+            # the section gets as much hair in each stretch, not as many guides
+            C = np.array([(wm * Phi((v - yy) / sgm)).sum() for v in yy]) / wm.sum()
+            C0 = (wm * Phi((y0 - yy) / sgm)).sum() / wm.sum()
+            Dy[m, k] = y0 + (yb[k] - y0) * (C - C0) / max(1 - C0, 1e-9) - yy
+        Nf = len(F)
+        for r, i in enumerate(F):
+            k0, L = H[i]
+            if k0 >= len(L) - 2:
+                continue
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            dyz = Dy[r]; okz = ~np.isnan(dyz)
+            if okz.sum() < 5:
+                continue
+            # the map changes in steps where a lock starts or ends at a height: smoothed over height first
+            # (nan-aware: Gaussian of the values over Gaussian of the weights)
+            sz = SPREAD_SMOOTH_MM * MM / dz
+            dyz = gaussian_filter1d(np.where(okz, dyz, 0.0), sz, mode='nearest') / np.maximum(gaussian_filter1d(okz * 1.0, sz, mode='nearest'), 1e-6)
+            d = np.interp(L[:, 2], zg[okz], dyz[okz])                        # held past the ends of the section
+            seg = max(float(np.median(np.diff(s))), 1e-9)
+            z_top = zg[okz][-1]; z0 = min(L[k0, 2], z_top)
+            u = np.clip((z0 - L[:, 2]) / (SPREAD_EASE_MM * MM), 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+            w[:k0] = 0
+            d = gaussian_filter1d(d * w, SPREAD_SMOOTH_MM * MM / seg, mode='nearest') * (w > 0)
+            Q = L.copy(); Q[:, 1] += d
+            sq = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+            Qr = np.stack([np.interp(np.minimum(s, sq[-1]), sq, Q[:, c]) for c in range(3)], 1)
+            ex = s > sq[-1]
+            if ex.any():
+                e_ = SF.unit((Q[-1] - Q[-2])[None])[0]; Qr[ex] = Q[-1] + np.outer(s[ex] - sq[-1], e_)
+            Y[st[i]:st[i + 1]] = Qr
+        info[int(sd)] = dict(fringe=Nf, graze=len(G))
+    LL = keep_out([Y[st[i]:st[i + 1]] for i in range(len(n))], list(np.where(front & ~laid)[0]), sdf, iters=4)
+    return np.concatenate(LL), info, graze
+
+
+def spread_gauge(P, n, front, laid, graze, sd_list=(-1, 1), mass=None):
+    """Across the side section at heights every 10 mm below the cheek: the widest gap between neighbouring locks (front
+    to back, in the side view) and the angle between neighbours' tangents; the curvature comb's spikes on the fringe."""
+    st = np.r_[0, np.cumsum(n)]
+    gaps, angs, holes, fill = [], [], 0, []
+    for sd in sd_list:
+        ids = [i for i in np.where(front & ~laid)[0] if P[st[i], 0] * sd > 0] + [i for i in graze if P[st[i], 0] * sd > 0]
+        for z in np.arange(-0.25, 0.05, 10 * MM):
+            pts = []
+            for i in ids:
+                L = P[st[i]:st[i + 1]]; k = np.argmax(L[:, 2]); D = L[k:]
+                if not (D[:, 2].min() < z < D[:, 2].max()):
+                    continue
+                j = np.where((D[:-1, 2] >= z) & (D[1:, 2] < z))[0]
+                if not len(j):
+                    continue
+                j = j[0]; t = (D[j, 2] - z) / max(D[j, 2] - D[j + 1, 2], 1e-12)
+                pts.append((D[j, 1] + t * (D[j + 1, 1] - D[j, 1]), SF.unit((D[j + 1] - D[j])[None])[0], 1.0 if mass is None else float(mass[i])))
+            if len(pts) < 3:
+                continue
+            pts.sort(key=lambda q: q[0]); y = np.array([q[0] for q in pts]); T = np.array([q[1] for q in pts])
+            # the hair across the section, front lock to grazing locks, per SPREAD_BIN_MM: a hole is a bin under a
+            # quarter of the section's median (the see-through gaps of #524)
+            ms = np.array([q[2] for q in pts]); b = np.arange(y[0], y[-1] + SPREAD_BIN_MM * MM, SPREAD_BIN_MM * MM)
+            if len(b) > 2:
+                hst = np.histogram(y, b, weights=ms)[0]; md = max(np.median(hst), 1e-9)
+                holes += int((hst < 0.25 * md).sum()); fill.append(float(hst.min() / md))
+            gaps.append(float(np.diff(y).max() / MM))
+            angs += np.degrees(np.arccos(np.clip((T[1:] * T[:-1]).sum(1), -1, 1))).tolist()
+    pc = lambda v, q: np.round(np.percentile(v, q), 1).tolist() if len(v) else None
+    return dict(widest_gap_mm_p50_p90_max=pc(gaps, [50, 90, 100]), neighbour_angle_deg_p50_p90=pc(angs, [50, 90]),
+                heights=len(gaps), hair_holes=holes, emptiest_bin_over_median_p10_p50=pc(fill, [10, 50]))
+
+
+def spread_stage(src_npz, out, cache, quick, MASS=None):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gauges', 'hair'))
+    import layer_align as LA
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    sdf = glob_sdf(cache)
+    key = (SC.arr_key(X, n, front, laid), SC.fn_key(spread_lines), SC.fn_key(keep_out), SC.fn_key(glob_sdf))
+    mass = np.load(MASS) if MASS else None             # children per guide (tools/hair/lpb_children_count.py)
+    key = key + (SC.arr_key(mass),)
+    Y, info, graze = SC.cached(cache, 'spread', key, lambda: spread_lines(X, n, front, laid, sdf, mass))
+    fl = front & ~laid                                   # the fringe read as the layer for the comb (its own locks)
+    cb = lambda P: {k: v for k, v in LA.gauge(P, n, np.zeros_like(fl), fl).items() if k in ('comb_spikes', 'kinks_under_5mm', 'bend_min_radius_mm_p10_min')}
+    G = dict(sides=info, mass=bool(MASS), before=dict(spread_gauge(X, n, front, laid, graze, mass=mass), **cb(X)),
+             after=dict(spread_gauge(Y, n, front, laid, graze, mass=mass), **cb(Y)), times=SC.report(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'spread.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'spread-lines.npz'), P=Y.astype(np.float32), n=n, **keep)
+    print(json.dumps(G, indent=1))
+
+
+# Round 36 (John 2026-12-14, #525's side with the temple above the ear circled: "release this hair"). The green bridge
+# locks were laid back over the temple and cut at the ear (r29 earcut, 69 of 75) or tucked into the pulled-back hair
+# (r34); only the grazing locks (3 a side, kept long in r29b) hang free in front of the ear. Released, a lock falls
+# the way the hair beside it falls: its path past the root's lift is the grazing locks' fall, read relative to their
+# roots and blended by inverse-square distance between the roots (the field interpolated from its neighbours, Fu et
+# al. 2007), joined to its own path over RELEASE_JOIN_MM (its root lift and first turn kept), and as long as the
+# grazing locks less a point-cut stagger of 0 to LAYEREND_STAGGER_MM (the same cut as the layer's ends). It keeps its
+# group, so its children interpolate with the grazing locks'.
+RELEASE_JOIN_MM = 30.0     # DRAFT: about the lock's first turn over the temple
+RELEASE_SEED = 36
+
+
+def release_lines(X, n, front, laid, sdf):
+    from scipy.spatial import cKDTree
+    st = np.r_[0, np.cumsum(n)]; gid = np.repeat(np.arange(len(n)), n)
+    und = (~front[gid]) & (~laid[gid]); tree = cKDTree(X[und])
+    graze = [i for i in np.where(laid)[0] if tree.query(X[st[i + 1] - 1])[0] > LAYEREND_ON_MM * MM
+             and X[st[i + 1] - 1, 2] < X[st[i], 2] - 0.5]
+    rel = [i for i in np.where(laid)[0] if i not in graze]
+    rng = np.random.default_rng(RELEASE_SEED)
+    arc = lambda L: np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+    lines = [X[st[i]:st[i + 1]] for i in range(len(n))]
+    for i in rel:
+        L = lines[i]; sd = np.sign(L[0, 0]); G = [g for g in graze if np.sign(X[st[g], 0]) == sd]
+        if not G:
+            continue
+        d = np.array([np.linalg.norm(X[st[g]] - L[0]) for g in G]); wg = 1 / np.maximum(d, 1 * MM) ** 2; wg /= wg.sum()
+        seg = float(np.median(np.diff(arc(L))))
+        Lg = sum(wg[k] * arc(X[st[g]:st[g + 1]])[-1] for k, g in enumerate(G))
+        Ln = max(Lg - rng.uniform(0, LAYEREND_STAGGER_MM) * MM, arc(L)[-1])
+        t = np.arange(0, Ln + 1e-9, seg)
+        def rel_path(g):                                  # a grazing lock's fall relative to its root, at arc t
+            Q = X[st[g]:st[g + 1]]; s = arc(Q); tt = np.minimum(t, s[-1])
+            P = np.stack([np.interp(tt, s, Q[:, c]) for c in range(3)], 1)
+            ex = t > s[-1]
+            if ex.any():
+                P[ex] = Q[-1] + np.outer(t[ex] - s[-1], SF.unit((Q[-1] - Q[-2])[None])[0])
+            return P - Q[0]
+        T = L[0] + sum(wg[k] * rel_path(g) for k, g in enumerate(G))
+        s0 = arc(L); own = np.stack([np.interp(np.minimum(t, s0[-1]), s0, L[:, c]) for c in range(3)], 1)
+        u = np.clip(t / (RELEASE_JOIN_MM * MM), 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+        Q = own * (1 - w)[:, None] + T * w[:, None]
+        sq = arc(Q); Q = np.stack([np.interp(np.minimum(t, sq[-1]), sq, Q[:, c]) for c in range(3)], 1)
+        lines[i] = Q
+    LL = keep_out(lines, rel, sdf, iters=4)
+    return LL, rel, graze
+
+
+def release_stage(src_npz, out, cache, quick):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gauges', 'hair'))
+    import layer_align as LA
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    sdf = glob_sdf(cache)
+    key = (SC.arr_key(X, n, front, laid), SC.fn_key(release_lines), SC.fn_key(keep_out), SC.fn_key(glob_sdf))
+    LL, rel, graze = SC.cached(cache, 'release', key, lambda: release_lines(X, n, front, laid, sdf))
+    nn = np.array([len(l) for l in LL]); P = np.concatenate(LL)
+    lay = np.zeros_like(laid); lay[rel] = True
+    cb = lambda PP, NN: {k: v for k, v in LA.gauge(PP, NN, np.zeros_like(laid), lay).items() if k in ('comb_spikes', 'kinks_under_5mm', 'bend_min_radius_mm_p10_min', 'comb_peak_over_median_p50_p90')}
+    tips = np.array([l[-1, 2] for k, l in enumerate(LL) if k in rel]) / MM
+    G = dict(released=len(rel), grazing=len(graze), tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 0).tolist(),
+             before=cb(X, n), after=cb(P, nn), times=SC.report(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'release.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'release-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
+# Round 37 (John 2026-12-14, #526's side close-up: "cut to chin", then "go back to old density"). The side curtain
+# (the fringe, the released and the grazing locks) is cut at the chin: the menton, the chin's lowest point on the
+# midline (the skin's lowest point at |x| < 4 mm and more than 70 mm in front of the head's centre plane), measured on
+# the one mannequin's skin. Each lock ends where it first passes below that height, a further 0 to CHIN_POINT_MM
+# short (point cutting a perimeter, Milady ch. 16, as SILCUT_POINT_MM), so the line is soft, not blunt.
+CHIN_POINT_MM = 10.0       # DRAFT: point-cut depth into the perimeter (half the layer ends' 20 mm: a perimeter line)
+CHIN_SEED = 37
+
+
+def chin_height():
+    V, _ = load_skin(-0.5); Vm = V / MM
+    m = (np.abs(Vm[:, 0]) < 4) & (Vm[:, 1] < -70) & (Vm[:, 2] > -40)
+    return float(Vm[m, 2].min()) * MM
+
+
+# Round 38 (John 2026-12-14, #527's front view: "cut until right before the line breaks with the face"). In the front
+# view the curtain's inner edge lies along the face's outline down to the jaw, then the jaw turns in toward the chin
+# and the outline parts from the hair. Measured on r36 in 4 mm bands (front half of the head; the hair's inner edge is
+# the 2nd percentile of |x| over the side locks' nodes): the gap is -1 to -3 mm (hair over the face's edge) down to
+# z 32 mm, then 1.4 to 2.7 mm at 28 mm and 16 mm by 8 mm. --at face cuts at the height where the gap first passes
+# FACE_BREAK_MM on either side, read from the top.
+FACE_BREAK_MM = 1.0        # TOOL: past about one strand clump's width the hair reads as leaving the face
+
+
+def face_break_height(X, n, front, laid):
+    V, _ = load_skin(-0.5); st = np.r_[0, np.cumsum(n)]
+    side = np.zeros(len(X), bool)
+    for i in np.where(front | laid)[0]:
+        side[st[i]:st[i + 1]] = True
+    zs = np.arange(0.5, -0.05, -1 * MM); prev = None
+    for z in zs:
+        sk = (np.abs(V[:, 2] - z) < 2 * MM) & (V[:, 1] < 0); hs = side & (np.abs(X[:, 2] - z) < 2 * MM)
+        gaps = []
+        for sd in (-1, 1):
+            f = V[sk & (V[:, 0] * sd > 0), 0]; h = X[hs & (X[:, 0] * sd > 0), 0]
+            if len(f) and len(h):
+                gaps.append(np.percentile(np.abs(h), 2) - np.abs(f).max())
+        if gaps and max(gaps) > FACE_BREAK_MM * MM:
+            return float(prev if prev is not None else z)
+        if gaps:
+            prev = z
+    return chin_height()
+
+
+def chincut_stage(src_npz, out, cache, quick, at='chin', inner_frac=0.0, inner_at='face'):
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]; rng = np.random.default_rng(CHIN_SEED)
+    # --at z<mm>: a height John marks (round 38b: #527's front view marked just under the eyes, read off the sheet as
+    # 99.5 mm: panel row 204 of 640, frame 0.235 to -0.19 m)
+    zc = face_break_height(X, n, front, laid) if at == 'face' else (float(at[1:]) * MM if at.startswith('z') else chin_height())
+    # Round 38c (John 2026-12-14: "cut only the outer layers and keep the inner layers so they should instead as wispy
+    # frame locks"). The layers are read where the locks cross the cut height: each lock's height off the skin there
+    # (measured on r36: the released bridge locks lie 1.6 to 3.6 mm off the skin, the fringe over them at 8 to 9 mm).
+    # The innermost INNER_FRAC of each side (lowest off the skin) are the frame locks: they are cut at inner_at
+    # (the face break, John's earlier mark) instead, so they hang below the outer layer's line as a few long wisps.
+    zin = {i: zc for i in range(len(n))}; inner = []
+    if inner_frac > 0:
+        sdf = glob_sdf(cache); probe = tuck_heights(sdf)
+        z_in = face_break_height(X, n, front, laid) if inner_at == 'face' else (float(inner_at[1:]) * MM if inner_at.startswith('z') else chin_height())
+        for sd in (-1, 1):
+            hs = []
+            for i in np.where(front | laid)[0]:
+                L = X[st[i]:st[i + 1]]
+                if np.sign(L[0, 0]) != sd:
+                    continue
+                j = np.where((L[:-1, 2] >= zc) & (L[1:, 2] < zc))[0]
+                if len(j):
+                    hs.append((probe(L[j[0]][None])[0][0], i))
+            hs.sort()
+            for _, i in hs[:int(round(inner_frac * len(hs)))]:
+                zin[i] = z_in; inner.append(int(i))
+    lines = []; cut = []
+    for i in range(len(n)):
+        L = X[st[i]:st[i + 1]]; zc_i = zin[i]
+        if (front[i] or laid[i]) and (L[:, 2] < zc_i).any():
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            j = int(np.argmax(L[:, 2] < zc_i))
+            e = max(s[j] - rng.uniform(0, CHIN_POINT_MM) * MM, s[min(3, len(s) - 1)])
+            k = max(int(np.searchsorted(s, e)), 3)
+            cut.append((s[-1] - s[k]) / MM); L = L[:k + 1]
+        lines.append(L)
+    nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
+    tips = np.array([l[-1, 2] for i, l in enumerate(lines) if front[i] or laid[i]]) / MM
+    G = dict(at=at, cut_z_mm=round(zc / MM, 1), inner_locks=len(inner), inner_cut_z_mm=round(float(next(iter(zin[i] for i in inner), zc)) / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
+             side_tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), inner=inner, total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'chincut.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'chincut-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
+# Round 39 (John 2026-12-14, #530: "make the sides longer hide the ears", "smooth curves so they follow the face
+# contours better", "only in the front view that is"). Measured on r36: the ear spans y -3 to 32 mm, z 70 to 130 mm
+# and reaches 84 mm out from the mid-plane; at z 110 mm the fringe falls at y -81 to -33 and the bridge locks at -32 to
+# -4, so the ear's back two thirds are bare; in front view the curtain hangs straight off the temple and stands up to
+# 20 mm off the cheek. Two moves on the side curtain's locks:
+#  1. over the ear (side view): the bridge and frame locks of a side are fanned back, in their front-to-back order,
+#     across EAR_COVER_Y at the ear's top, from the fringe's back edge to the ear's back edge, so the side has no gap and
+#     covers the ear (a bob's side is combed down over the ear; Milady ch. 16: the perimeter guide below the ear). The
+#     shift ramps in along each lock from its root to the ear's top by smootherstep, a rotation about the root, so the
+#     lock bends back at a slant (at most 35 mm over 60 to 90 mm of fall) and never turns horizontal;
+#  2. along the face (front view only): each node's target |x| is the head's outermost |x| beside it (skin and ears in
+#     a 2 mm slab at the node's y and z) plus CONTOUR_CLEAR_MM plus CONTOUR_HUG of its present stand-off. That target
+#     is then made smooth from the top down as hair hangs: an upper envelope (the target's Gaussian along the lock, never
+#     below the clearance, repeated), and below the widest point the curtain may lean in no faster than CONTOUR_LEAN
+#     (a hanging lock goes straight down off its last support, so it cannot follow the neck in under the jaw).
+#     Only x moves in this step, so the side view keeps step 1's paths.
+CONTOUR_EAR_TOP_MM = 130.0 # MEASURED: the ear's top
+EAR_COVER_Y = (-32.0, 30.0) # MEASURED: the fringe's back edge at z 110 (-33 mm) to the ear's back edge (32 mm) less 2
+CONTOUR_HUG = 0.5          # DRAFT: half the stand-off kept
+CONTOUR_CLEAR_MM = 3.0     # DRAFT: over the keep-out's 1.5 mm, a lock's own half-thickness
+CONTOUR_ENV_MM = 15.0      # DRAFT: the envelope's Gaussian along the lock (sigma)
+CONTOUR_FINAL_MM = 8.0     # DRAFT: the last smoothing of the move along the lock (sigma)
+CONTOUR_LEAN = 0.35        # DRAFT: inward lean per unit of fall below the widest point (about 19 deg off vertical)
+
+
+def contour_lines(X, n, front, laid, groups):
+    from scipy.ndimage import gaussian_filter1d, maximum_filter
+    import gzip
+    st = np.r_[0, np.cumsum(n)]
+    V, _ = load_skin(-0.5)
+    H = json.load(gzip.open(EAR_HEAD)); E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in H['ears']])
+    S = np.r_[V, E]
+    gy = np.arange(-0.6, 0.4, 2 * MM); gz = np.arange(-0.3, 0.9, 2 * MM)
+    surf = {}
+    for sd in (-1, 1):
+        m = S[:, 0] * sd > 0; iy = ((S[m, 1] - gy[0]) / (2 * MM)).astype(int); iz = ((S[m, 2] - gz[0]) / (2 * MM)).astype(int)
+        ok = (iy >= 0) & (iy < len(gy)) & (iz >= 0) & (iz < len(gz))
+        A = np.zeros((len(gy), len(gz))); np.maximum.at(A, (iy[ok], iz[ok]), np.abs(S[m, 0][ok]))
+        surf[sd] = maximum_filter(A, size=3)
+    def sx(sd, y, z):
+        iy = np.clip(((y - gy[0]) / (2 * MM)).astype(int), 0, len(gy) - 1); iz = np.clip(((z - gz[0]) / (2 * MM)).astype(int), 0, len(gz) - 1)
+        return surf[sd][iy, iz]
+    arc = lambda L: np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+    ztop = CONTOUR_EAR_TOP_MM * MM
+    Y = X.copy()
+    for sd in (-1, 1):
+        cover = [i for i in range(len(n)) if groups[i] in (4, 5, 6, 7) and np.sign(X[st[i], 0]) == sd]
+        def y_at(i, z):
+            L = X[st[i]:st[i + 1]]; j = np.where((L[:-1, 2] >= z) & (L[1:, 2] < z))[0]
+            return L[j[0], 1] if len(j) else np.nan
+        yr = np.array([y_at(i, ztop) for i in cover]); okc = np.isfinite(yr)
+        order = [cover[k] for k in np.argsort(yr) if okc[k]]
+        for r, i in enumerate(order):
+            L = X[st[i]:st[i + 1]]; s = arc(L)
+            ty = (EAR_COVER_Y[0] + (EAR_COVER_Y[1] - EAR_COVER_Y[0]) * (r + 0.5) / len(order)) * MM
+            k = np.where(L[:, 2] < ztop)[0][0]
+            u = np.clip(s / max(s[k], 1e-6), 0, 1); w = u ** 3 * (u * (6 * u - 15) + 10)
+            Y[st[i]:st[i + 1], 1] = L[:, 1] + w * (ty - L[k, 1])
+        for i in [i for i in range(len(n)) if groups[i] > 0 and np.sign(X[st[i], 0]) == sd]:
+            L = Y[st[i]:st[i + 1]].copy(); s = arc(L)
+            seg = max(float(np.median(np.diff(s))), 1e-9)
+            floor = sx(sd, L[:, 1], L[:, 2]) + CONTOUR_CLEAR_MM * MM
+            ax = np.abs(L[:, 0])
+            t = floor + np.maximum(ax - floor, 0) * CONTOUR_HUG
+            # the root's own stand-off is kept at the root and eased into the target over the first 40 mm
+            u = np.clip(s / (40 * MM), 0, 1); w = u * u * (3 - 2 * u)
+            t = ax + w * (t - ax)
+            e = t.copy()
+            for _ in range(12):
+                e = np.maximum(gaussian_filter1d(e, CONTOUR_ENV_MM * MM / seg, mode='nearest'), floor * (w > 0.99) + t * (w <= 0.99))
+            kmax = int(np.argmax(np.where(L[:, 2] > 60 * MM, e, -1)))
+            for k in range(kmax + 1, len(e)):
+                dz = max(L[k - 1, 2] - L[k, 2], 0.0)
+                e[k] = max(e[k], e[k - 1] - CONTOUR_LEAN * dz, floor[k])
+            e = np.maximum(gaussian_filter1d(e, CONTOUR_FINAL_MM * MM / seg, mode='nearest'), floor)
+            e = ax + w * (e - ax)          # the root and its first 40 mm keep their place
+            L[:, 0] = sd * e
+            # the whole move (fan and hug) smoothed along the lock once more, so neither leaves a corner
+            D = gaussian_filter1d(L - X[st[i]:st[i + 1]], CONTOUR_FINAL_MM * MM / seg, axis=0, mode='nearest')
+            D[0] = 0
+            Q = X[st[i]:st[i + 1]] + D; sq = arc(Q); s0 = arc(X[st[i]:st[i + 1]])
+            Qr = np.stack([np.interp(np.minimum(s0, sq[-1]), sq, Q[:, c]) for c in range(3)], 1)
+            ex = s0 > sq[-1]
+            if ex.any():
+                Qr[ex] = Q[-1] + np.outer(s0[ex] - sq[-1], SF.unit((Q[-1] - Q[-2])[None])[0])
+            Y[st[i]:st[i + 1]] = Qr
+    return Y
+
+
+def contour_stage(src_npz, out, cache, quick, groups_npy):
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    groups = np.load(groups_npy)
+    sdf = glob_sdf(cache)
+    Y = contour_lines(X, n, front, laid, groups)
+    st = np.r_[0, np.cumsum(n)]
+    LL = keep_out([Y[st[i]:st[i + 1]] for i in range(len(n))], list(np.where(groups > 0)[0]), sdf, iters=4)
+    P = np.concatenate(LL)
+    G = dict(locks=int((groups > 0).sum()), moved_mm_p50_p90_max=np.round(np.percentile(np.linalg.norm(P - X, axis=1)[np.repeat(groups > 0, n)] / MM, [50, 90, 100]), 1).tolist(),
+             total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'contour.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'contour-lines.npz'), P=P.astype(np.float32), n=n, **keep)
+    print(json.dumps(G, indent=1))
+
+
+# Round 40 (John 2026-12-14, #532 rejected: "this is worse go back only touch the front hair you just need to hide the
+# ear from the front view with the bangs"). Back to r38c (#530); the side sections, the frame wisps, the tail and the
+# density stay as they are. Only the outer fringe locks (groups 1/2, not the wisps) change, and only in x:
+# measured on r36's full fringe the outermost lock stands at |x| 78.6 / 80.9 / 82.9 mm at z 130 / 110 / 100, while the
+# ear reaches 83.6 / 84.3 / 84.2 (EAR_HEAD, 10 mm bins) and still 70 mm at z 70, so its rim shows beside the bangs in
+# front view. At each height the side's fringe is stretched in |x| from its inner edge so its outermost lock lies at the
+# ear's outermost |x| plus COVER_CLEAR_MM (never narrowed), eased in from COVER_TOP_MM to the ear's top and held below
+# the lobe; the stretch is smoothed in height and along each lock. Those locks are then cut at COVER_CUT_MM, under the
+# lobe (Milady ch. 16: a perimeter that covers the ear is taken below the lobe), point cut as the chin cut.
+# Round 40b (John: "go back except like this outer lock fall and regrow to full length", circling #533's outer lock):
+# --full keeps the same fall over the ear and leaves those locks uncut, at r36's full length.
+COVER_TOP_MM = 150.0       # MEASURED: 20 mm above the ear's top (130 mm)
+COVER_CLEAR_MM = 3.0       # DRAFT: a lock's half-thickness over the rim
+COVER_LOBE_MM = 68.0       # MEASURED: the ear's lowest point (the 60 to 70 mm bin reaches |x| 59, the next 70)
+COVER_CUT_MM = 60.0        # DRAFT: under the lobe by 8 mm, the point cut taking up to CHIN_POINT_MM more
+COVER_SMOOTH_MM = 10.0     # DRAFT: the stretch smoothed in height (sigma) and the move along each lock
+
+
+def fringecover_stage(full_npz, base_npz, groups_npy, out, cache, cut_mm=COVER_CUT_MM):
+    from scipy.ndimage import gaussian_filter1d
+    import gzip
+    t0 = time.time()
+    A = np.load(full_npz); C = np.load(base_npz); g = np.load(groups_npy)
+    XA, nA = A['P'].astype(float), A['n']; XC, nC = C['P'].astype(float), C['n']
+    sa = np.r_[0, np.cumsum(nA)]; sc = np.r_[0, np.cumsum(nC)]
+    H = json.load(gzip.open(EAR_HEAD)); E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in H['ears']])
+    zb = np.arange(-0.1, 0.8, 2 * MM)
+    def earx(sd):
+        m = E[:, 0] * sd > 0; r = np.zeros(len(zb))
+        iz = ((E[m, 2] - zb[0]) / (2 * MM)).astype(int); np.maximum.at(r, iz, np.abs(E[m, 0]))
+        from scipy.ndimage import maximum_filter1d
+        return maximum_filter1d(r, 5)
+    outer = [i for i in range(len(nA)) if g[i] in (1, 2)]
+    lines = [XC[sc[i]:sc[i + 1]] for i in range(len(nC))]
+    rng = np.random.default_rng(CHIN_SEED); G = dict(locks=len(outer))
+    for sd in (-1, 1):
+        S = [i for i in outer if np.sign(XA[sa[i], 0]) == sd]
+        ex = earx(sd)
+        lo = np.full(len(zb), np.nan); hi = np.full(len(zb), np.nan)
+        for k, z in enumerate(zb):
+            xs = []
+            for i in S:
+                L = XA[sa[i]:sa[i + 1]]; j = np.where((L[:-1, 2] >= z) & (L[1:, 2] < z))[0]
+                if len(j): xs.append(abs(L[j[0], 0]))
+            if len(xs) > 3: lo[k], hi[k] = np.percentile(xs, 2), max(xs)
+        ok = np.isfinite(lo)
+        lo = np.interp(zb, zb[ok], lo[ok]); hi = np.interp(zb, zb[ok], hi[ok])
+        tgt = ex + COVER_CLEAR_MM * MM
+        held = zb < COVER_LOBE_MM * MM; kl = np.argmin(np.abs(zb - COVER_LOBE_MM * MM))
+        tgt[held] = tgt[kl]
+        k = np.maximum((tgt - lo) / np.maximum(hi - lo, 1 * MM), 1.0)
+        u = np.clip((COVER_TOP_MM * MM - zb) / (20 * MM), 0, 1); k = 1 + (k - 1) * u * u * (3 - 2 * u)
+        k = gaussian_filter1d(k, COVER_SMOOTH_MM / 2, mode='nearest'); k = np.maximum(k, 1.0)
+        G['stretch_%s_max' % ('R' if sd < 0 else 'L')] = round(float(k.max()), 2)
+        for i in S:
+            L = XA[sa[i]:sa[i + 1]].copy()
+            ax = np.abs(L[:, 0]); kk = np.interp(L[:, 2], zb, k); ll = np.interp(L[:, 2], zb, lo)
+            dx = np.where(ax > ll, (ax - ll) * (kk - 1), 0.0) * sd
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]; seg = max(float(np.median(np.diff(s))), 1e-9)
+            dx = gaussian_filter1d(dx, COVER_SMOOTH_MM * MM / seg, mode='nearest'); dx[0] = 0
+            L[:, 0] += dx
+            if cut_mm is not None and (L[:, 2] < cut_mm * MM).any():
+                j = int(np.argmax(L[:, 2] < cut_mm * MM))
+                e = max(s[j] - rng.uniform(0, CHIN_POINT_MM) * MM, s[3]); L = L[:max(int(np.searchsorted(s, e)), 3) + 1]
+            lines[i] = L
+    sdf = glob_sdf(cache)
+    lines = keep_out(lines, outer, sdf, iters=4)
+    nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
+    tips = np.array([lines[i][-1, 2] for i in outer]) / MM
+    G.update(tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'fringecover.json'), 'w'), indent=1)
+    keep = {kk: C[kk] for kk in C.files if kk not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'fringecover-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3260,6 +3865,23 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'fringecover':             # FULL.npz BASE.npz OUT --stage fringecover --groups G.npy (bangs over the ear, front view)
+        return fringecover_stage(a[0], a[1], a[a.index('--groups') + 1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache',
+                                 None if '--full' in a else COVER_CUT_MM)   # round 40b: --full leaves the bangs at full length
+    if stage == 'contour':                 # LINES.npz OUT --stage contour --groups G.npy (side over the ears, along the face)
+        return contour_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick, a[a.index('--groups') + 1])
+    if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
+        return chincut_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick,
+                             a[a.index('--at') + 1] if '--at' in a else 'chin',
+                             float(a[a.index('--inner-frac') + 1]) if '--inner-frac' in a else 0.0,
+                             a[a.index('--inner-at') + 1] if '--inner-at' in a else 'face')
+    if stage == 'release':                 # LINES.npz OUT --stage release (bridge locks released to hang with the grazing locks)
+        return release_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'spread':                  # LINES.npz OUT --stage spread --cache C (fringe spread over the side section)
+        return spread_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick,
+                            a[a.index('--mass') + 1] if '--mass' in a else None)
+    if stage == 'layertuck':               # LINES.npz OUT --stage layertuck --cache C (layer ends sunk into the hair beneath)
+        return layertuck_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'layerend':                # LINES.npz OUT --stage layerend --cache C (layer ends staggered, turned into the flow)
         return layerend_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'silcut':                  # LINES.npz OUT --stage silcut (bridge locks cut to the head's outline)

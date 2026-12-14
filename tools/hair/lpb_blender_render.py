@@ -40,7 +40,13 @@ V['lpb05'] = dict(V['lpb'], noise_mm=TAIL_NOISE_MM)
 # region with a map (Autodesk Maya help, XGen Clumping modifier: Clump mask and Clump Scale); here a third build with no
 # clumps (same roots, noise and seeds) is blended in on the children of the fringe and the bridge (labels > 0) by
 # SIDE_DECLUMP, so their clumps keep 1 - SIDE_DECLUMP of their pull. The tail and the pulled-back hair keep theirs.
-SIDE_DECLUMP = 0.7         # DRAFT
+SIDE_DECLUMP = float(a[a.index('--side-declump') + 1]) if '--side-declump' in a else 0.7   # DRAFT
+# Round 35 (John 2026-12-14, #524's side: "spread the outer lock over the entire section framed by the inner ones").
+# Measured on #524 at cheek height, near side: the clumped build puts the fringe's children 75 to 150 per 3 mm in the
+# front band and 10 to 45 behind it; the unclumped build (lpbdc) has the same children at 75 to 126 across the whole
+# section. Clump Hair Curves chooses its clump curves by distance, not by the interpolation's groups, so fringe
+# children near the band are pulled onto the front locks (and, in the clumped layer alone, 87 of 898 run back with the
+# pulled-back hair, 233 end above the jaw). --side-declump 1 drops the clumps on the side hair (EXPERIMENTAL).
 V['lpbdc'] = dict(V['lpb'], use=[2])
 bl = os.path.join(D, 'blend.json')                     # optional: the seam blend (pony_blender_interp, Blend Hair Curves)
 if os.path.exists(bl):
@@ -54,7 +60,9 @@ if not os.path.exists(os.path.join(hair_dir, 'lpbdc.npz')):
     runpy.run_path(os.path.join(here, 'pony_blender_interp.py'), run_name='__main__')
 else:
     print('interp: cached', hair_dir, flush=True)
-hair = os.path.join(hair_dir, 'lpb-tailnoise-declump%.2f.npz' % SIDE_DECLUMP)
+_lm = os.path.join(D, 'lock_mirror.json')
+LMK = hashlib.md5(open(_lm, 'rb').read()).hexdigest()[:8] if os.path.exists(_lm) else 'none'   # the lock mirror's settings key the stages after it
+hair = os.path.join(hair_dir, 'lpb-tailnoise-declump%.2f-mirror1-%s.npz' % (SIDE_DECLUMP, LMK))
 if not os.path.exists(hair):
     import numpy as np
     A_ = np.load(os.path.join(hair_dir, 'lpb.npz')); B_ = np.load(os.path.join(hair_dir, 'lpb05.npz'))
@@ -68,13 +76,38 @@ if not os.path.exists(hair):
     wd_ = SIDE_DECLUMP * side_
     Pm_ = Pm_ * (1 - wd_)[:, None] + C_['P'] * wd_[:, None]
     print('side declump: %.2f on %d of %d children (fringe and bridge)' % (SIDE_DECLUMP, int((A_['lab'] > 0).sum()), len(A_['n'])), flush=True)
-    np.savez_compressed(hair, P=Pm_.astype(np.float32), n=A_['n'])
+    # Even gather of the long locks (John 2026-12-14 on #537's back view: "even gather between the locks, right side is
+    # right, left is too wispy"). Measured on #537/#538: the children of the -x long locks (label 6) spread |x| p5-p95
+    # 10.5 mm at z -10 mm and 16.6 at z 10; the +x ones (label 7) 16.1 and 23.5, with 238 children against 194: the
+    # uniform roots are drawn per root triangle, and the +x scalp around those roots has sparser neighbours, so larger
+    # triangles. Mirroring the +x guides (r63, #538) left it as it was, and scaling the +x children to the -x spread per
+    # height (#539) closed only half the gap and still read as two strands. So the +x long lock's children are now the
+    # -x ones mirrored (x -> -x), with the guides' own side offset applied to them the same way (r62: points slide down
+    # by phase_mm * w(z) over the big S), read from DIR/lock_mirror.json. Without that file nothing changes.
+    lm_f = os.path.join(D, 'lock_mirror.json')
+    nn_ = A_['n'].copy(); labs_ = A_['lab'].copy()
+    if os.path.exists(lm_f):
+        LM = json.load(open(lm_f)); st_ = np.r_[0, np.cumsum(nn_)]
+        src_ = np.where(labs_ == LM.get('from', 6))[0]; dst_ = np.where(labs_ == LM.get('to', 7))[0]
+        kz_ = LM['ring_z_mm']; ph_ = LM['phase_mm'] * MM_
+        def ss_(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
+        new_ = []
+        for i in src_:
+            Q = Pm_[st_[i]:st_[i+1]].copy(); Q[:, 0] *= -1; z = Q[:, 2] / MM_
+            Q[:, 2] -= ph_ * ss_((kz_[0] - z) / 20.0) * (1 - ss_((kz_[2] - z) / (kz_[2] - kz_[3])))
+            new_.append(Q)
+        keep_ = np.ones(len(nn_), bool); keep_[dst_] = False
+        parts_ = [Pm_[st_[i]:st_[i+1]] for i in np.where(keep_)[0]] + new_
+        nn_ = np.r_[nn_[keep_], nn_[src_]]; labs_ = np.r_[labs_[keep_], np.full(len(src_), LM.get('to', 7))]
+        Pm_ = np.concatenate(parts_)
+        print('lock mirror: %d +x long-lock children replaced by the %d -x ones mirrored, %.1f mm side offset' % (len(dst_), len(src_), LM['phase_mm']), flush=True)
+    np.savez_compressed(hair, P=Pm_.astype(np.float32), n=nn_, lab=labs_)
 sdf_f = os.path.join(D, 'sdf.pkl')                     # optional: the skin field; children kept off the skin
 if os.path.exists(sdf_f):
     # Stage 2, the children's keep-out (the guides already keep 1.5 mm, low_pony_bangs.END_CLEAR_MM; the interpolation
     # and clumps pull children between guides into the skin: 3.7% of nodes in r501). A node under the clearance goes
     # out along the field's gradient, read trilinearly; the root and the next node stay. Cached on the interp and field.
-    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len').encode()).hexdigest()[:12]
+    k2 = hashlib.md5((key + hashlib.md5(open(sdf_f, 'rb').read()).hexdigest() + 'keep1.5-deep5-len' + '-mirror1-' + LMK + ('' if SIDE_DECLUMP == 0.7 else 'dc%.2f' % SIDE_DECLUMP)).encode()).hexdigest()[:12]
     kept = os.path.join(hair_dir, 'keep-' + k2 + '.npz')
     if not os.path.exists(kept):
         import pickle, numpy as np
