@@ -132,7 +132,7 @@ guides; a pigment layer would be Kubelka-Munk (Pang et al. 2025, arXiv 2507.0733
   profile across the brow (where the tips end) after any change to length, width or angle.
 - Measure the anchor rules against the bone they assume: Kashkouli's "3 mm at the apex" assumes a level rim.
 
-## Lashes and lids (John 2026-12-14: "Proper fixes now to eyelash shading as well", "Eye lids also need the gradient and gloss and roughness")
+## Lashes and lids, SHELVED (John 2026-12-14: "shelve all the eye changes for now until the anatomy is fixed for eyes"; the scripts stay, out of build_page.sh) (John 2026-12-14: "Proper fixes now to eyelash shading as well", "Eye lids also need the gradient and gloss and roughness")
 
 What made them before:
 
@@ -162,7 +162,7 @@ Open: the outer lashes' white R highlight still covers most of their length (neu
 is the key's own reflection (it stays with fill and rim off, and these lashes are in the key's light); the lobe's
 strength (0.12, no Fresnel term) is the next thing to check against Marschner's R.
 
-## Lid folds and the wet under-eye (John 2026-12-14: "Remove the lashes for now and improve the edge shading so the folds and creases read as 3d read how shaders do it")
+## Lid folds and the wet under-eye, SHELVED with the lashes and lids above (John 2026-12-14: "Remove the lashes for now and improve the edge shading so the folds and creases read as 3d read how shaders do it")
 
 Lashes off (`apply-lashes-off.py`, `LASHES_OFF`; the liner and margin coordinates stay). Then `apply-lid-folds.py`.
 

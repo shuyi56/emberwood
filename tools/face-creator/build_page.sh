@@ -23,7 +23,6 @@ python3 apply-presets-speed.py face-creator.html
 python3 apply-warden-preset.py face-creator.html      # (John's Warden jaw, 2026-12-13)
 python3 apply-new-topology.py face-creator.html blender-head/new_topology_shapes.json      # (the new head: its own blend shapes, layers bound to the old build; newtopo_shapes.py, experimental)
 python3 apply-brow-bone.py face-creator.html      # (the brows on the orbital bone: brow_place.py, docs/faces/brow-study.md)
-python3 apply-lash-shading.py face-creator.html      # (the lashes cast and receive the key's shadow)
-python3 apply-lid-finish.py face-creator.html      # (the upper lids' gradient, roughness and gloss)
-python3 apply-lashes-off.py face-creator.html      # (the lashes off for now, John 2026-12-14)
-python3 apply-lid-folds.py face-creator.html      # (the lid crease and fold shaded on the mesh: micro-shadow, occlusion, bump; the wet under-eye)
+# SHELVED (John 2026-12-14: "shelve all the eye changes for now until the anatomy is fixed for eyes"): kept in the repo,
+# not in the build. Bring them back in this order after apply-brow-bone.py: apply-lash-shading.py, apply-lid-finish.py,
+# apply-lashes-off.py (only if the lashes should stay off), apply-lid-folds.py. Notes: docs/faces/brow-study.md.
