@@ -58,6 +58,16 @@ Do not message the render-queue thread to ask for a render or to ask whether it 
 }
 ```
 
+**Give the script path first, with no interpreter in front of it.** A `views` command that begins `python3 tools/...`
+makes the queue look for a file called `python3` and fails in 10 s before any render (#511 on 2026-12-14, 1 of 40
+requests that day). Write `tools/hair/lpb_blender_render.py ARGS`, the way every other request does.
+
+**A request's cache key is its command and commit, not the files the script reads.** When only an input folder or a
+data file changed, a repeat of the old command is answered from the cache: #503 came back with #502's pictures
+(1 of the 4 cache hits that day), and #522 repeated #521's failed key and failed the same way, so each cost a round
+of waiting. Change the command (a new folder name or a harmless `--nc N`) to get a fresh run, and read the reply's
+"cached" line before judging a picture.
+
 Add `"quality": "check"` for a quick look: every `views` job of the request renders at 8 Cycles samples with the
 denoiser, about four times faster per image, and is cached apart from the final render. Leave it out (or say
 `"final"`) for anything John signs off on. `frames`, `glb` and the sheet always render at full quality.
