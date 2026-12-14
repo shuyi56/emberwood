@@ -1591,6 +1591,42 @@ def bridge_stage(rootlift_dir, out, cache, quick):
     print(json.dumps(G, indent=1, default=float))
 
 
+# Round 29 (John 2026-12-14: "cut everything below the ears", on #518's side curtains). The fringe and the bridge (the
+# hair not pulled back) are cut where they pass the ear's lowest point (the head-blender export's ears: z 0.318 HH,
+# 69.7 mm), each lock ending at that height (interpolated between nodes); the pulled-back hair and the tail are not
+# cut. The children are trimmed to their guides' tips in lpb_blender_render.py (loose ends), so they end there too.
+def earcut_stage(bridge_dir, out, cache, quick):
+    import gzip
+    Z = np.load(os.path.join(bridge_dir, 'bridge-lines.npz'))
+    X, n, grp, front = Z['P'].astype(float), Z['n'], Z['grp'], Z['front'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]
+    E = np.concatenate([np.array(e['p'], float).reshape(-1, 3) for e in json.load(gzip.open(EAR_HEAD))['ears']])
+    zc = float(E[:, 2].min()) + EARCUT_OFFSET_MM * MM
+    lines = []; cut = 0; cut_mm = []
+    for i in range(len(n)):
+        L = X[st[i]:st[i + 1]]
+        if front[i] and (L[:, 2] < zc).any():
+            k = int(np.argmax(L[:, 2] < zc))
+            if k >= 2:
+                f = (L[k - 1, 2] - zc) / max(L[k - 1, 2] - L[k, 2], 1e-12)
+                tip = L[k - 1] + (L[k] - L[k - 1]) * f
+                L2 = np.r_[L[:k], tip[None]]
+                cut_mm.append((np.linalg.norm(np.diff(L, axis=0), axis=1).sum() - np.linalg.norm(np.diff(L2, axis=0), axis=1).sum()) / MM)
+                L = L2; cut += 1
+        lines.append(L)
+    G = dict(cut_z_mm=round(zc / MM, 1), locks_cut=cut, of_front=int(front.sum()),
+             cut_length_mm_p10_p50_p90=np.round(np.percentile(cut_mm, [10, 50, 90]), 1).tolist() if cut_mm else None)
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'earcut.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'earcut-lines.npz'), P=np.concatenate(lines).astype(np.float32),
+                        n=np.array([len(l) for l in lines]), **keep)
+    print(json.dumps(G, indent=1))
+
+
+EARCUT_OFFSET_MM = 0.0     # the cut at the ear's lowest point (John: "below the ears")
+
+
 # Round 15 (John 2026-12-13: "How do you get these fields to blend more smoothly what's the missing transition",
 # "Study more on this subject and show some field lines", "Show the new guides"). Hair models grow every strand from
 # one smooth direction field: Fu et al. 2007 (Sketching hairstyles) fill the field between the drawn directions by
@@ -2922,6 +2958,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'earcut':                  # BRIDGE_DIR OUT --stage earcut (fringe and bridge cut at the ear's lowest point)
+        return earcut_stage(a[0], a[1], None, quick)
     if stage == 'bridge':                  # ROOTLIFT_DIR OUT --stage bridge (outer fringe locks laid diagonally over the side seam)
         return bridge_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'rootlift':                # REHANG_DIR OUT --stage rootlift (lift by the angle to the growth: tensioned elastica)
