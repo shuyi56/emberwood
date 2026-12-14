@@ -40,6 +40,9 @@ AXIS_BACK = 95.0      # (mm behind the nose tip: nothing further back is read or
 SIDE = (70.0, 86.0)      # (degrees the skin has turned from the front: the move fades out over these, so the outline stays)
 FACING = 0.3      # (a neighbour is read only if its normal is within acos(FACING) of the point's own)
 JAW_CLEAR = 3.0      # (mm above the jaw's fold that the fit and the move stop)
+MODIOLUS_OUT, MODIOLUS_R = 10.0, 9.0      # (mm: the modiolus ~1 cm lateral to the corner, reaching up to 2 cm: Radiopaedia, Modiolus (mouth))
+ALA_X, FOLD_HALF = 17.0, 4.0      # (mm: the fold starts at the nose's wing; its band's half width, EXPERIMENTAL)
+RIDE = 1      # (features carried on the form; see ride)
 CARVE = 0.0      # (share of an inward move kept below the lower lip, beside the chin: 0 only ever adds clay there, as a sculptor bridges two forms; carving there cut a groove from the mouth corner to the chin)
 TOP = (8.0, -6.0)      # (fades out from this far below the eyes' height to this far below it: the eye's own build is above)
 
@@ -52,10 +55,28 @@ def zones(X, Y, L, cs, pr):
     z = np.zeros(X.shape, bool)
     for c in cs: z |= ((X - c[0]) / EYE_A) ** 2 + ((Y - c[1]) / EYE_B) ** 2 < 1
     z |= (np.abs(X) < NOSE_HALF) & (Y > L['base'][0] - 3.0) & (Y < L['glabella'][0] + 10.0)
-    z |= (X / pr['mouthHalf']) ** 2 + ((Y - L['stom'][0]) / ((L['ulip'][0] - L['llip'][0]) / 2 + pr['mouthPad'])) ** 2 < 1
+    if 'corner' in L and pr['stress']:      # (the mouth as one unit, the muzzle over the dental arch: from the nose's base to the lip-chin fold, out to beside the corners)
+        hx = L['corner'][0] + pr['mouthPad']; yc = L['stom'][0]; up = L['base'][0] + 1.0 - yc; dn_ = yc - (L['fold'][0] - 1.0)
+        z |= (np.abs(X) / hx) ** 4 + (np.where(Y > yc, (Y - yc) / up, (yc - Y) / dn_)) ** 4 < 1
+    else:
+        z |= (X / pr['mouthHalf']) ** 2 + ((Y - L['stom'][0]) / ((L['ulip'][0] - L['llip'][0]) / 2 + pr['mouthPad'])) ** 2 < 1
     z |= (X / pr['chinHalf']) ** 2 + ((Y - L['chin'][0]) / (L['fold'][0] - L['chin'][0] + 2.0)) ** 2 < 1      # (the chin's own front, down to its underside)
     z |= (np.abs(X) < pr['chinHalf']) & (Y < L['chin'][0])
+    if pr['stress']:      # (the stress lines round the mouth are structure, not surface: the refit must not smooth them away)
+        cx, cy = L['corner']; mx = cx + MODIOLUS_OUT
+        z |= np.hypot(np.abs(X) - mx, Y - cy) < MODIOLUS_R      # (the modiolus: the knot of nine muscles ~1 cm lateral to the corner, up to 2 cm across)
+        a = np.array([ALA_X, L['base'][0] + 2.0]); b = np.array([mx, cy]); d = b - a; t = np.clip(((np.abs(X) - a[0]) * d[0] + (Y - a[1]) * d[1]) / (d @ d), 0, 1)
+        z |= np.hypot(np.abs(X) - (a[0] + t * d[0]), Y - (a[1] + t * d[1])) < FOLD_HALF      # (the nasolabial fold: from the nose's wing to beside the corner)
     return z
+
+
+def mouth_corner(xs, ys, Z, L):
+    """the mouth's corner (cheilion): the outer end of the crease between the lips, mm (x, y)"""
+    Zs, _ = FF.turn_field(xs, ys, Z, 1.0); zyy = np.gradient(np.gradient(Zs, ys[1] - ys[0], axis=0), ys[1] - ys[0], axis=0); st = L['stom'][0]; out = None
+    for x in np.arange(0.0, 45.0, xs[1] - xs[0]):
+        k = int(np.argmin(np.abs(xs - x))); sel = (ys > st - 6) & (ys < st + 6); j = int(np.argmax(np.where(sel, np.nan_to_num(zyy[:, k]), -9)))
+        if zyy[j, k] > 0.15 and (out is None or x - out[0] <= 1.5): out = (float(x), float(ys[j]))
+    return out
 
 
 def jaw_edge(xs, ys, Z, L):
@@ -66,7 +87,8 @@ def jaw_edge(xs, ys, Z, L):
 
 def weights(V, N, xs, ys, Z, L, cs, pr):
     """per point: src (1 where the skin is part of the large form: outside the features, above the jaw's edge, on the
-    face's outer surface) and move (how much of the fit it takes: 0 at a feature, the jaw's edge, the ear side, the eyes)"""
+    face's outer surface), move (how much of the fit it takes: 0 at the jaw's edge, the ear side, the eyes), fz (0 inside a
+    feature, 1 from FADE mm out), carry (the mouth's and chin's own points: they ride on the form, they are not refitted)"""
     from scipy.ndimage import distance_transform_edt
     from scipy.interpolate import RegularGridInterpolator as RGI
     st = xs[1] - xs[0]; X, Y = np.meshgrid(xs, ys); zn = zones(X, Y, L, cs, pr); yj = jaw_edge(xs, ys, Z, L); above = Y - yj[None, :]; ey = cs[:, 1].mean()
@@ -74,7 +96,11 @@ def weights(V, N, xs, ys, Z, L, cs, pr):
     zi = g(np.nan_to_num(Z, nan=-1e9), 'nearest'); outer = np.abs(V[:, 2] - zi) < 2.0; turn = np.degrees(np.arctan2(np.abs(N[:, 0]), N[:, 2]))
     side = outer | ((turn > 60.0) & (V[:, 2] > V[:, 2].max() - AXIS_BACK) & (N[:, 1] > -0.5))      # (the cheek's side, too steep to be read from the front)
     src = side & (g(zn.astype(float), 'nearest') < 0.5) & ((g(np.clip(above, -50, 50)) > 2.0) | ~outer)
-    move = src * _s(0, pr['fade'], g(distance_transform_edt(~zn) * st)) * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(SIDE[0], SIDE[1], turn)) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1]))
+    fz = _s(0, pr['fade'], g(distance_transform_edt(~zn) * st)); inz = g(zn.astype(float), 'nearest') >= 0.5
+    move = side * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(SIDE[0], SIDE[1], turn)) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1])) * ~inz      # (zones' own points are carried, below)
+    carry = (side & inz) * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1])) * (np.abs(V[:, 0]) < 60) * (1 - _s(cs[:, 1].mean() - 45.0, cs[:, 1].mean() - 25.0, V[:, 1]))
+    return src, move, fz, carry
+    _unused = src * _s(0, pr['fade'], g(distance_transform_edt(~zn) * st)) * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(SIDE[0], SIDE[1], turn)) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1]))
     return src, move
 
 
@@ -93,16 +119,32 @@ def form(V, N, src, move, reach):
     return out
 
 
+def ride(V, dn, move, fz, carry, reach):
+    """the features ride on the large form: a feature's own points (and the skin within FADE of it) take the form's move
+    spread smoothly in from the skin around them (a Gaussian average, reach mm), not zero. A sculptor moves the mouth
+    with the mass it sits on: holding it still while the cheeks move puts the whole change into a ring round the lips."""
+    from scipy.spatial import cKDTree
+    S = np.nonzero((move > 0.5) & (fz > 0.99))[0]; T = np.nonzero((carry > 1e-3) | ((move > 1e-3) & (fz < 0.99)))[0]
+    if not len(S) or not len(T): return dn
+    tree = cKDTree(V[S]); out = dn.copy(); nb = tree.query_ball_point(V[T], 3.0 * reach)
+    for i, js in zip(T, nb):
+        if not js: continue
+        js = S[js]; w = np.exp(-0.5 * (np.linalg.norm(V[js] - V[i], axis=1) / reach) ** 2); spread = float(w @ dn[js] / w.sum())
+        out[i] = fz[i] * dn[i] + (1 - fz[i]) * spread if carry[i] <= 1e-3 else carry[i] * spread
+    return out
+
+
 def main(a):
-    geo, out = a[0], a[1]; pr = dict(reach=REACH, rounds=ROUNDS, fade=FADE, mouthHalf=MOUTH_HALF, mouthPad=MOUTH_PAD, chinHalf=CHIN_HALF, carve=CARVE); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
+    geo, out = a[0], a[1]; pr = dict(reach=REACH, rounds=ROUNDS, fade=FADE, mouthHalf=MOUTH_HALF, mouthPad=MOUTH_PAD, chinHalf=CHIN_HALF, carve=CARVE, stress=1.0); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
     cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'); T = {}; d = json.load(open(geo)); V, F, used, cs = FF.load(geo); ys_, zs_, L = FF.landmarks(V, F, cs); V2 = V.copy()
+    xs0, ys0, Z0 = FF.heightmap(V, F, cs, step=0.5, cache=cache); L['corner'] = mouth_corner(xs0, ys0, Z0, L)      # (found once, on the incoming head: the corner is not moved)
     src_key = hashlib.sha1(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:8]
     for r in range(int(pr['rounds'])):
         t0 = time.time(); xs, ys, Z = FF.heightmap(V2, F, cs, step=STEP, cache=cache); T['heightmap_%d' % r] = round(time.time() - t0, 1); t0 = time.time()
-        key = hashlib.sha1(V2.tobytes() + json.dumps([pr['carve'], pr['reach'], pr['fade'], pr['mouthHalf'], pr['mouthPad'], pr['chinHalf'], L, src_key], sort_keys=True).encode()).hexdigest()[:16]; f = os.path.join(cache, 'form-%s.npz' % key)
+        key = hashlib.sha1(V2.tobytes() + json.dumps([pr['stress'], pr['carve'], pr['reach'], pr['fade'], pr['mouthHalf'], pr['mouthPad'], pr['chinHalf'], L, src_key], sort_keys=True).encode()).hexdigest()[:16]; f = os.path.join(cache, 'form-%s.npz' % key)
         if os.path.exists(f): dn = np.load(f)['dn']; N = np.load(f)['N']
         else:
-            N = PB.vnormals(V2, F); src, move = weights(V2, N, xs, ys, Z, L, cs, pr); dn = form(V2, N, src & used, move, pr['reach']) * move; dn = np.where(V2[:, 1] < L['llip'][0] - 2.0, np.maximum(dn, -pr['carve'] * np.abs(dn)), dn) if pr['carve'] < 1 else dn; os.makedirs(cache, exist_ok=True); np.savez(f, dn=dn, N=N)
+            N = PB.vnormals(V2, F); src, move, fz, carry = weights(V2, N, xs, ys, Z, L, cs, pr); dn = form(V2, N, src & used, move, pr['reach']) * move; dn = ride(V2, dn, move, fz, carry * used, pr['reach']); lo_ = 1 - _s(L['llip'][0] - 6.0, L['llip'][0], V2[:, 1]); dn = dn - lo_ * (1 - pr['carve']) * np.minimum(dn, 0.0); os.makedirs(cache, exist_ok=True); np.savez(f, dn=dn, N=N)
         T['form_%d' % r] = round(time.time() - t0, 1); V2 = V2 + dn[:, None] * N
     dv = np.einsum('ij,ij->i', V2 - V, PB.vnormals(V, F))
     d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['face_planes'] = dict(pr, most_out_mm=round(float(dv.max()), 2), most_in_mm=round(float(dv.min()), 2)); json.dump(d, open(out, 'w'))

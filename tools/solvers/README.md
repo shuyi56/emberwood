@@ -628,9 +628,16 @@ Planes caches the front depth map and each round's fit in `OUT's folder/cache` (
 deep comes back): stop at two. A fit on the front depth map pulls the side plane in 3 mm; a fit on the face unrolled
 about an upright axis puts a ridge down the cheek. Both were tried.
 
+A tight mouth (John 2026-12-14: "absorbing too much tension"): the refit treated the upper lip, the skin beside the
+corners and the nasolabial fold as surface and smoothed them, pulling the skin beside the corners in 1.3 mm and leaving a
+ridge round the lips. The mouth is now one unit (the nose's base to the lip-chin fold, out to beside the corners), and
+the modiolus (10 mm lateral to the corner, 9 mm radius) and the nasolabial fold (wing to modiolus) are kept out of the
+fit as structure; those points ride on the form's move instead of being held still (`stress=1`, the default).
+
 **Use it when.** Flow 1 or flow 6 fails, or the cheek-to-jaw line is drawn on a render.
 
 **Grounded in.** Expert consensus on face shape (PMC7605391) for the egg; Proko, Planes and Forms of the Head, for the
 edge ("a long c-curve that ends at the front end of the mandible"); moving least squares surfaces (Levin 2003; Alexa
-et al. 2003) for the fit. The reach (12 mm), the features' zones and the outline fill's reach have no source.
+et al. 2003) for the fit; Radiopaedia, Modiolus (mouth), for the modiolus (~1 cm lateral to the commissure, up to 2 cm
+across); the facial creases review (LJMU) for the folds' course (the nasolabial fold from the wing to beside the corner). The reach (12 mm), the features' zones and the outline fill's reach have no source.
 
