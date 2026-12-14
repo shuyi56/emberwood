@@ -60,6 +60,7 @@ import eye_hollow as EH  # noqa: E402
 RIM_OUT = (4.6, 3.7, 7.6, 6.6)       # mm, the rim outside the eyeball's circumference seen from the front: Eckstein et al. 2011 (Arch Facial Plast Surg 13: 51, PubMed 21242432), CT, 15 orbits
 RIM_BACK = (17.9, 6.3, 5.8, 12.4)    # mm, the rim behind the cornea's apex: Kim et al. 2017 (PMC5386925), CT, 71 women aged 20 to 30 (Eckstein: 20.6, 4.6, 5.9, 12.6)
 RIM_TISSUE = (5.0, 5.4, 3.7, 9.4)    # mm, soft tissue over it: De Greef et al. 2006, women 18 to 29: mid lateral orbit, supraorbital, lateral nasal, suborbital
+KEEP_IN_RANGE = 1      # 1: the brow and the rim's skin move only if they are outside their source's range; 0: every side to its source's mean
 RIM_UP_FOLLOW = 1.0      # above the eye the rim's skin follows the brow's soft tissue (1) or bone plus tissue at the bony margin (0): see build
 FACE_BLEND = 25.0      # mm (E) outside the rim over which the rest of the face (temple, cheek) is brought along with the rim's skin, so the move is a slope of a few degrees and not a step (2.8 mm over 8 mm was 19 degrees)
 GAZE_DIST = 866.0      # mm: the viewer the eyes meet, the Face Creator's front camera (34 page units); 30.6 mm half spacing gives 2.0 degrees inward each
@@ -74,7 +75,7 @@ NOSE_KEEP = 4.0      # mm (E): the nose's ridge this near the midline is left as
 BLEND = 14.0         # mm outside the rim's skin over which the face is brought to it (E); upward it ends at the brow's apex
 LACUS_ROUND = 3.5    # mm (E): the round between the eyeball's flank and the inner corner's seat, where the caruncle and the plica fill the angle; it must be more than the lid's thickness
 LACUS_BEHIND_CREST = 3.4   # mm (E): the inner corner's seat behind the anterior lacrimal crest, where the canthal tendon is fixed. No measured depth for the canthus was found; at the crest's own depth the lids would leave the eyeball at the cornea (a tangent from there touches it 4 mm from the pupil)
-LIG_K = 10.0         # the retaining ligament's hold on the rim's skin, as a spring against the sheet's own stiffness (E)
+LIG_K = 0.0          # the retaining ligaments as springs holding the rim's rows at their first laid depth: off. They held the sheet's first straight layout, a kink at the rim all the way round below and at the sides (the ring under the eye: line flow gauge, down 0.111 to 0.068, ear 0.243 to 0.180 without them). Was 10 (E)
 LIG_MID = 0.3        # (E) its hold above and below the eye against its hold at the nose and ear sides. The orbicularis rises straight off the bone at the nose side and the ligament thickens at the ear side (the lateral orbital thickening); its central part is the weakest (PMC2884834). No stiffness is measured
 PAD_MIN = 0.6        # mm (E): the least fullness that counts as a fat pad in the open eye's build
 BEND_LEN = 3.0       # mm (E, derived): the length over which the skin rounds where it meets a mass, set to the thickness of what bends with it over the orbit: skin 0.85 + subcutaneous 0.81 + orbicularis 1.03 = 2.7 at the thinnest point, 3.7 to 4.6 toward the brow (ultrasound, 52 adults, PMC11748098). No measured bend radius for lid skin was found
@@ -152,12 +153,13 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
     apex = E[:, 2].max(); h0 = trimesh.Trimesh(V, F, process=False); yy = np.arange(8.0, 24.0, 0.5); o = np.c_[np.full(len(yy), c[0]), c[1] + yy, np.full(len(yy), c[2] + 200.0)]
     loc, ri, _ = h0.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True); zb = np.full(len(o), -1e9); np.maximum.at(zb, ri, loc[:, 2])
-    kb = int(np.argmax(zb)); brow_now = float(zb[kb] - apex); rb = float(yy[kb]); back = brow_now - pr.get('browAhead', BROW_AHEAD)
+    kb = int(np.argmax(zb)); brow_now = float(zb[kb] - apex); rb = float(yy[kb]); back = brow_now - (float(np.clip(brow_now, *EH.PARAMS['browAhead'][1:3])) if pr.get('keepInRange', KEEP_IN_RANGE) else pr.get('browAhead', BROW_AHEAD))      # (inside the sourced range the brow stays where she has it)
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); sn0 = dv0[:, 1] / np.maximum(rv0, 1e-9)
     wb = sm(-0.2, 0.5, sn0) * sm(6.0, rb, rv0) * (1 - sm(rb, rb + 22.0, rv0)) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20)
     head_in = trimesh.Trimesh(V.copy(), F, process=False)      # (the head as it came in: the old ridge, eye_mould's floor above the eye)
     V = V.copy(); V[:, 2] -= back * wb
-    lift_v = EH.brow_up(side * (V[:, 0] - c[0]), pr) - rb; lift = float(EH.brow_up(0.0, pr) - rb); rb0 = rb; V[:, 1] += lift_v * sm(rb - 9.0, rb, rv0) * (1 - sm(rb, rb + 18.0, rv0)) * sm(-0.2, 0.5, sn0) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20); rb = rb + lift
+    kl_ = 0.0 if pr.get('keepInRange', KEEP_IN_RANGE) else 1.0; lift_v = kl_ * (EH.brow_up(side * (V[:, 0] - c[0]), pr) - rb); lift = kl_ * float(EH.brow_up(0.0, pr) - rb);      # (browPeak has no source (E): her own ridge height is kept)
+    rb0 = rb; V[:, 1] += lift_v * sm(rb - 9.0, rb, rv0) * (1 - sm(rb, rb + 18.0, rv0)) * sm(-0.2, 0.5, sn0) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20); rb = rb + lift
     # the rim: the skin on the bony rim stands at bone plus tissue depth, and the face outside it is brought to it
     apex = float(apex); cornea = apex - c[2]; C = columns(pr, r, cornea); rhoE = C['rim']; upw = sm(-0.2, 0.6, np.sin(np.radians(C['th'])))
     # above the eye the bone leans forward from the rim's edge to the brow, so the tissue's depth, square to the bone, stands
@@ -179,6 +181,14 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # (PMC2884834), and the brow's soft tissue is placed 10 mm ahead of the cornea by its own source (Yaremchuk): bone
     # plus tissue at the margin and that brow together asked for a ledge of 11 mm over 5 mm of height, the ring John
     # saw. So above the eye the skin at the rim's radius stays on the face as the brow's move left it (rimUpFollow 1)
+    # a landmark inside its source's range is left where she has it (John 2026-12-14: "everything must connect ... all
+    # the lines of the face read as one"): the rim's skin is moved only by what it takes to bring the bone under it
+    # (her skin less the tissue's mean depth) inside Kim 2017's mean +/- 2 SD. Moving every side to the mean took her
+    # ear side 2.8 mm back and her cheek 1.7 mm forward though both were inside the range, and each move's edge was a line
+    if pr.get('keepInRange', KEEP_IN_RANGE):
+        lo_p = dict(pr, **{k: EH.PARAMS[k][1] for k in ('backEar', 'backUp', 'backNose', 'backDown')}); hi_p = dict(pr, **{k: EH.PARAMS[k][2] for k in ('backEar', 'backUp', 'backNose', 'backDown')})
+        zhi = cornea - EH.rim_back(C['th'], lo_p) + EH.rim_tissue(C['th'], pr); zlo = cornea - EH.rim_back(C['th'], hi_p) + EH.rim_tissue(C['th'], pr)
+        zs_ = ring_smooth(zN); dz = np.clip(zs_, zlo, zhi) - zs_; dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     fol = pr.get('rimUpFollow', RIM_UP_FOLLOW) * EH._s(0.0, 0.5, np.maximum(np.sin(np.radians(C['th'])), 0.0))
     dz = dz * (1 - fol); zT = ring_smooth(zN) + dz      # (the rim's skin row is what the face is brought to, the same curve)
     Wb = BLEND_SIDE + (BLEND - BLEND_SIDE) * np.abs(np.sin(np.radians(C['th']))); Wb = Wb + (np.clip(EH.brow_up(rhoE * np.cos(np.radians(C['th'])), pr) - rhoE, 5.0, BLEND) - Wb) * upw
@@ -361,7 +371,23 @@ def build(geo, side, pr, mesh='nt', cache=None):
         a_next = ta[i + 1] if i + 1 < NTH else 360.0 + ta[0]; b_next = tb[j + 1] if j + 1 < nl else 360.0 + tb[0]
         if j >= nl or (i < NTH and a_next <= b_next): st.append((outer[i % NTH], loop[j % nl], outer[(i + 1) % NTH])); i += 1
         else: st.append((outer[i % NTH], loop[j % nl], loop[(j + 1) % nl])); j += 1
-    allv = np.r_[V, pv]; allf = np.r_[keep, np.array(pf) + off, np.array(st)]
+    # the seam's triangles span the gap between the ring and the hole's jagged edge (up to a mesh edge wide) as flat
+    # chords; over the brow ridge the chords stood off the curved surface and shaded as a comb of teeth (line flow
+    # gauge). Each rung (ring point to hole point) gets a midpoint laid on the face, so the seam follows the surface
+    allv = np.r_[V, pv]; ring_set = set(int(q_) for q_ in outer); mids = {}; mp = []; st2 = []
+
+    def mid(u_, v_):
+        k_ = (min(u_, v_), max(u_, v_))
+        if k_ not in mids: mids[k_] = len(allv) + len(mp); mp.append(0.5 * (allv[u_] + allv[v_]))
+        return mids[k_]
+    for a_, b_, c_ in st:
+        a_, b_, c_ = int(a_), int(b_), int(c_)
+        if (a_ in ring_set) and (c_ in ring_set): m1, m2 = mid(a_, b_), mid(b_, c_); st2 += [(a_, m1, c_), (m1, m2, c_), (m1, b_, m2)]
+        else: m1, m2 = mid(a_, b_), mid(a_, c_); st2 += [(a_, m1, m2), (m1, b_, c_), (m1, c_, m2)]
+    if mp:
+        mp = np.array(mp); o_ = mp + np.array([0, 0, 60.0]); loc, ri, _ = head.ray.intersects_location(o_, np.repeat([[0, 0, -1.0]], len(o_), 0), multiple_hits=True)
+        zb_ = np.full(len(mp), -1e9); np.maximum.at(zb_, ri, loc[:, 2]); ok_ = np.abs(zb_ - mp[:, 2]) < 4.0; mp[ok_, 2] = zb_[ok_]; allv = np.r_[allv, mp]
+    allf = np.r_[keep, np.array(pf) + off, np.array(st2)]
     # windings: the generated faces must face out of the head like the skin's
     m = trimesh.Trimesh(allv, allf, process=False); gen = np.arange(len(keep), len(allf)); fn = m.face_normals[gen]; fc = m.triangles_center[gen] - c
     if (fn * fc).sum(1).mean() < 0: allf[gen] = allf[gen][:, ::-1]

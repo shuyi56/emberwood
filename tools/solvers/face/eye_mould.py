@@ -122,10 +122,10 @@ def stages(a):
             K[lo] += kr_[lo]; KT[lo] += kr_[lo, None] * T_[lo]      # (the old ridge: the sheet lies no further back than her old surface)
         wl = np.exp(-0.5 * ((rw - NI) / LIG_ROWS) ** 2) * (np.abs(rw - NI) <= 3 * LIG_ROWS)      # (a ligament is a band with fat round it, not a line: held along one row, the sheet tented into a kink of radius 0.4 mm)
         T_ = Pq.copy()
-        kl = a['LIG_K'] * lig[cl] * wl; T_[:, 2] = G[np.clip(rw, 0, nR - 1), cl, 2]
+        kl = pr.get('ligK', a['LIG_K']) * lig[cl] * wl; T_[:, 2] = G[np.clip(rw, 0, nR - 1), cl, 2]
         K += kl; KT += kl[:, None] * T_      # (the retaining ligaments: each row near the rim held at its first laid depth)
         return K, KT
-    base = [a['key'], pr.get('bendLen', a['BEND_LEN']), NF, [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
+    base = [a['key'], pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
     # MOULDING
     kM = _key('mould', base, G0, pad, ridge, zold)
     GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=Kr, tension=tens, iters=300, damp=0.35))
