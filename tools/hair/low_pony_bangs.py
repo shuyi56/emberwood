@@ -2251,6 +2251,47 @@ def release_stage(src_npz, out, cache, quick):
     print(json.dumps(G, indent=1))
 
 
+# Round 37 (John 2026-12-14, #526's side close-up: "cut to chin", then "go back to old density"). The side curtain
+# (the fringe, the released and the grazing locks) is cut at the chin: the menton, the chin's lowest point on the
+# midline (the skin's lowest point at |x| < 4 mm and more than 70 mm in front of the head's centre plane), measured on
+# the one mannequin's skin. Each lock ends where it first passes below that height, a further 0 to CHIN_POINT_MM
+# short (point cutting a perimeter, Milady ch. 16, as SILCUT_POINT_MM), so the line is soft, not blunt.
+CHIN_POINT_MM = 10.0       # DRAFT: point-cut depth into the perimeter (half the layer ends' 20 mm: a perimeter line)
+CHIN_SEED = 37
+
+
+def chin_height():
+    V, _ = load_skin(-0.5); Vm = V / MM
+    m = (np.abs(Vm[:, 0]) < 4) & (Vm[:, 1] < -70) & (Vm[:, 2] > -40)
+    return float(Vm[m, 2].min()) * MM
+
+
+def chincut_stage(src_npz, out, cache, quick):
+    t0 = time.time()
+    Z = np.load(src_npz)
+    X, n, front, laid = Z['P'].astype(float), Z['n'], Z['front'].astype(bool), Z['laid'].astype(bool)
+    st = np.r_[0, np.cumsum(n)]; zc = chin_height(); rng = np.random.default_rng(CHIN_SEED)
+    lines = []; cut = []
+    for i in range(len(n)):
+        L = X[st[i]:st[i + 1]]
+        if (front[i] or laid[i]) and (L[:, 2] < zc).any():
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+            j = int(np.argmax(L[:, 2] < zc))
+            e = max(s[j] - rng.uniform(0, CHIN_POINT_MM) * MM, s[min(3, len(s) - 1)])
+            k = max(int(np.searchsorted(s, e)), 3)
+            cut.append((s[-1] - s[k]) / MM); L = L[:k + 1]
+        lines.append(L)
+    nn = np.array([len(l) for l in lines]); P = np.concatenate(lines)
+    tips = np.array([l[-1, 2] for i, l in enumerate(lines) if front[i] or laid[i]]) / MM
+    G = dict(chin_z_mm=round(zc / MM, 1), locks_cut=len(cut), cut_mm_p10_p50_p90=np.round(np.percentile(cut, [10, 50, 90]), 0).tolist(),
+             side_tip_z_mm_p10_p50_p90=np.round(np.percentile(tips, [10, 50, 90]), 1).tolist(), total_s=round(time.time() - t0, 1))
+    os.makedirs(out, exist_ok=True)
+    json.dump(G, open(os.path.join(out, 'chincut.json'), 'w'), indent=1)
+    keep = {k: Z[k] for k in Z.files if k not in ('P', 'n')}
+    np.savez_compressed(os.path.join(out, 'chincut-lines.npz'), P=P.astype(np.float32), n=nn, **keep)
+    print(json.dumps(G, indent=1))
+
+
 FRDECLUMP_ITERS = 24       # DRAFT: relaxation passes (round 6's 12, doubled for the wider target)
 FRDECLUMP_SMOOTH_MM = 15.0  # DRAFT: the move smoothed along the strand over this arc (sigma)
 
@@ -3586,6 +3627,8 @@ def main():
         return blend_stage(a[0], a[1], a[2], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'overlay':                 # ROOTLIFT_DIR OUT --stage overlay (outer fringe locks laid back over the side seam)
         return overlay_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
+    if stage == 'chincut':                 # LINES.npz OUT --stage chincut (the side curtain cut at the chin)
+        return chincut_stage(a[0], a[1], None, quick)
     if stage == 'release':                 # LINES.npz OUT --stage release (bridge locks released to hang with the grazing locks)
         return release_stage(a[0], a[1], a[a.index('--cache') + 1] if '--cache' in a else '/tmp/lpb-cache', quick)
     if stage == 'spread':                  # LINES.npz OUT --stage spread --cache C (fringe spread over the side section)
