@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lock curve tool</title>
+<meta name="claude:search" content="A 3D tool for shaping a hair lock's curve over a bare head mannequin that you can orbit and zoom. Drag turning points down the cheek, jaw and neck, set a generalized logistic (Richards) ease for each segment, and watch the strand tubes update. Like a spline or easing-curve editor for hair guides; exports the settings as JSON.">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f0,#15161a);--panel:light-dark(#fff,#1f2126);--ink:light-dark(#17181c,#ecebe7);--mute:light-dark(#5d6068,#a3a6ad);--line:light-dark(#d9d7d2,#33363d);--acc:#c2552b;--acc2:#3b4fd8}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+header{padding:14px 18px 6px;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;margin:0}
+header p{margin:0;color:var(--mute)}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;padding:8px 18px 18px;max-width:1400px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+#vp{background:#8a8a8a;border-radius:10px;position:relative;overflow:hidden;aspect-ratio:4/5;touch-action:none}
+#vp canvas{display:block;width:100%;height:100%}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-weight:500}
+.cams{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap}
+.cams button{background:rgba(20,20,24,.6);color:#fff;border-color:transparent}
+.col{display:grid;gap:10px;align-content:start}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+h2{font:700 17px/1.2 "Red Hat Display",sans-serif;margin:0 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mute);font-weight:500}
+tr.sel td{background:light-dark(#fbe9e1,#3a2a22)}
+input[type=number]{width:5.2em;font:inherit;font-size:16px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.row{display:grid;grid-template-columns:5.5em minmax(0,1fr) 3.6em;align-items:center;gap:8px;margin:4px 0}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+button{font:500 15px "Red Hat Text",sans-serif;min-height:40px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+label.ck{display:inline-flex;gap:6px;align-items:center;margin-right:12px;min-height:36px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12.5px;max-height:180px;overflow:auto;margin:8px 0 0}
+.hint{color:var(--mute);font-size:13px;margin:6px 0 0}
+#ease{width:100%;height:110px;display:block;background:var(--bg);border-radius:8px;border:1px solid var(--line)}
+</style></head><body>
+<header><h1>Lock curve tool</h1><p>The long outer locks' S-curve in 3D, eased segment by segment (r61: ends at the shoulder, big S rebuilt slightly lower on one side)</p></header>
+<main>
+<div id="vp"><div id="load">Loading the mannequin…</div>
+<div class="cams"><button data-c="front">Front</button><button data-c="side">Side</button><button data-c="q">3/4</button><button data-c="back">Back</button><button data-c="top">Top</button></div></div>
+<div class="col">
+<section><h2>Turning points</h2>
+<table><thead><tr><th>#</th><th>height z (mm)</th><th>out |x| (mm)</th></tr></thead><tbody id="keys"></tbody></table>
+<p class="hint">Drag to orbit, scroll or pinch to zoom, right-drag to pan. Drag an orange ball to move a turning point (it moves in the plane facing you: height and width). Click a row to edit that segment's ease.</p></section>
+<section><h2 id="segh">Segment</h2>
+<canvas id="ease" width="300" height="110"></canvas><p class="hint" id="segname"></p>
+<div class="row"><span>steepness k</span><input type="range" id="k" min="1" max="30" step="0.5"><span id="kv"></span></div>
+<div class="row"><span>skew ν</span><input type="range" id="nu" min="0.1" max="4" step="0.05"><span id="nuv"></span></div>
+<div class="row"><span>midpoint t₀</span><input type="range" id="t0" min="0.05" max="0.95" step="0.01"><span id="t0v"></span></div>
+<div class="btns"><button data-p="r58">r58 neck</button><button data-p="r54">r54</button><button data-p="r56">r56 sharper</button><button data-p="r57">r57 earlier</button><button id="add">Add point</button><button id="del">Remove point</button><button id="undo">Undo</button><button id="reset">Reset</button></div>
+<div class="row"><span>locks end z</span><input type="range" id="endz" min="-127" max="0" step="1" value="-60"><span id="endzv">-60</span></div><div class="row"><span>side phase</span><input type="range" id="phase" min="-8" max="8" step="0.5" value="3"><span id="phasev">3</span></div><div><label class="ck"><input type="checkbox" id="pts" checked> show points</label><label class="ck"><input type="checkbox" id="ghost"> start ghost</label></div></section>
+<section><h2>Export and import</h2><div class="btns"><button class="pri" id="dl">Export file</button><button id="copy">Copy settings</button><button id="imp">Import file</button><button id="pasteimp">Import pasted</button><input type="file" id="impf" accept=".json,application/json" hidden></div><textarea id="paste" placeholder="Paste exported settings here, then Import pasted" style="width:100%;min-height:56px;margin-top:8px;font:12.5px ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:6px;box-sizing:border-box;background:var(--bg);color:var(--ink)"></textarea><p id="impmsg" style="font-size:13px;margin:4px 0 0;min-height:1em"></p><pre id="out"></pre></section>
+</div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+let D, ringDef, ring, sel=1, hist=[]; const opt={end:-60,phase:3};
+const PRE={r54:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[12,0.35,0.45],[8,0.3,0.35]]},r56:{z:[54.3,28.3,-3.7,-53.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]},
+ r57:{z:[54.3,44.3,12.3,-37.7],x:[61.2,43.5,75.1,50.1],seg:[[9,0.6,0.55],[14,2.5,0.8],[14,0.25,0.15]]}};
+const cp=o=>JSON.parse(JSON.stringify(o));
+function rich(t,k,nu,t0){const r=u=>Math.pow(1+Math.exp(-k*(u-t0)),-1/nu);return (r(t)-r(0))/(r(1)-r(0))}
+function T(R,z){if(z>=R.z[0])return null;for(let i=1;i<R.z.length;i++)if(z>=R.z[i]){const t=(R.z[i-1]-z)/(R.z[i-1]-R.z[i]);const [k,nu,t0]=R.seg[i-1];return R.x[i-1]+(R.x[i]-R.x[i-1])*rich(t,k,nu,t0)}return R.x[R.x.length-1]}
+const vp=$('vp'), R3=new THREE.WebGLRenderer({antialias:true});R3.setPixelRatio(Math.min(2,devicePixelRatio));vp.prepend(R3.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x8a8a8a);
+const cam=new THREE.PerspectiveCamera(30,0.8,5,5000);
+const ctl=new THREE.OrbitControls(cam,R3.domElement);ctl.target.set(0,60,0);ctl.enableDamping=true;
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444,0.5));const dl=new THREE.DirectionalLight(0xffffff,0.55);dl.position.set(300,400,600);scene.add(dl);const dl2=new THREE.DirectionalLight(0xffffff,0.35);dl2.position.set(-300,300,-600);scene.add(dl2);
+const toV=p=>new THREE.Vector3(p[0],p[2],-p[1]);   // head (x, y back, z up) -> three (x, up, toward the camera)
+const views={front:[0,60,950],side:[-950,60,0],q:[-650,120,650],back:[0,60,-950],top:[0,950,1]};
+function setView(n){const v=views[n];cam.position.set(v[0],v[1],v[2]);ctl.target.set(0,60,0);ctl.update()}
+function size(){const w=vp.clientWidth,h=vp.clientHeight;R3.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+new ResizeObserver(size).observe(vp);
+const lockMat=new THREE.MeshStandardMaterial({color:0x6b4a30,roughness:0.45,metalness:0.05});
+const ghostMat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.35});
+const segMat=new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:0.7});
+const selMat=new THREE.LineBasicMaterial({color:0xc2552b});
+const lockGroup=new THREE.Group(), ghostGroup=new THREE.Group(), handleGroup=new THREE.Group(), guideGroup=new THREE.Group();
+scene.add(lockGroup,ghostGroup,handleGroup,guideGroup);
+// round 59 (John: "end there and add slight phase shift between sides"): the locks end at END_Z (between turns 4 and 5,
+// where he circled), and the character's left side (+x) runs its turns PHASE mm lower than the right, so the two
+// sides do not mirror exactly.
+// round 61 (John: "rebuild the entire shifted curve again for smoothness around that big curve"): r60 warped height
+// along the curve, which squeezed the segment from key 2 to key 3 where the shift faded out. Now the shifted side
+// (+x) gets its own key set: keys 1 and 2 (the jaw in-turn and the neck break, the big S) move phase_mm lower, key 0
+// and keys 3 on stay where they are, and every segment is re-eased through its Richards curve between those keys.
+// Each segment is then smooth end to end, with no warp in between.
+function ringSide(R,s){if(s<0)return R;const z=R.z.slice();for(const i of [1,2])z[i]=R.z[i]-opt.phase;
+  for(let i=1;i<z.length;i++)if(z[i]>z[i-1]-2)z[i]=z[i-1]-2;return {z,x:R.x,seg:R.seg}}
+function Ts(R,z,s){return T(ringSide(R,s),z)}
+// round 61b: rebuild, not offset. Each lock below key 0 is the ring's curve plus its own offset from its side's mean
+// (the spread), eased in over 10 mm below key 0. Adding T(ring)-T(default) to strands that carry r54's own S left a
+// notch at the jaw where the two in-turns sat at different heights.
+let MX=null;function meanX(){MX={};for(const s of[1,-1]){const a=new Float64Array(361),c=new Float64Array(361);for(const S of D.strands){if((Math.sign(S[0][0])||1)!==s)continue;for(let j=1;j<S.length;j++){const p=S[j-1],q=S[j];if(p[2]===q[2])continue;const lo=Math.ceil(Math.min(p[2],q[2])),hi=Math.floor(Math.max(p[2],q[2]));for(let z=lo;z<=hi;z++){if(z<-130||z>230)continue;const u=(z-p[2])/(q[2]-p[2]);a[z+130]+=Math.abs(p[0]+u*(q[0]-p[0]));c[z+130]++}}}MX[s]=Array.from(a,(v,k)=>c[k]?v/c[k]:NaN)}}
+function mx(s,z){const f=Math.max(-130,Math.min(230,z))+130,i=Math.floor(f),t=f-i,a=MX[s][i],b=MX[s][Math.min(i+1,360)];return isNaN(b)?a:a+(b-a)*t}
+function strandsNow(R){if(!MX)meanX();return D.strands.map(S=>S.filter(p=>p[2]>=opt.end).map(([x,y,z])=>{const s=Math.sign(x)||1;const t=Ts(R,z,s);if(t===null)return [x,y,z];
+  let u=Math.min(1,Math.max(0,(R.z[0]-z)/10));const w=u*u*(3-2*u),ax=Math.abs(x),off=ax-mx(s,z);return [s*((1-w)*ax+w*(t+off)),y,z]}))}
+function meanY(z,s){let n=0,t=0;for(const S of D.strands){if(Math.sign(S[0][0])!==s)continue;for(let i=1;i<S.length;i++){const a=S[i-1],b=S[i];if((a[2]-z)*(b[2]-z)<=0&&a[2]!==b[2]){const u=(z-a[2])/(b[2]-a[2]);t+=a[1]+u*(b[1]-a[1]);n++;break}}}return n?t/n:-40}
+function clear(g){while(g.children.length){const c=g.children.pop();c.geometry&&c.geometry.dispose()}}
+function tubes(g,S,mat,r){S.forEach(s=>{const c=new THREE.CatmullRomCurve3(s.map(toV));g.add(new THREE.Mesh(new THREE.TubeGeometry(c,s.length*2,r,6,false),mat))})}
+function build(){
+  clear(lockGroup);tubes(lockGroup,strandsNow(ring),lockMat,0.9);
+  clear(ghostGroup);if($('ghost').checked)tubes(ghostGroup,D.strands,ghostMat,0.35);
+  clear(handleGroup);clear(guideGroup);
+  if($('pts').checked){
+    ring.z.forEach((z,i)=>{for(const s of[1,-1]){const m=new THREE.Mesh(new THREE.SphereGeometry(s>0?3.2:2.2,16,12),new THREE.MeshBasicMaterial({color:s>0?0xc2552b:0xe09a7d}));const zd=ringSide(ring,s).z[i];m.position.copy(toV([s*ring.x[i],meanY(zd,s)-6,zd]));m.userData={i,s};handleGroup.add(m)}});
+    for(let i=1;i<ring.z.length;i++)for(const s of[1,-1]){const pts=[];const RS=ringSide(ring,s),za=RS.z[i-1]-0.01,zb=RS.z[i];for(let zz=za;zz>=zb-1e-6;zz-=1){const x=T(RS,zz);if(zz>=opt.end&&x!==null)pts.push(toV([s*x,meanY(zz,s)-6,zz]))};guideGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),i===sel?selMat:segMat))}}
+  panel()}
+const ray=new THREE.Raycaster(), mouse=new THREE.Vector2(); let drag=null; const plane=new THREE.Plane();
+function pick(e){const r=R3.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mouse,cam)}
+R3.domElement.addEventListener('pointerdown',e=>{pick(e);const h=ray.intersectObjects(handleGroup.children)[0];if(!h)return;
+  drag=h.object.userData;ctl.enabled=false;push();if(drag.i>0)sel=drag.i;const n=new THREE.Vector3();cam.getWorldDirection(n);plane.setFromNormalAndCoplanarPoint(n,h.object.position);R3.domElement.setPointerCapture(e.pointerId)});
+R3.domElement.addEventListener('pointermove',e=>{if(!drag)return;pick(e);const p=new THREE.Vector3();if(!ray.ray.intersectPlane(plane,p))return;
+  const i=drag.i;ring.x[i]=+Math.abs(p.x).toFixed(1);if(drag.s>0&&(i===1||i===2))p.y+=opt.phase;
+  if(i>0){const hi=ring.z[i-1]-2,lo=i+1<ring.z.length?ring.z[i+1]+2:-68;ring.z[i]=+Math.min(hi,Math.max(lo,p.y)).toFixed(1)}build()});
+R3.domElement.addEventListener('pointerup',()=>{drag=null;ctl.enabled=true});
+function panel(){
+  $('keys').innerHTML=ring.z.map((z,i)=>`<tr class="${i===sel?'sel':''}" data-i="${i}"><td>${i}</td><td><input type="number" step="0.5" data-f="z" data-i="${i}" value="${z}"></td><td><input type="number" step="0.5" data-f="x" data-i="${i}" value="${ring.x[i]}"></td></tr>`).join('');
+  const [k,nu,t0]=ring.seg[sel-1];for(const [id,v] of [['k',k],['nu',nu],['t0',t0]]){$(id).value=v;$(id+'v').textContent=(+v).toFixed(2)}
+  $('segh').textContent=`Segment ${sel-1}→${sel}`;$('segname').textContent=`z ${ring.z[sel-1]} → ${ring.z[sel]} mm, |x| ${ring.x[sel-1]} → ${ring.x[sel]} mm`;
+  const g=$('ease').getContext('2d'),w=300,h=110;g.clearRect(0,0,w,h);g.strokeStyle='#999';g.lineWidth=1;g.beginPath();g.moveTo(10,h-10);g.lineTo(w-10,h-10);g.moveTo(10,8);g.lineTo(10,h-10);g.stroke();
+  g.strokeStyle='#c2552b';g.lineWidth=2.5;g.beginPath();for(let i=0;i<=100;i++){const t=i/100,X=10+t*(w-20),Y=h-10-rich(t,k,nu,t0)*(h-20);i?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();
+  $('out').textContent=JSON.stringify({base:'r61b',applies:'front-view |x| of the 6 long outer locks a side below point 0; the +x side runs phase_mm lower at keys 1-2 only (the big S), each side re-eased through its own keys; each lock below key 0 = T(ring) + its offset from its side mean; locks end at end_z_mm',end_z_mm:opt.end,phase_mm:opt.phase,ring},null,1);
+  try{localStorage.setItem('lockcurve-ring3d-r58b',JSON.stringify(ring))}catch(_){}}
+function push(){hist.push(JSON.stringify(ring));if(hist.length>80)hist.shift()}
+for(const id of['k','nu','t0'])$(id).addEventListener('input',e=>{if(!e.target.dataset.p){push();e.target.dataset.p=1}ring.seg[sel-1][{k:0,nu:1,t0:2}[id]]=+e.target.value;build()});
+for(const id of['k','nu','t0'])$(id).addEventListener('change',e=>{delete e.target.dataset.p});
+$('keys').addEventListener('change',e=>{const t=e.target;if(!t.dataset.f)return;push();ring[t.dataset.f][+t.dataset.i]=+t.value;build()});
+$('keys').addEventListener('click',e=>{const tr=e.target.closest('tr');if(tr&&+tr.dataset.i>0&&sel!==+tr.dataset.i){sel=+tr.dataset.i;build()}});
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{push();ring=cp(b.dataset.p==='r58'?ringDef:PRE[b.dataset.p]);sel=Math.min(sel,ring.z.length-1);build()}));
+document.querySelectorAll('[data-c]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.c)));
+$('add').addEventListener('click',()=>{push();const i=sel,z=+((ring.z[i-1]+ring.z[i])/2).toFixed(1);const x=+T(ring,z).toFixed(1);ring.z.splice(i,0,z);ring.x.splice(i,0,x);ring.seg.splice(i-1,0,ring.seg[i-1].slice());build()});
+$('del').addEventListener('click',()=>{if(ring.z.length<=3||sel<1)return;push();ring.z.splice(sel,1);ring.x.splice(sel,1);ring.seg.splice(sel-1,1);sel=Math.min(sel,ring.z.length-1);build()});
+$('undo').addEventListener('click',()=>{if(hist.length){ring=JSON.parse(hist.pop());sel=Math.min(sel,ring.z.length-1);build()}});
+$('reset').addEventListener('click',()=>{push();ring=cp(ringDef);sel=1;build()});
+$('pts').addEventListener('change',build);for(const [id,k] of [['endz','end'],['phase','phase']])$(id).addEventListener('input',e=>{opt[k]=+e.target.value;$(id+'v').textContent=e.target.value;build()});$('ghost').addEventListener('change',build);
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();$('undo').click()}});
+function applySettings(o){const r=o.ring||o;if(!r||!Array.isArray(r.z)||!Array.isArray(r.x)||!Array.isArray(r.seg)||r.z.length!==r.x.length||r.seg.length!==r.z.length-1)throw new Error('needs ring.z, ring.x and ring.seg (one fewer)');
+  push();ring={z:r.z.map(Number),x:r.x.map(Number),seg:r.seg.map(q=>q.map(Number))};
+  if(o.end_z_mm!=null){opt.end=+o.end_z_mm;$('endz').value=opt.end;$('endzv').textContent=opt.end}
+  if(o.phase_mm!=null){opt.phase=+o.phase_mm;$('phase').value=opt.phase;$('phasev').textContent=opt.phase}
+  sel=Math.min(Math.max(sel,1),ring.z.length-1);build();$('impmsg').textContent=`Imported ${ring.z.length} points`+(o.base?` (${o.base})`:'')}
+function tryImport(t){try{applySettings(JSON.parse(t))}catch(err){$('impmsg').textContent='Could not import: '+err.message}}
+let DL=null;$('dl').hidden=true;(async()=>{try{if(window.claude&&window.claude.use){DL=await window.claude.use('downloads');if(DL)$('dl').hidden=false}}catch(_){}})();
+$('dl').addEventListener('click',async()=>{if(!DL)return;try{await DL.save({filename:'lock-curve-settings.json',data:$('out').textContent});$('impmsg').textContent='Exported lock-curve-settings.json'}catch(err){$('impmsg').textContent='Export not saved: '+(err&&err.message||err)}});
+$('imp').addEventListener('click',()=>$('impf').click());
+$('impf').addEventListener('change',async e=>{const f=e.target.files[0];if(f)tryImport(await f.text());e.target.value=''});
+$('pasteimp').addEventListener('click',()=>tryImport($('paste').value));
+$('copy').addEventListener('click',async e=>{try{await navigator.clipboard.writeText($('out').textContent);e.target.textContent='Copied'}catch(_){e.target.textContent='Select the text below'}setTimeout(()=>e.target.textContent='Copy settings',1500)});
+async function get(u,kind){const r=await fetch(u);if(!r.ok)throw new Error(u);if(kind==='json')return r.json();const t=await r.text();const bin=atob(t.trim());const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a.buffer}
+(async()=>{try{
+  const [d,vb,fb]=await Promise.all([get('data.json','json'),get('verts.b64.txt'),get('faces.b64.txt')]);
+  D=d;ringDef=cp(D.ring);ring=cp(ringDef);try{const s=localStorage.getItem('lockcurve-ring3d-r58b');if(s)ring=JSON.parse(s)}catch(_){}
+  const v=new Float32Array(vb),p=new Float32Array(v.length);for(let i=0;i<v.length;i+=3){p[i]=v[i];p[i+1]=v[i+2];p[i+2]=-v[i+1]}
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(p,3));geo.setIndex(new THREE.BufferAttribute(new Uint32Array(fb),1));geo.computeVertexNormals();
+  scene.add(new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0xe9e7e2,roughness:0.85,side:THREE.DoubleSide})));
+  $('load').remove();size();setView('front');build();
+  (function loop(){ctl.update();R3.render(scene,cam);requestAnimationFrame(loop)})();
+}catch(err){$('load').textContent='Could not load the mannequin: '+err.message}})();
+}
+</script></body></html>

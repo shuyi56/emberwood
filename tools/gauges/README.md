@@ -257,6 +257,34 @@ Run it before any textured face render, and with `--hair` whenever cloth framing
 
 ## Hair
 
+### Side density: `hair/side_density.py`
+
+John's rule (2026-12-14): "the side should be almost the same density". Over each scalp point it counts the child
+strands within a 1.5 mm spot (under 20 mm off the skin, and the low ones under 3 mm), in 4 mm bands 25 mm either side
+of the fringe/pullback seam at the temples. Every band must sit within 10 % (`--tol`) of the section's own median
+(John: "all the hairs in that same section should not differ by density by too much"); `--against-head` checks them
+against the rest of the head instead. It exits 1 on a failing band and writes the bands with `--json`. Run it on child
+lines (`/tmp/zd/childlines.py`-style npz with `side`) before any render of a parted or pulled-back groom. A thin band
+shows the scalp first (show-through follows density against the scalp); a dense one reads as a ridge.
+
+    python3 tools/gauges/hair/side_density.py CHILDREN.npz [--tol 0.10] [--json OUT.json]
+
+### Layer ends on the hair beneath: `hair/layer_align.py`
+
+John (2026-12-14, #519's temple: layered ends reading as a shelf): "make this fixes with proper smoothness gauges of how
+the fields align". For the laid locks of a `low_pony_bangs` stage file it reads three things. The first is the angle
+between each lock's last 20 mm and the pulled-back flow under it (in the head's tangent plane, the flow being the
+inverse-square mean of the 8 nearest under-layer tangents): tip p90 must be at most 15 degrees. The second is the bends
+over the last 30 mm: nodes under the 17.5 mm set bound are counted for a before and after, and any kink under 5 mm fails
+it. A curvature comb along each lock past its root (G2) gives the peak over the median and the spikes (local peaks
+over 3 x the median). The last is the stagger, how far each tip ends from its 3 root neighbours' tips along its own direction: a median
+under 6 mm is a weight line (Milady: point cutting breaks it). With `--sdf` (the skin field, a `front-sdf-*.pkl` or a
+render folder's `sdf.pkl`) it also reads the step: each tip's height over the hair beneath (the median height of the
+under-layer's guide nodes within 15 mm), the edge a raised end shades as a dark notch (#523). Pass: p90 at most 1 mm.
+Run it before and after any cut, turn or sink of a layer's ends.
+
+    python3 tools/gauges/hair/layer_align.py LINES.npz [--sdf SKIN_FIELD.pkl] [--json OUT.json]
+
 ### Growth follows the flow: `hair/growth_follow.py`
 
 Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what

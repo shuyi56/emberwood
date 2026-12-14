@@ -202,6 +202,112 @@ function cardAttributes(P, UV, AO) {
   return { uv0, N, C };
 }
 
+// look.subpixel (John 2026-12-13, "too thick"): every strand covers only its true share of a pixel. The ribbon is
+// never drawn under a pixel (wPx), so a 0.08 mm hair, about a fifth of a pixel at the head shots, was drawn five times
+// its width. Stochastic transparency (Enderton, Sintorn, Shirley & Luebke 2010): the fragment is kept with probability
+// vThin = true width / pixel, so many hairs over a pixel average to their real coverage, as Blender's samples do.
+// The coverage layer stays solid: it stands for the hair under the drawn strands. Shots taken at 2x and scaled down (creator_shots.cjs SCALE=2) to average the dither. SUBPX_MIN: DRAFT floor.
+const SUBPX_MIN = 0.08;
+// Alpha to coverage (John 2026-12-13, "inner shading breaks for other colors like brown"): the random keep-or-drop of a
+// sub-pixel hair (stochastic transparency, Enderton et al. 2010) needs many samples per pixel averaged. The live page
+// has one, so at its own resolution the hair read as dots over the skin: speckle / brightness at the temple 0.18 for
+// brown (0.09 auburn) against 0.08 in the 2x review shots. With A2C the hair's width share is written as alpha and the
+// GPU turns it into a coverage mask over the canvas's MSAA samples (antialias: true), the usual method for hair cards
+// and strands in real-time engines.
+const A2C = false;   // off: tried 2026-12-13, see below and docs/clothing-solvers/creator-pony-render-retrospective.md
+// The mask has only as many steps as the canvas has samples (4 with antialias: true on most GPUs), so a hair under 1/8
+// of a pixel got no sample at all and vanished. Its alpha is dithered by up to half a step per pixel first (dithered
+// alpha to coverage): the mean coverage is kept, and the dot left over is a quarter of the one-sample keep-or-drop.
+const A2C_SAMPLES = 4;
+// Strand level of detail (John 2026-12-13, "interpolate hair strands from the density map instead of trying to draw each
+// strand"; Wu et al., EGSR 2025, real-time level-of-detail strand hair: where hairs are thinner than a pixel, draw fewer
+// hairs each about a pixel wide, so the drawn coverage equals the real hairs' area). Each strand is kept or dropped as a
+// whole, by its own random rank against its width share (vThin: the hair's width over a pixel), so the kept ones are
+// continuous lines a pixel wide and their count follows the density; the random keep-or-drop per pixel (one sample)
+// read as dots over the skin. STRAND_LOD_SOFT: a narrow per-pixel band where a strand's share crosses its rank, so it
+// fades in and out along its length instead of ending on a pixel (DRAFT).
+const STRAND_LOD = true, STRAND_LOD_SOFT = 0.08;
+// A kept strand stands for n = 1 / its width share hairs (the ones the LoD dropped beside it). Their tangents differ, so
+// the highlight of the bundle is wider and lower than one hair's: Wu et al. 2025 (EGSR, "Real-time level-of-detail
+// strand-based hair", arXiv 2405.10565) widen each lobe's variance to beta + (n - 1) sigma^2, sigma the spread of the
+// tangents in the bundle, and keep its energy. sigma^2 MEASURED on the low-ponytail groom (joint.npz, 20,109 hairs):
+// the rms angle of the 4 to 12 nearest hairs' tangents about their mean is 0.058 to 0.079 rad (median), so 0.07^2.
+// The lobe pow(sin, E) has variance 1 / E, so E' = 1 / (1 / E + (n - 1) sigma^2), scaled by sqrt(E' / E).
+const LOD_SPREAD = STRAND_LOD, LOD_SIGMA2 = 0.0049;
+// Coverage renderer (John 2026-12-13, "make the renderer change"). Every way above keeps a pixel all hair or no hair
+// (one sample, opaque), so a strand thinner than a pixel can only be a dashed 1-pixel staircase or a random dot. Real-
+// time hair renderers instead give each fragment the share of the pixel its hair covers and blend all the hairs over
+// the pixel: Frostbite (Tafuri, EA SEED 2019), Scthe's WebGPU rasterizer (analytic coverage per pixel), AMD TressFX
+// (per-pixel lists). WebGL 2 has no per-pixel lists, so the blend is order independent: weighted blended OIT (McGuire &
+// Bavoil 2013, JCGT 2(2)). The covered share (1 - product of (1 - a)) is exact; only the colour mix is weighted, and the
+// weight is the light left after the hair in front of the fragment. A weight from the distance behind the first hair
+// alone (exp(-sigma dz)) let a few stray hairs a few mm in front of the tail take its colour (the tail read pale:
+// 135,98,80 against 102,67,51), so the hair in front is counted: an opacity pass sums each pixel's optical depth
+// -ln(1 - a) into 4 depth layers behind the first hair (deep opacity maps, Yuksel & Keyser 2008: layers behind the
+// first hair, growing deeper back), and a fragment's weight is exp(-optical depth in front of it), interpolated in its
+// layer. OIT_LAYERS_MM: the layers' back edges. The first is 1 mm, about one optical depth of the pony's bundle
+// (MEASURED: 20,109 strands in the band's 835 mm^2, 24 per mm^2, x a 0.04 mm strand = 0.96 per mm); each next one
+// doubles, as Yuksel & Keyser's grow (DRAFT).
+// a = the overlap of the pixel (a 1-pixel box) with the hair's true width across it, so a 0.04 mm hair over a 0.9 mm
+// pixel writes 0.045 and a hundred of them build up the real coverage; the ribbon is drawn one pixel wider than the
+// hair to hold that box. The coverage layer keeps its own share (it stands for the hair under the drawn strands, drawn
+// solid before): its old keep-or-drop amount becomes its alpha. On only for looks with subpixel strands.
+// While the view moves (orbit, zoom, a camera preset's glide) the strands are drawn in the one-pass path (strand level
+// of detail) and the coverage renderer draws the frame once the camera has been still for OIT_SETTLE_MS: progressive
+// refinement, as viewers do with costly passes (John 2026-12-13, "optimize the renderer, rotation is too slow").
+const OIT_SETTLE_MS = 180;
+const OIT = true, OIT_LAYERS_MM = [1, 2.5, 5.5, 11.5], OIT_LAYER = 5;
+const OIT_U = { mode: { value: 0 }, tOp: { value: null }, tFront: { value: null }, res: { value: [1, 1] }, near: { value: 0.1 }, far: { value: 1000 }, tTau: { value: null }, edges: { value: [1, 2, 3, 4] }, tm: { value: 0 }, solid: { value: 0 }, flat: { value: 1 } };
+// Children rebuilt from guides (strands.interp): stored strands [0, at) are guides, then come interp.n children, then the
+// stored strands [at, n) (the frame locks). A child follows its first guide's points, each at that point's fraction of
+// the guide's length; every guide is read at the same fraction (arc length), blended by the weights, and the child's
+// root offset (interp.d) is added, fading out (smoothstep) over interp.fade of the length. The per-point bakes (ao,
+// light, iso) are blended with the same weights.
+function expandInterp(S) {
+  const I = S.interp, cnt = new Uint16Array(bytes(S.counts)), pos = new Int16Array(bytes(S.pos)), K = I.k;
+  const per = { ao: 1, light: 4, iso: 1 }, src = {};
+  for (const k in per) if (S[k]) src[k] = new Uint8Array(bytes(S[k]));
+  const g = new Uint16Array(bytes(I.g)), w = new Uint8Array(bytes(I.w)), dl = new Int16Array(bytes(I.d));
+  const ns = cnt.length, off = new Uint32Array(ns + 1);
+  for (let i = 0; i < ns; i++) off[i + 1] = off[i] + cnt[i];
+  const arc = new Float32Array(off[ns]);
+  for (let i = 0; i < ns; i++) {
+    let L = 0; const a = off[i]; arc[a] = 0;
+    for (let j = a + 1; j < off[i + 1]; j++) { L += Math.hypot(pos[3 * j] - pos[3 * j - 3], pos[3 * j + 1] - pos[3 * j - 2], pos[3 * j + 2] - pos[3 * j - 1]); arc[j] = L; }
+    for (let j = a; j < off[i + 1]; j++) arc[j] /= L || 1;
+  }
+  let tot = off[ns]; for (let c = 0; c < I.n; c++) tot += cnt[g[K * c]];
+  const nC = new Uint16Array(ns + I.n), nP = new Int16Array(3 * tot), out = {};
+  for (const k in src) out[k] = new Uint8Array(per[k] * tot);
+  let q = 0, si = 0;
+  const copy = i => { const a = off[i], b = off[i + 1]; nC[si++] = b - a; nP.set(pos.subarray(3 * a, 3 * b), 3 * q);
+    for (const k in src) out[k].set(src[k].subarray(per[k] * a, per[k] * b), per[k] * q); q += b - a; };
+  for (let i = 0; i < I.at; i++) copy(i);
+  const at = (i, t) => { let lo = off[i], hi = off[i + 1] - 1; if (t <= 0) return [lo, lo, 0]; if (t >= 1) return [hi, hi, 0];
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arc[m] <= t) lo = m; else hi = m; }
+    return [lo, hi, (t - arc[lo]) / Math.max(arc[hi] - arc[lo], 1e-9)]; };
+  const acc = new Float32Array(3), accA = {}; for (const k in src) accA[k] = new Float32Array(per[k]);
+  for (let c = 0; c < I.n; c++) {
+    const g0 = g[K * c]; let ws = 0; for (let k = 0; k < K; k++) ws += w[K * c + k]; ws = ws || 1;
+    const n0 = cnt[g0]; nC[si++] = n0;
+    for (let j = 0; j < n0; j++) {
+      const t = arc[off[g0] + j]; acc.fill(0); for (const k in src) accA[k].fill(0);
+      for (let k = 0; k < K; k++) {
+        const wk = w[K * c + k] / ws; if (!wk) continue;
+        const [a, b, f] = at(g[K * c + k], t);
+        for (let d = 0; d < 3; d++) acc[d] += wk * (pos[3 * a + d] * (1 - f) + pos[3 * b + d] * f);
+        for (const key in src) { const m = per[key], A = src[key]; for (let d = 0; d < m; d++) accA[key][d] += wk * (A[m * a + d] * (1 - f) + A[m * b + d] * f); }
+      }
+      const u = Math.min(1, t / (I.fade || 0.3)), fd = 1 - u * u * (3 - 2 * u);
+      for (let d = 0; d < 3; d++) nP[3 * q + d] = Math.round(acc[d] + dl[3 * c + d] * fd);
+      for (const key in src) { const m = per[key]; for (let d = 0; d < m; d++) out[key][m * q + d] = Math.round(accA[key][d]); }
+      q++;
+    }
+  }
+  for (let i = I.at; i < ns; i++) copy(i);
+  const r = { counts: nC.buffer, pos: nP.buffer }; for (const k in out) r[k] = out[k].buffer; return r;
+}
+
 function buildStyle(asset, tone, creatorMat) {
   const group = new THREE.Group(), parts = {};
   const col = new THREE.Color(tone);
@@ -325,18 +431,49 @@ function buildStyle(asset, tone, creatorMat) {
   // that many hairs of HAIR_MM side by side, turned to face the camera, and never under a pixel. (As one-pixel lines
   // they covered a ninth of what the hair covers, and seen close the skin and the ear showed through.) Lit like the
   // cards, with normals out from the head; a little lighter or darker strand to strand, dark at the root.
-  const S = asset.strands, cnt = new Uint16Array(bytes(S.counts)), raw = new Int16Array(bytes(S.pos));
+  // strands.interp (optional; tools/hair/pony_creator_asset.py GUIDE_FRAC, John 2026-12-13 "use less strands, interpolate
+  // nearby strands; only reserve the full guide for designated things like frame locks"): the asset stores the guides
+  // and the frame locks in full and each child as up to k guides of its own lock with weights and its root offset;
+  // the children are rebuilt here, before anything else reads the strands, so the rest of the page sees every hair.
+  const S = asset.strands, D = S.interp ? expandInterp(S) : null, B = k => (D && D[k]) || bytes(S[k]);
+  const cnt = new Uint16Array(B('counts')), raw = new Int16Array(B('pos'));
   const pts = new Float32Array(raw.length); for (let i = 0; i < raw.length; i++) pts[i] = raw[i] * S.q;
   const P = toPage(pts, 1), np = P.length / 3;
-  const sAO = S.ao ? new Uint8Array(bytes(S.ao)) : null, sID = S.ids ? new Uint8Array(bytes(S.ids)) : null;
+  const sAO = S.ao ? new Uint8Array(B('ao')) : null, sID = S.ids ? new Uint8Array(bytes(S.ids)) : null;
   // the light through the hair (tools/hair/hair_light.py), when the asset has it: per point, the transmittance toward
   // the key, the rim and the fill, and the ambient, from the hair's own flow and density. It then replaces the AO.
   // which way is out at each point (the head's on the head, the tail's own axis along the tail), when the asset has it
-  const sOut = S.out ? toPage(Float32Array.from(new Int8Array(bytes(S.out))), 1 / HH) : null;
+  // asset.tail (instead of strands.out and strands.sleek, 7 MB of a pony page; John 2026-12-13 "why is the size so
+  // large"): both follow from the tie, so the page works them out. Per point, s = how far past the tie along its axis;
+  // "out" turns from the skull's (from tail.centre, level below it) to the tail's own (square to its centre line
+  // tail.cl, points every tail.step) over tail.blend; sleek, the hair combed flat on the head, fades out over the same
+  // reach, and the strands from tail.loose_from on (the loose wisps) are never sleek.
+  const tailDerived = !S.out && asset.tail ? (() => {
+    const T = asset.tail, n = pts.length / 3, out = new Float32Array(n * 3), sl = new Uint8Array(n);
+    const C = T.c, A = T.t, Q = T.cl, nq = Q.length / 3, K = T.centre, step = T.step, bl = T.blend;
+    const tg = new Float32Array(nq * 3);
+    for (let i = 0; i < nq; i++) { const a = Math.max(0, i - 1), b = Math.min(nq - 1, i + 1); let x = Q[3 * b] - Q[3 * a], y = Q[3 * b + 1] - Q[3 * a + 1], z = Q[3 * b + 2] - Q[3 * a + 2]; const l = Math.hypot(x, y, z) || 1; tg[3 * i] = x / l; tg[3 * i + 1] = y / l; tg[3 * i + 2] = z / l; }
+    const sm = x => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+    let si = 0, left = cnt[0];
+    for (let q = 0; q < n; q++) {
+      while (left === 0) { si++; left = cnt[si]; } left--;
+      const x = pts[3 * q], y = pts[3 * q + 1], z = pts[3 * q + 2];
+      const s = Math.max(0, (x - C[0]) * A[0] + (y - C[1]) * A[1] + (z - C[2]) * A[2]), w = sm(s / bl);
+      let hx = x - K[0], hy = y - Math.min(y, K[1]), hz = z - K[2]; const hl = Math.hypot(hx, hy, hz) || 1; hx /= hl; hy /= hl; hz /= hl;
+      const k = Math.min(nq - 1, Math.floor(s / step)), t0 = 3 * k;
+      let vx = x - Q[t0], vy = y - Q[t0 + 1], vz = z - Q[t0 + 2]; const vd = vx * tg[t0] + vy * tg[t0 + 1] + vz * tg[t0 + 2];
+      vx -= vd * tg[t0]; vy -= vd * tg[t0 + 1]; vz -= vd * tg[t0 + 2]; const vl = Math.hypot(vx, vy, vz) || 1;
+      let ox = hx * (1 - w) + vx / vl * w, oy = hy * (1 - w) + vy / vl * w, oz = hz * (1 - w) + vz / vl * w; const ol = Math.hypot(ox, oy, oz) || 1;
+      out[3 * q] = 127 * ox / ol; out[3 * q + 1] = 127 * oy / ol; out[3 * q + 2] = 127 * oz / ol;
+      sl[q] = si >= T.loose_from ? 0 : Math.round(255 * (1 - w));
+    }
+    return { out: toPage(out, 1 / HH), sleek: sl };
+  })() : null;
+  const sOut = S.out ? toPage(Float32Array.from(new Int8Array(bytes(S.out))), 1 / HH) : tailDerived ? tailDerived.out : null;
   const sTier = S.tier ? new Uint8Array(bytes(S.tier)) : null, tierA = new Float32Array(np * 2);
   const sLay = S.layer ? new Uint8Array(bytes(S.layer)) : null;
-  const sSleek = S.sleek ? new Uint8Array(bytes(S.sleek)) : null, sleekA = new Float32Array(np * 2);   // (look.sleek_solid: combed flat, the hair is a closed sheet, so its ribbons are drawn whole there, not dithered at their edges: seen end-on from the front the dither read as bristles. look.sleek_w: and wider. look.sleek_glint: without the single-hair glints)
-  const sL = S.light ? new Uint8Array(bytes(S.light)) : null, lit = new Float32Array(np * 8).fill(1);
+  const sSleek = S.sleek ? new Uint8Array(bytes(S.sleek)) : tailDerived ? tailDerived.sleek : null, sleekA = new Float32Array(np * 2);   // (look.sleek_solid: combed flat, the hair is a closed sheet, so its ribbons are drawn whole there, not dithered at their edges: seen end-on from the front the dither read as bristles. look.sleek_w: and wider. look.sleek_glint: without the single-hair glints)
+  const sL = S.light ? new Uint8Array(B('light')) : null, lit = new Float32Array(np * 8).fill(1);
   const wHair = (S.hairs_per_strand || 1) * HAIR_MM * HH / HEAD_MM;
   const pos = new Float32Array(np * 6), tan = new Float32Array(np * 6), nrm = new Float32Array(np * 6);
   const side = new Float32Array(np * 2), wid = new Float32Array(np * 2), vc = new Float32Array(np * 6), idx = [];
@@ -352,7 +489,7 @@ function buildStyle(asset, tone, creatorMat) {
   // hanging beside the face "in" points at the face: the layer lay on the cheek past the top hair, a dark line down
   // each side that changed the face's shape (traced in false colour, John 2026-11-28).
   const sNC = S.nocover ? new Uint8Array(bytes(S.nocover)) : null, ncA = new Float32Array(np * 2);
-  const sIso = S.iso ? new Uint8Array(bytes(S.iso)) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
+  const sIso = S.iso ? new Uint8Array(B('iso')) : null, isoA = new Float32Array(np * 2);   // how alone the hair is
   // strands.dye (per point, optional; tools/hair/hair_dye.py): hand-painted colour, 128 the hair's own tone, 255 fully
   // lifted (look.dye.lift, a gain on the tone per linear channel: balayage), 0 a full lowlight (look.dye.low)
   // (look.strand_tone, lock_tone, clump_tone, twist: this asset's own amounts of the tone and twist variation below. A
@@ -380,7 +517,12 @@ function buildStyle(asset, tone, creatorMat) {
     // (look.sleek_tone, sleek_twist, sleek_lane with strands.sleek, per point: combed flat on the head, neighbouring
     // hairs share a tone and a highlight, so the strand's own tone and twist are calmed there and its lane's tone raised)
     const toneS = (1 - sTone + 2 * sTone * rnd()) * (1 + 2 * cTone * tc0), toneL = 1 + 2 * lTone * tl0, twist = (2 * rnd() - 1) * sTwist;
-    const fineR = rnd(), fine = mid ? FUZZ_W * (lk.mid_w === undefined ? MID_W : lk.mid_w) : fineR < FINE_SHARE ? FINE_W : FUZZ_W;
+    // look.front_density (EXPERIMENTAL, John 2026-12-13 "double the density of hair at the front"): a strand rooted in
+    // front of the skull's centre (the coronal plane through CENTRE) stands for this many hairs, eased in over the 15 mm
+    // ahead of that plane. Under the coverage renderer a strand's coverage is its width, so this draws the front at that
+    // density without regrowing the groom (the 42k regrow read the same at the hairline).
+    const fd = lk.front_density ? 1 + (lk.front_density - 1) * sstep((P[3 * k + 2] - CENTRE[2]) * HEAD_MM / HH / 15) : 1;
+    const fineR = rnd(), fine = fd * (mid ? FUZZ_W * (lk.mid_w === undefined ? MID_W : lk.mid_w) : fineR < FINE_SHARE ? FINE_W : FUZZ_W);
     for (let j = 0, sj = 0; j < c; j++) {
       const q = k + j, a0 = k + Math.max(0, j - 1), a1 = k + Math.min(c - 1, j + 1), t = j / (c - 1);
       if (j) sj += Math.hypot(P[3 * q] - P[3 * q - 3], P[3 * q + 1] - P[3 * q - 2], P[3 * q + 2] - P[3 * q - 1]);
@@ -441,8 +583,8 @@ function buildStyle(asset, tone, creatorMat) {
   const hueGLSL = 'diffuseColor.rgb / max( max( diffuseColor.r, diffuseColor.g ), 0.001 )';
   const glintCol = look.glint_hue === undefined ? 'vec3( 1.0, 0.97, 0.92 )' : 'mix( vec3( 1.0 ), ' + hueGLSL + ', ' + look.glint_hue.toFixed(3) + ' )';
   const compile = cover => sh => {
-    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
-    sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\n' +
+    sh.uniforms.pxWorld = PX_WORLD; sh.uniforms.uOit = OIT_U.mode; sh.uniforms.tOp = OIT_U.tOp; sh.uniforms.tFront = OIT_U.tFront; sh.uniforms.oitRes = OIT_U.res; sh.uniforms.oitNear = OIT_U.near; sh.uniforms.oitFar = OIT_U.far; sh.uniforms.tTau = OIT_U.tTau; sh.uniforms.oitEdge = OIT_U.edges; sh.uniforms.oitTM = OIT_U.tm; sh.uniforms.oitSolid = OIT_U.solid; sh.uniforms.oitFlat = OIT_U.flat; sh.uniforms.coverIn = { value: cover ? COVER_IN * HH / HEAD_MM : 0 }; sh.uniforms.coverW = { value: cover ? COVER_W : 1 };
+    sh.vertexShader = 'attribute float strandPor;\nvarying float vPor;\nattribute float strandSleek;\nvarying float vSleek;\nattribute vec3 strandT;\nattribute float strandSide;\nattribute float strandW;\nuniform float pxWorld;\nuniform float coverIn;\nuniform float coverW;\nuniform float uOit;\nuniform float oitFlat;\nvarying float vTpx;\n' +
       'attribute float strandNC;\nvarying float vNC;\nattribute vec2 strandOcc;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nattribute vec4 strandLight;\nvarying vec4 vLight;\nvarying float vSide;\nattribute float strandArc;\nvarying float vArc;\nattribute float strandTier;\nvarying float vTier;\nvarying float vTip;\nattribute float strandIso;\nvarying float vIso;\nvarying float vThin;\n' +
       sh.vertexShader.replace('#include <project_vertex>', [
         'vec4 mvPosition = modelViewMatrix * vec4( transformed - ( coverIn + floor( strandTier + 0.01 ) * ' + (MID_IN * HH / HEAD_MM).toFixed(5) + ' ) * normal, 1.0 );',
@@ -456,15 +598,16 @@ function buildStyle(asset, tone, creatorMat) {
         // there, across the strand and square to the head's normal, not to face the camera. Facing the camera, a
         // strand running back over the crown narrows to a point where it heads away from the eye (END_ON), and from
         // the front the combed top read as a brush of pointed bristles: John, 2026-12-01, "everything is wrong".)
-        'float skf = ' + (look.sleek_flat || 0).toFixed(3) + ' * strandSleek;',
+        'float skf = ' + (look.sleek_flat || 0).toFixed(3) + ' * strandSleek * oitFlat;',
         'if ( skf > 0.001 ) { vec3 sdn = cross( tv, normalize( transformedNormal ) ); sdn /= max( length( sdn ), 1e-4 );',
         '  sd = normalize( mix( sd * ( dot( sd, sdn ) < 0.0 ? -1.0 : 1.0 ), sdn, skf ) ); sdl = mix( sdl, 1.0, skf ); }',
         'float wTrue = strandW * coverW * smoothstep( 0.0, ' + END_ON.toFixed(2) + ', sdl ), wPx = -mvPosition.z * pxWorld;',
-        'vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 );',
-        'mvPosition.xyz += sd * ( 0.5 * max( wTrue, wPx ) * strandSide );',
+        'vPor = strandPor; vSleek = strandSleek; vNC = strandNC; vIso = strandIso; vThin = clamp( wTrue / wPx, 0.0, 1.0 ); vTpx = wTrue / wPx;',
+        'mvPosition.xyz += sd * ( 0.5 * ( uOit > 0.5 && coverIn == 0.0 ? wTrue + wPx : max( wTrue, wPx ) ) * strandSide );',
         'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
     const f = x => x.toFixed(3);
-    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\n' + sh.fragmentShader
+    const dith = (keep, rnd) => '\t  if ( uOit < 0.5 ) { if ( ' + keep + ' < ' + rnd + ' ) discard; } else oA *= clamp( ' + keep + ', 0.0, 1.0 );\n';
+    sh.fragmentShader = 'varying float vPor;\nvarying float vSleek;\nvarying float vNC;\nvarying vec3 vStrandT;\nvarying vec2 vStrandOcc;\nvarying vec4 vLight;\nvarying float vSide;\nvarying float vArc;\nvarying float vTier;\nvarying float vTip;\nvarying float vIso;\nvarying float vThin;\nvarying float vTpx;\nuniform float uOit;\nuniform sampler2D tOp;\nuniform sampler2D tFront;\nuniform vec2 oitRes;\nuniform float oitNear;\nuniform float oitFar;\nuniform sampler2D tTau;\nuniform vec4 oitEdge;\nuniform float oitTM;\nuniform float oitSolid;\nfloat oS2 = 0.0;\n#ifndef TONE_MAPPING\n' + THREE.ShaderChunk.tonemapping_pars_fragment + '\n#endif\nfloat oA = 1.0;\n' + sh.fragmentShader
       // each light by the hair's own transmittance toward it (the lights in the scene's order: key, rim, fill; the key
       // casts the only shadow, so it stays first), the ambient by the hair's averaged transmittance
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
@@ -472,11 +615,22 @@ function buildStyle(asset, tone, creatorMat) {
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\t{ float sAmb = max( vLight.w, ' + SC_DF.toFixed(3) + ' * pow( max( vLight.w, 0.004 ), ' + SC_EXP.toFixed(3) + ' ) ); reflectedLight.indirectDiffuse *= sAmb; reflectedLight.indirectSpecular *= sAmb; }' +
         (cover ? ' reflectedLight.directSpecular *= 0.0; reflectedLight.indirectSpecular *= 0.0;' : ''))     // (no sheen of its own on the coverage layer: at grazing angles it showed as grey patches on the tail)
       .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= ' + LK.strand_light.toFixed(3) + ';\n' +
-        '\t{ float fz = ' + FUZZ_A.toFixed(3) + ' * ( 1.0 - vSide * vSide );\n' +
+        // (under the coverage renderer each random keep-or-drop below becomes the alpha it stood for, and the strand's
+        // own alpha is its true width's overlap with the pixel: x the pixel's centre across the ribbon, t the width.
+        // What varies across the hair (the fuzz's fall-off, the highlight's edge) is averaged over the part of the hair
+        // inside the pixel, as the one-pixel ribbon's random samples averaged it over the whole width: oS2, the mean
+        // of side^2 there. Taken at the hair's centre alone, every hair was 1.5x as opaque (fuzz 0.9 against its mean
+        // 0.6) and its highlight unfaded, and the tail read pale: 128,93,75 against 102,67,51.)
+        '\t{ oS2 = vSide * vSide;\n' +
+        (cover ? '' : '\t  float oX = vSide * 0.5 * ( vTpx + 1.0 ), oT = 0.5 * vTpx;\n\t  if ( uOit > 0.5 ) { float oLo = max( oX - 0.5, -oT ), oHi = min( oX + 0.5, oT ); oA = clamp( oHi - oLo, 0.0, 1.0 );\n' +
+          '\t    float a = clamp( oLo / max( oT, 1e-5 ), -1.0, 1.0 ), b = clamp( oHi / max( oT, 1e-5 ), -1.0, 1.0 ); oS2 = b - a > 1e-4 ? ( b * b * b - a * a * a ) / ( 3.0 * ( b - a ) ) : a * a; }\n') +
+        '\t  float fz = ' + FUZZ_A.toFixed(3) + ' * ( 1.0 - oS2 );\n' +
         '\t  float hn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y );\n' +
-        (cover ? '\t  diffuseColor.rgb *= ' + COVER_DARK.toFixed(3) + ';\n\t  if ( vNC > 0.5 ) discard;\n\t  if ( min( 1.6 * ( 1.0 - vSide * vSide ), 1.0 - smoothstep( ' + COVER_END.toFixed(3) + ', 0.98, vTip ) ) * ( 1.0 - smoothstep( 0.15, 0.6, vIso ) ) < hn ) discard; }' :
-          '\t  diffuseColor.rgb *= 1.0 + ' + LOOSE_LIFT.toFixed(3) + ' * vIso * ( 1.0 - ' + (look.sleek_iso || 0).toFixed(3) + ' * vSleek );\n\t  if ( vTier < 0.5 && mix( fz, 1.0, ' + (look.sleek_solid || 0).toFixed(3) + ' * vSleek ) < hn ) discard;\n' +
-          '\t  if ( mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso ) < fract( hn + 0.618 ) ) discard; }'))
+        (cover ? '\t  diffuseColor.rgb *= ' + COVER_DARK.toFixed(3) + ';\n\t  if ( vNC > 0.5 ) discard;\n' + dith('min( 1.6 * ( 1.0 - vSide * vSide ), 1.0 - smoothstep( ' + COVER_END.toFixed(3) + ', 0.98, vTip ) ) * ( 1.0 - smoothstep( 0.15, 0.6, vIso ) )', 'hn') + ' }' :
+          '\t  diffuseColor.rgb *= 1.0 + ' + LOOSE_LIFT.toFixed(3) + ' * vIso * ( 1.0 - ' + (look.sleek_iso || 0).toFixed(3) + ' * vSleek );\n' + dith('( vTier < 0.5 ? mix( fz, 1.0, ' + (look.sleek_solid || 0).toFixed(3) + ' * vSleek ) : 1.0 )', 'hn') +
+          (look.subpixel ? (A2C ? '\t}' : STRAND_LOD ? '\t  if ( oitSolid > 0.5 && oitSolid < 1.5 ) oA = 1.0;\n\t  if ( uOit < 0.5 && ( oitSolid < 0.5 || oitSolid > 1.5 ) && max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( vStrandOcc.y * 7.137 + 0.618 ) + ( hn - 0.5 ) * ' + STRAND_LOD_SOFT.toFixed(3) + ' ) discard; }'
+              : '\t  if ( uOit < 0.5 && max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) < fract( hn + 0.618 ) ) discard; }')
+            : dith('mix( 1.0, max( vThin, ' + LOOSE_MIN.toFixed(3) + ' ), vIso )', 'fract( hn + 0.618 )') + ' }')))
       // (look.view_side: hair seen from its inner side, the back hair behind the neck seen from the front, has an
       // "out" that faces away from the viewer and every lamp and came out black. A fibre has no inner side (Kajiya &
       // Kay 1989): its normal is mirrored toward the viewer, and the baked light still darkens it.)
@@ -496,11 +650,14 @@ function buildStyle(asset, tone, creatorMat) {
         '  vec3 sWarm = mix( vec3( 1.0 ), ' + hueGLSL + ', ' + spec1Hue.toFixed(3) + ' );',
         '  float gPh = 6.2832 * ( vArc / ( ' + f(GLINT_MM) + ' * ( 0.6 + 0.8 * vStrandOcc.y ) ) + 17.0 * vStrandOcc.y );',
         '  float gOn = smoothstep( ' + f(1 - 2 * GLINT_DUTY) + ', 1.0, 0.6 * sin( gPh ) + 0.4 * sin( 2.7 * gPh + 40.0 * vStrandOcc.y ) ) * ( 1.0 - ' + (look.sleek_glint || 0).toFixed(3) + ' * vSleek );',
+        '  float sNv = ' + (look.subpixel && LOD_SPREAD ? '( 1.0 - step( 0.5, uOit ) ) * ( 1.0 / max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) - 1.0 ) * ' + LOD_SIGMA2.toFixed(5) : '0.0') + ';',
+        '  float sE1 = 1.0 / ( ' + (1 / SPEC1_EXP).toFixed(5) + ' + sNv ), sE2 = 1.0 / ( ' + (1 / SPEC2_EXP).toFixed(5) + ' + sNv );',
+        '  float sQ1 = sqrt( sE1 / ' + f(SPEC1_EXP) + ' ), sQ2 = sqrt( sE2 / ' + f(SPEC2_EXP) + ' );',
         '  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {',
         '    vec3 sL = directionalLights[ i ].direction, sH = normalize( sL + sV );',
         '    float d1 = dot( t1, sH ), d2 = dot( t2, sH );',
-        '    float s1 = smoothstep( -1.0, 0.0, d1 ) * pow( sqrt( max( 0.0, 1.0 - d1 * d1 ) ), ' + f(SPEC1_EXP) + ' );',
-        '    float s2 = smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), ' + f(SPEC2_EXP) + ' );',
+        '    float s1 = sQ1 * smoothstep( -1.0, 0.0, d1 ) * pow( sqrt( max( 0.0, 1.0 - d1 * d1 ) ), sE1 );',
+        '    float s2 = sQ2 * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), sE2 );',
         '    float dg = dot( sT, sH ), sg = pow( max( 0.0, 1.0 - dg * dg ), ' + f(GLINT_EXP / 2) + ' );',
         '    float wrap = max( 0.0, 0.75 * dot( normal, sL ) + 0.25 );',
         '    sAcc += directionalLights[ i ].color * max( vLight[ i ], ' + f(0.5 * LIGHT_FLOOR) + ' ) * wrap * ( ' + f(LK.spec1) + ' * ( 1.0 - ' + f(look.por_spec || 0) + ' * vPor ) * s1 * sWarm + ' + f(LK.spec2) + ' * s2 * ( 0.4 + 1.2 * vStrandOcc.y ) * diffuseColor.rgb + ' + f(LK.glint) + ' * gOn * sg * vLight[ i ] * ' + glintCol + ' );',
@@ -511,7 +668,7 @@ function buildStyle(asset, tone, creatorMat) {
         '    float sLT = dot( sT, sL ), sSin = sqrt( max( 0.0, 1.0 - sLT * sLT ) ), sNL = dot( normal, sL );',
         '    sSc += directionalLights[ i ].color * sTf * ( 0.5 + 0.5 * sNL ) * sSin;',
         // and its highlight: the secondary lobe, spread wider by every hair the light has passed
-        '    float sES = 1.0 / ( ' + f(1 / SPEC2_EXP) + ' + ' + f(SC_BF2) + ' * ( -log( max( vLight[ i ], 0.004 ) ) / 0.6 ) );',
+        '    float sES = 1.0 / ( ' + f(1 / SPEC2_EXP) + ' + sNv + ' + f(SC_BF2) + ' * ( -log( max( vLight[ i ], 0.004 ) ) / 0.6 ) );',
         '    sScS += directionalLights[ i ].color * sTf * ( 0.5 + 0.5 * sNL ) * smoothstep( -1.0, 0.0, d2 ) * pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), sES );',
         // the fibre's own diffuse where it exceeds the surface's Lambert term, under the same transmittance
         '    sKK += directionalLights[ i ].color * max( vLight[ i ], ' + f(LIGHT_FLOOR) + ' ) * max( 0.0, sSin * clamp( ( sNL + ' + f(KK_WRAP) + ' ) / ' + f(1 + KK_WRAP) + ', 0.0, 1.0 ) - clamp( sNL, 0.0, 1.0 ) );',
@@ -519,10 +676,21 @@ function buildStyle(asset, tone, creatorMat) {
         '' + (cover ? '' : '  outgoingLight += ( 1.0 - vTier ) * sGl * mix( diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.001 ), vec3( 1.0, 0.97, 0.92 ), ' + f(GLOW_WHITE) + ' ) * vStrandOcc.x;'),
         '  outgoingLight += ( ' + f(LK.kk_gain) + ' * RECIPROCAL_PI * sKK + ' + f(SC_SPEC) + ' * ( 0.4 + 1.2 * vStrandOcc.y ) * sScS ) * diffuseColor.rgb * vStrandOcc.x;',
         '  outgoingLight += ' + f(LK.scatter) + ' * RECIPROCAL_PI * sSc * diffuseColor.rgb * pow( diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.001 ), vec3( ' + f(SC_SAT) + ' ) ) * mix( 1.0, vStrandOcc.x, 0.5 );',
-        '  sAcc *= ( 1.0 - ' + f(SPEC_EDGE) + ' * vSide * vSide ) / ( 1.0 + ' + f(SPEC_SOFT) + ' * dot( sAcc, vec3( 0.2126, 0.7152, 0.0722 ) ) );',
+        '  sAcc *= ( 1.0 - ' + f(SPEC_EDGE) + ' * oS2 ) / ( 1.0 + ' + f(SPEC_SOFT) + ' * dot( sAcc, vec3( 0.2126, 0.7152, 0.0722 ) ) );',
         '  outgoingLight += ' + (cover ? COVER_SPEC.toFixed(3) + ' * ' : '') + 'mix( 1.0, ' + MID_SPEC.toFixed(3) + ', vTier ) * mix( 1.0, ' + LOOSE_SPEC.toFixed(3) + ', vIso ) * sAcc * vStrandOcc.x * vStrandOcc.x; }',
         '#endif',
-        '#include <opaque_fragment>'].join('\n'));
+        '#include <opaque_fragment>'].join('\n') +
+        // the coverage renderer's passes: 1 accumulate (premultiplied colour x weight, and the weight), 2 what shows
+        // through (multiplied down by 1 - a), 3 the front depth; every pass drops what lies behind the head and body
+        '\n\tif ( oitSolid > 1.5 && uOit < 0.5 ) gl_FragColor = vec4( 0.0, 1.0, 0.0, 1.0 );\n' +
+        '\n\t{ vec2 oUv = gl_FragCoord.xy / oitRes; float oZ = vViewPosition.z;\n' +
+        '\t  if ( uOit > 0.5 ) { if ( oZ > -perspectiveDepthToViewZ( texture2D( tOp, oUv ).r, oitNear, oitFar ) + 0.002 ) discard;\n' +
+        '\t    float oD = max( 0.0, oZ + perspectiveDepthToViewZ( texture2D( tFront, oUv ).r, oitNear, oitFar ) );\n' +
+        '\t    vec4 oLo = vec4( 0.0, oitEdge.xyz ), oIn = clamp( ( oD - oLo ) / ( oitEdge - oLo ), 0.0, 1.0 );\n' +
+        '\t    if ( uOit < 1.5 ) { gl_FragColor.rgb = oitTM < 0.5 ? gl_FragColor.rgb : oitTM < 1.5 ? ACESFilmicToneMapping( gl_FragColor.rgb ) : oitTM < 2.5 ? AgXToneMapping( gl_FragColor.rgb ) : gl_FragColor.rgb; float oW = oA * max( exp( -dot( texture2D( tTau, oUv ), oIn ) ), 1e-4 ); gl_FragColor = vec4( gl_FragColor.rgb * oW, oW ); }\n' +
+        '\t    else if ( uOit < 2.5 ) gl_FragColor = vec4( oA );\n' +
+        '\t    else if ( uOit > 3.5 ) gl_FragColor = -log( 1.0 - min( oA, 0.999 ) ) * ( step( oLo, vec4( oD ) ) - step( oitEdge, vec4( oD ) ) * vec4( 1.0, 1.0, 1.0, 0.0 ) ); } }' + (A2C && look.subpixel && !cover ? '\n\t{ float hnA = fract( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vStrandOcc.y ) + 0.618 );' +
+          '\n\t  gl_FragColor.a = clamp( max( vThin, ' + SUBPX_MIN.toFixed(3) + ' ) + ( hnA - 0.5 ) / ' + A2C_SAMPLES.toFixed(1) + ', 0.0, 1.0 ); }' : ''));
   };
   // the tie, on the field's own tie point: a leather thong wound three times round the gathered hair (as the
   // creator's ponytail has it, which stands where that style's sculpted tail leaves the head, not this groom's)
@@ -540,6 +708,13 @@ function buildStyle(asset, tone, creatorMat) {
       parts.tie.add(m);
     }
     group.add(parts.tie);
+  }
+  if (A2C && look.subpixel) {
+    // the alpha written for the coverage mask also lands in the canvas's own alpha, and the page composites the canvas
+    // over its background: colour replaces what is under it as an opaque draw would, alpha adds to it (over skin 1)
+    strandMat.alphaToCoverage = true; strandMat.blending = THREE.CustomBlending; strandMat.blendEquation = THREE.AddEquation;
+    strandMat.blendSrc = THREE.OneFactor; strandMat.blendDst = THREE.ZeroFactor;
+    strandMat.blendSrcAlpha = THREE.OneFactor; strandMat.blendDstAlpha = THREE.OneFactor;
   }
   strandMat.onBeforeCompile = compile(false); strandMat.customProgramCacheKey = () => 'strand' + JSON.stringify(look);
   const coverMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0 });
@@ -645,7 +820,8 @@ function buildStyle(asset, tone, creatorMat) {
   }
   group.add(parts.strands);
   const segs = idx.length / 6;
-  return { group, parts, partSkin, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone, dyed: !!sCol };
+  const oit = !!(OIT && look.subpixel);
+  return { group, parts, partSkin, oit, cardMat, capMat: shellMat || capMat, capShade: shellMat ? (look.shell_shade || 0.8) : capShade, strandMat, segs, tone, dyed: !!sCol };
 }
 
 // The body the groom was draped on (creator_asset.py --body: the character's sections, as the groom's colliders read
@@ -719,7 +895,7 @@ function start(fc) {
   function frame() {
     place();
     const el = fc.renderer.domElement;
-    PX_WORLD.value = 2 * Math.tan(fc.camera.fov * Math.PI / 360) / Math.max(1, el.clientHeight);
+    PX_WORLD.value = 2 * Math.tan(fc.camera.fov * Math.PI / 360) / Math.max(1, el.clientHeight * (fc.renderer.getPixelRatio ? fc.renderer.getPixelRatio() : 1));   // (a device pixel: at a 2x shot the pixel is half as wide)
     const style = fc.P.hairStyle, have = !!assets[style];
     const lods = have ? (assets[style]._lods = assets[style]._lods ?? JSON.parse(assets[style].dataset.summary || '{}')) : {};
     [...sel.options].forEach(o => { o.disabled = o.value !== 'creator' && (!have || (o.value in LOD_INDEX && !lods[o.value])); });
@@ -755,7 +931,73 @@ function start(fc) {
     const d = document.createElement('button'); d.type = 'button'; d.dataset.view = 'drape'; d.textContent = 'Drape';
     d.addEventListener('click', () => fc.setView('drape')); seg.appendChild(d);
   }
-  window.__hairFidelity = { set: v => { mode = v; sel.value = v; }, get: () => mode, built, body: v => { bodyBox.checked = v; } };
+  window.__hairFidelity = { set: v => { mode = v; sel.value = v; }, get: () => mode, built, body: v => { bodyBox.checked = v; }, oit: v => { oitOn = v; fc.controls.dispatchEvent({ type: 'change' }); } };
+  // The coverage renderer (OIT above). The page draws the scene once a frame; when a groom with subpixel strands is
+  // showing, that draw becomes: the scene without the strands (to the canvas, as before), its depth, the strands' front
+  // depth, the accumulate and show-through passes, and one full-screen blend of the hair over the canvas.
+  let oitOn = OIT;
+  if (OIT) {
+    const R = fc.renderer, orig = R.render.bind(R), size = new THREE.Vector2();
+    const rt = (depth, half) => new THREE.WebGLRenderTarget(1, 1, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      depthBuffer: !!depth, depthTexture: depth ? new THREE.DepthTexture(1, 1) : null, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const T = { op: rt(true), front: rt(true), tau: rt(false, true), acc: rt(false, true), rev: rt(false, true) };
+    const opMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: { tAcc: { value: T.acc.texture }, tRev: { value: T.rev.texture }, dbg: { value: 0 } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+      fragmentShader: 'uniform sampler2D tAcc, tRev; uniform float dbg; varying vec2 vUv;\nvoid main() { vec4 a = texture2D( tAcc, vUv ); float c = 1.0 - texture2D( tRev, vUv ).r;\n' +
+        '  if ( dbg > 0.5 ) { gl_FragColor = vec4( vec3( c ), 1.0 ); return; }\n  if ( c < 0.002 ) discard;\n  gl_FragColor = vec4( a.rgb / max( a.a, 1e-6 ), c );\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+      transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }));
+    quad.frustumCulled = false;
+    const qScene = new THREE.Scene(); qScene.add(quad); const qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const setPass = (mats, m) => mats.forEach(mat => {
+      mat.blending = m === 1 || m === 2 || m === 4 ? THREE.CustomBlending : THREE.NoBlending; mat.blendEquation = mat.blendEquationAlpha = THREE.AddEquation;
+      mat.blendSrc = mat.blendSrcAlpha = m !== 2 ? THREE.OneFactor : THREE.ZeroFactor;
+      mat.blendDst = mat.blendDstAlpha = m !== 2 ? THREE.OneFactor : THREE.OneMinusSrcColorFactor;
+      mat.depthTest = mat.depthWrite = m === 0 || m === 3; mat.colorWrite = m !== 3; });
+    let lastCam = '', lastMove = -1e9, settle = 0;
+    R.render = (sc, cam) => {
+      OIT_U.solid.value = window.__oitSolid || 0; OIT_U.flat.value = window.__oitFlat === undefined ? 1 : window.__oitFlat;
+      const b = sc === scene && mode === 'strands' && built[fc.P.hairStyle];
+      const st = b && b.parts.strands, cv = st && st.children[0];
+      let moving = false;
+      if (st && st.visible && b.oit && oitOn && R.getRenderTarget() === null) {
+        const now = performance.now(), mk = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join();
+        if (mk !== lastCam) { lastCam = mk; lastMove = now; clearTimeout(settle);
+          settle = setTimeout(() => fc.controls.dispatchEvent({ type: 'change' }), OIT_SETTLE_MS + 20); }
+        moving = now - lastMove < OIT_SETTLE_MS;
+      }
+      if (moving || !st || !st.visible || !b.oit || !oitOn || R.getRenderTarget() !== null) { if (st) { st.layers.enable(0); cv.layers.enable(0); } return orig(sc, cam); }
+      // (the strands go on their own layer: the camera's draw of the scene leaves them out, the lamps' shadow cameras
+      // keep them, so their shadow on the neck and face stays)
+      st.layers.set(OIT_LAYER); cv.layers.set(OIT_LAYER);
+      // (under the coverage renderer every strand faces the camera: a hair is a round fibre, as wide from every side,
+      // and the coverage is worked out for a ribbon square to the eye. Laid flat on the head or the tail (sleek_flat),
+      // a ribbon turned edge-on in a 3/4 view and the tail's locks read as twisted bands: John 2026-12-13, "ribbons fall
+      // wrong in this view")
+      if (window.__oitFlat === undefined) OIT_U.flat.value = 0;
+      sc.traverse(o => { if (o.isLight) { o.layers.enable(OIT_LAYER); if (o.shadow) o.shadow.camera.layers.enable(OIT_LAYER); } });
+      orig(sc, cam);                                                         // 1. the scene as before, without the strands
+      R.getDrawingBufferSize(size); Object.values(T).forEach(t => { if (t.width !== size.x || t.height !== size.y) t.setSize(size.x, size.y); });
+      const keep = { bg: sc.background, ov: sc.overrideMaterial, au: R.shadowMap.autoUpdate, ac: R.autoClear, cc: R.getClearColor(new THREE.Color()), ca: R.getClearAlpha(), lay: cam.layers.mask };
+      R.shadowMap.autoUpdate = false; sc.background = null; R.autoClear = true;
+      sc.overrideMaterial = opMat; R.setRenderTarget(T.op); orig(sc, cam); sc.overrideMaterial = keep.ov;       // 2. its depth
+      cam.layers.set(OIT_LAYER);
+      OIT_U.tOp.value = T.op.depthTexture; OIT_U.tFront.value = T.front.depthTexture; OIT_U.res.value = [size.x, size.y];
+      OIT_U.tm.value = R.toneMapping === THREE.ACESFilmicToneMapping ? 1 : R.toneMapping === THREE.AgXToneMapping ? 2 : 0; quad.material.toneMapped = !OIT_U.tm.value;
+      OIT_U.near.value = cam.near; OIT_U.far.value = cam.far; OIT_U.edges.value = (window.__oitEdges || OIT_LAYERS_MM).map(e => e * HH / HEAD_MM * sc.scale.x);
+      const mats = [st.material, cv.material];
+      const pass = (m, t, c, a) => { setPass(mats, m); OIT_U.mode.value = m; R.setRenderTarget(t); R.setClearColor(c, a); orig(sc, cam); };
+      OIT_U.tFront.value = null; pass(3, T.front, 0x000000, 0); OIT_U.tFront.value = T.front.depthTexture;   // 3. the hair's front depth
+      OIT_U.tTau.value = null; pass(4, T.tau, 0x000000, 0); OIT_U.tTau.value = T.tau.texture;                  // 4. optical depth by layer
+      pass(1, T.acc, 0x000000, 0); pass(2, T.rev, 0xffffff, 1);                                                // 5. accumulate, show-through
+      OIT_U.mode.value = 0; setPass(mats, 0); cam.layers.mask = keep.lay;
+      quad.material.uniforms.dbg.value = window.__oitDbg || 0;
+      R.setRenderTarget(null); R.autoClear = false; orig(qScene, qCam);                                       // 6. blend over the canvas
+      R.autoClear = keep.ac; R.setClearColor(keep.cc, keep.ca); R.shadowMap.autoUpdate = keep.au; sc.background = keep.bg;
+    };
+  }
   frame();
 }
 
