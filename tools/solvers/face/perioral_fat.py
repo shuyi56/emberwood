@@ -23,6 +23,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', '..', 'gauges', 'face'))
 import face_flows as FF, perioral_lines as PL
 
+# (EXPERIMENTAL: tangent 0.35 of the fold's height runs along the wing's crease before bending; grooveTop 1.0 mm where the fold leaves it; gutter 0.75 of the crease above the wing's top filled)
 CHIN = 0.5      # (EXPERIMENTAL: the chin line's share of the fold's pad and crease)
 PAD, WIDTH, GROOVE, SEPTUM, MEDIAL, MEDIAL_W = 1.0, 14.0, 0.35, 4.0, 0.8, 6.0      # (septum 1.5 cut the lines as incisions; 6 lost them: 2026-12-14 renders)
 
@@ -37,24 +38,32 @@ def seg_dist(P, A, B):
 
 
 def main(a):
-    geo, out = a[0], a[1]; pr = dict(pad=PAD, width=WIDTH, groove=GROOVE, septum=SEPTUM, medial=MEDIAL, chin=CHIN); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
+    geo, out = a[0], a[1]; pr = dict(pad=PAD, width=WIDTH, groove=GROOVE, septum=SEPTUM, medial=MEDIAL, chin=CHIN, tangent=0.35, grooveTop=1.0, gutter=0.75); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
     d = json.load(open(geo)); V, F, used, cs = FF.load(geo); _, _, L = FF.landmarks(V, F, cs); cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache')
     xs, ys, Z = FF.heightmap(V, F, cs, cache=cache); R, Zs = PL.relief(xs, ys, Z); P = PL.lines(xs, ys, Z, R, L)
-    poly = [P['ala_top'], P['modiolus'], P['dao_lip'], P['dao_jaw']]
+    A, Mo = np.array(P['ala_top']), np.array(P['modiolus']); ctl = np.array([A[0], A[1] - pr['tangent'] * (A[1] - Mo[1])])      # (the fold leaves the wing's crease along it, straight down, then bends to the modiolus)
+    u = np.linspace(0, 1, 16)[:, None]; fold = (1 - u) ** 2 * A + 2 * u * (1 - u) * ctl + u ** 2 * Mo
+    poly = np.vstack([fold, [P['dao_lip'], P['dao_jaw']]]); nf = len(fold) - 1
     from scipy.interpolate import RegularGridInterpolator as RGI
     q = np.c_[V[:, 1], V[:, 0]]; zi = RGI((ys, xs), np.nan_to_num(Z, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')(q)
-    front = used & (np.abs(V[:, 2] - zi) < 1.5); Rv = RGI((ys, xs), np.nan_to_num(R), bounds_error=False, fill_value=0.0)(np.c_[V[:, 1], np.abs(V[:, 0])])
+    import plane_breaks as PB; Nv = PB.vnormals(V, F)
+    front = used & (Nv[:, 2] > 0.15) & (V[:, 2] > zi - 10.0) & (np.abs(V[:, 0]) > 6.0)      # (facing forward and on the outer skin: a test by the front view alone skipped the skin tucked under the wing's overhang and left a seam beside it)
+    Rv = RGI((ys, xs), np.nan_to_num(R), bounds_error=False, fill_value=0.0)(np.c_[V[:, 1], np.abs(V[:, 0])])
     Pv = np.c_[np.abs(V[:, 0]), V[:, 1]]; best = np.full(len(V), 1e9); sd = np.zeros(len(V)); tt = np.zeros(len(V)); seg = np.zeros(len(V), int)
-    for k in range(3):
-        s_, t_ = seg_dist(Pv, poly[k], poly[k + 1]); m = np.abs(s_) < best; best[m] = np.abs(s_[m]); sd[m] = s_[m]; tt[m] = t_[m]; seg[m] = k
-    # (fade at the two ends: above the wing's crease top the cheek meets the nose; below the jaw's edge the line ends)
-    ends = np.where(seg == 0, _s(0.0, 0.15, tt), 1.0) * np.where(seg == 2, 1 - _s(0.85, 1.0, tt), 1.0)
-    reach = (Pv[:, 1] < P['ala_top'][1] + 3) & (Pv[:, 1] > P['dao_jaw'][1] - 3)
-    lat = _s(0.0, pr['septum'], sd) * np.exp(-np.maximum(sd, 0) / pr['width']) * pr['pad']      # (the fat pad, forward from the septum outward)
-    groove = -pr['groove'] * np.exp(-0.5 * (sd / pr['septum']) ** 2)
-    med = -pr['medial'] * np.minimum(Rv, 0.0) * (1 - _s(0.0, MEDIAL_W, -sd)) * (sd < 0)      # (the lip side eased to its smooth form: creases there filled)
-    grade = np.where(seg == 0, 1.0, pr['chin'])      # (the chin line softer than the fold: the jowl fat beside it is thin in youth; the jowl is 'formed by the deflation or descent' of its compartments with age, PMC2884915)
-    dz = (lat + groove) * grade * ends * reach * front * (np.abs(V[:, 0]) > 6.0) + med * ends * reach * front * (np.abs(V[:, 0]) > 6.0)
+    for k in range(len(poly) - 1):
+        s_, t_ = seg_dist(Pv, poly[k], poly[k + 1]); m = np.abs(s_) < best; best[m] = np.abs(s_[m]); sd[m] = s_[m]; tt[m] = (k + t_[m]) / nf if k < nf else t_[m]; seg[m] = 0 if k < nf else k - nf + 1
+    # (the fold starts at the wing's crease at full strength; the chin line ends at the jaw's edge)
+    ends = np.where(seg == 0, 1 - _s(A[1] - 4.0, A[1] + 1.0, Pv[:, 1]), 1.0) * np.where(seg == 2, 1 - _s(0.85, 1.0, tt), 1.0)
+    reach = (1 - _s(A[1] - 4.0, A[1] + 1.0, Pv[:, 1])) * (Pv[:, 1] > P['dao_jaw'][1] - 3)
+    lat = _s(0.0, pr['septum'], sd) * np.exp(-np.maximum(sd, 0) / pr['width']) * pr['pad']
+    gdeep = np.where(seg == 0, pr['groove'] + (pr['grooveTop'] - pr['groove']) * (1 - _s(0.0, 0.45, tt)), pr['groove'])      # (deep where it leaves the wing's crease, easing to the fold's own depth)
+    groove = -gdeep * np.exp(-0.5 * (sd / pr['septum']) ** 2)
+    med = -pr['medial'] * np.minimum(Rv, 0.0) * _s(0.5, 3.0, -sd) * (1 - _s(MEDIAL_W, MEDIAL_W + 4.0, -sd)) * (1 - _s(L['base'][0] - 6.0, L['base'][0] - 1.0, Pv[:, 1]))      # (not the wing's own base groove, which is the nose's; eased from 3 mm inside the line inward; a hard switch at the line left a hairline beside the wing)
+    grade = np.where(seg == 0, 1.0, pr['chin'])
+    on = ends * reach * front * (np.abs(V[:, 0]) > 6.0); dz = (lat + groove) * grade * on + med * on
+    # (above the wing's top the crease must stop: the side of the nose meets the cheek without a gutter)
+    ey = cs[:, 1].mean(); up = _s(A[1] - 4.0, A[1] + 3.0, Pv[:, 1]) * (1 - _s(ey - 14.0, ey - 8.0, Pv[:, 1])) * np.exp(-0.5 * ((Pv[:, 0] - A[0]) / 4.0) ** 2)
+    dz += -pr['gutter'] * np.minimum(Rv, 0.0) * up * front
     V2 = V.copy(); V2[:, 2] += dz; d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['perioral_fat'] = dict(pr, lines={k: v for k, v in P.items()}); json.dump(d, open(out, 'w'))
     print(json.dumps(dict(lines=P, most_out=round(float(dz.max()), 2), most_in=round(float(dz.min()), 2))))
 
