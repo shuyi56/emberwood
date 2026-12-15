@@ -641,3 +641,10 @@ edge ("a long c-curve that ends at the front end of the mandible"); moving least
 et al. 2003) for the fit; Radiopaedia, Modiolus (mouth), for the modiolus (~1 cm lateral to the commissure, up to 2 cm
 across); the facial creases review (LJMU) for the folds' course (the nasolabial fold from the wing to beside the corner). The reach (12 mm), the features' zones and the outline fill's reach have no source.
 
+
+### Perioral fat: `face/perioral_fat.py` (EXPERIMENTAL sizes)
+
+Sets the cheek's and jowl's fat pads forward of the lip and chin along the lines `perioral_lines.py` places, with a
+crease at each septum and the lip side eased to its smooth form (the skin there is tied to the muscle). Positions are
+anatomical; pad, septum width and groove depth are not sourced (a 1.5 mm septum read as an incision, 6 mm vanished).
+`python3 tools/solvers/face/perioral_fat.py GEO OUT [pad=1.0] [septum=4] [groove=0.35] [width=14]`.

@@ -727,3 +727,12 @@ sheet and OUT.json.
 **Limits.** The profile's angle limits are the commonly quoted ones (Powell and Humphreys 1984) and were not re-read;
 the outline's classes (egg within 2.5 mm and no straight run over 30 mm) and the ogee's apex band are this gauge's own
 (E). The brow-to-tip line is found from the normal alone (30 degrees off the front), so a soft bridge reads wide.
+
+## Perioral lines (`face/perioral_lines.py`)
+
+Places the nasolabial fold (nose-wing crease top to the modiolus), the modiolus (10 to 20 mm outside the corner, 0 to
+10 mm below it: Hur et al., KoreaMed 2283199) and the labiomandibular line (the depressor anguli oris's medial border,
+29.95 mm off the midline below the lower lip and 14.85 mm at the jaw: Hur et al. 2008) on the head from anatomy, and
+measures each: crease along it, step across it (cheek side forward of the lip side), and the angle at the modiolus.
+`python3 tools/gauges/face/perioral_lines.py OUT.png GEO.json [GEO2 ...]`. Known limit: the relief is read on the front
+depth map, so near the jaw's steep side the step reads high and the crease is hidden.
