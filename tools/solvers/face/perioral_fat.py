@@ -23,6 +23,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', '..', 'gauges', 'face'))
 import face_flows as FF, perioral_lines as PL
 
+CHIN = 0.5      # (EXPERIMENTAL: the chin line's share of the fold's pad and crease)
 PAD, WIDTH, GROOVE, SEPTUM, MEDIAL, MEDIAL_W = 1.0, 14.0, 0.35, 4.0, 0.8, 6.0      # (septum 1.5 cut the lines as incisions; 6 lost them: 2026-12-14 renders)
 
 
@@ -36,7 +37,7 @@ def seg_dist(P, A, B):
 
 
 def main(a):
-    geo, out = a[0], a[1]; pr = dict(pad=PAD, width=WIDTH, groove=GROOVE, septum=SEPTUM, medial=MEDIAL); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
+    geo, out = a[0], a[1]; pr = dict(pad=PAD, width=WIDTH, groove=GROOVE, septum=SEPTUM, medial=MEDIAL, chin=CHIN); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
     d = json.load(open(geo)); V, F, used, cs = FF.load(geo); _, _, L = FF.landmarks(V, F, cs); cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache')
     xs, ys, Z = FF.heightmap(V, F, cs, cache=cache); R, Zs = PL.relief(xs, ys, Z); P = PL.lines(xs, ys, Z, R, L)
     poly = [P['ala_top'], P['modiolus'], P['dao_lip'], P['dao_jaw']]
@@ -52,7 +53,8 @@ def main(a):
     lat = _s(0.0, pr['septum'], sd) * np.exp(-np.maximum(sd, 0) / pr['width']) * pr['pad']      # (the fat pad, forward from the septum outward)
     groove = -pr['groove'] * np.exp(-0.5 * (sd / pr['septum']) ** 2)
     med = -pr['medial'] * np.minimum(Rv, 0.0) * (1 - _s(0.0, MEDIAL_W, -sd)) * (sd < 0)      # (the lip side eased to its smooth form: creases there filled)
-    dz = (lat + groove + med) * ends * reach * front * (np.abs(V[:, 0]) > 6.0)
+    grade = np.where(seg == 0, 1.0, pr['chin'])      # (the chin line softer than the fold: the jowl fat beside it is thin in youth; the jowl is 'formed by the deflation or descent' of its compartments with age, PMC2884915)
+    dz = (lat + groove) * grade * ends * reach * front * (np.abs(V[:, 0]) > 6.0) + med * ends * reach * front * (np.abs(V[:, 0]) > 6.0)
     V2 = V.copy(); V2[:, 2] += dz; d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['perioral_fat'] = dict(pr, lines={k: v for k, v in P.items()}); json.dump(d, open(out, 'w'))
     print(json.dumps(dict(lines=P, most_out=round(float(dz.max()), 2), most_in=round(float(dz.min()), 2))))
 

@@ -42,6 +42,7 @@ FACING = 0.3      # (a neighbour is read only if its normal is within acos(FACIN
 JAW_CLEAR = 3.0      # (mm above the jaw's fold that the fit and the move stop)
 MODIOLUS_OUT, MODIOLUS_R = 10.0, 9.0      # (mm: the modiolus ~1 cm lateral to the corner, reaching up to 2 cm: Radiopaedia, Modiolus (mouth))
 ALA_X, FOLD_HALF = 17.0, 4.0      # (mm: the fold starts at the nose's wing; its band's half width, EXPERIMENTAL)
+NOSE_PAD = 1.0      # (mm past the side wall's crease that still counts as the nose)
 RIDE = 1      # (features carried on the form; see ride)
 CARVE = 0.0      # (share of an inward move kept below the lower lip, beside the chin: 0 only ever adds clay there, as a sculptor bridges two forms; carving there cut a groove from the mouth corner to the chin)
 TOP = (8.0, -6.0)      # (fades out from this far below the eyes' height to this far below it: the eye's own build is above)
@@ -54,7 +55,8 @@ def zones(X, Y, L, cs, pr):
     """True inside a feature: the eyes, the nose, the mouth, the chin's midline"""
     z = np.zeros(X.shape, bool)
     for c in cs: z |= ((X - c[0]) / EYE_A) ** 2 + ((Y - c[1]) / EYE_B) ** 2 < 1
-    z |= (np.abs(X) < NOSE_HALF) & (Y > L['base'][0] - 3.0) & (Y < L['glabella'][0] + 10.0)
+    nh = np.interp(Y, *L['nose_edge']) if 'nose_edge' in L else NOSE_HALF      # (the nose's own edge per height: where its side wall meets the cheek)
+    z |= (np.abs(X) < nh) & (Y > L['base'][0] - 3.0) & (Y < L['glabella'][0] + 10.0)
     if 'corner' in L and pr['stress']:      # (the mouth as one unit, the muzzle over the dental arch: from the nose's base to the lip-chin fold, out to beside the corners)
         hx = L['corner'][0] + pr['mouthPad']; yc = L['stom'][0]; up = L['base'][0] + 1.0 - yc; dn_ = yc - (L['fold'][0] - 1.0)
         z |= (np.abs(X) / hx) ** 4 + (np.where(Y > yc, (Y - yc) / up, (yc - Y) / dn_)) ** 4 < 1
@@ -68,6 +70,18 @@ def zones(X, Y, L, cs, pr):
         a = np.array([ALA_X, L['base'][0] + 2.0]); b = np.array([mx, cy]); d = b - a; t = np.clip(((np.abs(X) - a[0]) * d[0] + (Y - a[1]) * d[1]) / (d @ d), 0, 1)
         z |= np.hypot(np.abs(X) - (a[0] + t * d[0]), Y - (a[1] + t * d[1])) < FOLD_HALF      # (the nasolabial fold: from the nose's wing to beside the corner)
     return z
+
+
+def nose_edge(xs, ys, Z, L, cs):
+    """per height from the nose's base to the eyes, the half width where the nose's side wall meets the cheek (the
+    deepest crease 8 to 26 mm off the midline, against the 6 mm form), plus NOSE_PAD; returned as (heights, half widths).
+    Replaces a 20 mm box whose straight edge left a 1 mm vertical step from under the eye to the nose's wing."""
+    from scipy.ndimage import gaussian_filter
+    st = xs[1] - xs[0]; M = ~np.isnan(Z); Zf = np.where(M, Z, 0.0); sm = lambda s_: gaussian_filter(Zf, s_ / st) / np.maximum(gaussian_filter(M * 1.0, s_ / st), 1e-6)
+    R = sm(1.0) - sm(6.0); hs = np.arange(L['base'][0] - 3.0, cs[:, 1].mean() + 2.0, 1.0); w = []
+    for y in hs:
+        j = int(np.argmin(np.abs(ys - y))); m = (xs > 8) & (xs < 26); w.append(float(xs[int(np.argmin(np.where(m, np.nan_to_num(R[j], nan=9), 9)))]))
+    w = FF.smooth(np.array(w), 7) + NOSE_PAD; return (hs.round(2).tolist(), w.round(2).tolist())
 
 
 def mouth_corner(xs, ys, Z, L):
@@ -98,7 +112,7 @@ def weights(V, N, xs, ys, Z, L, cs, pr):
     src = side & (g(zn.astype(float), 'nearest') < 0.5) & ((g(np.clip(above, -50, 50)) > 2.0) | ~outer)
     fz = _s(0, pr['fade'], g(distance_transform_edt(~zn) * st)); inz = g(zn.astype(float), 'nearest') >= 0.5
     move = side * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(SIDE[0], SIDE[1], turn)) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1])) * ~inz      # (zones' own points are carried, below)
-    carry = (side & inz) * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1])) * (np.abs(V[:, 0]) < 60) * (1 - _s(cs[:, 1].mean() - 45.0, cs[:, 1].mean() - 25.0, V[:, 1]))
+    carry = (side & inz) * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1])) * (np.abs(V[:, 0]) < 60) * 1.0      # (the nose rides as high as the cheek moves: a carry that stopped 25 mm below the eyes left a step down the nose's side)
     return src, move, fz, carry
     _unused = src * _s(0, pr['fade'], g(distance_transform_edt(~zn) * st)) * np.where(outer, _s(2.0, 2.0 + JAW_CLEAR, g(np.clip(above, -50, 50))), 1.0) * (1 - _s(SIDE[0], SIDE[1], turn)) * (1 - _s(ey - TOP[0], ey - TOP[1], V[:, 1]))
     return src, move
@@ -137,7 +151,7 @@ def ride(V, dn, move, fz, carry, reach):
 def main(a):
     geo, out = a[0], a[1]; pr = dict(reach=REACH, rounds=ROUNDS, fade=FADE, mouthHalf=MOUTH_HALF, mouthPad=MOUTH_PAD, chinHalf=CHIN_HALF, carve=CARVE, stress=1.0); pr.update({k: float(v) for k, v in (x.split('=') for x in a[2:])})
     cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'); T = {}; d = json.load(open(geo)); V, F, used, cs = FF.load(geo); ys_, zs_, L = FF.landmarks(V, F, cs); V2 = V.copy()
-    xs0, ys0, Z0 = FF.heightmap(V, F, cs, step=0.5, cache=cache); L['corner'] = mouth_corner(xs0, ys0, Z0, L)      # (found once, on the incoming head: the corner is not moved)
+    xs0, ys0, Z0 = FF.heightmap(V, F, cs, step=0.5, cache=cache); L['corner'] = mouth_corner(xs0, ys0, Z0, L); L['nose_edge'] = nose_edge(xs0, ys0, Z0, L, cs)      # (found once, on the incoming head: the corner is not moved)
     src_key = hashlib.sha1(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:8]
     for r in range(int(pr['rounds'])):
         t0 = time.time(); xs, ys, Z = FF.heightmap(V2, F, cs, step=STEP, cache=cache); T['heightmap_%d' % r] = round(time.time() - t0, 1); t0 = time.time()
