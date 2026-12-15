@@ -48,6 +48,7 @@ import plane_breaks as PB
 SCALE = 5.0      # (mm: the wavelength the smoothness halves. EXPERIMENTAL: shorter than the narrowest goal the anatomy sets
                  #  (the fold's septum, 4 mm either side: perioral_fat; the modiolus ~1 cm thick: plasticsurgerykey), longer
                  #  than the passes' seams (1 to 2 mm wide on the relief map))
+MID_R, MID_DOWN = 9.0, 22.0      # mm (E): the widest hollow the cheek's fat fills, and how far below the lower lid's tarsus its region reaches (to about the nose's wing)
 HOLD = 1e3       # (weight of the eye build on the lids)
 TARS_UP, TARS_DOWN = 10.0, 5.0      # (mm: the tarsal plates' heights, upper and lower: Tarsus (eyelids), Wikipedia, after Gray's Anatomy)
 LID_A, LID_B, LID_FADE = 17.0, 12.0, 2.5      # (mm: the box searched for the eye opening about each eye centre, and the hold's fade out, EXPERIMENTAL)
@@ -122,6 +123,34 @@ def canthus(V, F, cs, cache):
     return float(np.mean(xin)) - CARUNCLE
 
 
+def midface(V, F, cs, pr, cache):
+    """the cheek's fat under the eye brought up to the lower lid, so the lid runs into the cheek with no outline.
+    Under the lower lid's fat (bounded above by the septum's insertion into the tarsus, below by the orbicularis
+    retaining ligament, arcing along the rim between the canthi) lie the cheek's compartments: the deep medial cheek
+    fat (medially to the pyriform ligament, above to the retaining ligament, just deep to the orbicularis) and the
+    medial superficial cheek fat (above to the retaining ligament) (Rohrich and Pessa 2007, via PMC2884915). The tear
+    trough ligament starts at the medial canthal tendon's insertion below the anterior lacrimal crest and runs out to
+    the medial pupil line (Wong et al. 2012). In a young face those compartments are full to the ligament: the skin
+    over them is level with the lid's, a hollow there is the deflation of age. On Warden the eye build brought the
+    eyeball and the lower lid 3 mm forward and nothing under the cheek came with them: the lid stood out as a U.
+    The fat is modelled as filling every hollow narrower than MID_R across in the region (a grey closing of the front
+    depth map: dilation then erosion fills a dip no wider than the disc, and leaves the convex forms as they are), the
+    region running from the nose's side wall to below the outer corner and from the lower lid down MID_DOWN mm.
+    EXPERIMENTAL: no measured thickness for these compartments was found; MID_R and MID_DOWN are set by the anatomy's
+    rule (filled to the ligament), not by a number."""
+    from scipy.ndimage import grey_closing, gaussian_filter
+    from scipy.interpolate import RegularGridInterpolator as RGI
+    xs, ys, Z = FF.heightmap(V, F, cs, step=0.5, cache=cache); st = xs[1] - xs[0]; X, Y = np.meshgrid(xs, ys); ey = cs[:, 1].mean()
+    r = int(round(pr['midR'] / st)); yy, xx = np.mgrid[-r:r + 1, -r:r + 1]; disc = xx ** 2 + yy ** 2 <= r * r
+    Zn = np.where(np.isnan(Z), -1e3, Z); Zc = grey_closing(Zn, footprint=disc); Zc = np.where(np.isnan(Z), np.nan, Zc)
+    fill = np.nan_to_num(np.clip(Zc - Z, 0, None)); fill = gaussian_filter(fill, 1.5 / st)
+    ax = np.abs(X); top = ey - 4.0      # (the lower lid's tarsus ends about 5 mm under the opening's centre line: TARS_DOWN)
+    reg = _s(5.0, 8.0, ax) * (1 - _s(abs(cs[0, 0]) + 14.0, abs(cs[0, 0]) + 20.0, ax)) * (1 - _s(top - 2.0, top + 2.0, Y)) * _s(top - pr['midDown'] - 6.0, top - pr['midDown'], Y)
+    g = RGI((ys, xs), fill * reg, bounds_error=False, fill_value=0.0)(V[:, [1, 0]])
+    zf = RGI((ys, xs), np.nan_to_num(Z, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')(V[:, [1, 0]]); front = np.abs(V[:, 2] - zf) < 2.0
+    out = V.copy(); out[:, 2] += pr['midface'] * g * front; return out
+
+
 def hidden(V, F, cs, cache):
     """points round the eyes that lie behind the front skin (the lid shell's lining, the socket): they belong to the eye
     build and are held whole, since the front-view targets do not apply to them"""
@@ -134,7 +163,7 @@ def hidden(V, F, cs, cache):
 
 def main(a):
     rest, eyes, goals, out = a[:4]
-    pr = dict(tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
+    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
     cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'); os.makedirs(cache, exist_ok=True); T = {}
     Vr, Fr, _, _ = FF.load(rest); Ve, F, used, cs = FF.load(eyes); Vg, Fg, _, _ = FF.load(goals); n = len(Vr)
     assert len(Vg) == len(Ve) and (Fg == F).all(), 'the goals head must share the eye build\'s mesh'
@@ -149,6 +178,7 @@ def main(a):
     from scipy.interpolate import RegularGridInterpolator as RGI
     xs, ys, Zr = FF.heightmap(Vr, Fr, cs, step=0.5, cache=cache); H = Ve.copy(); H[:, 2] = RGI((ys, xs), np.nan_to_num(Zr, nan=-1e9), bounds_error=False, fill_value=-1e9)(Ve[:, [1, 0]])      # (the hollow's target: the rest head's depth seen from the front, at the same place; on a steep wall the rest surface nearest a point is not under it)
     h = pr['hollow'] * hol[:, None] * (H[:, 2] > -1e8)[:, None]; X = Vg * (1 - h) + H * h
+    if pr['midface'] > 0: X = midface(X, F, cs, pr, cache)      # (the cheek's fat under the eye, see midface)
     t = (X - R) * (1 - lid[:, None]) + (Ve - R) * lid[:, None]
     w = 1.0 + pr['hold'] * lid; lam = (pr['scale'] / (2 * np.pi)) ** 4
     k = _key(R, F, t, w, lam, _code()); f = os.path.join(cache, 'solve-%s.npy' % k)
