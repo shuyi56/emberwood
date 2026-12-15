@@ -642,6 +642,26 @@ et al. 2003) for the fit; Radiopaedia, Modiolus (mouth), for the modiolus (~1 cm
 across); the facial creases review (LJMU) for the folds' course (the nasolabial fold from the wing to beside the corner). The reach (12 mm), the features' zones and the outline fill's reach have no source.
 
 
+
+### Face solve: `face/face_solve.py` (EXPERIMENTAL scale)
+
+Run it after the passes (eye build, `face_outline`, `face_planes`, `perioral_fat`), never instead of a fresh look at
+their goals: `python3 tools/solvers/face/face_solve.py REST EYES GOALS OUT [scale=10] [hollow=0]`. Each pass moved the
+skin inside its zone and faded to nothing at the zone's edge, and every edge left a line on the relief map (rings round
+the eyes, straight lines at the nose and fold zones, doubled fold lines). Here the passes' combined move is only a
+target, weight 1; the lids are fixed over their tarsal plates (10 mm above the opening, 5 mm below, narrowing to the
+canthi; Gray's Anatomy via Wikipedia, Tarsus (eyelids)) and on every surface behind the front skin; the displacement
+is found once, minimising the data term plus lam times its bilaplacian energy (cotangent Laplacian, lumped mass;
+Sorkine et al. 2004, Botsch and Sorkine 2008). lam = (scale / 2 pi)^4: scale is the wavelength halved. At 10 mm the
+cheek seams go and the fold (crease share 0.63) and the nose-mouth break (117 degrees) stay. The base is the eye build,
+not the rest head: a base read off the rest head brought its old lids back as ghost lines once the moves were smoothed.
+
+`hollow=1` also sends the skin between the bridge and the inner canthus back to the rest head's depth (the eye build
+pushed it 6 to 9 mm forward). It tears at the inner corner: the eye build's mesh there is folded (323 faces against
+their 2 mm neighbourhood, 7 on the rest head) and its lower lid sits 4 to 5 mm in front of the rest head's skin, so
+moving the skin cannot make the hollow. Off by default; the inner corner has to be rebuilt in the eye build.
+Stages cached in OUT's folder/cache: the Laplacian (on the mesh), the solve (on targets, weights, lam and the code
+without comments). About 3 s cold.
 ### Perioral fat: `face/perioral_fat.py` (EXPERIMENTAL sizes)
 
 Sets the cheek's and jowl's fat pads forward of the lip and chin along the lines `perioral_lines.py` places, with a
