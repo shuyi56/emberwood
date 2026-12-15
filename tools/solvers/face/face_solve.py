@@ -53,8 +53,16 @@ HOLD = 1e3       # (weight of the eye build on the lids)
 TARS_UP, TARS_DOWN = 10.0, 5.0      # (mm: the tarsal plates' heights, upper and lower: Tarsus (eyelids), Wikipedia, after Gray's Anatomy)
 LID_A, LID_B, LID_FADE = 17.0, 12.0, 2.5      # (mm: the box searched for the eye opening about each eye centre, and the hold's fade out, EXPERIMENTAL)
 CANTHUS_NORM = 15.7      # (mm off the midline: half the intercanthal width, 31.4 +- 2.8 mm in women, PMC6714104; reported against hers)
+CORNEA = 13.21      # (mm from the eyeball's centre to the cornea's apex in the eye build: read off eye_region's frame, where the rim's bone sits rim_back behind it)
 CARUNCLE = 1.5      # (mm from the eye opening's inner end to the endocanthion: the caruncle and the lids' meeting, EXPERIMENTAL)      # (mm: the held ellipse's half axes about each eye centre, and its fade out)
 HOLLOW_X = (2.0, -1.0); HOLLOW_Y = (-10.0, 9.0); HOLLOW_FADE = 6.0      # (mm off the midline, and about the eyes' height)
+# the midface under the eye, solved from its anatomy (see midface_constraints)
+LIG_K = (40.0, 8.0, 40.0)      # (tie stiffness per mm^2, against the goals' 1: the tear trough ligament, the ORL's middle, its inferolateral part. The ORL is "weakest centrally and tightest over the inferolateral orbital rim" (Muzaffar et al. 2002, PubMed 12172154); the tear trough ligament is a true osteocutaneous ligament (Wong et al. 2012). The numbers are EXPERIMENTAL)
+LIG_TH = (195.0, 345.0)      # (degrees round the eye, 180 the nose, 270 straight down: from just below the medial canthal tendon round to below the outer corner)
+LIG_SIG = 1.0      # (mm: the tie's spread either side of its line, E)
+CUT_MED, CUT_LAT, CUT_DOWN, CUT_FADE = (8.0, 11.0), (46.0, 52.0), 32.0, 6.0      # (mm: the region whose depth comes from the constraints, not from the eye build's ring: off the midline, and below the eyes; it stops above the nose's wing so the perioral pass's nasolabial fat is left as it is. E)
+GOAL_CUT = 0.02      # (the goals' weight on depth inside it, E: small, so the shape is the ties', the pads' and the lids')
+PAD_SPLIT = (28.0, 33.0)      # (mm off the midline: the medial and middle cheek compartments meet near the mid-pupil line (Rohrich and Pessa 2007), faded)
 
 
 def _s(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
@@ -151,6 +159,52 @@ def midface(V, F, cs, pr, cache):
     out = V.copy(); out[:, 2] += pr['midface'] * g * front; return out
 
 
+def midface_constraints(V, F, cs, pr, lid, front, Zr, xs, ys, M):
+    """the midface under the eye as the anatomy builds it: bone, ligaments, fat pads that keep their volume, one skin.
+
+    Bone frame: the orbit's rim from CT (eye_hollow: rim_rho, the rim behind the cornea's apex, Kim et al. 2017) and
+      the soft tissue over it along the skin's normal (rim_tissue: De Greef et al. 2006, suborbital 9.4 mm, lateral
+      nasal 3.7). The skin over the rim is a curve P(theta) = bone + tissue * n.
+    Ligaments: the tear trough ligament starts at the medial canthal tendon's insertion below the anterior lacrimal crest
+      and runs to the mid-pupil line, where it continues as the orbicularis retaining ligament (ORL) along the rim
+      (Wong et al. 2012). They tie the skin to the rim: tension-only springs on P (a tether lets the skin lie deeper,
+      never further out), stiffness LIG_K.
+    Fat pads: above the tie, the infraorbital compartment (between the septum's insertion on the tarsus and the ORL);
+      below it, the medial cheek (deep and superficial medial fat, which lie one over the other under the same skin)
+      and the middle cheek, split at the mid-pupil line (Rohrich and Pessa 2007, via PMC2884915). Fat is held in closed
+      compartments and keeps its volume: each pad's volume is held equal to the rest head's (a hard constraint; its
+      Lagrange multiplier is the pad's pressure).
+    Skin: inside the region the depth is smoothed on the surface itself (not on the displacement), so the eye build's
+      ring sheet, which carried the fold under the inner corner, no longer sets the shape there: the lids above (held),
+      the ties, the pads' volumes and the face round the region do.
+    Returns per point: the region's share sU, the pads' shares (6 x n, three each side), the ties' stiffness and target
+    depth, the pads' target volume change, and the tie curve (for the gauges)."""
+    import eye_hollow as EH
+    from scipy.interpolate import RegularGridInterpolator as RGI
+    Zn = np.nan_to_num(Zr, nan=np.nanmin(Zr)); st = xs[1] - xs[0]; gy, gx = np.gradient(Zn, st)
+    f = lambda A, q: RGI((ys, xs), A, bounds_error=False, fill_value=0.0)(q)
+    ehp = EH.defaults(); th = np.arange(180.0, 360.0, 0.5); rho, bk, T = EH.rim_rho(th, ehp), EH.rim_back(th, ehp), EH.rim_tissue(th, ehp)
+    x, y = V[:, 0], V[:, 1]; n = len(V); sU = np.zeros(n); kt = np.zeros(n); zt = np.zeros(n); pads = []; curves = []
+    for c in cs:
+        sg = np.sign(c[0]); apex = c[2] + pr['cornea']
+        B = np.c_[c[0] + sg * rho * np.cos(np.radians(th)), c[1] + rho * np.sin(np.radians(th)), apex - bk]; P = B.copy()
+        for _ in range(3):
+            q = P[:, [1, 0]]; nn = np.c_[-f(gx, q), -f(gy, q), np.ones(len(q))]; nn /= np.linalg.norm(nn, axis=1)[:, None]; P = B + T[:, None] * nn
+        curves.append(dict(th=th, P=P))
+        ax = sg * (x - c[0]) + abs(c[0]); side = sg * x > 0      # (mm off the midline on this side)
+        reg = side * front * (1 - lid) * _s(*CUT_MED, ax) * (1 - _s(*CUT_LAT, ax)) * (1 - _s(c[1] - 4.0, c[1] - 1.0, y)) * _s(c[1] - CUT_DOWN - CUT_FADE, c[1] - CUT_DOWN, y)
+        sU = np.maximum(sU, reg)
+        m = (th >= 195) & (th <= 330); o = np.argsort(np.abs(P[m, 0])); yorl = np.interp(np.abs(x), np.abs(P[m, 0])[o], P[m, 1][o])
+        above = _s(-1.5, 1.5, y - yorl); lat = _s(*PAD_SPLIT, np.abs(x))
+        pads += [reg * above, reg * (1 - above) * (1 - lat), reg * (1 - above) * lat]
+        tl = (th >= LIG_TH[0]) & (th <= LIG_TH[1]); Pt = P[tl]; tht = th[tl]
+        kk = LIG_K[1] + (LIG_K[0] - LIG_K[1]) * (1 - _s(235.0, 260.0, tht)) + (LIG_K[2] - LIG_K[1]) * _s(290.0, 315.0, tht)
+        from scipy.spatial import cKDTree
+        dd, ii = cKDTree(Pt[:, :2]).query(V[:, :2]); g = side * front * np.exp(-0.5 * (dd / LIG_SIG) ** 2) * (dd < 3 * LIG_SIG) * pr['ligaments']
+        upd = g * kk[ii] > kt; kt = np.where(upd, g * kk[ii], kt); zt = np.where(upd, Pt[ii, 2], zt)
+    return sU, np.array(pads), kt, zt, curves
+
+
 def hidden(V, F, cs, cache):
     """points round the eyes that lie behind the front skin (the lid shell's lining, the socket): they belong to the eye
     build and are held whole, since the front-view targets do not apply to them"""
@@ -163,7 +217,7 @@ def hidden(V, F, cs, cache):
 
 def main(a):
     rest, eyes, goals, out = a[:4]
-    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
+    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0, constraints=1.0, ligaments=1.0, cornea=CORNEA, goalCut=GOAL_CUT); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
     cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'); os.makedirs(cache, exist_ok=True); T = {}
     Vr, Fr, _, _ = FF.load(rest); Ve, F, used, cs = FF.load(eyes); Vg, Fg, _, _ = FF.load(goals); n = len(Vr)
     assert len(Vg) == len(Ve) and (Fg == F).all(), 'the goals head must share the eye build\'s mesh'
@@ -181,21 +235,46 @@ def main(a):
     if pr['midface'] > 0: X = midface(X, F, cs, pr, cache)      # (the cheek's fat under the eye, see midface)
     t = (X - R) * (1 - lid[:, None]) + (Ve - R) * lid[:, None]
     w = 1.0 + pr['hold'] * lid; lam = (pr['scale'] / (2 * np.pi)) ** 4
-    k = _key(R, F, t, w, lam, _code()); f = os.path.join(cache, 'solve-%s.npy' % k)
-    if os.path.exists(f): d = np.load(f)
+    zf = RGI((ys, xs), np.nan_to_num(Zr, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')
+    xs_e, ys_e, Ze = FF.heightmap(Ve, F, cs, step=0.5, cache=cache); fe = RGI((ys_e, xs_e), np.nan_to_num(Ze, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')(Ve[:, [1, 0]]); front = np.abs(Ve[:, 2] - fe) < 2.0
+    if pr['constraints'] > 0: sU, pads, kt, zt, curves = midface_constraints(Ve, F, cs, pr, lid, front, Zr, xs, ys, M); sU *= used; pads *= used; kt *= used
+    else: sU = np.zeros(len(R)); pads = np.zeros((0, len(R))); kt = np.zeros(len(R)); zt = np.zeros(len(R)); curves = []
+    Hz = H[:, 2]; dH = np.where(Hz > -1e8, Hz - R[:, 2], 0.0); gv = (pads * M * dH).sum(1)
+     # (each pad keeps the rest head's volume over the bone: the bone does not move, so the volume's change is the depth's change times the area)
+    k = _key(R, F, t, w, lam, sU, pads, kt, zt, gv, pr['goalCut'], _code()); f = os.path.join(cache, 'solve-%s.npz' % k); act_info = {}
+    if os.path.exists(f): z_ = np.load(f); d = z_['d']; mu = z_['mu']; act_info = dict(cached=True)
     else:
         from scipy.sparse.linalg import splu
         u = np.nonzero(used)[0]; Lu = L[u][:, u]; Mu = M[u]; fx = lid[u] > 0.999; fr = ~fx      # (the lids' core is fixed outright: its own move is not smooth, a soft weight let the lid shell slip)
-        A = (sp.diags(Mu * w[u]) + lam * Lu.T @ sp.diags(1 / Mu) @ Lu).tocsc(); Aff = A[fr][:, fr].tocsc(); Afc = A[fr][:, fx]; lu = splu(Aff)
+        Bi = lam * Lu.T @ sp.diags(1 / Mu) @ Lu
+        A = (sp.diags(Mu * w[u]) + Bi).tocsc(); Aff = A[fr][:, fr].tocsc(); Afc = A[fr][:, fx]; lu = splu(Aff)
         d = t.copy(); tu = t[u]
-        for c in range(3): d[u[fr], c] = lu.solve(Mu[fr] * w[u][fr] * tu[fr, c] - Afc @ tu[fx, c])
-        np.save(f, d)
+        for c in range(2): d[u[fr], c] = lu.solve(Mu[fr] * w[u][fr] * tu[fr, c] - Afc @ tu[fx, c])
+        # depth: the goals fade out inside the region, the skin is smoothed on its surface there, the ligaments tie it, the pads keep their volume
+        sUu = sU[u]; wz = w[u] * (1 - sUu) + pr['goalCut'] * sUu; Rz = R[u, 2]
+        bz = Mu * wz * tu[:, 2] - lam * (Lu.T @ ((sUu * (Lu @ Rz)) / Mu))
+        C = pads[:, u] * Mu[None, :]; ktu = kt[u] * Mu; ztu = zt[u] - Rz
+        act = (ktu > 0) & (Rz + tu[:, 2] > zt[u]); hist = []
+        for it in range(8):      # (tension only: a tie acts where the skin would lie further out than its tether)
+            Az = (sp.diags(Mu * wz + ktu * act) + Bi).tocsc(); Aff = Az[fr][:, fr].tocsc(); Afc = Az[fr][:, fx]; lz = splu(Aff)
+            rhs = (bz + ktu * act * ztu)[fr] - Afc @ tu[fx, 2]; d0 = lz.solve(rhs)
+            if len(C):
+                Cf = C[:, fr]; Y = lz.solve(Cf.T.copy()); Sm = Cf @ Y; gg = gv - C[:, fx] @ tu[fx, 2]
+                mu = np.linalg.solve(Sm, Cf @ d0 - gg); dz = d0 - Y @ mu
+            else: mu = np.zeros(0); dz = d0
+            dzu = tu[:, 2].copy(); dzu[fr] = dz; new = (ktu > 0) & (Rz + dzu > zt[u] - 1e-3); hist.append(int((new != act).sum()))
+            if (new == act).all(): break
+            act = new
+        d[u, 2] = dzu; act_info = dict(active_set_rounds=len(hist), changes=hist, ties_active=int(act.sum()))
+        np.savez(f, d=d, mu=mu)
     T['solve'] = round(time.time() - t0, 1)
     V2 = R + d; V2[~used] = Vg[~used]
     D = json.load(open(goals)); D['nt']['v'] = (V2 / FF.K).ravel().tolist()
     gap = np.linalg.norm(d - t, axis=1)[used]
     info = dict(pr, lam=round(lam, 4), goal_gap_p95_mm=round(float(np.percentile(gap, 95)), 3), goal_gap_max_mm=round(float(gap.max()), 3),
-                lid_held_max_mm=round(float(np.linalg.norm(V2 - Ve, axis=1)[used & (lid > 0.99)].max()), 3), seconds=T)
+                lid_held_max_mm=round(float(np.linalg.norm(V2 - Ve, axis=1)[used & (lid > 0.99)].max()), 3), seconds=T,
+                pad_pressure=[round(float(v), 4) for v in mu], pad_volume_mm3=[round(float(v), 1) for v in gv], ties=act_info)
+    if curves: np.savez(os.path.splitext(out)[0] + '.ties.npz', **{'P%d' % i: c_['P'] for i, c_ in enumerate(curves)}, th=curves[0]['th'], sU=sU, pads=pads, kt=kt)
     D.setdefault('info', {})['face_solve'] = info; json.dump(D, open(out, 'w')); print(json.dumps(info))
 
 
