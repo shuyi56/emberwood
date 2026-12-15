@@ -50,6 +50,8 @@ import eye_hollow as EH  # noqa: E402
 RIDGE_FLOOR = 0.0      # weight of the head as it came in as a floor above the eye (0: off; tried at 1, it met the moved face in a ring at 17 mm: eye_region's oldRidge keeps the rim instead)
 CARVE_DEPTH = 0.6     # mm (E): how far the crease's first row is pulled into the moulded surface. No measured depth was found
 CARVE_ROWS = 2        # rows past the crease the levator's hold reaches (about 1 mm at the moulding's spacing) (E)
+TENDON_DEG = 10.0      # degrees round the ring either side of the inner corner that the tendon's tie covers (E: the tendon is a band, its width at the skin unmeasured)
+IRIS_R = 5.85      # mm, the painted iris's radius (eye_region: 133.5 px = 5.85 mm): the tear trough ligament ends at the medial pupil line
 LIG_NOSE = 10.0      # stiffness of the nose side's attachment (E: the same as the other contacts; no stiffness is measured)
 LIG_ROWS = 1.5       # rows (about 1.2 mm) over which a ligament's hold spreads either side of the rim (E)
 ROW_STEP = 0.8        # mm, the moulding's row spacing between the crease and the rim (the face's rows outside are about 1 mm)
@@ -91,14 +93,16 @@ def stages(a):
     # the skin moves with the brow. Held above too, the rim's skin was a valley between the fold and the brow (radius 0.4 to 1.6 mm)
     cth, sth = np.cos(np.radians(C['th'])), np.sin(np.radians(C['th'])); lig = np.maximum(cth ** 2, a['LIG_MID'] * np.where(sth < 0, sth ** 2, 0.0)) * np.where(sth > 0, cth ** 2, 1.0)
     zfloor = a['zfloor']
-    # the nose side is tied down, not draped: the medial canthal tendon inserts on the anterior and posterior lacrimal
-    # crests, and the orbicularis oculi rises from the medial palpebral ligament, the frontal process of the maxilla and
-    # the nasal part of the frontal bone (Gray's Anatomy, via Wikipedia "Orbicularis oculi muscle" and "Medial palpebral
-    # ligament"). So on that side the rim's rows are held at the rim's skin (bone plus tissue, zR) and the face's rows lie
-    # on the nose's wall both ways. A one-sided contact there let the taut sheet bridge straight from the nose's ridge to
-    # the canthus: on Warden the skin between them stood 6 to 9 mm in front of her own (the hollow John circled,
-    # 2026-12-15), the rim's row 7 mm in front of its target
-    nb = EH._s(0.0, 0.8, -cth)
+    # the nose side is tied down where, and only where, the skin is attached: the medial canthal tendon, three arms from
+    # the anterior and posterior lacrimal crests that merge and split to the two lids (PMC6486368), and the tear trough
+    # ligament, which starts "at the level of the medial canthal tendon insertion, just below the anterior lacrimal crest"
+    # and runs out under the eye to the medial pupil line (Wong, Hsieh and Mendelson 2012, PubMed 22634656). Above the
+    # corner nothing ties it: there the plane runs "from the bridge of the nose to the eye" and the brow's plane slopes
+    # "toward the root of the nose" (The Head, Planes; chestofbooks). Tied round the whole rim on the nose side, the skin
+    # made a groove on the rim's circle above the corner and rose 0.8 mm again before the lid (the C-fold John marked,
+    # 2026-12-15). nb: 1 on the tendon (the inner corner's columns) and under the eye medial of the pupil's inner edge
+    xoff = a['rhoE'] * cth; d_en = np.abs((C['th'] - C['a_en'] + 180) % 360 - 180)
+    nb = np.maximum(np.exp(-0.5 * (d_en / TENDON_DEG) ** 2), EH._s(0.15, -0.25, sth) * EH._s(-IRIS_R + 2.0, -IRIS_R - 2.0, xoff))
     # the old ridge (John 2026-12-14: "transform the hollows to a flatter ridge like the previous Warden"): the head
     # as it came in, before the region was cut, is a floor for the sheet between the crease and the rim above the eye.
     # Her upper lid stood 1.7 to 2.6 mm forward of the straight line from the fold (8 mm off the eye's axis) to the
@@ -139,7 +143,8 @@ def stages(a):
         T_ = Pq.copy()
         kl = pr.get('ligK', a['LIG_K']) * lig[cl] * wl; T_[:, 2] = G[np.clip(rw, 0, nR - 1), cl, 2]
         K += kl; KT += kl[:, None] * T_      # (the retaining ligaments: each row near the rim held at its first laid depth)
-        kn = pr.get('ligNose', LIG_NOSE) * nb[cl] * wl; T_ = Pq.copy(); T_[:, 2] = RIM0[cl, 2]
+        kn = pr.get('ligNose', LIG_NOSE) * nb[cl] * wl;
+        T_ = Pq.copy(); T_[:, 2] = RIM0[cl, 2]
         K += kn; KT += kn[:, None] * T_      # (the nose side's attachment: the skin over the anterior lacrimal crest held at bone plus tissue, see nb)
         return K, KT
     base = [a['key'], pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
