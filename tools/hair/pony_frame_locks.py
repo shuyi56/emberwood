@@ -54,7 +54,9 @@ SECTIONS = {
     # MEASURED on the creator's head (stage_skin, hair within 30 mm of the bare skin): the ear's own hairline arc is
     # |theta| 1.35-1.65; behind it the mastoid hairline runs at z 0.37-0.44 over |theta| 1.65-2.10. Depth 15 mm is
     # DEPTH_MM (John's "let out the hair"); at 8 mm no guide root falls in the section (the nearest is 8.5 mm in).
-    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0),
+    # John 2026-12-18 "make them longer and gather": cut to END_Z -0.30 HH (66 mm below the chin, about the collarbone;
+    # EXPERIMENTAL, no measured value given) and each side's wisps drawn into one lock, GATHER at the tip.
+    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85),
 }
 SECTION = 'temple'
 
@@ -196,15 +198,44 @@ def section_roots(head, R, nhair_groom):
     return P[idx], np.c_[j1, j2] * sp, keys[idx]
 
 
+def gather(laid, G):
+    """Each side's hairs drawn toward the side's mean line, by fraction of length: 0 at the root, G at the tip, rising
+    as t^0.7 (Blender's child clump with a shape bias to the tip). The mean line is the hairs' average at the same
+    fraction of length, so the lock narrows to a point where the longest hairs end."""
+    out = list(laid)
+    for sgn in (-1, 1):
+        ids = [i for i, L in enumerate(laid) if np.sign(L[2][0]) == sgn]
+        if not ids:
+            continue
+        T = np.linspace(0, 1, 64)
+        def res(X):
+            a = np.r_[0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]; a /= max(a[-1], 1e-12)
+            return np.c_[[np.interp(T, a, X[:, j]) for j in range(3)]].T, a
+        C = np.mean([res(laid[i][0])[0] for i in ids], axis=0)
+        for i in ids:
+            X, kx, r, k, ha, hp = laid[i]
+            _, a = res(X)
+            w = G * a ** 0.7
+            Ci = np.c_[[np.interp(a, T, C[:, j]) for j in range(3)]].T
+            out[i] = (X + w[:, None] * (Ci - X), kx, r, k, ha, hp)
+    return out
+
+
 def cmd_hair(a):
     surf = SF.Surface(SF.load_head(a.head))
     K = np.load(a.locks); R, piece = K['R'], K['piece']
     H = np.load(a.hair); P, n = H['P'], H['n']
-    lens = FLK.length_mm(R) * MM
+    sp = SECTIONS[SECTION]
+    if sp.get('end_z') is not None:
+        u = SC.unit_hash(SC.point_keys(R), 5) ** 0.5
+        lens = (R[:, 2] - (sp['end_z'] + FLK.STAGGER_HH * u)) * FLK.TAKE
+    else:
+        lens = FLK.length_mm(R) * MM
+    G = sp.get('gather', 0.0)
     g0s = K['g0'] if 'g0' in K.files else None
     roots, jit, _ = section_roots(a.head, R, len(n))
     tree = cKDTree(R)
-    out_P, out_n = [], []
+    out_P, out_n, laid = [], [], []
     for c, (r, jj) in enumerate(zip(roots, jit)):
         u = SF.unit((r - SF.CENTRE)[None])[0]
         e1 = np.cross(u, [0, 0, 1.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(u, e1)
@@ -217,9 +248,15 @@ def cmd_hair(a):
         hs = SC.unit_hash([c], 7)[0]; ha = SC.unit_hash([c], 8)[0]; hp = SC.unit_hash([c], 9)[0]
         Lc = float((wk * lens[k]).sum()) * (1.0 - TAPER * hs ** 2)
         X, kx = lay(surf, r, Lc, g0)
-        # the wave grows in below the skin's exit; its phase drifts along the hairline (SPREAD_MM) and per hair
+        laid.append((X, kx, r, k, ha, hp))
+    if G > 0:
+        laid = gather(laid, G)
+    for X, kx, r, k, ha, hp in laid:
+        # the wave grows in below the skin's exit; its phase drifts along the hairline (SPREAD_MM) and per hair. A
+        # gathered lock waves as one: the side's phase, the drift and scatter kept only where the hairs are apart
         q = r - SF.CENTRE; along = np.arctan2(q[1], q[2]) * np.linalg.norm(q[1:]) / MM   # arc along the temple (mm)
-        ph0 = piece[k[0]] * 2.1 + 2 * np.pi * along / SPREAD_MM + PHASE_JIT * (2 * hp - 1)
+        loose = 1.0 - G
+        ph0 = piece[k[0]] * 2.1 + loose * (2 * np.pi * along / SPREAD_MM + PHASE_JIT * (2 * hp - 1))
         below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
         amp = WAVE_R_MM * MM * (AMP_RANGE[0] + (AMP_RANGE[1] - AMP_RANGE[0]) * ha) * np.clip(below / 20.0, 0, 1)
         ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
