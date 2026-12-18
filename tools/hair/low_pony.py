@@ -568,6 +568,7 @@ def main():
     ap.add_argument('--tail-mm', type=float, default=None, help='lengthen: every hair runs this far past the band')
     ap.add_argument('--even', type=float, default=None, help='0..1: the lines brushed even round the head by the band')
     ap.add_argument('--whorl', default='none', choices=('none', 'flow'), help="flow: the crown whorl kept in the pull")
+    ap.add_argument('--release', action='store_true', help='part off the face-framing section (pony_frame_locks.py)')
     ap.add_argument('--pull', default='fan', choices=('fan', 'flow'), help="flow: the pull solved as a flow of hair (pull_field.py)")
     a = ap.parse_args()
     global PART, EAR, TIE_DROP_MM, TAIL_MM, EVEN, WHORL, WHORL_P
@@ -590,6 +591,7 @@ def main():
     PULL = a.pull
     if PULL == 'flow':
         import pull_field as PF_
+        PF_.RELEASE = a.release
         import tie_map as TM
         import scalp_field as SF
         Sk_ = SC.cached(cache, 'skin', (hk, SC.file_key(SF.__file__), TM.N_SKIN, TM.Z_LOW), lambda: TM.stage_skin(a.head))
@@ -598,7 +600,7 @@ def main():
 
         def make_field():
             return PF_.build(Sk_, tie_i, Sk_['whorl'], part=PART, ear_pts=ear_pts)
-        Fld = SC.cached(cache, 'pullfield', (SC.arr_key(Sk_['P']), tie_i, PART, EAR, SC.file_key(PF_.__file__)), make_field)
+        Fld = SC.cached(cache, 'pullfield', (SC.arr_key(Sk_['P']), tie_i, PART, EAR, SC.file_key(PF_.__file__), a.release), make_field)
         surf = SF.Surface(SF.load_head(a.head))
         R_ = np.array([g[0] for g in G])
         PULL_BASES = SC.cached(cache, 'pulltrace', (SC.arr_key(Fld['dir'], R_), SC.file_key(PF_.__file__), SC.arr_key(T['Tcs']), T['r_b'], RING_MM),

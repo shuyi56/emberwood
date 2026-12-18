@@ -55,6 +55,11 @@ EAR_TUCK_MM = 4.0         # DRAFT (low_pony EAR_TUCK_MM 2 + the stack): the hole
 K_NEIGH = 10
 PART_EVEN = False         # EXPERIMENTAL, off: psi = w G1 zero on the part made the sides 0.24 to 5.5 (f7) against 0.7 to 1.75 (f5): the G1 grad w term is a jet along the ramp
 PART_EVEN_MM = 12.0       # DRAFT: the swirl eases back in over this either side of the part (the whorl is 16 mm off it)
+RELEASE = False           # face-framing locks let out (pony_frame_locks.py): their section is parted off, a hole in the
+                          # pull like an ear, so the tied side hair runs smoothly round its edge (the stylist sections
+                          # the piece out before gathering: "pluck out a section", Glam; John 2026-12-18 "continuity
+                          # and smoothness with the side"). A blend of pull and gravity across the edge (tried first)
+                          # sent the tied hair next to it down the face
 SYMMETRY = True           # John 2026-12-18 ("use symmetry as a condition"): the continuity field is made mirror-even
 
 
@@ -147,6 +152,9 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
     # dipped to z 0.18); the stylist's line is the other way: "from the chin, along the jaw, straight back behind the
     # ears" above the hairline (the stylists' jawline rule, see docs/hair/low-ponytail.md), so the hairline is a wall the hair runs along (Neumann)
     live &= S['mask'].astype(bool)
+    if RELEASE:
+        import pony_frame_locks as PFL
+        live &= ~PFL.section_mask(P, P[~S['mask'].astype(bool)])
     if not live[tie_idx]:
         raise ValueError('the tie is off the scalp')
     # the part: a barrier on the midline from the front hairline back to PART_END_Y, above the ears
@@ -227,7 +235,22 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
                 on_part=on_part, part_curve=pc, scale=dict(src=float(s_src), vort=float(s_vor), U=float(U)))
 
 
-def trace(F, surf, roots, stop_point, stop_radius, step_mm=2.5, max_mm=600.0, part='none'):
+def release(F, r):
+    """Let hair out of the pull (face-framing locks, John 2026-12-18: "continuity and smoothness with the side"): r in
+    [0, 1] per skin sample, 1 in the let-out section, easing to 0 round it. The direction becomes the blend of the pull
+    and gravity on the skin, (1 - r) pull + r g, so the locks and the side hair are lines of ONE field: they never
+    cross, and the side hair next to the section bends toward the locks and back instead of meeting them at an edge.
+    Returns a copy of F with 'dir' blended and 'release' set."""
+    P, N = F['P'], F['N']
+    g = np.array([0, 0, -1.0]) - N * (-N[:, 2:3])
+    g = unit(g)
+    vp = F['dir']
+    d = unit((1 - r)[:, None] * vp + r[:, None] * g)
+    G = dict(F); G['dir'] = d; G['release'] = r
+    return G
+
+
+def trace(F, surf, roots, stop_point, stop_radius, step_mm=2.5, max_mm=600.0, part='none', stop_z=None):
     """Each root's line along the pull, on the skin, until it is within stop_radius of stop_point. The direction at a
     point is the inverse-distance blend of its 6 nearest live samples (on its own side of the part)."""
     P, D = F['P'], F['dir']
@@ -251,6 +274,8 @@ def trace(F, surf, roots, stop_point, stop_radius, step_mm=2.5, max_mm=600.0, pa
             q = surf.point(SF.unit((q - SF.CENTRE)[None]))[0]
             line.append(q.copy())
             if np.linalg.norm(q - stop_point) < stop_radius:
+                break
+            if stop_z is not None and q[2] < stop_z:
                 break
         out.append(np.array(line))
     return out

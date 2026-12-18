@@ -57,6 +57,49 @@ def lock_roots(head, R):
     return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < DEPTH_MM * MM) & (R[:, 2] > Z_MIN)
 
 
+BLEND_MM = 10.0          # DRAFT: the release eases from 1 in the section to 0 this far outside it
+
+
+def section_mask(P, bare):
+    d, _ = cKDTree(bare).query(P)
+    th = np.abs(SF.theta(P))
+    return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < DEPTH_MM * MM) & (P[:, 2] > Z_MIN)
+
+
+def release_weight(S):
+    """1 in the let-out section (and on the bare skin below it, where a lock lies), easing to 0 over BLEND_MM."""
+    P = S['P']; scalp = S['mask'].astype(bool)
+    inside = section_mask(P, P[~scalp])
+    below = (~scalp) & (np.abs(SF.theta(P)) >= FLK.TH[0]) & (np.abs(SF.theta(P)) <= FLK.TH[1] + 0.3) & (P[:, 2] < 0.80)
+    core = inside | below
+    d, _ = cKDTree(P[core]).query(P)
+    u = np.clip(1 - d / (BLEND_MM * MM), 0, 1)
+    return u * u * (3 - 2 * u)
+
+
+def cmd_field(a):
+    """The locks and the side hair traced as one field (no hang): the cached pull field, released over the section."""
+    import glob, pickle
+    import pull_field as PFd
+    import tie_map as TM
+    S = TM.stage_skin(a.head)
+    F = pickle.load(open(sorted(glob.glob(os.path.join(a.cache, 'pullfield-*')), key=os.path.getmtime)[-1], 'rb'))
+    r = release_weight(S)
+    Fr = PFd.release(F, r)
+    surf = SF.Surface(SF.load_head(a.head))
+    L = np.load(a.lines); Sl = strands(L['P'], L['n']); R = np.array([s[0] for s in Sl])
+    rr = r[cKDTree(S['P']).query(R)[1]]
+    lock = rr > 0.5
+    T = pickle.load(open(sorted(glob.glob(os.path.join(a.cache, 'tie-*')), key=os.path.getmtime)[-1], 'rb'))
+    import low_pony as LP
+    tied = PFd.trace(Fr, surf, R[~lock], T['T0s'], T['r_b'] + 0.5 * LP.RING_MM * MM, part='centre')
+    locks = PFd.trace(Fr, surf, R[lock], T['T0s'], 0.0, part='centre', stop_z=EXIT_Z, max_mm=250.0)
+    os.makedirs(a.out, exist_ok=True)
+    np.savez_compressed(os.path.join(a.out, 'field-lines.npz'), P=np.concatenate(tied + locks),
+                        n=np.array([len(x) for x in tied + locks]), lock=np.r_[np.zeros(len(tied), bool), np.ones(len(locks), bool)])
+    print(json.dumps(dict(tied=len(tied), locks=len(locks), blend_mm=BLEND_MM)))
+
+
 def cmd_split(a):
     L = np.load(a.lines)
     S = strands(L['P'], L['n'])
@@ -70,19 +113,32 @@ def cmd_split(a):
         if k in L.files and len(L[k]) == len(S):
             out[k] = L[k][keep]
     np.savez_compressed(os.path.join(a.out, 'lines.npz'), **out)
-    np.savez_compressed(os.path.join(a.out, 'locks.npz'), R=R[m], piece=FLK.piece_of(R[m]))
+    # each lock's start: the direction of its own line in the pull, which past the parted-off section is the side
+    # hair's next to it (continuity with the side, John 2026-12-18)
+    g0 = np.array([SF.unit((s[min(4, len(s) - 1)] - s[0])[None])[0] for s, k in zip(S, m) if k])
+    np.savez_compressed(os.path.join(a.out, 'locks.npz'), R=R[m], piece=FLK.piece_of(R[m]), g0=g0)
     print(json.dumps(dict(guides=len(S), let_out=int(m.sum()), left=int((SF.theta(R[m]) > 0).sum()),
                           right=int((SF.theta(R[m]) < 0).sum()))))
 
 
-def lay(surf, r, length):
-    """A lock from its root: down the skin (gravity on the tangent plane) to EXIT_Z, then plumb."""
+TURN_MM = 40.0           # DRAFT: a lock leaves its root along the side hair next to it and turns to fall over this
+                         # (smoothstep). Round f13 left in the root's own growth and turned in 15 mm: the growth at the
+                         # temple points up and back, so every lock hooked at its root
+
+
+def lay(surf, r, length, g0=None):
+    """A lock from its root: it leaves in its growth direction g0 and turns smoothly to gravity on the skin over
+    TURN_MM, down to EXIT_Z, then plumb."""
     step = STEP_MM * MM
     q = r.copy(); pts = [q.copy()]; s = 0.0
     while s < length and q[2] > EXIT_Z:
         u = SF.unit((q - SF.CENTRE)[None])[0]
         g = np.array([0, 0, -1.0]) - u * (-u[2])            # gravity on the tangent plane
         g = g / max(np.linalg.norm(g), 1e-9)
+        if g0 is not None:
+            t = min(s / (TURN_MM * MM), 1.0); t = t * t * (3 - 2 * t)
+            h = g0 - u * (g0 @ u); h = h / max(np.linalg.norm(h), 1e-9)
+            g = (1 - t) * h + t * g; g = g / max(np.linalg.norm(g), 1e-9)
         q = surf.point(SF.unit((q + g * step - SF.CENTRE)[None]))[0]
         pts.append(q.copy()); s += step
     P = np.array(pts)
@@ -133,10 +189,11 @@ def cmd_hair(a):
 def main():
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest='cmd', required=True)
     s1 = sub.add_parser('split'); s1.add_argument('head'); s1.add_argument('lines'); s1.add_argument('out')
+    s3 = sub.add_parser('field'); s3.add_argument('head'); s3.add_argument('lines'); s3.add_argument('cache'); s3.add_argument('out')
     s2 = sub.add_parser('hair'); s2.add_argument('head'); s2.add_argument('locks'); s2.add_argument('hair'); s2.add_argument('out')
     s2.add_argument('--per', type=int, default=45)
     a = ap.parse_args()
-    {'split': cmd_split, 'hair': cmd_hair}[a.cmd](a)
+    {'split': cmd_split, 'hair': cmd_hair, 'field': cmd_field}[a.cmd](a)
 
 
 if __name__ == '__main__':
