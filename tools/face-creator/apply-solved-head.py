@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""The accepted solved face drawn in the Face Creator page (John 2026-12-18: "This is old face again", "now our new
+one", "Yes"). Writes a SEPARATE page; the page it reads is not changed.
+
+The accepted Warden is the whole-face solve (eye_mould -> face_outline -> face_planes -> perioral_fat -> face_solve,
+docs/clothing-solvers/face-midface-constraints-retrospective.md), baked as a mesh: mould_geo_final.json (`nt`: the
+re-cut head, 71,677 points; `eyes`: both eyeballs, 6,543 points each, set 1.7 mm further forward). It is in the page's
+own frame and units (it was solved from the page's dump-geo.cjs output). No page loaded it: the page drew the
+retopologized head from its blend shapes (apply-new-topology.py, 52,896 points) and its own eyes.
+
+Here the new-topology machinery carries it. The baked head replaces the new mesh's rest shape (NT.v0, no blend shapes,
+so the sliders do not move it: it is the Warden's solve), its triangles replace the index, and every baked point is
+bound to the old head's surface as the page binds its new topology: the solve kept the page's points in order and
+added the eye's re-cut rings after them, so the kept points keep the page's own binding and the added ones take their
+nearest kept point's, so the skin shader's per-vertex layers (uv, paint, light bake, masks) are carried onto it the way they are
+carried onto the new topology. The eyeballs take the baked positions (same vertex order, matched by side).
+
+The lashes and brows are grown on the solved face itself (solvedStrands) by the page's own rules: lidLines finds
+the solved lids' wet line and lash line, growBrowStrands lays the brow field on the solved skin, and the liner and the
+lower margin's texture are measured on the solved lids too.
+
+    python3 apply-solved-head.py PAGE.html SOLVED_GEO.json OUT.html
+"""
+import base64, json, sys
+import numpy as np
+
+
+def b64(a):
+    return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+
+
+def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topology_shapes.json'):
+    S = json.load(open(solved))
+    V = np.array(S['nt']['v'], np.float32).reshape(-1, 3); Fi = np.array(S['nt']['f'], np.uint32)
+    # the solve kept the new topology's points in order (its first n points are the page's own, moved) and added the
+    # eye's re-cut rings after them. The page's own points keep the page's own binding, so each layer (the lip red, the
+    # light bake) moves with its point: a nearest-point binding left the lip paint where the lips used to be (John,
+    # "Mouth is messed up"). The added points take the binding of the nearest kept point.
+    NTJ = json.load(open(nt_table)); n = NTJ['n']; dec = lambda k, T: np.frombuffer(base64.b64decode(NTJ[k]), T)
+    t = np.zeros(len(V), np.uint32); w = np.zeros((len(V), 2), np.float32)
+    t[:n] = dec('f', '<u4'); w[:n] = dec('w', '<f4').reshape(-1, 2)
+    from scipy.spatial import cKDTree
+    dd, k = cKDTree(V[:n]).query(V[n:]); t[n:] = t[k]; w[n:] = w[k]
+    print('solved head', len(V), 'points', len(Fi) // 3, 'triangles:', n, 'keep the page binding;', len(V) - n, 'added points take their nearest kept point (median %.2f, max %.2f mm away)' % (np.median(dd) * 25.07, dd.max() * 25.07))
+    eyes = [np.array(e['v'], np.float32).reshape(-1, 3) for e in S['eyes']]
+    eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
+    J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
+    s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
+    assert MARK not in s, 'already applied'
+    a = "window.__nt = { NT: NT, mesh: ntMesh, sync: newTopoSync, shape: newTopoShape };\n"
+    assert s.count(a) == 1, 'needs apply-new-topology.py first'
+    s = s.replace(a, a + """%s var SOLVED = %s;
+(function () { var dec = function (b, T) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
+  NT.f = dec(SOLVED.f, Uint32Array); NT.w = dec(SOLVED.w, Float32Array); NT.v0 = dec(SOLVED.v0, Float32Array); NT.shapes = []; NT.sk = null;
+  ntMesh.geometry = new THREE.BufferGeometry(); ntMesh.geometry.setIndex(new THREE.BufferAttribute(dec(SOLVED.index, Uint32Array), 1));
+  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
+function solvedEyes() {      // the eyeballs where the solve set them (same vertex order; matched by side). The bake holds them in the world frame (dump-geo applies each mesh's matrixWorld), so they are taken back into the mesh's own frame
+  var Mi = new THREE.Matrix4(), v = new THREE.Vector3();
+  eyeMeshes.forEach(function (m) { var g = m.geometry, pa = g.attributes.position; if (!pa || pa.count !== SOLVED.ne || g.userData.solved) return; var sx = 0; for (var j = 0; j < pa.count; j++) sx += pa.getX(j);
+    m.updateWorldMatrix(true, false); Mi.copy(m.matrixWorld).invert(); var E = SOLVED.eyes[sx < 0 ? 0 : 1];
+    for (var i = 0; i < pa.count; i++) { v.set(E[i * 3], E[i * 3 + 1], E[i * 3 + 2]).applyMatrix4(Mi); pa.setXYZ(i, v.x, v.y, v.z); }
+    pa.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); g.userData.solved = true; }); }
+""" % (MARK, json.dumps(J)))
+    b = "eyeMeshes.forEach(function (m, k) { m.geometry = M.eyeGeos[k]; });"
+    n = s.count(b); assert n == 2, n
+    s = s.replace(b, b + " solvedEyes();")
+    c = "  growLashStrands(geo, S, EF, list); growBrowStrands(S, list);\n"
+    assert s.count(c) == 1, 'strand anchor'
+    s = s.replace(c, c + "  solvedStrands(list);      /* @@SOLVED_HEAD@@: the hairs set on the solved face */\n")
+    s = s.replace("function solvedEyes() {", """function solvedStrands(list) {      // the lashes and brows grown on the solved face itself, by the page's own rules: lidLines finds the solved lids' wet line and lash line, growBrowStrands lays the brow field on the solved skin. Moving the old head's hairs by the skin's move left the upper lashes a median 2.7 mm off the new lid, because the solve re-cut the lid edge and no kept point follows it
+  var ng = ntMesh.geometry; if (!NT.ok || !ng.attributes.position || !ng.attributes.uv) { window.__solvedStrands = { grown: false }; return; }
+  solvedEyes(); if (!ng.attributes.normal) ng.computeVertexNormals();
+  // (the solved lids go on past the margin as the lining tucked behind the ball, up to 2.6 mm inside it; the page's skin
+  // finder averages the points near a spot, so at the thin margin it mixed the lid's front with that lining and set
+  // the upper lashes' roots up to 2 mm off the skin. The hairs see only the skin outside the ball: points more than
+  // 0.5 mm inside it, the wet line's own limit in lidLines, are moved out of the finder's reach)
+  // (and the solve's re-cut dropped the old lid-edge points from its triangles but kept them in the point list, where
+  // they stayed about 2 mm above the new lid: the lateral upper lash line was read off them. Points no triangle uses are
+  // moved out of reach too)
+  var EF = strandEyeFits(), MM0 = BLENDER_HEAD.scale, src = ng.attributes.position.array, pos = new Float32Array(src), hid = 0, used = new Uint8Array(src.length / 3), ix = ng.index.array;
+  for (var u = 0; u < ix.length; u++) used[ix[u]] = 1;
+  for (u = 0; u < used.length; u++) if (!used[u]) { pos[u * 3 + 1] = -1e3; hid++; }
+  for (var i = 0; i < pos.length / 3; i++) EF.forEach(function (E) { var d = [pos[i * 3] - E.c[0], pos[i * 3 + 1] - E.c[1], pos[i * 3 + 2] - E.c[2]], r = Math.hypot(d[0], d[1], d[2]);
+    if (r > 1e-9 && r < 20 * MM0 && r < E.radius([d[0] / r, d[1] / r, d[2] / r]) - 0.5 * MM0) { pos[i * 3 + 1] = -1e3; hid++; } });
+  var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); ['normal', 'uv'].forEach(function (k) { g.setAttribute(k, ng.attributes[k]); });
+  // (the skin finder fits a plane to the points round a spot with a 0.88 mm Gaussian; the solved upper lid's lateral
+  // third is a thin margin, about 1 mm from wet line to front, so that kernel took in the lid's front and threw the
+  // lash line 2 mm out into the air there. The lashes use a kernel well inside the margin's width (the margin is
+  // about 2 mm, Wolff's Anatomy of the Eye and Orbit): 0.3 mm, PROVISIONAL. The brows keep the page's own.)
+  var S = strandSurface(g), SL = strandSurface(g, 0.012), L = [];
+  growLashStrands(g, SL, EF, L); growBrowStrands(S, L);
+  list.length = 0; L.forEach(function (h) { list.push(h); });
+  NT.keep = NT.keep || {}; ['aMarg', 'aLiner'].forEach(function (k) { ng.setAttribute(k, g.attributes[k]); NT.keep[k] = 1; });      // (the liner and the lower margin's texture measured on the solved lids too: the sync no longer copies the old head's)
+  window.__solvedStrands = { grown: true, hidden: hid, lids: window.__lidLines }; }
+function solvedEyes() {""")
+    o = "if (k === 'normal' || k === 'position' || NT.ver[k] === a.version) return;"
+    assert s.count(o) == 1, 'sync anchor'
+    s = s.replace(o, "if (k === 'normal' || k === 'position' || NT.ver[k] === a.version || (NT.keep && NT.keep[k])) return;")
+    # the solved lids meet at the corners along a short upright wall (the re-cut rings), where the page's corner pick,
+    # the single most medial and most lateral wet point, lands at the wall's top or bottom by chance: the lower lash
+    # line then climbed the wall and its lashes grew into the eye (31% of lash points under the skin, 117 in the ball).
+    # Here each corner is the middle of the wall (the wet points within CORNER_BAND of the extreme), and each lid's
+    # path stops where the wet line turns steeper than WALL_DEG: the canthal wall is no lid margin, and lashes grow
+    # only on the margin (Aumond and Bitton 2018). Both numbers PROVISIONAL, set from the measured solved corners.
+    c0 = "var iL = 0, iM = 0; pts.forEach(function (p, j) { if (p.w[0] * sx > pts[iL].w[0] * sx) iL = j; if (p.w[0] * sx < pts[iM].w[0] * sx) iM = j; });"
+    assert s.count(c0) == 1, 'corner anchor'
+    s = s.replace(c0, """var CORNER_BAND = 0.6 * MM, WALL_DEG = 55;      /* @@SOLVED_HEAD@@ corners at the wall's middle (apply-solved-head.py) */
+  function cornerAt(sg) { var ex = -1e9; pts.forEach(function (p) { ex = Math.max(ex, sg * p.w[0] * sx); });
+    var band = []; pts.forEach(function (p, j) { if (sg * p.w[0] * sx > ex - CORNER_BAND) band.push(j); });
+    band.sort(function (a, b) { return pts[a].w[1] - pts[b].w[1]; }); return band[band.length >> 1]; }
+  var iL = cornerAt(1), iM = cornerAt(-1);""")
+    c1 = "  smooth(up); smooth(lo);"
+    assert s.count(c1) == 1, 'smooth anchor'
+    s = s.replace(c1, """  function trimWall(path) { var tw = Math.tan(WALL_DEG * Math.PI / 180), steep = function (a, b) { return Math.abs(b.w[1] - a.w[1]) > tw * Math.abs(b.w[0] - a.w[0]); };
+    while (path.length > 4 && steep(path[0], path[1])) path.shift(); while (path.length > 4 && steep(path[path.length - 2], path[path.length - 1])) path.pop(); }
+  trimWall(up); trimWall(lo);
+""" + c1)
+    # a lash's root is set back from the lash line into the margin (its rows); on the solved lids the ball lies closer
+    # under the margin, so that set-back put 104 roots up to 0.62 mm inside the ball. The root keeps the clearance the
+    # page already gives every other point of a lash (the ball's radius + 0.15 mm).
+    r0 = "var pr0 = S.project(sAdd(A.lash, A.out, -row * Math.min(A.width, 2 * MM))), p0 = pr0 ? pr0.q : A.lash;"
+    assert s.count(r0) == 1, 'root anchor'
+    s = s.replace(r0, r0 + """ (function () { var dv = [p0[0] - E.c[0], p0[1] - E.c[1], p0[2] - E.c[2]], dl = Math.hypot(dv[0], dv[1], dv[2]), dn = [dv[0] / dl, dv[1] / dl, dv[2] / dl], rr = E.radius(dn) + 0.15 * MM; if (dl < rr) p0 = [E.c[0] + dn[0] * rr, E.c[1] + dn[1] * rr, E.c[2] + dn[2] * rr]; })();      /* @@SOLVED_HEAD@@ root clear of the ball */""")
+    k0 = "function strandSurface(geo) {"; assert s.count(k0) == 1, 'surface anchor'
+    s = s.replace(k0, "function strandSurface(geo, hk) {      /* @@SOLVED_HEAD@@ hk: the kernel, for the solved lids' thin margin */")
+    k1 = "    var h = 0.035;"; assert s.count(k1) == 1, 'kernel anchor'
+    s = s.replace(k1, "    var h = hk || 0.035;")
+    # the wet line is the lid's edge nearest the ball, taken within 0.35 mm of it on the old head. The solved upper lid
+    # stands 0.5 to 0.8 mm off the ball along its middle (measured: nearest lid point per 20 deg round the eye), so
+    # that window found the upper lid in only 16 of its bins. Here the window reaches 0.9 mm, PROVISIONAL. (A real lid
+    # rests on the tear film, meniscus 0.27 mm (Wang 2008): the stand-off is the solve's, flagged to John.)
+    g0 = "var gap = r - E.radius(dn); if (gap < -0.5 * MM || gap > 0.35 * MM) continue;"
+    assert s.count(g0) == 1, 'gap anchor'
+    s = s.replace(g0, "var gap = r - E.radius(dn); if (gap < -0.5 * MM || gap > 0.9 * MM) continue;      /* @@SOLVED_HEAD@@ the solved upper lid stands off the ball */")
+    s = s.replace('<title>', '<title>Solved Warden: ', 1)
+    open(out, 'w').write(s); print('wrote', out)
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:4])

@@ -245,12 +245,14 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
     ts = hit_sphere(o, d, E['globe_r'])
     ts = np.where((o[:, 2] + np.where(np.isfinite(ts), ts, 0) * d[:, 2]) <= G['zl'] + 1e-6, ts, np.inf)
     tc = hit_conic(o, d, G['za'], E['cornea_R'], E['cornea_Q'], E['limbus_r'])
-    white = np.array(E['sclera'])
+    white = np.array(E['sclera']); ts0, tc0, tl = ts, tc, np.full(N, np.inf)
     if lids is not None:
         shadow_dirs = light.sdir[np.linspace(0, len(light.sdir) - 1, 3 if light.p['shape'] == 'window' else 1).astype(int)]
 
         def skin(p):      # the lids' own light: matt skin, no shadow of its own, no scatter (clay)
-            n = lids.normal(p); mat = lids.solid(p - 0.03 * n)[1]
+            n = lids.normal(p)
+            if hasattr(lids, 'albedo'): return lids.albedo(p) * ((light.irradiance(n) + math.pi * AMBIENT) / math.pi)[:, None]
+            mat = lids.solid(p - 0.03 * n)[1]
             alb = np.array([lids.P['skin'], lids.P['skin'], lids.P['margin'], lids.P['caruncle'], lids.P.get('conj', lids.P['caruncle'])])[mat]
             return alb * ((light.irradiance(n) + math.pi * AMBIENT) / math.pi)[:, None]
         tl = lids.march(o, d, np.minimum(ts, tc))
@@ -275,7 +277,10 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
     s = np.where(np.isfinite(ts) & (ts < tc))[0]
     if len(s):
         p = o[s] + ts[s][:, None] * d[s]
-        dif, mir, _ = surface(s, p, p / E['globe_r'], white[None], E['n_tear'])
+        ns = p / E['globe_r']; alb = white[None]
+        if hasattr(lids, 'plica'):      # the plica: a tinted sheet on the white, its edge faded (eye_face.Corner)
+            w = lids.plica(p) * lids.C['plica_tint']; alb = white[None] * (1 - w)[:, None] + np.array(lids.P['conj'])[None] * w[:, None]; ns = lids.plica_normal(p, ns)
+        dif, mir, _ = surface(s, p, ns, alb, E['n_tear'])
         rgb[s] = dif + mir[:, None]; refl[s] = mir; kind[s] = 1
     c = np.where(np.isfinite(tc) & (tc <= ts))[0]
     if len(c):
@@ -302,6 +307,28 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
             clear = limbus_clear(E, r)[:, None]
             rgb[c] = clear * inner + (1 - clear) * dif + mir[:, None]; refl[c] = mir
             kind[c] = np.where(rim, 4, np.where(r3 < E['pupil_r'], 3, 2))
+    if hasattr(lids, 'tear'):      # the tear ribbon where skin meets eye: a clear fillet that mirrors the light (eye_face.Corner.tear)
+        def eye_d(q):
+            zp = G['za'] - q[:, 2]; r2 = q[:, 0] ** 2 + q[:, 1] ** 2; R, Q = E['cornea_R'], E['cornea_Q']
+            f = r2 - 2 * R * zp + (1 + Q) * zp * zp; dc = f / (2 * np.sqrt(r2 + (R - (1 + Q) * zp) ** 2))
+            return np.minimum(np.linalg.norm(q, axis=1) - E['globe_r'], np.where((q[:, 2] > G['zl'] - 0.05) & (r2 < (E['limbus_r'] + 0.4) ** 2), dc, 9.0))
+        km = max(lids.C['tear_lo'], lids.C['tear_up'], lids.C['tear_lake']); th = np.where(np.isfinite(tl), tl, np.minimum(ts0, tc0))
+        j = np.where(np.isfinite(th))[0]; ph = o[j] + th[j][:, None] * d[j]
+        j = j[(np.abs(eye_d(ph)) < km) & (lids.value(ph) < km)]
+        if len(j):
+            st = 0.02; n = int(2.5 * km / st); t = th[j] - n * st; prev = t.copy(); got = np.zeros(len(j), bool)
+            for _ in range(n):
+                q = o[j] + t[:, None] * d[j]; ins = (lids.tear(q, eye_d(q)) < 0) & ~got
+                got |= ins; prev = np.where(got, prev, t); t = np.where(got, t, t + st)
+            j, t = j[got], prev[got] + 0.5 * st
+            q = o[j] + t[:, None] * d[j]; hh = 0.08
+            g = np.stack([lids.tear(q + hh * e, eye_d(q + hh * e), True) - lids.tear(q - hh * e, eye_d(q - hh * e), True) for e in np.eye(3)], 1); nt = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+            thick = th[j] - t; keep = thick > 0.03; j, q, nt = j[keep], q[keep], nt[keep]
+            if len(j):
+                ci = np.clip(-np.einsum('ij,ij->i', d[j], nt), 0, 1); F = fresnel(ci, 1.0, E['n_tear']); rd = d[j] + 2 * ci[:, None] * nt
+                Lr, _ = light.radiance(q, rd); q0 = q + 0.05 * nt; tr = lids.march(q0, rd, 40.0, 0.15); h = np.isfinite(tr)
+                if h.any(): Lr = Lr.copy(); Lr[h] = skin(q0[h] + tr[h][:, None] * rd[h]).mean(1)
+                rgb[j] = rgb[j] * (1 - F)[:, None] + (F * Lr)[:, None]; refl[j] = F * Lr; kind[j] = 6
     return rgb, refl, kind
 
 
@@ -424,8 +451,11 @@ def paraxial_check(E):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
+    ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true'); ap.add_argument('--lashes', action='store_true', help='with --face --corner: eyelashes and brow hairs drawn over the views (eye_lashes.py)')
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--ss', type=int, default=3)
+    ap.add_argument('--face', default=None, help='the eye in the creator\'s own face (eye_face.py, a dump-geo.cjs geo.json): its own sheet, catchlight-face.png')
+    ap.add_argument('--corner', action='store_true', help='with --face: the inner corner\'s caruncle and plica set into the head\'s pocket (eye_face.Corner): catchlight-corner.png')
+    ap.add_argument('--loft', action='store_true', help='with --face: the lids rebuilt through the landmarks and lofted into the face (eye_face.Loft): catchlight-loft.png')
     ap.add_argument('--lids', action='store_true', help='the eye in its lids (eye_lids.py): its own sheet, catchlight-lids.png')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
     src = lambda *fs: [sc.src_key(inspect.getsource(f)) for f in fs]
@@ -472,6 +502,34 @@ def main():
                 c = to8(r['rgb'], exposure)[int(560 * (17.5 - 8.5) / 34):int(560 * (17.5 + 6.5) / 34), int(560 * (16 - 7.5) / 34):int(560 * (16 + 7.5) / 34)]
                 lt.append(np.asarray(Image.fromarray(c).resize((560, 560), Image.BICUBIC))); ll.append('%s, front, close' % ln)
         sheet(lt, 2 if a.quick else 3, ll, 'Eye catchlight study, round 2: the traced eye in lids solved on the ball (skin as clay)', os.path.join(a.out, 'catchlight-lids.png'))
+    if a.face:
+        import eye_face
+        tag = 'loft' if a.loft else 'corner' if a.corner else 'face'
+        Fc = eye_face.Loft(a.face, EYE, geometry(EYE), cache) if a.loft else eye_face.Corner(a.face, EYE, cache) if a.corner else eye_face.Face(a.face, cache)
+        rep['face'] = Fc.gauges(EYE, geometry(EYE)); Fc.section_sheet(EYE, geometry(EYE), os.path.join(a.out, tag + '-sections.png')); ft, fl = [], []
+        shots = [('window', 'front', 0.0, 17.0, (1.0, -0.5))] + ([('window', 'inner corner, close', 0.0, 4.5, (10.3, -2.2)), ('window', 'lower lid, close', 0.0, 4.5, (1.0, -5.2))] if a.corner else []) + ([] if a.quick else [
+            ('window', 'front, wide', 0.0, 27.0, (3.0, 1.0)), ('window', 'three-quarter from the temple', -35.0, 17.0, (1.0, -0.5)),
+            ('window', 'side from the temple', -75.0, 17.0, (1.0, -0.5)), ('lamp', 'front', 0.0, 17.0, (1.0, -0.5))])
+        H = None
+        if a.lashes:
+            import eye_lashes
+            H = eye_lashes.build(Fc, EYE, Fc.parts['tip'][0] + 1.0 if a.corner else 15.2, cache); rep['hairs'] = H['gauges']
+            shots = shots[:1] + [('window', 'upper lashes, close', 0.0, 6.0, (-1.0, 4.5)), ('window', 'lashes from the side', -75.0, 9.0, (0.0, 0.0))] + shots[1:]
+        for ln, vn, yaw, ext, ctr in shots:
+            light = lights[ln]
+            cm = sc.cached(cache, 'caustic-' + tag + '-' + ln, [k_caustic, Fc.key, EYE, light.p, float(light.L)], lambda: caustic(EYE, light, n=2000000, lids=Fc), keep=4)
+            bare = sc.cached(cache, 'caustic-' + ln, [k_caustic, EYE, light.p, float(light.L)], lambda: caustic(EYE, light), keep=4)
+            rep['face']['light_reaching_iris_share / ' + ln] = cm['flux_on_iris'] / bare['flux_on_iris']
+            r = sc.cached(cache, tag + 'view-%s-%s' % (ln, vn.replace(',', '').replace(' ', '-')), [k_view, Fc.key, EYE, light.p, float(light.L), yaw, 560, 2, ext, ctr],
+                          lambda: render(EYE, light, tex, cm, yaw, 560, 2, False, Fc, ext, ctr), keep=2)
+            im8 = to8(r['rgb'], exposure)
+            if H is not None: im8 = eye_lashes.draw(im8, H, Fc, EYE, geometry(EYE)['zl'], yaw, ext, ctr, light.dir, cache=cache, tag=vn.replace(',', '').replace(' ', '-'))
+            ft.append(im8); fl.append('%s, %s' % (ln, vn))
+            if vn == 'front':
+                c = im8[int(560 * (17.5 - 8.5) / 34):int(560 * (17.5 + 6.5) / 34), int(560 * (16 - 7.5) / 34):int(560 * (16 + 7.5) / 34)]
+                ft.insert(len(ft) - 1 if ln == 'lamp' else len(ft), np.asarray(Image.fromarray(c).resize((560, 560), Image.BICUBIC))) if ln == 'window' else None
+                if ln == 'window': fl.append('window, front, close')
+        sheet(ft, 2 if a.quick else 3, fl, 'Eye catchlight study, round 3: the traced eye in the Face Creator\'s own face' + (', lids rebuilt through the landmarks' if a.loft else ', caruncle and plica set in the corner' if a.corner else '') + ' (skin as clay)', os.path.join(a.out, 'catchlight-%s%s.png' % (tag, '-lashes' if a.lashes else '')))
     sheet(tiles, len(views), labels, 'Eye catchlight study: the creator\'s opaque shell against the ray traced eye, same light and exposure', os.path.join(a.out, 'catchlight-compare.png'))
     sheet(close, 2, labels_close, 'Front, close on the iris (2x)', os.path.join(a.out, 'catchlight-closeup.png'), scale=2)
     sheet(ctiles, 2, clabels, 'The caustic: the key\'s light on the iris through the cornea', os.path.join(a.out, 'iris-caustic.png'))

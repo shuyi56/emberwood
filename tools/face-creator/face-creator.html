@@ -3011,7 +3011,13 @@ function lipFamily() {
 }
 
 /* ---- the brows (brow_image): Poisson-disk roots, hairs that follow the brow's growth, a powder under them ---- */
-/* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.84288,0.8719,0.90047,0.9279,0.95374,0.97761,0.9992,1.01825,1.03457,1.04802,1.05868,1.06755,1.07469,1.08,1.08339,1.08479,1.08414,1.08141,1.07656,1.06959,1.06051,1.04934,1.03614,1.02095,1.00385,0.98492,0.96424,0.94192,0.91806,0.89274,0.86602,0.83793,0.80835,0.77672,0.73748] };      // (the brows on the sculpt's brow ridge: retopo.py brow_table, 0.75 mm over the rim at the head, 3 mm at the apex)
+var browRootU = null;      // (apply-brow-field.py: the root of the hair being grown: its follicle sets its direction)
+var BROW_FIELD = { f: [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0],      // (apply-brow-field.py: the rest field, degrees against the spine: one smoothing spline through the photo's stations)
+  up: [69, 50, 34, 21, 10, 3, -3, -6, -7, -6, -3, 0, 3, 5, 6, 4, -1, -11, -25, -46, -60], lo: [69, 46, 27, 13, 4, -2, -5, -5, -4, 0, 3, 8, 11, 14, 16, 16, 13, 7, -2, -16, -34], corr: [-4, -8, -11, -10, -4, 3, 8, 9, 8, 5, 3, 1, 0, 1, 2, 2, 1, -2, -8, -14, -19] };      // (round 5: smooth, the rows never swap in the body, at most 11 degrees of turn per mm; the tip's upper rows held at -60; round 6: corr is one smooth curve for both rows, 0.8 of round 5's mean error, for the turn the ridge adds)
+function browFieldAt(T, f) { var K = BROW_FIELD.f; for (var i = 1; i < K.length; i++) if (f <= K[i]) { var t = (f - K[i - 1]) / (K[i] - K[i - 1]); return T[i - 1] + (T[i] - T[i - 1]) * t; } return T[T.length - 1]; }
+var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 12, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
+function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.45, -0.25, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
+/* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.74096,0.76193,0.77920,0.79587,0.81594,0.83965,0.86251,0.87994,0.89120,0.89860,0.90415,0.90876,0.91222,0.91479,0.91604,0.91491,0.91113,0.90625,0.90227,0.89943,0.89583,0.88974,0.88100,0.87066,0.86026,0.85088,0.84239,0.83392,0.82449,0.81311,0.79948,0.78462,0.76959,0.75280,0.72566] };      // (the brows on the orbital bone: brow_place.py on our measured skull, apply-brow-bone.py; Kashkouli 2017 (PMC5587258): head 0.75 mm over the rim, apex 3 mm at x 42, tail end 1.5 mm over the head)
 function browCentre(u) {
   var Kb = RX / 1.1, us0 = -0.6, us1 = 1.1 * P.browLen, ub = clamp(u * Kb, us0, us1), t = (ub - us0) / (us1 - us0);
   var sxb = P.sex || 0, zc = 1.0 + 0.24 * P.browArch * (1 - 0.6 * sxb) * Math.sin(Math.PI * Math.pow(t, 1.6)) - 0.08 * t + P.browHeight - 0.06 * sxb;      // (sex: his brows sit lower on the ridge, flatter, heavier)
@@ -3042,8 +3048,8 @@ function paintBrows(eyes) {
     }
     c2.putImageData(im, x0, y0);
     // the hairs
-    var r = rng(17 + (s > 0 ? 1 : 0)), dmin = 0.022 / Math.sqrt(P.browDensity), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;
-    while (tries < 60000 && roots.length < 1400 * P.browDensity) {
+    var r = rng(17 + (s > 0 ? 1 : 0)), dmin = 0.022 / Math.sqrt(P.browDensity * BROW_REAL.count), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;
+    while (tries < 60000 && roots.length < 1400 * P.browDensity * BROW_REAL.count) {
       tries++;
       var u = UIN - 0.05 + (UOUT - UIN + 0.05) * r(), cr = browCentre(u), dz = cr[0] + (r() * 2 - 1) * cr[1] * 1.05, ub = u * Kb, side0 = (dz - cr[0]) / Math.max(cr[1], 1e-3);
       var keep = (0.3 + 0.7 * sm(-0.72, -0.3, ub)) * sm(-0.74, -0.55, ub - 0.12 * Math.pow(Math.max(0, side0), 2));
@@ -3057,21 +3063,20 @@ function paintBrows(eyes) {
     function slope(u) { var e = 0.02; return (browCentre(u + e)[0] - browCentre(u - e)[0]) / (2 * e); }
     function flow(u, dz) {
       var cr = browCentre(u), ub = u * Kb, tang = Math.atan(slope(u)), side = (dz - (cr[0] + 0.15 * cr[1])) / Math.max(cr[1], 1e-3);
-      var body = tang + 0.419 * sm(0.2, -0.9, side) - 0.279 * sm(-0.1, 0.9, side), head = (62 - 12 * sm(-0.7, -0.35, ub)) * Math.PI / 180;
-      var w = sm(-0.3, -0.55, ub), tail = sm(0.7, 1.0, ub / P.browLen), a = body * (1 - w) + head * w;
-      return a * (1 - tail) + tang * tail;
+      var f = Math.min(1, Math.max(0, ((browRootU === null ? u : browRootU) * Kb + 0.6) / (1.1 * P.browLen + 0.6))), up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */
+      return tang + (lo * (1 - tu) + up * tu + browFieldAt(BROW_FIELD.corr, f)) * Math.PI / 180;
     }
     c2.lineCap = 'round';
     roots.forEach(function (rt) {
       var u0 = rt[0], z0 = rt[1], cr = browCentre(u0), ub = u0 * Kb, side = (z0 - cr[0]) / Math.max(cr[1], 1e-3);
       var lenN = fbm2(u0 * 4, z0 * 4, 71, 3), angN = fbm2(u0 * 3, z0 * 3 + 7, 81, 3), tone = 0.5 + 0.5 * noise2(u0 * 11, z0 * 11, 91);
-      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1);
+      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1) * browRealLen(ub);      /* real lengths (apply-brow-bone.py) */
       var wid = 0.0078 * (1 - 0.35 * sm(0.65, 1.08, ub / P.browLen)) * RX * PXU * 1.25;
       var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.75, -0.35, ub));
-      var steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5);
+      var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5); browRootU = u0;      /* the zone's angle from the root (apply-brow-field.py) */
       var REC = [[E.x + s * u * RX, E.ez + z + u * RX * P.tilt, 0, 0, 0, 0]];      /* strands (apply-strands.py) */
       for (var k = 0; k < steps; k++) {
-        var t = (k + 1) / steps, a = flow(u, z) + jit, e = 0.01;
+        var t = (k + 1) / steps, a = flow(u, browCentre(u)[0] + ROW) + jit, e = 0.01;      /* the root's row (apply-brow-bone.py) */
         var pu = (noise2(u * 6, (z + e) * 6, 101) - noise2(u * 6, (z - e) * 6, 101)) / (2 * e), pz = -(noise2((u + e) * 6, z * 6, 101) - noise2((u - e) * 6, z * 6, 101)) / (2 * e);
         var du = Math.cos(a) + 0.01 * pu * t, dv = Math.sin(a) + 0.01 * pz * t, nn = Math.hypot(du, dv) || 1;
         u += du / nn * length / steps; z += dv / nn * length / steps;
@@ -4018,7 +4023,7 @@ function growLashStrands(geo, S, EF, out) {
         var sweep = 0.45 * P.lashLean * outer + 0.08 * clump + 0.05 * (r() - 0.5);
         d0 = sNorm(strandRot(d0, sNorm(sCross(d0, lp)), sweep));
         o = sNorm(sAdd(o, d0, -sDot(o, d0)));
-        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.35 + 0.9 * P.lashCurl : 0.12) * (0.7 + 0.6 * r());
+        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.89 + 0.9 * P.lashCurl : 0.45) * (0.7 + 0.6 * r());      // (the turn from root to tip. John 2026-12-18 "More curl on both": upper 60 deg at the default curl 0.18, a C curl, the lash trade's natural curled lash, CC being 65 and D 70 (curacoro.com, eyelash extension curl); was 29. Lower 26 deg, PROVISIONAL: lower lashes curve away from the eye (Procianoy, in Aumond and Bitton 2018), no measured angle found; was 7)
         var len = peak * (endF + (1 - endF) * Math.pow(Math.sin(Math.PI * Math.min(1, aa / 1.1 + 0.05)), 0.8)) * (1 + 0.15 * fbm1(aa * 3 + 5, sd + 21, 3)) * (0.85 + 0.3 * r());
         var K = 10, pts = [p0], p = p0;
         for (var k = 1; k <= K; k++) {
@@ -4046,15 +4051,16 @@ function growBrowStrands(S, out) {
     if (H.length < 2) return;
     var pr = S.fromUV(H[0][0] / HH + 0.5, (H[0][1] / HH + 0.13) / 1.13); if (!pr) return;
     var q = pr.q, nrm = pr.n, pts = [], cols = [], K = H.length - 1;
+    var AE = BROW_REAL.exitDeg * Math.PI / 180, LH = 0; for (var k1 = 1; k1 <= K; k1++) LH += Math.hypot(H[k1][0] - H[k1 - 1][0], H[k1][1] - H[k1 - 1][1]); var LR = LH / (2 * AE);
     for (var k = 0; k <= K; k++) {
       var t = k / K;
       if (k > 0) {
         var Vf = [H[k][0] - H[k - 1][0], H[k][1] - H[k - 1][1], 0], L = Math.hypot(Vf[0], Vf[1]);
-        var T = sAdd(Vf, nrm, -sDot(Vf, nrm)), lt = Math.hypot(T[0], T[1], T[2]);
+        var nzr = Math.max(nrm[2], 0.2), T = [Vf[0], Vf[1], -(nrm[0] * Vf[0] + nrm[1] * Vf[1]) / nzr], lt = Math.hypot(T[0], T[1], T[2]);      /* brow on the ridge (apply-brow-ridge.py) */
         if (lt > 1e-9) q = sAdd(q, T, L / lt);
         var p2 = S.project(q); if (p2) { q = p2.q; nrm = p2.n; }
       }
-      var lift = 0.06 * MM + 0.25 * MM * Math.sin(Math.PI * Math.pow(t, 0.7)) * (1 - 0.3 * t);
+      var lift = 0.06 * MM + LR * (Math.cos(AE * (1 - 2 * t)) - Math.cos(AE));      /* a flush arc (apply-brow-bone.py) */
       pts.push(sAdd(q, nrm, lift));
       var c = H[Math.max(1, k)]; cols.push(strandLin([c[2], c[3], c[4]]).concat([c[5]]));
     }
@@ -8264,10 +8270,10 @@ var FACES = {
     // (her skin: fair and cool, almost no freckles, a matte finish)
     skinTone: '#efcfb9', freckles: 0, blotch: 0, oil: 0, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
     // (her make-up: a light plum wash of shadow, lined and winged, wine lips, a little contour; her brows a shade lighter than her hair)
-    shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 0,
+    shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 78,
     lipstick: '#6e2438', lipstickAmt: 0.85, contour: 0.4, highlight: 0.3,
     // (her brows: slim and set low, rising to a sharp high arch before a long tail; a shade lighter than her hair, as brows on dark hair are matched (L'Oreal Paris, brow colour by hair colour: one to two shades lighter), not near black)
-    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 1.35 }
+    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 2.0 }      // (density 1.35 -> 2.0: John 2026-12-18 "More hair for brows". Over the 200-300 hairs a real brow holds (hair-transplant-clinics.co.uk), set for the read at the page's scale)
 };
 IRIS_RAMPS.warden = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]];      // (violet)
 IRIS_RAMPS.rogue = [[34, 26, 20], [62, 44, 30], [92, 66, 40], [124, 94, 54], [156, 128, 74]];

@@ -225,6 +225,182 @@ change without moving it. (b) The corner's floor is lofted through cross-section
 caruncle middle, tip), each a smooth profile, with the plica's edge a crescent. The plane cut and the stack of blends
 go.
 
+### Round 3: the eye seated in the Face Creator's own head (`tools/solvers/face/eye_face.py`)
+
+John asked why the inner corner bulged. Cause: the corner is 14.8 mm toward the nose, past the 12 mm ball, and the shell
+of lids had no nose wall to carry it, so the lids tented off the ball to reach it. Fix at the source: the skin round the
+eye is now the creator's own head (`dump-geo.cjs`), turned into a signed distance grid in the eye's frame and traced with
+the same calls as the lids. All views render in 37 s (the shell took 8 min).
+
+The creator's opening, measured from the eyeball's centre (`face-opening.json`):
+
+| | creator | reference |
+|---|---|---|
+| Corner to corner | 21.0 mm | 25.1 +- 1.9 (women, n = 215, PMC10371930) |
+| Upper edge above the pupil / lower below | 4.1 / 5.9 mm | 3.6 +- 0.8 / 5.0 +- 1.0 (same) |
+| Outer corner against the inner | 2.2 mm below | 2 mm above (eye_lids.LID) |
+| Lid edge off the eye, upper / lower (median) | 2.6 / 1.4 mm | 0: the edge lies on the eye |
+| Inner corner anatomy in the skin | none | tear lake, plica, caruncle |
+
+**Lids through the landmarks, lofted into the face (`eye_face.Loft`, EXPERIMENTAL).** The lid edge is a curve through
+the corners, the upper peak and the lower low (two cubic spans per lid, corners rounded to 1.0 and 0.4 mm), on the eye;
+the bed lifts to the inner corner as a smooth hill (no knee: the edge bends the right way along 98% of its length, from
+86% in the plane-cut build); the corner's floor has the plica as an arc round the caruncle. Three ways of joining this
+to the creator's skin were tried, each a 90 s round:
+
+1. Cut the creator's skin away along rays from the centre and put the loft in: shards wherever the skin is not a single
+   sheet along a ray (the brow's overhang, the nose wall).
+2. Draw space in along each ray until the creator's first skin lies on its target (smoothed first-skin map): no tears,
+   the temple side and lower lid clean, but a ridge from the inner corner to the brow, a crease on the nose wall and
+   streaks on the brow (`loft-ripples.png`).
+3. The same with each ray's own unsmoothed skin: fins at every jump of the skin's radius. Rejected, back to 2.
+
+Stopped there. Cause: a move along rays from the eyeball's centre is wrong wherever the face overhangs those rays, and
+moving the corner 3.5 mm and the lid 3 to 11 mm drags the nose wall and brow with it. Proposed: keep the creator's own
+opening, change only a 2 mm band at the lid edge and the corner's floor, and treat the opening's width and tilt as a
+change for the Face Creator.
+
+### Correction: the wrong face, and a gauge that misread the inner corner (same day)
+
+John: "Your model looks wrong on face creator ... look at the retrospective". Two faults in round 3 above.
+
+1. **Wrong face.** The head traced was the plain Warden from `face-creator.html` (`dump-geo.cjs`, the `nt` mesh). The
+   accepted face is the head after the whole-face solve (docs/clothing-solvers/face-midface-constraints-retrospective.md):
+   `/mnt/project-files/eye-seating/bake/mould_geo_final.json`. Before tracing a face, read the latest retrospective and
+   use the head it names; main's page is not it.
+2. **The gauge.** From the eyeball's centre the lid edge was followed only while it lay near the ball, so the "corner"
+   was where the lids leave the ball, 3.5 mm short of the true inner corner. "21.0 mm wide" and "outer corner 2.2 mm
+   low" for the plain Warden were misreadings and are withdrawn; so is "lid edge 1.4 to 2.6 mm off the eye", which
+   mixed the margin's own thickness with a gap. `Face.gauges` now reports the front view (`front`) and names the
+   radial points for what they are.
+
+The accepted head, measured:
+
+| | accepted head | norm |
+|---|---|---|
+| Corner to corner (the head's build: `openW`, `en`, `ex`) | 26.7 mm | 26.7 +- 1.8 (van den Bosch 1999); 25.1 +- 1.9 (PMC10371930) |
+| Outer corner above the inner | 1.9 mm | 1.9 +- 1.4 (van den Bosch 1999) |
+| Eyeball seen from the front (`front`) | 11.5 mm temple side to 11.7 nose side; the pocket runs on to 15.2 | |
+| Upper edge above the pupil / lower below (`front`) | 4.2 / 5.6 mm | 4.0 +- 0.8 / 5.4 +- 1.0 |
+| Margin thickness on the eye (`lid_standoff.py`) | 2.0 to 2.8, median 2.4 mm | about 2 mm; pass line 2.5 |
+| Same gauge on the plain Warden | 3.4 to 6.5, median 4.5 mm | |
+
+Read: the accepted head's opening needs no change. What it lacks is the inner corner's contents: the pocket is empty
+(no caruncle, plica or tear lake) and shows a few folded ribs (`catchlight-accepted-face.png`). The loft of round 3
+was built on the wrong face and is not to be used; what carries over is the corner's floor (plica as an arc, the
+caruncle as a swell), added into the pocket without moving any skin.
+
+### The corner's contents set into the accepted head (`eye_face.Corner`, same day, John: "Yes")
+
+Material is only added; no skin moves. The pocket is read off the head (front depth map, 0.1 mm): a triangle of 13 mm2
+whose tip is 14.2 mm to the nose side and 3.2 mm below the pupil, with a slit of 2.4 mm2 beside the eyeball that was
+open to the socket (the dark notch in the render). Set in: the pocket's floor carried across the slit as conjunctiva;
+the caruncle as a mound on the floor, sized to the pocket (seen 1.8 by 2.6 mm standing 1.1, against Valencia 2019's
+1.8 by 3.7 by 1.5: the pocket is smaller than the lake the norm sits in); the plica's rolled edge as an arc on the
+eye 1.3 mm to the cornea's side of the caruncle (PROVISIONAL: gap, radius, span). A round is one minute.
+
+Plica, second form (John: "Yes"): a tube laid on the eye read as a horn, so it is now a fold of the eye's own surface:
+the white raised 0.35 mm on the caruncle's side of the arc, with a rounded free edge, its height dying out toward the
+arc's ends, solid down into the eyeball (a thin skin over the socket's air took wrong normals from the grid and shaded
+dark). The floor is lifted 0.35 mm to cover the head's own folded ribs (PROVISIONAL, both).
+
+Open: the plica reads as a short lobe beside the caruncle, not yet a crescent the lake's full height; one rib still
+shows above the caruncle; the caruncle is smooth clay; no tear fluid.
+
+### How modellers build the caruncle, and what that says about ours (same day, John: "Read the modelers")
+
+Read after three plica forms in a row came out wrong (a tube that read as a rib, a raised skin that shaded dark, a solid
+lobe). What production modellers do:
+
+| source | what they do |
+|---|---|
+| Chris Jones, Human Progress #1096 (blenderartists.org/t/human-progress/1143224/1096) and the Eyelids and Caruncle thread (blenderartists.org/t/eyelids-and-caruncle/1468750) | The caruncle is the face mesh, joined to the eyelid. The plica is "this little triangle of mesh": the face extruded along the caruncle's inner edge into a flap that runs behind the lids, with edge loops so it follows the eyeball; thin enough to lie between eyeball and lids without touching; less subsurface depth where it is thinnest; a transparency gradient with a glossy coat on its leading edge. The tear line is reshaped to cover the caruncle and ends there as a still bump. |
+| Epic, Digital Humans (dev.epicgames.com/documentation/en-us/unreal-engine/digital-humans) and the MetaHuman meshes | Separate helper meshes round the eye: a "caruncle blend mesh" (eyeEdge) "to soften the transition of the head geometry to the eyeball geometry", a lacrimal fluid mesh for "the wetness that gathers underneath the eye and the lower eyelid", and an occlusion sheet. The scanned eyeball has a bulge on the nose side. |
+| Reallusion, CC Face Topology Guide and the tearline shader pages | The caruncle is checked on the face mesh ("properly positioned and sized"); the tear line is its own mesh that "should hug the eyeball as closely as possible", under an occlusion mesh. Do not bend the eyeball to fit: change the lids' depth at the corners. |
+| US patent application 20140210815, procedural CG eye meniscus | A ribbon round the whole lid loop: 20 to 40 stations where the lid meets the tear film, an outer line offset along the lid, lofted inward onto the eyeball; thicker below; the shader curves it concave and fades its inner edge into the eyeball. |
+| Anatomy (Nature Eye 2009, eye2008316; Gray's via the Iowa atlas) | The caruncle is "about 5 mm high and 3 mm broad", a soft ovoid or conical body in the lake, nasal to the plica; embryologically a piece of the lower lid cut off by the canaliculus. It stands out on outward gaze and draws back on inward gaze. The plica's concave edge faces the cornea. |
+
+What ours got wrong, by that standard:
+
+1. **The caruncle was an added body.** `Corner._car` unions an ellipsoid onto the pocket. Modellers and the embryology
+   agree it is lid skin: a swelling of the corner's own surface. (This project deleted a "loose caruncle" once already,
+   see `blender/face/guide_face.py`'s header.) It should be a smooth swell of the pocket's floor, marked by colour.
+2. **The plica was built as relief.** Every form raised it 0.3 mm or more with its own edge. The modellers' plica is a
+   thin sheet lying on the eyeball whose leading edge is hidden by shading (transparency and gloss), not by shape.
+3. **Nothing joins skin to eye.** Every production eye hides that seam with a tear ribbon round the whole opening, which
+   also covers the caruncle. Ours has none, which is why a rib of the head's mesh and the plica's edge both show.
+
+Next form (not built; shown to John first under the repeat-correction rule): caruncle as a smooth swell of the
+accepted head's own corner floor; plica as a crescent sheet about 0.1 mm proud of the eyeball, concave to the cornea,
+its edge faded in albedo and gloss; one tear ribbon round the opening (patent's construction), ending as a still
+wet bump on the caruncle.
+
+### The corner rebuilt the modellers' way (same day, John: "Yes")
+
+`eye_face.Corner` now follows the table above. Two passes, 115 s for the full set (grid 1 s, a view 3 to 15 s; the
+head's grid and opening stay cached).
+
+- **Caruncle:** the ellipsoid joins the pocket's floor and the lids by a smooth union (`swell_k` 0.6 mm, PROVISIONAL),
+  so it is a swell of the corner's own surface. Its red is blended in (`Corner.albedo`), with no edge.
+- **Plica:** the floor runs onto the eyeball in one curve (`plica_k` 1.0 mm, PROVISIONAL) and pales to the white as it
+  nears it; on the white itself a tinted sheet 0.1 mm thick runs 4.0 mm from the caruncle (3 to 4 mm, PMC3566239), its
+  leading edge an arc about the gaze axis (concave to the cornea, Gray's) faded over 0.6 mm.
+- **Tear ribbon:** a concave fillet between skin and eye, traced as a clear mirror (n 1.336): 0.267 mm high on the
+  upper lid and 0.339 mm on the lower (Wang, Palakuru and Aquavella 2008, Am J Ophthalmol 145:795, 36 eyes), 0.6 mm in
+  the lake (PROVISIONAL).
+
+Read of the result (`corner-modellers-before-after.png`): the added bean, the lobe and the pocket's square pink patch
+are gone and nothing in the corner has an edge. Still wrong: the caruncle now reads as a blush more than a body
+(the union flattens a mound already cut to 1.1 mm by the pocket); the plica's leading edge shows as a faint arc on the
+white; the upper lid's edge is toothed against the eyeball in the 4.5 mm close-up (the 0.15 mm grid); the tear ribbon
+is two or three pixels at these sizes and hardly catches the window. Stopped after two passes for John's eye.
+
+### Eyelashes and brows grown as hairs (`tools/solvers/face/eye_lashes.py`, same day, John: "proper hair gen proper curl")
+
+Each hair is a rod with its follicle's own curvature, rooted on the accepted head's skin and drawn as a fibre of its
+real width over the traced views (`eye_trace.py --face GEO --corner --lashes`; strands build in under 1 s, a view's
+hairs draw in about 1 s, all cached).
+
+**Why an arc, not a solve.** A lash's curl is made in the follicle (curved "in all individuals", the bulb's sheaths
+thicker on the concave side: Thibaut 2010 via Aumond and Bitton 2018, J Optom 11:211). A hair of this width holds its
+shape over about 45 mm, five times a lash's length, so gravity does not reshape it. The lash is its natural shape: a
+circular arc fixed by the two angles lashes are measured by (Na 2006, Br J Dermatol 155:1170): lift-up (root against
+the lid edge) and curl-up (root against tip).
+
+| lashes | value | source |
+|---|---|---|
+| count | 125 upper, 78 lower | 90 to 160 and 75 to 80 (Aumond and Bitton 2018) |
+| rows | 5 to 6 upper, 3 to 4 lower | same |
+| longest upper | 8.9 mm | a third of the opening's 26.7 mm (Amador 2015); range 8 to 12 mm |
+| longest lower | 6.5 mm | 6 to 8 mm (keratin.com review) |
+| width | 61 um | Na 2006 via Wikipedia |
+| none nasal of the puncta | 6.0 and 6.5 mm from the inner corner | Messiha 2017 |
+| lift 25 and 10 deg, curl 75 and 35 deg, fan -20 to 38 deg, strip 1.0 and 0.7 mm, taper | PROVISIONAL | Na 2006 measures lift and curl but its values were not readable (paywall) |
+
+Built: upper lashes 4.1 to 10.0 mm (median 7.1), lower 2.5 to 7.3 (median 5.3); upper tips rise 49 deg and stand
+4.9 mm ahead of their roots.
+
+**Brows.** The outline is the Face Creator's own painted brow (338 brow-coloured vertices of the guide head's paint),
+posed onto this head (0.8 mm off its skin, median) and dropped onto the skin; 27 % of it lies outside the trace's grid
+(the tail past x -26 and the top past y 26). Direction by place (Thai J Surg 25(2), "Anatomical Restoration Surgery of
+the Eyebrow in Asian"): the first 5 mm point up, then turn up and out; in the body the upper hairs run down and out and
+the lower hairs up and out, meeting along a line; the tail's hairs run along it; hairs leave the skin at an acute
+angle. Count (420), angles, lift (16 deg), lengths and widths are PROVISIONAL: no measured values read.
+
+Read of the first sheet (`lashes-brows.png`): the lashes' curl reads right from the side and three-quarter; a few
+outer upper lashes cross over the white at the outer corner. The brow's head hairs stand as separate spikes and the
+brow is thin against a real one. Not done: the hairs' shadow on the eye and lid, their image in the cornea, the
+creator's port (its lashes today are `apply-lash-strands.py`, with a guessed curl).
+
+**Rejected (John, same day): "This is worse than our old shaders", "Read the old eye brow work", "keep it".** The brow
+generator is removed. The brow is PR 132's (`docs/faces/brow-study.md`, `brow-solver-params.md`): placed on the
+orbital margin (Kashkouli 2017), 638 strands at 5.3 / 8.7 / 7.1 mm, a 12 deg exit, the field read from the photo as two
+smooth tables, drawn by the creator's strand shader. This file's brow redid all of that from a painted outline with
+guessed angles and a flat line draw. Lesson: search the open pull requests for the part before building it. The lash
+draft has the same fault in its drawing: flat lines against the creator's Kajiya-Kay and Marschner strand shader with
+the lashes' own shadow (`apply-lash-shading.py`, shelved in PR 132 until the eye's anatomy was fixed). What the lash
+draft adds is geometry only: roots on the accepted head's lid edge and no lashes nasal of the puncta.
+
 ## 6. Next rounds
 
 
