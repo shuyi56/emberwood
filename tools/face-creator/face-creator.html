@@ -3016,7 +3016,7 @@ var BROW_FIELD = { f: [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.
   up: [69, 50, 34, 21, 10, 3, -3, -6, -7, -6, -3, 0, 3, 5, 6, 4, -1, -11, -25, -46, -60], lo: [69, 46, 27, 13, 4, -2, -5, -5, -4, 0, 3, 8, 11, 14, 16, 16, 13, 7, -2, -16, -34], corr: [-4, -8, -11, -10, -4, 3, 8, 9, 8, 5, 3, 1, 0, 1, 2, 2, 1, -2, -8, -14, -19] };      // (round 5: smooth, the rows never swap in the body, at most 11 degrees of turn per mm; the tip's upper rows held at -60; round 6: corr is one smooth curve for both rows, 0.8 of round 5's mean error, for the turn the ridge adds)
 function browFieldAt(T, f) { var K = BROW_FIELD.f; for (var i = 1; i < K.length; i++) if (f <= K[i]) { var t = (f - K[i - 1]) / (K[i] - K[i - 1]); return T[i - 1] + (T[i] - T[i - 1]) * t; } return T[T.length - 1]; }
 var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 12, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
-function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.45, -0.25, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
+function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.6, -0.15, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
 /* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.74096,0.76193,0.77920,0.79587,0.81594,0.83965,0.86251,0.87994,0.89120,0.89860,0.90415,0.90876,0.91222,0.91479,0.91604,0.91491,0.91113,0.90625,0.90227,0.89943,0.89583,0.88974,0.88100,0.87066,0.86026,0.85088,0.84239,0.83392,0.82449,0.81311,0.79948,0.78462,0.76959,0.75280,0.72566] };      // (the brows on the orbital bone: brow_place.py on our measured skull, apply-brow-bone.py; Kashkouli 2017 (PMC5587258): head 0.75 mm over the rim, apex 3 mm at x 42, tail end 1.5 mm over the head)
 function browCentre(u) {
   var Kb = RX / 1.1, us0 = -0.6, us1 = 1.1 * P.browLen, ub = clamp(u * Kb, us0, us1), t = (ub - us0) / (us1 - us0);
@@ -3035,6 +3035,15 @@ function browCentre(u) {
 var BROW_SHIFT = { dx: 5.2 * HH / 219, dz: 3.0 * HH / 219 };      /* (round 1 at dx 3.9 moved the head in 2.5 mm on the solved face: the old head's frame maps onto the new skin narrower there; 6.1 = 3.9 x 3.9 / 2.5 gave 0.53 ICD, past the photo; 5.2 by interpolation gave 0.54: the head stops about 8 mm off the midline whatever the shift, where the old head's frame meets the nose; left there, 1.5 mm inside the photo) */
 function browW(u) { return 1 - sm(-0.6, 0.3, u * RX / 1.1); }
 function browUnwarp(uPost) { var u = uPost; for (var i = 0; i < 6; i++) u = uPost + BROW_SHIFT.dx * browW(u) / RX; return u; }
+/* the head grows into the body (John 2026-12-18, "not smooth brows reads as two forms", "these read as seams";
+   rejection 760). Measured: length, opacity, density, angle and the roots' lower edge all switched in the same 6 mm,
+   12 to 18 mm from the midline, with a hard 0.8 length step at ub -0.35, so the join drew a line. Real brows change
+   gradually from the vertical, light, short head (0.6 to 0.8 cm, 10 to 15% of the brow) into the body, whose hairs
+   criss-cross over it (Eyebrow anatomy for restoration, PMC8719974). Each change now runs over the head and the first
+   quarter of the body (ub -0.7 to -0.1, about 8 to 24 mm from the midline), with staggered ends (density -0.28,
+   powder -0.25, opacity -0.2, length -0.15, angle -0.08) so no two finish at one place. The field's head angles
+   are held, not changed: the first 0.3 of the field is eased (2t^2 - t^3, slope 1 where it rejoins) */
+var BROW_EASE = 0.3;
 function paintBrows(eyes) {
   /* strands (apply-strands.py) */ BROW_HAIRS = []; STRANDS.gen++;
   var c2 = browLayer.getContext('2d'); c2.clearTabs = 0; c2.clearRect(0, 0, TW, TH);
@@ -3052,7 +3061,7 @@ function paintBrows(eyes) {
       var cr = browCentre(u), sd = (dz - cr[0]) / Math.max(cr[1], 1e-3), ub = u * Kb;
       var shape = sm(-1.15, -0.8, sd) * sm(1.2, 0.6, sd) * sm(-0.68, -0.35, ub) * sm(1.1 * P.browLen + 0.05, 1.1 * P.browLen - 0.25, ub);
       if (shape <= 0) continue;
-      var powder = shape * (0.5 + 0.15 * warpedFbm(u * 3, dz * 3, 111, 2)) * sm(-0.85, -0.55, ub - 0.12 * Math.pow(Math.max(0, sd), 2)) * (0.6 + 0.4 * sm(-0.75, -0.3, ub));
+      var powder = shape * (0.5 + 0.15 * warpedFbm(u * 3, dz * 3, 111, 2)) * sm(-0.85, -0.55, ub - 0.12 * Math.pow(Math.max(0, sd), 2)) * (0.6 + 0.4 * sm(-0.7, -0.25, ub));
       var o = ((yy - y0) * Wd + (xx - x0)) * 4;
       d[o] = POWDER[0]; d[o + 1] = POWDER[1]; d[o + 2] = POWDER[2]; d[o + 3] = clamp(powder * 255 * 0.9 * (P.strands ? STRANDS.POWDER : 1), 0, 255);
     }
@@ -3062,7 +3071,7 @@ function paintBrows(eyes) {
     while (tries < 60000 && roots.length < 1400 * P.browDensity * BROW_REAL.count) {
       tries++;
       var u = UIN - 0.05 + (UOUT - UIN + 0.05) * r(), cr = browCentre(u), dz = cr[0] + (r() * 2 - 1) * cr[1] * 1.05, ub = u * Kb, side0 = (dz - cr[0]) / Math.max(cr[1], 1e-3);
-      var keep = (0.3 + 0.7 * sm(-0.72, -0.3, ub)) * sm(-0.74, -0.55, ub - 0.12 * Math.pow(Math.max(0, side0), 2));
+      var keep = (0.3 + 0.7 * sm(-0.68, -0.28, ub)) * sm(-0.74, -0.55, ub - 0.12 * Math.pow(Math.max(0, side0), 2));
       keep *= 1 - 0.5 * sm(0.75 * P.browLen, 1.08 * P.browLen, ub);
       if (r() > keep) continue;
       var gi = Math.floor(u / cell), gj = Math.floor(dz / cell), ok = true;
@@ -3073,16 +3082,18 @@ function paintBrows(eyes) {
     function slope(u) { var e = 0.02; return (browCentre(u + e)[0] - browCentre(u - e)[0]) / (2 * e); }
     function flow(u, dz) {
       var cr = browCentre(u), ub = u * Kb, tang = Math.atan(slope(u)), side = (dz - (cr[0] + 0.15 * cr[1])) / Math.max(cr[1], 1e-3);
-      var f = Math.min(1, Math.max(0, ((browRootU === null ? u : browRootU) * Kb + 0.6) / (1.1 * P.browLen + 0.6))), up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */
+      var f = Math.min(1, Math.max(0, ((browRootU === null ? u : browRootU) * Kb + 0.6) / (1.1 * P.browLen + 0.6)));
+      if (f < BROW_EASE) { var te = f / BROW_EASE; f = BROW_EASE * te * te * (2 - te); }      /* the head holds upright, then turns (C1 at BROW_EASE) */
+      var up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */
       return tang + (lo * (1 - tu) + up * tu + browFieldAt(BROW_FIELD.corr, f)) * Math.PI / 180;
     }
     c2.lineCap = 'round';
     roots.forEach(function (rt) {
       var u0 = rt[0], z0 = rt[1], cr = browCentre(u0), ub = u0 * Kb, side = (z0 - cr[0]) / Math.max(cr[1], 1e-3);
       var lenN = fbm2(u0 * 4, z0 * 4, 71, 3), angN = fbm2(u0 * 3, z0 * 3 + 7, 81, 3), tone = 0.5 + 0.5 * noise2(u0 * 11, z0 * 11, 91);
-      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1) * browRealLen(ub);      /* real lengths (apply-brow-bone.py) */
+      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (0.8 + 0.2 * sm(-0.6, -0.15, ub)) * browRealLen(ub);      /* real lengths (apply-brow-bone.py) */
       var wid = 0.0078 * (1 - 0.35 * sm(0.65, 1.08, ub / P.browLen)) * RX * PXU * 1.25;
-      var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.75, -0.35, ub));
+      var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.65, -0.2, ub));
       var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5); browRootU = u0;      /* the zone's angle from the root (apply-brow-field.py) */
       var REC = [[E.x + s * (u * RX - BROW_SHIFT.dx * browW(u)), E.ez + z - BROW_SHIFT.dz * browW(u) + u * RX * P.tilt, 0, 0, 0, 0]];      /* strands (apply-strands.py) */
       for (var k = 0; k < steps; k++) {
