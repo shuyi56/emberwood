@@ -18,7 +18,8 @@ Stages, each cached on its own inputs (tools/hair/stage_cache.py):
            iso-lines of the field, so the loops are evenly spaced on the surface), a fan inside the first ring; the
            zone's rim keeps the face's own points, so the patch is stitched to them one to one. Triangulated in the flat
            (constrained Delaunay) and lifted back onto the old surface: in this stage the SHAPE DOES NOT CHANGE.
-Writes OUTDIR/geo.json (the head with the patch), OUTDIR/patch.json (numbers and timings).
+  cavity   the loops inside each nostril's rim carried up and back into the nose (a bowl with a steep wall), the rim rolled in
+Writes OUTDIR/geo-flow.json (the patch, shape unchanged), OUTDIR/geo.json (with the cavities), OUTDIR/patch.json (numbers and timings).
 """
 import argparse, json, os, sys, time
 import numpy as np
@@ -32,10 +33,19 @@ MM = 25.07      # mm per page unit (eye_face's frame: the eyeball's radius 12 mm
 PATCH = dict(
     pit_min=0.8,       # PROVISIONAL: mm a point of the base must stand over the opened baseline to count as nostril
     open_mm=9.0,       # the baseline's opening: wider than a nostril (5 to 7 mm across in the mesh), narrower than the base
-    reach=11.0,        # PROVISIONAL: mm from a nostril's axis that its loops run: over the wing (ala about 5 mm thick, Farkas)
+    reach=15.0,        # PROVISIONAL: mm from a nostril's axis that its loops run: over the wing (ala about 5 mm thick, Farkas)
                        # and down its outside to the crease
     ring=0.5,          # mm between loops, and between points along a loop: the face mesh's own spacing at the nose base
-    view=[0.0, -0.6, 0.8],      # the direction the zone is flattened along: from below and in front, so base and wings are both seen
+    view=[0.0, -0.6, 0.8],
+    smooth_n=8,        # PROVISIONAL: rounds of relaxing the patch's new points (see remesh)
+    # the nostrils as cavities (stage `cavity`)
+    rim_r=2.5,         # PROVISIONAL: mm from the axis to the nostril's rim: an opening 5 mm wide and 9 long. The base's width less
+                       # the columella and two alae leaves about 6 mm a side (al-al 28.3 here; columella about 6, ala about 5, Farkas)
+    depth=7.0,         # PROVISIONAL: mm the floor of the cavity is carried up past the pit the face already has (2.7 mm): far
+                       # enough that no floor shows from below or in front. The vestibule itself runs about 15 mm (textbook)
+    up=[0.0, 1.0, -0.35],      # PROVISIONAL: the passage's direction: up and back
+    lip=1.2,           # mm outside the rim over which the skin rolls into the cavity (a rounded rim, not a cut edge)
+    lip_in=0.5, fair_n=20, grade_from=7.0,        # mm the rim's roll is drawn in      # the direction the zone is flattened along: from below and in front, so base and wings are both seen
 )
 
 
@@ -144,7 +154,13 @@ def remesh(V, F, D, P):
     pts = []; loops = 0; ekey = lambda a, b: (min(a, b), max(a, b))
     for k in range(len(D)):
         dk = D[k]; other = np.delete(D, k, axis=0).min(0) if len(D) > 1 else np.full(len(dk), np.inf)
-        for lev in np.arange(P['ring'], P['reach'] - 0.5 * P['ring'], P['ring']):
+        # loops 'ring' apart out to grade_from, then widening to 3 rings at the reach, so the patch meets the old
+        # mesh (edges 1.5 to 2 mm) at its own spacing: fine loops against coarse old points left long teeth at the
+        # rim, which shaded as a ragged edge along the wing's base
+        levs = []; lev = P['ring']
+        while lev < P['reach'] - 0.5 * P['ring']:
+            st = P['ring'] * (1 + 2 * max(0.0, (lev - P['grade_from']) / (P['reach'] - P['grade_from']))); levs.append((lev, st)); lev += st
+        for lev, st in levs:
             # each crossed triangle gives one segment between two of its edges: chained edge to edge, the iso-line comes
             # out in order (sorting its points by angle, tried first, tangled wherever a loop was not round)
             s_ = dk[Fz] - lev; crossed = (s_.min(1) < 0) & (s_.max(1) > 0); link = {}; pos = {}
@@ -181,19 +197,19 @@ def remesh(V, F, D, P):
                     if whole: qq = np.r_[qq, qq[:1]]
                     if len(qq) < 2: continue
                     L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(qq[:, :3], axis=0), axis=1))]
-                    n = max(int(round(L[-1] / P['ring'])), 3 if whole else 1); tt = np.linspace(0, L[-1], n + 1)[:-1 if whole else None]
-                    pts.append(np.stack([np.interp(tt, L, qq[:, c_]) for c_ in range(5)], 1)); loops += 1
-    seeds = np.where((d < 1e-9))[0]; pts.append(np.c_[V[seeds], U[seeds]])
+                    n = max(int(round(L[-1] / st)), 3 if whole else 1); tt = np.linspace(0, L[-1], n + 1)[:-1 if whole else None]
+                    pts.append(np.c_[np.stack([np.interp(tt, L, qq[:, c_]) for c_ in range(5)], 1), np.full(len(tt), lev)]); loops += 1      # (each point keeps its loop's distance: the cavity moves whole loops)
+    seeds = np.where((d < 1e-9))[0]; pts.append(np.c_[V[seeds], U[seeds], np.zeros(len(seeds))])
     new5 = np.concatenate(pts); new = new5[:, :3]
     # no new point nearer the rim than 0.6 ring, or to another new point than 0.5 ring
     from scipy.spatial import cKDTree
-    far = cKDTree(V[rim_v]).query(new)[0] > 0.6 * P['ring']; new = new[far]; new5 = new5[far]
+    far = cKDTree(V[rim_v]).query(new)[0] > 1.0; new = new[far]; new5 = new5[far]
     order = np.arange(len(new)); tr = cKDTree(new); dead = np.zeros(len(new), bool)
     for i, j in tr.query_pairs(0.5 * P['ring']):
         if not dead[i] and not dead[j]: dead[max(i, j)] = True
     new = new[~dead]; new5 = new5[~dead]
     # triangulate in the flat: the rim's edges held, the new points inside
-    rid = {v: i for i, v in enumerate(rim_v)}; pu = np.r_[U[rim_v], new5[:, 3:]]
+    rid = {v: i for i, v in enumerate(rim_v)}; pu = np.r_[U[rim_v], new5[:, 3:5]]
     seg = np.array([[rid[a], rid[b]] for a, b in rim])
     # the rim's order, to tell the inside: a point inside is any new point
     t = triangle.triangulate(dict(vertices=pu, segments=seg), 'p')
@@ -208,9 +224,74 @@ def remesh(V, F, D, P):
     Vn = np.r_[V, new]; pv = t['vertices']
     a_new = (pv[T[:, 1], 0] - pv[T[:, 0], 0]) * (pv[T[:, 2], 1] - pv[T[:, 0], 1]) - (pv[T[:, 1], 1] - pv[T[:, 0], 1]) * (pv[T[:, 2], 0] - pv[T[:, 0], 0])
     wrong = np.sign(a_new) != np.sign(np.median(area2)); Fn[wrong] = Fn[wrong][:, ::-1]
+    # the new points lie on the old triangles, and where those are coarse (2 mm on the tip) the fine patch showed their
+    # facets as lumps in clay. The new points are relaxed toward their neighbours' mean, rim and old points held
+    # (Taubin's pair of steps, so the surface does not shrink): smooth_n rounds
+    nb_e = np.unique(np.sort(np.r_[Fn[:, [0, 1]], Fn[:, [1, 2]], Fn[:, [2, 0]]], axis=1), axis=0); free = np.arange(len(V), len(Vn))
+    from scipy.sparse import coo_matrix as _coo
+    Aadj = _coo((np.ones(2 * len(nb_e)), (np.r_[nb_e[:, 0], nb_e[:, 1]], np.r_[nb_e[:, 1], nb_e[:, 0]])), shape=(len(Vn), len(Vn))).tocsr()[free]
+    dg = np.asarray(Aadj.sum(1)).ravel()[:, None]
+    for _ in range(P['smooth_n']):
+        for lam in (0.5, -0.53):
+            Vn[free] += lam * (Aadj @ Vn / dg - Vn[free])
+    new = Vn[len(V):]
+    Fn, flips = delaunay_flips(Vn, Fn)
     keepF = np.ones(len(F), bool); keepF[zone_idx] = False
-    return dict(V=Vn, F=np.r_[F[keepF], Fn], n_new=len(new), loops=loops, zone_tris=int(len(Fz)), new_tris=int(len(Fn)), flat_flipped_share=flipped, rims=1,
-                new_from=int(keepF.sum()), d=np.r_[d, np.full(len(new), np.nan)])
+    return dict(V=Vn, F=np.r_[F[keepF], Fn], n_new=len(new), loops=loops, zone_tris=int(len(Fz)), new_tris=int(len(Fn)), flat_flipped_share=flipped, rims=1, delaunay_flips=flips,
+                new_from=int(keepF.sum()), d=np.r_[d, new5[:, 5]])
+
+
+def delaunay_flips(V, T, passes=12):
+    """edges of the patch flipped until it is Delaunay on the surface itself (an edge is flipped when the two angles
+    facing it add up to more than a half turn: Lawson 1977, on the surface as in Bobenko and Springborn 2007). The
+    patch is triangulated in its flat map, which stretches it, so triangles good in the flat came out as slivers on
+    the nose and their normals shaded as beads and ticks. Edges on the patch's border have one triangle and stay."""
+    T = T.copy(); total = 0
+    def ang(a, b, c):      # the angle at c facing edge ab
+        u = V[a] - V[c]; w = V[b] - V[c]; return np.arccos(np.clip(u @ w / (np.linalg.norm(u) * np.linalg.norm(w) + 1e-30), -1, 1))
+    for _ in range(passes):
+        em = {}
+        for ti, (a, b, c) in enumerate(T):
+            for u, w, o in ((a, b, c), (b, c, a), (c, a, b)): em.setdefault((min(u, w), max(u, w)), []).append((ti, u, w, o))
+        touched = set(); n = 0
+        for key, lst in em.items():
+            if len(lst) != 2: continue
+            (t1, a, b, c), (t2, _, _, dd) = lst
+            if t1 in touched or t2 in touched or (min(c, dd), max(c, dd)) in em: continue
+            if ang(a, b, c) + ang(a, b, dd) > np.pi + 1e-6:
+                n1 = np.cross(V[dd] - V[a], V[c] - V[a]); n2 = np.cross(V[b] - V[dd], V[c] - V[dd]); n0 = np.cross(V[b] - V[a], V[c] - V[a])
+                if n1 @ n0 <= 0 or n2 @ n0 <= 0: continue      # (never a flip that folds the surface)
+                T[t1] = (a, dd, c); T[t2] = (dd, b, c); touched.update((t1, t2)); n += 1
+        total += n
+        if not n: break
+    return T, total
+
+
+def cavity(V, F, d, n_new, P):
+    """the inner loops carried up into the nose: each nostril a real cavity with a rolled rim. Only points within
+    rim_r + lip of a nostril's axis move, so nothing outside the nose base changes."""
+    up = np.array(P['up'], float); up /= np.linalg.norm(up); V2 = V.copy()
+    # the nose base first faired: the solved face's sill and wing base carry lumps 1 to 2 mm across (the old nose's
+    # ray-built nostril, seen ragged from the front before any cavity is cut). The patch's own points are relaxed,
+    # rim and old points held, with Taubin's pair of steps so that the base keeps its volume: fair_n rounds
+    if P['fair_n']:
+        from scipy.sparse import coo_matrix
+        E = np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], axis=1), axis=0); free = np.arange(len(V) - n_new, len(V))
+        A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(len(V), len(V))).tocsr()[free]
+        dg = np.asarray(A.sum(1)).ravel()[:, None]
+        for _ in range(P['fair_n']):
+            for lam in (0.5, -0.53): V2[free] += lam * (A @ V2 / dg - V2[free])
+    faired = np.linalg.norm(V2 - V, axis=1)
+    inside = d < P['rim_r']; t = np.clip(d / P['rim_r'], 0, 1)
+    bowl = P['depth'] * (1 - t ** 2.5)      # (a steep wall and a rounded floor)
+    V2[inside] += up * bowl[inside][:, None]
+    roll = (d >= P['rim_r']) & (d < P['rim_r'] + P['lip']); u = (d[roll] - P['rim_r']) / P['lip']
+    V2[roll] += up * (P['lip_in'] * (1 - u) ** 2)[:, None]
+    # shade inside the cavity: a point on the floor of a round hole of radius r at depth h sees the fraction
+    # r^2 / (r^2 + h^2) of the open sky (the form factor of a disc from a point on its axis: Howell, A Catalog of
+    # Radiation Heat Transfer Configuration Factors, B-11). The page multiplies its skin colour by it.
+    occ = np.ones(len(V)); occ[inside] = P['rim_r'] ** 2 / (P['rim_r'] ** 2 + bowl[inside] ** 2)
+    return dict(V=V2, occ=occ, faired_p95=float(np.percentile(faired[-n_new:], 95)), faired_max=float(faired.max()), moved=int(inside.sum() + roll.sum()), inside=int(inside.sum()))
 
 
 def main():
@@ -220,10 +301,13 @@ def main():
     lm = sc.cached(cache, 'profile', [kg, sc.fn_key(profile)], lambda: profile(V, F, ey))
     pt = sc.cached(cache, 'pits', [kg, sc.fn_key(pits), P['pit_min'], P['open_mm']], lambda: pits(V, F, lm, P))
     D = sc.cached(cache, 'field', [kg, sc.fn_key(field), pt], lambda: field(V, F, pt, lm))
-    R = sc.cached(cache, 'remesh', [kg, sc.fn_key(remesh), pt, P], lambda: remesh(V, F, D, P))
+    R = sc.cached(cache, 'remesh', [kg, sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: remesh(V, F, D, P))
     d['nt']['v'] = (R['V'] / MM).ravel().round(7).tolist(); d['nt']['f'] = R['F'].ravel().tolist()
+    json.dump(d, open(os.path.join(a.out, 'geo-flow.json'), 'w'))
+    C = sc.cached(cache, 'cavity', [kg, sc.fn_key(cavity), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: cavity(R['V'], R['F'], R['d'], R['n_new'], P))
+    d['nt']['v'] = (C['V'] / MM).ravel().round(7).tolist(); d['nt']['occ'] = C['occ'].round(4).tolist()
     json.dump(d, open(os.path.join(a.out, 'geo.json'), 'w'))
-    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, PATCH=P, seconds=sc.report())
+    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, PATCH=P, seconds=sc.report())
     json.dump(rep, open(os.path.join(a.out, 'patch.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
 
 

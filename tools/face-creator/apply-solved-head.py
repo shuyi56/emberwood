@@ -45,6 +45,8 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
     eyes = [np.array(e['v'], np.float32).reshape(-1, 3) for e in S['eyes']]
     eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
     J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
+    if 'occ' in S['nt']:      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
+        J['occ'] = b64(np.array(S['nt']['occ'], np.float32))
     s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
     assert MARK not in s, 'already applied'
     a = "window.__nt = { NT: NT, mesh: ntMesh, sync: newTopoSync, shape: newTopoShape };\n"
@@ -53,7 +55,7 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
 (function () { var dec = function (b, T) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
   NT.f = dec(SOLVED.f, Uint32Array); NT.w = dec(SOLVED.w, Float32Array); NT.v0 = dec(SOLVED.v0, Float32Array); NT.shapes = []; NT.sk = null;
   ntMesh.geometry = new THREE.BufferGeometry(); ntMesh.geometry.setIndex(new THREE.BufferAttribute(dec(SOLVED.index, Uint32Array), 1));
-  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
+  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
 function solvedEyes() {      // the eyeballs where the solve set them (same vertex order; matched by side). The bake holds them in the world frame (dump-geo applies each mesh's matrixWorld), so they are taken back into the mesh's own frame
   var Mi = new THREE.Matrix4(), v = new THREE.Vector3();
   eyeMeshes.forEach(function (m) { var g = m.geometry, pa = g.attributes.position; if (!pa || pa.count !== SOLVED.ne || g.userData.solved) return; var sx = 0; for (var j = 0; j < pa.count; j++) sx += pa.getX(j);
@@ -96,6 +98,9 @@ function solvedEyes() {""")
     o = "if (k === 'normal' || k === 'position' || NT.ver[k] === a.version) return;"
     assert s.count(o) == 1, 'sync anchor'
     s = s.replace(o, "if (k === 'normal' || k === 'position' || NT.ver[k] === a.version || (NT.keep && NT.keep[k])) return;")
+    o = "      for (var c = 0; c < sz; c++) dst[o + c] = w0 * src[p0 + c] + w1 * src[p1 + c] + w2 * src[p2 + c]; }\n"
+    assert s.count(o) == 1, 'sync colour anchor'
+    s = s.replace(o, o + "    if (k === 'color' && NT.occ) for (var i = 0; i < n; i++) { dst[i * 3] *= NT.occ[i]; dst[i * 3 + 1] *= NT.occ[i]; dst[i * 3 + 2] *= NT.occ[i]; }      // (cavities the solve added shade themselves)\n")
     # the solved lids meet at the corners along a short upright wall (the re-cut rings), where the page's corner pick,
     # the single most medial and most lateral wet point, lands at the wall's top or bottom by chance: the lower lash
     # line then climbed the wall and its lashes grew into the eye (31% of lash points under the skin, 117 in the ball).
