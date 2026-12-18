@@ -455,13 +455,21 @@ def main():
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--ss', type=int, default=3)
     ap.add_argument('--face', default=None, help='the eye in the creator\'s own face (eye_face.py, a dump-geo.cjs geo.json): its own sheet, catchlight-face.png')
     ap.add_argument('--corner', action='store_true', help='with --face: the inner corner\'s caruncle and plica set into the head\'s pocket (eye_face.Corner): catchlight-corner.png')
+    ap.add_argument('--colour', default=None, help='an iris_colour preset (blue, hazel, brown, dark, ...): the iris from its pigment populations, its relief lit by the window, in place of the creator\'s violet texture')
     ap.add_argument('--loft', action='store_true', help='with --face: the lids rebuilt through the landmarks and lofted into the face (eye_face.Loft): catchlight-loft.png')
     ap.add_argument('--lids', action='store_true', help='the eye in its lids (eye_lids.py): its own sheet, catchlight-lids.png')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
     src = lambda *fs: [sc.src_key(inspect.getsource(f)) for f in fs]
     phys = src(geometry, hit_conic, conic_normal, hit_sphere, refract, fresnel, sstep, Light, through_cornea, limbus_clear)
-    k_caustic = phys + src(caustic); k_view = k_caustic + src(lookup, shade, render) + [AMBIENT, BG, EXTENT]
+    k_caustic = phys + src(caustic); k_view = k_caustic + src(lookup, shade, render) + [AMBIENT, BG, EXTENT, a.colour]      # (the iris preset: a view drawn with one iris is not another's)
     tex = sc.cached(cache, 'iris', [iris_tex.key({'size': 768})], lambda: {k: v for k, v in iris_tex.build({'size': 768}).items() if k in ('albedo', 'half')})
+    if a.colour:      # the pigment-population iris (iris_colour.py) and its relief lit by the window, as iris_eclipse.py --colour --relief
+        import iris_colour
+        tkey = iris_colour.key(a.colour, {'size': 768}); tc = sc.cached(cache, 'iris-' + a.colour, [tkey], lambda: iris_colour.build(a.colour, {'size': 768}))
+        Lw = LIGHTS['window']; Lin = iris_colour.light_in_eye(Lw['dir']); alpha = math.degrees(math.atan(max(Lw['half']) / Lw['dist']))
+        rk = [tkey, alpha, Lin.tolist(), iris_colour.RELIEF_MM, sc.src_key(inspect.getsource(iris_colour.relief))]
+        rel = sc.cached(cache, 'relief-window-' + a.colour, rk, lambda: {'relief': iris_colour.relief(tc['height'], tc['half'], Lin, alpha)})['relief']
+        tex = dict(albedo=tc['albedo'], half=tc['half'], relief=rel)
     win = Light(LIGHTS['window']); lamp_p = dict(LIGHTS['lamp']); lamp_p['L'] = 1.0; lamp_p['L'] = win.irradiance(np.array([[0, 0, 1.0]]))[0] / Light(lamp_p).irradiance(np.array([[0, 0, 1.0]]))[0]
     lights = dict(window=win, lamp=Light(lamp_p))
     rep = dict(geometry=geometry(EYE), creator_geometry=geometry(CURRENT), paraxial=paraxial_check(EYE), lights={}, catchlight={}, pupil={}, caustic={})
