@@ -95,7 +95,10 @@ for _k, (_r, _p) in WAVES.items():
 WAVES['creator_wave_noisy'] = WAVES['creator_wave']
 CURLS['creator_wave_noisy'] = CURLS['creator_wave']
 CURLS_SRC['creator_wave_noisy'] = 'creator wave with its per-section wavelength and phase (SOURCED) and lock noise (EXPERIMENTAL)'
-WAVE_NOISE = dict(amp=0.3, lam=0.15, along=0.3, corr=1.0)
+WAVE_NOISE = dict(amp=0.3, lam=0.15, along=0.3, corr=1.0, length=0.1)
+# 'length' (John 2026-12-18: "change our root noising", for the lock ends): each lock's length x U(1 -/+ length),
+# keyed on its root like the rest of the lock noise, so the ends of a layered, point-cut head fall lock by lock instead
+# of on one line (EXPERIMENTAL: +/- 30 mm on the 300 mm study hair; the curtain's cut still grades the front)
 CASES_WAVE = [(l, w) for w in WAVES for l in ('natural', 'off_base', 'half_off', 'on_base')]
 
 
@@ -171,6 +174,9 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0,
     phase = 2 * np.pi * SC.unit_hash(seed_keys, 22)                       # ringlets curl out of step with each other
 
     Lh = length_of(curl)
+    Ls = np.full(n, float(Lh))
+    if curl.endswith('_noisy') and WAVE_NOISE.get('length', 0) > 0:
+        Ls = Lh * (1 + WAVE_NOISE['length'] * (2 * SC.unit_hash(seed_keys, 36) - 1))
 
     if curl.endswith('_noisy'):
         th = np.arctan2(P[:, 0], -(P[:, 1] - SF.CENTRE[1] / MM))              # (round the head, 0 at the front)
@@ -195,9 +201,10 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0,
     def rest(s):
         if curl in WAVES:
             z = P[:, 2:3] * MM - s * MM                                  # (the depth the hair reaches, hanging)
-            grow = SF.sm(WAVE_Z[0], WAVE_Z[1], z) * SF.sm(Lh, Lh - WAVE_END_MM, s)
+            Lc = Ls[:, None]
+            grow = SF.sm(WAVE_Z[0], WAVE_Z[1], z) * SF.sm(Lc, Lc - WAVE_END_MM, s)
             k = 2 * math.pi / lam[:, None]
-            pre = 1.0 + np.maximum(Lh - s, 0.0) / (TR.EI_HAIR / TR.W_HAIR * k * k)
+            pre = 1.0 + np.maximum(Lc - s, 0.0) / (TR.EI_HAIR / TR.W_HAIR * k * k)
             mod = 1.0 + WAVE_NOISE['along'] * np.clip(along(s), -1.5, 1.5) if curl.endswith('_noisy') else 1.0
             return kap * grow * pre * mod, hand * tau, phase
         grow = np.clip(s / CURL_FROM_MM, 0, 1); grow = grow * grow * (3 - 2 * grow)
@@ -216,7 +223,7 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0,
                           head_k=TR.HEAD_K, seg_s=np.tile(np.arange(M + 1) * seg, n),
                           profile=FILL_PROFILE)
         head = ff
-    out = TR.solve(P, fr, np.full(n, Lh), np.full(n, float(hairs_each)), rad, head=head, rest=rest,
+    out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=head, rest=rest,
                    log=lambda m: print('   ', m, file=sys.stderr))
     rep = dict(out['report'], seconds=round(time.time() - t0, 1), seg_mm=round(TR.SEG_MM, 2), kappa=kap, tau=tau,
                pitch_mm=pitch, lock_radius_mm=float(rad[0]), fill=None if ff is None else ff.report())

@@ -65,6 +65,7 @@ def place(sc, v, frame, size):
     sc.render.resolution_x = int(size * 0.8); sc.render.resolution_y = size; sc.camera.data.sensor_fit = 'VERTICAL'
 
 
+TIP_MM, TIP_R = 15.0, 0.25                  # tips thin over their last 15 mm to a quarter (pony_render TAPER_MM, TAPER_TIP)
 LOCK_FROM_MM, LOCK_FULL_MM = 15.0, 45.0   # EXPERIMENTAL: where the lock gathering starts and is complete (mm along)
 WAVE_WINDOW_MM = 140.0      # the creator wave's mean wavelength (curly_study WAVES): the running mean over it is a
                             # rod's axis, and the rod minus its axis is its wave
@@ -187,7 +188,9 @@ def main():
             bpy.data.objects.remove(ob)
         cu = bpy.data.hair_curves.new('study'); cu.add_curves([NODES] * len(P))
         cu.position_data.foreach_set('vector', (P.reshape(-1, 3) * M).astype(np.float32).ravel())
-        rad = np.repeat(R, NODES).astype(np.float32)
+        seg = np.linalg.norm(np.diff(P, axis=1), axis=2).sum(1) / (NODES - 1)        # each child's node spacing (HH)
+        back = (NODES - 1 - np.arange(NODES))[None] * seg[:, None] / MM               # mm from the tip
+        rad = (R[:, None] * (TIP_R + (1 - TIP_R) * np.clip(back / TIP_MM, 0, 1))).astype(np.float32).ravel()
         if 'radius' in cu.attributes:
             cu.attributes['radius'].data.foreach_set('value', rad)
         else:
