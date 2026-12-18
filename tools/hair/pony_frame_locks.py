@@ -60,7 +60,11 @@ SECTIONS = {
     # front-back swing) is available but off.
     # mirror_from +1: the character's left (+x, the right of the front view, circled by John) is drawn, the right is its
     # reflection
-    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85, mirror_from=1),
+    # patch: John 2026-12-18 "gather from the same part": each wisp is taken from one spot, a disc of PATCH_MM round
+    # the strip's centre (MEASURED: the mean of the strip's scalp samples, on the skin, mirror-true to 0.1 mm),
+    # radius 6 mm (EXPERIMENTAL: a 1/2-inch piece, the small piece a stylist pulls out for a tendril)
+    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85, mirror_from=1,
+                 patch=(0.2874, 0.1290, 0.4185), patch_mm=6.0),
 }
 SECTION = 'temple'
 
@@ -70,11 +74,15 @@ def section_params(name=None):
     return (p['th'] or FLK.TH), (p['z_min'] if p['z_min'] is not None else Z_MIN), (p['depth_mm'] or DEPTH_MM)
 
 
-def in_section(P, bare, name=None):
+def in_section(P, bare, name=None, pad_mm=0.0):
+    sp = SECTIONS[name or SECTION]
+    if sp.get('patch') is not None:
+        c = np.array(sp['patch']); Pm = P.copy(); Pm[:, 0] = np.abs(P[:, 0])      # both sides: |x| against the patch
+        return np.linalg.norm(Pm - c[None], axis=1) < (sp['patch_mm'] + pad_mm) * MM
     th_r, z_min, depth = section_params(name)
     d, _ = cKDTree(bare).query(P)
     th = np.abs(SF.theta(P))
-    return (th >= th_r[0]) & (th <= th_r[1]) & (d < depth * MM) & (P[:, 2] > z_min)
+    return (th >= th_r[0]) & (th <= th_r[1]) & (d < (depth + pad_mm) * MM) & (P[:, 2] > z_min)
 
 
 def lock_roots(head, R):
@@ -131,6 +139,12 @@ def cmd_split(a):
     R = np.array([s[0] for s in S])
     m = lock_roots(a.head, R)
     keep = ~m
+    if SECTIONS[SECTION].get('patch') is not None:
+        # a patch is smaller than the guides' spacing: the locks take their start and length from the guides within
+        # 10 mm of it; only the guides inside it leave the tie
+        import tie_map as TM
+        S_ = TM.stage_skin(a.head)
+        m = in_section(R, S_['P'][~S_['mask'].astype(bool)], pad_mm=10.0)
     os.makedirs(a.out, exist_ok=True)
     out = {k: L[k] for k in L.files}
     out['P'] = np.concatenate([s for s, k in zip(S, keep) if k]); out['n'] = L['n'][keep]
