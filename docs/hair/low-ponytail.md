@@ -537,3 +537,15 @@ The four numbers that shape the declumped lock were set by eye on one render and
 Before they become defaults, ground them: trace the creator's own front locks from the same cameras (per-strand
 wave phase, radius and end lengths), or take measured per-fibre curl spread (Journal of Cosmetic Science curl-radius
 studies) and stylists' point-cutting depth.
+
+### Thickness by width, not by strand count (Face Creator, 2026-12-18)
+
+John: "you don't need to simulate a lot of strands to get the thickness exactly". The rule is stochastic simplification
+(Cook, Halstead, Planck & Ryu, SIGGRAPH 2007; on Ratatouille it dropped 94% of the hairs): keep a random fraction u of
+the hairs and scale each kept hair's area by 1/u, so the hair's total cross-section, and the light it blocks, stay the
+same. Unreal's groom LOD does it by hand (Curve Decimation plus a Thickness Scale "for manually compensating the
+reduction of curves"). For the finished groom (91,102 hairs): keep one hair in three everywhere, wisps included, so
+one u holds for the whole groom (u = 0.333), draw them 1/u wider (`--hairs-per-strand` 0.571 / u = 1.70) and bake
+depth and light as the full groom (`--bake-hairs` 1.143 / u = 3.41). 30,368 strands, built in 3 min; the full 91k
+build did not finish in 10. Not done yet: the paper's contrast correction (fewer, wider strands show more strand-to-
+strand tone variance; scale per-strand tone deviations by sqrt(u) if the page adds any).
