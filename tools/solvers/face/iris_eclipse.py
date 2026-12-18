@@ -384,6 +384,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
     ap.add_argument('--size', type=int, default=480)
+    ap.add_argument('--relief', action='store_true', help='light the iris relief (normals and self-shadow from its height map)')
+    ap.add_argument('--clay', action='store_true', help='a flat grey iris, to judge the relief')
     ap.add_argument('--colour', default=None, help='an iris_colour preset (blue, hazel, brown, ...) instead of the violet texture')
     ap.add_argument('--draft', action='store_true', help='a sixth of the disc samples, softbox and sun, front only: a check under 10 minutes')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
@@ -588,6 +590,11 @@ def views(a, E, G, L, caps, fields, names, srcs, cache, rep):
         tkey = iris_colour.key(a.colour, {'size': 768}); tex = sc.cached(cache, 'iris-' + a.colour, [tkey], lambda: iris_colour.build(a.colour, {'size': 768}))
     else:
         tkey = iris_tex.key({'size': 768}); tex = sc.cached(cache, 'iris', [tkey], lambda: {k: v for k, v in iris_tex.build({'size': 768}).items() if k in ('albedo', 'half')})
+    if a.clay:      # judge the relief's form: a flat grey iris, the pupil kept black
+        alb = tex['albedo']; lum = alb @ np.array([0.2126, 0.7152, 0.0722])
+        tex = dict(tex, albedo=np.where((lum < 0.01)[..., None], alb, np.float32(0.3)).astype(np.float32)); tkey = tkey + '-clay'
+    import iris_colour
+    if a.relief and 'height' not in tex: tex = dict(tex, height=iris_tex.build({'size': 768})['height'].astype(np.float32))
     O = Occluders(E, G, caps)
     win = et.Light(et.LIGHTS['window']); target = win.irradiance(np.array([[0, 0, 1.0]]))[0]
     exposure = 0.8 / (max(E['sclera']) * (target + math.pi * et.AMBIENT) / math.pi)
@@ -600,9 +607,14 @@ def views(a, E, G, L, caps, fields, names, srcs, cache, rep):
         lp['L'] = float(target / lt.irradiance(np.array([[0, 0, 1.0]]))[0]); light = et.Light(lp)
         F = fields[nm]; scale = target / float(KEY[2])
         cm = dict(E=box3(F['iris_lit']) * scale, half=F['half'])
+        tex_l = tex
+        if a.relief:
+            rk = [tkey, s['alpha_deg'], KEY.tolist(), iris_colour.RELIEF_MM, sc.src_key(inspect.getsource(iris_colour.relief))]
+            rel = sc.cached(cache, 'relief-%s' % nm, rk, lambda: {'relief': iris_colour.relief(tex['height'], tex['half'], iris_colour.light_in_eye(KEY), s['alpha_deg'])})['relief']
+            tex_l = dict(tex, relief=rel)
         for vn, yaw in vlist:
-            r = sc.cached(cache, 'view-%s-%s' % (nm, vn.split()[0]), k_view + [E, lp, yaw, a.size, sc.arr_key(cm['E'])],
-                          lambda: et.render(E, light, tex, cm, yaw, a.size, 2, False, O, 17.0, (1.0, -0.5)), keep=2)
+            r = sc.cached(cache, 'view-%s-%s' % (nm, vn.split()[0]), k_view + [E, lp, yaw, a.size, sc.arr_key(cm['E']), sc.arr_key(tex_l['relief']) if 'relief' in tex_l else 0],
+                          lambda: et.render(E, light, tex_l, cm, yaw, a.size, 2, False, O, 17.0, (1.0, -0.5)), keep=2)
             img = et.to8(r['rgb'], exposure); tiles.append(img); labels.append('%s light (%.2g deg), %s' % (nm, s['alpha_deg'], vn))
             if vn == 'front':
                 c = img[int(a.size * 9 / 34):int(a.size * 24 / 34), int(a.size * 8.5 / 34):int(a.size * 23.5 / 34)]

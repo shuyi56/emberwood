@@ -40,17 +40,56 @@ PRESETS = {      # eumelanin, pheomelanin, ring round the pupil, stroma whitenes
     'dark': (3.5, 0.1, 0.5, 0.02)}
 
 
-def mel(me, mp, w, h, crypt):
-    """the layered model per pixel: me, mp, h, crypt are (n, n) arrays; returns (n, n, 3) linear reflectance"""
+def mel(me, mp, w, h, crypt, me_d=None, mp_d=None):
+    """the layered model per pixel: me, mp, h, crypt are (n, n) arrays; returns (n, n, 3) linear reflectance. me_d, mp_d:
+    the stroma's (deep) melanin maps, blurred by the stroma's scatter, against the border layer's sharp me, mp: the
+    ocularists' depth, sharp opaque layers over cloudy ones (Lefohn et al. 2003)"""
+    me_d = me if me_d is None else me_d; mp_d = mp if mp_d is None else mp_d
     lme = np.log(np.clip(me, 0.1, 3.5))
     fa = np.where(lme < math.log(1.5), 0.1 + 0.4 * (lme - math.log(0.1)) / math.log(15), 0.5 + 0.4 * (lme - math.log(1.5)) / math.log(3.5 / 1.5))
     f = mp / (me + mp + 1e-6); out = np.zeros(me.shape + (3,))
     for k, l in enumerate(LAM):
-        tau = me * (l / 500) ** -3.33 + mp * (l / 500) ** -4.75; rm = RmE[k] * (1 - f) + RmP[k] * f
-        TS2 = np.exp(-2 * (1 - fa) * tau * h); TA2 = np.exp(-2 * fa * tau * (1 - CRYPT_ABL * crypt))
+        tau = me * (l / 500) ** -3.33 + mp * (l / 500) ** -4.75; tau_d = me_d * (l / 500) ** -3.33 + mp_d * (l / 500) ** -4.75
+        rm = RmE[k] * (1 - f) + RmP[k] * f
+        TS2 = np.exp(-2 * (1 - fa) * tau_d * h); TA2 = np.exp(-2 * fa * tau * (1 - CRYPT_ABL * crypt))
         Rst = (w + 0.30 * (l / 450) ** -4) * (1 - np.exp(-2 * KS * h)) * TS2 + rm * (1 - TS2)
         out[..., k] = (Rst * TA2 + rm * (1 - TA2)) / NORM
     return out
+
+
+RELIEF_MM = 0.25      # PROVISIONAL: the height map's full range in mm (crypt floor to trabecula crest; the stroma is 0.29 mm
+                      # thick, Kravchenko 2016, and crypts lack the 57 um border layer and part of the stroma; no published depth)
+DEEP_BLUR_MM = 0.08   # PROVISIONAL: how far the stroma's scatter spreads the deep pigment (bounded by its 0.29 mm thickness)
+
+
+def blur(a, sig):
+    """separable Gaussian blur, sig in pixels"""
+    if sig < 0.3: return a
+    R = int(math.ceil(3 * sig)); w = np.exp(-0.5 * (np.arange(-R, R + 1) / sig) ** 2); w /= w.sum()
+    p = np.pad(a, R, mode='edge'); t = sum(w[k] * p[:, k:k + a.shape[1]] for k in range(2 * R + 1))[R:-R]
+    p = np.pad(t, ((R, R), (0, 0)), mode='edge'); return sum(w[k] * p[k:k + a.shape[0]] for k in range(2 * R + 1))
+
+
+def light_in_eye(key, n_aq=1.336):
+    """the key's direction inside the aqueous (toward the light), refracted at the cornea taken as flat over the iris"""
+    k = np.asarray(key, float) / np.linalg.norm(key); t = k[:2] / n_aq; return np.array([t[0], t[1], math.sqrt(max(0.0, 1 - t @ t))])
+
+
+def relief(height, half, L, alpha_deg, amp=RELIEF_MM, reach=0.8):
+    """the iris surface's own shading under a light from direction L (inside the eye), as a factor on the flat iris's
+    irradiance: n.L over the flat n0.L (Lambert on the relief normal, as eye shaders' separate iris normal map), times
+    self-shadow from a horizon march toward the light (Max 1988), softened by the light's angular radius in the eye"""
+    n = height.shape[0]; px = 2 * half / (n - 1); H = height * amp
+    gy, gx = np.gradient(H, px); N = np.stack([-gx, -gy, np.ones_like(H)], -1); N /= np.linalg.norm(N, axis=-1, keepdims=True)
+    lam = np.clip(N @ L, 0, None) / max(L[2], 1e-3)
+    lxy = math.hypot(L[0], L[1]); tan_l = L[2] / max(lxy, 1e-6); ux, uy = L[0] / max(lxy, 1e-6), L[1] / max(lxy, 1e-6)
+    slope = np.full(H.shape, -1e9)
+    for st in range(1, int(reach / px)):
+        dx, dy = int(round(st * ux)), int(round(st * uy)); s = st * px
+        Hs = np.roll(np.roll(H, -dy, 0), -dx, 1); slope = np.maximum(slope, (Hs - H) / s)
+    w = math.tan(math.radians(max(alpha_deg, 0.05)) / 1.336) + 1e-3
+    vis = sstep(-w, w, tan_l - slope)
+    return np.clip(lam * vis, 0, 3).astype(np.float32)
 
 
 def sstep(a, b, x):
@@ -90,9 +129,11 @@ def build(preset='hazel', tex_p=None):
     pat2 = np.clip((iris_tex.value_fbm(n, half, rng, cell=1.1, octaves=2) * 0.5 + 0.5 - 0.5) * 1.8 + 0.5, 0, 1)
     fl = flecks(n, half, p['seed']); ringm = np.minimum(1, L['ring'] * 1.4)
     Em = off * prof * (0.25 + 1.5 * pat) + 0.8 * rim; Pm = off * 1.6 * np.maximum(0, pat2 - 0.35) + fl
-    c = mel(me0 * Em + 0.7 * ring0 * ringm, mp0 * Pm + 0.5 * ring0 * ringm + 0.6 * fl, w, h, crypt) * zc[..., None]
+    me_s = me0 * Em + 0.7 * ring0 * ringm; mp_s = mp0 * Pm + 0.5 * ring0 * ringm + 0.6 * fl
+    sig = DEEP_BLUR_MM / (2 * half / (n - 1))
+    c = mel(me_s, mp_s, w, h, crypt, blur(me_s, sig), blur(mp_s, sig)) * zc[..., None]
     dk = sstep(0.02, 0.25, g)[..., None]      # the pupil and the ruff keep the texture's near-black
-    return dict(albedo=np.clip(c * dk + alb * (1 - dk), 0, 1).astype(np.float32), half=half)
+    return dict(albedo=np.clip(c * dk + alb * (1 - dk), 0, 1).astype(np.float32), half=half, height=b['height'].astype(np.float32))
 
 
 if __name__ == '__main__':      # python3 iris_colour.py OUT.png [preset ...]: flat albedo swatches

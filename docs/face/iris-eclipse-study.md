@@ -286,3 +286,16 @@ Gaps against ours, ranked: (1) the iris relief is not lit: its height feeds the 
 key's direction, so ridges, crypt walls and the collarette get no light side and dark side and no self-shadow;
 (2) all pigment is one layer: no sharp surface layer over a blurred deep one, which is the ocularists' source of depth;
 (3) no parallax between depths as the view turns; (4) brown's hue (needs full spectral sampling).
+
+## 16. Lit relief and two depth layers (2026-12-18)
+
+- Relief (`iris_colour.relief`, used by `iris_eclipse.py --relief` and the page): the height map (0 to 1) as 0.25 mm of
+  relief (PROVISIONAL; stroma 0.29 mm, crypts lack the 57 um ABL and some stroma), its normal lit by the key refracted
+  into the aqueous ([-0.338, 0.413, 0.846] for the window key), as n.L over the flat iris's n0.L (eye shaders' separate
+  iris normal map), times a horizon self-shadow toward the light over 0.8 mm (Max 1988), softened by the light's
+  angular radius inside the eye (alpha / 1.336). It multiplies the key's irradiance only, not the fill.
+- Two depths (`iris_colour.mel(..., me_d, mp_d)`): the border layer takes the sharp pigment maps and the stroma takes
+  the same maps blurred by 0.08 mm (PROVISIONAL, bounded by the stroma's thickness): sharp, fairly opaque layers over
+  cloudy ones, the ocularists' depth (Lefohn et al. 2003).
+- Clay check (`--clay`, flat grey iris): the trabeculae show a lit and a shadowed side under the key, crypts read as
+  recessed; the softbox softens the self-shadow, the sun keeps it crisp.
