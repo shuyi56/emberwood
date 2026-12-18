@@ -36,6 +36,9 @@ EXIT_Z = 0.45            # DRAFT: the cheekbone's height (HH); below it the face
 CLEAR_MM = 2.0           # off the skin as it lies on the temple (low_pony CLEAR_MM 1 plus the lock's own thickness)
 WAVE_R_MM, WAVE_PITCH_MM = 7.0, 110.0   # SOURCED: front_locks round 5 (root_solve.FREE_CURL), John's photo
 COPY_R_MM = 1.5          # DRAFT
+Z_MIN = 0.60             # SOURCED (front_locks: the temple's hairline runs down to z 0.60): below it is the sideburn's
+                         # tongue in front of the ear, which round f10 let out by mistake (10 of 16 guides)
+DEPTH_MM = 15.0          # John 2026-12-18 ("let out the hair"): deeper than front_locks.DEPTH_MM 8 (6 guides at 8 mm)
 STEP_MM = 2.5
 
 
@@ -51,7 +54,7 @@ def lock_roots(head, R):
     bare = S['P'][~S['mask'].astype(bool)]
     d, _ = cKDTree(bare).query(R)
     th = np.abs(SF.theta(R))
-    return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < FLK.DEPTH_MM * MM) & (R[:, 2] > EXIT_Z)
+    return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < DEPTH_MM * MM) & (R[:, 2] > Z_MIN)
 
 
 def cmd_split(a):
