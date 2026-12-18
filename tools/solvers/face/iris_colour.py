@@ -37,10 +37,16 @@ NORM = 0.75 * (1 - math.exp(-2 * KS))
 PRESETS = {      # eumelanin, pheomelanin, ring round the pupil, stroma whiteness (optical depths at 500 nm)
     'blue': (0.16, 0.0, 0.3, 0.05), 'grey': (0.08, 0.0, 0.2, 0.20), 'green': (0.1, 0.4, 0.5, 0.05),
     'hazel': (0.4, 0.28, 1.0, 0.05), 'amber': (0.125, 1.75, 0.4, 0.10), 'brown': (2.4, 0.32, 0.5, 0.10),
-    'dark': (3.5, 0.1, 0.5, 0.02)}
+    'dark': (3.5, 0.1, 0.5, 0.02),
+    # violet: the blue scatter of a nearly unpigmented iris mixed with the red of the stroma's blood (Wikipedia, Eye color:
+    # violet eyes in albinism, red reflection from blood vessels with blue). Fifth number: blood's optical depth at 550 nm
+    # (PROVISIONAL, set for a violet hue)
+    'violet': (0.03, 0.0, 0.1, 0.05, 0.3)}      # (blood 0.3: hue -55, a* 11, b* -16, at normal stroma thickness)
+HB = np.array([0.035, 1.0, 0.77])      # oxyhaemoglobin's absorption at 610, 550, 465 nm relative to 550 (Prahl, OMLC tabulated
+                                       # molar extinction: about 1500, 43000 and 33000 per cm per M)
 
 
-def mel(me, mp, w, h, crypt, me_d=None, mp_d=None):
+def mel(me, mp, w, h, crypt, me_d=None, mp_d=None, blood=0.0):
     """the layered model per pixel: me, mp, h, crypt are (n, n) arrays; returns (n, n, 3) linear reflectance. me_d, mp_d:
     the stroma's (deep) melanin maps, blurred by the stroma's scatter, against the border layer's sharp me, mp: the
     ocularists' depth, sharp opaque layers over cloudy ones (Lefohn et al. 2003)"""
@@ -51,7 +57,7 @@ def mel(me, mp, w, h, crypt, me_d=None, mp_d=None):
     for k, l in enumerate(LAM):
         tau = me * (l / 500) ** -3.33 + mp * (l / 500) ** -4.75; tau_d = me_d * (l / 500) ** -3.33 + mp_d * (l / 500) ** -4.75
         rm = RmE[k] * (1 - f) + RmP[k] * f
-        TS2 = np.exp(-2 * (1 - fa) * tau_d * h); TA2 = np.exp(-2 * fa * tau * (1 - CRYPT_ABL * crypt))
+        TS2 = np.exp(-2 * ((1 - fa) * tau_d + blood * HB[k]) * h); TA2 = np.exp(-2 * fa * tau * (1 - CRYPT_ABL * crypt))
         Rst = (w + 0.30 * (l / 450) ** -4) * (1 - np.exp(-2 * KS * h)) * TS2 + rm * (1 - TS2)
         out[..., k] = (Rst * TA2 + rm * (1 - TA2)) / NORM
     return out
@@ -113,7 +119,7 @@ def key(preset, tex_p=None):
 
 def build(preset='hazel', tex_p=None):
     """albedo (n, n, 3, linear) and half-width, for a preset name or a (me, mp, ring, w) tuple"""
-    me0, mp0, ring0, w = PRESETS[preset] if isinstance(preset, str) else preset
+    pr = PRESETS[preset] if isinstance(preset, str) else preset; me0, mp0, ring0, w = pr[:4]; blood = pr[4] if len(pr) > 4 else 0.0
     p = dict(iris_tex.P, **(tex_p or {})); b = iris_tex.build(p); n = p['size']; half = p['half']; rng = np.random.default_rng(p['seed'] + 977)
     ax = np.linspace(-half, half, n); X, Z = np.meshgrid(ax, ax); r = np.hypot(X, Z); pu, li = p['pupil'], p['limbus']
     alb = b['albedo']; lum = alb @ np.array([0.2126, 0.7152, 0.0722]); L = b['layers']
@@ -131,7 +137,7 @@ def build(preset='hazel', tex_p=None):
     Em = off * prof * (0.25 + 1.5 * pat) + 0.8 * rim; Pm = off * 1.6 * np.maximum(0, pat2 - 0.35) + fl
     me_s = me0 * Em + 0.7 * ring0 * ringm; mp_s = mp0 * Pm + 0.5 * ring0 * ringm + 0.6 * fl
     sig = DEEP_BLUR_MM / (2 * half / (n - 1))
-    c = mel(me_s, mp_s, w, h, crypt, blur(me_s, sig), blur(mp_s, sig)) * zc[..., None]
+    c = mel(me_s, mp_s, w, h, crypt, blur(me_s, sig), blur(mp_s, sig), blood) * zc[..., None]
     dk = sstep(0.02, 0.25, g)[..., None]      # the pupil and the ruff keep the texture's near-black
     return dict(albedo=np.clip(c * dk + alb * (1 - dk), 0, 1).astype(np.float32), half=half, height=b['height'].astype(np.float32))
 
