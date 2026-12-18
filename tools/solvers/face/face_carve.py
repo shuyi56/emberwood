@@ -11,6 +11,8 @@ skin in one region, sized from a measured gap in `tools/gauges/face/face_flows.p
 the gauge and sections can be run after each. The eyeballs never move.
 
 Cuts (CUTS below; every size is flagged with its source):
+  5 fold       the fold between the lower lip and the chin deepened, for the lip-to-chin angle.
+  4 bridge     the bridge faired so the lines down its sides run without kinks.
   3 cheek      the face cut away from the nose: the cheek plane beside it lowered, the cut carried up toward the socket and
                down into the smile line (nose_patch.carve, sized there). The wing and the nostrils are cut after it by
                nose_patch.py, run on this solver's output with NOSE_NO_CARVE=1.
@@ -28,6 +30,16 @@ import stage_cache as sc
 MM = 25.07      # mm per page unit
 
 CUTS = dict(
+    bridge=dict(
+        half=15.0, edge=5.0,      # PROVISIONAL: mm off the midline faired in full, and the width over which the fairing dies away
+        rounds=int(os.environ.get('BRIDGE_N', 0)),      # OFF: 25 and 80 pairs both left the gauge's 4 kinks. They are not on the bridge: they are the
+                         # jog where the brow's line joins the nose's, over the root, by the socket's inner corner (the accepted eye)
+    ),
+    fold=dict(
+        depth=float(os.environ.get('FOLD_MM', 0.6)),      # mm the fold is set back: the lip-to-chin angle is 141.7 against 110 to 140 (Powell and Humphreys as
+                         # quoted in face_flows.py); the depth is the least that brings it under 140 (see carve.json)
+        sy=3.5, sx=13.0,      # PROVISIONAL: mm, the cut's half-height and half-width (the fold is a short trough over the chin's pad)
+    ),
     cheek=dict(sizes='nose_patch.PATCH carve_*', v=5),      # (the depths and the line are flagged and sourced there)
     edge=dict(
         band_in=4.0, band_out=4.0,      # mm inside the 45 degree line and outside the 60 degree line that slide in full
@@ -109,6 +121,32 @@ def edge(V, F, eyes, C):
     return dict(V=V2, rounds=log, moved=int((np.abs(V2 - V).max(1) > 0.05).sum()))
 
 
+def bridge(V, F, lm, C):
+    """the nose's bridge from above the tip to the root relaxed (Taubin's pair of steps, so it keeps its volume), full
+    inside `half` and dying away over `edge`: the dorsal lines down its sides carried kinks from the mesh's own steps"""
+    from scipy.sparse import coo_matrix
+    sm = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
+    y0, y1 = lm['tip'][0] + 5.0, lm['root'][0] + 2.0
+    w = (1 - sm(np.abs(V[:, 0]), C['half'], C['half'] + C['edge'])) * sm(V[:, 1], y0, y0 + 5) * (1 - sm(V[:, 1], y1, y1 + 5)) * (V[:, 2] > lm['root'][1] - 22)
+    used = np.zeros(len(V), bool); used[F.ravel()] = True; w = w * used      # (points no triangle uses have no neighbours: left where they are)
+    free = np.where(w > 0)[0]; E = np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], axis=1), axis=0)
+    A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(len(V), len(V))).tocsr()[free]
+    dg = np.maximum(np.asarray(A.sum(1)).ravel(), 1)[:, None]; V2 = V.copy()
+    for _ in range(C['rounds']):
+        for lam in (0.5, -0.53): V2[free] += lam * w[free, None] * (A @ V2 / dg - V2[free])
+    mv = np.linalg.norm(V2 - V, axis=1)
+    return dict(V=V2, moved=int((mv > 0.05).sum()), max=float(mv.max()), p95=float(np.percentile(mv[free], 95)))
+
+
+def fold(V, F, eyes, C):
+    import face_flows as FF
+    K = FF.K; Vk = V / MM * K; cs = np.array([(lambda E: (E.min(0) + E.max(0)) / 2)(e * K) for e in eyes]); ys, zs, L = FF.landmarks(Vk, F, cs)
+    fy = L['fold'][0] * MM / K; fz = L['fold'][1] * MM / K
+    s = C['depth'] * np.exp(-0.5 * ((V[:, 1] - fy) / C['sy']) ** 2) * np.exp(-0.5 * (V[:, 0] / C['sx']) ** 2) * (V[:, 2] > fz - 25)
+    V2 = V.copy(); V2[:, 2] -= s
+    return dict(V=V2, fold_y=float(fy), moved=int((s > 0.05).sum()), max=float(s.max()))
+
+
 def cheek(V, F, eye_y, C):
     import nose_patch as NP
     sn = NP.profile(V, F, eye_y)['sn2']; R = NP.carve(V, sn, NP.PATCH)
@@ -121,7 +159,7 @@ def main():
     d, V = load(a.geo); F = np.array(d['nt']['f']).reshape(-1, 3); eyes = [np.array(e['v'], float).reshape(-1, 3) for e in d['eyes']]; eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
     key = [str(V.shape), float(V.sum())]; rep = {}
     lm = sc.cached(cache, 'landmarks', [key, sc.fn_key(landmarks), sc.fn_key(midline)], lambda: landmarks(V, eye_y)); rep['landmarks'] = lm
-    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek)
+    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C)), ('bridge', lambda V, lm, C: bridge(V, F, lm, C)), ('fold', lambda V, lm, C: fold(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek, bridge=bridge, fold=fold)
     for n, (name, fn) in enumerate(stages, 1):
         if n > a.upto: break
         R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
