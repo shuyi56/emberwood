@@ -282,6 +282,49 @@ EXPERIMENTAL, image space (`blush-equal-value.png`): the same a\* peak at equal 
 zone and a little richer in the half-tones. On the Face Creator this means a blush tone matched to the skin's value, a
 footprint that stretches along the cheekbone as the slider rises, and the lobe weighted toward the turning planes.
 
+## 8. The upper lip, and the tension between the lips (2026-12-18)
+
+John: "Fix what's wrong with the upper lips, explain how makeup solves that tension between top and bottom". Current
+Warden, close-ups in front, 3/4 and side: `makeup-fields-data/lips-grid.png`. Everything is in
+`/mnt/project-files/makeup-fields/lips/`, including the fixed page `warden-lips.html`.
+
+**What was wrong: a torn seam (geometry).** Section cuts (`lip-seam-cuts-before.png`, `-after.png`): the solved head's
+lips are one closed surface. The upper lip comes down to a knife edge at the stomion, and the triangle row along that
+edge is folded. In every view it showed as torn notches along the upper lip's lower contour. The p95 spread of the
+normals round a vertex in that band was 112 degrees, against 9 for the rest of the lip. Fixed with
+`tools/face-creator/fair-lip-seam.py`: Taubin smoothing (Taubin 1995), weighted to the seam band only. The p95 spread is
+now 50 degrees, the notches are gone, and the median move is 0.03 mm (at most 1.2 mm). The 3D cause is upstream in the
+face solve's re-cut of the mouth, so the face thread has been told.
+
+**The tension: the light splits the lips, and dark lipstick doubles it.** The upper lip faces down, out of the key light.
+The lower lip faces up into it.
+
+| Front, upper minus lower lip | dL* | da* |
+| --- | --- | --- |
+| bare | -5.0 | +2.0 |
+| her lipstick (#6e2438 at 0.85), before | -9.7 | +4.5 |
+| her lipstick, balanced (`apply-lip-balance.py`) | -5.1 | +6.6 |
+
+A dark pigment takes away the light that scatters through the lip and fills its shaded side, so the shaded upper lip
+falls further than the lit lower one. The film alone doubles the split, and the upper lip reads as a dark band over a
+lit pillow.
+
+How makeup solves it (the lip contour): **lighter in the centre of both lips, deeper at the outer corners and the
+outline** (Charlotte Tilbury, "How to lip contour"). For a heavy lower lip, **line the top lip just above its natural
+line and put highlighter on the Cupid's bow to add light and size to the top lip** (Butterfield, in ipsy's "Lip
+shapes"). The pigment does the opposite of the light: it lifts the shaded upper lip's centre and deepens the corners,
+so the two lips read as one rounded shape, and the value step at the mouth is the lip's contrast with the skin (Jones
+2015), not a step between the lips.
+
+`apply-lip-balance.py` (EXPERIMENTAL): under the lipstick only 35 % of the lip's own paint variation shows through (an
+opaque film). The film is lifted in the centre of the upper lip (x 1.45) and the lower (x 1.12), and deepened 15 % at
+the outer corners. The upper-to-lower split goes back to the bare lips' -5.1. Its cost is that the upper lip is now
++6.6 a* redder than the lower, because lightening a deep wine raises its chroma. A small step in the lift's
+saturation would fix it, if John wants the tone matched as well as the value. Lip contrast with the skin stays high
+(0.231 against 0.259), so the makeup's purpose at the mouth is kept.
+
+Not changed: the upper lip in profile is a thin, upturned sliver. That is the solved head's shape, for the face thread.
+
 ## Run
 
 ```
