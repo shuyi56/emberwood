@@ -64,10 +64,16 @@ P = dict(
                                                 # back on. A crypt has no anterior border layer, so the darker deep stroma
                                                 # shows (Remington); the darkness is PROVISIONAL. Furrows: Edwards 2016
                                                 # grades them by arc, and they rarely run past one quadrant
-    inner_veil=0.12,                            # the pupillary zone keeps the Warden's palette (palest at the pupil): the
-                                                # old whitened crests there gave it a pale lavender, so the rebuild lays the
-                                                # same white as an even veil, no streaks (John 2026-12-18, "color is wrong
-                                                # now"). The share is set to match the old texture's ring means
+    inner_veil=0.0,                             # (an even pale veil over the pupillary zone; off since John 2026-12-18,
+                                                # "inner section should feel darker")
+    ring_dark=0.6, ring_tint=[96, 62, 120],    # the peripupillary pigmented ring (Larsson et al. 2011, Hum Mol Genet 20,
+                                                # PMC3155193: "the amount of melanin that surrounds the pupil", rated absent,
+                                                # uneven over 18-348 deg, or even over 348 deg; 91 % of green and hazel eyes
+                                                # have one; Liu et al. 2010 PLoS Genet: an inner brown ring round the pupil).
+                                                # It fills the pupillary zone out to the collarette, where the ABL is
+                                                # thickest (Remington). PROVISIONAL: its darkness and its tint (sRGB, a
+                                                # deeper violet for the Warden)
+    ring_cover=0.8,                             # PROVISIONAL: how much of the circle the ring covers (1 = even)
     fibre_amp=0.12,                             # stroma strand contrast: render 474 measured 2.7 to 5 % round the iris, 476 6 to 10 %
     white_amt=0.55, white_in=0.0,               # PROVISIONAL: how white a trabecula's crest turns in the ciliary zone, and the
                                                 # share of that in the pupillary zone. Radial collagen trabeculae show in
@@ -253,6 +259,10 @@ def build(p=None, palette=None):
     W = srgb_to_lin(np.array(p['white_tone']) / 255.0)
     a = np.clip(p['white_amt'] * white, 0, 0.9)[..., None]; c = c * (1 - a) + W[None, None] * a      # the white fibres
     v = (p['inner_veil'] * inner)[..., None]; c = c * (1 - v) + W[None, None] * v                 # the pupillary zone's even pale veil
+    cover = sstep(-0.25, 0.25, periodic_fbm(th, rng, octaves=3, base=2) + 2 * p['ring_cover'] - 1)      # an uneven ring: gaps round the circle
+    ring = (inner * cover * (0.75 + 0.25 * np.clip(fold, -2, 2) / 2))[..., None]                 # (Schwalbe's folds streak it, faintly)
+    RT = srgb_to_lin(np.array(p['ring_tint']) / 255.0)
+    c = c * (1 - p['ring_dark'] * ring) + RT[None, None] * (p['ring_dark'] * 0.35) * ring          # darker and toward the ring's own pigment
     c = c * (1 - p['furrow_dark'] * furrow[..., None]) + pal[0][None, None] * p['furrow_dark'] * furrow[..., None]
     c = c * (1 - p['crypt_dark'] * crypt[..., None]) + (pal[0] * 0.3)[None, None] * p['crypt_dark'] * crypt[..., None]
     c = c * (1 - p['fleck_dark'] * fleck[..., None]) + np.array([0.09, 0.05, 0.03])[None, None] * p['fleck_dark'] * fleck[..., None]

@@ -208,3 +208,18 @@ The texture rebuild of the same day (iris_tex): white trabeculae only in the cil
 under the thick ABL), the collarette a 0.6 mm ridge 1.5 mm from the pupil (Remington), crypts per Edwards et al. 2016
 grade 3, strands parting round crypts, and an even pale veil in the pupillary zone (inner_veil 0.12, matched to the
 previous texture's ring means so the Warden's violet ramp is kept).
+
+## 11. The colour zones of one iris (2026-12-18)
+
+From the pupil out (Remington; Larsson et al. 2011 Hum Mol Genet 20, PMC3155193; Liu et al. 2010 PLoS Genet;
+Edwards et al. 2016; Wikipedia, Limbal ring):
+1. pupillary ruff: the black-brown pigment epithelium rolling over the margin, scalloped.
+2. pupillary zone, out to the collarette: the thickest border layer, so the most pigment. Often a separate pigmented
+   ring (amber or brown in blue and green eyes: central heterochromia), even (over 348 deg) or uneven (18 to 348 deg);
+   91 % of green and hazel eyes have it. Built as `ring_dark` 0.6 (PROVISIONAL, set by John's "inner section should
+   feel darker": the cornea's caustic lights the centre 1.3x the mid zone, so a weaker ring read as lighter).
+3. collarette: a lighter ridge, the iris's thickest part.
+4. ciliary zone: the base colour; pale trabeculae, darker crypts and furrows.
+5. root: darker again (the border layer thickens).
+6. limbal ring: a dark band where the iris meets the sclera, narrower when the pupil is large; more prominent in youth.
+7. pigment spots: naevi and freckles on the border layer (about half of Europeans have some).
