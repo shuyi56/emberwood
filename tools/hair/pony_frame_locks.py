@@ -241,7 +241,11 @@ END_SPLIT = (0.6, 1.0, 0.6)   # EXPERIMENTAL: the split runs from 60% of the len
 END_SPREAD_MM = 5.0       # EXPERIMENTAL: the points' distance from the lock's line at the tip
 
 
-END_FAN = (0.5, 0.9)      # EXPERIMENTAL: the lower half of the drop; up to 0.9 rad (about 6 mm at the 7 mm radius)
+END_FAN = (0.5, 0.0)      # fan off: rejected by John 2026-12-18 ("this is worse", rq log); 0.9 rad fanned the tips
+
+
+BACK_SIDE_TWIST = 1.6    # EXPERIMENTAL (John's "more side twist", value by eye): the back wisp's side-to-side swing
+                         # (out from the neck) at 1.6x its front-back swing, an elliptical helix
 
 
 def gather(laid, G, group=None):
@@ -372,7 +376,12 @@ def cmd_hair(a):
         ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0 + END_FAN[1] * (2 * hp - 1) * tf
         out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
         fb = 0.0 if sp.get('wave_plane') == 'x' else 1.0       # front-back swing of the helix (off: a planar wave)
-        X = X + amp[:, None] * (np.cos(ang)[:, None] * out + fb * ysgn * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
+        xs = 1.0
+        if sp.get('patch') is not None:
+            pk_ = patch_of(r[None], sp, 10.0)[0]
+            if pk_ >= 0 and not (sp.get('ahead') and sp['ahead'][pk_]):
+                xs = BACK_SIDE_TWIST          # John 2026-12-18 "give the back lock more side twist"
+        X = X + amp[:, None] * (xs * np.cos(ang)[:, None] * out + fb * ysgn * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
         X[:, 0] += np.sign(r[0]) * WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)   # (axis clear of the cheek)
         out_P.append(X); out_n.append(len(X))
     if sp.get('mirror_from'):
