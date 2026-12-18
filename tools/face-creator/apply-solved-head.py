@@ -10,8 +10,9 @@ retopologized head from its blend shapes (apply-new-topology.py, 52,896 points) 
 
 Here the new-topology machinery carries it. The baked head replaces the new mesh's rest shape (NT.v0, no blend shapes,
 so the sliders do not move it: it is the Warden's solve), its triangles replace the index, and every baked point is
-bound to the old head's surface (the nearest point on the old head's triangles: a triangle and two barycentric
-weights), so the skin shader's per-vertex layers (uv, paint, light bake, masks) are carried onto it the way they are
+bound to the old head's surface as the page binds its new topology: the solve kept the page's points in order and
+added the eye's re-cut rings after them, so the kept points keep the page's own binding and the added ones take their
+nearest kept point's, so the skin shader's per-vertex layers (uv, paint, light bake, masks) are carried onto it the way they are
 carried onto the new topology. The eyeballs take the baked positions (same vertex order, matched by side).
 
 Not carried yet (a later step): the lashes and brows still grow on the old head's surface (strandSurface(head)), and
@@ -37,12 +38,20 @@ def bind(P, V, F):
     return t.astype(np.uint32), np.c_[bc[:, 1], bc[:, 2]].astype(np.float32), d
 
 
-def main(page, solved, dump, out):
+def main(page, solved, dump, out, nt_table='tools/face-creator/blender-head/new_topology_shapes.json'):
     S = json.load(open(solved)); D = json.load(open(dump))
     V = np.array(S['nt']['v'], np.float32).reshape(-1, 3); Fi = np.array(S['nt']['f'], np.uint32)
     OV = np.array(D['head']['v'], float).reshape(-1, 3); OF = np.array(D['head']['f'], np.int64).reshape(-1, 3)
-    t, w, d = bind(V.astype(float), OV, OF)
-    print('solved head', len(V), 'points', len(Fi) // 3, 'triangles; bound to the old head', len(OF), 'triangles: distance median %.4f, p95 %.4f, max %.4f page units' % (np.median(d), np.percentile(d, 95), d.max()))
+    # the solve kept the new topology's points in order (its first n points are the page's own, moved) and added the
+    # eye's re-cut rings after them. The page's own points keep the page's own binding, so each layer (the lip red, the
+    # light bake) moves with its point: a nearest-point binding left the lip paint where the lips used to be (John,
+    # "Mouth is messed up"). The added points take the binding of the nearest kept point.
+    NTJ = json.load(open(nt_table)); n = NTJ['n']; dec = lambda k, T: np.frombuffer(base64.b64decode(NTJ[k]), T)
+    t = np.zeros(len(V), np.uint32); w = np.zeros((len(V), 2), np.float32)
+    t[:n] = dec('f', '<u4'); w[:n] = dec('w', '<f4').reshape(-1, 2)
+    from scipy.spatial import cKDTree
+    dd, k = cKDTree(V[:n]).query(V[n:]); t[n:] = t[k]; w[n:] = w[k]
+    print('solved head', len(V), 'points', len(Fi) // 3, 'triangles:', n, 'keep the page binding;', len(V) - n, 'added points take their nearest kept point (median %.2f, max %.2f mm away)' % (np.median(dd) * 25.07, dd.max() * 25.07))
     eyes = [np.array(e['v'], np.float32).reshape(-1, 3) for e in S['eyes']]
     eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
     J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
