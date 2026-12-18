@@ -56,6 +56,8 @@ over 2% (raise the length passes), a section that lies as a rope (fill_rest too 
 
 Constants are DRAFT unless cited: hair 70 um across (Robbins, Chemical and Physical Behavior of Human Hair, ch. 9).
 """
+import os
+
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -128,8 +130,10 @@ def _lengths(X, n, seg, pin=2, newton=2, final=True, w=None):
 
 def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravity=0.05, bend=0.6, bend_tip=0.1,
           clear=0.012, friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4,
-          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, log=None, final_lengths=0, cohere=None):
-    """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is)."""
+          mm=1.0 / 219.0, tol_mm=0.05, hold=None, comb=None, stick=0.05, styled=None, floor=None, log=None, final_lengths=0, cohere=None,
+          backend=None):
+    """See the module's docstring. Lengths are in the caller's units (mm: how many of them one mm is).
+    backend: 'python' (this loop, the reference) or 'rust' (rods_rs/, the same passes compiled); None: BACKEND."""
     X = np.array(X0, float); S, N, _ = X.shape
     n = np.asarray(n, int)
     live = np.arange(N)[None] < n[:, None]                              # [S, N]
@@ -154,7 +158,12 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
         base = fill_of(np.asarray(under[0], float), np.asarray(under[1], float))
     ff = dict(lo=lo, voxel=fill_voxel); push = np.zeros_like(X); moved = 0.0
     restc = None if cohere is None else (np.array(rest if rest is not None else X0, float))
-    for it in range(int(passes)):
+    it = -1; bk = _backend(backend)
+    if bk == 'rust':
+        X, it, moved, rep = _solve_rust(X0, n, sdf, seg, hairs, under, R2, kb, styled, comb, hold, floor, cohere, restc,
+                                        passes, gravity, clear, friction, damp, fill_rest, fill_voxel, fill_push,
+                                        fill_every, mm, tol_mm, stick)
+    for it in (range(int(passes)) if bk == 'python' else ()):          # (the reference loop)
         Xo = X.copy()
         X = X + damp * V
         X[..., 2] -= gravity * seg * live
@@ -240,3 +249,52 @@ def solve(X0, n, sdf, seg, hairs=None, rest=None, under=None, passes=1500, gravi
     if log:
         log('hang_rods %s' % rep)
     return X, rep
+
+
+# The backend (2026-12-18, "Speed up hair solvers with Rust"): the same passes compiled in Rust (rods_rs/, built with
+# maturin into the `hair_rods` module), strands on all cores. HAIR_RODS_BACKEND=python|rust|auto picks it when the
+# caller does not (clamped_rods reads the same switch); auto takes Rust when the module is installed. The Python loop
+# stays the reference: rods_rs/check.py runs both on the same inputs (docs/hair/rust-solvers.md).
+BACKEND = os.environ.get('HAIR_RODS_BACKEND', 'auto')
+
+
+def _backend(b=None):
+    b = b or BACKEND
+    if b == 'auto':
+        try:
+            import hair_rods  # noqa: F401
+            return 'rust'
+        except ImportError:
+            return 'python'
+    if b not in ('python', 'rust'):
+        raise ValueError('backend: python, rust or auto, not %r' % b)
+    return b
+
+
+def _solve_rust(X0, n, sdf, seg, hairs, under, R2, kb, styled, comb, hold, floor, cohere, restc, passes, gravity, clear,
+                friction, damp, fill_rest, fill_voxel, fill_push, fill_every, mm, tol_mm, stick):
+    """solve's loop in Rust (hair_rods.solve_chain). Returns X, the last pass's index, moved_mm and the report so far."""
+    import hair_rods
+    X0 = np.ascontiguousarray(X0, float); S, N, _ = X0.shape
+    c64 = lambda a: np.ascontiguousarray(a, float)
+    up = np.zeros((0, 3)) if under is None else c64(under[0])
+    uw = np.zeros(0) if under is None else c64(under[1])
+    st_t = st_w = None
+    if styled is not None:
+        st_t = c64(np.broadcast_to(np.asarray(styled[0], float), X0.shape)); st_w = c64(np.broadcast_to(np.asarray(styled[1], float), (S, N)))
+    cb = None
+    if comb is not None:
+        nrm, off = (None, 0.0) if len(comb) <= 4 else ([float(v) for v in comb[4][0]], float(comb[4][1]))
+        cb = (c64(np.broadcast_to(comb[0], (S, 3))), float(comb[1]), int(comb[2]), float(comb[3]), nrm, off)
+    hd = None if hold is None else (np.asarray(hold[0], np.int64), c64(np.broadcast_to(hold[1], (S, 3))), int(hold[2]))
+    fl = None if floor is None else (c64(np.broadcast_to(floor[0], (S, N))), float(floor[1]))
+    co = None if cohere is None else (np.asarray(cohere[0], np.int64), c64(np.broadcast_to(cohere[1], (S, N))), c64(restc))
+    out, it1, moved, fmax, t_fill, t_str = hair_rods.solve_chain(
+        X0, np.asarray(n, np.int64), np.ascontiguousarray(sdf['d'], np.float32), [float(v) for v in sdf['lo']],
+        float(sdf['voxel']), c64(hairs), up, uw, st_t, st_w, float(seg), int(passes), float(gravity), float(clear),
+        float(friction), float(damp), float(fill_rest or 0.0), float(fill_voxel), float(fill_push), int(fill_every),
+        float(mm), float(tol_mm), float(stick), c64(kb[..., 0]), None if R2 is None else c64(0.5 * R2), cb, hd, fl, co)
+    rep = {'backend': 'rust', 'seconds_fill': round(t_fill, 2), 'seconds_strands': round(t_str, 2)}
+    if fmax is not None:
+        rep['fill_max'] = fmax
+    return out, it1 - 1, moved, rep

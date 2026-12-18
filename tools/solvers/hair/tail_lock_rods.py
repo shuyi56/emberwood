@@ -32,8 +32,13 @@ Natural curl: helix radius 12 mm, pitch 100 mm (DRAFT, read off the reference ph
 Trouble looks like: report['residual_mm'] over 0.5 (not converged: raise ITERS), 'min_gap_ratio' under 0.5 (locks
 inside each other: raise CONTACT_K), 'rank_swaps' high (locks crossed round the axis).
 """
+import os
+import sys
+
 import numpy as np
 from scipy.spatial import cKDTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 E_GPA, RHO, DIAM_MM = 3.9, 1.3e-6, 0.07                 # kg/mm3
 EI_HAIR = E_GPA * 1e3 * np.pi * (DIAM_MM / 2) ** 4 / 4   # N mm2 (GPa = 1e3 N/mm2)
@@ -71,11 +76,15 @@ def _build(x0, R0, W, l):
 
 
 def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL_R_MM, CURL_PITCH_MM), log=None, squeeze=1.0, squeeze_mm=45.0,
-          rest=None):
+          rest=None, force=None, backend=None):
     """roots (n, 3) mm; frames (n, 3, 3) columns d1, d2, t at the tie; lengths (n,) mm; n_hairs (n,); radius (n,) mm,
     a lock's radius at the tie; head: f(points mm) -> (depth inside mm, outward normal) or None.
     rest: optional per-lock natural curl in place of `curl` (loose wavy hair, wavy_flow.py): a function
-    f(s (n, M) mm along each lock) -> (k0 (n, M) rest curvature per mm, tau0 (n,) signed rad per mm, phi (n,) rad)."""
+    f(s (n, M) mm along each lock) -> (k0 (n, M) rest curvature per mm, tau0 (n,) signed rad per mm, phi (n,) rad).
+    force: optional f(X (n, M+1, 3) mm, iteration) -> extra force (n, M+1, 3) N, added each iteration after the head's
+    push (a field the caller builds, such as a fill of the hair the locks stand for).
+    backend: 'python' (this loop, the reference) or 'rust' (rods_rs, hair_rods.lock_solve); None: hang_rods' switch,
+    HAIR_RODS_BACKEND (auto: Rust when built)."""
     rng = np.random.default_rng(seed)
     n = len(roots)
     M = int(np.ceil(lengths.max() / SEG_MM))
@@ -113,8 +122,31 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     alpha = (RELAX * kel / (kel + 0.5 * w[:, None] * below ** 2 + 0.3 * CONTACT_K * below ** 2))[:, :, None]
     X, Rs = _build(roots, frames, W, l)
     lock_of = np.repeat(np.arange(n), M + 1)
-    res = 0.0
-    for it in range(ITERS):
+    res = 0.0; eq = 0.0
+    import hang_rods as _HR
+    bk = _HR._backend(backend)
+    if bk == 'rust':
+        import hair_rods
+        radf = rad.reshape(-1)
+
+        def extra(Xc, it):
+            if head is None and force is None:
+                return None
+            F = np.zeros((n, M + 1, 3))
+            if head is not None:
+                dep, nrm = head(Xc.reshape(-1, 3), radf)
+                F += (HEAD_K * np.maximum(dep, 0))[:, None].reshape(n, M + 1, 1) * nrm.reshape(n, M + 1, 3)
+            if force is not None:
+                F += force(Xc, it)
+            F[:, 0] = 0
+            return F
+        X, Rs, W, res, eq = hair_rods.lock_solve(
+            np.ascontiguousarray(roots, float), np.ascontiguousarray(frames, float), np.ascontiguousarray(l, float),
+            np.ascontiguousarray(EI, float), np.ascontiguousarray(w, float), np.ascontiguousarray(K0, float),
+            np.ascontiguousarray(rad, float), np.ascontiguousarray(alpha[..., 0], float), int(ITERS), int(RAMP),
+            float(STEP_MAX), float(CONTACT_K), float(GJ_OVER_EI), [float(v) for v in G_DIR],
+            extra if (head is not None or force is not None) else None)
+    for it in (range(ITERS) if bk == 'python' else ()):                # (the reference loop)
         lam = min(1.0, (it + 1) / RAMP)
         F = np.zeros((n, M + 1, 3))
         F[:, 1:] += lam * (w * l)[:, None, None] * G_DIR
@@ -132,6 +164,8 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
         if head is not None:
             dep, nrm = head(flat, rad.reshape(-1))
             F += (HEAD_K * np.maximum(dep, 0))[:, None].reshape(n, M + 1, 1) * nrm.reshape(n, M + 1, 3)
+        if force is not None:
+            F += force(X, it)
         F[:, 0] = 0
         # the moment at node i (the joint at X_i, i = 0..M-1) of the forces on the nodes below it
         S0 = np.cumsum(F[:, ::-1], 1)[:, ::-1]                              # sum_{j>=i} F_j
