@@ -469,6 +469,26 @@ natural curvature under gravity); Bergou et al. 2008, Discrete Elastic Rods (the
 1.3 g/cm3, 70 um (Robbins ch. 9). DRAFT: GJ/EI 0.7, the curl (radius 12 mm, pitch 100 mm, off the reference photo),
 contact stiffness, lock packing 0.1.
 
+### Brow place: `face/brow_place.py`
+
+**Purpose.** Solves the Face Creator's brow table (`BROWT`, the brow's middle line along it) on the head under the
+faces: the brow's lower edge 0.75 mm over the orbital margin at the head, rising on a quarter sine to the apex (2/3 of
+the way from the lateral limbus to the lateral canthus), falling on a quarter cosine to a tail end 1.5 mm over the head.
+Each node moves by its measured miss, carried from skull millimetres into the page's own frame through the brow
+frame's grid on the skin. `tools/face-creator/apply-brow-bone.py` puts the table (and the real-length, flush hairs) into
+the page; it is the last step of `build_page.sh`.
+
+**Run.** After `brow_bone.py` (gauges README):
+
+```bash
+python3 tools/solvers/face/brow_place.py out/bone.json out/current-brow_geo.json face-creator.html tools/face-creator/blender-head/brow_bone.json
+python3 tools/face-creator/apply-brow-bone.py tools/face-creator/face-creator.html
+```
+
+Re-run when the head under the faces changes: the table is a measurement of one head. Converges in two passes (the
+second corrects the first's measured miss); stop there.
+
+**Grounded in.** Kashkouli et al. 2017 (PMC5587258). Numbers and conflicts: `docs/faces/brow-study.md`.
 ## Faces
 
 ### Lid seat: `face/lid_seat.py`, `tools/face-creator/apply-lid-seat.py` (EXPERIMENTAL preview)
