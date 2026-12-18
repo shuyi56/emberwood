@@ -208,7 +208,7 @@ fn relength(x: &Bound<'_, numpy::PyArray2<f64>>, p: PyReadonlyArray2<'_, f64>, n
 /// step_max, contact_k, gj_over_ei, g_dir [3], extra=None) -> (X [n,m+1,3], R [n,m,3,3], W [n,m,3], residual, imbalance)
 /// extra(X [n,m+1,3], it) -> forces [n,m+1,3] or None, called once per iteration (the head's push, a fill field).
 #[pyfunction]
-#[pyo3(signature = (roots, frames, l, ei, w, k0, rad, alpha, iters, ramp, step_max, contact_k, gj_over_ei, g_dir, extra=None))]
+#[pyo3(signature = (roots, frames, l, ei, w, k0, rad, alpha, iters, ramp, step_max, contact_k, gj_over_ei, g_dir, extra=None, head=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn lock_solve<'py>(
     py: Python<'py>,
@@ -227,6 +227,7 @@ fn lock_solve<'py>(
     gj_over_ei: f64,
     g_dir: [f64; 3],
     extra: Option<Bound<'py, PyAny>>,
+    head: Option<(PyReadonlyArray3<'py, f32>, [f64; 3], f64, f64, f64, f64)>,
 ) -> PyResult<(Bound<'py, PyArray3<f64>>, Bound<'py, numpy::PyArray4<f64>>, Bound<'py, PyArray3<f64>>, f64, f64)> {
     let n = roots.as_array().shape()[0];
     let m = k0.as_array().shape()[1];
@@ -234,7 +235,17 @@ fn lock_solve<'py>(
         owned(&roots.as_array()), owned(&frames.as_array()), l.as_array().to_vec(), ei.as_array().to_vec(),
         w.as_array().to_vec(), owned(&k0.as_array()), owned(&rad.as_array()), owned(&alpha.as_array()),
     );
-    let pb = crate::locks::LockProblem { n, m, roots: &rv, frames: &fv, l: &lv, ei: &ev, w: &wv, k0: &kv, rad: &radv, alpha: &av };
+    let hfield = head.as_ref().map(|(d, lo, vox, _, _, _)| {
+        let ds = d.as_array().shape().to_vec();
+        Field32::new(d.as_array().as_standard_layout().into_owned().into_raw_vec_and_offset().0, [ds[0], ds[1], ds[2]], *lo, *vox)
+    });
+    let pb = crate::locks::LockProblem {
+        n, m, roots: &rv, frames: &fv, l: &lv, ei: &ev, w: &wv, k0: &kv, rad: &radv, alpha: &av,
+        head: match (&hfield, &head) {
+            (Some(f), Some((_, _, _, mpu, clear, hk))) => Some((f, *mpu, *clear, *hk)),
+            _ => None,
+        },
+    };
     let pr = crate::locks::LockParams { iters, ramp, step_max, contact_k, gj_over_ei, g_dir };
     let mut err: Option<PyErr> = None;
     let out = match extra {
