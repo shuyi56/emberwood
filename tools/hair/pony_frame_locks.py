@@ -282,6 +282,9 @@ def cmd_hair(a):
         sel = np.sort(np.concatenate([g[:nmin] for g in groups]))
         roots, jit = roots[sel], jit[sel]
     tree = cKDTree(R)
+    import tie_map as TM
+    S_ = TM.stage_skin(a.head); mask_s = S_['mask'].astype(bool)
+    scalp_tree = cKDTree(S_['P']); bare_tree = cKDTree(S_['P'][~mask_s])
     out_P, out_n, laid = [], [], []
     for c, (r, jj) in enumerate(zip(roots, jit)):
         u = SF.unit((r - SF.CENTRE)[None])[0]
@@ -304,6 +307,15 @@ def cmd_hair(a):
             g0 = None
         X, kx = lay(surf, r, Lc, g0, AHEAD_CLEAR_MM if ahead else None)
         if ahead:
+            # under the tied hair it lies AHEAD_CLEAR_MM off the skin; past the hairline it lifts to CLEAR_MM over
+            # 3 mm, or the skin mesh covers it (f17: the wisp vanished between the hairline and the ear's middle)
+            db, _ = bare_tree.query(X[:kx + 1])
+            onb = scalp_tree.query(X[:kx + 1])[1]
+            sd = np.where(mask_s[onb], -db, db) / MM            # signed: + past the hairline on bare skin
+            lift = np.clip((sd + 1.0) / 3.0, 0, 1)
+            Ux = SF.unit(X[:kx + 1] - SF.CENTRE)
+            X[:kx + 1] += Ux * ((CLEAR_MM - AHEAD_CLEAR_MM) * MM * lift)[:, None]
+            X[kx + 1:] += Ux[-1] * (CLEAR_MM - AHEAD_CLEAR_MM) * MM * lift[-1]
             X[:, 1] = np.minimum(X[:, 1], r[1])
             # John 2026-12-18 "push the front wisp back slightly": the fall eases back AHEAD_BACK_MM over the first
             # 20 mm of drop, the root stays on the hairline
