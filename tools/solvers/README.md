@@ -742,6 +742,64 @@ valley, as the first two beds did); a plateau in the from-above panel; a margin 
 **Grounded in.** Norms in `docs/faces/eye-shape.md` section 2 (fissure, MRD1, MRD2, corner tilt, margin, crease); the
 outer corner's depth from `docs/face/eye-socket-seating.md`. PROVISIONAL numbers are marked in `LID`.
 
+### The iris's shading as an eclipse: `face/iris_eclipse.py`
+
+**What it is for.** The shadow of the upper lid and lashes on the iris, solved as an eclipse: a light of finite size
+(a disc with limb darkening) and the occluders make a 3D field of umbra, penumbra and antumbra, and the iris's shading
+is that field sampled on the iris through the cornea. V(p) is the share of the light's disc a point sees. Solved with no
+noise: the disc is cut into K stratified directions, and each direction's regular beam of rays is traced through the
+lids (`eye_lids.py`), 2250 lash segments (`build_lashes`, exact capsule tests binned in the beam's plane) and the
+cornea (`eye_trace.py`) to the iris. The cornea's focusing (E) is kept apart from the shadow (V = lit / all).
+
+**In and out.** No input files: lights in `SOURCES`, lashes in `LASH`, each number with its source. Out:
+`eclipse-field-cuts.png` (the field in 3D, sagittal cuts, the contour sheet), `eclipse-iris-maps.png` (V on the iris,
+lid alone and with lashes), `eclipse-profiles.png` (V up the pupil column against the creator's ramp and the reference
+photo), `eclipse-sky.png` (the light's disc as three iris points see it: the eclipse itself), `eclipse-views.png`
+(clay, the traced eye lit by the field, with the creator's ramp as the before), `iris_eclipse.json` (the fits).
+
+**Run.** `python3 tools/solvers/face/iris_eclipse.py OUT [--cache DIR] [--quick]`. Stages: lashes (0 s), the beams per
+light (point 3 s, sun 50 s, lamp 127 s, softbox 262 s), the fits (2 s), each view (16 to 22 s). First run 11 min 17 s,
+a second run (sheets only) about 4 min (the sky sheet is not cached). `--quick` runs the softbox and the sun.
+
+**Trouble looks like.** The point light's V not a step at the lid's edge (a beam or bin fault); `rms` of a column's fit
+over 0.07; the 3D cuts' shadow not starting at the lid's tip; speckle in V (the beams' lattice against the bins: the
+sheets pool 3 x 3 bins).
+
+**Use it when.** Anything about the light on the iris under the lids: the lid's shadow band, lash shadows, how the
+band changes with the light's size; and before giving the creator's iris a lid shadow.
+
+**Grounded in.** Meeus 1989 (eclipse geometry); Fernando 2005, Percentage-Closer Soft Shadows (the same similar
+triangles); the linear limb-darkening law (Wikipedia, Limb darkening); lashes: Na et al. 2006, Patel et al.
+(StatPearls), Thibaut et al. 2009, Amador et al. 2015. Study: `docs/face/iris-eclipse-study.md`.
+
+### Iris generator: `face/iris_gen.py`
+
+**What it is for.** Making a lit iris from a few numbers, without the eye built: the albedo of `blender/face/iris_tex.py`
+(seeded noise) times (the cornea's gain x the eclipse V x the lash band + the room's fill). Closed form for a light of a
+few degrees (the lid's solved shadow line, the penumbra's half-width a x W(x), the eclipse law F_u, the lash band's
+mean transmittance and streaks); table form for any size (the solved V blended over the log of the light's size).
+
+**In and out.** `--beams DIR` builds `iris_v_table.npz` once from `iris_eclipse.py`'s cache (V per light, the lid
+alone, the cornea's gain, the shadow line every 0.25 mm, the streaks' direction from the sun's solve); after that
+`--table FILE` is enough. `--params FILE.json` overrides `PARAMS` (`"tex": {"seed": 3}` for another iris). Out:
+`iris-gen.png` (solved, generated, difference per light; the painted ramp; 10 degrees from table and closed form),
+`iris_gen.json` (rms against the solve), `iris-gen-lamp.npz` (albedo, V, E for a shader). 16 s.
+
+**Trouble looks like.** `closed_rms` over 0.1 for a compact light (the sun's 0.12 is the streaks' random places: its
+mean V agrees to 0.005); the closed and table forms apart by more than 0.1 at a size between solves.
+
+**Grounded in.** `docs/face/iris-eclipse-study.md`, sections 5 and 9.
+
+### Crypts as small eclipses: `face/crypt_eclipse.py` (EXPERIMENTAL depths)
+
+**What it is for.** Testing whether a crypt's walls eclipsing the key (a horizon-map shadow on the iris texture's crypt
+layer, Max 1988) are worth adding to the iris. Answer from the first run: no (see the study, section 7).
+
+**Run.** `python3 tools/solvers/face/crypt_eclipse.py OUT --cache DIR` with `iris_eclipse.py`'s cache. 4 to 5 min.
+
+
+### iris_colour (face)
+`tools/solvers/face/iris_colour.py`: the iris's albedo from separate pigment populations (eumelanin patches, pheomelanin ring and flecks, bare stroma) over the layered ILIT model, built on iris_tex's layers. Presets blue, grey, green, hazel, amber, brown, dark. `iris_eclipse.py --colour hazel` renders it in the eye. Sources and numbers: docs/face/iris-eclipse-study.md sections 10 to 14.
 ### The traced eye in the creator's face: `face/eye_face.py`
 
 **What it is for.** The Face Creator's own skin round one eye as a signed distance grid in the eye's frame (mm, the

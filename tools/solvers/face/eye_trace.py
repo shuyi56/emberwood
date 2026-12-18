@@ -298,7 +298,9 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
             dif, mir, F = surface(c, p, n1, white[None], E['n_tear'])
             p3, T, lost, _ = through_cornea(E, G, p, d[c], n1)
             r3 = np.hypot(p3[:, 0], p3[:, 1]); rim = lost | (r3 >= E['iris_root'])
-            Ei = lookup(cmap['E'], cmap['half'], p3[:, 0], p3[:, 1]) + math.pi * AMBIENT
+            Ek = lookup(cmap['E'], cmap['half'], p3[:, 0], p3[:, 1])
+            if 'relief' in tex: Ek = Ek * lookup(tex['relief'], tex['half'], p3[:, 0], p3[:, 1])      # the iris relief's own light and shadow (iris_colour.relief)
+            Ei = Ek + math.pi * AMBIENT
             inner = lookup(tex['albedo'], tex['half'], p3[:, 0], p3[:, 1]) * (Ei / math.pi)[:, None]
             wall = np.array(E['tissue'])[None] * (0.6 * (light.irradiance(n1) + math.pi * AMBIENT) / math.pi)[:, None]
             inner = np.where(rim[:, None], wall, inner) * T[:, None]
