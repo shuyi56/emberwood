@@ -87,6 +87,14 @@ WHORL = 'none'                    # STYLE: 'flow' the crown whorl kept in the pu
                                   # with a vortex on it (docs/hair/root-patterns-and-guide-compression.md: a whorl is a
                                   # source plus a vortex). 'none': every hair on its meridian, the whorl ignored
 WHORL_P = None                    # the whorl's point on the skin (scalp_field.build's, set in main)
+PULL = 'fan'                      # 'fan': the meridians of arc_lines (rounds v1 to w2). 'flow': the pull solved as a flow
+                                  # of hair (pull_field.py: continuity to the tie, the part a barrier with sources, the
+                                  # whorl's vortex carried to the band), the band taken by where each line arrives and
+                                  # the tail twisted by the arriving swirl (John 2026-12-18, "the tail has to obey the
+                                  # whorl", "rethink tail and pull location")
+PULL_BASES = None                 # the flow's scalp lines (set in main, a cached stage)
+TWIST_LEN_MM = 45.0               # EXPERIMENTAL: the tail keeps the arriving swirl over about one bending length (groom.py
+                                  # 4.5 cm; Goldstein, Warren & Ball 2012), then hangs
 WHORL_A_MM = 3.0                  # EXPERIMENTAL: the source's stagnation distance a = m / (2 pi U): the saddle (the "cross")
                                   # sits a in front of the whorl, and the opening behind it is 2 pi a (19 mm) wide, closing
                                   # as the lines converge on the band. Round w1 used a = r / pi (6.4 mm, the whorl's 20 mm
@@ -197,7 +205,10 @@ def stage_paths(P, N, ears, G, total, T, exits):
     global SKIN_N
     SKIN_N = N
     EARS_P[:] = [e[0] for e in ears]
-    bases, gl, c2 = arc_lines(P, R, T['T0s'], c, at, depth)
+    if PULL_BASES is not None:
+        bases, gl, c2 = PULL_BASES, None, None
+    else:
+        bases, gl, c2 = arc_lines(P, R, T['T0s'], c, at, depth)
     wps = [(depth(b) > -EAR_CLEAR_MM * MM - 2 * MM).any() or None for b in bases]
     # skin points, arc length so far, and the stack over each
     Sk, Nk, sl = [], [], []
@@ -210,6 +221,18 @@ def stage_paths(P, N, ears, G, total, T, exits):
         _, nn = at(S - c)
         Sk.append(S); Nk.append(nn)
         sl.append(np.r_[0, np.cumsum(np.linalg.norm(np.diff(S, axis=0), axis=1))])
+    twist = 0.0
+    if PULL_BASES is not None:
+        # the band takes each hair where its line arrives (the flow's lines never cross, so the order round the band is
+        # the flow's), outer by how far it travelled; and the arriving swirl sets the tail's twist
+        ends = np.array([S_[-1] for S_ in Sk]); prev = np.array([S_[-2] for S_ in Sk])
+        v = ends - Tc; v = v - np.outer(v @ ax, ax); bear = np.arctan2(v @ e2, v @ e1)
+        far = np.array([s_[-1] for s_ in sl]); q = (np.argsort(np.argsort(far)) + 0.5) / len(far)
+        ringR = r_b * np.sqrt(0.15 + 0.85 * q)
+        ring = Tc + ringR[:, None] * (np.cos(bear)[:, None] * e1 + np.sin(bear)[:, None] * e2)
+        t_ = unit(ends - prev); e_in = unit(-v); e_tg = np.cross(ax, e_in)
+        tana = (t_ * e_tg).sum(1) / np.maximum(np.abs((t_ * e_in).sum(1)), 0.2)
+        twist = float(np.mean(tana)) * TWIST_LEN_MM * MM / r_b          # radians over the tail, the bundle turning as one
     hpg = total / len(G); a_hair = np.pi * (SHAFT_MM / 2) ** 2           # mm^2
     allP = np.concatenate(Sk); allS = np.concatenate(sl); allL = np.concatenate([np.full(len(s), s[-1]) for s in sl])
     dseg = STEP_MM
@@ -258,8 +281,13 @@ def stage_paths(P, N, ears, G, total, T, exits):
             continue
         nt = max(int(rest / (5 * MM)), 1)
         tail = ring[i] + ax * np.linspace(0, rest, nt + 1)[1:, None]
+        if twist:
+            st_ = np.linspace(0, rest, nt + 1)[1:]
+            psi = twist * (1 - np.exp(-st_ / (TWIST_LEN_MM * MM)))
+            rr = ring[i] - Tc; a_ = rr @ e1; b_ = rr @ e2
+            tail = Tc + ax * st_[:, None] + (a_ * np.cos(psi) - b_ * np.sin(psi))[:, None] * e1 + (a_ * np.sin(psi) + b_ * np.cos(psi))[:, None] * e2
         lines.append(np.r_[head, tail]); meta.append(dict(reach=True, hold=hl[-1], wp=wps[i] is not None))
-    return lines, meta, dict(H_top=Htot, pole=gl, c2=c2)
+    return lines, meta, dict(H_top=Htot, pole=gl, c2=c2, twist=twist)
 
 
 EARS_P = []
@@ -540,6 +568,7 @@ def main():
     ap.add_argument('--tail-mm', type=float, default=None, help='lengthen: every hair runs this far past the band')
     ap.add_argument('--even', type=float, default=None, help='0..1: the lines brushed even round the head by the band')
     ap.add_argument('--whorl', default='none', choices=('none', 'flow'), help="flow: the crown whorl kept in the pull")
+    ap.add_argument('--pull', default='fan', choices=('fan', 'flow'), help="flow: the pull solved as a flow of hair (pull_field.py)")
     a = ap.parse_args()
     global PART, EAR, TIE_DROP_MM, TAIL_MM, EVEN, WHORL, WHORL_P
     PART, EAR, TIE_DROP_MM, TAIL_MM, WHORL = a.part, a.ear, a.tie_drop_mm, a.tail_mm, a.whorl
@@ -557,14 +586,32 @@ def main():
     hk = SC.arr_key(P, N, *[e[0] for e in ears]); gk = SC.arr_key(np.concatenate(G))
     T = SC.cached(cache, 'tie', (hk, gk, total, PHI_BAND, SHAFT_MM, TAIL_TILT, TIE_DROP_MM, SC.src_key(inspect.getsource(stage_tie))),
                   lambda: stage_tie(P, N, G, total))
+    global PULL, PULL_BASES
+    PULL = a.pull
+    if PULL == 'flow':
+        import pull_field as PF_
+        import tie_map as TM
+        import scalp_field as SF
+        Sk_ = SC.cached(cache, 'skin', (hk, SC.file_key(SF.__file__), TM.N_SKIN, TM.Z_LOW), lambda: TM.stage_skin(a.head))
+        tie_i = int(np.argmin(np.linalg.norm(Sk_['P'] - T['T0s'], axis=1)))
+        ear_pts = [e[0] for e in ears] if EAR == 'behind' else []
+
+        def make_field():
+            return PF_.build(Sk_, tie_i, Sk_['whorl'], part=PART, ear_pts=ear_pts)
+        Fld = SC.cached(cache, 'pullfield', (SC.arr_key(Sk_['P']), tie_i, PART, EAR, SC.file_key(PF_.__file__)), make_field)
+        surf = SF.Surface(SF.load_head(a.head))
+        R_ = np.array([g[0] for g in G])
+        PULL_BASES = SC.cached(cache, 'pulltrace', (SC.arr_key(Fld['dir'], R_), SC.file_key(PF_.__file__), SC.arr_key(T['Tcs']), T['r_b'], RING_MM),
+                               lambda: PF_.trace(Fld, surf, R_, T['T0s'], T['r_b'] + 0.5 * RING_MM * MM, part=PART))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
                                                      RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_FLOW_FADE, EAR_FLOW_FADE_FRONT, EVEN,
-                                                     WHORL, None if WHORL_P is None else SC.arr_key(WHORL_P), WHORL_A_MM, WHORL_SWIRL_DEG, WHORL_FADE_MM, SC.src_key(inspect.getsource(whorl_flow)),
+                                                     WHORL, None if WHORL_P is None else SC.arr_key(WHORL_P), PULL, None if PULL_BASES is None else SC.arr_key(np.concatenate(PULL_BASES)), TWIST_LEN_MM, WHORL_A_MM, WHORL_SWIRL_DEG, WHORL_FADE_MM, SC.src_key(inspect.getsource(whorl_flow)),
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
                                    lambda: stage_paths(P, N, ears, G, total, T, exits))
     rep = gauges(T, lines, meta, ears, P)
+    rep['tail_twist_deg'] = round(float(np.degrees(extra.get('twist', 0.0))), 1)
     n = np.array([len(l) for l in lines])
     np.savez_compressed(os.path.join(a.out, 'pony-lines.npz'), P=np.concatenate(lines), n=n,
                         hold=np.array([m['hold'] for m in meta]), reach=np.array([m['reach'] for m in meta]))

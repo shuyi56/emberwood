@@ -411,3 +411,56 @@ WHORL_SWIRL_DEG 60 are EXPERIMENTAL; WHORL_FADE_MM 50 is DRAFT.
 Renders: `tools/hair/crown_render.py` (back, back from 55 deg above, top; clay and full; sections), output in
 `hair-rebuild/low-ponytail/whorl-w2/`. The lines are rendered as held: the head part is held as brushed in the
 Blender settle, so the crown does not change there.
+
+## The pull as a flow of hair (John 2026-12-18: "you can see the seam", "the tail has to obey the whorl", "rethink tail and pull location: how do you read where the tail wants to go, how do you make the pull follow the curves")
+
+Diagnosis (upstream of the whorl): the pull was drawn, not carried. `arc_lines` puts each hair on a meridian of a fan
+round a chosen pole, so moving a line moves no hair. The whorl's point source in w2 pushed lines aside and nothing
+filled the space behind it: a source that carries no hair opens a Rankine half-body m / U = 2 pi a wide far
+downstream, 19 mm at a = 3 mm, which is the seam. The band also took each hair by its root's bearing, whatever way it
+arrived, so the tail could not carry the whorl's turn.
+
+Where the tail wants to go (`tools/hair/tie_map.py`, 20 s): for ~400 candidate ties 10 mm apart on the back of the
+head, the heat method (Crane, Weischedel and Wardetzky 2013) gives the geodesic pull from every root, and the score is
+the hair-weighted turn (1 - cos)/2 between that pull and the root's growth. The turn rises with height (nape 0.33 to
+0.40, jawline height about 0.55, crown 0.85 to 0.9): a low pony fights the growth least, as the stylists' jawline rule
+says (from the chin, along the jaw, straight back behind the ears, the pony just above the occipital bone). The lowest
+is at the nape 25 to 45 mm to the character's left (0.32 to 0.35), the current tie scores 0.387. The tie stays where
+John placed it until he asks to move it.
+
+How the pull follows the curves (`tools/hair/pull_field.py`, `low_pony.py --pull flow`): the pull is a flow of hair on
+the skin, solved once.
+1. Continuity: every root is a source of its own hair (density times area), the tie is the one sink, L Phi = rho -
+   Q delta_tie on the skin's point-cloud Laplacian, flow -grad Phi. Hair is conserved, so the stack thickens evenly
+   toward the tie and no wake opens. Flow lines of one field never cross.
+2. The domain is the scalp. On the whole skin (round f1) the drain went under the ear, down the cheek and along the
+   jaw (356 of 2,014 lines dipped to z 0.18). With the scalp only, the hairline is a wall that the side hair runs
+   along to the tie, behind the ears.
+3. The part is a barrier in the graph (Houdini Part Guides, MetaHuman parting lines) with a line of sources along it
+   (PART_SHARE 0.12, EXPERIMENTAL).
+4. The whorl is a vortex with its counter-vortex at the tie (zero net vorticity on the closed skin): its circulation
+   reaches the band, and the band is filled by each line's arrival bearing, so the tail twists with it
+   (TWIST_LEN_MM 45, DRAFT). It has no extra source (WHORL_A_MM 0): its own roots are sources already.
+5. The ears are holes in the graph (EAR_TUCK_MM 4, DRAFT).
+
+| round | crossings within 60 mm of the whorl | too short to reach the band | points inside the ear | tail twist |
+| --- | --- | --- | --- | --- |
+| before (fan, centre part) | 4,829 | 19 | 161 | 0 |
+| w2 (fan + whorl source and vortex) | 1,547 | | | 0 |
+| f1 (flow, whole skin) | 361 | 139 | 332 | 8.6 deg |
+| f2 (flow, scalp only) | 443 | 9 | 224 | 13.6 deg |
+| f3 (f2, no hairless source) | 422 | 9 | 224 | 15.5 deg |
+
+Crown section cuts (`crown_render.py`, 20,000 children; minimum within 40 mm of the whorl):
+
+| | before | w2 | f3 |
+| --- | --- | --- | --- |
+| child hair points in the cut across the pull | 37 | 23 (the seam) | 43 |
+| child hair points in the cut along the pull | 25 | 22 | 34 |
+| outer surface across, mm | 2.4 | 4.4 | 3.7 |
+
+In w2 the count across the pull drops to 25 at the whorl against 100 to 150 beside it: the seam. In f3 it peaks at
+the whorl and falls off smoothly. Still open after f3: the outer surface along the pull is lumpy near the whorl (5 to
+11 mm in 5 mm steps), 224 line points still pass inside the ear's footprint, and roots within 20 mm of the whorl run
+105 deg against their growth on average (the hair in front of a crown whorl grows forward and is brushed back over it;
+a stylist blow-dries it against its growth first, Pure Spa Direct).
