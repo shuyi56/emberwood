@@ -33,7 +33,7 @@ MM = 25.07      # mm per page unit (eye_face's frame: the eyeball's radius 12 mm
 PATCH = dict(
     pit_min=0.8,       # PROVISIONAL: mm a point of the base must stand over the opened baseline to count as nostril
     open_mm=9.0,       # the baseline's opening: wider than a nostril (5 to 7 mm across in the mesh), narrower than the base
-    reach=15.0,        # PROVISIONAL: mm from a nostril's axis that its loops run: over the wing (ala about 5 mm thick, Farkas)
+    reach=20.0,        # PROVISIONAL: mm from a nostril's axis that its loops run: over the wing (ala about 5 mm thick, Farkas)
                        # and down its outside to the crease
     ring=0.5,          # mm between loops, and between points along a loop: the face mesh's own spacing at the nose base
     view=[0.0, -0.6, 0.8],
@@ -45,7 +45,17 @@ PATCH = dict(
                        # enough that no floor shows from below or in front. The vestibule itself runs about 15 mm (textbook)
     up=[0.0, 1.0, -0.35],      # PROVISIONAL: the passage's direction: up and back
     lip=1.2,           # mm outside the rim over which the skin rolls into the cavity (a rounded rim, not a cut edge)
-    lip_in=0.5, fair_n=20, grade_from=7.0,        # mm the rim's roll is drawn in      # the direction the zone is flattened along: from below and in front, so base and wings are both seen
+    lip_in=0.5, fair_n=20, grade_from=7.0,
+    # the ala (stage `ala`): a convex lobe over the nostril, framed above by the crescent alar groove, which deepens toward
+    # the cheek (plasticsurgerykey, Reconstruction of Alar Defects). The solved face's wing stopped at the nostril's rim:
+    # above it the side wall ran as one plain ramp (sections 9 to 15 mm over the subnasale)
+    groove_d=15.0,     # PROVISIONAL: mm along the skin from the nostril's axis to the groove: 6 mm through the rim to the outer
+                       # wall, plus a lobule 9 mm tall (no measured lobule height found; the lateral crus over it is 12 mm tall)
+    groove_w=2.4,      # PROVISIONAL: mm, the groove's half-width
+    groove_front=0.3, groove_back=0.9,      # PROVISIONAL: mm deep at the tip's end and at the cheek's end (it deepens posteriorly). Round 1 (0.5 to 1.5 deep, 1.6 wide) cut an undercut 1 mm over and read as a hard ridge
+    lobe=1.2,          # mm the lobe swells at its fullest: flare stays under 2 mm past the wing's insertion (Silver, in Entokey,
+                       # Management of the Alar Base)
+        # mm the rim's roll is drawn in      # the direction the zone is flattened along: from below and in front, so base and wings are both seen
 )
 
 
@@ -267,21 +277,41 @@ def delaunay_flips(V, T, passes=12):
     return T, total
 
 
+def ala(V, F, d, n_new, pt, P):
+    """the wing as a lobe with its groove: the patch's loops round each nostril are the lines the lobe and the groove
+    follow, so both are moved along the skin's normal as functions of a loop's distance from the nostril's axis. Nothing
+    on the columella's side of a nostril, nor toward the tip, moves."""
+    import trimesh
+    V2 = fair(V, F, n_new, P['fair_n']); N = trimesh.Trimesh(V2, F, process=False).vertex_normals
+    sm = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
+    new = np.arange(len(V) - n_new, len(V)); out = np.zeros(len(V))
+    for p in pt:
+        sg = p['side']; cx, cz = p['centre']; mine = new[np.sign(V2[new, 0]) == sg]; x = sg * (V2[mine, 0] - cx); z = V2[mine, 2]; dm = d[mine]
+        lat = sm(x, 0.0, 3.0) * (1 - sm(z, cz + 1.5, cz + 6.5))      # (outside the nostril's middle, and fading toward the tip)
+        back = 1 - sm(z, cz - 10.0, cz)      # (1 at the cheek's end, 0 by the nostril's middle)
+        g = (P['groove_front'] + (P['groove_back'] - P['groove_front']) * back) * np.exp(-0.5 * ((dm - P['groove_d']) / P['groove_w']) ** 2)
+        t = np.clip((dm - 6.0) / (P['groove_d'] - P['groove_w'] - 6.0), 0, 1); lobe = P['lobe'] * np.sin(np.pi * t) ** 2      # (from the outer wall at the rim to the groove's lip)
+        out[mine] = lat * (lobe - g)
+    V2 = fair(V2 + N * out[:, None], F, n_new, 4)      # (the lobe's and groove's edges eased)
+    return dict(V=V2, moved=int((np.abs(out) > 0.05).sum()), out_max=float(out.max()), in_max=float(-out.min()))
+
+
+def fair(V, F, n_new, n):
+    """the patch's own points relaxed, rim and old points held, with Taubin's pair of steps so that the base keeps its
+    volume: the solved face's sill and wing base carry lumps 1 to 2 mm across (the old nose's ray-built nostril)"""
+    from scipy.sparse import coo_matrix
+    V2 = V.copy(); E = np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], axis=1), axis=0); free = np.arange(len(V) - n_new, len(V))
+    A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(len(V), len(V))).tocsr()[free]
+    dg = np.asarray(A.sum(1)).ravel()[:, None]
+    for _ in range(n):
+        for lam in (0.5, -0.53): V2[free] += lam * (A @ V2 / dg - V2[free])
+    return V2
+
+
 def cavity(V, F, d, n_new, P):
     """the inner loops carried up into the nose: each nostril a real cavity with a rolled rim. Only points within
     rim_r + lip of a nostril's axis move, so nothing outside the nose base changes."""
     up = np.array(P['up'], float); up /= np.linalg.norm(up); V2 = V.copy()
-    # the nose base first faired: the solved face's sill and wing base carry lumps 1 to 2 mm across (the old nose's
-    # ray-built nostril, seen ragged from the front before any cavity is cut). The patch's own points are relaxed,
-    # rim and old points held, with Taubin's pair of steps so that the base keeps its volume: fair_n rounds
-    if P['fair_n']:
-        from scipy.sparse import coo_matrix
-        E = np.unique(np.sort(np.r_[F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], axis=1), axis=0); free = np.arange(len(V) - n_new, len(V))
-        A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(len(V), len(V))).tocsr()[free]
-        dg = np.asarray(A.sum(1)).ravel()[:, None]
-        for _ in range(P['fair_n']):
-            for lam in (0.5, -0.53): V2[free] += lam * (A @ V2 / dg - V2[free])
-    faired = np.linalg.norm(V2 - V, axis=1)
     inside = d < P['rim_r']; t = np.clip(d / P['rim_r'], 0, 1)
     bowl = P['depth'] * (1 - t ** 2.5)      # (a steep wall and a rounded floor)
     V2[inside] += up * bowl[inside][:, None]
@@ -291,7 +321,7 @@ def cavity(V, F, d, n_new, P):
     # r^2 / (r^2 + h^2) of the open sky (the form factor of a disc from a point on its axis: Howell, A Catalog of
     # Radiation Heat Transfer Configuration Factors, B-11). The page multiplies its skin colour by it.
     occ = np.ones(len(V)); occ[inside] = P['rim_r'] ** 2 / (P['rim_r'] ** 2 + bowl[inside] ** 2)
-    return dict(V=V2, occ=occ, faired_p95=float(np.percentile(faired[-n_new:], 95)), faired_max=float(faired.max()), moved=int(inside.sum() + roll.sum()), inside=int(inside.sum()))
+    return dict(V=V2, occ=occ, moved=int(inside.sum() + roll.sum()), inside=int(inside.sum()))
 
 
 def main():
@@ -304,10 +334,12 @@ def main():
     R = sc.cached(cache, 'remesh', [kg, sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: remesh(V, F, D, P))
     d['nt']['v'] = (R['V'] / MM).ravel().round(7).tolist(); d['nt']['f'] = R['F'].ravel().tolist()
     json.dump(d, open(os.path.join(a.out, 'geo-flow.json'), 'w'))
-    C = sc.cached(cache, 'cavity', [kg, sc.fn_key(cavity), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: cavity(R['V'], R['F'], R['d'], R['n_new'], P))
+    A = sc.cached(cache, 'ala', [kg, sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: ala(R['V'], R['F'], R['d'], R['n_new'], pt, P))
+    if os.environ.get('NOSE_NO_ALA'): A = dict(V=fair(R['V'], R['F'], R['n_new'], P['fair_n']), moved=0)      # (for a before and after)
+    C = sc.cached(cache, 'cavity', [kg, sc.fn_key(cavity), sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P, bool(os.environ.get('NOSE_NO_ALA'))], lambda: cavity(A['V'], R['F'], R['d'], R['n_new'], P))
     d['nt']['v'] = (C['V'] / MM).ravel().round(7).tolist(); d['nt']['occ'] = C['occ'].round(4).tolist()
     json.dump(d, open(os.path.join(a.out, 'geo.json'), 'w'))
-    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, PATCH=P, seconds=sc.report())
+    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, ala={k: v for k, v in A.items() if k != 'V'}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, PATCH=P, seconds=sc.report())
     json.dump(rep, open(os.path.join(a.out, 'patch.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
 
 
