@@ -45,4 +45,5 @@ repairs, the Manchester nose, canthus model, eye build). They are in git history
 `apply-hair-fidelity.py`, `apply-messy-low-bun.py`, `mannequin_light.py`, `face_colorcheck.py`, `eye-curves/` and
 `apply-lash-strands.py` (the eye-views gauge), and the patches the Ranger's Blender face and `blender/shared/orbit.py`
 name (`apply-eye-makeup.py`, `apply-pores.py`, `apply-sclera-*.py`, `apply-shade-fix.py`, `apply-lip-layers.py`,
-`apply-inner-corner*.py`, `apply-lid-margin.py`, `apply-canthus-cusps.py`). None of them is part of this page's build.
+`apply-inner-corner*.py`, `apply-lid-margin.py`, `apply-canthus-cusps.py`, and the sclera thread's caruncle patches
+`apply-caruncle.py`, `apply-caruncle-wetline.py`, `apply-caruncle-join.py`, `apply-plica-blend.py`). None of them is part of this page's build.
