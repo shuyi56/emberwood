@@ -15,7 +15,7 @@ const fs = require('fs'), path = require('path');
   const p = await b.newPage({ viewport: { width: 900, height: 700 } });
   p.on('pageerror', (e) => console.log('page error:', e.message));
   await p.goto('file://' + path.resolve(page_));
-  const idle = () => window.__fc && window.__fc.head.geometry.attributes.position && document.getElementById('busy').hidden;
+  const idle = () => window.__fc && window.__fc.head.geometry.attributes.position && document.getElementById('busy').hidden && (!window.__nt || !__nt.NT.on || __nt.NT.ready);
   await p.waitForFunction(idle, null, { timeout: 600000 });
   for (const nm of faces) {
     await p.click(`button[data-face="${nm}"]`); await p.waitForTimeout(400); await p.waitForFunction(idle, null, { timeout: 600000 });
@@ -26,7 +26,10 @@ const fs = require('fs'), path = require('path');
     const shots = await p.evaluate(async (HALF) => {
       const FC = window.__fc, head = FC.head, scene = head.parent, R = FC.renderer;
       const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
-      const keep = new Set([head, ...FC.eyeMeshes]), hidden = [];
+      // (the page draws the retopologized head in the old head's place when it is on: the views show what the page shows)
+      const NTm = window.__nt && __nt.NT.on && __nt.sync() ? __nt.mesh : null, headWas = head.visible;
+      if (NTm) { NTm.material = head.material; NTm.onBeforeRender = head.onBeforeRender; NTm.visible = true; head.visible = false; }
+      const keep = new Set([NTm || head, ...FC.eyeMeshes]), hidden = [];
       scene.traverse((m) => {
         if (!m.isMesh || !m.visible) return;
         const mat = Array.isArray(m.material) ? m.material[0] : m.material, n = m.geometry.attributes.position ? m.geometry.attributes.position.count : 0;
@@ -64,6 +67,7 @@ const fs = require('fs'), path = require('path');
         }
       }
       scene.overrideMaterial = null; scene.background = bg; hidden.forEach((m) => { m.visible = true; });
+      if (NTm) { NTm.visible = false; head.visible = headWas; }
       R.setPixelRatio(oldPR); R.setSize(old.x, old.y, false);
       return outp;
     }, HALF);
