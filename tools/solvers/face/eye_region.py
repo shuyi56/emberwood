@@ -89,10 +89,11 @@ CARUNCLE_RISE, CARUNCLE_RINGS = 1.9, 4      # mm (E: in the section cut through 
 # its wet row inward, through the tear meniscus onto the ball; at the inner corner, where the wet points lie off the
 # ball on the lacus, the same sheet crosses the lacus as the caruncle's swell and meets the ball in the plica's fold.
 MENISCUS = 0.30            # mm, the tear meniscus's height, where the sheet comes down from the margin's back edge onto the ball (0.27 upper to 0.34 lower: Wang, Palakuru and Aquavella 2008)
-SLEEVE_LAP = 0.3           # mm (E) the sheet runs on past the meniscus and ends SLEEVE_TUCK under the ball's surface, so the ball's own white (the bulbar conjunctiva over the sclera) takes over with no second surface on it
+SLEEVE_LAP = 0.9           # mm (E) the sheet runs on past the meniscus and ends SLEEVE_TUCK under the ball's surface, so the ball's own white (the bulbar conjunctiva over the sclera) takes over with no second surface on it
 SLEEVE_TUCK = 0.05
-SLEEVE_ROWS = 12
+SLEEVE_ROWS = 8             # (with the lap, rows about 0.15 mm apart on the ball: at 0.05 mm against columns 0.26 mm apart they bunched and folded 266 quads)
 CAR_STAND = 1.5            # mm, the caruncle stands this far out of the lacus (Valencia 2019: about 1.5 mm standing, 3 mm broad)
+CAR_SHARE = 0.6            # the caruncle takes this share of the lacus's length from the corner (3 mm broad beside a plica of 2: Nature Eye 2009; PMC3566239)
 CAR_HALF = 12.0            # degrees round the ring either side of the inner corner: 5 mm high (Nature Eye 2009, doi 10.1038/eye.2008.316) at the corner's 12 mm radius is 2 x 12 degrees
 PLICA_FOLD, PLICA_W, PLICA_HALF = 0.15, 2.0, 15.0      # mm high, mm wide on the ball (2 to 4 mm, PMC3566239), degrees either side of the corner (E: it runs from the upper to the lower fornix)
 SAC_FROM, SAC_TO, SAC_OFF = 80.0, 125.0, 0.1      # degrees off the eye's axis, mm off the ball (E): the fornix starts past the corners' wet points (about 72 degrees) so it never shows inside the opening
@@ -293,7 +294,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
             K += kp; KT += kp[:, None] * (Cp[cl] + d2 * (Rp[cl] / n2)[:, None])      # it lifted every few columns clear of their neighbours and ribbed the fold)
             return K, KT
         return lid_shell.relax_soft(GA, fixedA, springsA, tension=tens, iters=120 if drape else 60)
-    def sleeve(W0):
+    def sleeve(W0, swell=True):
         """rows from the solved wet row inward (toward the pupil) along the surface the lid lies on: down through the
         meniscus onto the ball, and at the inner corner across the lacus (the caruncle's swell) to the ball's flank (the
         plica's fold). Returned outermost-first so they join the lid's rows as one sheet: [innermost, ..., next to wet]"""
@@ -309,7 +310,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         for f_ in np.linspace(0, 1, SLEEVE_ROWS + 1)[1:]:
             L = f_ * Lend; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r)
             h_ = FILM * (1 - sm(0.0, MENISCUS, L)) - SLEEVE_TUCK * sm(MENISCUS, Lend, L)      # (the tear meniscus: from the margin's back edge down onto the ball, then just under it)
-            t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
+            t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + swell * CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
             q_ = L - off - 0.5 * PLICA_W; h_ = h_ + PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
             bmp = bump(np.degrees(np.arctan2(ro_, z_))) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
             Pq = c + (ro_ + (h_ + bmp) * nr_)[:, None] * er + (z_ + (h_ + bmp) * nz_)[:, None] * ez + dW * (1 - sm(0.0, 1.0, L))[:, None]
@@ -320,8 +321,18 @@ def build(geo, side, pr, mesh='nt', cache=None):
         G0 = np.stack([c + p_[:, None] * er + q_[:, None] * ez for p_, q_ in P[:Kr + 1]], 0)
         couple = pr.get('sleeve', 0) > 0 and pr.get('couple', 1) > 0; KrM = Kr; soft = None
         if couple:      # (the conjunctiva's rows and the lid plate solved with the skin as one shell: eye_mould.stages, soft)
-            G0 = np.concatenate([sleeve(G0[0]), G0], 0); KrM = Kr + SLEEVE_ROWS
-            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM)
+            # the caruncle as a mass in the lacus (a sculptor adds the mass and lays the skin over it; as a shape the sheet was only
+            # drawn to, tension pulled it down to 0.2 to 0.6 mm). Sized from the gap the lids leave, not an absolute size (John
+            # 2026-12-18): it takes the nasal CAR_SHARE of the lacus's length, stays a tear meniscus off each lid, and stands
+            # half its breadth (Valencia 2019: 1.5 mm standing, about 3 mm broad)
+            W_ = G0[0]; ie = int(np.argmin(angdist(C['th'], C['a_en']))); e_ = er[ie]; v_ = np.cross(ez, e_); q_ = W_ - c; u_ = q_ @ e_; w_ = q_ @ v_
+            rho1 = float(r * np.sin(np.arccos(np.clip((zc[ie] + LACUS_ROUND) / (r + LACUS_ROUND), -1, 1)))); span = float(u_[ie] - rho1); ax_a = 0.5 * CAR_SHARE * span; uc = float(u_[ie]) - MENISCUS - ax_a
+            nr_ = angdist(C['th'], C['a_en']) < 70; up_ = nr_ & (w_ > 0); lo_ = nr_ & (w_ < 0); wu_ = np.interp(uc, np.sort(u_[up_]), w_[up_][np.argsort(u_[up_])]); wl_ = np.interp(uc, np.sort(u_[lo_]), w_[lo_][np.argsort(u_[lo_])])
+            ax_b = max(0.5 * (wu_ - wl_) - MENISCUS, 0.3); ax_a = min(ax_a, 1.5 * ax_b + 10 * (ax_b > 1.0)); ax_h = min(ax_a, ax_b)
+            car = dict(c=(c + uc * e_ + 0.5 * (wu_ + wl_) * v_ + zc[ie] * ez).tolist(), e=e_.tolist(), v=v_.tolist(), ax=[float(ax_a), float(ax_b), float(ax_h)], span=span, gap=float(wu_ - wl_))
+            print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (span, wu_ - wl_, 2 * ax_a, 2 * ax_b, ax_h))
+            G0 = np.concatenate([sleeve(G0[0], swell=False), G0], 0); KrM = Kr + SLEEVE_ROWS
+            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=car)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
         G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))

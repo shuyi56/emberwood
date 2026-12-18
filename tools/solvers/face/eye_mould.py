@@ -140,6 +140,8 @@ def stages(a):
             pl = (rw >= nS + nM) & (rw <= Kr); sv = rw < nS
             one_sided(Pq, K, KT, c, r + bm + soft['film'], 30.0, pl)      # (the plate rests on the eyeball across the tear film)
             one_sided(Pq, K, KT, c, r + bm - 0.06, 30.0, sv)      # (the sheet lies on the ball)
+            cr = soft['car']; qc = Pq - np.array(cr['c']); qs = np.stack([qc @ np.array(cr['e']) / cr['ax'][0], qc @ np.array(cr['v']) / cr['ax'][1], qc[:, 2] / cr['ax'][2]], 1); sn = np.maximum(np.linalg.norm(qs, axis=1), 1e-9)
+            lo = sv & (sn < 1.0) & (rw >= 2); K[lo] += 30.0; KT[lo] += 30.0 * (np.array(cr['c']) + qc / sn[:, None])[lo]      # (the caruncle: a mass in the lacus the sheet lies over)
             ks = np.where(pl, PLATE_K * a['tip'][cl] + PLATE_K0, 0.0) + np.where(sv, SHEET_K, 0.0); K += ks; KT += ks[:, None] * G[np.clip(rw, 0, nR - 1), cl]      # (drawn to where each was laid)
         one_sided(Pq, K, KT, Mrim[cl], Trim[cl], 10.0)      # (the tissue over the bony rim)
         tq = ((Pq - Kc[cl]) * ch[cl]).sum(1) / Lch[cl] ** 2
@@ -164,7 +166,7 @@ def stages(a):
         T_ = Pq.copy(); T_[:, 2] = RIM0[cl, 2]
         K += kn; KT += kn[:, None] * T_      # (the nose side's attachment: the skin over the anterior lacrimal crest held at bone plus tissue, see nb)
         return K, KT
-    base = [a['key'], bool(soft), nS, nM, pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
+    base = [a['key'], bool(soft), nS, nM, (soft or {}).get('car'), pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
     # MOULDING
     kM = _key('mould', base, G0, pad, ridge, zold)
     GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=None if soft else Kr, tension=tens, iters=300, damp=0.35))

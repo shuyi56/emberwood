@@ -83,7 +83,7 @@ function solvedEyes() {      // the eyeballs where the solve set them (same vert
   for (var u = 0; u < ix.length; u++) used[ix[u]] = 1;
   for (u = 0; u < used.length; u++) if (!used[u]) { pos[u * 3 + 1] = -1e3; hid++; }
   for (var i = 0; i < pos.length / 3; i++) EF.forEach(function (E) { var d = [pos[i * 3] - E.c[0], pos[i * 3 + 1] - E.c[1], pos[i * 3 + 2] - E.c[2]], r = Math.hypot(d[0], d[1], d[2]);
-    if (r > 1e-9 && r < 20 * MM0 && r < E.radius([d[0] / r, d[1] / r, d[2] / r]) - 0.5 * MM0) { pos[i * 3 + 1] = -1e3; hid++; } });
+    if (r > 1e-9 && r < 20 * MM0 && r < E.radius([d[0] / r, d[1] / r, d[2] / r]) + 0.08 * MM0) { pos[i * 3 + 1] = -1e3; hid++; } });      // (was 0.5 mm inside the ball. With the conjunctiva's sheet solved in (eye_region sleeve=1) the lid runs on from its wet row onto the ball, within 0.06 mm of it; the wet row itself stands 0.15 mm off (lid_seat.FILM), so 0.08 mm keeps the wet row and hides the sheet)
   var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); ['normal', 'uv'].forEach(function (k) { g.setAttribute(k, ng.attributes[k]); });
   // (the skin finder fits a plane to the points round a spot with a 0.88 mm Gaussian; the solved upper lid's lateral
   // third is a thin margin, about 1 mm from wet line to front, so that kernel took in the lid's front and threw the
