@@ -69,7 +69,12 @@ CUTS = dict(
         fall=12.0,       # PROVISIONAL: mm over which the slide dies away to each side of that band
         ends=8.0,        # PROVISIONAL: mm at the line's top (8 mm under the eyes, so the lids stay) and bottom over which it fades
         deepest=1.5,     # PROVISIONAL: mm, no point is cut deeper than this (the line is 1.1 mm proud at most)
-        rounds=1,        # (two rounds were for the two-way move, rejected: it filled the lower cheek and dropped the cheek's apex)
+        rounds=0,        # OFF (John 2026-12-18, "Kink here", beside the chin under the mouth's corner). One round cut a dent 1.5 mm deep
+                         # from 30 to 42 mm over the chin's underside, 34 to 46 mm out: flat on its floor (every point at the
+                         # `deepest` cap) and ending in 3 mm at its top (0.5 mm to 0 between 42 and 45, under the mouth's
+                         # corner) and at its bottom (1.0 to 0 between 30 and 27). It left a ridge and a crease there that the
+                         # accepted face does not have. The cut was sized from the gauge's fitted arc, not from anatomy
+                         # (two rounds were for the two-way move, rejected: it filled the lower cheek and dropped the cheek's apex)
     ),
     saddle=dict(
         lift=3.2,        # (2.5, the sum below, measured 136.7; 3.0 measured 135.1; 3.2 clears the norm) mm the glabella comes forward. From the profile: root (y 122, z 92.3), glabella 10 mm above and 0.6 mm
