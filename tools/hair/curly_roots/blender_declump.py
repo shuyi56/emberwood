@@ -1,7 +1,7 @@
 """Hand declump of the cohesion solve in Blender (John 2026-12-18: "Too much cohesion declump by hand and see what
 happens", then "Use blender").
 
-    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz]
+    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz --ref-label TEXT]
     python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --prep      # stage 1 only (no Blender needed)
 
 The drawn hair is grown from the solved rods (FIBRES: curtain.py's fibres.npz, the cohesion solve after the cut) with
@@ -174,7 +174,7 @@ def main():
     bfile, times['build'] = build(pfile, D)
     files, labels = [], []
     if '--ref' in a:
-        files.append(a[a.index('--ref') + 1]); labels.append('cohesion, python (#563)')
+        files.append(a[a.index('--ref') + 1]); labels.append(a[a.index('--ref-label') + 1] if '--ref-label' in a else 'reference, python')
     for d in ds:
         f, times['blend%.2f' % d] = blend(head, pfile, bfile, d, D)
         files.append(f); labels.append('blender declump %.2f' % d)
