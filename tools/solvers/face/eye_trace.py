@@ -197,7 +197,7 @@ def limbus_clear(E, r):
     return 1 - sstep(E['limbus_r'] - E['limbus_w'], E['limbus_r'], r)
 
 
-def caustic(E, light, n=6000000, res=220, seed=3):
+def caustic(E, light, n=6000000, res=220, seed=3, lids=None):
     """the light's irradiance on the iris plane through the cornea, traced forward from the light. Returns the map
     (res x res over +-iris_root), what the same iris would get with no cornea over it, and the flux check."""
     G = geometry(E); rng = np.random.default_rng(seed); half = E['iris_root'] + 0.2
@@ -214,6 +214,8 @@ def caustic(E, light, n=6000000, res=220, seed=3):
         flux = light.L * np.clip(cs, 0, None) * np.clip(cl, 0, None) / dist ** 2 * (light.area * math.pi * E['limbus_r'] ** 2 / n1[:, 2]) / n
         flux = flux * limbus_clear(E, rr)
         ok = cs > 1e-6
+        if lids is not None:      # (the lids stand in the light's way)
+            ok &= ~np.isfinite(lids.march(p + 0.02 * n1, -d, 30.0))
         p3, T, lost, _ = through_cornea(E, G, p[ok], d[ok], n1[ok])
         fl = flux[ok] * T; f_in += float(flux[ok].sum())
         good = ~lost & (np.hypot(p3[:, 0], p3[:, 1]) < half)
@@ -235,7 +237,7 @@ def lookup(img, half, x, y):
     return img[j, i]
 
 
-def shade(E, light, tex, cmap, o, d, opaque):
+def shade(E, light, tex, cmap, o, d, opaque, lids=None):
     """radiance along each ray. opaque: the creator's shell (iris painted on the bulge, a coat, the painted dot).
     Returns rgb, the mirror's share of it, and what each ray ended on (0 nothing, 1 white, 2 iris, 3 pupil, 4 rim)."""
     G = geometry(E); N = len(o)
@@ -244,12 +246,30 @@ def shade(E, light, tex, cmap, o, d, opaque):
     ts = np.where((o[:, 2] + np.where(np.isfinite(ts), ts, 0) * d[:, 2]) <= G['zl'] + 1e-6, ts, np.inf)
     tc = hit_conic(o, d, G['za'], E['cornea_R'], E['cornea_Q'], E['limbus_r'])
     white = np.array(E['sclera'])
+    if lids is not None:
+        shadow_dirs = light.sdir[np.linspace(0, len(light.sdir) - 1, 3 if light.p['shape'] == 'window' else 1).astype(int)]
+
+        def skin(p):      # the lids' own light: matt skin, no shadow of its own, no scatter (clay)
+            n = lids.normal(p); mat = lids.solid(p - 0.03 * n)[1]
+            alb = np.array([lids.P['skin'], lids.P['skin'], lids.P['margin'], lids.P['caruncle']])[mat]
+            return alb * ((light.irradiance(n) + math.pi * AMBIENT) / math.pi)[:, None]
+        tl = lids.march(o, d, np.minimum(ts, tc))
+        k = np.where(np.isfinite(tl))[0]
+        if len(k):
+            rgb[k] = skin(o[k] + tl[k][:, None] * d[k]); kind[k] = 5
+            ts = np.where(np.isfinite(tl), np.inf, ts); tc = np.where(np.isfinite(tl), np.inf, tc)
 
     def surface(idx, p, n, albedo, n_film):
         ci = -np.einsum('ij,ij->i', d[idx], n)
         F = fresnel(ci, 1.0, n_film)
-        Lr, m = light.radiance(p, d[idx] + 2 * ci[:, None] * n)
-        Ed = light.irradiance(n) + math.pi * AMBIENT
+        rd = d[idx] + 2 * ci[:, None] * n
+        Lr, m = light.radiance(p, rd); vis = 1.0
+        if lids is not None:
+            q0 = p + 0.02 * n
+            vis = np.mean([~np.isfinite(lids.march(q0, np.broadcast_to(sd, q0.shape), 30.0)) for sd in shadow_dirs], 0)      # the lids' shadow
+            tr = lids.march(q0, rd, 40.0); h = np.isfinite(tr)      # the lids in the mirror
+            if h.any(): Lr = Lr.copy(); Lr[h] = skin(q0[h] + tr[h][:, None] * rd[h]).mean(1)
+        Ed = light.irradiance(n) * vis + math.pi * AMBIENT
         return albedo * (Ed / math.pi)[:, None] * (1 - F)[:, None], F * Lr, F
 
     s = np.where(np.isfinite(ts) & (ts < tc))[0]
@@ -283,15 +303,15 @@ def shade(E, light, tex, cmap, o, d, opaque):
     return rgb, refl, kind
 
 
-def render(E, light, tex, cmap, yaw, size, ss, opaque):
+def render(E, light, tex, cmap, yaw, size, ss, opaque, lids=None, extent=EXTENT, centre=(0.0, 0.0)):
     th = math.radians(yaw); V = np.array([math.sin(th), 0, math.cos(th)]); Rt = np.array([math.cos(th), 0, -math.sin(th)])
-    n = size * ss; u = ((np.arange(n) + 0.5) / n * 2 - 1) * EXTENT
-    X, Y = np.meshgrid(u, -u)
+    n = size * ss; u = ((np.arange(n) + 0.5) / n * 2 - 1) * extent
+    X, Y = np.meshgrid(u + centre[0], -u + centre[1])
     o = X.ravel()[:, None] * Rt + Y.ravel()[:, None] * np.array([0, 1.0, 0]) + 60 * V + np.array([0, 0, geometry(E)['zl']])      # (the view centred on the limbus plane's middle)
     d = np.broadcast_to(-V, o.shape).copy()
     rgb = np.empty((n * n, 3)); refl = np.empty(n * n); kind = np.empty(n * n, int)
     for i in range(0, n * n, 400000):
-        rgb[i:i + 400000], refl[i:i + 400000], kind[i:i + 400000] = shade(E, light, tex, cmap, o[i:i + 400000], d[i:i + 400000], opaque)
+        rgb[i:i + 400000], refl[i:i + 400000], kind[i:i + 400000] = shade(E, light, tex, cmap, o[i:i + 400000], d[i:i + 400000], opaque, lids)
     down = lambda a: a.reshape(size, ss, size, ss, -1).mean((1, 3))
     return dict(rgb=down(rgb).astype(np.float32), refl=down(refl)[..., 0].astype(np.float32), kind=kind.reshape(n, n)[ss // 2::ss, ss // 2::ss].astype(np.uint8))
 
@@ -404,6 +424,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--ss', type=int, default=3)
+    ap.add_argument('--lids', action='store_true', help='the eye in its lids (eye_lids.py): its own sheet, catchlight-lids.png')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
     src = lambda *fs: [sc.src_key(inspect.getsource(f)) for f in fs]
     phys = src(geometry, hit_conic, conic_normal, hit_sphere, refract, fresnel, sstep, Light, through_cornea, limbus_clear)
@@ -433,6 +454,22 @@ def main():
                     rep['catchlight'][ln + ' / ' + model] = catchlight_gauge(Em, light, r)
                     k = int(a.size * (1 - 6.4 / EXTENT) / 2); close.append(to8(r['rgb'], exposure)[k:a.size - k, k:a.size - k]); clabels2 = '%s, %s' % (ln, model); labels_close.append(clabels2)
                 if not opaque: rep['pupil'][ln + ' / ' + vn] = pupil_gauge(r, yaw, EYE, geometry(EYE))
+    if a.lids:
+        import eye_lids
+        L = eye_lids.Lids(EYE, geometry(EYE)); k_lid = src(eye_lids.Lids, eye_lids.sstep) + [L.P, eye_lids.RB]
+        rep['lids'] = L.gauges(); L.section_sheet(os.path.join(a.out, 'lid-sections.png')); lt, ll = [], []
+        for ln, vn, yaw in [('window', 'front', 0.0)] + ([] if a.quick else [('window', 'three-quarter from the temple', -35.0), ('window', 'side from the temple', -75.0), ('lamp', 'front', 0.0)]):
+            light = lights[ln]
+            cm = sc.cached(cache, 'caustic-lids-' + ln, [k_caustic, k_lid, EYE, light.p, float(light.L)], lambda: caustic(EYE, light, n=2000000, lids=L), keep=4)
+            bare = sc.cached(cache, 'caustic-' + ln, [k_caustic, EYE, light.p, float(light.L)], lambda: caustic(EYE, light), keep=4)
+            rep['lids']['light_reaching_iris_share / ' + ln] = cm['flux_on_iris'] / bare['flux_on_iris']
+            r = sc.cached(cache, 'lidview-%s-%s' % (ln, vn.split()[0]), [k_view, k_lid, EYE, light.p, float(light.L), yaw, 560, 2],
+                          lambda: render(EYE, light, tex, cm, yaw, 560, 2, False, L, 17.0, (1.0, -0.5)), keep=2)
+            lt.append(to8(r['rgb'], exposure)); ll.append('%s, %s' % (ln, vn))
+            if vn == 'front':
+                c = to8(r['rgb'], exposure)[int(560 * (17.5 - 8.5) / 34):int(560 * (17.5 + 6.5) / 34), int(560 * (16 - 7.5) / 34):int(560 * (16 + 7.5) / 34)]
+                lt.append(np.asarray(Image.fromarray(c).resize((560, 560), Image.BICUBIC))); ll.append('%s, front, close' % ln)
+        sheet(lt, 2 if a.quick else 3, ll, 'Eye catchlight study, round 2: the traced eye in lids solved on the ball (skin as clay)', os.path.join(a.out, 'catchlight-lids.png'))
     sheet(tiles, len(views), labels, 'Eye catchlight study: the creator\'s opaque shell against the ray traced eye, same light and exposure', os.path.join(a.out, 'catchlight-compare.png'))
     sheet(close, 2, labels_close, 'Front, close on the iris (2x)', os.path.join(a.out, 'catchlight-closeup.png'), scale=2)
     sheet(ctiles, 2, clabels, 'The caustic: the key\'s light on the iris through the cornea', os.path.join(a.out, 'iris-caustic.png'))

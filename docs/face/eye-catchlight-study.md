@@ -57,9 +57,55 @@ PROVISIONAL in the tool (no source found yet): the limbus band's width (1.0 mm),
 6. **The sphere cap is close.** It stands 0.15 mm ahead of the conicoid at the apex. Shape is not the fault; the
    opaque shell is.
 
-## 5. Next rounds
+## 5. Round 2: the lids, solved on the ball (`tools/solvers/face/eye_lids.py`)
 
-1. The lids from the creator's mesh in the trace: their reflection, their shadow, and the lashes across the catchlight.
+John: "Proper eyelids solved in 3d with upward curves and downward curves." Read as: the margins are 3D curves on the
+ball, the upper arching up and the lower down, not an outline drawn in the front view.
+
+**The solve.** The lids' bed is the ball and, past it, the tight surface from the ball to each corner. Each margin is
+the bed cut by a plane through both corners: the tarsal plate is a band slung between the canthal tendons over the
+ball, and a tight band over a ball lies in a plane. One unknown per lid, the plane's tilt, solved from MRD1 and MRD2.
+The lid stands off the bed along the ball's normal, so the margin is a 2 mm strip square to the ball.
+
+**Three beds, two rejected on the contour sheet** (`lid-sections.png`), before any render:
+
+| Bed and margin | Wrong-way bend, upper / lower | Read |
+| --- | --- | --- |
+| Arcs drawn in the eye's angles; the socket's tissue a radial swell toward the corners | 8 % / 12 % | a kink where the swell starts; the peak 0.95 mm off its target |
+| Plane cuts; the same swell | 14 % / 14 % | worse: the swell leaves a valley between ball and corner, and the plane cut follows it |
+| Plane cuts; the tight cone from each corner (convex bed) | 2 % / 2 % | clean; kept |
+
+The cause was upstream both times: the bed, not the curve.
+
+| Gauge | Solved | Norm |
+| --- | --- | --- |
+| Fissure width / height at the pupil | 27.5 / 9.4 mm | 27.5 +/- 2.5 / 9.5 +/- 1.3 |
+| MRD1 / MRD2 | 4.0 / 5.4 mm | set |
+| Outer corner above inner | 2.0 mm | set |
+| Upper lid over the cornea / lower | 1.85 / 0.45 mm | the creator's 1.5 / 0.3 |
+| Upper margin's peak | 1.67 mm lateral of the pupil | 0.25 +/- 0.73 lateral (Vaca 2021): 1.9 sd off |
+| Lower margin's lowest point | 0.39 mm lateral | none read |
+| Planes apart | 78.8 degrees | |
+| Depth of the upper margin, corner to peak | 3.6 to 11.9 mm ahead of the centre | |
+| Light reaching the iris with the lids on | 81 % (window and lamp) | |
+
+**In the trace** (`catchlight-lids.png`, skin as clay): the lids shade the top of the ball, they show in the tear
+film's mirror along the upper cornea, and from the temple the window's image runs off the cornea onto the white.
+
+**Open, and not tuned further in this round:**
+1. The corners are points and the nasal third of each margin is straight: the tight-band limit. The medial corner
+   should be a U about 1 mm in radius round the caruncle (the creator's `canthus_r_med`), which takes the tarsus'
+   bending stiffness or the creator's corner blend.
+2. The caruncle is a placeholder wedge.
+3. The upper peak sits 1.4 mm lateral of the norm. It follows from the corners' depths (inner 8.0 mm PROVISIONAL, outer
+   3.6 mm): a measured inner corner depth would move it.
+4. Speckle along the margins on the white: the lids' mirror image stepped at 0.3 mm.
+5. No lashes, no meniscus, no scatter in the skin.
+
+## 6. Next rounds
+
+
+1. The corners rounded and the caruncle built; the lashes across the catchlight.
 2. The tear meniscus as a concave fillet on both margins and the tear lake at the caruncle, from the measured numbers.
 3. The limbus groove under a smooth film, and the bumpy conjunctiva under it (a broken highlight on the white).
 4. Caruncle and plica as their own material.
