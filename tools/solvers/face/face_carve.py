@@ -11,17 +11,26 @@ skin in one region, sized from a measured gap in `tools/gauges/face/face_flows.p
 the gauge and sections can be run after each. The eyeballs never move.
 
 Cuts (CUTS below; every size is flagged with its source):
+  2 edge       the front-to-side edge from cheekbone to jaw drawn onto one arc (a long C, Proko, Planes and Forms of the
+               Head): the skin is slid sideways by the edge's own distance from the arc, row by row.
   1 saddle     the forehead-to-nose angle. On a digital face the saddle is deepened by bringing the glabella forward,
                not by sinking the root: the root is already close to the corneal plane.
 """
 import os, sys, json, argparse
 import numpy as np
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'hair'))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, '..', '..', 'hair'), os.path.join(HERE, '..', '..', 'gauges', 'face')]
 import stage_cache as sc
 
 MM = 25.07      # mm per page unit
 
 CUTS = dict(
+    edge=dict(
+        band_in=4.0, band_out=4.0,      # mm inside the 45 degree line and outside the 60 degree line that slide in full
+        fall=12.0,       # PROVISIONAL: mm over which the slide dies away to each side of that band
+        ends=8.0,        # PROVISIONAL: mm at the line's top (8 mm under the eyes, so the lids stay) and bottom over which it fades
+        rounds=2,        # the slide is measured and made again: moving the skin moves both lines
+    ),
     saddle=dict(
         lift=3.2,        # (2.5, the sum below, measured 136.7; 3.0 measured 135.1; 3.2 clears the norm) mm the glabella comes forward. From the profile: root (y 122, z 92.3), glabella 10 mm above and 0.6 mm
                          # ahead, tip 37 mm below and 19.6 ahead give 148 deg; 3.1 mm ahead gives 132 (norm 115 to 135, Powell
@@ -63,16 +72,43 @@ def saddle(V, lm, C):
     return dict(V=V2, moved=int((s > 0.05).sum()), max=float(s.max()))
 
 
+def edge(V, F, eyes, C):
+    """the edge where the front of the face turns into its side, as face_flows reads it (the outermost place the skin has
+    turned 45 degrees from the front): where it bows in from one arc the cheek's front is slid out to the arc, where it
+    stands out it is cut back. Only depth changes, full between the 45 and the 60 degree lines."""
+    import face_flows as FF
+    sm = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
+    K = FF.K; V2 = V.copy(); log = []
+    for _ in range(C['rounds']):
+        Vk = V2 / MM * K; cs = np.array([(lambda E: (E.min(0) + E.max(0)) / 2)(e * K) for e in eyes]); ys, zs, L = FF.landmarks(Vk, F, cs)
+        r, (draw, xs_, ys_, Zs_) = FF.plane_break(Vk, F, L, cs)
+        Y, t45, fit45 = draw[45]; Y6, t60, _f = draw[60]; d = FF.smooth(fit45 - t45, 13)
+        d = d * sm(Y, Y[0], Y[0] + C['ends']) * (1 - sm(Y, Y[-1] - C['ends'], Y[-1]))
+        y = Vk[:, 1]; dv = np.interp(y, Y, d, left=0.0, right=0.0); a = np.interp(y, Y, t45) - C['band_in']; b = np.interp(y, Y6, t60, left=np.nan, right=np.nan)
+        b = np.where(np.isnan(b), a + C['band_in'] + 8.0, b) + C['band_out']; ax = np.abs(Vk[:, 0])
+        w = sm(ax, a - C['fall'], a) * (1 - sm(ax, b, b + C['fall'])); front = Vk[:, 2] > cs[:, 2].mean() - 45
+        # depth only: a point takes the height the skin has dv * w nearer the midline, so the edge moves out by that much
+        # and no point moves sideways (round 1 slid the skin in x: the second bends went, and so did the egg outline)
+        from scipy.interpolate import RegularGridInterpolator
+        from scipy.ndimage import distance_transform_edt
+        Zf = Zs_.copy(); nanm = np.isnan(Zf); ii = distance_transform_edt(nanm, return_distances=False, return_indices=True); Zf = Zf[tuple(ii)]
+        H = RegularGridInterpolator((ys_, xs_), Zf, bounds_error=False, fill_value=None)
+        z0 = H(np.c_[Vk[:, 1], Vk[:, 0]]); z1 = H(np.c_[Vk[:, 1], Vk[:, 0] - np.sign(Vk[:, 0]) * dv * w]); skin = np.abs(Vk[:, 2] - z0) < 1.5
+        mv = np.where(front & skin, (z1 - z0) * (w > 0), 0.0) * MM / K; V2[:, 2] += mv
+        log.append(dict(before={k: (v if k == 'pass' else {q: v[q] for q in ('biggest_step', 'second_bends', 'off_one_arc')}) for k, v in r.items()}, slide_max=float(np.abs(mv).max())))
+    return dict(V=V2, rounds=log, moved=int((np.abs(V2 - V).max(1) > 0.05).sum()))
+
+
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--upto', type=int, default=99)
+    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--upto', type=int, default=1)      # (cut 2, the edge, is REJECTED as it stands: it fills the lower cheek and drops the cheek's apex; run it with --upto 2)
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
-    d, V = load(a.geo); eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
+    d, V = load(a.geo); F = np.array(d['nt']['f']).reshape(-1, 3); eyes = [np.array(e['v'], float).reshape(-1, 3) for e in d['eyes']]; eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
     key = [str(V.shape), float(V.sum())]; rep = {}
     lm = sc.cached(cache, 'landmarks', [key, sc.fn_key(landmarks), sc.fn_key(midline)], lambda: landmarks(V, eye_y)); rep['landmarks'] = lm
-    stages = [('saddle', saddle)]
+    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge)
     for n, (name, fn) in enumerate(stages, 1):
         if n > a.upto: break
-        R = sc.cached(cache, name, [key, sc.fn_key(fn), lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
+        R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
         V = R['V']; key = [key, name, CUTS[name]]; rep[name] = {k: v for k, v in R.items() if k != 'V'}
         d['nt']['v'] = (V / MM).ravel().round(7).tolist(); json.dump(d, open(os.path.join(a.out, 'cut%d.json' % n), 'w'))
     rep['seconds'] = sc.report(); json.dump(rep, open(os.path.join(a.out, 'carve.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
