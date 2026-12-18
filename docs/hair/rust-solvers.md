@@ -1,0 +1,103 @@
+# Hair solvers in Rust
+
+John, 2026-12-18: "do the hair speed ups". The coordinator's estimate was that Rust, compiled to native code and to
+WASM, would speed up the loop-heavy hair stages. Plan: profile first, port the top stage, keep the Python as the
+reference, check Rust against Python on the same inputs, and name the stages not worth porting. The groom's look must
+not change.
+
+## Profile (low ponytail, flow pull, 120 mirrored tail guides; this container, 4 cores)
+
+The cached stage timings (`stage_cache`, `hang.json`) and cProfile, on the chain in `docs/hair/low-ponytail.md`. The
+stages after Blender ran on 90,826 children (11.6 M points) made by a numpy stand-in for Interpolate Curves. Blender is
+not in the cloud container and John's PC was offline, so the Blender stages themselves were not timed here.
+
+| Stage | Before | Bound by | After | What changed |
+| --- | --- | --- | --- | --- |
+| Tail rod hang (`pony_hang.py --merge --guides`, two `clamped_rods` solves of 4,000 passes) | 141 s | Python loops over segments (tension solve 27 %), body sampling (23 %), the einsum bending step (20 %) | **21 s** (7.0 + 7.4 s solves, 5 s body field) | Ported to Rust (`hair_rods.solve`), strands on all cores |
+| Root lift (`root_lift.py`, 11.6 M points) | 260 s | single-threaded k-d queries (scipy's C++) | **91 s** | `workers=-1` on the queries: the same neighbours, so the output is identical to the bit |
+| Band joint (`pony_joint.py`) | 47 s | a per-point Python loop (6.6 M `norm` calls) | **24 s** | the walk in Rust (`hair_rods.relength`), the rank lookup vectorised per slice (identical); what is left is npz loading and saving |
+| Blender child interpolation (`pony_blender_interp.py`, 91 k children) | about 2.4 min (coordinator's figure) | Blender's C++ Interpolate Curves; the readback walks 91 k curves in Python | not timed here | measure on John's PC first. Interpolate is already native, so porting it would mean rebuilding Blender's node; a cheaper first step is reading the point counts with `foreach_get` instead of a Python loop |
+| Tail fill (`tail_spectral.py fill`) | 15 s | dense eigen-solve (LAPACK) | unchanged | not worth porting |
+| Pull lines (`low_pony.py --pull flow`) | 23 s cold, cached after | sparse solves (SciPy, SuperLU) and a vectorised trace | unchanged | not worth porting |
+| Envelope, tie, wisps | 1.6, 1.6, 8 s | numpy | unchanged (the wisps' hang now uses Rust) | not worth porting |
+| Render (`render.py`, Cycles) | about 12 min | Blender | unchanged | out of scope |
+
+## The Rust crate: `tools/solvers/hair/rods_rs`
+
+`hair_rods` is one crate with three builds:
+
+- **Python** (`pyo3`, abi3, so one wheel serves Python 3.9 and later, Blender's included). Build it with
+  `cd tools/solvers/hair/rods_rs && maturin build --release && pip install target/wheels/hair_rods-*.whl` (or
+  `pip install maturin` first). On Windows, the same commands need the Rust toolchain from rustup.
+- **WASM** (`cargo build --release --target wasm32-unknown-unknown`, 60 KB). Plain C-ABI exports; `js/hair_rods.mjs`
+  loads it in node or a browser. Single-threaded.
+- **Rust library** (`rlib`), for anything else.
+
+The Python solvers pick the backend:
+`hang_rods.solve(..., backend=)` and `clamped_rods.solve(..., backend=)` take `'python'`, `'rust'` or `None`. `None`
+reads `HAIR_RODS_BACKEND` (`auto` by default: Rust when `hair_rods` is installed, otherwise Python). Every caller,
+`pony_hang`, `pony_wisps`, `root_solve` and the rest, gets Rust without being changed. `pony_hang` keys its cache on
+the backend, so a cached Python hang is never handed out as a Rust one. Set `HAIR_RODS_BACKEND=python` to run the
+reference.
+
+| Entry point | Replaces | Covers |
+| --- | --- | --- |
+| `hair_rods.solve` | `clamped_rods.solve`'s loop | fill and `under`, `rest` (kappa K R), `styled`, body contact with friction, tension solve, implicit rod bending |
+| `hair_rods.solve_chain` | `hang_rods.solve`'s loop | everything above with hang_rods' chain bending, plus `comb` (with its plane), `hold`, `floor`, `cohere`. `final_lengths` and the report stay in Python (they run once) |
+| `hair_rods.relength` | `pony_joint.remap`'s walk | segment lengths restored from the first moved point |
+
+Not ported: `tail_lock_rods.solve` (the Kirchhoff locks; next, for the curly-roots thread). The rest of the hair
+code calls these solvers or is not loop-bound.
+
+## How it was checked, and the tolerance
+
+The Rust loop does the numpy operations in numpy's order wherever the result depends on that order:
+- float32 body sampling, rounded as scipy returns it;
+- the fill summed in `np.add.at`'s order;
+- scipy's symmetric-kernel blur sums;
+- numpy's `gradient`;
+- every node of a row in the tension solve, dead nodes included.
+
+The blur and the body sampling are bit-equal to scipy (`hair_rods._gaussian_filter`, `hair_rods._sample`). The only
+real difference is the bending step: Python multiplies by a dense inverse, and Rust solves the same pentadiagonal
+system with a banded Cholesky factor.
+
+1. **Pass for pass** (`tools/solvers/tests/test_rods_rust.py`, every option switched on): `hang_rods` agrees to the
+   last bit (0.0 mm after 40 passes). `clamped_rods` agrees to 5e-10 mm. Test tolerance is 1e-7 mm.
+2. **Cantilever** (`clamped_rods.cantilever`): same passes (1,286), same angles at every station.
+3. **The real tail, 4,000 passes** (`rods_rs/check.py capture` then `compare`). The yardstick is Python against
+   itself: the same solve with the start moved by +-1e-12 head heights (0.2 nm). The hang stops at its pass cap while
+   still moving (1.0 to 1.4 mm in the last pass), so rounding grows into visible differences whichever code runs it.
+   A result is as good as the reference when it lies within the reference's own spread under rounding-level input
+   changes (the backward-error view, Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., ch. 1).
+   **Tolerance**: node p95 and max within 1.5 times Python's own spread, and the tail cuts within 1 mm.
+
+| Node distance, mm (mean / p95 / max) | first hang | merge hang |
+| --- | --- | --- |
+| Rust vs Python | 1.00 / 3.14 / 5.14 | 0.39 / 1.46 / 3.50 |
+| Python (+1e-12) vs Python | 0.61 / 2.19 / 4.67 | 0.72 / 2.19 / 4.14 |
+| Python (-1e-12) vs Python | 0.94 / 2.91 / 6.70 | 0.31 / 1.19 / 2.69 |
+
+   Tail cuts (width / depth at 25, 55, 100, 150 mm): Rust within 1.0 mm of Python everywhere. The perturbed Python
+   moved by up to 1.9 mm. No nodes are inside the body in any run, and the worst stretch is under 1 % in all.
+   End to end (`pony_hang.py --merge --guides`, Rust chain vs Python chain), the cuts are within 0.8 mm. See
+   `hair-rebuild/rust-solvers/before-after-tail-sections.png` and `before-after-hang.png`.
+4. **WASM against native** (`check.py wasm`, 120 strands, 400 passes): identical to the last bit. WASM took 3.5 s on
+   one thread, native 1.3 s on four, and Python 7.1 s.
+
+The same checks as commands:
+
+    python3 tools/solvers/tests/test_rods_rust.py
+    python3 tools/solvers/hair/rods_rs/check.py capture OUT -- LINES HEADMESH BODY HANGOUT --merge --guides G.npy
+    python3 tools/solvers/hair/rods_rs/check.py compare OUT [--every 4]      # --every: quick mode
+    python3 tools/solvers/hair/rods_rs/check.py wasm OUT --passes 400
+
+## Found on the way
+
+- **The tail hang does not settle in 4,000 passes.** The last pass still moves a node by 1.0 to 1.4 mm (the tolerance
+  is 0.05 mm), and a 0.2 nm change in the start moves the strands 0.3 to 0.9 mm on average. The tail's shape (its
+  cuts) is stable to about 2 mm, but single strand places are not, as the spectral tail's notes already found (13 mm
+  between the full and the guide hang). With Rust, 4x the passes costs about 30 s. That is a change to the groom's
+  output, so it is left for John.
+- The two hangs, `pony_hang`'s first hang and its merge hang, run in sequence. A Rust chain and a Python chain
+  therefore differ by the compounded rounding of both: within 0.8 mm at the cuts.

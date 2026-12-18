@@ -1,0 +1,28 @@
+[package]
+name = "hair_rods"
+version = "0.1.0"
+edition = "2021"
+description = "Clamped hair rods (clamped_rods.py) in Rust: native for Python, and WASM for the browser"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "hair_rods"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# the Python module (maturin builds it with --features python,parallel)
+python = ["dep:pyo3", "dep:numpy"]
+# strands solved on all cores (rayon); off for WASM
+parallel = ["dep:rayon"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"], optional = true }
+numpy = { version = "0.30", optional = true }
+rayon = { version = "1.10", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

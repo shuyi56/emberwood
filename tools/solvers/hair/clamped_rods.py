@@ -60,7 +60,8 @@ def _bend_inverses(n, N, kappa):
 
 def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravity=0.05, bend_len=BEND_LEN_MM / 219.0, clear=0.012,
           friction=0.6, damp=0.5, fill_rest=0.03, fill_voxel=0.03, fill_push=0.5, fill_every=4, mm=1.0 / 219.0,
-          tol_mm=0.05, stick=0.05, log=None, styled=None):
+          tol_mm=0.05, stick=0.05, log=None, styled=None, backend=None):
+    # backend: 'python' (this loop, the reference) or 'rust' (rods_rs/, the same passes compiled; see BACKEND).
     # styled: (T [S, N, 3], W [S, N]) a soft hold toward a styled shape each pass, X += W (T - X), as hang_rods' own
     # `styled` (a hand-set place the hair is held to: a sweep, a tuck). None: no hold, as before.
     X = np.array(X0, float); S, N, _ = X.shape
@@ -82,6 +83,10 @@ def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravi
             idx_ = np.where(n == m)[0]
             KR[idx_, :m] = kappa * np.einsum('ij,sjc->sic', D2.T @ D2, np.asarray(rest, float)[idx_, :m])
     groups = [(m, np.where(n == m)[0]) for m in inv]
+    if _backend(backend) == 'rust':
+        return _solve_rust(X, X0, n, sdf, seg, hairs, under, KR, styled, passes, gravity, kappa if bend_len > 0 else 0.0,
+                           clear, friction, damp, fill_rest, fill_voxel, fill_push, fill_every, mm, tol_mm, stick, bend_len,
+                           log)
     V = np.zeros_like(X); rep = {}
     lo = sdf['lo']; shape_ = np.array(sdf['d'].shape); hi = lo + (shape_ - 1) * sdf['voxel']
     gs = np.maximum(((hi - lo) / fill_voxel).astype(int) + 1, 2)
@@ -130,7 +135,12 @@ def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravi
         moved = float(np.linalg.norm(V, axis=2).max()) / mm
         if it > 50 and moved < tol_mm:
             break
-    d, _ = HR._sample(sdf, X.reshape(-1, 3)); d = d.reshape(S, N)
+    return _report(X, n, live, sdf, rep, it, moved, fill_rest, kappa, bend_len, clear, mm, seg, log)
+
+
+def _report(X, n, live, sdf, rep, it, moved, fill_rest, kappa, bend_len, clear, mm, seg, log, name='clamped_rods'):
+    S = X.shape[0]
+    d, _ = HR._sample(sdf, X.reshape(-1, 3)); d = d.reshape(S, -1)
     sl = np.linalg.norm(np.diff(X, axis=1), axis=2)
     d1 = np.diff(X, axis=1); d2 = np.diff(X, 2, axis=1)
     k = np.linalg.norm(np.cross(d1[:, :-1], d2), axis=2) / np.maximum(np.linalg.norm(d1[:, :-1], axis=2) ** 3, 1e-12)
@@ -140,8 +150,36 @@ def solve(X0, n, sdf, seg, hairs=None, under=None, rest=None, passes=3000, gravi
                bend_len_mm=round(bend_len / mm, 1), stretch_worst=float(np.abs(sl[live[:, 1:]] / seg - 1).max()),
                bend_radius_mm_min=float(Rm.min()), bend_radius_mm_p1=float(np.percentile(Rm, 1)))
     if log:
-        log('clamped_rods %s' % rep)
+        log('%s %s' % (name, rep))
     return X, rep
+
+
+# The backend: hang_rods' switch (HAIR_RODS_BACKEND, hang_rods.BACKEND), one for both solvers.
+def _backend(b):
+    return HR._backend(b)
+
+
+def _solve_rust(X, X0, n, sdf, seg, hairs, under, KR, styled, passes, gravity, kappa, clear, friction, damp, fill_rest,
+                fill_voxel, fill_push, fill_every, mm, tol_mm, stick, bend_len, log):
+    import hair_rods
+    S, N, _ = X.shape
+    live = np.arange(N)[None] < n[:, None]
+    up = np.zeros((0, 3)) if under is None else np.ascontiguousarray(under[0], float)
+    uw = np.zeros(0) if under is None else np.ascontiguousarray(under[1], float)
+    st_t = st_w = None
+    if styled is not None:
+        st_t = np.ascontiguousarray(np.broadcast_to(np.asarray(styled[0], float), X.shape))
+        st_w = np.ascontiguousarray(np.broadcast_to(np.asarray(styled[1], float), X.shape[:2]))
+    out, it1, moved, fmax, t_fill, t_str = hair_rods.solve(
+        np.ascontiguousarray(X0, float), n.astype(np.int64), np.ascontiguousarray(sdf['d'], np.float32),
+        [float(v) for v in sdf['lo']], float(sdf['voxel']), np.ascontiguousarray(hairs, float), up, uw,
+        None if KR is None else np.ascontiguousarray(KR), st_t, st_w, float(seg), int(passes), float(gravity), float(kappa),
+        float(clear), float(friction), float(damp), float(fill_rest or 0.0), float(fill_voxel), float(fill_push),
+        int(fill_every), float(mm), float(tol_mm), float(stick))
+    rep = {'backend': 'rust', 'seconds_fill': round(t_fill, 2), 'seconds_strands': round(t_str, 2)}
+    if fmax is not None:
+        rep['fill_max'] = fmax
+    return _report(out, n, live, sdf, rep, it1 - 1, moved, fill_rest, kappa, bend_len, clear, mm, seg, log)
 
 
 def cantilever(length_mm=200.0, seg_mm=2.5, bend_len_mm=BEND_LEN_MM, passes=6000):
