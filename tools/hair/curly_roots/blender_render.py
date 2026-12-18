@@ -2,7 +2,7 @@
 the creator head and mannequin the curtain-bangs threads use (blender/hair/curtain/build.py: its scene, lights and
 orthographic cameras). Cycles, no denoise (the denoiser fuses sub-pixel hairs into ribbons).
 
-    python3 tools/hair/curly_roots/blender_render.py FIBRES.npz OUT [--views front,front34L,sideL,back]
+    python3 tools/hair/curly_roots/blender_render.py FIBRES.npz --out OUT [--views front,front34L,sideL,back]
             [--size 640] [--samples 16] [--children 40]
 
 FIBRES.npz: paths (lines, nodes, 3) in HH, nan-padded past each line's end, and hairs (real hairs per line).
@@ -52,7 +52,7 @@ def children(paths, hairs, k, seed=7):
 
 def main():
     import argparse
-    ap = argparse.ArgumentParser(); ap.add_argument('fibres'); ap.add_argument('out')
+    ap = argparse.ArgumentParser(); ap.add_argument('fibres'); ap.add_argument('--out', required=True)
     ap.add_argument('--views', default='front,front34L,sideL,back'); ap.add_argument('--size', type=int, default=640)
     ap.add_argument('--samples', type=int, default=16); ap.add_argument('--children', type=int, default=40)
     ap.add_argument('--frame', default='0.245,-0.235')
