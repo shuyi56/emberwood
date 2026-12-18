@@ -119,7 +119,7 @@ a fifth within 3 mm of a corner (`docs/faces/eye-shape.md`, section 4). The mirr
 Read: the outer corner is solved. The inner corner cannot reach 1 mm by a fillet alone: the wedge between the lids is
 too narrow there, and a longer reach starts to move the margins over the pupil (at 9 mm the solve ran away). The U has
 to come from what the lids wrap, the caruncle, and from the margin's stiffness. Faults seen in the render: past the
-inner corner the lids flare out into a snout (the hinge point now sits 3 mm beyond the corner), a dimple at the outer
+inner corner the lids flare out into a snout (the hinge point now sits 9 mm beyond the corner, at x 23.6 mm), a dimple at the outer
 corner, and the nose-side margin reads as a flat shelf. `lid-support-before-after.png` shows the two beds side by side.
 
 ## 6. Next rounds
