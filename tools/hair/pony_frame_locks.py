@@ -40,6 +40,8 @@ Z_MIN = 0.60             # SOURCED (front_locks: the temple's hairline runs down
                          # tongue in front of the ear, which round f10 let out by mistake (10 of 16 guides)
 DEPTH_MM = 15.0          # John 2026-12-18 ("let out the hair"): deeper than front_locks.DEPTH_MM 8 (6 guides at 8 mm)
 STEP_MM = 2.5
+EXIT_BEND_MM = 15.0      # EXPERIMENTAL: the exit's rounding reach either side (a lock's bending length, by eye)
+EXIT_SMOOTH_ITERS = 40
 
 
 def strands(P, n):
@@ -185,6 +187,22 @@ TURN_MM = 40.0           # DRAFT: a lock leaves its root along the side hair nex
                          # temple points up and back, so every lock hooked at its root
 
 
+def smooth_exit(surf, P, kx, clear_mm=CLEAR_MM):
+    """Round the corner where the hair leaves the skin for plumb (f17, John "fix the kink here": an 18 deg corner at
+    the exit). Laplacian smoothing over EXIT_BEND_MM either side of the exit, each pass pushed back off the skin
+    by CLEAR_MM, so the hair rounds the turn like a lock with a bending stiffness instead of folding."""
+    w = max(2, int(EXIT_BEND_MM / STEP_MM))
+    lo, hi = max(1, kx - w), min(len(P) - 1, kx + w)
+    P = P.copy()
+    for _ in range(EXIT_SMOOTH_ITERS):
+        P[lo:hi] = 0.5 * P[lo:hi] + 0.25 * (P[lo - 1:hi - 1] + P[lo + 1:hi + 1])
+        u = SF.unit(P[lo:hi] - SF.CENTRE)
+        rmin = np.linalg.norm(surf.point(u) - SF.CENTRE, axis=1) + clear_mm * MM
+        rr = np.linalg.norm(P[lo:hi] - SF.CENTRE, axis=1)
+        P[lo:hi] = np.where((rr < rmin)[:, None], SF.CENTRE + u * rmin[:, None], P[lo:hi])
+    return P
+
+
 def lay(surf, r, length, g0=None, clear_mm=None):
     """A lock from its root: it leaves in its growth direction g0 and turns smoothly to gravity on the skin over
     TURN_MM, down to EXIT_Z, then plumb."""
@@ -207,6 +225,8 @@ def lay(surf, r, length, g0=None, clear_mm=None):
     if rest > 0:
         k = int(rest / step)
         P = np.r_[P, P[-1] + np.c_[np.zeros(k), np.zeros(k), -step * np.arange(1, k + 1)]]
+    if 0 < len(pts) - 1 < len(P) - 2:
+        P = smooth_exit(surf, P, len(pts) - 1, CLEAR_MM if clear_mm is None else clear_mm)
     return P, len(pts) - 1
 
 
