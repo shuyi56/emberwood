@@ -10,19 +10,23 @@ Illustrated; Geisler-Moroder, Carving the Head in the Classic European Tradition
 skin in one region, sized from a measured gap in `tools/gauges/face/face_flows.py`, and written to OUTDIR/cutN.json so
 the gauge and sections can be run after each. The eyeballs never move.
 
-Cuts (CUTS below; every size is flagged with its source):
-  6 corner     the socket's inner corner, from the inner eye corner up to the brow's head: the wall between the nose's (and
-               the glabella's) front edge and the socket cut down to its own lower hull, row by row, so it runs as one
-               hollow with no outward bend. The brow's head is left standing over the cut: it is not added.
-  5 fold       the fold between the lower lip and the chin deepened, for the lip-to-chin angle.
-  4 bridge     the bridge faired so the lines down its sides run without kinks.
+Cuts, in the order they are made (CUTS below; every size is flagged with its source). The order is the carvers' own
+(Irish, Wood Spirit Carving, lsirish.com; Enlow, Carving a Nose; Anatomy for Sculptors, Forming the Head: Simple to
+Complex): the head's side planes, then the brow line and the saddle under it, then the face cut away from the nose up into
+the sockets and the sockets deepened, then the mouth and chin, and the nose's wing and nostrils last.
+  1 edge       the foundation: the front-to-side edge. Only the jowl is cut (John): the skin under the lower lip is cut back
+               to the edge line's own arc where it stands outside it (a long C, Proko, Planes and Forms of the Head).
+  2 saddle     the brow line and the forehead-to-nose angle. On a digital face the blank is too small to cut the saddle
+               deeper (the root is already close to the corneal plane), so the brow line is brought forward instead: the
+               whole plateau across both brow heads, not a bell on the midline.
   3 cheek      the face cut away from the nose: the cheek plane beside it lowered, the cut carried up toward the socket and
-               down into the smile line (nose_patch.carve, sized there). The wing and the nostrils are cut after it by
-               nose_patch.py, run on this solver's output with NOSE_NO_CARVE=1.
-  2 edge       the front-to-side edge from cheekbone to jaw drawn onto one arc (a long C, Proko, Planes and Forms of the
-               Head): the skin is slid sideways by the edge's own distance from the arc, row by row.
-  1 saddle     the forehead-to-nose angle. On a digital face the saddle is deepened by bringing the glabella forward,
-               not by sinking the root: the root is already close to the corneal plane.
+               down into the smile line (nose_patch.carve, sized there).
+  4 corner     the socket deepened at its inner corner, from the inner eye corner up to the brow's head: the wall between
+               the nose's (and the glabella's) front edge and the socket cut down to its own lower hull, row by row, so it
+               runs as one hollow with no outward bend. The brow's head is left standing over the cut: it is not added.
+  5 bridge     the bridge faired (OFF: see CUTS).
+  6 fold       the fold between the lower lip and the chin deepened, for the lip-to-chin angle.
+  then         the wing and the nostrils, by nose_patch.py run on this solver's output with NOSE_NO_CARVE=1.
 """
 import os, sys, json, argparse
 import numpy as np
@@ -72,7 +76,12 @@ CUTS = dict(
                          # ahead, tip 37 mm below and 19.6 ahead give 148 deg; 3.1 mm ahead gives 132 (norm 115 to 135, Powell
                          # and Humphreys as quoted in face_flows.py). The root stays: it is 8.8 mm ahead of the corneal apex and
                          # the commonly quoted floor is 9 (Byrd and Hobar 1993, not re-read)
-        sx=20.0,         # PROVISIONAL: mm, the lift's half-width: over the brows' inner halves (inner corners 30.7 mm apart)
+        flat=18.0,       # mm off the midline lifted in full: the brow heads' own plateau on the accepted face (their mound peaks 12 mm
+                         # out, 1.1 mm ahead of the midline, and holds within 0.3 mm of that from 9 to 18). The first lift was a
+                         # bell on the midline (half-width 20): it moved the peak in to 9 mm, cut its lead to 0.6 and turned
+                         # the plateau into a slope, so the brow heads sank into the glabella. A carver sets the brow line
+                         # first, as the high line across both brows, and cuts the saddle under it
+        sx=9.0,          # PROVISIONAL: mm, the fall outside the plateau (1.3 mm of lift left over the eye's centre, as before)
         up=24.0, down=4.0,     # PROVISIONAL: mm, its reach up the forehead and down toward the root (0.1 mm left at the root).
                          # Round 1 (14 wide, 9 up) read as a knob between the brows: the lift is carried up and out so the
                          # forehead's plane comes forward with it
@@ -102,7 +111,7 @@ def landmarks(V, eye_y):
 
 def saddle(V, lm, C):
     gy = lm['glabella'][0]; dy = V[:, 1] - gy
-    w = np.exp(-0.5 * (V[:, 0] / C['sx']) ** 2) * np.exp(-0.5 * (dy / np.where(dy > 0, C['up'], C['down'])) ** 2)
+    w = np.exp(-0.5 * (np.maximum(np.abs(V[:, 0]) - C['flat'], 0) / C['sx']) ** 2) * np.exp(-0.5 * (dy / np.where(dy > 0, C['up'], C['down'])) ** 2)
     front = V[:, 2] > lm['root'][1] - 40
     s = np.where(front, C['lift'] * w, 0.0); V2 = V.copy(); V2[:, 2] += s
     return dict(V=V2, moved=int((s > 0.05).sum()), max=float(s.max()))
@@ -221,7 +230,7 @@ def main():
     d, V = load(a.geo); F = np.array(d['nt']['f']).reshape(-1, 3); eyes = [np.array(e['v'], float).reshape(-1, 3) for e in d['eyes']]; eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
     key = [str(V.shape), float(V.sum())]; rep = {}
     lm = sc.cached(cache, 'landmarks', [key, sc.fn_key(landmarks), sc.fn_key(midline)], lambda: landmarks(V, eye_y)); rep['landmarks'] = lm
-    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C)), ('bridge', lambda V, lm, C: bridge(V, F, lm, C)), ('fold', lambda V, lm, C: fold(V, F, eyes, C)), ('corner', lambda V, lm, C: corner(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek, bridge=bridge, fold=fold, corner=corner)
+    stages = [('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('saddle', lambda V, lm, C: saddle(V, lm, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C)), ('corner', lambda V, lm, C: corner(V, F, eyes, C)), ('bridge', lambda V, lm, C: bridge(V, F, lm, C)), ('fold', lambda V, lm, C: fold(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek, bridge=bridge, fold=fold, corner=corner)
     for n, (name, fn) in enumerate(stages, 1):
         if n > a.upto: break
         R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), sc.fn_key(corner_field) if name == 'corner' else 0, lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
