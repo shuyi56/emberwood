@@ -4023,7 +4023,7 @@ function growLashStrands(geo, S, EF, out) {
         var sweep = 0.45 * P.lashLean * outer + 0.08 * clump + 0.05 * (r() - 0.5);
         d0 = sNorm(strandRot(d0, sNorm(sCross(d0, lp)), sweep));
         o = sNorm(sAdd(o, d0, -sDot(o, d0)));
-        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.35 + 0.9 * P.lashCurl : 0.12) * (0.7 + 0.6 * r());
+        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.89 + 0.9 * P.lashCurl : 0.45) * (0.7 + 0.6 * r());      // (the turn from root to tip. John 2026-12-18 "More curl on both": upper 60 deg at the default curl 0.18, a C curl, the lash trade's natural curled lash, CC being 65 and D 70 (curacoro.com, eyelash extension curl); was 29. Lower 26 deg, PROVISIONAL: lower lashes curve away from the eye (Procianoy, in Aumond and Bitton 2018), no measured angle found; was 7)
         var len = peak * (endF + (1 - endF) * Math.pow(Math.sin(Math.PI * Math.min(1, aa / 1.1 + 0.05)), 0.8)) * (1 + 0.15 * fbm1(aa * 3 + 5, sd + 21, 3)) * (0.85 + 0.3 * r());
         var K = 10, pts = [p0], p = p0;
         for (var k = 1; k <= K; k++) {
@@ -8273,7 +8273,7 @@ var FACES = {
     shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 78,
     lipstick: '#6e2438', lipstickAmt: 0.85, contour: 0.4, highlight: 0.3,
     // (her brows: slim and set low, rising to a sharp high arch before a long tail; a shade lighter than her hair, as brows on dark hair are matched (L'Oreal Paris, brow colour by hair colour: one to two shades lighter), not near black)
-    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 1.35 }
+    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 2.0 }      // (density 1.35 -> 2.0: John 2026-12-18 "More hair for brows". Over the 200-300 hairs a real brow holds (hair-transplant-clinics.co.uk), set for the read at the page's scale)
 };
 IRIS_RAMPS.warden = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]];      // (violet)
 IRIS_RAMPS.rogue = [[34, 26, 20], [62, 44, 30], [92, 66, 40], [124, 94, 54], [156, 128, 74]];
