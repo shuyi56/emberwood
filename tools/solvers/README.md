@@ -677,7 +677,7 @@ anatomical; pad, septum width and groove depth are not sourced (a 1.5 mm septum 
 
 ---
 
-## Face
+## Faces: the traced eye
 
 ### The eye as optics, ray traced: `face/eye_trace.py`
 
