@@ -161,6 +161,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Layer gaps | gauge | fit | Blender | main: `gauges/fit/layer_gaps.py` |
 | Lapel and collar base check | gauge | tailoring | numpy, scipy, shapely | main: `gauges/tailoring/collar_basecheck.py` |
 | Colour-map check | gauge | colour | Blender's Python modules (reads the ramps) | main: `gauges/color/colorcheck.py` |
+| Face solve in Rust (face_rs: sparse Cholesky with the pattern analysed once, parallel ray casts for depth maps, face_planes' fits; native and WASM) and fast.py, which the face chain uses when it is installed | solver | face | rust (faer, pyo3, rayon), numpy, scipy | this branch: `solvers/face/face_rs/`, `solvers/face/fast.py`; `docs/face/face-solve-speed.md` (lid change 98 s to 39 s) |
 | Face colour-map check | gauge | colour, face | numpy, PIL | main: `gauges/color/face_colorcheck.py` |
 | Face flow (brow-to-mouth lines against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/face_flow.py` |
 | Shadow trace (the shade's line from brow to wing against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/shadow_trace.py` |

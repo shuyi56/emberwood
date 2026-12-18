@@ -44,6 +44,8 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'gauges', 'face'))
 import face_flows as FF
 import plane_breaks as PB
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402      (face_rs when installed; fast.dump writes JSON with the C encoder)
 
 SCALE = 5.0      # (mm: the wavelength the smoothness halves. EXPERIMENTAL: shorter than the narrowest goal the anatomy sets
                  #  (the fold's septum, 4 mm either side: perioral_fat; the modiolus ~1 cm thick: plasticsurgerykey), longer
@@ -244,10 +246,9 @@ def main(a):
     k = _key(R, F, t, w, lam, sU, pads, kt, zt, gv, pr['goalCut'], _code()); f = os.path.join(cache, 'solve-%s.npz' % k); act_info = {}
     if os.path.exists(f): z_ = np.load(f); d = z_['d']; mu = z_['mu']; act_info = dict(cached=True)
     else:
-        from scipy.sparse.linalg import splu
         u = np.nonzero(used)[0]; Lu = L[u][:, u]; Mu = M[u]; fx = lid[u] > 0.999; fr = ~fx      # (the lids' core is fixed outright: its own move is not smooth, a soft weight let the lid shell slip)
         Bi = lam * Lu.T @ sp.diags(1 / Mu) @ Lu
-        A = (sp.diags(Mu * w[u]) + Bi).tocsc(); Aff = A[fr][:, fr].tocsc(); Afc = A[fr][:, fx]; lu = splu(Aff)
+        A = (sp.diags(Mu * w[u]) + Bi).tocsc(); Aff = A[fr][:, fr].tocsc(); Afc = A[fr][:, fx]; lu = fast.spd(Aff)
         d = t.copy(); tu = t[u]
         for c in range(2): d[u[fr], c] = lu.solve(Mu[fr] * w[u][fr] * tu[fr, c] - Afc @ tu[fx, c])
         # depth: the goals fade out inside the region, the skin is smoothed on its surface there, the ligaments tie it, the pads keep their volume
@@ -256,7 +257,7 @@ def main(a):
         C = pads[:, u] * Mu[None, :]; ktu = kt[u] * Mu; ztu = zt[u] - Rz
         act = (ktu > 0) & (Rz + tu[:, 2] > zt[u]); hist = []
         for it in range(8):      # (tension only: a tie acts where the skin would lie further out than its tether)
-            Az = (sp.diags(Mu * wz + ktu * act) + Bi).tocsc(); Aff = Az[fr][:, fr].tocsc(); Afc = Az[fr][:, fx]; lz = splu(Aff)
+            Az = (sp.diags(Mu * wz + ktu * act) + Bi).tocsc(); Aff = Az[fr][:, fr].tocsc(); Afc = Az[fr][:, fx]; lz = fast.spd(Aff)
             rhs = (bz + ktu * act * ztu)[fr] - Afc @ tu[fx, 2]; d0 = lz.solve(rhs)
             if len(C):
                 Cf = C[:, fr]; Y = lz.solve(Cf.T.copy()); Sm = Cf @ Y; gg = gv - C[:, fx] @ tu[fx, 2]
@@ -275,7 +276,7 @@ def main(a):
                 lid_held_max_mm=round(float(np.linalg.norm(V2 - Ve, axis=1)[used & (lid > 0.99)].max()), 3), seconds=T,
                 pad_pressure=[round(float(v), 4) for v in mu], pad_volume_mm3=[round(float(v), 1) for v in gv], ties=act_info)
     if curves: np.savez(os.path.splitext(out)[0] + '.ties.npz', **{'P%d' % i: c_['P'] for i, c_ in enumerate(curves)}, th=curves[0]['th'], sU=sU, pads=pads, kt=kt)
-    D.setdefault('info', {})['face_solve'] = info; json.dump(D, open(out, 'w')); print(json.dumps(info))
+    D.setdefault('info', {})['face_solve'] = info; fast.dump(D, out); print(json.dumps(info))
 
 
 if __name__ == '__main__':

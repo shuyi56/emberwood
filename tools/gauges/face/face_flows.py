@@ -39,6 +39,8 @@ import os, sys, json
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plane_breaks as PB
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'solvers', 'face'))
+import fast as _fast  # noqa: E402      (rays in Rust when face_rs is installed: face_rs/README.md)
 
 K = 219 / 8.6; STRAIGHT = 0.08; KINK = 25.0
 BREAK_DEGS = (45, 60); BREAK_STEP = 2.0; BEND_DEPTH = 0.5      # (the front-to-side edge: read at these turns; a step over 3 mm of height; a second bend's depth, mm)
@@ -58,7 +60,7 @@ def smooth(a, n):
 def midline(V, F, ys):
     import trimesh
     m = trimesh.Trimesh(V, F, process=False); o = np.c_[np.zeros(len(ys)), ys, np.full(len(ys), 400.0)]
-    loc, ri, _ = m.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True); z = np.full(len(ys), np.nan)
+    loc, ri, _ = _fast.rays(m.vertices, m.faces, o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True, mesh=m); z = np.full(len(ys), np.nan)
     for l, i in zip(loc, ri): z[i] = l[2] if np.isnan(z[i]) else max(z[i], l[2])
     return z
 
@@ -183,7 +185,7 @@ def heightmap(V, F, cs, step=0.5, cache=None):
     if f and os.path.exists(f): d = np.load(f); return d['xs'], d['ys'], d['Z']
     ey = cs[:, 1].mean(); xs = np.arange(-85.0, 85.01, step); ys = np.arange(ey - 125.0, ey + 70.0, step); X, Y = np.meshgrid(xs, ys)
     o = np.c_[X.ravel(), Y.ravel(), np.full(X.size, 400.0)]; Z = np.full(X.size, np.nan); m = trimesh.Trimesh(V, F, process=False)
-    loc, ri, _ = m.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True)
+    loc, ri, _ = _fast.rays(m.vertices, m.faces, o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True, mesh=m)
     np.fmax.at(Z, ri, loc[:, 2]); Z = Z.reshape(X.shape)
     if f: os.makedirs(cache, exist_ok=True); np.savez(f, xs=xs, ys=ys, Z=Z)
     return xs, ys, Z

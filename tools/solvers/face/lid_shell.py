@@ -26,6 +26,10 @@ solve again, until none is inside. A point pinned on an obstacle is released aga
 Trouble looks like: a dent line where the sheet sticks (release not reached: raise `iters`); a kink at a pinned edge
 (only one row pinned there, so no slope was given).
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402      (Cholesky in Rust when face_rs is installed)
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
@@ -47,7 +51,7 @@ def relax(G, fixed, project, hinge=None, iters=30, tol=0.01):
     active = np.zeros(len(X), bool); hist = []
     for it in range(iters):
         fx = fix0 | active; free = np.nonzero(~fx)[0]; Lf, Lp = L[:, free], L[:, np.nonzero(fx)[0]]
-        X[free] = spla.splu((Lf.T @ Lf).tocsc()).solve(-(Lf.T @ (Lp @ X[fx])))
+        X[free] = fast.spd(Lf.T @ Lf).solve(-(Lf.T @ (Lp @ X[fx])))
         # contact: points inside an obstacle go to its surface and are held there
         Pp = project(X[free], rows[free], cols[free]); mv = np.linalg.norm(Pp - X[free], axis=1); hit = mv > tol
         X[free[hit]] = Pp[hit]; active[free[hit]] = True
@@ -86,7 +90,7 @@ def relax_soft(G, fixed, springs, hinge=None, iters=60, tol=0.004, damp=0.7, ten
         ke = ~(fx[a] & fx[b]); a, b = a[ke], b[ke]; n = len(a); D = sp.csr_matrix((np.r_[np.ones(n), -np.ones(n)], (np.r_[np.arange(n), np.arange(n)], np.r_[a, b])), shape=(n, nR * nT))
         Df, Dp = D[:, free], D[:, np.nonzero(fx)[0]]; A0 = (A0 + tension * (Df.T @ Df)).tocsc(); b0 = b0 - tension * (Df.T @ (Dp @ X[fx]))
     for it in range(iters):
-        K, KT = springs(X[free], rows[free], cols[free]); x = spla.splu((A0 + sp.diags(K)).tocsc()).solve(b0 + KT)
+        K, KT = springs(X[free], rows[free], cols[free]); x = fast.spd(A0 + sp.diags(K)).solve(b0 + KT)      # (the pattern analysed once: fast.py)
         mv = float(np.linalg.norm(x - X[free], axis=1).max()); X[free] += damp * (x - X[free]); hist.append(mv)
         if mv < tol: break
     return X.reshape(nR, nT, 3), dict(iterations=len(hist), last_moves=[round(h, 4) for h in hist[-3:]], worst_bend=float(np.sqrt(((L @ X) ** 2).sum(1)).max()), free_points=int(len(free)))

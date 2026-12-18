@@ -29,6 +29,8 @@ import sys
 
 import numpy as np
 import trimesh
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'solvers', 'face'))
+import fast as _fast  # noqa: E402      (rays in Rust when face_rs is installed: face_rs/README.md)
 
 K = 219 / 8.6
 BEND_MIN = 2.7       # mm, the thinnest skin + subcutaneous + orbicularis over the rim (PMC11748098, point 5)
@@ -38,7 +40,7 @@ RING_SHARE = 0.4     # of the meridians (E)
 
 
 def profile(m, c, e, rho):
-    o = c + rho[:, None] * e + np.array([0, 0, 200.0]); loc, ri, _ = m.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True)
+    o = c + rho[:, None] * e + np.array([0, 0, 200.0]); loc, ri, _ = _fast.rays(m.vertices, m.faces, o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True, mesh=m)
     z = np.full(len(o), np.nan); np.fmax.at(z, ri, loc[:, 2] - c[2]); return z
 
 
