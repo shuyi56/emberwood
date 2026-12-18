@@ -66,8 +66,11 @@ SECTIONS = {
     # John 2026-12-18 "add one wisp like this in front of the ear": a second patch, the same size, on the hairline just
     # in front of the ear's top (MEASURED: the mean of the scalp samples within 15 mm of the hairline at |theta|
     # 1.20-1.35, z 0.50-0.66: the hairline there runs z 0.60-0.66, the ear's top is z 0.60; mirror-true to 0.2 mm)
+    # "should come from inside" (John 2026-12-18): the front patch moved 0.05 HH up the skin from the hairline
+    # (MEASURED 16.8 mm inside it), so the wisp starts under the side hair, runs down the skin under it (AHEAD_CLEAR_MM)
+    # and slips out at the hairline
     'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85, mirror_from=1,
-                 patch=[(0.2874, 0.1290, 0.4185), (0.3376, -0.0615, 0.6339)], patch_mm=6.0,
+                 patch=[(0.2874, 0.1290, 0.4185), (0.3399, -0.0623, 0.6847)], patch_mm=6.0,
                  ahead=[False, True]),
 }
 SECTION = 'temple'
@@ -78,6 +81,7 @@ def section_params(name=None):
     return (p['th'] or FLK.TH), (p['z_min'] if p['z_min'] is not None else Z_MIN), (p['depth_mm'] or DEPTH_MM)
 
 
+AHEAD_CLEAR_MM = 0.5     # under the tied hair (low_pony lays it 1 mm off the skin), so the wisp shows only below the hairline
 AHEAD_BACK_MM = 6.0      # John ("slightly"); the root is ~15 mm ahead of the ear canal's line (y 0.04 vs -0.06 HH),
                          # so 6 mm keeps the wisp clear of the ear's front
 
@@ -181,7 +185,7 @@ TURN_MM = 40.0           # DRAFT: a lock leaves its root along the side hair nex
                          # temple points up and back, so every lock hooked at its root
 
 
-def lay(surf, r, length, g0=None):
+def lay(surf, r, length, g0=None, clear_mm=None):
     """A lock from its root: it leaves in its growth direction g0 and turns smoothly to gravity on the skin over
     TURN_MM, down to EXIT_Z, then plumb."""
     step = STEP_MM * MM
@@ -198,7 +202,7 @@ def lay(surf, r, length, g0=None):
         pts.append(q.copy()); s += step
     P = np.array(pts)
     U = SF.unit(P - SF.CENTRE)
-    P = P + U * CLEAR_MM * MM                                # (lying on the skin, a lock's thickness off it)
+    P = P + U * (CLEAR_MM if clear_mm is None else clear_mm) * MM   # (lying on the skin, a lock's thickness off it)
     rest = length - s
     if rest > 0:
         k = int(rest / step)
@@ -269,6 +273,14 @@ def cmd_hair(a):
     G = sp.get('gather', 0.0)
     g0s = K['g0'] if 'g0' in K.files else None
     roots, jit, _ = section_roots(a.head, R, len(n))
+    if sp.get('patch') is not None:
+        # "one wisp like this" (John): every patch's wisp gets the same hair as the thinnest one (the inner front patch
+        # sits where the scalp is denser, and came out twice the back wisp's hair on f17)
+        pk = patch_of(roots, sp) * 2 + (roots[:, 0] > 0)
+        groups = [np.flatnonzero(pk == g) for g in np.unique(pk[pk >= 0])]
+        nmin = min(len(g) for g in groups)
+        sel = np.sort(np.concatenate([g[:nmin] for g in groups]))
+        roots, jit = roots[sel], jit[sel]
     tree = cKDTree(R)
     out_P, out_n, laid = [], [], []
     for c, (r, jj) in enumerate(zip(roots, jit)):
@@ -290,7 +302,7 @@ def cmd_hair(a):
             # in front of the ear (f16: started along the side flow, which runs back to the tie, the wisp went into
             # the ear): it leaves straight down and never moves back past its root (the ear's front edge is behind it)
             g0 = None
-        X, kx = lay(surf, r, Lc, g0)
+        X, kx = lay(surf, r, Lc, g0, AHEAD_CLEAR_MM if ahead else None)
         if ahead:
             X[:, 1] = np.minimum(X[:, 1], r[1])
             # John 2026-12-18 "push the front wisp back slightly": the fall eases back AHEAD_BACK_MM over the first
