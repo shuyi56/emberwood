@@ -268,6 +268,50 @@ pushed down the gradient of the excess (Quaffure 2024's density term; Petrovic e
 - **Next**, on the Rust solver: calibrate K on the 90° full solve (root height and front area), then check it with no
   change on the natural lift's full solve (9 to 10 mm, 366 cm²).
 
+## 7. The fill field, calibrated and checked (Rust lock solver, 2026-12-18)
+
+These runs use `tail_lock_rods` on the Rust backend (PR 140, merged). The guides take 52 to 59 s each, most of it in
+the Python head-and-fill callback. A full 1,061-lock solve with the Python head callback took 809 s, slower than numpy's
+317 s, because the callback runs on all 80,000 nodes every iteration. The fill strength K was calibrated on the 90°
+full solve, and then the natural lift was checked with K unchanged. The reference is the full solve of each case.
+Figure: `fill_check.png`.
+
+**Calibration at 90° lift** (128 guides; the full solve is numpy, 1,061 locks):
+
+| K | Root height at 10 / 20 / 40 / 80 mm | Area front / side, cm² | Width at chin / temple, mm |
+| --- | --- | --- | --- |
+| none | 7.7 / 7.1 / 6.4 / 6.4 | 336 / 355 | 210 / 203 |
+| 3e-3 | 13.2 / 13.1 / 12.1 / 12.1 | 358 / 408 | 228 / 219 |
+| 6e-3 | 16.9 / 16.9 / 17.1 / 18.8 | 397 / 471 | 238 / 232 |
+| 1.2e-2 | 22.7 / 23.5 / 24.4 / 27.3 | 496 / 550 | 285 / 255 |
+| **2e-2** | **27.3 / 29.3 / 32.4 / 38.7** | **577 / 642** | **318 / 295** |
+| 2.4e-2 | 29.1 / 31.4 / 34.4 / 41.2 | 580 / 657 | 325 / 304 |
+| full solve | 28.4 / 30.1 / 31.8 / 34.0 | 544 / 533 | 256 / 261 |
+
+**Check at natural lift, K = 2e-2 unchanged** (full solve on Rust, 1,061 locks):
+
+| | Root height at 10 / 20 / 40 / 80 mm | Area front / side, cm² | Width at chin / temple, mm | Part open |
+| --- | --- | --- | --- | --- |
+| guides alone | 0.4 / −0.3 / −0.1 / 0.9 | 224 / 254 | 183 / 178 | 29.7 mm |
+| guides in the field | 12.2 / 13.2 / 14.9 / 19.4 | 405 / 434 | 272 / 238 | 36.1 mm |
+| full solve | 9.4 / 9.6 / 10.0 / 12.5 | 372 / 286 | 215 / 201 | 5.1 mm |
+
+What this says:
+
+- **The theory holds at the roots.** With each guide carrying its hidden hair as volume, 128 guides reach the full
+  solve's root height. At 90° they are within 1 mm at 10 to 40 mm along (the error was 22 mm without the field). At
+  natural lift, with the same K, they are 3 to 5 mm over (it was 9 to 10 mm under). The guides now stand up from the
+  same cause as the full head: the hair under them.
+- **It overshoots lower down.** At 80 mm along it is 5 to 7 mm over. The sides and the chin come out 20 to 50% too
+  wide (side area 642 against 533 at 90°, and 434 against 286 at natural). One rest value pushes the whole length
+  equally, but in the full solve the lengths gather where the hair converges, which shows in the fill sections as a
+  higher fill below the ears (90th percentile 0.033 against 0.016 at the median). Next: let the rest follow the hair's
+  convergence (the rest by height, or the full solve's fill as a function of arc length), or fade K along the hair
+  beyond about 80 mm. One more calibration round would settle it.
+- **The natural part does not open in the guides.** The full solve's part is 5 mm open and the guides' is 36 mm, the
+  same as without the field. With 128 guides there are no hairs right beside the part, so a part needs its own guides
+  or the band-limited fill with the part-aware graph (`root-patterns-and-guide-compression.md`).
+
 ## Stages and timings
 
 | Stage | First run | Cached |

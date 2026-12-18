@@ -47,8 +47,10 @@ SIGMA_MM = 2.0                           # TOOL: blur of the deposit
 REST_LOOSE = 0.02                        # CALIBRATED (see the note): fibre share of loose lifted hair
 VOXEL_MM = 4.0                           # TOOL
 EVERY = 8                                # TOOL: rebuild the field every this many solver iterations
-K_DRAFT = 1.5e-3                         # DRAFT until calibrated: N per unit excess fill. Scale: a 128-guide node
-#                                          (597 hairs, 4 mm) weighs 1.2e-4 N, and its excess is about 0.07
+K_DRAFT = 2e-2                           # CALIBRATED on the 90 deg full solve (root height 28 / 30 / 32 mm at 10 / 20 /
+#                                          40 mm; 128 guides in the field 27 / 29 / 32), from K 3e-3, 6e-3, 1.2e-2, 2e-2,
+#                                          2.4e-2. CHECKED unchanged on natural lift: 12 / 13 / 15 mm against the full
+#                                          solve's 9 / 10 / 10 (guides alone 0). See curly-lifted-roots.md section 7
 
 
 class FillField:
