@@ -151,36 +151,63 @@ def lay(surf, r, length, g0=None):
     return P, len(pts) - 1
 
 
+SPREAD_MM = 70.0         # DRAFT: the wave's phase drifts by a full turn over this much hairline, so a lock reads as
+                         # a few offset waves across its width (like the creator's strands), not one rope
+PHASE_JIT = 0.5          # DRAFT: radians, each hair's own phase scatter (Blender's child "noise" does the same job)
+AMP_RANGE = (0.6, 1.15)  # DRAFT: each hair's wave radius as a share of WAVE_R_MM
+TAPER = 0.30             # DRAFT: point-cut ends: up to 30% shorter, most hairs near full length (a lock tapers, not a
+                         # blunt line)
+
+
+def section_roots(head, R, nhair_groom):
+    """Roots over the whole parted-off section at the groom's own density (round f13 packed copies 1.5 mm round
+    18 guides a side, which made each lock a rope: John 2026-12-18 "too clumped")."""
+    import tie_map as TM
+    S = TM.stage_skin(head)
+    m = S['mask'].astype(bool)
+    w = S['area'] * S['density']
+    sec = lock_roots(head, S['P']) & m
+    n = int(round(nhair_groom * w[sec].sum() / w[m].sum()))
+    P = S['P'][sec]; p = w[sec] / w[sec].sum()
+    keys = SC.point_keys(P)
+    h = SC.unit_hash(np.arange(n), 11)
+    idx = np.searchsorted(np.cumsum(p), h * 0.999999)
+    sp = float(np.median(cKDTree(P).query(P, 2)[0][:, 1]))           # the samples' spacing: jitter within a cell
+    j1 = SC.unit_hash(np.arange(n), 12) - 0.5; j2 = SC.unit_hash(np.arange(n), 13) - 0.5
+    return P[idx], np.c_[j1, j2] * sp, keys[idx]
+
+
 def cmd_hair(a):
     surf = SF.Surface(SF.load_head(a.head))
     K = np.load(a.locks); R, piece = K['R'], K['piece']
     H = np.load(a.hair); P, n = H['P'], H['n']
     lens = FLK.length_mm(R) * MM
+    g0s = K['g0'] if 'g0' in K.files else None
+    roots, jit, _ = section_roots(a.head, R, len(n))
+    tree = cKDTree(R)
     out_P, out_n = [], []
-    rng_keys = SC.point_keys(R)
-    for i, r in enumerate(R):
+    for c, (r, jj) in enumerate(zip(roots, jit)):
         u = SF.unit((r - SF.CENTRE)[None])[0]
         e1 = np.cross(u, [0, 0, 1.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(u, e1)
-        ph0 = piece[i] * 2.1                                  # one phase per piece: the piece's hairs share its wave
-        # symmetry as a condition (John 2026-12-18): the guides are not mirror pairs (6 and 10 a side on f9), so each
-        # side gets the same hair: a side's guides share per x (all guides / 2)
-        side_n = int((np.sign(R[:, 0]) == np.sign(r[0])).sum())
-        per = int(round(a.per * len(R) / 2 / max(side_n, 1)))
-        for c in range(per):
-            key = np.int64(rng_keys[i]) * 131 + c
-            h = float(SC.unit_hash([key], 7)[0]); h2 = float(SC.unit_hash([key], 8)[0])
-            rc = r + COPY_R_MM * MM * np.sqrt(h) * (np.cos(2 * np.pi * h2) * e1 + np.sin(2 * np.pi * h2) * e2)
-            rc = surf.point(SF.unit((rc - SF.CENTRE)[None]))[0]
-            Lc = lens[i] * (0.92 + 0.08 * h)
-            X, kx = lay(surf, rc, Lc, K['g0'][i] if 'g0' in K.files else None)
-            # the wave grows in below the skin's exit: a helix round the plumb line, radius easing in over 20 mm
-            below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
-            amp = WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)
-            ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
-            out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
-            X = X + amp[:, None] * (np.cos(ang)[:, None] * out + np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
-            X[:, 0] += np.sign(r[0]) * amp * 1.0                 # (the wave's axis offset outward by its radius: clear of the cheek)
-            out_P.append(X); out_n.append(len(X))
+        r = surf.point(SF.unit((r + jj[0] * e1 + jj[1] * e2 - SF.CENTRE)[None]))[0]
+        # the hair takes its start, length and piece from the guides round it (inverse distance, 3 nearest)
+        d, k = tree.query(r, 3); wk = 1.0 / np.maximum(d, 1e-6) ** 2; wk /= wk.sum()
+        g0 = None
+        if g0s is not None:
+            g0 = (wk[:, None] * g0s[k]).sum(0); g0 /= max(np.linalg.norm(g0), 1e-9)
+        hs = SC.unit_hash([c], 7)[0]; ha = SC.unit_hash([c], 8)[0]; hp = SC.unit_hash([c], 9)[0]
+        Lc = float((wk * lens[k]).sum()) * (1.0 - TAPER * hs ** 2)
+        X, kx = lay(surf, r, Lc, g0)
+        # the wave grows in below the skin's exit; its phase drifts along the hairline (SPREAD_MM) and per hair
+        q = r - SF.CENTRE; along = np.arctan2(q[1], q[2]) * np.linalg.norm(q[1:]) / MM   # arc along the temple (mm)
+        ph0 = piece[k[0]] * 2.1 + 2 * np.pi * along / SPREAD_MM + PHASE_JIT * (2 * hp - 1)
+        below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
+        amp = WAVE_R_MM * MM * (AMP_RANGE[0] + (AMP_RANGE[1] - AMP_RANGE[0]) * ha) * np.clip(below / 20.0, 0, 1)
+        ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
+        out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
+        X = X + amp[:, None] * (np.cos(ang)[:, None] * out + np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
+        X[:, 0] += np.sign(r[0]) * WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)   # (axis clear of the cheek)
+        out_P.append(X); out_n.append(len(X))
     np.savez_compressed(a.out, P=np.r_[P, np.concatenate(out_P)], n=np.r_[n, np.array(out_n)])
     print(json.dumps(dict(lock_guides=len(R), lock_hairs=len(out_n), hairs=int(len(n) + len(out_n)),
                           tip_z=[round(float(np.percentile([x[-1, 2] for x in out_P], q)), 3) for q in (10, 50, 90)])))
