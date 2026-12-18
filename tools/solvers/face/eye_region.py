@@ -188,7 +188,10 @@ def build(geo, side, pr, mesh='nt', cache=None):
     h1 = trimesh.Trimesh(V, F, process=False); o = c + rhoE[:, None] * er0 + np.array([0, 0, 200.0]); loc, ri, _ = _fast.rays(h1.vertices, h1.faces, o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True, mesh=h1)
     zN = np.full(len(o), -1e9); np.maximum.at(zN, ri, loc[:, 2] - c[2])
     wn_ = EH._s(95.0, 125.0, C['th']) * (1 - EH._s(215.0, 245.0, C['th'])) * pr['noseFollow']      # (from the nose root, where the rim runs into the glabella and no rim depth is measured, down the nose's wall); zT = zT + (ring_smooth(zN) - zT) * wn_      # (the nose side is the nose's own wall)
-    nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose'])); dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
+    nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose']))
+    if pr.get('crestFixed', 0) > 0:      # (EXPERIMENTAL: the inner corner's seat hangs from the head's own anterior lacrimal crest (her nose-side skin at the rim less its tissue), where the canthal tendon is fixed, not from the eyeball: moving the eye forward then leaves the corner behind and shortens the lacus, as it does in a head. John 2026-12-18: the eye's offset is the free parameter that sets the corner)
+        C['zc'] = -r + (float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST) + r) * C['nasal']
+    dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     # above the eye the rim's skin follows the brow, not the bony margin (John 2026-12-14: "the skin surrounding the
     # rings looks overly depressed to the brow ridge"). Kim's and Eckstein's superior depth (6.3, 4.6 mm behind the
     # cornea) is the bony margin's edge, which lies under the brow's fat with no ligament holding the skin to it
