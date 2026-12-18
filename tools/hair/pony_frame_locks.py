@@ -151,11 +151,11 @@ def lay(surf, r, length, g0=None):
     return P, len(pts) - 1
 
 
-SPREAD_MM = 70.0         # DRAFT: the wave's phase drifts by a full turn over this much hairline, so a lock reads as
+SPREAD_MM = 70.0         # EXPERIMENTAL (by eye, f13, no source yet): the wave's phase drifts by a full turn over this much hairline, so a lock reads as
                          # a few offset waves across its width (like the creator's strands), not one rope
-PHASE_JIT = 0.5          # DRAFT: radians, each hair's own phase scatter (Blender's child "noise" does the same job)
-AMP_RANGE = (0.6, 1.15)  # DRAFT: each hair's wave radius as a share of WAVE_R_MM
-TAPER = 0.30             # DRAFT: point-cut ends: up to 30% shorter, most hairs near full length (a lock tapers, not a
+PHASE_JIT = 0.5          # EXPERIMENTAL (by eye, no source yet): radians, each hair's own phase scatter (Blender's child "noise" does the same job)
+AMP_RANGE = (0.6, 1.15)  # EXPERIMENTAL (by eye, no source yet): each hair's wave radius as a share of WAVE_R_MM
+TAPER = 0.30             # EXPERIMENTAL (by eye, no source yet): point-cut ends: up to 30% shorter, most hairs near full length (a lock tapers, not a
                          # blunt line)
 
 

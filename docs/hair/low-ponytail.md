@@ -517,3 +517,23 @@ part (PART_EVEN, off): 0.24 to 5.5, a jet along the ramp.
 The groove down the tail was the left/right guide groups (kept for the part) applied to the tail too: the tail build
 now uses one group (`"groups": 0`) and `pony_holdmix.py` resamples a child whose point count differs between the builds
 (527 of 90,826).
+
+### Frame locks: declumped (EXPERIMENTAL constants)
+
+Round f13 laid each lock as copies within 1.5 mm of one guide root, sharing one wave, so every lock rendered as a rope
+(John 2026-12-18, "too clumped"). `pony_frame_locks.py hair` now seeds roots over the whole parted-off section at the
+groom's own density (density times area, about 1,570 hairs), and each hair takes its start direction and length from
+its 3 nearest guides.
+
+The four numbers that shape the declumped lock were set by eye on one render and are **experimental, not defaults**:
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `SPREAD_MM` | 70 | the wave's phase drifts one full turn over this much hairline |
+| `PHASE_JIT` | 0.5 rad | each hair's own phase scatter |
+| `AMP_RANGE` | 0.6 to 1.15 | each hair's wave radius as a share of `WAVE_R_MM` |
+| `TAPER` | 0.30 | point-cut ends, up to 30% shorter |
+
+Before they become defaults, ground them: trace the creator's own front locks from the same cameras (per-strand
+wave phase, radius and end lengths), or take measured per-fibre curl spread (Journal of Cosmetic Science curl-radius
+studies) and stylists' point-cutting depth.
