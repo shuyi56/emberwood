@@ -468,3 +468,209 @@ node, the signed turn rate and the phase per lock (the tail's fixed helix is the
 natural curvature under gravity); Bergou et al. 2008, Discrete Elastic Rods (the Bishop frame). E 3.9 GPa, density
 1.3 g/cm3, 70 um (Robbins ch. 9). DRAFT: GJ/EI 0.7, the curl (radius 12 mm, pitch 100 mm, off the reference photo),
 contact stiffness, lock packing 0.1.
+
+## Faces
+
+### Lid seat: `face/lid_seat.py`, `tools/face-creator/apply-lid-seat.py` (EXPERIMENTAL preview)
+
+**What it is for.** Seating the eyeball: the lids rebuilt as a shell on the eyeball, its radius plus the lid's
+thickness, in spherical coordinates about the eye's centre (Pinskiy and Miller 2009, Disney). It replaces a lid edge
+that was a 3 to 6 mm shelf standing off the ball. The eyeball does not move and nothing is smoothed afterwards.
+
+**In and out.** In: `geo.json` from `node tools/face-creator/dump-geo.cjs PAGE DIR` (the drawn head, the eyeballs).
+Out: a table (wet line, tangent, the ball's radius along the slide, each lid point's place across the lid, bounds,
+fitted values) and `*_placed.npz`. Seven free parameters, each a slider in the page with its bound as the range:
+
+| Parameter | Bounds | Source |
+|---|---|---|
+| `lidShowUp` upper platform | 2.07 to 5.35 mm | Rajabi 2017 (PMC5533483), 3.71 +/- 1.64 |
+| `lidShowLo` lower lid on the ball | 4.0 to 5.1 mm | Entokey 4 mm; Kakizaki 5.1 mm (PMC4536062) |
+| `lidUp`, `lidLo` lid slide | per face | MRD1 4.0 +/- 0.8, MRD2 5.4 +/- 1.0 (`docs/faces/eye-shape.md`) |
+| `lidThick` thickness at the crease | 2.0 to 3.0 mm | experimental (margin 2 mm, Entokey, is the floor) |
+| `lidFold` fold fullness | 1 to 3 | experimental |
+| `lidLip` margin lip radius | 0.3 to 1.0 mm | experimental |
+
+**Run.**
+```
+node tools/face-creator/dump-geo.cjs tools/face-creator/face-creator.html DIR
+python3 tools/solvers/face/lid_seat.py DIR/geo.json LID_SEAT.json --cache CACHE      # 3 to 4 min first, seconds cached
+python3 tools/face-creator/apply-lid-seat.py PAGE_COPY.html LID_SEAT.json
+```
+The Warden: fitted move 1.42 mm rms; the page matches this file to 0.0005 mm; lid edge off the ball p50 4.5 to 2.3 mm.
+
+**Trouble looks like.** The console says the lids are not where the reading was taken: the head changed and the reading
+must be taken again (the page then leaves that eye alone). Ragged lid edges: something is guessing per vertex again;
+every point must come from the ring's curves. A reading on the old head (`--mesh head`) does nothing in the page: it
+draws the retopologized head.
+
+**Use it when.** A creator head's lids stand off the eyeball. It is read for one face at a time; it is not in
+`build_page.sh` until John accepts it.
+
+### Eye hollow curves: `face/eye_hollow.py`
+
+**What it is for.** The eye hollow as curves built from parameters: the orbit rim's outline (a rounded rectangle,
+wider than tall, outer end tipped down), its depth behind the cornea, the tissue over it, the brow's most forward line
+(level ends, peak over the outer third) and the fat pad under the brow. `PARAMS` holds each default, its low and high
+and its source (Howells, Botwe 2017, Kim 2017, De Greef 2006, Eckstein 2011, Vaca 2021, Yalcinkaya 2016), with E on
+the ones no measurement backs. `noseFollow` makes the hollow's nose side the nose's own wall, from the nose root
+down, and `eye_region.py` reports the bone depth that implies (`nose_bone_back`) to check against Kim's 5.8 +/- 2.0.
+
+**Run.** `python3 tools/solvers/face/eye_hollow.py OUT.png [key=value ...]` draws the curves; `eye_region.py` takes
+the same `key=value` overrides. Instant; nothing to cache.
+
+**Trouble looks like.** A shelf at the upper inner corner: the rim there was set from the four measured sides, where
+no depth is measured (keep `noseFollow` at 1). Ribs on the fold: the fat pad's round touches the crease and the rim's
+skin exactly, so the contact flickers from column to column (open).
+
+**Use it when.** Any change to the shape or depth of the eye socket, the brow ridge's line or the fold's fullness.
+
+### Lid shell: `face/lid_shell.py` (library)
+
+**What it is for.** A sheet of skin solved as one surface: least bending (the squared Laplacian of its positions,
+Botsch and Kobbelt 2004; Grinspun et al. 2003), pinned along curves, hinged where told, kept outside obstacles by an
+active set. `eye_region.py` uses it for the lid skin from the crease to the orbit's rim.
+
+**In and out.** `lid_shell.relax(G, fixed, project, hinge=row)`: a ring grid (rows, columns, 3), a mask of pinned
+points, and a function that pushes points out of the obstacles. Out: the solved grid and the iteration count, the
+contact points and the worst bend. 5,400 free points solve in about 3 seconds (22 passes); nothing to cache.
+
+`relax_soft(..., tension=t)` adds the membrane term (skin pulled taut over the masses under it, so it bridges a
+concave gap and rounds over about `sqrt(1/t)` cells where it meets a mass; Li et al. 2013 thin skin, Bergou et al. 2006).
+`eye_region.py` uses it by default (`drape=1`, `bendLen` 3 mm): the globe, lids, fat pad, rim tissue and the face
+outside the rim are contacts, and the retaining ligaments hold the rim's skin. `drape=0` is the older bending-only
+build. Trouble looks like: a wall at the crease when the pinned rows' spacing differs from the free rows' (the slope is
+read in rows, not mm); a slab where a thin fat pad's sphere fills everything under the crease-to-rim line (open at the
+upper-nasal lid).
+
+`lid_shell.relax_soft(G, fixed, springs, hinge=row)` is the same sheet with soft constraints (attachments and contacts as
+springs whose targets are rebuilt each pass): use it for staged builds; contacts do not flicker between neighbours.
+
+**Trouble looks like.** A dent line: the sheet sticks to an obstacle. A kink at a pinned edge: only one row is pinned
+there, so the sheet has no slope to keep. A fold-over above a pinned tip: the pinned part pokes out under the sheet
+(shorten it; the lid's plate at the eye's corners did this).
+
+**Use it when.** Any skin or membrane between attachment curves over a body: lids, lips' corners, a nostril's rim.
+
+### Eye mould: `face/eye_mould.py` (EXPERIMENTAL, clay only)
+
+**What it is for.** The eye region built the way a sculptor models it: the armature (eyeball, cornea, the CT rim with
+its tissue, the brow line and nose wall, all from `eye_region.py`), then the masses blocked in (tarsal plates, the
+eyeball under the lid's thickness, the fat under the brow on the line from the crease to the rim, the rim's tissue,
+the face outside the rim, the retaining ligaments as springs spread over a band of rows), then one skin moulded over
+all of them (`lid_shell.relax_soft` with tension, nothing pinned between the tarsal plate and the face's edge), then
+the crease carved (its first rows held CARVE_DEPTH into the moulded skin, the sheet re-settled). It replaces the older
+order (a hollow carved first, the lids solved into it), which left a carved ring and a wall at the crease.
+
+**Run.** `python3 tools/solvers/face/eye_mould.py GEO.json OUTDIR [key=value ...] [--quick]`: both eyes in one run,
+then `mould_gauge.py` and the clay views. About 42 s cold (each eye 16 s, gauge 5 s, clay 5 s); the moulding and the
+carve are cached in `OUTDIR/cache` per eye, so a change to the carve (`carveDepth`, `carveRows`) re-runs only the
+carve. `stage=3` writes the moulding without the carve.
+
+**Sources.** Novedge, ZBrush orbital and brow plane construction (eyeballs first, then rim, brow, cheekbone and nose
+wall built up, lids for thickness, creases sparingly; "a continuous cavity rather than a line carved around the eye");
+Life Drawing Academy (the lids have thickness and wrap the sphere); Proko (inner corner forward of the outer);
+Li et al. 2013, Neog et al. 2016, Warburton et al. 2015 (skin as a membrane over a sealed skull, fixed at the
+ligaments); PMC2884834 (the ligaments round the rim; their central part weakest); PMC11748098 (tissue thickness).
+Experimental: CARVE_DEPTH, CARVE_ROWS, LIG_ROWS, ROW_STEP, the ligament's share by side.
+
+**Trouble looks like.** A valley at the rim (a ligament held along one row, or held above the eye where the brow fat
+lies); kinks at the outer upper rim and the nose wall where the face outside is the old face warped (an armature
+problem: the moulding lies on it as a mass); the inner corner behind the outer (LACUS_BEHIND_CREST).
+
+### Eye region, generated: `face/eye_region.py` (EXPERIMENTAL, one eye, clay only)
+
+**What it is for.** The eye region as new geometry on the eyeball, where `lid_seat.py`'s warp of the old lids tears
+(any reshape of the opening over about 1.5 mm). It cuts the old region out of the head, builds a ring of 44 rows by
+180 columns from the parameters (opening outline, margin, lid, fold, hollow) and stitches it to the face.
+The region's outer edge is the skull's: the bony orbit rim placed round the eyeball from CT (Kim 2017, PMC5386925:
+the cornea 17.9, 6.3, 5.8 and 12.4 mm ahead of the rim at the ear side, above, the nose side and below; Eckstein
+2011, PubMed 21242432: the rim 4.6, 3.7, 7.6 and 6.6 mm outside the eyeball's circumference) with De Greef's tissue
+depths over it. The face outside that ring is brought to it, the eyeball comes forward `eyeAhead` (3 mm on this
+head, a fit to six landmarks) and the brow's apex goes to `browUp` above the pupil and `browAhead` ahead of the cornea.
+
+**In and out.** In: `geo.json` from `dump-geo.cjs`, `key=value` overrides of `lid_seat.FREE`. Out: one mesh in a
+`geo.json` of the same shape, read by `gauges/face/mesh_clay.cjs` and `gauges/face/lid_standoff.py`.
+
+**Run.** `python3 tools/solvers/face/eye_region.py DIR/geo.json OUT/geo.json [--side -1] [hollowUp=0 ...]`, then
+`node tools/gauges/face/mesh_clay.cjs OUT/geo.json OUT/clay.png`. About 20 seconds; nothing to cache but the dump.
+
+**Trouble looks like.** Thin dark slivers on the region's edge: the stitch (the hole's edge is walked, then zipped by
+angle). A dark awning over the lid: the brow stands far ahead of a lid that is now on the eyeball; that is the rim's
+depth, not the lid. A pinch at the inner corner: the lacus plane and the nose wall meet badly. The inner corner boxed out in front of the eye: the
+lacus plane is ahead of the eyeball's flank (its depth is `LACUS_BEHIND_CREST` behind the lacrimal crest). A cliff
+under the brow: the brow's apex is at the rim's height, so the bone's lean has no room (`browUp`).
+
+Ribs fanning in from the rim: a pinned row was read
+back off the old face's facets (0.5 mm of ripple from column to column); pin it to the builder's curve instead.
+
+**Stages and cache.** Hollow first (about 3.2 s, cached beside OUT in `cache/`, 0 s when loaded), then the lids
+solved into it (about 1.4 s). `stage=1` writes the hollow alone.
+
+**Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
+paint and lashes are bound to the old points.
+
+### Face outline and face planes: `face/face_outline.py`, `face/face_planes.py` (EXPERIMENTAL reach)
+
+**What it is for.** Two whole-face corrections run after the eye build, each answering one of `face_flows.py`'s
+flows. `face_outline.py` fills the front outline from cheekbone to chin out to the egg through her own widest point and
+chin (flow 1). `face_planes.py` refits the lower cheek and the chin's sides as one form, so the edge where the front of
+the face turns into the side runs from the cheekbone to the chin as one C (flow 6).
+
+**In and out.** `GEO.json` (eye_mould's) in, the same with moved points out; a JSON line with the flow before and after.
+
+**Run.** `python3 tools/solvers/face/face_outline.py GEO OUT [fill=1.0]`, then
+`python3 tools/solvers/face/face_planes.py GEO OUT [reach=12] [rounds=2] [carve=0] [fade=6] [mouthHalf=25] [chinHalf=11]`.
+Planes caches the front depth map and each round's fit in `OUT's folder/cache` (first run 13 s, 2 s cached).
+
+**Trouble looks like.** A groove from the mouth corner to the chin: the fit was allowed to carve beside the chin
+(`carve=1`); the chin is left out of the fit, so the form passes behind it and the skin beside it is pulled in. Keep
+`carve=0` (below the lower lip the skin is only ever built up). A third round makes the edge worse (a second bend 0.9 mm
+deep comes back): stop at two. A fit on the front depth map pulls the side plane in 3 mm; a fit on the face unrolled
+about an upright axis puts a ridge down the cheek. Both were tried.
+
+A tight mouth (John 2026-12-14: "absorbing too much tension"): the refit treated the upper lip, the skin beside the
+corners and the nasolabial fold as surface and smoothed them, pulling the skin beside the corners in 1.3 mm and leaving a
+ridge round the lips. The mouth is now one unit (the nose's base to the lip-chin fold, out to beside the corners), and
+the modiolus (10 mm lateral to the corner, 9 mm radius) and the nasolabial fold (wing to modiolus) are kept out of the
+fit as structure; those points ride on the form's move instead of being held still (`stress=1`, the default).
+
+**Use it when.** Flow 1 or flow 6 fails, or the cheek-to-jaw line is drawn on a render.
+
+**Grounded in.** Expert consensus on face shape (PMC7605391) for the egg; Proko, Planes and Forms of the Head, for the
+edge ("a long c-curve that ends at the front end of the mandible"); moving least squares surfaces (Levin 2003; Alexa
+et al. 2003) for the fit; Radiopaedia, Modiolus (mouth), for the modiolus (~1 cm lateral to the commissure, up to 2 cm
+across); the facial creases review (LJMU) for the folds' course (the nasolabial fold from the wing to beside the corner). The reach (12 mm), the features' zones and the outline fill's reach have no source.
+
+
+
+### Face solve: `face/face_solve.py` (EXPERIMENTAL scale)
+
+Run it after the passes (eye build, `face_outline`, `face_planes`, `perioral_fat`), never instead of a fresh look at
+their goals: `python3 tools/solvers/face/face_solve.py REST EYES GOALS OUT [scale=10] [hollow=0]`. Each pass moved the
+skin inside its zone and faded to nothing at the zone's edge, and every edge left a line on the relief map (rings round
+the eyes, straight lines at the nose and fold zones, doubled fold lines). Here the passes' combined move is only a
+target, weight 1; the lids are fixed over their tarsal plates (10 mm above the opening, 5 mm below, narrowing to the
+canthi; Gray's Anatomy via Wikipedia, Tarsus (eyelids)) and on every surface behind the front skin; the displacement
+is found once, minimising the data term plus lam times its bilaplacian energy (cotangent Laplacian, lumped mass;
+Sorkine et al. 2004, Botsch and Sorkine 2008). lam = (scale / 2 pi)^4: scale is the wavelength halved. At 10 mm the
+cheek seams go and the fold (crease share 0.63) and the nose-mouth break (117 degrees) stay. The base is the eye build,
+not the rest head: a base read off the rest head brought its old lids back as ghost lines once the moves were smoothed.
+
+Under the eye the depth is not the passes' (`constraints=1`, the default): the CT rim plus tissue depth is the bone
+frame, the tear trough ligament and ORL are tension-only ties on it, and the infraorbital, medial cheek and middle
+cheek pads each keep the rest head's volume (hard constraints; the multipliers, reported as `pad_pressure`, are the
+pads' pressures). A pad pressure far above its neighbours means its input is wrong (see
+`docs/clothing-solvers/face-midface-constraints-retrospective.md`).
+
+`hollow=1` also sends the skin between the bridge and the inner canthus back to the rest head's depth (the eye build
+pushed it 6 to 9 mm forward). It tears at the inner corner: the eye build's mesh there is folded (323 faces against
+their 2 mm neighbourhood, 7 on the rest head) and its lower lid sits 4 to 5 mm in front of the rest head's skin, so
+moving the skin cannot make the hollow. Off by default; the inner corner has to be rebuilt in the eye build.
+Stages cached in OUT's folder/cache: the Laplacian (on the mesh), the solve (on targets, weights, lam and the code
+without comments). About 3 s cold.
+### Perioral fat: `face/perioral_fat.py` (EXPERIMENTAL sizes)
+
+Sets the cheek's and jowl's fat pads forward of the lip and chin along the lines `perioral_lines.py` places, with a
+crease at each septum and the lip side eased to its smooth form (the skin there is tied to the muscle). Positions are
+anatomical; pad, septum width and groove depth are not sourced (a 1.5 mm septum read as an incision, 6 mm vanished).
+`python3 tools/solvers/face/perioral_fat.py GEO OUT [pad=1.0] [septum=4] [groove=0.35] [width=14]`.
