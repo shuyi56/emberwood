@@ -223,3 +223,16 @@ Edwards et al. 2016; Wikipedia, Limbal ring):
 5. root: darker again (the border layer thickens).
 6. limbal ring: a dark band where the iris meets the sclera, narrower when the pupil is large; more prominent in youth.
 7. pigment spots: naevi and freckles on the border layer (about half of Europeans have some).
+
+## 12. Colour as a function of the field and light transport (2026-12-18, generator page)
+
+Light reaching the iris per colour channel c: L_c = box(E x V_c, sigma_c) + fill x tint_c; colour = albedo_c x L_c.
+- V_c: the eclipse law per channel with the sun's measured, wavelength-dependent limb darkening (Pierce and Slaughter
+  1977, Solar Phys 51: a1/a0, a2/a0 = 0.413, 0.071 at 610 nm; 0.478, 0.089 at 534; 0.525, 0.094 at 468), scaled by
+  u / 0.6. The penumbra sees only the limb, which is redder: a slightly warm penumbra under the sun. Lamps and
+  softboxes (u = 0) have none.
+- sigma_c: light spreads sideways in the stroma before it leaves, red furthest, blue least: 0.12 / 0.07 / 0.04 mm
+  (PROVISIONAL, bounded by the stroma's 0.29 mm, Kravchenko 2016). A shadow edge gets a warm fringe on its dark side;
+  under the sun this spread is wider than the penumbra itself (0.01 mm), so it sets the edge's look.
+- tint_c: the fill is the room plus light off the lower lid and cheek, skin coloured (eye_lids skin albedo, linear
+  0.52 / 0.34 / 0.27, PROVISIONAL), kept at the fill's brightness. The shadowed band under the lid takes this colour.
