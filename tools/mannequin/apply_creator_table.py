@@ -16,6 +16,8 @@ for f in ('face-creator.html', 'main.js'):
     p = os.path.join(HERE, '..', 'face-creator', f); s = open(p).read()
     s2, n = re.subn(r'var MANNEQUIN = \{[^}]*\};?', lambda m: line, s)
     assert n == 1, (f, n)
+    s2 = re.sub(r'/\* The one mannequin \(tools/mannequin: written by apply_creator_table.py;.*?as the hair meets it:',
+                lambda m: '/* The one mannequin (tools/mannequin: written by apply_creator_table.py; the one skin, MakeHuman\'s whole body wrapped\n   onto this head above the occiput and onto the Blender body below the neck base, face-sculpt-study/wrap/whole-body),\n   as the hair meets it:', s2, count=1, flags=re.S)
     s2 = s2.replace('/* The new mannequin\'s body (anatomy/mannequin-v14.blend: skin, neck and hands), as the hair meets it:',
                     '/* The one mannequin (tools/mannequin: written by apply_creator_table.py; the Blender body, anatomy/mannequin-v14.blend,\n   skin, neck and hands, fitted to this head by its measured height), as the hair meets it:', 1)
     open(p, 'w').write(s2); print('wrote', f)
