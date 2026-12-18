@@ -473,7 +473,7 @@ class Loft(Face):
 
 CORNER = dict(
     caruncle_seen=[1.8, 3.7, 1.5],        # across, high, standing, mm: the middle of Valencia 2019's range (eye_lids.LID's)
-    plica_gap=1.3, plica_r=0.7, plica_sink=0.7,          # PROVISIONAL: the plica's edge this far to the cornea's side of the caruncle (the fold is 3 to 4 mm wide in all, PMC3566239), and its rolled edge's radius
+    plica_gap=1.3, plica_r=0.3, plica_h=0.35, floor_lift=0.35,          # PROVISIONAL: the plica's edge this far to the cornea's side of the caruncle (the fold is 3 to 4 mm wide in all, PMC3566239), and its rolled edge's radius
     plica_span=65.0,                      # PROVISIONAL: degrees of arc each side of the corner's axis
     reach=5.0, reach_up=4.2,              # PROVISIONAL: the pocket lies within this of its tip, and no higher than this above it, mm
     basin=0.5, close_r=2.5,               # the pocket is found, not placed: skin this far under its surroundings, the surroundings bridged over this radius, mm
@@ -506,13 +506,7 @@ def corner_parts(face, E, P):
     c2 = tip + e * uc + v * wmid; k = int(np.argmin((px - c2[0]) ** 2 + (py - c2[1]) ** 2)); stand = float(min(P['caruncle_seen'][2], depth[m][k] + 0.3))
     side = math.sqrt(m.sum() * h * h); a_al = float(min(0.5 * P['caruncle_seen'][0], 0.25 * side)); a_ac = float(min(0.5 * P['caruncle_seen'][1], 0.36 * side))      # (sized to the pocket: it must leave floor round it)
     zf = float(pl @ [c2[0], c2[1], 1.0]); car = dict(c=[float(c2[0]), float(c2[1]), zf - 0.25 * stand / 0.75], e=e.tolist(), v=v.tolist(), ax=[a_al, a_ac, stand / 0.75])
-    # the plica's edge: an arc round the caruncle, hollow side to the cornea, lying on the eye (or the floor past the eye's edge)
-    rho = a_al + P['plica_gap']; ph = np.radians(np.linspace(-P['plica_span'], P['plica_span'], 81))
-    q = c2[None] + rho * (np.cos(ph)[:, None] * e[None] + np.sin(ph)[:, None] * v[None]); qr2 = (q ** 2).sum(1)
-    qz = np.where(qr2 < E['globe_r'] ** 2 - 1.0, np.sqrt(np.clip(E['globe_r'] ** 2 - qr2, 0, None)), q @ pl[:2] + pl[2])
-    qz = np.maximum(qz, q @ pl[:2] + pl[2]); rad = P['plica_r'] * np.cos(ph / math.radians(P['plica_span']) * 1.2)      # (thinner to its ends)
-    plica = np.concatenate([q, (qz - P['plica_sink'] * rad)[:, None], rad[:, None]], 1)
-    return dict(car=car, plica=plica, plane=pl.tolist(), tip=tip.tolist(), length=L, width=wide, depth_max=float(depth[m].max()), area_mm2=float(m.sum() * h * h),
+    return dict(car=car, plane=pl.tolist(), tip=tip.tolist(), length=L, width=wide, depth_max=float(depth[m].max()), area_mm2=float(m.sum() * h * h),
                 slit_area_mm2=float((m_all & ~m).sum() * h * h), mask=m_all, x0=float(xs[0]), y0=float(ys[0]), h=h)
 
 
@@ -523,7 +517,7 @@ class Corner(Face):
     def __init__(self, geo, E, cache=None, P=None, C=None):
         Face.__init__(self, geo, cache, P); self.C = dict(CORNER, **(C or {})); face = Face.__new__(Face); face.__dict__.update(self.__dict__); self.face = face
         kc = [self.key, sc.fn_key(corner_parts), self.C, E['globe_r']]
-        self.parts = sc.cached(cache, 'corner-parts', kc, lambda: corner_parts(face, E, self.C))
+        self.R0 = E['globe_r']; self.parts = sc.cached(cache, 'corner-parts', kc, lambda: corner_parts(face, E, self.C))
         g = sc.cached(cache, 'corner-grid', [kc, sc.src_key(inspect.getsource(Corner))], self._grid)
         self.sdf, self.soft = g['sdf'], g['soft']; self.P = dict(self.P, conj=self.C['conj'], caruncle=self.C['caruncle'])
         self.key = [kc, sc.src_key(inspect.getsource(Corner))]
@@ -534,17 +528,21 @@ class Corner(Face):
         return (k - 1) * min(c['ax'])      # about mm from the mound's surface
 
     def _plica(self, p):
-        pc = self.parts['plica']; best = np.full(len(p), 9.0)
-        near = np.nonzero(np.linalg.norm(p - pc[len(pc) // 2, :3], axis=1) < 8.0)[0]
-        for c in pc: best[near] = np.minimum(best[near], np.linalg.norm(p[near] - c[:3], axis=1) - c[3])
-        return best
+        """the plica as a fold of the eye's own surface: the white raised `plica_h` on the caruncle's side of an arc, with a
+        rounded free edge facing the cornea; its height dies out toward the arc's ends"""
+        C = self.C; c = self.parts['car']; e, v = np.array(c['e']), np.array(c['v']); q = p[:, :2] - np.array(c['c'][:2])
+        d = np.linalg.norm(q, axis=1); ang = np.degrees(np.arctan2(q @ v, q @ e)); rho = c['ax'][0] + C['plica_gap']
+        up = sstep(rho + C['plica_r'], rho - C['plica_r'], d) * sstep(C['plica_span'] + 20.0, C['plica_span'] - 10.0, np.abs(ang))
+        r = np.linalg.norm(p, axis=1)
+        # (solid down into the eyeball, 0.3 mm under its surface where the fold has died out: a thin skin over the socket's air shades wrongly)
+        return np.where((p[:, 2] > 0) & (d < rho + 2.0) & (r > self.R0 - 2.5), r - (self.R0 - 0.3 + (C['plica_h'] + 0.3) * up), 9.0)
 
     def _floor(self, p):
         """the pocket's floor carried across the slit beside the eyeball: solid under the floor's plane, inside the pocket's outline"""
         from scipy.ndimage import map_coordinates
         m = self.parts; pl = m['plane']
         mk = map_coordinates(m['mask'].astype(np.float32), np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant')
-        return np.maximum(p[:, 2] - (pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] - 0.1), (0.5 - mk) * 2.0)
+        return np.maximum(p[:, 2] - (pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + self.C['floor_lift']), (0.5 - mk) * 2.0)      # (lifted a little: it covers the head's own folded ribs in the pocket)
 
     def _grid(self):
         from scipy.ndimage import gaussian_filter
@@ -559,8 +557,8 @@ class Corner(Face):
         """the material at p: 3 caruncle, 4 conjunctiva (the plica, the pocket's floor), else skin"""
         from scipy.ndimage import map_coordinates
         m = self.parts; mk = map_coordinates(m['mask'].astype(np.float32), np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant') > 0.5
-        pl = m['plane']; low = p[:, 2] < pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + 0.5      # (the floor, not the lids' edges over it)
-        mat = np.where((mk & low) | (self._plica(p) < 0.12), 4, 1)
+        pl = m['plane']; low = p[:, 2] < pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + 0.5 + self.C['floor_lift']      # (the floor, not the lids' edges over it)
+        mat = np.where((mk & low) | ((self._plica(p) < 0.12) & (np.linalg.norm(p, axis=1) > self.R0 + 0.08)), 4, 1)
         return None, np.where(self._car(p) < 0.12, 3, mat)
 
     def gauges(self, E, G):

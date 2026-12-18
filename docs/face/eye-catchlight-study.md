@@ -299,8 +299,13 @@ the caruncle as a mound on the floor, sized to the pocket (seen 1.8 by 2.6 mm st
 1.8 by 3.7 by 1.5: the pocket is smaller than the lake the norm sits in); the plica's rolled edge as an arc on the
 eye 1.3 mm to the cornea's side of the caruncle (PROVISIONAL: gap, radius, span). A round is one minute.
 
-Open: the plica reads as a separate horn (its ends come to points and it stands as a tube, not as a fold of the white's
-own surface); two of the head's own folded ribs still show beside it; the caruncle is smooth clay.
+Plica, second form (John: "Yes"): a tube laid on the eye read as a horn, so it is now a fold of the eye's own surface:
+the white raised 0.35 mm on the caruncle's side of the arc, with a rounded free edge, its height dying out toward the
+arc's ends, solid down into the eyeball (a thin skin over the socket's air took wrong normals from the grid and shaded
+dark). The floor is lifted 0.35 mm to cover the head's own folded ribs (PROVISIONAL, both).
+
+Open: the plica reads as a short lobe beside the caruncle, not yet a crescent the lake's full height; one rib still
+shows above the caruncle; the caruncle is smooth clay; no tear fluid.
 
 ## 6. Next rounds
 
