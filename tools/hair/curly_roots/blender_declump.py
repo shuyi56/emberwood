@@ -1,0 +1,189 @@
+"""Hand declump of the cohesion solve in Blender (John 2026-12-18: "Too much cohesion declump by hand and see what
+happens", then "Use blender").
+
+    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz]
+    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --prep      # stage 1 only (no Blender needed)
+
+The drawn hair is grown from the solved rods (FIBRES: curtain.py's fibres.npz, the cohesion solve after the cut) with
+Blender's own hair node assets, in the settings the tail thread measured (docs/hair/blender-hair-tools.md,
+docs/hair/low-ponytail.md "Blender interpolation"): Interpolate Curves at Max Neighbors 2, the two Clump Hair Curves
+passes (12 mm at factor 0.35, 4.5 mm at 0.45, Preserve Length off), Hair Curves Noise 0.25 mm at scale 18. A second
+build with the same roots, seeds and noise but no clumps is blended in by hand, per point, by the declump factor D:
+P = (1 - D) clumped + D unclumped. That is the clump strength map of XGen (Autodesk Maya help, XGen Clumping modifier:
+Clump mask and Clump Scale) set to one value over the head, and the same blend lpb_blender_render.py uses for its
+SIDE_DECLUMP. D = 0 is Blender's full clumping, D = 1 none.
+
+Stages, each cached on its own inputs:
+  1. prep   (numpy, here or on the queue): guides (the rods without their nan tails), each rod's part side (0 behind the
+            part, 1 and 2 either side: no child blends hair from both sides, docs/hair/curtain-bangs-lessons.md), and the
+            children's roots drawn by the scalp's density times area (blender_render.scalp_children's sampling, which
+            closed the bare crown).                                            key: head, fibres, N, seed
+  2. build  (Blender): the clumped and the unclumped hair.                     key: stage 1, node settings, this file
+  3. blend  (numpy): one children file per D, with the curtain's bang taper and the eye cut applied as in
+            scalp_children, resampled to blender_render.NODES.                 key: stage 2, D
+  4. render (blender_render.py: clay, Cycles; it caches each view).
+"""
+import hashlib, json, os, sys, time
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, '..')); sys.path.insert(0, os.path.join(HERE, '..', 'root_patterns'))
+M = 0.219                   # metres per HH
+MM = 1 / 219.0
+N_CHILDREN = 60000          # as the Python children (blender_render --prep), so the coverage compares one to one
+NB = 2                      # Interpolate Curves Max Neighbors: keeps the field at 2 to 8 (docs/hair/low-ponytail.md)
+CLUMPS = [(0.35, 0.5, 12.0), (0.45, 0.6, 4.5)]   # (Factor, Shape, Guide Distance mm): the tail thread's measured pair
+NOISE_MM, NOISE_SCALE = 0.25, 18.0               # Hair Curves Noise: the band's accepted 0.25 mm at scale 18
+
+
+def _h(*parts):
+    m = hashlib.md5()
+    for p in parts:
+        m.update(p if isinstance(p, bytes) else repr(p).encode())
+    return m.hexdigest()[:12]
+
+
+def prep(head, fibres, D):
+    key = _h(open(head, 'rb').read(), open(fibres, 'rb').read(), N_CHILDREN, 5, 'prep2')
+    out = os.path.join(D, 'prep-%s.npz' % key)
+    if os.path.exists(out):
+        return out, 'cached'
+    t = time.time()
+    import scalp_field as SF, study as RP
+    F = np.load(fibres); X = F['paths'].astype(float)
+    ok = ~np.isnan(X[..., 0]); n = ok.sum(1)
+    G = np.concatenate([X[g, :n[g]] for g in range(len(X))])
+    side = lambda Q: (lambda x, y: np.where(y < RP.PART_END_Y, np.where(x >= 0, 1, 2), 0))(*RP.chart(Q))
+    S = SF.build(SF.Surface(SF.load_head(head)))
+    rng = np.random.default_rng(5)
+    p = S['density'] * SF.point_area(S); p = p / p.sum()
+    root = S['P'][rng.choice(len(p), size=N_CHILDREN, p=p)] + (rng.random((N_CHILDREN, 3)) - 0.5) * 0.004
+    import curtain as CT
+    ez = CT.eye_zone(S['landmarks'])
+    np.savez_compressed(out, X=G, n=n, glab=side(X[:, 0]), root=root, clab=side(root), bang=F['bang'],
+                        hairs=F['hairs'], eye=np.array([ez['x'], ez['z_hi'], ez['z_lo'], ez['y']]))
+    return out, round(time.time() - t, 1)
+
+
+def build(pfile, D):
+    key = _h(open(pfile, 'rb').read(), NB, CLUMPS, NOISE_MM, NOISE_SCALE, open(__file__, 'rb').read().split(b'# -- build --')[1].split(b'# -- end build --')[0])
+    out = os.path.join(D, 'build-%s.npz' % key)
+    if os.path.exists(out):
+        return out, 'cached'
+    t = time.time()
+    # -- build --
+    import bpy
+    Z = np.load(pfile); res = {}
+    for name, clumped in (('clump', True), ('free', False)):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        cu = bpy.data.hair_curves.new('guides'); cu.add_curves(list(map(int, Z['n'])))
+        cu.attributes['position'].data.foreach_set('vector', (Z['X'] * M).astype(np.float32).ravel())
+        cu.attributes.new('grp', 'INT', 'CURVE').data.foreach_set('value', Z['glab'].astype(np.int32))
+        ob = bpy.data.objects.new('guides', cu); bpy.context.scene.collection.objects.link(ob)
+        me = bpy.data.meshes.new('pts'); me.vertices.add(len(Z['root']))
+        me.vertices.foreach_set('co', (Z['root'] * M).astype(np.float32).ravel())
+        me.attributes.new('grp', 'INT', 'POINT').data.foreach_set('value', Z['clab'].astype(np.int32))
+        po = bpy.data.objects.new('pts', me); bpy.context.scene.collection.objects.link(po)
+        t_ = bpy.data.node_groups.new('ip', 'GeometryNodeTree')
+        t_.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+        t_.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+        N = t_.nodes; L = t_.links; gin = N.new('NodeGroupInput'); gout = N.new('NodeGroupOutput')
+        oi = N.new('GeometryNodeObjectInfo'); oi.inputs['Object'].default_value = po; oi.transform_space = 'RELATIVE'
+        m2p = N.new('GeometryNodeMeshToPoints'); L.new(oi.outputs['Geometry'], m2p.inputs['Mesh'])
+        ga = N.new('GeometryNodeInputNamedAttribute'); ga.data_type = 'INT'; ga.inputs['Name'].default_value = 'grp'
+        ic = N.new('GeometryNodeInterpolateCurves')
+        L.new(gin.outputs[0], ic.inputs['Guide Curves']); L.new(m2p.outputs['Points'], ic.inputs['Points'])
+        L.new(ga.outputs['Attribute'], ic.inputs['Guide Group ID']); L.new(ga.outputs['Attribute'], ic.inputs['Point Group ID'])
+        ic.inputs['Max Neighbors'].default_value = NB
+        prev = ic.outputs['Curves']
+        lib = os.path.join(bpy.utils.system_resource('DATAFILES'), 'assets', 'nodes', 'procedural_hair_node_assets.blend')
+        want = ['Clump Hair Curves', 'Hair Curves Noise']
+        with bpy.data.libraries.load(lib) as (src, dst):
+            dst.node_groups = [x for x in src.node_groups if x in want]
+        steps = [('Clump Hair Curves', {'Factor': f, 'Shape': s, 'Guide Distance': d * 0.001, 'Existing Guide Map': False,
+                                        'Preserve Length': False}) for f, s, d in CLUMPS] if clumped else []
+        steps.append(('Hair Curves Noise', {'Distance': NOISE_MM * 0.001, 'Scale': NOISE_SCALE, 'Seed': 2, 'Preserve Length': False}))
+        for gname, vals in steps:
+            nd = N.new('GeometryNodeGroup'); nd.node_tree = bpy.data.node_groups[gname]
+            for k, v in vals.items():
+                if k in nd.inputs:
+                    nd.inputs[k].default_value = v
+            L.new(prev, nd.inputs[0]); prev = nd.outputs[0]
+        L.new(prev, gout.inputs[0])
+        ob.modifiers.new('ip', 'NODES').node_group = t_
+        ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        P = np.zeros(len(ev.points) * 3, np.float32); ev.attributes['position'].data.foreach_get('vector', P)
+        res[name] = P.reshape(-1, 3) / M
+        res['n_' + name] = np.array([c.points_length for c in ev.curves])
+        print(name, len(res['n_' + name]), 'curves', len(P) // 3, 'points', flush=True)
+    assert np.array_equal(res['n_clump'], res['n_free']), 'the two builds must share their topology to blend'
+    np.savez_compressed(out, clump=res['clump'].astype(np.float32), free=res['free'].astype(np.float32), n=res['n_clump'])
+    # -- end build --
+    return out, round(time.time() - t, 1)
+
+
+def blend(head, pfile, bfile, d, D):
+    out = os.path.join(D, 'children-%s-dc%.2f.npz' % (_h(open(bfile, 'rb').read(), 'blend1')[:8], d))
+    if os.path.exists(out):
+        return out, 'cached'
+    t = time.time()
+    import blender_render as BR
+    Z = np.load(pfile); B = np.load(bfile); n = B['n']; st = np.r_[0, np.cumsum(n)]
+    Pall = (1 - d) * B['clump'].astype(float) + d * B['free'].astype(float)
+    root = Z['root']; nc = len(n)
+    # each child's nearest rod of its own side carries the bang weight (the taper, as scalp_children does)
+    from scipy.spatial import cKDTree
+    R0 = Z['X'][np.r_[0, np.cumsum(Z['n'])[:-1]]]; near = np.zeros(nc, int)
+    for g in np.unique(Z['clab']):
+        gi = np.where(Z['glab'] == g)[0]; ci = np.where(Z['clab'] == g)[0]
+        if len(gi) and len(ci):
+            near[ci] = gi[cKDTree(R0[gi]).query(root[ci])[1]]
+    rng = np.random.default_rng(5)
+    bw = Z['bang'][near].astype(float)
+    frac = (0.9 + 0.1 * rng.random(nc)) * (1 - bw * BR.BANG_TAPER * rng.random(nc) ** 1.5)
+    ex, zhi, zlo, ey = Z['eye']
+    P = np.zeros((nc, BR.NODES, 3), np.float32)
+    for i in range(nc):
+        q = Pall[st[i]:st[i + 1]]
+        ins = (np.abs(q[:, 0]) < ex) & (q[:, 2] < zhi) & (q[:, 2] > zlo) & (q[:, 1] < ey)
+        ins[:3] = False
+        Ls = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        end = Ls[-1] * frac[i]
+        if ins.any():
+            end = min(end, Ls[max(1, int(np.argmax(ins)) - 1)])
+        tt = np.linspace(0, max(end, 1e-6), BR.NODES)
+        P[i] = np.stack([np.interp(tt, Ls, q[:, k]) for k in range(3)], 1)
+    Rr = np.full(nc, BR.HAIR_R_M * float(Z['hairs'].sum()) / nc, np.float32)
+    np.savez_compressed(out, P=P, R=Rr)
+    # the spread of a rod's children at the tips (the number the cohesion round used: 14.9 mm without, 12.9 with)
+    tip = P[:, -1]; sp = [np.linalg.norm(tip[near == g] - tip[near == g].mean(0), axis=1).mean() / MM
+                          for g in np.unique(near) if (near == g).sum() >= 8]
+    print('declump %.2f: children per rod at the tips spread %.1f mm (mean distance to their centre)' % (d, float(np.mean(sp))), flush=True)
+    return out, round(time.time() - t, 1)
+
+
+def main():
+    a = sys.argv[1:]
+    head, fibres, D = a[0], a[1], a[2]
+    os.makedirs(D, exist_ok=True); times = {}
+    pfile, times['prep'] = prep(head, fibres, D)
+    if '--prep' in a:
+        print(json.dumps(times)); return
+    OUT = a[len(a) - 1 - a[::-1].index('--out') + 1]       # the queue appends its own --out: the last one wins
+    ds = [float(x) for x in (a[a.index('--declump') + 1] if '--declump' in a else '0,0.5,1').split(',')]
+    bfile, times['build'] = build(pfile, D)
+    files, labels = [], []
+    if '--ref' in a:
+        files.append(a[a.index('--ref') + 1]); labels.append('cohesion, python (#563)')
+    for d in ds:
+        f, times['blend%.2f' % d] = blend(head, pfile, bfile, d, D)
+        files.append(f); labels.append('blender declump %.2f' % d)
+    print(json.dumps(times), flush=True)
+    import runpy
+    sys.argv = ['blender_render.py'] + files + ['--labels', ';'.join(labels), '--out', OUT,
+                                               '--views', a[a.index('--views') + 1] if '--views' in a else 'front,front34L,sideL,back']
+    runpy.run_path(os.path.join(HERE, 'blender_render.py'), run_name='__main__')
+
+
+if __name__ == '__main__':
+    main()
