@@ -58,7 +58,9 @@ SECTIONS = {
     # EXPERIMENTAL, no measured value given) and each side's wisps drawn into one lock, GATHER at the tip.
     # John 2026-12-18 "this is perfect" on f14 (gathered, 0.85; helix wave). wave_plane 'x' (a planar wave, no
     # front-back swing) is available but off.
-    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85),
+    # mirror_from +1: the character's left (+x, the right of the front view, circled by John) is drawn, the right is its
+    # reflection
+    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85, mirror_from=1),
 }
 SECTION = 'temple'
 
@@ -267,6 +269,17 @@ def cmd_hair(a):
         X = X + amp[:, None] * (np.cos(ang)[:, None] * out + fb * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
         X[:, 0] += np.sign(r[0]) * WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)   # (axis clear of the cheek)
         out_P.append(X); out_n.append(len(X))
+    if sp.get('mirror_from'):
+        # John 2026-12-18 ("do the other side to mirror"): the source side's hairs reflected in x onto the other side;
+        # each copy moved rigidly so its root sits on that side's skin (the head is mirror-true to 0.7 deg)
+        src = sp['mirror_from']
+        keep = [X for X in out_P if np.sign(X[0, 0]) == src]
+        M = []
+        for X in keep:
+            Y = X * np.array([-1.0, 1.0, 1.0])
+            r0 = surf.point(SF.unit((Y[0] - SF.CENTRE)[None]))[0]
+            M.append(Y + (r0 - Y[0]))
+        out_P = keep + M; out_n = [len(X) for X in out_P]
     np.savez_compressed(a.out, P=np.r_[P, np.concatenate(out_P)], n=np.r_[n, np.array(out_n)])
     print(json.dumps(dict(lock_guides=len(R), lock_hairs=len(out_n), hairs=int(len(n) + len(out_n)),
                           tip_z=[round(float(np.percentile([x[-1, 2] for x in out_P], q)), 3) for q in (10, 50, 90)])))
