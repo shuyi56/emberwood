@@ -255,6 +255,33 @@ faults were left, and each is fixed:
 Before and after, front, 3/4 and side: `makeup-fields-data/lid-liner-grid.png`. The Warden's preset keeps liner 0 (John
 2026-12-12), so this only changes the liner when it is turned on.
 
+## 7. The Warden at the high blush range (2026-12-18)
+
+The current Warden at blush 0.7, 1.0 and 1.4, each compared with blush 0. Her flush and the rest of her makeup are the
+same in all four. Maps: `makeup-fields-data/blush-front.png`. All views are in
+`/mnt/project-files/makeup-fields/blush-range/`.
+
+| Blush | peak a* | L* at the footprint (p5) | L* per a* | footprint | share inside the artist zone |
+| --- | --- | --- | --- | --- | --- |
+| 0.7 | +2.9 | -2.1 | -0.68 | 511 mm2 | 0.88 |
+| 1.0 | +4.1 | -2.8 | -0.68 | 968 mm2 | 0.69 |
+| 1.4 | +5.7 | -3.8 | -0.68 | 1428 mm2 | 0.58 |
+
+The artist zone is approximate: the apple, swept up and out along the cheekbone toward the temple, kept outside the
+mid-pupil line and above the nose's base (Kevyn Aucoin Beauty; Charlotte Tilbury).
+
+- **Every unit of colour costs 0.68 L\*.** The blush tone `#e08a84` is far darker than her skin `#efcfb9`, and the
+  Beer-Lambert mix darkens as it reddens. At 1.4 it takes L\* down 3.8 for a\* +5.7, so it reads as a shade on the
+  cheek, not a tint. A fair-skin blush should cost close to nothing in value.
+- **It grows as concentric ovals, not up and out.** As the slider rises the footprint widens evenly, toward the lower lid
+  and the nose as much as toward the temple, so the share inside the zone falls from 0.88 to 0.58.
+- **It puts as much colour in the lights as in the half-tones.** a\* by the form's value in thirds at 1.4, darkest to
+  lightest: 3.06, 3.65, 3.67.
+
+EXPERIMENTAL, image space (`blush-equal-value.png`): the same a\* peak at equal value (L\* -0.1 per a\*), weighted to the
+zone and a little richer in the half-tones. On the Face Creator this means a blush tone matched to the skin's value, a
+footprint that stretches along the cheekbone as the slider rises, and the lobe weighted toward the turning planes.
+
 ## Run
 
 ```
