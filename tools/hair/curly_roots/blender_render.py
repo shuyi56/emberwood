@@ -2,7 +2,9 @@
 the creator head and mannequin the curtain-bangs threads use (blender/hair/curtain/build.py: its scene, lights and
 orthographic cameras). Cycles, no denoise (the denoiser fuses sub-pixel hairs into ribbons).
 
-    python3 tools/hair/curly_roots/blender_render.py FIBRES.npz [FIBRES.npz ...] --out OUT [--labels 'a;b'] [--views front,front34L,sideL,back,top]
+    python3 tools/hair/curly_roots/blender_render.py FIBRES.npz [FIBRES.npz ...] --out OUT
+    python3 tools/hair/curly_roots/blender_render.py --prep HEAD FIBRES.npz CHILDREN.npz [N]   (scalp-rooted children)
+    [--labels 'a;b'] [--views front,front34L,sideL,back,top]
             [--size 640] [--samples 16] [--children 40]
 
 FIBRES.npz: paths (lines, nodes, 3) in HH, nan-padded past each line's end, and hairs (real hairs per line).
@@ -63,6 +65,34 @@ def place(sc, v, frame, size):
     sc.render.resolution_x = int(size * 0.8); sc.render.resolution_y = size; sc.camera.data.sensor_fit = 'VERTICAL'
 
 
+def scalp_children(head, fibres, n, seed=5):
+    """Children rooted over the whole scalp (John 2026-12-18, "Yes" to rooting them across the scalp): render.py's
+    grow_children: roots drawn by the scalp's density times area, each path the inverse-square blend of its three
+    nearest guide lines in root space, clumped toward the nearest. Guides blend only within their own side of the part
+    (the part runs down the midline from the front hairline to PART_END_Y, root_patterns), so no child is blended
+    across the part and stands up between the sides. Each child is resampled to NODES by arc length; its radius
+    carries its share of the 76,462 hairs (coverage = count x width)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'root_patterns'))
+    import scalp_field as SF, render as RD, study as RP
+    F = SF.build(SF.Surface(SF.load_head(head)))
+    D = np.load(fibres); X = D['paths'].astype(float)
+    R = X[:, 0]
+    x, y = RP.chart(R)
+    lock = np.where(y < RP.PART_END_Y, np.where(x >= 0, 1, 2), 0)
+    path, share = RD.grow_children(F, dict(roots=R, X=X, lock=lock), n, seed)
+    P = np.zeros((n, NODES, 3), np.float32)
+    for i, q in enumerate(path):
+        q = q[~np.isnan(q).any(1)]
+        if len(q) < 2:
+            q = np.vstack([q, q + 1e-4]) if len(q) else np.zeros((2, 3))
+        L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        t = np.linspace(0, L[-1], NODES)
+        P[i] = np.stack([np.interp(t, L, q[:, k]) for k in range(3)], 1)
+    Rr = (HAIR_R_M * share * float(D["hairs"].sum())).astype(np.float32)
+    return P, Rr
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(); ap.add_argument('fibres', nargs='+'); ap.add_argument('--out', required=True)
@@ -81,6 +111,8 @@ def main():
         cpath = os.path.join(a.out, 'children-%s.npz' % ck)
         if os.path.exists(cpath):
             C = np.load(cpath); P, R = C['P'], C['R']; times['children%d' % fi] = 'cached'
+        elif 'P' in np.load(fpath).files:                # prepared children (scalp_children, --prep)
+            C = np.load(fpath); P, R = C['P'], C['R']; times['children%d' % fi] = 'prepared'
         else:
             F = np.load(fpath); P, R = children(F['paths'], F['hairs'], a.children)
             np.savez_compressed(cpath, P=P, R=R); times['children%d' % fi] = round(time.time() - t0, 1)
@@ -121,4 +153,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == '--prep':       # --prep HEAD FIBRES.npz OUT.npz [N]: scalp-rooted children
+        P, R = scalp_children(sys.argv[2], sys.argv[3], int(sys.argv[5]) if len(sys.argv) > 5 else 60000)
+        np.savez_compressed(sys.argv[4], P=P, R=R); print(P.shape, float(R.min()), float(R.max()))
+    else:
+        main()
