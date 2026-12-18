@@ -707,7 +707,11 @@ the one `eye_mould.py` builds the eye from, so the answer is an `eye_mould` key=
   robust past 0.5 mm, with a weak pull to the means (PRIOR 0.05 mm per sd) and the canthi held at CORNER_W.
 - Checks: recovers each of five synthetic shapes within 0.25 mm under 0.15 mm noise; the Warden's solved opening at
   0.29 mm rms; John's frontal photo at 0.7 mm rms with the canthi held.
-- Run: `python3 tools/solvers/face/eye_fit.py photo IMG OUT --iris CX,CY,R --side left --corners IX,IY,OX,OY`.
+- Layer 2 (`--free --brow`): the eye fits with its limits opened to 6 sd, then the brow follows it. The platform show
+  comes from the photo's fold, the brow fat span is kept from the face the eye goes on, and the brow moves by the eye's
+  change in MRD1 + platform show, its peak carried with the outer corner (Vaca 2021). On John's frontal photo the brow
+  rises 0.6 mm and lands on the photo's own brow line.
+- Run: `python3 tools/solvers/face/eye_fit.py photo IMG OUT --iris CX,CY,R --side left --corners IX,IY,OX,OY --free --brow`.
 
 ### Eye shape warp: `face/eye_shape.py` (EXPERIMENTAL, preview only)
 

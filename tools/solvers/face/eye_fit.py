@@ -6,6 +6,7 @@ best fit for some eye curve").
     python3 tools/solvers/face/eye_fit.py geo    GEO.json    OUT_DIR      the wet line of a solved face (both eyes' frame
                                                                           from its info: centre c, radius r, side)
     python3 tools/solvers/face/eye_fit.py photo  IMAGE       OUT_DIR  --iris CX,CY,R  --side ear|left|right
+    any mode: --free (the eye's limits opened to 6 sd), --brow [--tps MM] [--base GEO] (layer 2: the brow moved the least the eye needs)
                                                                           the opening traced from a front photo, scaled by
                                                                           the iris (11.7 mm across); optional
                                                                           --corners IX,IY,OX,OY: the canthi in px
@@ -44,6 +45,7 @@ KEYS = ('mrd1', 'mrd2', 'openW', 'enIn', 'enDown', 'exUp', 'peakUp', 'lowLo')
 SD_BOUND = 3.0        # hard bounds, in sd about the mean
 PRIOR = 0.05          # mm of residual per sd off the mean (E: chosen on synthetic curves: 0.15 pulled a 2 sd shape 0.6 mm back to the mean, 0.05 recovers every number within 0.25 mm under 0.15 mm noise)
 CORNER_W = 5.0       # weight of a measured canthus against the curve's rms (E: a canthus read by eye on a gridded zoom is surer than the colour mask, which loses the shaded corners; at 1 the mask's short corners won and the width came out 2.6 mm narrow)
+FREE_SD, FREE_PRIOR = 6.0, 0.005      # --free (John: "Let the eye vary as much as it can and then adjust brow to accommodate"): bounds at 6 sd, the mean only a tie-breaker
 LOSS_MM = 0.5        # mm: past this a point's distance counts linearly, not squared (robust to a traced spike, E)
 IRIS_MM = 11.7        # mm, the iris's diameter (horizontal visible iris, white to white: 11.71 +/- 0.42 mm, Ruefer et al. 2005)
 K = 219.0 / 8.6       # mm per page unit
@@ -76,15 +78,15 @@ def seg_dist(Q, P):
     return np.linalg.norm(Q[:, None] - (a + ab * t[..., None]), axis=2).min(1)
 
 
-def fit(T, shift=False, corners=None):
+def fit(T, shift=False, corners=None, free=False):
     """T: target curve points (N, 2), mm about the pupil, x to the ear. corners: ((x, y) inner, (x, y) outer), the
     measured canthi in the same frame, each held with weight CORNER_W. Returns the numbers and the residual info"""
     from scipy.optimize import least_squares
-    m, s = stats(); T = np.asarray(T, float)
+    m, s = stats(); T = np.asarray(T, float); sdb, prior = (FREE_SD, FREE_PRIOR) if free else (SD_BOUND, PRIOR)
     Tc = densify(np.r_[T, T[:1]], 4) if len(T) < 400 else np.r_[T, T[:1]]
     x0 = np.array([m[k] for k in KEYS] + ([0.0, 0.0] if shift else []))
-    lo = np.array([m[k] - SD_BOUND * s[k] for k in KEYS] + ([-1.5, -1.5] if shift else []))
-    hi = np.array([m[k] + SD_BOUND * s[k] for k in KEYS] + ([1.5, 1.5] if shift else []))
+    lo = np.array([m[k] - sdb * s[k] for k in KEYS] + ([-1.5, -1.5] if shift else []))
+    hi = np.array([m[k] + sdb * s[k] for k in KEYS] + ([1.5, 1.5] if shift else []))
     sd = np.array([s[k] for k in KEYS]); xr = (Tc[:, 0].min() - 0.5, Tc[:, 0].max() + 0.5)
     if corners is not None: corners = np.asarray(corners, float)
 
@@ -100,7 +102,7 @@ def fit(T, shift=False, corners=None):
         if corners is not None:
             ci = np.array([-pr['enIn'], -pr['enDown']]) + off; co = ci + np.array([pr['openW'], pr['exUp']])
             cr = CORNER_W * np.r_[ci - corners[0], co - corners[1]]
-        return np.r_[d1 / math.sqrt(len(d1)), d2 / math.sqrt(len(d2)), cr, PRIOR * (x[:8] - x0[:8]) / sd]
+        return np.r_[d1 / math.sqrt(len(d1)), d2 / math.sqrt(len(d2)), cr, prior * (x[:8] - x0[:8]) / sd]
     t0 = time.time()
     r = least_squares(res, x0, bounds=(lo, hi), diff_step=1e-3, loss='soft_l1', f_scale=LOSS_MM / math.sqrt(len(Tc)), x_scale=np.r_[sd, [0.5, 0.5]] if shift else sd)
     pr = dict(zip(KEYS, [round(float(v), 3) for v in r.x[:8]])); off = r.x[8:10] if shift else np.zeros(2)
@@ -113,6 +115,56 @@ def fit(T, shift=False, corners=None):
                 at_bound=[k for i, k in enumerate(KEYS) if r.x[i] <= lo[i] + 1e-6 or r.x[i] >= hi[i] - 1e-6],
                 pupil_shift_mm=[round(float(v), 3) for v in off], seconds=round(time.time() - t0, 2), evaluations=int(r.nfev))
     return pr, info, M
+
+
+# ---- layer 2: the brow, moved as the eye needs ----
+# John 2026-12-18: "Let the eye vary for best fit and then adjust brow to accommodate". The eye's fit is free; the brow
+# then follows the eye from where it is on the face the eye goes on (--base GEO's info.params):
+#   over the pupil, pupil to the brow's lower border = MRD1 + TPS + BFS (upper lid platform show, brow fat span). MRD1
+#   and TPS belong to the eye (the levator and the fold); BFS is the brow's own soft tissue, the fat pad and skin
+#   between fold and brow, so it is kept and the brow moves by the eye's change in MRD1 + TPS, the whole brow at once
+#   so its shape is kept;
+#   its peak keeps its place against the outer corner (2.6 +/- 2.3 mm inside it, Vaca et al. 2021, PMC8830303), so a
+#   wider or narrower eye carries the peak with its corner;
+#   TPS:BFS is reported against women's 0.31 (men 0.20; UW Ophthalmology 2021, aesthetic eyelid measurements) but not
+#   enforced: a band from it lifted the Warden's brow 6 mm for John's frontal photo, whose own brow sits at TPS:BFS 0.87;
+#   eye_hollow's brow settings are the ridge's most forward line, half a 9.5 mm brow over the hair's lower border
+#   (eye_region.BROW_UP: 15.8 + 4.75 = 20.5): lower border = ridge - 4.75.
+BROW_HALF = 4.75; TPS_BFS_WOMEN = 0.31
+
+
+def brow_for(pr, tps, base):
+    """pr: the fitted eye; tps: its platform show (mm); base: the face's own params (eye and brow) the eye goes on"""
+    import eye_hollow as EH
+    b0 = {k: float(base[k]) for k in ('browEnds', 'browPeak', 'browPeakX')}
+    ex0 = -base['enIn'] + base['openW']; ex1 = -pr['enIn'] + pr['openW']
+    lower0 = float(EH.brow_up(0.0, b0)) - BROW_HALF; tps0 = float(base.get('lidShowUp', 3.71))
+    bfs = lower0 - base['mrd1'] - tps0; shift = (pr['mrd1'] + tps) - (base['mrd1'] + tps0)
+    out = dict(browEnds=round(b0['browEnds'] + shift, 2), browPeak=round(b0['browPeak'] + shift, 2), browPeakX=round(b0['browPeakX'] + ex1 - ex0, 2))
+    rng = {k: EH.PARAMS[k][1:3] for k in out}
+    return out, dict(tps=round(tps, 2), tps_before=round(tps0, 2), bfs_kept=round(bfs, 2), brow_shift_mm=round(shift, 2),
+                     brow_lower_over_pupil_before=round(lower0, 2), brow_lower_over_pupil=round(lower0 + shift, 2),
+                     tps_bfs=round(tps / max(bfs, 1e-6), 3), tps_bfs_women_mean=TPS_BFS_WOMEN,
+                     peak_moved_with_corner_mm=round(ex1 - ex0, 2), outside_eye_hollow_range={k: rng[k] for k in out if not rng[k][0] <= out[k] <= rng[k][1]})
+
+
+BASE_GEO = '/mnt/project-files/eye-catchlight/face-carved-geo.json'      # (the accepted Warden, carved: the face the eye goes on by default)
+
+
+def fold_from_photo(A, cx, cy, rad, es, M):
+    """the platform show over the pupil's middle third: the lid's fold (crease) is the deepest local minimum of the
+    photo's grey, smoothed along x (thin lashes wash out, the long crease stays), 2.5 to 12 mm over the fitted margin"""
+    from scipy import ndimage as nd
+    S = nd.gaussian_filter(A, (1.2, 7)); mm = IRIS_MM / 2 / rad; up = M[M[:, 1] > 0]; t = []
+    for xm in np.arange(-3, 3.5, 0.5):
+        ym = up[np.argmin(abs(up[:, 0] - xm)), 1]; ys = np.arange(cy - (ym + 2.5) / mm, cy - (ym + 12) / mm, -1).astype(int)
+        pf = S[ys, int(cx + es * xm / mm)]; w = int(1.5 / mm); best = (0, None)
+        for i in range(w, len(pf) - w):
+            if pf[i] <= pf[i - 1] and pf[i] <= pf[i + 1]:
+                dep = min(pf[i - w:i].max(), pf[i + 1:i + w + 1].max()) - pf[i]
+                if dep > best[0]: best = (dep, (cy - ys[i]) * mm - ym)
+        if best[1] is not None: t.append(best[1])
+    return float(np.median(t)) if t else None, t
 
 
 def from_geo(geo):
@@ -195,8 +247,19 @@ def main(argv):
         Image.fromarray((mask * 255).astype(np.uint8)).save(os.path.join(out, 'mask.png'))
     else:
         sys.exit('mode: curve, geo or photo')
-    pr, info, M = fit(T, shift=shift, corners=corners)
-    res = dict(params=pr, eye_mould_args=' '.join('%s=%s' % (k, pr[k]) for k in KEYS), fit=info, target_points=len(T))
+    free = '--free' in argv
+    pr, info, M = fit(T, shift=shift, corners=corners, free=free)
+    brow = None
+    if '--brow' in argv:      # (layer 2)
+        tps = float(argv[argv.index('--tps') + 1]) if '--tps' in argv else None
+        if tps is None and mode == 'photo':
+            from PIL import Image
+            A = np.asarray(Image.open(src).convert('L')).astype(float); tps, tl = fold_from_photo(A, cx, cy, rad, es, M)
+        base = json.load(open(argv[argv.index('--base') + 1]))['info']['params'] if '--base' in argv else dict(json.load(open(BASE_GEO))['info']['params'])
+        if tps is None: tps = float(base.get('lidShowUp', lid_seat.FREE['lidShowUp'][0]))
+        bp, binfo = brow_for(pr, tps, base); brow = dict(params=bp, lidShowUp=round(tps, 2), **binfo)
+    res = dict(params=pr, eye_mould_args=' '.join('%s=%s' % (k, pr[k]) for k in KEYS), fit=info, target_points=len(T), free=free)
+    if brow: res['brow'] = brow; res['eye_mould_args'] += ' lidShowUp=%s ' % brow['lidShowUp'] + ' '.join('%s=%s' % kv for kv in brow['params'].items())
     if known: res['built_with'] = {k: known[k] for k in KEYS if k in known}
     if mode == 'photo':      # (the fit drawn on the photo itself: the check that matters)
         from PIL import Image, ImageDraw
@@ -204,7 +267,13 @@ def main(argv):
         px = [(cx + es * p[0] / mm, cy - p[1] / mm) for p in M]; dr.line(px, fill=(255, 40, 40), width=2)
         if corners is not None:
             for c_ in corners: q = (cx + es * c_[0] / mm, cy - c_[1] / mm); dr.ellipse([q[0] - 4, q[1] - 4, q[0] + 4, q[1] + 4], outline=(40, 255, 40), width=2)
-        x0, y0 = int(cx - 3.4 * rad), int(cy - 2.2 * rad); im.crop((x0, y0, int(cx + 3.4 * rad), int(cy + 2.0 * rad))).save(os.path.join(out, 'on_photo.png'))
+        if brow:
+            import eye_hollow as EH
+            xs = np.linspace(-15, 18, 60); q = dict(brow['params']); lowb = EH.brow_up(xs, q) - BROW_HALF
+            dr.line([(cx + es * x_ / mm, cy - y_ / mm) for x_, y_ in zip(xs, lowb)], fill=(255, 220, 0), width=2)
+            up = M[M[:, 1] > 0]; fx = up[:, 0]; tt = np.clip(np.minimum(fx - fx.min(), fx.max() - fx) / 5.0, 0, 1); fy = up[:, 1] + brow['lidShowUp'] * (0.1 + 0.9 * tt * tt * (3 - 2 * tt))      # (eye_region: the show tapers to 0.1 at the corners)
+            dr.line([(cx + es * a_ / mm, cy - b_ / mm) for a_, b_ in zip(fx, fy)], fill=(0, 200, 255), width=2)
+        x0, y0 = int(cx - 3.4 * rad), int(cy - 3.4 * rad); im.crop((x0, y0, int(cx + 3.4 * rad), int(cy + 2.0 * rad))).save(os.path.join(out, 'on_photo.png'))
     json.dump(res, open(os.path.join(out, 'fit.json'), 'w'), indent=1)
     np.save(os.path.join(out, 'target.npy'), T)
     overlay(T, M, pr, info, os.path.join(out, 'overlay.png'), title=os.path.basename(src))
