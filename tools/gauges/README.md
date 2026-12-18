@@ -662,3 +662,77 @@ normal in the image plane; the band is the curvature minus its Gaussian mean (si
 **Numbers (Warden, 2026-12-12)**: before the fairing, band median 0.0106, p99 0.143; after (K 1000), 0.0063 and 0.113; broad
 0.0273 to 0.0268; the skin moves 0.86 mm at most.
 **Run**: `python3 tools/gauges/face/plane_breaks.py /tmp/wf/gf13/guide_face.npz out.png` (about 30 s).
+### Lid stand-off and lid section cuts: `face/lid_standoff.py`
+
+How far the lid edge stands off the eyeball round the whole ring (36 meridians from the eye's centre), and six section
+cuts through the lids, before against after. Run it before and after any change to the lids or the eyeball.
+
+```
+node tools/face-creator/dump-geo.cjs PAGE DIR                      # once per page state
+python3 tools/gauges/face/lid_standoff.py OUT before=A/geo.json after=B/geo.json
+```
+
+| Reading | Source value | Source |
+|---|---|---|
+| Lid margin thickness on the globe | about 2 mm (pass line 2.5 mm) | Entokey, Anatomy of the Eyelids |
+| Margin lies on the globe | contact, about 0.1 mm of tear film | Knop 2011 (PMC3077527) |
+
+Stations 160 to 210 degrees are the inner corner and are left out. The Warden before the lid seat: p50 4.5 mm, 0 of 30
+stations inside 2.5 mm; after: p50 2.3 mm, 20 of 30. Read the cuts for skin through the ball, a shelf at the lid edge,
+and kinks where the fold returns to the face.
+
+
+
+### Moulding gauge: `face/mould_gauge.py`
+
+**What it is for.** Whether the skin round the eye reads as one moulded surface. 24 meridian section cuts per eye
+(every 15 degrees, from the opening to 34 mm). Flags: a *cliff* (an inward turn tighter than 2.7 mm, the thinnest
+skin, fat and muscle over the rim, PMC11748098), a *wall* (steeper than 70 degrees for over 0.6 mm), a *ring*
+(cliffs at one distance on 40% of the meridians). The first inward turn above the opening is the crease, and the
+first within 6 mm below it the lower lid's crease; those are allowed. Landmarks: brow ahead of the cornea (10 mm,
+Yaremchuk), crease above the margin (8 to 11 mm in women of European descent, PMC5330792), inner corner forward of
+the outer (Proko).
+
+**Run.** `python3 tools/gauges/face/mould_gauge.py GEO.json OUTDIR [--compare OLD.json]`: gauge.json and gauge.png
+(cuts with flags; the old head grey under the new). About 5 s.
+
+
+## Lid contour gauge (`face/lid_contour_gauge.py`)
+
+The eye opening's outline (`lid_seat.outline`) measured as oculoplastic surgeons measure lids: radial midpupil-to-lid
+distances every 15 degrees over MRD1, the upper lid's peak and the lower lid's lowest point across from the pupil,
+and the canthal tilt, against published norms (Br J Ophthalmol 2023 107:6; PMC12132956; PMC5330800; van den Bosch
+1999). `python3 tools/gauges/face/lid_contour_gauge.py OUT.png [k=v]` writes the sheet and OUT.json. The ends of the
+radial table (0-30 and 150-180 degrees) follow the corners, which come from van den Bosch; judge the shape on 45-135.
+
+## Face flows (`face/face_flows.py`) and line flow (`face/line_flow_gauge.py`)
+
+**What it is for.** The five flows a sculptor, a modeller and a facial surgeon read on a head, each cut from the mesh
+and given a pass or fail: the front OUTLINE against an egg (straight runs and dents: a V lower face is "almost straight
+lines from the zygoma arch to a narrow chin", PMC7605391); the OGEE in the three-quarter view (out at the brow, in at
+the outer corner, out on the cheek, in toward the mouth; the cheek apex's height); the BROW-TO-TIP lines (the nose's
+front plane edge each side: widths at root, mid-bridge and tip, kinks, and the step where the brow's line joins); the
+PROFILE (nasofrontal, nasolabial and mentolabial angles, lips against Ricketts' E line, glabella ahead of the root);
+and the SURFACE (plane breaks outside the lids, nostrils and lips). `line_flow_gauge.py` is the close check round
+the eyes: reflection lines (zebra) and plane breaks in a ring 11 to 34 mm off each pupil, by sector.
+
+Flow 6, the front-to-side edge: per height, where the skin has turned 45 and 60 degrees from the front; pass is no step
+over 2 mm in 3 mm of height and no second bend deeper than 0.5 mm (a C has one bend). Warden before `face_planes.py`:
+step 5.5 mm, a second bend 1.3 mm deep.
+
+**Run.** `python3 tools/gauges/face/face_flows.py OUT.png GEO.json [GEO2.json ...]` and
+`python3 tools/gauges/face/line_flow_gauge.py OUT.png GEO.json --ref OLD.json` (eye_mould's geo.json). Each writes its
+sheet and OUT.json.
+
+**Limits.** The profile's angle limits are the commonly quoted ones (Powell and Humphreys 1984) and were not re-read;
+the outline's classes (egg within 2.5 mm and no straight run over 30 mm) and the ogee's apex band are this gauge's own
+(E). The brow-to-tip line is found from the normal alone (30 degrees off the front), so a soft bridge reads wide.
+
+## Perioral lines (`face/perioral_lines.py`)
+
+Places the nasolabial fold (nose-wing crease top to the modiolus), the modiolus (10 to 20 mm outside the corner, 0 to
+10 mm below it: Hur et al., KoreaMed 2283199) and the labiomandibular line (the depressor anguli oris's medial border,
+29.95 mm off the midline below the lower lip and 14.85 mm at the jaw: Hur et al. 2008) on the head from anatomy, and
+measures each: crease along it, step across it (cheek side forward of the lip side), and the angle at the modiolus.
+`python3 tools/gauges/face/perioral_lines.py OUT.png GEO.json [GEO2 ...]`. Known limit: the relief is read on the front
+depth map, so near the jaw's steep side the step reads high and the crease is hidden.
