@@ -237,6 +237,24 @@ band). Leave the wet line behind the lashes uncoloured, so the lashes' root shad
 from the lower lash line's outer slope, aimed at the brow tail. Then gauge it with section 2's step and iso numbers in
 front, 3/4 and side.
 
+
+**Built (John 2026-12-18: "Yes"), EXPERIMENTAL: `tools/face-creator/apply-lid-liner.py`**, applied to the current Warden
+page (`/mnt/project-files/makeup-fields/lid-liner/warden-lid-liner.html`). On that page the liner was already laid on
+the solved lid's skin per vertex, not painted from the front. The table above describes main's painted liner. Three
+faults were left, and each is fixed:
+
+- **It hardly showed.** Painted bright green with the lashes off, it lay in patches along the rim
+  (`lid-liner/liner-footprint-green.png` is after the fix). It kept only points past the lash line in the margin's own
+  direction, which points forward, so the lid's front failed the test. Now the test is the height up the lid. Points
+  below the lash line, or more than 0.6 mm back on the shelf, take none, so the wet line stays bare.
+- **Its value was a slab.** Now a 0.35 mm full-strength core in the roots, then (1 - s)^2 to the width, with a
+  softness slider (0 crisp, 1 smudged to 1.6 times the width). Widths are unchanged.
+- **The wing slider did nothing on this page.** Now the wing runs along the lower lash line's outer-half chord from the
+  outer corner, 7 mm x wing, its lower edge on that line, tapering from the corner's width to 0.15 mm.
+
+Before and after, front, 3/4 and side: `makeup-fields-data/lid-liner-grid.png`. The Warden's preset keeps liner 0 (John
+2026-12-12), so this only changes the liner when it is turned on.
+
 ## Run
 
 ```
