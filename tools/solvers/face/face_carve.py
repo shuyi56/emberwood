@@ -29,7 +29,8 @@ CUTS = dict(
         band_in=4.0, band_out=4.0,      # mm inside the 45 degree line and outside the 60 degree line that slide in full
         fall=12.0,       # PROVISIONAL: mm over which the slide dies away to each side of that band
         ends=8.0,        # PROVISIONAL: mm at the line's top (8 mm under the eyes, so the lids stay) and bottom over which it fades
-        rounds=2,        # the slide is measured and made again: moving the skin moves both lines
+        deepest=1.5,     # PROVISIONAL: mm, no point is cut deeper than this (the line is 1.1 mm proud at most)
+        rounds=1,        # (two rounds were for the two-way move, rejected: it filled the lower cheek and dropped the cheek's apex)
     ),
     saddle=dict(
         lift=3.2,        # (2.5, the sum below, measured 136.7; 3.0 measured 135.1; 3.2 clears the norm) mm the glabella comes forward. From the profile: root (y 122, z 92.3), glabella 10 mm above and 0.6 mm
@@ -82,8 +83,13 @@ def edge(V, F, eyes, C):
     for _ in range(C['rounds']):
         Vk = V2 / MM * K; cs = np.array([(lambda E: (E.min(0) + E.max(0)) / 2)(e * K) for e in eyes]); ys, zs, L = FF.landmarks(Vk, F, cs)
         r, (draw, xs_, ys_, Zs_) = FF.plane_break(Vk, F, L, cs)
-        Y, t45, fit45 = draw[45]; Y6, t60, _f = draw[60]; d = FF.smooth(fit45 - t45, 13)
-        d = d * sm(Y, Y[0], Y[0] + C['ends']) * (1 - sm(Y, Y[-1] - C['ends'], Y[-1]))
+        Y, t45, fit45 = draw[45]; Y6, t60, _f = draw[60]
+        # the jowl only (John): the skin is cut back to the line's own arc where it stands outside it, never filled, and
+        # only under the lower lip (the line stands 1.0 to 1.1 mm proud of its arc from 29 to 41 mm over the chin's
+        # underside, beside the chin). An arc laid wholly under the line was tried first: it asked for a 5 mm cut and
+        # gouged the chin's side (step 2.75 to 6.25 mm)
+        ym = L['llip'][0]; d = np.minimum(FF.smooth(fit45 - t45, 13), 0.0)
+        d = d * sm(Y, Y[0], Y[0] + 4.0) * (1 - sm(Y, ym - 4.0, ym + 2.0))
         y = Vk[:, 1]; dv = np.interp(y, Y, d, left=0.0, right=0.0); a = np.interp(y, Y, t45) - C['band_in']; b = np.interp(y, Y6, t60, left=np.nan, right=np.nan)
         b = np.where(np.isnan(b), a + C['band_in'] + 8.0, b) + C['band_out']; ax = np.abs(Vk[:, 0])
         w = sm(ax, a - C['fall'], a) * (1 - sm(ax, b, b + C['fall'])); front = Vk[:, 2] > cs[:, 2].mean() - 45
@@ -94,13 +100,13 @@ def edge(V, F, eyes, C):
         Zf = Zs_.copy(); nanm = np.isnan(Zf); ii = distance_transform_edt(nanm, return_distances=False, return_indices=True); Zf = Zf[tuple(ii)]
         H = RegularGridInterpolator((ys_, xs_), Zf, bounds_error=False, fill_value=None)
         z0 = H(np.c_[Vk[:, 1], Vk[:, 0]]); z1 = H(np.c_[Vk[:, 1], Vk[:, 0] - np.sign(Vk[:, 0]) * dv * w]); skin = np.abs(Vk[:, 2] - z0) < 1.5
-        mv = np.where(front & skin, (z1 - z0) * (w > 0), 0.0) * MM / K; V2[:, 2] += mv
-        log.append(dict(before={k: (v if k == 'pass' else {q: v[q] for q in ('biggest_step', 'second_bends', 'off_one_arc')}) for k, v in r.items()}, slide_max=float(np.abs(mv).max())))
+        mv = np.clip(np.where(front & skin, (z1 - z0) * (w > 0), 0.0), -C['deepest'], 0.0) * MM / K; V2[:, 2] += mv
+        log.append(dict(mouth_y=float(ym), cut_rows=[float(Y[d < -0.05].min()), float(Y[d < -0.05].max())] if (d < -0.05).any() else None, before={k: (v if k == 'pass' else {q: v[q] for q in ('biggest_step', 'second_bends', 'off_one_arc')}) for k, v in r.items()}, slide_max=float(np.abs(mv).max())))
     return dict(V=V2, rounds=log, moved=int((np.abs(V2 - V).max(1) > 0.05).sum()))
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--upto', type=int, default=1)      # (cut 2, the edge, is REJECTED as it stands: it fills the lower cheek and drops the cheek's apex; run it with --upto 2)
+    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--upto', type=int, default=99)
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     d, V = load(a.geo); F = np.array(d['nt']['f']).reshape(-1, 3); eyes = [np.array(e['v'], float).reshape(-1, 3) for e in d['eyes']]; eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
     key = [str(V.shape), float(V.sum())]; rep = {}
