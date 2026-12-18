@@ -35,6 +35,80 @@ topology caused the folds, and the fitted offset caused the proud lid and the cr
 widths, softer ties, a midface grey-closing fill) changed the creases by less than 0.2 mm, or moved the fault
 somewhere else.
 
+## Draft by draft: what the lines said was missing
+
+Each draft below is the one John saw in the thread. The caption says what its lines showed and what was missing
+underneath them. Images are in `img/face-midface/`.
+
+**1. The start: the eye rebuilt from CT, the face as the creator made it.**
+![start](img/face-midface/01-start.jpg)
+The face read as smooth at render scale, but nothing under it agreed with the new eye. The brow, nose root and
+cheek still sat where the old eye had put them. *Missing: a frame for the face; only the eye had one.*
+
+**2. Relief and zebra maps, three rounds of line flow.**
+![relief rings](img/face-midface/02-relief-rings.jpg)
+Closed rings round each eye at the eye build's edge, and short broken stripes over the cheek and nose. The rings
+are where the eye pass stopped, not any form in the anatomy. *Missing: continuity between passes; each pass faded
+to zero at its own border.*
+
+**3. Brow to jaw: where the front turns into the side.**
+![brow to jaw](img/face-midface/03-brow-to-jaw.jpg)
+The 45° turn line wandered: in at the temple, out at the cheek, in again at the jaw. The cuts across the lower face
+crossed each other instead of nesting. *Missing: one large cheek form for the turn to run along. The cheek was a
+set of local patches.*
+
+**4. The mouth absorbing the tension.**
+![mouth](img/face-midface/04-mouth-tension.jpg)
+Once the cheek and fold were pulled into line, the mouth corners and lips took the leftover strain and pinched.
+*Missing: a place for that move to go. With no fat pads, the solve pushed it into the softest feature nearby.*
+
+**5. Nose, mouth and chin: the fold and the cuts across the cheek.**
+![nose mouth chin](img/face-midface/05-nose-mouth-chin.jpg)
+The nasolabial fold ran short and curved, where it should break at the modiolus and turn to the chin line. The
+cuts showed a second hump between the corner and the modiolus. *Missing: the nasolabial fat as its own volume
+against the fold's septum (the perioral fat pass added it).*
+
+**6. Every pass stacked.**
+![passes](img/face-midface/06-passes-stacked.jpg)
+Each pass fixed its own zone, and the face looked better in colour. But every zone border still left a line, and
+each new pass added another one. *Missing: one solve that treats the passes as goals.*
+
+**7. The whole-face solve (normals).**
+![whole face solve](img/face-midface/07-whole-face-solve.jpg)
+The cheek and mouth seams were gone (surface lines 282 → 228 mm²), and the fold (crease share 0.63) and the
+nose–mouth break (117°) survived. A C-shaped fold appeared above each inner corner. *Missing: the nose side's
+attachment. The ring sheet was tied round the whole rim circle, where the real skin attaches only at the canthal
+tendon and the tear trough.*
+
+**8. The fold under the inner corner, depth-shaded: original, old eye build, tied, untied.**
+![inner corner fold](img/face-midface/08-inner-corner-fold.jpg)
+With the ties limited to the tendon and the tear trough, the C-fold went, but a U-shaped drop stayed under each
+inner corner whenever the nose side was tied at all. Five rounds of softer ties and bands left it in place. *Missing:
+the right structure. The fold was in the ring sheet's columns, so the ring had to stop at the lids.*
+
+**9. The whole face, depth-shaded: original, the approved one-solve head, current.**
+![missing cheek mound](img/face-midface/09-missing-cheek-mound.jpg)
+The original shows an S under the eye: lid roll, a seam along the rim, then the cheek mound. Our head had the lid
+and a flat cheek below it, with the U marking where the eye patch stood out. *Missing: the cheek fat (the medial
+and middle cheek pads under the ORL) and the ligament line that separates them from the lid fat.*
+
+**10–12. Constraints round 1: bone frame, ligament ties, fat pads that keep their volume.**
+![constraints normals](img/face-midface/10-constraints-normals.jpg)
+![constraints colour](img/face-midface/11-constraints-crescent.jpg)
+![constraints cuts](img/face-midface/12-constraints-cuts.jpg)
+The U fold went from the 3/4 view and the S came back in the cuts at x 22–38. In colour, though, a dark crescent
+sat at the outer side of each lid–cheek seam, 1.5 to 2.5 mm deeper than the original. The infraorbital pad's
+pressure (0.78) was thirty times its neighbours'. *Missing: a correct input. The pad was shedding 280 mm³ of extra
+volume that the proud lid at the inner corner had brought in.*
+
+**13–15. eyeAhead refitted on the lower rim (3.0 → 1.7 mm).**
+![eyeahead normals](img/face-midface/13-eyeahead-normals.jpg)
+![eyeahead colour](img/face-midface/14-eyeahead-color-three.jpg)
+![eyeahead cuts](img/face-midface/15-eyeahead-cuts.jpg)
+The drop outline and the crescent are both gone. The pad pressures fell to a third, the inner corner is within
+1.3 mm of the original and the outer seam within 1.0 mm. The cuts match the original's sequence: lid roll, then
+seam, then cheek mound. *Nothing missing in this region.* The colour renders are unlit until the bake is redone.
+
 ## The constrained midface (what was built)
 
 `face_solve.py`, `midface_constraints()`; on by default (`constraints=1`):
