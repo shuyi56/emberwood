@@ -386,3 +386,28 @@ Tail depth (same day, John: "what depth information is missing here", "ribbons f
   0.84 at 20 mm.
 - Under the coverage renderer every strand faces the camera (`oitFlat` 0), since a hair is a round fibre. The flat
   ribbons turned edge-on in 3/4 and read as twisted bands.
+
+## The crown whorl (John 2026-12-18: "the hair is saying it wants a crown whorl, you can see that cross")
+
+Diagnosis: every hair ran on its meridian to the band and the growth field's whorl was ignored. With the centre part,
+the part's fan fades out by root position (PART_FADE_Y), so neighbours in front of and behind the fade land on
+different bearings and cross: 4,829 crossing pairs of hair within 60 mm of the whorl, against 1,573 with no part. The
+crossing hair left the crown thin: the outer surface stood 2 to 3 mm over the skin across the crown (a bald spot).
+
+Fix (`--whorl flow`): near the whorl the comb is the pull's flow past a source with a vortex on it (the Rankine
+half-body with circulation, Milne-Thomson; a whorl is a source plus a vortex,
+`docs/hair/root-patterns-and-guide-compression.md`). Streamlines of one field never cross. The hair rooted round the
+whorl leaves it in a clockwise spiral (its own growth), and the hair brushed back from the front parts round it at a
+saddle 3 mm in front of it: the cross becomes the saddle a whorl always has (Poincare-Hopf). WHORL_A_MM 3 and
+WHORL_SWIRL_DEG 60 are EXPERIMENTAL; WHORL_FADE_MM 50 is DRAFT.
+
+| | before | after |
+| --- | --- | --- |
+| crossing hair pairs within 60 mm of the whorl | 4,829 | 1,547 |
+| root direction against growth, roots within 20 mm | 92 deg | 67 deg |
+| outer surface across the crown, min within 40 mm | 2.4 mm | 4.4 mm (7 to 11 mm either side of the whorl's opening) |
+| outer surface along the pull, min within 40 mm | 2.0 mm | 4.7 mm |
+
+Renders: `tools/hair/crown_render.py` (back, back from 55 deg above, top; clay and full; sections), output in
+`hair-rebuild/low-ponytail/whorl-w2/`. The lines are rendered as held: the head part is held as brushed in the
+Blender settle, so the crown does not change there.

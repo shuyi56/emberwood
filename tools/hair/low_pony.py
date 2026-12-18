@@ -82,6 +82,20 @@ TIE_DROP_MM = 0.0                 # MEASURED for the photo: the tie below the na
 TAIL_MM = None                    # STYLE: None keeps each hair's standard length. A number lengthens the hair for this
                                   # style (John 2026-12-13, decision card): every hair runs this far past the band, a
                                   # one-length tail. The photo's tail is cropped at 0.85 head (186 mm) below the tie
+WHORL = 'none'                    # STYLE: 'flow' the crown whorl kept in the pull (John 2026-12-18: "the hair is saying it
+                                  # wants a crown whorl"): the comb near the whorl is the flow of the pull past a source
+                                  # with a vortex on it (docs/hair/root-patterns-and-guide-compression.md: a whorl is a
+                                  # source plus a vortex). 'none': every hair on its meridian, the whorl ignored
+WHORL_P = None                    # the whorl's point on the skin (scalp_field.build's, set in main)
+WHORL_A_MM = 3.0                  # EXPERIMENTAL: the source's stagnation distance a = m / (2 pi U): the saddle (the "cross")
+                                  # sits a in front of the whorl, and the opening behind it is 2 pi a (19 mm) wide, closing
+                                  # as the lines converge on the band. Round w1 used a = r / pi (6.4 mm, the whorl's 20 mm
+                                  # radius as the half-width): a 40 mm channel ran from the crown to the band with only the
+                                  # whorl's own roots in it. A whorl's bare centre is a few mm across
+WHORL_SWIRL_DEG = 60.0            # EXPERIMENTAL: the spiral's angle off radial, Gamma / m = tan(angle). scalp_field turns
+                                  # the growth 90 deg at the centre, falling to 0 over its radius; 60 keeps a visible spiral
+                                  # against the pull. Clockwise seen from outside (Schmidt 2008, 83.9%)
+WHORL_FADE_MM = 50.0              # DRAFT: the whorl's disturbance fades (Gaussian) beyond this, as the ear's does
 TAIL_TILT = 0.35                  # DRAFT: the tail's first direction, down and this much out along the skin normal
                                   # (Blender's settle decides where it really hangs)
 
@@ -252,6 +266,50 @@ EARS_P = []
 SKIN_N = None
 
 
+def whorl_flow(th, be, w_fan, rad):
+    """A line's way past the crown whorl. In a flat chart round the whorl (x along the comb toward the band, y round
+    the head; mm), the comb is a uniform stream U and the whorl a source m with a vortex Gamma on it, so the complex
+    velocity is dw/dz = U + (m - i Gamma) / (2 pi (z - z_w)) (Milne-Thomson, Theoretical Hydrodynamics: the Rankine
+    half-body, with circulation). Streamlines of one field never cross: hair rooted round the whorl leaves it in a
+    spiral (its own growth, source plus vortex) and is carried back by the pull, and hair brushed back from the front
+    parts round it at the stagnation point a = m / (2 pi U) in front of it, instead of being laid straight over it.
+    The disturbance fades beyond WHORL_FADE_MM. The line is re-traced from where it comes within 1.5 fades of the
+    whorl to where it has passed it, and runs on its meridian from there."""
+    thw, bew = float(w_fan[0][0]), float(w_fan[1][0])
+    sb = np.sin(thw)
+    a = WHORL_A_MM; m_ = 2 * np.pi * a
+    # (the fan's x, y round the whorl as seen from outside is left-handed: y = +beta is the character's left, x back,
+    # so the clockwise whorl seen from outside turns counterclockwise in (x, y): Gamma > 0)
+    G_ = m_ * np.tan(np.radians(WHORL_SWIRL_DEG))
+    X = (th - thw) * rad / MM; Y = (be - bew) * rad * sb / MM
+    d = np.hypot(X, Y); R0 = 1.5 * WHORL_FADE_MM
+    if d.min() > R0:
+        return th, be
+    k = int(np.argmax(d <= R0))
+    z = complex(X[k], Y[k]); h = STEP_MM * 0.5
+    pts = [z]
+    for _ in range(4000):
+        r = abs(z)
+        win = np.exp(-(r / WHORL_FADE_MM) ** 2)
+        dw = 1.0 + win * (m_ - 1j * G_) / (2 * np.pi * (z if r > 1e-6 else 1e-6))
+        u, v = dw.real, -dw.imag; nv = np.hypot(u, v)
+        if nv < 1e-6:                                   # (on the stagnation point: the pull decides)
+            u, v, nv = 1.0, 0.0, 1.0
+        z = z + h * complex(u, v) / nv
+        pts.append(z)
+        if z.real > 0 and abs(z) > R0:
+            break
+        if thw + z.real * MM / rad >= np.pi - 1e-6:
+            break
+    pts = np.array(pts)
+    tn = np.minimum(thw + pts.real * MM / rad, np.pi); bn = bew + pts.imag * MM / (rad * sb)
+    if tn[-1] < np.pi - 1e-6:
+        m2 = max(int(np.ceil((np.pi - tn[-1]) * rad / (STEP_MM * MM))), 2)
+        tail = np.linspace(tn[-1], np.pi, m2 + 1)[1:]
+        tn = np.r_[tn, tail]; bn = np.r_[bn, np.full(len(tail), bn[-1])]
+    return np.r_[th[:k], tn], np.r_[be[:k], bn]
+
+
 def arc_lines(P, R, T0, c, at, depth):
     """Brushed back with tension, a hair lies on the shortest way over the head to the band. Each line is the great arc
     from its root to the band round a centre c2 halfway between the band's point on the skin and a pole on the face:
@@ -355,6 +413,8 @@ def arc_lines(P, R, T0, c, at, depth):
                     th, be = np.array(T_), np.array(B_)
                     if th[-1] < np.pi - 1e-6:
                         th = np.r_[th, np.pi]; be = np.r_[be, be[-1]]
+        if WHORL == 'flow' and WHORL_P is not None:
+            th, be = whorl_flow(th, be, fan(WHORL_P[None]), rad)
         TB.append((th, be))
     # Brushed even (John 2026-12-13, the hump at the back corner of the head: "not tight enough"). Each line kept its
     # own bearing all the way, so the hair lay where the roots are thick: with the part, 242 lines crossed 15 deg of
@@ -479,9 +539,16 @@ def main():
     ap.add_argument('--tie-drop-mm', type=float, default=0.0)
     ap.add_argument('--tail-mm', type=float, default=None, help='lengthen: every hair runs this far past the band')
     ap.add_argument('--even', type=float, default=None, help='0..1: the lines brushed even round the head by the band')
+    ap.add_argument('--whorl', default='none', choices=('none', 'flow'), help="flow: the crown whorl kept in the pull")
     a = ap.parse_args()
-    global PART, EAR, TIE_DROP_MM, TAIL_MM, EVEN
-    PART, EAR, TIE_DROP_MM, TAIL_MM = a.part, a.ear, a.tie_drop_mm, a.tail_mm
+    global PART, EAR, TIE_DROP_MM, TAIL_MM, EVEN, WHORL, WHORL_P
+    PART, EAR, TIE_DROP_MM, TAIL_MM, WHORL = a.part, a.ear, a.tie_drop_mm, a.tail_mm, a.whorl
+    if WHORL != 'none':
+        # the whorl where the growth field puts it (scalp_field.build: on the vertex site's arc, right of the midline)
+        import scalp_field as SF
+        WHORL_P = SC.cached(a.cache or os.path.join(a.out, 'cache'), 'whorl',
+                            (SC.arr_key(SF.load_head(a.head)), SC.file_key(SF.__file__)),
+                            lambda: SF.build(SF.Surface(SF.load_head(a.head)), n=20000)['whorl'])
     EVEN = EVEN if a.even is None else a.even
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     P, N, ears, G, total = load(a.head, a.settled, a.groom)
@@ -492,6 +559,7 @@ def main():
                   lambda: stage_tie(P, N, G, total))
     lines, meta, extra = SC.cached(cache, 'paths', (hk, gk, SC.arr_key(T['Tc'], T['axis'], exits), total, PHI_LOOSE, PHI_RISE_MM,
                                                      RING_MM, STEP_MM, STACK_RHO_MM, CLEAR_MM, EAR_CLEAR_MM, EAR_LANE_MM, EAR_DRAPE_MM, TAIL_MM, PART, PART_DEG, PART_W_DEG, PART_TURN_MM, PART_FADE_Y, EAR, EAR_TUCK_MM, EAR_FLOW_FADE, EAR_FLOW_FADE_FRONT, EVEN,
+                                                     WHORL, None if WHORL_P is None else SC.arr_key(WHORL_P), WHORL_A_MM, WHORL_SWIRL_DEG, WHORL_FADE_MM, SC.src_key(inspect.getsource(whorl_flow)),
                                                      SC.src_key(inspect.getsource(arc_lines)),
                                                      SC.src_key(inspect.getsource(stage_paths)), SC.src_key(inspect.getsource(slerp_path)),
                                                      SC.src_key(inspect.getsource(skin_lookup)), SC.src_key(inspect.getsource(ear_depth_fn))),
