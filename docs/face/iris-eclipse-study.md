@@ -250,3 +250,17 @@ yellow disc. Fix, from the research:
   1.1 and 0.55 mm cells, PROVISIONAL), so green and hazel are pigment over blue stroma, not a yellow filter.
 - the melanocytes sit in the border layer between the collagen trabeculae (Remington), so the pale trabeculae carry
   a quarter of the melanin and stay pale.
+
+## 14. Pigment populations (2026-12-18, John: "it's one flat color, that's wrong")
+
+Diagnosis (measured, `diag/colour-spread-diagnosis.png`): hue spread (IQR) 5 to 12 deg against 29 on John's photo; chroma
+19 to 27 against 8.9; 30 L of darkening to the edge against 4. Cause: one pigment recipe per eye, with every later
+layer only changing its amount, so all pixels lay on one line in a*b*.
+Rebuild (generator page): eumelanin and pheomelanin each get their own map (Wollstein et al. 2017's three area
+classes): eumelanin in border-layer patches, heavier at the pupillary zone and root (Remington) and at crypt rims;
+pheomelanin in the ring round the pupil, 14 flecks along the collarette and sparse patches; both off the trabeculae.
+Melanin reflectances and presets fitted to brown a* 22 b* 16 (Research Square rs-5379311), blue a*, b* < 0 (Edwards
+2016), light intermediate hue 78, C/L 0.14 (photo). The texture's dark root compressed (z^0.35), limbal ring kept.
+After, under the lamp, lower half: hazel hue 51 (IQR 117 deg: blue-grey and orange areas both present), chroma 10.1;
+blue chroma 10.8, IQR 15; brown hue 51 (target 35 not reached), chroma 23.
+Known gaps: blue keeps a slight violet (a* about +2); brown stays more yellow than the measured 35 deg.
