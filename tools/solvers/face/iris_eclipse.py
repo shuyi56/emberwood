@@ -384,20 +384,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
     ap.add_argument('--size', type=int, default=480)
+    ap.add_argument('--draft', action='store_true', help='a sixth of the disc samples, softbox and sun, front only: a check under 10 minutes')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
+    if a.draft: a.quick = True
     E = et.EYE; G = et.geometry(E); L = eye_lids.Lids(E, G)
     src = lambda *fs: [sc.src_key(inspect.getsource(f)) for f in fs]
     k_eye = src(et.geometry, et.hit_conic, et.conic_normal, et.hit_sphere, et.refract, et.fresnel, et.through_cornea, et.limbus_clear,
                 eye_lids.Lids, eye_lids.sstep) + [E, L.P]
     caps = sc.cached(cache, 'lashes', k_eye + src(build_lashes) + [LASH], lambda: build_lashes(L))
     names = ['softbox', 'sun'] if a.quick else ['softbox', 'lamp', 'sun']
-    srcs = dict(SOURCES); srcs['point'] = dict(alpha_deg=0.0, u=0.0, K=1)
+    srcs = {k: dict(v, K=max(4, v['K'] // 6)) if a.draft else dict(v) for k, v in SOURCES.items()}; srcs['point'] = dict(alpha_deg=0.0, u=0.0, K=1)
     k_beam = k_eye + src(build_lashes, lash_hits, disc_samples, solve_field, _deposit, field_grid) + [LASH, H, BEAM_R, BIN, XPLANES.tolist(), FY, FZ, KEY.tolist()]
     fields = {}
     for nm in ['point'] + names:
         s = srcs[nm]; dirs, w, _ = disc_samples(math.radians(s['alpha_deg']), s['K'], s['u'])
         fields[nm] = sc.cached(cache, 'beams-' + nm, k_beam + [s], lambda: solve_field(E, G, L, caps, dirs, w), keep=2)
-    rep = dict(sources={k: srcs[k] for k in ['point'] + names}, lash=dict(count=int(len(caps) / LASH['segs'])))
+    rep = dict(draft=a.draft, sources={k: srcs[k] for k in ['point'] + names}, lash=dict(count=int(len(caps) / LASH['segs'])))
     rep['analysis'] = sc.cached(cache, 'analysis', k_beam + src(analyse, distances, fit_edge, F_disc, column) + [{k: srcs[k] for k in names}],
                                 lambda: analyse(E, G, L, caps, {k: fields[k] for k in ['point'] + names}, srcs), keep=2)
     sheets(a, E, G, L, caps, fields, names, srcs, cache, rep)
