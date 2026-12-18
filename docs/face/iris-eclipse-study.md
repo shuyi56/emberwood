@@ -236,3 +236,17 @@ Light reaching the iris per colour channel c: L_c = box(E x V_c, sigma_c) + fill
   under the sun this spread is wider than the penumbra itself (0.01 mm), so it sets the edge's look.
 - tint_c: the fill is the room plus light off the lower lid and cheek, skin coloured (eye_lids skin albedo, linear
   0.52 / 0.34 / 0.27, PROVISIONAL), kept at the fill's brightness. The shadowed band under the lid takes this colour.
+
+## 13. Where the pigment lies (2026-12-18, John: "wrong shading for the radial part, why is all yellow")
+
+Cause: the page laid the melanin as one even tint over the whole iris, and the ring round the pupil as a flat disc
+of mostly pheomelanin inside a fixed 3.3 mm circle. So every fibre turned yellow and the pupillary zone was a flat
+yellow disc. Fix, from the research:
+- the ring is the texture's own ring layer (iris_tex `layers['ring']`): pigment along Schwalbe's radial folds, densest
+  at the pupil (0.6 at the collarette), ragged out to the collarette's zigzag, with gaps; its pigment is brown-amber
+  (eumelanin + 0.7 x ring, pheomelanin + 0.5 x ring), after Liu et al. 2010's "inner brown ring".
+- an iris's melanin sits in patches: Wollstein et al. 2017 (Sci Rep 7:43359) measure iris colour as the shares of
+  area that are unpigmented, pheomelanin and eumelanin. The page multiplies the melanin by a patch field (value noise,
+  1.1 and 0.55 mm cells, PROVISIONAL), so green and hazel are pigment over blue stroma, not a yellow filter.
+- the melanocytes sit in the border layer between the collagen trabeculae (Remington), so the pale trabeculae carry
+  a quarter of the melanin and stay pale.

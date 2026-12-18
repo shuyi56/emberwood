@@ -260,7 +260,12 @@ def build(p=None, palette=None):
     a = np.clip(p['white_amt'] * white, 0, 0.9)[..., None]; c = c * (1 - a) + W[None, None] * a      # the white fibres
     v = (p['inner_veil'] * inner)[..., None]; c = c * (1 - v) + W[None, None] * v                 # the pupillary zone's even pale veil
     cover = sstep(-0.25, 0.25, periodic_fbm(th, rng, octaves=3, base=2) + 2 * p['ring_cover'] - 1)      # an uneven ring: gaps round the circle
-    ring = (inner * cover * (0.75 + 0.25 * np.clip(fold, -2, 2) / 2))[..., None]                 # (Schwalbe's folds streak it, faintly)
+    # the ring's pigment lies along the pupillary zone's radial folds (Schwalbe's), densest at the pupil and ragged out to
+    # the collarette's zigzag (Liu et al. 2010: "an inner brown ring around the pupil"), not an even fill (John
+    # 2026-12-18, "wrong shading for the radial part"). PROVISIONAL: the streak contrast and the fall to 0.6 at the collarette
+    rad = np.clip(1 - (r - pu) / np.maximum(rc - pu, 0.3), 0, 1)
+    ring2 = inner * cover * (0.6 + 0.4 * rad) * np.clip(0.55 + 0.45 * fold / 1.5, 0.1, 1.0)
+    ring = ring2[..., None]
     RT = srgb_to_lin(np.array(p['ring_tint']) / 255.0)
     c = c * (1 - p['ring_dark'] * ring) + RT[None, None] * (p['ring_dark'] * 0.35) * ring          # darker and toward the ring's own pigment
     c = c * (1 - p['furrow_dark'] * furrow[..., None]) + pal[0][None, None] * p['furrow_dark'] * furrow[..., None]
@@ -269,7 +274,7 @@ def build(p=None, palette=None):
     c = c * (1 - ruff[..., None]) + np.array([0.04, 0.025, 0.02])[None, None] * ruff[..., None]
     c = np.where((r < pe)[..., None], 0.004, c)
     height = 0.5 + 0.1 * np.clip(strands, -2, 2) + 0.25 * white - 0.45 * crypt * (p['crypt_dark'] > 0) - 0.15 * furrow * (p['furrow_dark'] > 0) + 0.1 * ruff
-    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, pupil_edge=pe, zones=zs, rc=rc, rl=rl, layers=dict(strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
+    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, pupil_edge=pe, zones=zs, rc=rc, rl=rl, layers=dict(ring=ring2, strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
 
 
 def cached(cache, p=None, palette=None):
