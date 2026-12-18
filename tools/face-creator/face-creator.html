@@ -4011,9 +4011,18 @@ function growLashStrands(geo, S, EF, out) {
           marg[i * 3] = Math.max(0, Math.min(1, 1 - bf)); marg[i * 3 + 1] = sAcc[bj] / MM; marg[i * 3 + 2] = 1;      // (across: 0 at the lash line, 1 at the wet line)
         }
       }
-      var N = top ? P.lashUp : P.lashLow, peak = (top ? 7.5 : 5.5) * P.lashLen * MM, endF = top ? 0.6 : 0.5, sd = P.seed * 31 + (top ? 0 : 7) + (sx > 0 ? 3 : 0);
+      var N = top ? P.lashUp : P.lashLow, peak = (top ? 7.5 * P.lashLen : 5.5 * Math.pow(P.lashLen, 0.35)) * MM, endF = top ? 0.6 : 0.35,      /* (lengths: upper typically 7 to 8 mm, lower 5 to 6 mm (the Japanese eyelash study via en.wikipedia.org/wiki/Eyelash; 8 to 12 and 6 to 8 in L'Oreal Recherche 2009). John 2026-12-18 "the bottom lids are thinner and shorter": the length slider was scaling the lower lashes as much as the upper (Warden 1.2 gave 6.6 mm, over the lower range); the lower lashes now follow it only weakly (5.9 mm at 1.2) and fall off further toward the corners (endF 0.35, EXPERIMENTAL: no measured lengthwise profile found) */ sd = P.seed * 31 + (top ? 0 : 7) + (sx > 0 ? 3 : 0);
       for (var n = 0; n < N; n++) {
-        var a = 0.14 + 0.86 * r(), aa = (a - 0.14) / 0.86, row = 0.3 * Math.pow(r(), 1.5), A = at(a * SL);
+        var a, aa;
+        for (var tries = 0; tries < 40; tries++) {      /* (density along the lid, John 2026-12-18 "Top also needs differential density not uniform across the lid": a lash's place drawn
+          against a weight, so the row is sparse at the inner corner, full through the middle and outer part, and broken into
+          clumps and gaps (the upper lid's 90 to 160 lashes stand in 5 to 6 rows, the lower's 75 to 80 in 3 to 4: StatPearls
+          NBK537278, PMC6147748). No measured profile along the lid was found: the weights are EXPERIMENTAL) */
+          a = 0.14 + 0.86 * r(); aa = (a - 0.14) / 0.86;
+          var wd = (top ? 0.3 + 0.7 * sm(0.0, 0.4, aa) - 0.15 * sm(0.9, 1.0, aa) : 0.12 + 0.88 * sm(0.05, 0.6, aa)) * (0.55 + 0.45 * sm(0.3, 0.7, noise2(aa * 14, 0.5, sd + 77)));
+          if (r() < wd) break;
+        }
+        var row = 0.3 * Math.pow(r(), 1.5), A = at(a * SL);
         var pr0 = S.project(sAdd(A.lash, A.out, -row * Math.min(A.width, 2 * MM))), p0 = pr0 ? pr0.q : A.lash;
         var nb0 = A.out;      // (the lash leaves along the margin's own direction, out of its front lip)
         var up = [0, top ? 1 : -1, 0], o = sNorm(sAdd(up, nb0, -sDot(up, nb0)));
@@ -4034,7 +4043,7 @@ function growLashStrands(geo, S, EF, out) {
           if (k > 2) { var pr = S.project(p); if (pr && pr.d < 0.1 * MM && pr.d > -1.0 * MM) p = sAdd(p, pr.n, 0.1 * MM - pr.d); }
           pts.push(p);
         }
-        var th0 = 0.0375 * MM * P.lashThick * (top ? 1 : 0.85);
+        var th0 = 0.0305 * MM * P.lashThick * (top ? 1 : 0.7);      /* (a lash's diameter: 61 um in Caucasian women, 72 in Asian women (Na et al. 2006, Br J Dermatol 155:1170, via en.wikipedia.org/wiki/Eyelash); root radius 0.0305 mm, was 0.0375 (75 um). The lower lashes finer: 0.7, John 2026-12-18 "thinner"; no measured upper-to-lower ratio found, EXPERIMENTAL) */
         out.push({ pts: pts, rad: (function (t0) { return function (t) { return t0 * (1 + 0.6 * t) * (1 - Math.pow(t, 2.5)) + 0.0025 * MM; }; })(th0), col: [strandLin([24, 17, 15]), strandLin([70, 52, 44])], alpha: 1, kind: 0 });
       }
     });
