@@ -78,6 +78,10 @@ def section_params(name=None):
     return (p['th'] or FLK.TH), (p['z_min'] if p['z_min'] is not None else Z_MIN), (p['depth_mm'] or DEPTH_MM)
 
 
+AHEAD_BACK_MM = 6.0      # John ("slightly"); the root is ~15 mm ahead of the ear canal's line (y 0.04 vs -0.06 HH),
+                         # so 6 mm keeps the wisp clear of the ear's front
+
+
 def patch_of(P, sp, pad_mm=0.0):
     """Which patch each point is in (-1: none). Both sides: |x| against the patch centres (given on +x)."""
     C = np.atleast_2d(np.array(sp['patch'], float))
@@ -289,6 +293,11 @@ def cmd_hair(a):
         X, kx = lay(surf, r, Lc, g0)
         if ahead:
             X[:, 1] = np.minimum(X[:, 1], r[1])
+            # John 2026-12-18 "push the front wisp back slightly": the fall eases back AHEAD_BACK_MM over the first
+            # 20 mm of drop, the root stays on the hairline
+            drop = np.maximum(r[2] - X[:, 2], 0) / MM
+            t = np.clip(drop / 20.0, 0, 1); t = t * t * (3 - 2 * t)
+            X[:, 1] += AHEAD_BACK_MM * MM * t
         laid.append((X, kx, r, k, ha, hp))
     if G > 0:
         grp = patch_of(np.array([L[2] for L in laid]), sp, 10.0) if sp.get('patch') is not None else None
