@@ -225,6 +225,41 @@ change without moving it. (b) The corner's floor is lofted through cross-section
 caruncle middle, tip), each a smooth profile, with the plica's edge a crescent. The plane cut and the stack of blends
 go.
 
+### Round 3: the eye seated in the Face Creator's own head (`tools/solvers/face/eye_face.py`)
+
+John asked why the inner corner bulged. Cause: the corner is 14.8 mm toward the nose, past the 12 mm ball, and the shell
+of lids had no nose wall to carry it, so the lids tented off the ball to reach it. Fix at the source: the skin round the
+eye is now the creator's own head (`dump-geo.cjs`), turned into a signed distance grid in the eye's frame and traced with
+the same calls as the lids. All views render in 37 s (the shell took 8 min).
+
+The creator's opening, measured from the eyeball's centre (`face-opening.json`):
+
+| | creator | reference |
+|---|---|---|
+| Corner to corner | 21.0 mm | 25.1 +- 1.9 (women, n = 215, PMC10371930) |
+| Upper edge above the pupil / lower below | 4.1 / 5.9 mm | 3.6 +- 0.8 / 5.0 +- 1.0 (same) |
+| Outer corner against the inner | 2.2 mm below | 2 mm above (eye_lids.LID) |
+| Lid edge off the eye, upper / lower (median) | 2.6 / 1.4 mm | 0: the edge lies on the eye |
+| Inner corner anatomy in the skin | none | tear lake, plica, caruncle |
+
+**Lids through the landmarks, lofted into the face (`eye_face.Loft`, EXPERIMENTAL).** The lid edge is a curve through
+the corners, the upper peak and the lower low (two cubic spans per lid, corners rounded to 1.0 and 0.4 mm), on the eye;
+the bed lifts to the inner corner as a smooth hill (no knee: the edge bends the right way along 98% of its length, from
+86% in the plane-cut build); the corner's floor has the plica as an arc round the caruncle. Three ways of joining this
+to the creator's skin were tried, each a 90 s round:
+
+1. Cut the creator's skin away along rays from the centre and put the loft in: shards wherever the skin is not a single
+   sheet along a ray (the brow's overhang, the nose wall).
+2. Draw space in along each ray until the creator's first skin lies on its target (smoothed first-skin map): no tears,
+   the temple side and lower lid clean, but a ridge from the inner corner to the brow, a crease on the nose wall and
+   streaks on the brow (`loft-ripples.png`).
+3. The same with each ray's own unsmoothed skin: fins at every jump of the skin's radius. Rejected, back to 2.
+
+Stopped there. Cause: a move along rays from the eyeball's centre is wrong wherever the face overhangs those rays, and
+moving the corner 3.5 mm and the lid 3 to 11 mm drags the nose wall and brow with it. Proposed: keep the creator's own
+opening, change only a 2 mm band at the lid edge and the corner's floor, and treat the opening's width and tilt as a
+change for the Face Creator.
+
 ## 6. Next rounds
 
 

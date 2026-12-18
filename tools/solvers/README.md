@@ -721,3 +721,25 @@ valley, as the first two beds did); a plateau in the from-above panel; a margin 
 
 **Grounded in.** Norms in `docs/faces/eye-shape.md` section 2 (fissure, MRD1, MRD2, corner tilt, margin, crease); the
 outer corner's depth from `docs/face/eye-socket-seating.md`. PROVISIONAL numbers are marked in `LID`.
+
+### The traced eye in the creator's face: `face/eye_face.py`
+
+**What it is for.** The Face Creator's own skin round one eye as a signed distance grid in the eye's frame (mm, the
+eyeball's centre at the origin, the nose on +x), with `eye_lids.Lids`'s calls, so `eye_trace.py --face GEO.json` stands
+the traced eye in the real face. `Face.gauges` measures the creator's opening from the eyeball's centre (width, heights,
+corner tilt, how far the lid edge stands off the eye). `Loft` (EXPERIMENTAL, `--loft`) rebuilds the lid edge through
+measured landmarks and draws the creator's skin in to meet it.
+
+**Run.** `node tools/face-creator/dump-geo.cjs tools/face-creator/face-creator.html DIR Warden`, then
+`python3 tools/solvers/face/eye_face.py DIR/geo.json OUT [--loft]` (gauges and section cuts) or
+`python3 tools/solvers/face/eye_trace.py OUT --face DIR/geo.json [--loft] [--quick]`. Needs scipy. Stages cached: frame,
+grid (33 s at 0.15 mm), opening (90 s), loft maps (15 s), loft grid (18 s); a view 7 to 11 s.
+
+**Trouble looks like.** Shards or fins by the brow and nose wall: the loft cut or moved skin along rays from the centre
+where the face overhangs them (see docs/face/eye-catchlight-study.md, round 3). A red wedge inside the eyeball in the
+section sheet is the head's inside behind the lids' free edge, not a fault.
+
+**Grounded in.** PMC10371930 (opening width and heights, women); Ericson, Real-Time Collision Detection 5.1.5 (point to
+triangle); Messiha 2017 (puncta); Valencia 2019 (caruncle); Wikipedia, Tarsal plate (10 and 5 mm). PROVISIONAL: the
+corner angles, hold and blend widths, the bed's reach.
+
