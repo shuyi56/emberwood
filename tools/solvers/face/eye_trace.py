@@ -512,7 +512,7 @@ def main():
         if a.lashes:
             import eye_lashes
             H = eye_lashes.build(Fc, EYE, Fc.parts['tip'][0] + 1.0 if a.corner else 15.2, cache); rep['hairs'] = H['gauges']
-            shots = shots[:1] + [('window', 'upper lashes, close', 0.0, 6.0, (-1.0, 4.5)), ('window', 'brow', 0.0, 22.0, (-2.0, 14.0)), ('window', 'lashes from the side', -75.0, 9.0, (0.0, 0.0))] + shots[1:]
+            shots = shots[:1] + [('window', 'upper lashes, close', 0.0, 6.0, (-1.0, 4.5)), ('window', 'lashes from the side', -75.0, 9.0, (0.0, 0.0))] + shots[1:]
         for ln, vn, yaw, ext, ctr in shots:
             light = lights[ln]
             cm = sc.cached(cache, 'caustic-' + tag + '-' + ln, [k_caustic, Fc.key, EYE, light.p, float(light.L)], lambda: caustic(EYE, light, n=2000000, lids=Fc), keep=4)

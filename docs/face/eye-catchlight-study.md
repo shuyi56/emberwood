@@ -392,6 +392,15 @@ outer upper lashes cross over the white at the outer corner. The brow's head hai
 brow is thin against a real one. Not done: the hairs' shadow on the eye and lid, their image in the cornea, the
 creator's port (its lashes today are `apply-lash-strands.py`, with a guessed curl).
 
+**Rejected (John, same day): "This is worse than our old shaders", "Read the old eye brow work", "keep it".** The brow
+generator is removed. The brow is PR 132's (`docs/faces/brow-study.md`, `brow-solver-params.md`): placed on the
+orbital margin (Kashkouli 2017), 638 strands at 5.3 / 8.7 / 7.1 mm, a 12 deg exit, the field read from the photo as two
+smooth tables, drawn by the creator's strand shader. This file's brow redid all of that from a painted outline with
+guessed angles and a flat line draw. Lesson: search the open pull requests for the part before building it. The lash
+draft has the same fault in its drawing: flat lines against the creator's Kajiya-Kay and Marschner strand shader with
+the lashes' own shadow (`apply-lash-shading.py`, shelved in PR 132 until the eye's anatomy was fixed). What the lash
+draft adds is geometry only: roots on the accepted head's lid edge and no lashes nasal of the puncta.
+
 ## 6. Next rounds
 
 
