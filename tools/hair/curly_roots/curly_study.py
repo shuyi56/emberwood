@@ -48,6 +48,7 @@ import tail_lock_rods as TR  # noqa: E402
 import study as RP  # noqa: E402  (root_patterns/study.py)
 
 MM = SF.MM
+SHORTEN = None                       # --shorten FILE.npy: mm off each root's length (length_field.py, a bevel grown from the roots)
 COHESION = False                     # --cohesion: lock_cohesion's friction between neighbouring locks
 PATTERN = 'straight'                 # the root pattern the roots are combed by (--pattern)
 LENGTH_MM = RP.LENGTH_MM            # 200 mm, as the root-pattern study (STYLE)
@@ -178,6 +179,8 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0,
     Ls = np.full(n, float(Lh))
     if curl.endswith('_noisy') and WAVE_NOISE.get('length', 0) > 0:
         Ls = Lh * (1 + WAVE_NOISE['length'] * (2 * SC.unit_hash(seed_keys, 36) - 1))
+    if SHORTEN is not None:            # the length field (length_field.py): the root noise stays on top of it
+        Ls = np.maximum(Ls - SHORTEN[sel], 4 * TR.SEG_MM)
 
     if curl.endswith('_noisy'):
         th = np.arctan2(P[:, 0], -(P[:, 1] - SF.CENTRE[1] / MM))              # (round the head, 0 at the front)
@@ -539,12 +542,15 @@ def main():
     ap.add_argument('--fill-profile', action='store_true', help='the fill rest follows the length (fill_field.py)')
     ap.add_argument('--fill', type=float, default=0.0, help='fill field strength K (fill_field.py); 0 off')
     ap.add_argument('--envelope', type=float, default=GUIDE_ENVELOPE)
+    ap.add_argument('--shorten', default=None, help="mm off each root's length, .npy in root order (length_field.py)")
     ap.add_argument('--cohesion', action='store_true', help='friction between neighbouring locks (lock_cohesion.py)')
     ap.add_argument('--pattern', default='straight', help='root pattern for the root frames (root_patterns PATTERNS)')
     ap.add_argument('--full-check', default=None, help='lift:curl to hang on every root and compare with the guides')
     a = ap.parse_args()
     ITERS = a.iters
-    global FILL_PROFILE, PATTERN, COHESION
+    global FILL_PROFILE, PATTERN, COHESION, SHORTEN
+    SHORTEN = np.load(a.shorten).astype(float) if a.shorten else None
+    LEN_TAG = '_lenfield' if a.shorten else ''
     FILL_PROFILE = a.fill_profile
     PATTERN = a.pattern
     COHESION = a.cohesion
@@ -581,8 +587,9 @@ def main():
                SC.fn_key(root_frames), SC.fn_key(head_fn), tr_key, SC.arr_key(sdf['d']), a.envelope) + \
             ((a.fill, SC.file_key(os.path.join(HERE, 'fill_field.py'))) if a.fill else ()) + \
             ((PATTERN, repr(RP.PATTERNS[PATTERN]), SC.fn_key(RP.comb), SC.fn_key(RP.growth)) if PATTERN != 'straight' else ()) + \
-            (('cohesion', SC.file_key(os.path.join(HERE, '../../solvers/hair/lock_cohesion.py'))) if COHESION else ())
-        X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g%s%s%s' % (lift, curl, K, a.envelope, ('_f%g' % a.fill + ('p' if a.fill_profile else '')) if a.fill else '', '' if PATTERN == 'straight' else '_' + PATTERN, '_coh' if COHESION else ''), key,
+            (('cohesion', SC.file_key(os.path.join(HERE, '../../solvers/hair/lock_cohesion.py'))) if COHESION else ()) + \
+            (('shorten', SC.arr_key(SHORTEN)) if SHORTEN is not None else ())
+        X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g%s%s%s%s' % (lift, curl, K, a.envelope, ('_f%g' % a.fill + ('p' if a.fill_profile else '')) if a.fill else '', '' if PATTERN == 'straight' else '_' + PATTERN, '_coh' if COHESION else '', LEN_TAG), key,
                            lambda: hang_rods_case(R, sel, sdf, lift, curl, hpg * len(R['P']) / K, keys[sel],
                                                   envelope=a.envelope, fill_k=a.fill), keep=3)
         g = gauges(X, R, sel, sdf, curl, rep)
@@ -600,7 +607,9 @@ def main():
             key += (PATTERN, repr(RP.PATTERNS[PATTERN]), SC.fn_key(RP.comb), SC.fn_key(RP.growth))
         if COHESION:
             key += ('cohesion', SC.file_key(os.path.join(HERE, '../../solvers/hair/lock_cohesion.py')))
-        Xf, repf = SC.cached(cache, 'full_%s_%s%s%s' % (lift, curl, '' if PATTERN == 'straight' else '_' + PATTERN, '_coh' if COHESION else ''), key,
+        if SHORTEN is not None:
+            key += ('shorten', SC.arr_key(SHORTEN))
+        Xf, repf = SC.cached(cache, 'full_%s_%s%s%s%s' % (lift, curl, '' if PATTERN == 'straight' else '_' + PATTERN, '_coh' if COHESION else '', LEN_TAG), key,
                              lambda: hang_rods_case(R, alls, sdf, lift, curl, hpg, keys), keep=2)
         nm = '%s|%s' % (lift, curl)
         Xk = res[nm]['X'] if nm in res else None
