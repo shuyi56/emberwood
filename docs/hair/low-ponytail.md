@@ -386,3 +386,166 @@ Tail depth (same day, John: "what depth information is missing here", "ribbons f
   0.84 at 20 mm.
 - Under the coverage renderer every strand faces the camera (`oitFlat` 0), since a hair is a round fibre. The flat
   ribbons turned edge-on in 3/4 and read as twisted bands.
+
+## The crown whorl (John 2026-12-18: "the hair is saying it wants a crown whorl, you can see that cross")
+
+Diagnosis: every hair ran on its meridian to the band and the growth field's whorl was ignored. With the centre part,
+the part's fan fades out by root position (PART_FADE_Y), so neighbours in front of and behind the fade land on
+different bearings and cross: 4,829 crossing pairs of hair within 60 mm of the whorl, against 1,573 with no part. The
+crossing hair left the crown thin: the outer surface stood 2 to 3 mm over the skin across the crown (a bald spot).
+
+Fix (`--whorl flow`): near the whorl the comb is the pull's flow past a source with a vortex on it (the Rankine
+half-body with circulation, Milne-Thomson; a whorl is a source plus a vortex,
+`docs/hair/root-patterns-and-guide-compression.md`). Streamlines of one field never cross. The hair rooted round the
+whorl leaves it in a clockwise spiral (its own growth), and the hair brushed back from the front parts round it at a
+saddle 3 mm in front of it: the cross becomes the saddle a whorl always has (Poincare-Hopf). WHORL_A_MM 3 and
+WHORL_SWIRL_DEG 60 are EXPERIMENTAL; WHORL_FADE_MM 50 is DRAFT.
+
+| | before | after |
+| --- | --- | --- |
+| crossing hair pairs within 60 mm of the whorl | 4,829 | 1,547 |
+| root direction against growth, roots within 20 mm | 92 deg | 67 deg |
+| outer surface across the crown, min within 40 mm | 2.4 mm | 4.4 mm (7 to 11 mm either side of the whorl's opening) |
+| outer surface along the pull, min within 40 mm | 2.0 mm | 4.7 mm |
+
+Renders: `tools/hair/crown_render.py` (back, back from 55 deg above, top; clay and full; sections), output in
+`hair-rebuild/low-ponytail/whorl-w2/`. The lines are rendered as held: the head part is held as brushed in the
+Blender settle, so the crown does not change there.
+
+## The pull as a flow of hair (John 2026-12-18: "you can see the seam", "the tail has to obey the whorl", "rethink tail and pull location: how do you read where the tail wants to go, how do you make the pull follow the curves")
+
+Diagnosis (upstream of the whorl): the pull was drawn, not carried. `arc_lines` puts each hair on a meridian of a fan
+round a chosen pole, so moving a line moves no hair. The whorl's point source in w2 pushed lines aside and nothing
+filled the space behind it: a source that carries no hair opens a Rankine half-body m / U = 2 pi a wide far
+downstream, 19 mm at a = 3 mm, which is the seam. The band also took each hair by its root's bearing, whatever way it
+arrived, so the tail could not carry the whorl's turn.
+
+Where the tail wants to go (`tools/hair/tie_map.py`, 20 s): for ~400 candidate ties 10 mm apart on the back of the
+head, the heat method (Crane, Weischedel and Wardetzky 2013) gives the geodesic pull from every root, and the score is
+the hair-weighted turn (1 - cos)/2 between that pull and the root's growth. The turn rises with height (nape 0.33 to
+0.40, jawline height about 0.55, crown 0.85 to 0.9): a low pony fights the growth least, as the stylists' jawline rule
+says (from the chin, along the jaw, straight back behind the ears, the pony just above the occipital bone). The lowest
+is at the nape 25 to 45 mm to the character's left (0.32 to 0.35), the current tie scores 0.387. The tie stays where
+John placed it until he asks to move it.
+
+How the pull follows the curves (`tools/hair/pull_field.py`, `low_pony.py --pull flow`): the pull is a flow of hair on
+the skin, solved once.
+1. Continuity: every root is a source of its own hair (density times area), the tie is the one sink, L Phi = rho -
+   Q delta_tie on the skin's point-cloud Laplacian, flow -grad Phi. Hair is conserved, so the stack thickens evenly
+   toward the tie and no wake opens. Flow lines of one field never cross.
+2. The domain is the scalp. On the whole skin (round f1) the drain went under the ear, down the cheek and along the
+   jaw (356 of 2,014 lines dipped to z 0.18). With the scalp only, the hairline is a wall that the side hair runs
+   along to the tie, behind the ears.
+3. The part is a barrier in the graph (Houdini Part Guides, MetaHuman parting lines) with a line of sources along it
+   (PART_SHARE 0.12, EXPERIMENTAL).
+4. The whorl is a vortex with its counter-vortex at the tie (zero net vorticity on the closed skin): its circulation
+   reaches the band, and the band is filled by each line's arrival bearing, so the tail twists with it
+   (TWIST_LEN_MM 45, DRAFT). It has no extra source (WHORL_A_MM 0): its own roots are sources already.
+5. The ears are holes in the graph (EAR_TUCK_MM 4, DRAFT).
+
+| round | crossings within 60 mm of the whorl | too short to reach the band | points inside the ear | tail twist |
+| --- | --- | --- | --- | --- |
+| before (fan, centre part) | 4,829 | 19 | 161 | 0 |
+| w2 (fan + whorl source and vortex) | 1,547 | | | 0 |
+| f1 (flow, whole skin) | 361 | 139 | 332 | 8.6 deg |
+| f2 (flow, scalp only) | 443 | 9 | 224 | 13.6 deg |
+| f3 (f2, no hairless source) | 422 | 9 | 224 | 15.5 deg |
+
+Crown section cuts (`crown_render.py`, 20,000 children; minimum within 40 mm of the whorl):
+
+| | before | w2 | f3 |
+| --- | --- | --- | --- |
+| child hair points in the cut across the pull | 37 | 23 (the seam) | 43 |
+| child hair points in the cut along the pull | 25 | 22 | 34 |
+| outer surface across, mm | 2.4 | 4.4 | 3.7 |
+
+In w2 the count across the pull drops to 25 at the whorl against 100 to 150 beside it: the seam. In f3 it peaks at
+the whorl and falls off smoothly. Still open after f3: the outer surface along the pull is lumpy near the whorl (5 to
+11 mm in 5 mm steps), 224 line points still pass inside the ear's footprint, and roots within 20 mm of the whorl run
+105 deg against their growth on average (the hair in front of a crown whorl grows forward and is brushed back over it;
+a stylist blow-dries it against its growth first, Pure Spa Direct).
+
+### The tail hung spectrally (John 2026-12-18: "solve tail hangs spectrally as well, you don't want to simulate every strand")
+
+`tools/hair/tail_spectral.py`: 128 guide rods picked by pivoted QR on the first 128 modes of the band points' graph
+(as the head study, `docs/hair/root-patterns-and-guide-compression.md`), hung alone (`pony_hang.py --guides`, each rod
+carrying the hair of the strands it stands for), the rest filled by a least-squares fit on the same modes. On the flow
+pull's tail against the full merged hang of all 2,014 strands:
+
+| | full hang | 128 guides |
+| --- | --- | --- |
+| time | 27 min | 141 s + 1 s fill |
+| width / depth at 55 mm | 60 / 76 mm | 66 / 72 mm |
+| width / depth at 150 mm | 83 / 101 mm | 89 / 99 mm |
+
+Per strand the two hangs differ by 13 mm mean (31 mm p95), and the hung guides themselves by 13.7 mm: a tangled tail's
+strand places are not repeatable between hangs, so score a tail fill by its cuts, not by strand distance. The usual
+3-nearest child blend scores the same as the band-limited fit (13.1 mm): across the band the tail is smooth.
+
+Collider: hang with `/mnt/project-files/mannequin/body.npz`. `body-mesh.npz`'s neck reaches z 0.5 HH and fills the
+nape: every launch line was cut for skin and the tail burst outward (rejection 739).
+
+Declumped (John 2026-12-18, "declump", "move out of tail as well"): `pony_blender_interp.py` with `"use": [2]` (noise
+only, no Clump Hair Curves) on both builds; the clump passes drew children into streaks along the flow's guides.
+
+### Symmetry as a condition (John 2026-12-18: "use symmetry as a condition")
+
+Measured: the head is mirror-symmetric (skin 1.1 mm median off its mirror, scalp mask 0.3 % different), and so is
+every term of the continuity problem (rho, the tie on the midline, the part, the ears), so its exact solution is even
+under x -> -x. The solved field was 7.5 deg off its mirror (median; 16 p90): discretisation error. `pull_field.SYMMETRY`
+keeps the field's even part, (v(p) + M v(Mp)) / 2, the projection onto the symmetric solutions, and adds the whorl (the
+head's one asymmetry) after it. Field: 7.5 -> 0.7 deg off its mirror (median; 16 -> 2.6 p90). Head lines against their
+mirror partner's: 6.4 -> 4.2 mm (median; 12.7 -> 8.0 p90), the rest being the whorl's turn and the roots' own 2.3 mm.
+
+Tail guides as mirror pairs (`tail_spectral.py select --mirror`): QR on the band's left half, each pick's mirror
+partner added (123 guides, hung in 135 s). The mode fit is unstable on pairs (condition 1.6e13: some mode combinations
+are unseen), so the fill is the 3-nearest blend, which scored the same as the mode fit on the full set (13.1 against
+13.2 mm).
+
+### A curved part into the whorl (John 2026-12-18: "how do we even out part for a whorled hair", "get a proper curve shape", "no zig zags")
+
+Stylists (Schwarzkopf, "how to tame a hair whorl": the whorl decides where hair falls, a part against it falls back;
+Makeup.com/Stenson: the part from a tail comb on the nose; Into The Gloss: set wet, dry into place; Healthline: weight
+flattens a cowlick) translate to: the natural part is the growth field's dividing line, and a style part is held as a
+line no hair crosses. Measured dividing line (growth's x turning across the midline): on the midline in front, 15 to 20
+mm on the whorl's side from y 0.05 to 0.20; the whorl 14.9 mm off. `pull_field.PART_CURVE`: one smoothstep from the
+midline at y -0.10 to the whorl's x at y 0.10, then straight into the whorl, where the part ends. Whorl side over other
+side along the part: 0.71 to 1.75 (straight) -> 0.74 to 1.35 behind the bend; 0.32 just behind the whorl; crossings near
+the whorl 374 -> 713 (both sides meet at the whorl). Tried first and dropped: the swirl's stream function zeroed on the
+part (PART_EVEN, off): 0.24 to 5.5, a jet along the ramp.
+
+The groove down the tail was the left/right guide groups (kept for the part) applied to the tail too: the tail build
+now uses one group (`"groups": 0`) and `pony_holdmix.py` resamples a child whose point count differs between the builds
+(527 of 90,826).
+
+### Frame locks: declumped (EXPERIMENTAL constants)
+
+Round f13 laid each lock as copies within 1.5 mm of one guide root, sharing one wave, so every lock rendered as a rope
+(John 2026-12-18, "too clumped"). `pony_frame_locks.py hair` now seeds roots over the whole parted-off section at the
+groom's own density (density times area, about 1,570 hairs), and each hair takes its start direction and length from
+its 3 nearest guides.
+
+The four numbers that shape the declumped lock were set by eye on one render and are **experimental, not defaults**:
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `SPREAD_MM` | 70 | the wave's phase drifts one full turn over this much hairline |
+| `PHASE_JIT` | 0.5 rad | each hair's own phase scatter |
+| `AMP_RANGE` | 0.6 to 1.15 | each hair's wave radius as a share of `WAVE_R_MM` |
+| `TAPER` | 0.30 | point-cut ends, up to 30% shorter |
+
+Before they become defaults, ground them: trace the creator's own front locks from the same cameras (per-strand
+wave phase, radius and end lengths), or take measured per-fibre curl spread (Journal of Cosmetic Science curl-radius
+studies) and stylists' point-cutting depth.
+
+### Thickness by width, not by strand count (Face Creator, 2026-12-18)
+
+John: "you don't need to simulate a lot of strands to get the thickness exactly". The rule is stochastic simplification
+(Cook, Halstead, Planck & Ryu, SIGGRAPH 2007; on Ratatouille it dropped 94% of the hairs): keep a random fraction u of
+the hairs and scale each kept hair's area by 1/u, so the hair's total cross-section, and the light it blocks, stay the
+same. Unreal's groom LOD does it by hand (Curve Decimation plus a Thickness Scale "for manually compensating the
+reduction of curves"). For the finished groom (91,102 hairs): keep one hair in three everywhere, wisps included, so
+one u holds for the whole groom (u = 0.333), draw them 1/u wider (`--hairs-per-strand` 0.571 / u = 1.70) and bake
+depth and light as the full groom (`--bake-hairs` 1.143 / u = 3.41). 30,368 strands, built in 3 min; the full 91k
+build did not finish in 10. Not done yet: the paper's contrast correction (fewer, wider strands show more strand-to-
+strand tone variance; scale per-strand tone deviations by sqrt(u) if the page adds any).
