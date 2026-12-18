@@ -2712,6 +2712,105 @@ function bakeLips() {
   for (var q = 0; q < L.w * L.h; q++) {
     var X = L.X[q], w = FACE_WARP(L.Z[q]); lipAt(X, w, fam);
     var hh = lerp(L.base[q], 0.12 - 1.15 * LIP.groove * lerp(1, LIP_LAYERS.BASE_FURROW, P.lipLayers == null ? 1 : P.lipLayers), LIP.lip) + 0.28 * LIP.edge;
+    var o = ((L.y0 + Math.floor(q / L.w)) * L.W + L.x0 + (q % L.w)) * 4, val = clamp(160 + hh * BUMP_RATIO * 120, 0, 255);
+    d[o] = d[o + 1] = d[o + 2] = val;
+  }
+  L.c2.putImageData(L.im, 0, 0, L.x0, L.y0, L.w, L.h);
+}
+/* the lids' own skin (John 2026-12-18, "work on eyelid texturing now").
+   Eyelid skin is the thinnest of the body and has no fat under it (StatPearls NBK482304); over the tarsus it is
+   bound down and taut, above and below it loose. Its pores are the fewest and finest of the face (Kim et al. 2018,
+   already in poreRegion). What it has instead are fine lines that follow the lid margin, and at the outer corner the
+   start of crow's feet: in 184 adults of 18 to 24 (Dynamic periocular wrinkle patterns, PMC12042157) the lower lid's
+   commonest pattern in women is one line from the inner to the outer corner (25.3%), and their commonest crow's feet
+   are miniature: short curved waves from the outer corner (31.9%). At rest these are faint, so:
+   - the strip within 3 mm of each margin is smoothed (the taut pretarsal skin);
+   - the lower lid carries fine grooves parallel to its margin, from 1.5 mm below it, strongest at 3 to 5 mm, gone by
+     9 mm, broken into lengths; spacing 0.8 mm (PROVISIONAL: the skin's primary lines, no lid figure found);
+   - the upper lid carries fainter ones above the fold (preseptal, 7 to 14 mm over the margin);
+   - short radial waves leave the outer corner, 3 to 11 mm out, about 2 mm apart at 6 mm (PROVISIONAL).
+   The relief is laid over the eyes' box of the bump in the eye's own frame, the same as the wash */
+/* The lids' lines keep their depth whatever the face's "Pores and creases" slider says (the Warden has it at 0, so
+   her bump was off): the bump's scale is 0.9 x max(texture, LID_K), the rest of the relief is scaled by
+   texture / max(texture, LID_K) (bumpRescale), and the lids' lines by LID_K / max(texture, LID_K) */
+var LID_K = 1, BUMP_RATIO = 1, LID_RATIO = 1, BUMP_BASE = null;
+function bumpRescale(ratio) {
+  var L = BUMPLID; if (!L) return;
+  var d = L.im.data, B = BUMP_BASE || (BUMP_BASE = new Uint8ClampedArray(d));
+  if (ratio === 1) d.set(B); else for (var i = 0; i < d.length; i += 4) { var v = 160 + (B[i] - 160) * ratio; d[i] = d[i + 1] = d[i + 2] = v; }
+  L.c2.putImageData(L.im, 0, 0);
+}
+var BUMPLID = null, LIDSKIN = { SP: 0.8, LOW: 0.22, UP: 0.11, CROW: 0.1, TAUT: 0.6, TINT: 1.5, CREASE: 0.35, CR_AT: 2.4, CR_SD: 0.255, CR_DARK: 0.15 / 0.7 };      /* (CR_DARK: the photo's 15%, over the face paint's 0.7 share of the skin's colour, SL_EPIDERMIS_OPACITY) */      /* (TINT: the crease tint at a full groove, as a share of the pores' poreTint at texture 1: 0.9, 0.85, 0.83) */
+function lidCrease(u, below) {
+  return Math.exp(-Math.pow((below - LIDSKIN.CR_AT) / LIDSKIN.CR_SD, 2) / 2) * sm(-0.8, -0.45, u) * sm(1.15, 0.9, u) * (0.75 + 0.25 * noise2(u * 5, 0.5, 517));
+}
+function lidRelief(u, dz, mmU) {
+  var uc = clamp(u, -1, 1), above = (dz - lidTop(uc)) / mmU, below = (-lidBot(uc) - dz) / mmU, h = 0;
+  function groove(ph) { var f = ph - Math.floor(ph); return Math.exp(-Math.pow((f - 0.5) / 0.14, 2)); }
+  // the lower lid's crease: one line from the inner to the outer corner (the commonest pattern in young women, 25.3%,
+  // PMC12042157). Measured on John's close-up lash photo (12.7 px/mm from the 30 mm eye): 2.4 mm under the lash line,
+  // 0.6 mm wide at half depth, 15% darker than the skin beside it
+  if (below > 0) h -= LIDSKIN.CREASE * lidCrease(u, below);
+  // the lower lid's fine lines, following its margin
+  if (below > 0) {
+    var env = sm(1.0, 2.5, below) * (1 - sm(5, 9, below)) * sm(-0.75, -0.3, u) * sm(1.3, 1.0, u);
+    if (env > 0) {
+      var ph = below / LIDSKIN.SP + 0.6 * fbm2(u * 6, below * 0.3, 501, 2), line = Math.floor(ph);
+      h -= LIDSKIN.LOW * env * groove(ph) * sm(-0.1, 0.35, noise2(u * 9 + line * 3.1, line * 1.7, 503));
+    }
+  }
+  // the upper lid's, above the fold
+  if (above > 0) {
+    var envU = sm(7, 9, above) * (1 - sm(11, 14, above)) * sm(-0.6, -0.2, u) * sm(1.2, 0.9, u);
+    if (envU > 0) {
+      var phU = above / LIDSKIN.SP + 0.6 * fbm2(u * 6, above * 0.3, 507, 2), lineU = Math.floor(phU);
+      h -= LIDSKIN.UP * envU * groove(phU) * sm(-0.1, 0.35, noise2(u * 9 + lineU * 3.1, lineU * 1.7, 509));
+    }
+  }
+  // miniature crow's feet: short curved waves out of the outer corner
+  var cx = (u - 1) * RX / mmU, cy = dz / mmU, r = Math.hypot(cx, cy);
+  if (cx > -1 && r > 2 && r < 12) {
+    var ang = Math.atan2(cy, cx) + 0.035 * r, envC = sm(2.5, 4, r) * (1 - sm(8, 11, r)) * (1 - sm(0.9, 1.3, Math.abs(Math.atan2(cy, cx))));
+    var phC = ang / 0.33 + 0.4 * fbm2(r * 0.4, 0.5, 511, 2), lineC = Math.floor(phC);
+    h -= LIDSKIN.CROW * envC * groove(phC) * sm(-0.2, 0.3, noise2(lineC * 2.3, r * 0.3, 513));
+  }
+  var taut = (above > -0.5 ? sm(3, 1, above) : 0) + (below > -0.5 ? sm(3, 1, below) : 0);
+  return [h, LIDSKIN.TAUT * clamp(taut, 0, 1) * sm(-1.25, -0.95, u) * sm(1.25, 0.95, u)];
+}
+/* the lids' own colour: eyelid minus mid-cheek, measured with a chromameter (CR-400) in periorbital dyschromia
+   (PMC8460477): the constitutional kind is darker by dL* 3.75, and the vascular and shadow kinds redder by da* 4.89
+   and 3.30. Thin skin over the orbicularis shows its blood. We take dL* -3.75 and da* +4.1 (the mean of the two),
+   whole on the lid from the margin up to under the brow and on the lower lid down to the lid-cheek junction, faded
+   at the corners */
+function lidToneW(u, dz, mmU) {
+  var uc = clamp(u, -1, 1), above = (dz - lidTop(uc)) / mmU, below = (-lidBot(uc) - dz) / mmU;
+  var wU = sm(-0.5, 1.0, above) * (1 - sm(9, 16, above)), wL = sm(-0.5, 1.0, below) * (1 - sm(5, 11, below));
+  if (Math.abs(u) < 1 && above < 0 && below < 0) return 0;      // (the opening itself)
+  return Math.max(0.9 * wU, wL) * sm(-1.4, -0.95, u) * sm(1.55, 1.1, u);
+}
+var LID_TONE = { dL: -3.75, da: 4.1 };
+function lidToneShift(c, w) {
+  function lin(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  function gam(v) { v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; return clamp(v * 255, 0, 255); }
+  function f(t) { return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; }
+  function fi(t) { return t > 0.206893 ? t * t * t : (t - 16 / 116) / 7.787; }
+  var r = lin(c[0]), g = lin(c[1]), b = lin(c[2]);
+  var X = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b, Z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  var L = 116 * f(Y) - 16 + LID_TONE.dL * w, A = 500 * (f(X) - f(Y)) + LID_TONE.da * w, B = 200 * (f(Y) - f(Z));
+  var fy = (L + 16) / 116, X2 = fi(fy + A / 500) * 0.95047, Y2 = fi(fy), Z2 = fi(fy - B / 200) * 1.08883;
+  return [gam(3.2406 * X2 - 1.5372 * Y2 - 0.4986 * Z2), gam(-0.9689 * X2 + 1.8758 * Y2 + 0.0415 * Z2), gam(0.0557 * X2 - 0.2040 * Y2 + 1.0570 * Z2)];
+}
+function bakeLids(eyes) {
+  var L = BUMPLID; if (!L || !eyes) return;
+  var d = L.im.data;
+  for (var q = 0; q < L.w * L.h; q++) {
+    var xm = L.X[q] * HH, zm = L.Z[q] * HH, hh = L.base[q] * BUMP_RATIO;
+    for (var e = 0; e < eyes.length; e++) {
+      var E = eyes[e], u = (xm - E.ox) * E.s / (RX * E.k);
+      if (u < -1.6 || u > 2.2) continue;
+      var dz = (zm - E.oz) / E.k - u * RX * P.tilt, lr = lidRelief(u, dz, HH / 219 / E.k);
+      hh = lerp(hh, 0.12 * BUMP_RATIO, lr[1]) + lr[0] * LID_RATIO;
+    }
     var o = ((L.y0 + Math.floor(q / L.w)) * L.W + L.x0 + (q % L.w)) * 4, val = clamp(160 + hh * 120, 0, 255);
     d[o] = d[o + 1] = d[o + 2] = val;
   }
@@ -2737,10 +2836,12 @@ function poreRegion(X, Z, fw) {
 }
 function buildBumpTile() {
   var kept = PC.get('bump');      // (kept from the last visit: the startup cache)
+  if (kept && !kept.EB) kept = null;      // (kept from before the lids' box: bake again)
   if (kept) {
     var kc = document.createElement('canvas'); kc.width = kept.im.width; kc.height = kept.im.height;
     var kx = kc.getContext('2d'); kx.putImageData(kept.im, 0, 0);
     var KB = Object.assign({}, kept.LB); KB.im = kept.im; KB.c2 = kx; KB.W = kept.im.width; BUMPLIP = KB;
+    var KE = Object.assign({}, kept.EB); KE.im = kept.im; KE.c2 = kx; KE.W = kept.im.width; BUMPLID = KE;
     return { canvas: kc, repeat: [1 / (PORE_U1 - PORE_U0), 1], offset: [-PORE_U0 / (PORE_U1 - PORE_U0), 0] };
   }
   // 1. the crease net, a tileable patch (as before, now without pits)
@@ -2808,6 +2909,11 @@ function buildBumpTile() {
   var jm = Math.round((0.25 + 0.13) / 1.13 * GV) * (GU + 1), im0 = GU, im1 = 0;
   for (var ii = 0; ii <= GU; ii++) if (Math.abs(gX[jm + ii]) < 0.16 && gF[jm + ii] > 0.5) { im0 = Math.min(im0, ii); im1 = Math.max(im1, ii); }
   var LB = { x0: Math.floor(im0 / GU * W), x1: Math.ceil((im1 + 1) / GU * W), y0: Math.floor((1 - (0.36 + 0.13) / 1.13) * H), y1: Math.ceil((1 - (0.14 + 0.13) / 1.13) * H) };
+  // the eyes' box (|X| < 0.32, Z 0.40..0.72): its skin relief is kept, so the lids' own lines can be laid over it (bakeLids)
+  var je = Math.round((0.56 + 0.13) / 1.13 * GV) * (GU + 1), ie0 = GU, ie1 = 0;
+  for (var ie = 0; ie <= GU; ie++) if (Math.abs(gX[je + ie]) < 0.32 && gF[je + ie] > 0.3) { ie0 = Math.min(ie0, ie); ie1 = Math.max(ie1, ie); }
+  var EB = { x0: Math.floor(ie0 / GU * W), x1: Math.ceil((ie1 + 1) / GU * W), y0: Math.floor((1 - (0.72 + 0.13) / 1.13) * H), y1: Math.ceil((1 - (0.40 + 0.13) / 1.13) * H) };
+  EB.w = EB.x1 - EB.x0; EB.h = EB.y1 - EB.y0; EB.base = new Float32Array(EB.w * EB.h); EB.X = new Float32Array(EB.w * EB.h); EB.Z = new Float32Array(EB.w * EB.h);
   LB.w = LB.x1 - LB.x0; LB.h = LB.y1 - LB.y0; LB.base = new Float32Array(LB.w * LB.h); LB.X = new Float32Array(LB.w * LB.h); LB.Z = new Float32Array(LB.w * LB.h);
   for (var py = 0; py < H; py++) {
     var v = 1 - (py + 0.5) / H, gj = v * GV, j0 = Math.min(GV - 1, Math.floor(gj)), ty = gj - j0;
@@ -2833,14 +2939,17 @@ function buildBumpTile() {
       var h = netAt(uu * HH / SPAN, v * 1.13 * HH / SPAN) - pit * 1.45;
       var val = clamp(160 + h * 120, 0, 255), o = (py * W + px) * 4;
       d[o] = d[o + 1] = d[o + 2] = val; d[o + 3] = 255;
+      if (py >= EB.y0 && py < EB.y1 && px >= EB.x0 && px < EB.x1) {
+        var eq = (py - EB.y0) * EB.w + (px - EB.x0); EB.base[eq] = h; EB.X[eq] = at(gX, k00, tx, ty); EB.Z[eq] = v * 1.13 - 0.13;
+      }
       if (py >= LB.y0 && py < LB.y1 && px >= LB.x0 && px < LB.x1) {
         var lq = (py - LB.y0) * LB.w + (px - LB.x0); LB.base[lq] = h; LB.X[lq] = at(gX, k00, tx, ty); LB.Z[lq] = v * 1.13 - 0.13;
       }
     }
   }
   c2.putImageData(im, 0, 0);
-  PC.put('bump', { im: im, LB: Object.assign({}, LB) });
-  LB.im = im; LB.c2 = c2; LB.W = W; BUMPLIP = LB;
+  PC.put('bump', { im: im, LB: Object.assign({}, LB), EB: Object.assign({}, EB) });
+  LB.im = im; LB.c2 = c2; LB.W = W; BUMPLIP = LB; EB.im = im; EB.c2 = c2; EB.W = W; BUMPLID = EB;
   return { canvas: cv, repeat: [1 / (PORE_U1 - PORE_U0), 1], offset: [-PORE_U0 / (PORE_U1 - PORE_U0), 0] };
 }
 /* ---- the eyeshadow wash, per pixel round one eye (eyeshadow_image), and the rosier lid margin ---- */
@@ -3350,8 +3459,13 @@ function paintFace(eyes, geoVersion) {
     for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
       var xm = (xx + 0.5) / PXU - HH / 2, zm = (TPX - (yy + 0.5)) / PXU, u = (xm - E.ox) * E.s / (RX * E.k), dz = (zm - E.oz) / E.k - u * RX * P.tilt;
       WASH_NY = BN && P.shadowForm > 0 ? blushNormalAt(BN, xx, yy, bnV, BN.nf)[1] : null;      // (@@BLUSH_NORMAL@@)
+      var o = (yy * TW + xx) * 4, lw0 = lidToneW(u, dz, HH / 219 / E.k);
+      if (lw0 > 0) { var lt = lidToneShift([d[o], d[o + 1], d[o + 2]], lw0); d[o] = lt[0]; d[o + 1] = lt[1]; d[o + 2] = lt[2]; }
+      var lr0 = lidRelief(u, dz, HH / 219 / E.k)[0];      // (the lids' lines in the colour too: this skin shows fine relief as a tint in its creases, not as shading)
+      var uc0 = clamp(u, -1, 1), bl0 = (-lidBot(uc0) - dz) / (HH / 219 / E.k), crs = bl0 > 0 ? lidCrease(u, bl0) : 0;
+      if (lr0 < 0) { var gk = clamp((-lr0 - LIDSKIN.CREASE * crs) / LIDSKIN.LOW, 0, 1) * LIDSKIN.TINT; d[o] *= 1 - 0.10 * gk; d[o + 1] *= 1 - 0.15 * gk; d[o + 2] *= 1 - 0.17 * gk; }
+      if (crs > 0) { var kc = clamp(crs * LIDSKIN.CR_DARK, 0, 0.5); d[o] *= 1 - 0.85 * kc; d[o + 1] *= 1 - 1.05 * kc; d[o + 2] *= 1 - 1.05 * kc; }      /* (a crease is warmer than its shade: Jimenez 2015) */
       washAt(u, dz, shadowBase, shadowDark, shadowLow);
-      var o = (yy * TW + xx) * 4;
       if (WASH.m > 0) { var mc = WASH.up ? [150, 96, 84] : [200, 140, 126]; mc = scale3(mc, rt); d[o] += (mc[0] - d[o]) * WASH.m; d[o + 1] += (mc[1] - d[o + 1]) * WASH.m; d[o + 2] += (mc[2] - d[o + 2]) * WASH.m; }
       var a = WASH.a; if (a > 0) { d[o] += (WASH.c[0] - d[o]) * a; d[o + 1] += (WASH.c[1] - d[o + 1]) * a; d[o + 2] += (WASH.c[2] - d[o + 2]) * a; }
       if (WASH.sh > 0) {      // (the margin's inner face, turning away into shade; deeper under the upper lid)
@@ -8207,9 +8321,16 @@ function update() {
   }
   var lbk = keyFor(['mouthWidth', 'smile', 'lipUpper', 'lipLower'], state.geoVersion);
   if (bumpTex && BUMPLIP && state.lipBumpKey !== lbk) { bakeLips(); bumpTex.needsUpdate = true; state.lipBumpKey = lbk; }
+  var ebk = state.geoVersion + '|' + JSON.stringify((state.eyes || []).map(function (E) { return [E.ox, E.oz, E.k, E.s]; })) + '|' + P.tilt;
+  var bR = P.texture / Math.max(P.texture, LID_K, 1e-6);
+  if (bumpTex && BUMPLID && state.bumpRatio !== bR) {      // (the rest of the relief scaled to the slider; the lips and lids laid on again)
+    BUMP_RATIO = bR; LID_RATIO = LID_K / Math.max(P.texture, LID_K); bumpRescale(bR); state.bumpRatio = bR;
+    if (BUMPLIP) bakeLips(); state.lipBumpKey = lbk; state.lidBumpKey = null; bumpTex.needsUpdate = true;
+  }
+  if (bumpTex && BUMPLID && state.lidBumpKey !== ebk) { bakeLids(state.eyes); bumpTex.needsUpdate = true; state.lidBumpKey = ebk; }
   // materials
   var fairM = skinFair(hex(P.skinTone)), pk = Math.min(1, P.texture);
-  if (bumpTex) skinMat.bumpScale = 0.9 * P.texture * (1 - 0.3 * fairM);
+  if (bumpTex) skinMat.bumpScale = 0.9 * Math.max(P.texture, LID_K) * (1 - 0.3 * fairM);
   poreTint.value.set(1 - pk * lerp(0.1, 0.07, fairM), 1 - pk * lerp(0.15, 0.17, fairM), 1 - pk * lerp(0.17, 0.17, fairM));
   // fair skin is light, not luminous: its albedo stays well short of white, and the sheen standing in for the glow
   // under the skin is kept lower there so the face does not radiate
