@@ -176,6 +176,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Lid stand-off (lid edge off the eyeball round the ring, and lid section cuts before against after) | gauge | face | numpy, trimesh, matplotlib | this branch: `gauges/face/lid_standoff.py` |
 | Face in eyeball units (landmark distances as multiples of the 24.2 mm globe, against Howells, Yaremchuk and Stephan) | gauge | face | numpy, trimesh | this branch: `gauges/face/eyeball_units.py` |
 | Plane breaks (the chisel read from tone: corner place, edge width, climb onto the cheek) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/plane_breaks.py` |
+| Under-eye cuts: vertical sections from the lower lid down the cheek, the lid-cheek S (lid roll, rim seam, cheek mound) passed or failed per cut, and depth against a reference head | gauge | face | numpy, scipy, matplotlib | main: `gauges/face/under_eye_cuts.py` |
 | Eye depth (cornea against the brow, the under-eye rim and the outer rim, with the published soft-tissue numbers; globe size) | gauge | face | numpy, scipy | PR #112: `gauges/face/eye_depth_gauge.py` |
 | Clay and key matcap views of creator heads | gauge | face | node, Playwright | main: `gauges/face/render_clay.cjs` |
 | Eye shape (the opening and the lids' fit on the ball, in mm against norms; close eye views) | gauge | face | node, Playwright | main: `gauges/face/eye_measure.cjs`, `eye_views.cjs` |

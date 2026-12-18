@@ -629,6 +629,26 @@ in the front and back outlines); with the roots stood up at the part (`photo_wav
 The bang seam: 9.5 mm median once the bang's root lift used the falls' arc and envelope. Look at the crown as well
 (`photo_render.py --crown`): the numbers do not show a ragged edge.
 
+### Under-eye cuts: `face/under_eye_cuts.py`
+
+Vertical sections from the lower lid down the cheek, read as the lid-cheek S: the lid fat's roll (convex), the seam
+where the tear trough ligament and the ORL tie the skin to the rim (concave), the cheek's mound (convex) (Rohrich and
+Pessa 2007; Wong et al. 2012). Run it after any change to the eye build, the lids, the face solve or the cheek, with the
+creator's own head as `--ref`.
+
+```
+python3 tools/gauges/face/under_eye_cuts.py OUT_DIR HEAD.json [HEAD.json ...] --ref REST.json [--x 14,18,22,30,38]
+```
+
+| Reading | Pass | Source |
+|---|---|---|
+| `s_profile` per cut (from the canthus out, x 17 mm and more) | a seam 3 mm or longer centred 8 to 24 mm below the eyes, a convex run above, the cheek's mound (5 mm or longer, within 6 mm) below | anatomy above; lengths E |
+| `dz` against the reference at 8 to 32 mm below, every 3 mm | within 1.5 mm (E) | the reference head |
+
+Writes `cuts.png` (each cut with its straight trend taken off) and `report.json`. It caught what the renders did not
+on the constrained midface: the flat cheek of the one-solve head (S fails), the outer seam 2.5 mm too deep and the
+inner corner 2 mm proud (`dz`). See `docs/clothing-solvers/face-midface-constraints-retrospective.md`.
+
 ### Eye depth: `face/eye_depth_gauge.py`
 
 How deep the eyeball sits in the face, on the final surface, against published numbers. Run it before and after any change
