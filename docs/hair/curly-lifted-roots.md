@@ -371,3 +371,22 @@ tuned constant.
 - He et al. 2024. Perm (arXiv 2407.19451). Stuyck et al. 2024, Quaffure (arXiv 2412.10061).
 - Salon base control: Zoltan, eHair College lesson 5 (via `standard-profile.md`).
 - Robbins, Chemical and Physical Behavior of Human Hair, ch. 9 (via `tail_lock_rods.py`).
+
+## 8. Simple curtain bangs (first pass)
+
+`curtain.py` styles a curtain fringe on the natural-lift full solve (noisy creator wave). Styled hair is combed,
+not solved (CLAUDE.md, hair grooms rule 2).
+
+- Section: a triangle off the centre part, apex 60 mm behind the hairline (creator bang depth, SOURCED from
+  CLAUDE.md), 45 mm half-width at the hairline (EXPERIMENTAL; Ogle School and Behind the Chair place curtain
+  sections as a triangle off the part, with the cheekbones as the guide).
+- Each root keeps its settled exit direction, joins the creator's bang strand (lock −1, ranked by tip x) with a
+  Hermite curve over 18 mm, then follows that strand to its end, which is the cut. One side is combed and mirrored
+  (`SET_SYMMETRIC_SIDE`). Strands are pushed 1 mm clear of the skin.
+- Result: 51 section roots, 28 kept and mirrored to 56 bang lines, 67 creator strands per side. Bang length
+  80/128/146 mm (p5/p50/p95); tips at 0.40/0.57/0.68 HH, so the fringe opens at the brow and sweeps to the cheekbones.
+- `creator_truth` against the Warden style (whole head, IoU front/45/90/135/180): 0.58/0.59/0.65/0.70/0.67. The
+  fringe follows the creator's blue lines over the forehead. Most of the magenta is at the sides and ends, where
+  the Warden is longer and fuller than this 300 mm study hair, not in the bangs.
+
+Run: `python3 tools/hair/curly_roots/curtain.py HEAD CREATOR.json.gz SETTLE.pkl OUT`, then `draft.py` for the clay sheet.
