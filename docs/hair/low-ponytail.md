@@ -501,3 +501,19 @@ Tail guides as mirror pairs (`tail_spectral.py select --mirror`): QR on the band
 partner added (123 guides, hung in 135 s). The mode fit is unstable on pairs (condition 1.6e13: some mode combinations
 are unseen), so the fill is the 3-nearest blend, which scored the same as the mode fit on the full set (13.1 against
 13.2 mm).
+
+### A curved part into the whorl (John 2026-12-18: "how do we even out part for a whorled hair", "get a proper curve shape", "no zig zags")
+
+Stylists (Schwarzkopf, "how to tame a hair whorl": the whorl decides where hair falls, a part against it falls back;
+Makeup.com/Stenson: the part from a tail comb on the nose; Into The Gloss: set wet, dry into place; Healthline: weight
+flattens a cowlick) translate to: the natural part is the growth field's dividing line, and a style part is held as a
+line no hair crosses. Measured dividing line (growth's x turning across the midline): on the midline in front, 15 to 20
+mm on the whorl's side from y 0.05 to 0.20; the whorl 14.9 mm off. `pull_field.PART_CURVE`: one smoothstep from the
+midline at y -0.10 to the whorl's x at y 0.10, then straight into the whorl, where the part ends. Whorl side over other
+side along the part: 0.71 to 1.75 (straight) -> 0.74 to 1.35 behind the bend; 0.32 just behind the whorl; crossings near
+the whorl 374 -> 713 (both sides meet at the whorl). Tried first and dropped: the swirl's stream function zeroed on the
+part (PART_EVEN, off): 0.24 to 5.5, a jet along the ramp.
+
+The groove down the tail was the left/right guide groups (kept for the part) applied to the tail too: the tail build
+now uses one group (`"groups": 0`) and `pony_holdmix.py` resamples a child whose point count differs between the builds
+(527 of 90,826).

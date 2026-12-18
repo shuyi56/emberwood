@@ -43,10 +43,37 @@ WHORL_A_MM = 0.0          # EXPERIMENTAL: the whorl's extra source, stagnation a
 WHORL_A_VORTEX_MM = 3.0   # EXPERIMENTAL (low_pony WHORL_A_MM): the swirl's strength, Gamma = tan(swirl) 2 pi a U
 WHORL_SWIRL_DEG = 60.0    # EXPERIMENTAL (low_pony): Gamma / m = tan(angle), clockwise seen from outside [SDK08]
 PART_SHARE = 0.12         # EXPERIMENTAL: the part's line of sources carries this share of the hair it parts
-PART_END_Y = 0.25         # CREATOR (low_pony PART_FADE_Y[1]): the part runs from the front hairline to here
+PART_END_Y = 0.25         # CREATOR (low_pony PART_FADE_Y[1]): the straight part runs from the front hairline to here
+PART_CURVE = True         # John 2026-12-18 ("get a proper curve shape", "no zig zags"): the centre part bends into the whorl
+PART_BEND_Y = (-0.10, 0.10)  # MEASURED: the growth field's dividing line (growth's x component turning from - to + across
+                          # the midline) is at the midline in front and 15 to 20 mm on the whorl's side from y 0.05 to
+                          # 0.20 (-19.9, -19.2, -17.4, -14.7 mm); the whorl is 14.9 mm off. So the part leaves the
+                          # midline at y -0.10 and reaches the whorl's x by y 0.10 in one smoothstep (one S, C1, no
+                          # zig-zag), then runs straight back into the whorl, where it ends (a part on a whorled head
+                          # runs into the whorl: the whorl decides where the hair falls, Schwarzkopf)
 EAR_TUCK_MM = 4.0         # DRAFT (low_pony EAR_TUCK_MM 2 + the stack): the hole round each ear's attachment
 K_NEIGH = 10
+PART_EVEN = False         # EXPERIMENTAL, off: psi = w G1 zero on the part made the sides 0.24 to 5.5 (f7) against 0.7 to 1.75 (f5): the G1 grad w term is a jet along the ramp
+PART_EVEN_MM = 12.0       # DRAFT: the swirl eases back in over this either side of the part (the whorl is 16 mm off it)
 SYMMETRY = True           # John 2026-12-18 ("use symmetry as a condition"): the continuity field is made mirror-even
+
+
+def part_x(y, pc):
+    """The part's x at height-free y (HH): 0 in front, the whorl's x past the bend (smoothstep), or 0 for a straight part."""
+    if pc is None:
+        return np.zeros_like(np.asarray(y, float))
+    y0, y1, xw, _ = pc
+    u = np.clip((np.asarray(y, float) - y0) / (y1 - y0), 0, 1)
+    return xw * u * u * (3 - 2 * u)
+
+
+def part_zone(P, pc):
+    y_end = PART_END_Y if pc is None else pc[3]
+    return (P[..., 1] < y_end) & (P[..., 2] > 0.62)
+
+
+def part_side(P, pc):
+    return np.sign(P[..., 0] - part_x(P[..., 1], pc))
 
 
 def mirror_even(P, v, live):
@@ -123,20 +150,22 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
     if not live[tie_idx]:
         raise ValueError('the tie is off the scalp')
     # the part: a barrier on the midline from the front hairline back to PART_END_Y, above the ears
-    on_part = (P[:, 1] < PART_END_Y) & (P[:, 2] > 0.62) if part == 'centre' else np.zeros(n, bool)
+    pc = (PART_BEND_Y[0], PART_BEND_Y[1], float(whorl[0]), float(whorl[1])) if (part == 'centre' and PART_CURVE) else None
+    on_part = part_zone(P, pc) if part == 'centre' else np.zeros(n, bool)
+    sideP = part_side(P, pc); dpart = np.abs(P[:, 0] - part_x(P[:, 1], pc))
 
     def cut(i, j):
         c = ~(live[i] & live[j])
         if part == 'centre':
-            c |= on_part[i] & on_part[j] & (np.sign(P[i, 0]) != np.sign(P[j, 0]))
+            c |= on_part[i] & on_part[j] & (sideP[i] != sideP[j])
         return c
     L = graph(P, cut)
     # 1. continuity: every root a source of its hair, the tie the sink
     rho = np.where(live, hair, 0.0)
     # 2. the part's line of sources, either side of the barrier
     if part == 'centre':
-        edge = on_part & (np.abs(P[:, 0]) < 6 * MM) & live
-        parted = hair[on_part & (np.abs(P[:, 0]) < 40 * MM)].sum()
+        edge = on_part & (dpart < 6 * MM) & live
+        parted = hair[on_part & (dpart < 40 * MM)].sum()
         rho = rho + edge * (PART_SHARE * parted / max(edge.sum(), 1))
     Q = rho.sum()
     rhs = rho.copy(); rhs[tie_idx] -= Q
@@ -152,7 +181,16 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
         # (median, 16 p90): sampling and gradient error only. The even part, (v(p) + M v(Mp)) / 2, is the projection
         # onto the symmetric solutions (a symmetric linear problem's solution lies in the even subspace), so it keeps
         # the field and drops the error. The whorl, the head's one asymmetry, is added after
-        v_c = mirror_even(P, v_c, live)
+        if pc is None:
+            v_c = mirror_even(P, v_c, live)
+        else:
+            # a curved part is the problem's one asymmetry besides the whorl: the condition holds away from it, so
+            # the even part is taken with a weight that is 0 within 40 mm of the part (and its mirror) behind the bend
+            # and 1 elsewhere, eased over 20 mm
+            dm = np.minimum(dpart, np.abs(-P[:, 0] - part_x(P[:, 1], pc))) / MM
+            u = np.clip((dm - 40) / 20, 0, 1); wsym = u * u * (3 - 2 * u)
+            wsym = np.where(on_part & (P[:, 1] > PART_BEND_Y[0]), wsym, 1.0)
+            v_c = v_c + wsym[:, None] * (mirror_even(P, v_c, live) - v_c)
     # 3. the whorl: a vortex there and its counter-vortex at the tie (zero net vorticity on the closed skin), and a small
     # source there with its sink at the tie. Scaled so that at 20 mm from the whorl the swirl and the source stand to
     # the drain's own speed as a / r and tan(swirl) a / r, the Rankine half-body's ratios
@@ -161,7 +199,22 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
     G1 = solve(L, dlt, pin)
     gG = gradient(P, N, G1, keep=keep)
     src = -gG                                                   # away from the whorl, toward the tie
-    vort = np.cross(N, gG)                                      # round the whorl: N x grad (counterclockwise seen from
+    psi = G1
+    if part == 'centre' and PART_EVEN:
+        # an even part on a whorled head (John 2026-12-18): the whorl's swirl carried hair across the midline (1.5x
+        # more hair on the whorl's side behind the part). The swirl is the rotated gradient of a stream function, so
+        # it moves no hair across any line where that function is constant (a streamline: no flux through it). With
+        # psi = w G1, w = 0 on the part, run from the front hairline back to the whorl (a centre part on a whorled head
+        # ends at the whorl), easing to 1 over PART_EVEN_MM either side, the swirl stays divergence-free (hair is
+        # conserved) and never crosses the part: the stylist's "blow-dry it against the whorl at the part, then let it
+        # follow" (Pure Spa Direct). Behind the whorl the swirl is free and still reaches the band
+        y_end = P[int(np.argmin(np.linalg.norm(P - whorl, axis=1))), 1]
+        dmid = np.abs(P[:, 0]) / MM
+        u = np.clip(dmid / PART_EVEN_MM, 0, 1); w = u * u * (3 - 2 * u)
+        w = np.where((P[:, 1] < y_end) & (P[:, 2] > 0.62), w, 1.0)
+        psi = w * G1
+    gPsi = gradient(P, N, psi, keep=keep) if psi is not G1 else gG
+    vort = np.cross(N, gPsi)                                      # round the whorl: N x grad (counterclockwise seen from
                                                                 # outside for a peak); the clockwise whorl flips it
     r = np.linalg.norm(P - whorl, axis=1) / MM
     ring = (r > 15) & (r < 25) & live
@@ -171,7 +224,7 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
     v = v_c + s_src * src - s_vor * vort                       # (minus: clockwise seen from outside, Schmidt 2008)
     v = v - (v * N).sum(1, keepdims=True) * N
     return dict(P=P, N=N, v=v, dir=unit(v), live=live, Phi=Phi, v_c=v_c, whorl_idx=wi, tie_idx=tie_idx,
-                on_part=on_part, scale=dict(src=float(s_src), vort=float(s_vor), U=float(U)))
+                on_part=on_part, part_curve=pc, scale=dict(src=float(s_src), vort=float(s_vor), U=float(U)))
 
 
 def trace(F, surf, roots, stop_point, stop_radius, step_mm=2.5, max_mm=600.0, part='none'):
@@ -183,12 +236,13 @@ def trace(F, surf, roots, stop_point, stop_radius, step_mm=2.5, max_mm=600.0, pa
     step = step_mm * MM
     out = []
     for r in roots:
-        side = np.sign(r[0]) if part == 'centre' else 0.0
+        pc = F.get('part_curve')
+        side = float(part_side(r, pc)) if part == 'centre' else 0.0
         q = r.copy(); line = [q.copy()]
         for _ in range(int(max_mm / step_mm)):
             d, j = tree.query(q, 6)
-            if side and q[1] < PART_END_Y and q[2] > 0.62:
-                ok = np.sign(Pl[j, 0]) == side
+            if side and part_zone(q, pc):
+                ok = part_side(Pl[j], pc) == side
                 if ok.any():
                     d, j = d[ok], j[ok]
             w = 1.0 / np.maximum(d, 1e-6) ** 2
