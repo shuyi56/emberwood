@@ -603,7 +603,8 @@ def main():
 
         def make_field():
             return PF_.build(Sk_, tie_i, Sk_['whorl'], part=PART, ear_pts=ear_pts)
-        Fld = SC.cached(cache, 'pullfield', (SC.arr_key(Sk_['P']), tie_i, PART, EAR, SC.file_key(PF_.__file__), a.release), make_field)
+        Fld = SC.cached(cache, 'pullfield', (SC.arr_key(Sk_['P']), tie_i, PART, EAR, SC.file_key(PF_.__file__), a.release,
+                         SC.file_key(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pony_frame_locks.py')) if a.release else None), make_field)
         surf = SF.Surface(SF.load_head(a.head))
         R_ = np.array([g[0] for g in G])
         PULL_BASES = SC.cached(cache, 'pulltrace', (SC.arr_key(Fld['dir'], R_), SC.file_key(PF_.__file__), SC.arr_key(T['Tcs']), T['r_b'], RING_MM),

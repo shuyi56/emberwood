@@ -56,6 +56,8 @@ SECTIONS = {
     # DEPTH_MM (John's "let out the hair"); at 8 mm no guide root falls in the section (the nearest is 8.5 mm in).
     # John 2026-12-18 "make them longer and gather": cut to END_Z -0.30 HH (66 mm below the chin, about the collarbone;
     # EXPERIMENTAL, no measured value given) and each side's wisps drawn into one lock, GATHER at the tip.
+    # John 2026-12-18 "this is perfect" on f14 (gathered, 0.85; helix wave). wave_plane 'x' (a planar wave, no
+    # front-back swing) is available but off.
     'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85),
 }
 SECTION = 'temple'
@@ -261,7 +263,8 @@ def cmd_hair(a):
         amp = WAVE_R_MM * MM * (AMP_RANGE[0] + (AMP_RANGE[1] - AMP_RANGE[0]) * ha) * np.clip(below / 20.0, 0, 1)
         ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
         out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
-        X = X + amp[:, None] * (np.cos(ang)[:, None] * out + np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
+        fb = 0.0 if sp.get('wave_plane') == 'x' else 1.0       # front-back swing of the helix (off: a planar wave)
+        X = X + amp[:, None] * (np.cos(ang)[:, None] * out + fb * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
         X[:, 0] += np.sign(r[0]) * WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)   # (axis clear of the cheek)
         out_P.append(X); out_n.append(len(X))
     np.savez_compressed(a.out, P=np.r_[P, np.concatenate(out_P)], n=np.r_[n, np.array(out_n)])
