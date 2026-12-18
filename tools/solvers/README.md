@@ -656,6 +656,12 @@ Sorkine et al. 2004, Botsch and Sorkine 2008). lam = (scale / 2 pi)^4: scale is 
 cheek seams go and the fold (crease share 0.63) and the nose-mouth break (117 degrees) stay. The base is the eye build,
 not the rest head: a base read off the rest head brought its old lids back as ghost lines once the moves were smoothed.
 
+Under the eye the depth is not the passes' (`constraints=1`, the default): the CT rim plus tissue depth is the bone
+frame, the tear trough ligament and ORL are tension-only ties on it, and the infraorbital, medial cheek and middle
+cheek pads each keep the rest head's volume (hard constraints; the multipliers, reported as `pad_pressure`, are the
+pads' pressures). A pad pressure far above its neighbours means its input is wrong (see
+`docs/clothing-solvers/face-midface-constraints-retrospective.md`).
+
 `hollow=1` also sends the skin between the bridge and the inner canthus back to the rest head's depth (the eye build
 pushed it 6 to 9 mm forward). It tears at the inner corner: the eye build's mesh there is folded (323 faces against
 their 2 mm neighbourhood, 7 on the rest head) and its lower lid sits 4 to 5 mm in front of the rest head's skin, so
