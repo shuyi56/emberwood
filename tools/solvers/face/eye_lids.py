@@ -32,13 +32,18 @@ LID = dict(
     line_below=1.3,               # the corner line under the pupil at the pupil (the creator's ORBIT_LIFE.lift)
         margin_t=2.0,                 # the margin's thickness (Entokey, Anatomy of the Eyelids)
     canthus_r_med=1.0, canthus_r_lat=0.4,   # the corners' radii: the creator's ORBIT_LIFE ("slightly rounded" medial, "more acute" lateral)
+    inner='caruncle',             # the inner corner: 'caruncle' (the lids wrap the tear lake's body, below) or 'point' (both planes through the corner)
+    lacus_tip_r=1.0,              # the U at the inner corner (docs/faces/eye-shape.md section 7: 1.0 mm, the floor for a corner that holds the lacus)
+    caruncle_size=[3.0, 5.0],        # the caruncle, broad and high (Levy 2009, in docs/faces/eye-shape.md section 7)
+    caruncle_cover=0.5,           # PROVISIONAL: how much of the caruncle's height each lid lies over
+    caruncle_deep=1.2, caruncle_back=1.0,   # PROVISIONAL: its half-depth, and its centre behind the lids' bed
     bed='tight',                  # 'tight': the cone from each corner (kept). 'swell': the rejected first bed
     taper=3.0,                    # PROVISIONAL: the reach, from a corner, over which the margin thins to a fifth
     lip_r=0.6,                    # the front lip's rounding (the creator: 0.3 of the thickness)
     crease=8.0,                   # the upper crease over the margin (PMC5586704, women 7.98)
     crease_d=0.6, fold=1.5, cheek=1.0,    # PROVISIONAL: the crease's depth, the fold over it and the lower lid's swell
     outer_z=3.6,                  # the outer corner ahead of the ball's centre (docs/face/eye-socket-seating.md, measured on the guide head)
-    inner_z=8.0,                  # PROVISIONAL: the inner corner ahead of the centre (that doc: no measured depth exists)
+    inner_z=8.0,                  # the inner corner 5 mm behind the cornea's apex: nasion 10 mm ahead of the cornea (Mowlavi 2003) and 15 mm ahead of the medial canthus (Rohrich 2020), both in docs/faces/sculpt-study.md; the sculpt itself reads 2.9 mm
     caruncle_w=5.0,               # the creator's; no source found
     skin=[0.52, 0.34, 0.27], margin=[0.56, 0.30, 0.26], caruncle=[0.55, 0.22, 0.20],     # PROVISIONAL: albedos, scene linear
 )
@@ -58,22 +63,33 @@ class Lids:
         self.target_n, self.target_t = np.array([xn, yn, P['inner_z']]), np.array([xt, yt, P['outer_z']])      # the measured corners
         self.corner_n, self.corner_t = self.target_n.copy(), self.target_t.copy()                              # the planes' hinge points
         self.k_n = self.k_t = 0.0; self.tip_n, self.tip_t = self.target_n, self.target_t; self.r_n = self.r_t = 0.0
+        self.car = P['inner'] == 'caruncle'
+        if self.car:
+            # the tear lake as the body the two lids wrap: a 1 mm ball at the corner's tip and, 1.5 mm further in, a ball
+            # the size of the caruncle less what the lids lie over, joined (a round cone). The lids' margins come to it in
+            # tangent, run along it, and meet round its tip.
+            a1 = math.atan2(xn, P['inner_z']) - 0.25; b1 = math.asin(yn / np.linalg.norm(self.target_n))
+            e = self.bed(np.array([a1]), np.array([b1]))[0] * np.array([math.cos(b1) * math.sin(a1), math.sin(b1), math.cos(b1) * math.cos(a1)]) - self.target_n
+            e /= np.linalg.norm(e); self.r0 = P['lacus_tip_r']; self.r1 = 0.5 * P['caruncle_size'][1] - P['caruncle_cover']
+            self.c0 = self.target_n + self.r0 * e; self.c1 = self.target_n + (self.r0 + 0.5 * P['caruncle_size'][0]) * e
         self._planes()
-        if P['canthus_r_med'] > 0:
-            # the corners: the two lids are joined by a fillet (a smooth maximum of their two depths, of reach k), k solved
-            # per corner so the join's tightest radius is the corner's, and the hinge points moved out until the rounded
-            # tips sit on the measured corners (the creator's rule for its 2D wet line, orbitWetLine, here on the bed)
+        if P['canthus_r_lat'] > 0:
+            # the outer corner (and, with inner 'point', the inner): the two lids joined by a fillet (a smooth maximum of
+            # their depths, of reach k), k solved so the join's tightest radius is the corner's, and the hinge point moved
+            # out until the rounded tip sits on the measured corner (the creator's rule for its 2D wet line, here on the bed)
+            ends = ((False, P['canthus_r_lat']),) if self.car else ((True, P['canthus_r_med']), (False, P['canthus_r_lat']))
             for _ in range(8):
-                for nasal, want in ((True, P['canthus_r_med']), (False, P['canthus_r_lat'])):
+                for nasal, want in ends:
                     lo, hi = 0.02, 7.0      # (past 7 the fillet reaches the pupil's margins and the hinge runs away)
                     for _ in range(22):
                         k = 0.5 * (lo + hi); setattr(self, 'k_n' if nasal else 'k_t', k); r, tip = self._tip(nasal)
                         lo, hi = (k, hi) if r < want else (lo, k)
                     if nasal: self.tip_n, self.r_n = tip, r
                     else: self.tip_t, self.r_t = tip, r
-                e_n, e_t = self.target_n - self.tip_n, self.target_t - self.tip_t
+                e_n, e_t = (0 * self.target_n if self.car else self.target_n - self.tip_n), self.target_t - self.tip_t
                 if max(np.linalg.norm(e_n), np.linalg.norm(e_t)) < 0.01: break
                 self.corner_n, self.corner_t = self.corner_n + e_n, self.corner_t + e_t; self._planes()
+        if self.car: self.r_n, _ = self._tip(True)
 
     def _planes(self):
         """each margin is the bed cut by a plane through the two hinge points and the margin's point over (under) the
@@ -88,9 +104,18 @@ class Lids:
                 b = 0.5 * (lo + hi); r = self.bed(np.array([0.0]), np.array([b]))[0]
                 lo, hi = (b, hi) if r * math.sin(b) < y else (lo, b)
             M = r * np.array([0.0, math.sin(b), math.cos(b)])
-            n = np.cross(self.corner_t - self.corner_n, M - self.corner_n); n /= np.linalg.norm(n)
-            if top: self.n_up, self.m_up = n * np.sign(n[1]), M
-            else: self.n_lo, self.m_lo = -n * np.sign(n[1]), M
+            if self.car:      # through the outer hinge point and the pupil's point, and tangent to the caruncle's ball
+                A = self.corner_t; w = (M - A) / np.linalg.norm(M - A); e1 = np.cross(w, [0.0, 0.0, 1.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(w, e1)
+                ca, cb = e1 @ (self.c1 - A), e2 @ (self.c1 - A); ph0, dph = math.atan2(cb, ca), math.acos(-self.r1 / math.hypot(ca, cb))
+                ns = [math.cos(ph) * e1 + math.sin(ph) * e2 for ph in (ph0 + dph, ph0 - dph)]
+                n = max(ns, key=lambda v: v[1]) if top else min(ns, key=lambda v: v[1])
+            else:
+                n = np.cross(self.corner_t - self.corner_n, M - self.corner_n); n /= np.linalg.norm(n); n = n * np.sign(n[1]) * (1 if top else -1)
+            if top: self.n_up, self.m_up = n, M
+            else: self.n_lo, self.m_lo = n, M
+        self.pA = self.corner_t if self.car else self.corner_n
+        if self.car:      # the planes' wedge ends at the plane through the two points of tangency
+            h = np.cross(self.n_up, self.n_lo); self.n_half = h / np.linalg.norm(h) * np.sign(h[0])
 
     def _tip(self, nasal):
         """the opening's outline round one corner, traced from a point inside: its tightest radius and its tip (3D)"""
@@ -105,6 +130,12 @@ class Lids:
         A, B, C = X[:-8], X[4:-4], X[8:]; ab, bc, ca_ = np.linalg.norm(B - A, axis=1), np.linalg.norm(C - B, axis=1), np.linalg.norm(A - C, axis=1)
         area = 0.5 * np.linalg.norm(np.cross(B - A, C - A), axis=1); rad = ab * bc * ca_ / np.maximum(4 * area, 1e-12)
         setattr(self, 'trace_n' if nasal else 'trace_t', X)
+        it = int(np.argmax(sg * X[:, 0])); dist = np.linalg.norm(X - X[it], axis=1); ang = float('nan')
+        i1 = [i for i in range(2, it) if dist[i] >= 1.5 > dist[i + 1]]; i2 = [i for i in range(it + 1, len(X) - 2) if dist[i] < 1.5 <= dist[i + 1]]
+        if i1 and i2:
+            t1, t2 = X[i1[-1] - 2] - X[i1[-1] + 2], X[i2[0] + 2] - X[i2[0] - 2]
+            ang = math.degrees(math.acos(np.clip(t1 @ t2 / np.linalg.norm(t1) / np.linalg.norm(t2), -1, 1)))
+        setattr(self, 'ang_n' if nasal else 'ang_t', ang)
         return float(rad.min()), X[np.argmax(sg * X[:, 0])]
 
     # ---- the bed: the surface the lids lie on, as a radius along a direction from the eyeball's centre
@@ -136,7 +167,7 @@ class Lids:
     # ---- the margins
     def into(self, al, be):
         """mm along the bed from each margin into its lid (negative in the opening), for directions (azimuth, elevation)"""
-        u = np.stack([np.cos(be) * np.sin(al), np.sin(be), np.cos(be) * np.cos(al)], 1); r = self.bed(al, be); q = u * r[:, None] - self.corner_n
+        u = np.stack([np.cos(be) * np.sin(al), np.sin(be), np.cos(be) * np.cos(al)], 1); r = self.bed(al, be); q = u * r[:, None] - self.pA
         du = (q @ self.n_up) / np.sqrt(np.clip(1 - (u @ self.n_up) ** 2, 0.09, None))
         dl = (q @ self.n_lo) / np.sqrt(np.clip(1 - (u @ self.n_lo) ** 2, 0.09, None))
         return du, dl, r, u
@@ -146,9 +177,21 @@ class Lids:
         fillet of reach k (k_n at the nose's corner, k_t at the temple's). Also which lid, the bed's radius, the direction."""
         du, dl, bed, u = self.into(al, be)
         k = self.k_t + (self.k_n - self.k_t) * sstep(-0.3, 0.3, al)
+        if self.car: k = self.k_t * (1 - sstep(-0.6, -0.2, al))
         d = np.maximum(du, dl) + np.where(k > 1e-6, np.clip(k - np.abs(du - dl), 0, None) ** 2 / np.maximum(4 * k, 1e-6), 0)
-        d = np.maximum(d, np.maximum(al - self.an, self.at - al) * bed)      # (no opening past the hinge points)
+        if self.car:      # the wedge up to the points of tangency, joined with the tear lake's round cone
+            b3 = u * bed[:, None]
+            d = np.minimum(np.maximum(d, (b3 - self.c1) @ self.n_half), self._round_cone(b3))
+        d = np.maximum(d, np.maximum(-1e9 if self.car else al - self.an, self.at - al) * bed)      # (no opening past the hinge points; the tear lake closes itself)
         return d, du > dl, bed, u
+
+    def _round_cone(self, p):
+        """distance to the hull of the caruncle's ball (c1, r1) and the tip's (c0, r0) (Quilez, round cone)"""
+        a, b, r1, r2 = self.c1, self.c0, self.r1, self.r0; ba = b - a; l2 = ba @ ba; rr = r1 - r2; a2 = l2 - rr * rr; il2 = 1.0 / l2
+        pa = p - a; y = pa @ ba; z = y - l2; x2 = np.sum((pa * l2 - ba[None] * y[:, None]) ** 2, 1); y2 = y * y * l2; z2 = z * z * l2
+        k = np.sign(rr) * rr * rr * x2
+        return np.where(np.sign(z) * a2 * z2 > k, np.sqrt(x2 + z2) * il2 - r2,
+                        np.where(np.sign(y) * a2 * y2 < k, np.sqrt(x2 + y2) * il2 - r1, (np.sqrt(x2 * a2 * il2) + y * rr) * il2 - r1))
 
     def margin_points(self, top, n=500, lash=False):
         """a margin as a 3D curve on the bed, temple to nose (lash: the lash line, the margin's thickness out)"""
@@ -174,7 +217,12 @@ class Lids:
         T = P['margin_t'] * thin - lip + np.sqrt(np.clip(lip * lip - (lip - np.minimum(dc, lip)) ** 2, 0, None))
         T = T + np.where(top, P['fold'] * sstep(P['crease'], P['crease'] + 5, dc) - P['crease_d'] * np.exp(-((dc - P['crease']) / 1.2) ** 2),
                          -0.4 * sstep(1.5, 5, dc) + (P['cheek'] + 0.4) * sstep(6, 13, dc))
-        car = self.E['globe_r'] + (tis - self.E['globe_r']) * 0.8 * sstep(self.a_tip - P['caruncle_w'] / 15.0, self.a_tip - 0.03, al) * np.sqrt(sstep(0, 1.2, -d))
+        if self.car:      # the caruncle: an ellipsoid in the tear lake, its centre a little behind the lids' bed
+            ce = self.c1 * (1 - P['caruncle_back'] / np.linalg.norm(self.c1)); sx = np.array([0.5 * P['caruncle_size'][0], 0.5 * P['caruncle_size'][1], P['caruncle_deep']])
+            qa = np.sum((u / sx) ** 2, 1); qb = -2 * np.sum(u * ce / sx ** 2, 1); qc = np.sum((ce / sx) ** 2) - 1; dq = qb * qb - 4 * qa * qc
+            car = np.where(dq > 0, (-qb + np.sqrt(np.clip(dq, 0, None))) / (2 * qa), 0)
+        else:
+            car = self.E['globe_r'] + (tis - self.E['globe_r']) * 0.8 * sstep(self.a_tip - P['caruncle_w'] / 15.0, self.a_tip - 0.03, al) * np.sqrt(sstep(0, 1.2, -d))
         car = np.where(car > ball + 0.05, car, 0)
         S = np.where(d > 0, bed + T, car)
         mat = np.where(d > 0, np.where(d < 1.0, 2, 1), 3)
@@ -223,6 +271,7 @@ class Lids:
         lim = self.E['limbus_r']
         return dict(
             fissure_width_mm=float(self.tip_n[0] - self.tip_t[0]), corner_radius_nasal_mm=self.r_n, corner_radius_temporal_mm=self.r_t, fillet_reach_mm=[self.k_n, self.k_t],
+            lids_angle_1p5mm_from_tip_deg=[getattr(self, 'ang_n', None), getattr(self, 'ang_t', None)],
             tip_nasal=self.tip_n.tolist(), tip_temporal=self.tip_t.tolist(), fissure_height_at_pupil_mm=at0(up) - at0(lo), mrd1_mm=at0(up), mrd2_mm=-at0(lo),
             outer_corner_above_inner_mm=float(self.tip_t[1] - self.tip_n[1]),
             upper_peak_x_mm=float(up[np.argmax(up[:, 1]), 0]), upper_peak_y_mm=float(up[:, 1].max()),
@@ -287,7 +336,7 @@ def compare_beds(E, G, path):
     try: fo = ImageFont.load_default(size=15)
     except TypeError: fo = ImageFont.load_default()
     for k, (kind, name) in enumerate((('swell', 'Before: support swells toward the corners'), ('tight', 'After: support drawn tight from ball to corner'))):
-        L = Lids(E, G, dict(bed=kind, canthus_r_med=0.0)); g = L.gauges(); up, lo = L.margin_points(True), L.margin_points(False)
+        L = Lids(E, G, dict(bed=kind, inner='point', canthus_r_med=0.0, canthus_r_lat=0.0)); g = L.gauges(); up, lo = L.margin_points(True), L.margin_points(False)
         a = np.linspace(L.at, L.an, 900); bl = L.bt + (L.bn - L.bt) * (a - L.at) / (L.an - L.at); r = L.bed(a, bl)
         bedc = np.stack([r * np.cos(bl) * np.sin(a), r * np.sin(bl), r * np.cos(bl) * np.cos(a)], 1)
         th = np.linspace(-1.35, 1.3, 300); ball = np.stack([E['globe_r'] * np.sin(th), 0 * th, E['globe_r'] * np.cos(th)], 1)

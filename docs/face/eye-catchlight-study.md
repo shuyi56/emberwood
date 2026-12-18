@@ -122,6 +122,37 @@ to come from what the lids wrap, the caruncle, and from the margin's stiffness. 
 inner corner the lids flare out into a snout (the hinge point now sits 9 mm beyond the corner, at x 23.6 mm), a dimple at the outer
 corner, and the nose-side margin reads as a flat shelf. `lid-support-before-after.png` shows the two beds side by side.
 
+### The lids re-solved round the caruncle (same day, John: "resolve the lid with caruncle in mind")
+
+Grounding, all from the repo's own notes: the caruncle is 3 mm broad and 5 mm high (Levy 2009) and with the plica
+fills the tear lake between the lids; the inner corner's tip is a U of 1.0 mm; the inner corner lies 5 mm behind the
+cornea's apex (Mowlavi 2003 with Rohrich 2020), so `inner_z` 8.0 is now sourced.
+
+**The solve.** The tear lake is a body the two lids wrap: a 1 mm ball at the corner's tip and, 1.5 mm further in, a
+2 mm ball (the caruncle's half-height less the 0.5 mm each lid lies over, PROVISIONAL), joined as a round cone. Each
+lid's plane no longer passes through the inner corner. It passes through the outer hinge point and the pupil's point
+and is tangent to the caruncle's ball, so the margin comes to the caruncle in tangent, runs along it and closes round
+the tip. The inner fillet and its runaway hinge are gone. The caruncle itself is an ellipsoid 3 by 5 mm in the lake.
+
+| Gauge | Fillet | Round the caruncle | Target |
+| --- | --- | --- | --- |
+| Inner hinge point beyond the corner | 9 mm (the snout) | none | none |
+| Angle between the lids 1.5 mm from the inner tip | not read | 79 degrees | photo 95 (a wide eye); creator 110 to 119 |
+| Inner corner's tightest radius | 0.65 mm | 0.56 mm | 1.0 |
+| Outer corner's radius | 0.40 | 0.40 | 0.4 |
+| Upper peak, lateral of the pupil | 1.33 mm | 1.32 mm | 0.25 +/- 0.73 |
+| Wrong-way bend, upper / lower | 2 % / 2 % | 2 % / 1.5 % | 0 |
+
+**Read.** The corner's form is now right in kind: a blunt U holding a lake, no snout, the lids meeting at 79 degrees.
+The tightest radius is still short: the tip's ball is 1.0 mm, but the plane and the ball are tangent in space and
+not on the bed, so they meet on the bed at a slight angle. The join must be made on the bed's surface.
+
+**Faults in the render** (`catchlight-lids.png`): the caruncle reads as a drum with a flat face and a gap round it
+(it is cut by the opening's outline, and has no plica or tear film joining it to the ball); the lower margin's strip
+is speckled; the upper peak is unchanged. A lid render round now takes 8 minutes (the finer mirror step).
+
+Stopped here after two rounds on the inner corner, for John to see.
+
 ## 6. Next rounds
 
 
