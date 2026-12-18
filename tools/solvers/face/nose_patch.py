@@ -33,7 +33,7 @@ MM = 25.07      # mm per page unit (eye_face's frame: the eyeball's radius 12 mm
 PATCH = dict(
     pit_min=0.8,       # PROVISIONAL: mm a point of the base must stand over the opened baseline to count as nostril
     open_mm=9.0,       # the baseline's opening: wider than a nostril (5 to 7 mm across in the mesh), narrower than the base
-    reach=20.0,        # PROVISIONAL: mm from a nostril's axis that its loops run: over the wing (ala about 5 mm thick, Farkas)
+    reach=26.0,        # PROVISIONAL: mm from a nostril's axis that its loops run: over the wing (ala about 5 mm thick, Farkas)
                        # and down its outside to the crease
     ring=0.5,          # mm between loops, and between points along a loop: the face mesh's own spacing at the nose base
     view=[0.0, -0.6, 0.8],
@@ -51,6 +51,9 @@ PATCH = dict(
     # above it the side wall ran as one plain ramp (sections 9 to 15 mm over the subnasale)
     groove_d=15.0,     # PROVISIONAL: mm along the skin from the nostril's axis to the groove: 6 mm through the rim to the outer
                        # wall, plus a lobule 9 mm tall (no measured lobule height found; the lateral crus over it is 12 mm tall)
+    groove_out=6.0,    # PROVISIONAL: mm, the groove's outer flank: the side wall above and the cheek beside take the change up over this
+                       # width, so the groove is the foot of a long slope and not a trench (John: spread it up and to the sides)
+    relax_n=40,        # rounds the patch's points slide along the finished skin to even out their spacing (stage `relax`)
     groove_w=2.4,      # PROVISIONAL: mm, the groove's half-width
     groove_front=0.3, groove_back=0.9,      # PROVISIONAL: mm deep at the tip's end and at the cheek's end (it deepens posteriorly). Round 1 (0.5 to 1.5 deep, 1.6 wide) cut an undercut 1 mm over and read as a hard ridge
     lobe=1.2,          # mm the lobe swells at its fullest: flare stays under 2 mm past the wing's insertion (Silver, in Entokey,
@@ -289,11 +292,40 @@ def ala(V, F, d, n_new, pt, P):
         sg = p['side']; cx, cz = p['centre']; mine = new[np.sign(V2[new, 0]) == sg]; x = sg * (V2[mine, 0] - cx); z = V2[mine, 2]; dm = d[mine]
         lat = sm(x, 0.0, 3.0) * (1 - sm(z, cz + 1.5, cz + 6.5))      # (outside the nostril's middle, and fading toward the tip)
         back = 1 - sm(z, cz - 10.0, cz)      # (1 at the cheek's end, 0 by the nostril's middle)
-        g = (P['groove_front'] + (P['groove_back'] - P['groove_front']) * back) * np.exp(-0.5 * ((dm - P['groove_d']) / P['groove_w']) ** 2)
+        g = (P['groove_front'] + (P['groove_back'] - P['groove_front']) * back) * np.exp(-0.5 * ((dm - P['groove_d']) / np.where(dm > P['groove_d'], P['groove_out'], P['groove_w'])) ** 2)
         t = np.clip((dm - 6.0) / (P['groove_d'] - P['groove_w'] - 6.0), 0, 1); lobe = P['lobe'] * np.sin(np.pi * t) ** 2      # (from the outer wall at the rim to the groove's lip)
         out[mine] = lat * (lobe - g)
     V2 = fair(V2 + N * out[:, None], F, n_new, 4)      # (the lobe's and groove's edges eased)
     return dict(V=V2, moved=int((np.abs(out) > 0.05).sum()), out_max=float(out.max()), in_max=float(-out.min()))
+
+
+def relax(V, F, occ, n_new, new_from, n):
+    """the stretch spread out: carrying the loops up into the cavities and out over the lobe left the triangles there
+    3 to 8 times longer than they were cut, with the rest of the patch untouched. Each of the patch's points is moved
+    toward the middle of its neighbours and set back on the finished skin (the shape does not change), so points from
+    the side wall and the cheek slide in and every part of the patch carries a share of the stretch. The cavity's shade
+    is read again where each point comes to rest."""
+    import trimesh
+    from scipy.sparse import coo_matrix
+    T = F[new_from:]; ref = trimesh.Trimesh(V.copy(), T, process=False); V2 = V.copy(); free = np.arange(len(V) - n_new, len(V))
+    E = np.unique(np.sort(np.r_[T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]], axis=1), axis=0)
+    A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(len(V), len(V))).tocsr()[free]
+    dg = np.asarray(A.sum(1)).ravel()[:, None]; tid = None
+    for _ in range(n):
+        q = V2[free] + 0.5 * (A @ V2 / dg - V2[free]); cp, _d, tid = trimesh.proximity.closest_point(ref, q); V2[free] = cp
+    occ2 = occ.copy()
+    if tid is not None:
+        b = trimesh.triangles.points_to_barycentric(ref.triangles[tid], V2[free]); occ2[free] = (occ[T[tid]] * b).sum(1)
+    return dict(V=V2, occ=occ2, slid_p95=float(np.percentile(np.linalg.norm(V2[free] - V[free], axis=1), 95)))
+
+
+def stretch(V0, V1, T):
+    """the larger stretch of each patch triangle between two shapes (the deformation's larger singular value)"""
+    def fr(V):
+        a = V[T[:, 1]] - V[T[:, 0]]; b = V[T[:, 2]] - V[T[:, 0]]; e1 = a / np.linalg.norm(a, axis=1)[:, None]; n = np.cross(a, b); n /= np.linalg.norm(n, axis=1)[:, None]; e2 = np.cross(n, e1)
+        return np.stack([np.stack([(a * e1).sum(1), (b * e1).sum(1)], 1), np.stack([(a * e2).sum(1), (b * e2).sum(1)], 1)], 1)
+    s = np.linalg.svd(fr(V1) @ np.linalg.inv(fr(V0)), compute_uv=False)[:, 0]
+    return dict(median=float(np.median(s)), p95=float(np.percentile(s, 95)), p99=float(np.percentile(s, 99)), max=float(s.max()), over_1_5=int((s > 1.5).sum()), over_3=int((s > 3).sum()))
 
 
 def fair(V, F, n_new, n):
@@ -337,9 +369,12 @@ def main():
     A = sc.cached(cache, 'ala', [kg, sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: ala(R['V'], R['F'], R['d'], R['n_new'], pt, P))
     if os.environ.get('NOSE_NO_ALA'): A = dict(V=fair(R['V'], R['F'], R['n_new'], P['fair_n']), moved=0)      # (for a before and after)
     C = sc.cached(cache, 'cavity', [kg, sc.fn_key(cavity), sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P, bool(os.environ.get('NOSE_NO_ALA'))], lambda: cavity(A['V'], R['F'], R['d'], R['n_new'], P))
-    d['nt']['v'] = (C['V'] / MM).ravel().round(7).tolist(); d['nt']['occ'] = C['occ'].round(4).tolist()
+    X = sc.cached(cache, 'relax', [kg, sc.fn_key(relax), sc.fn_key(cavity), sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P, bool(os.environ.get('NOSE_NO_ALA'))], lambda: relax(C['V'], R['F'], C['occ'], R['n_new'], R['new_from'], P['relax_n']))
+    T = R['F'][R['new_from']:]; st = dict(before_relax=stretch(R['V'], C['V'], T), after_relax=stretch(R['V'], X['V'], T))
+    if os.environ.get('NOSE_NO_RELAX'): X = C
+    d['nt']['v'] = (X['V'] / MM).ravel().round(7).tolist(); d['nt']['occ'] = X['occ'].round(4).tolist()
     json.dump(d, open(os.path.join(a.out, 'geo.json'), 'w'))
-    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, ala={k: v for k, v in A.items() if k != 'V'}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, PATCH=P, seconds=sc.report())
+    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, ala={k: v for k, v in A.items() if k != 'V'}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, stretch=st, PATCH=P, seconds=sc.report())
     json.dump(rep, open(os.path.join(a.out, 'patch.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
 
 
