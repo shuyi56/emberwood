@@ -20,7 +20,7 @@ tools/
   solvers/
     folds/                  authored folds baked into the local fabric solver (folds.py)
     footwear/heel/          the heel's height and shape by gradient descent, and its stylized body
-    hair/                   a ponytail's locks as hanging elastic rods (tail_lock_rods.py)
+    hair/                   a ponytail's locks as hanging elastic rods (tail_lock_rods.py), lock cohesion (lock_cohesion.py)
     tests/                  the solvers' regression tests (numpy and scipy, no Blender)
   gauges/
     contours/               contour sheets: sections, profiles, strain and bend maps after a solve
@@ -98,6 +98,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Hang rods (where hair comes to rest: every strand a rod under gravity, on the body with friction, among the other hair; a comb step; use it instead of drawing a section's path) | solver | hair | numpy, scipy | PR #99: `solvers/hair/hang_rods.py` |
 | Clamped rods (hair hung from a tie or band with a rod's fourth-order bending, the hair's 5 cm bending length, so the clamp's direction is carried into the hair; hang rods' fill, body and lengths) | solver | hair | numpy, scipy | `solvers/hair/clamped_rods.py` (cantilever gauge: run the file) |
 | Tail lock rods | solver | hair | numpy, scipy | PR #97: `solvers/hair/tail_lock_rods.py` |
+| Lock cohesion (friction between neighbouring locks in a rod settle, so ends do not fan or fork) | solver | hair | numpy, scipy | PR #139: `solvers/hair/lock_cohesion.py` |
 | Rod solvers in Rust (`hang_rods`, `clamped_rods` and `tail_lock_rods` loops, pony_joint's walk; native for Python, WASM for the browser; `HAIR_RODS_BACKEND` picks, auto = Rust when built; checked against the Python reference) | solver | hair | Rust (pyo3, wasm32) | this branch: `solvers/hair/rods_rs/`; docs `docs/hair/rust-solvers.md`; test `solvers/tests/test_rods_rust.py` |
 | Growth follows the flow (grown strands against their flow lines: distance and angle along the length) | gauge | hair | numpy, scipy | PR #99: `gauges/hair/growth_follow.py` |
 | Root solve for tied hair (exit in the growth direction at the scalp's exit angle, turn over the tension's bend length, settled on skin and stack) | solver, gauge | hair | numpy, scipy | this branch: `tools/hair/root_solve.py` on `solvers/hair/hang_rods.py` (PR #99's, identical); asset flag `--root-solve`; overlays `hair/overlays/pony_roots.py`, clay `hair/pony_roots_render.py`, `hair/pony_asset_compare.py` |
