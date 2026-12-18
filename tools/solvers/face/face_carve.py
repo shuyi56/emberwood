@@ -11,6 +11,9 @@ skin in one region, sized from a measured gap in `tools/gauges/face/face_flows.p
 the gauge and sections can be run after each. The eyeballs never move.
 
 Cuts (CUTS below; every size is flagged with its source):
+  6 corner     the socket's inner corner, from the inner eye corner up to the brow's head: the wall between the nose's (and
+               the glabella's) front edge and the socket cut down to its own lower hull, row by row, so it runs as one
+               hollow with no outward bend. The brow's head is left standing over the cut: it is not added.
   5 fold       the fold between the lower lip and the chin deepened, for the lip-to-chin angle.
   4 bridge     the bridge faired so the lines down its sides run without kinks.
   3 cheek      the face cut away from the nose: the cheek plane beside it lowered, the cut carried up toward the socket and
@@ -30,6 +33,22 @@ import stage_cache as sc
 MM = 25.07      # mm per page unit
 
 CUTS = dict(
+    corner=dict(
+        # The glabella is a keystone: a wedge whose side planes face out and down into the sockets, and the socket is deepest
+        # at its upper inner corner, under the brow's head (Bridgman, Constructive Anatomy; Proko, Planes and Forms of the
+        # Head). The muscle there (corrugator, depressor supercilii: PMC5172484) lies on the rim, over the hollow. Measured
+        # on the carved face: a shelf (outward bend, 0.2 to 0.3 per mm) 12 to 15 mm off the midline from 7 mm under the root
+        # to 1 mm over it, and the wall over the root facing down (normal 0.1 to 0.26 sideways), not out and down.
+        rows=[-8.0, 7.0],      # mm under and over the root: where the shelf and the downward-facing wall were measured
+        row_fade=2.0,          # PROVISIONAL: mm over which the cut dies away at each end
+        start=1.5,             # PROVISIONAL: mm outside the front plane's edge (the 45 degree turn) where the hull starts, so the edge stays
+        end=[17.5, 18.0],      # mm off the midline where the hull ends: just inside the eye's opening, which starts 18.5 to 19 mm
+                               # out on this face (round 1 ended at 15, on top of the shelf, and cut 0.5 mm: the shelf stayed)
+        keep=[12.5, 14.5],     # mm from the eye's centre (seen from the front) inside which nothing moves: the opening, the caruncle
+                               # and the lids' margins (the eye's radius is 11.9; the inner corner is 12 from the centre)
+        deepest=float(os.environ.get('CORNER_MM', 1.5)),      # PROVISIONAL: mm, no point is cut deeper
+        soft=1.0,              # PROVISIONAL: mm, the cut's field is smoothed by this before it is applied
+    ),
     bridge=dict(
         half=15.0, edge=5.0,      # PROVISIONAL: mm off the midline faired in full, and the width over which the fairing dies away
         rounds=int(os.environ.get('BRIDGE_N', 0)),      # OFF: 25 and 80 pairs both left the gauge's 4 kinks. They are not on the bridge: they are the
@@ -147,6 +166,49 @@ def fold(V, F, eyes, C):
     return dict(V=V2, fold_y=float(fy), moved=int((s > 0.05).sum()), max=float(s.max()))
 
 
+def lower_hull(x, z):
+    """the greatest curve under z(x) that never bends outward (the lower convex hull), read back at x"""
+    h = []
+    for p in zip(x, z):
+        while len(h) > 1 and (h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0]) <= 0: h.pop()
+        h.append(p)
+    h = np.array(h); return np.interp(x, h[:, 0], h[:, 1])
+
+
+def corner_field(xs, ys, Z, yr, cs, C):
+    """the cut's depth on the front depth map (gauge mm) and what was measured in the band: the 45 degree edge per row and
+    the wall's sharpest outward bend"""
+    from scipy.ndimage import gaussian_filter
+    sm = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
+    st = float(xs[1] - xs[0]); Zf = np.nan_to_num(Z, nan=60.0); Zs = gaussian_filter(Zf, 1.5); gy, gx = np.gradient(Zs, st); nz = 1 / np.sqrt(gx ** 2 + gy ** 2 + 1)
+    cut = np.zeros_like(Zf); edge = {}; bend = 0.0
+    for j in np.nonzero((ys > yr + C['rows'][0] - C['row_fade']) & (ys < yr + C['rows'][1] + C['row_fade']))[0]:
+        t = float(np.clip((ys[j] - yr) / 6.0, 0, 1)); xb = C['end'][0] + t * (C['end'][1] - C['end'][0])
+        for side in (-1, 1):
+            c = np.nonzero((xs * side > 0.5) & (xs * side < xb))[0]; c = c if side > 0 else c[::-1]; ax = np.abs(xs[c])
+            hit = np.nonzero(nz[j, c] < np.cos(np.radians(45)))[0]
+            if not len(hit): continue
+            xa = min(ax[hit[0]] + C['start'], 10.0); m = ax >= xa
+            if m.sum() < 4: continue
+            z = Zs[j, c][m]; hz = lower_hull(ax[m], z); cut[j, c[m]] = z - hz
+            if side > 0: edge[round(float(ys[j] - yr), 1)] = float(ax[hit[0]])
+            zxx = np.gradient(np.gradient(z, st), st); bend = min(bend, float(zxx[(ax[m] > xa + 1) & (ax[m] < xb - 1)].min(initial=0.0)))
+    X, Y = np.meshgrid(xs, ys); wy = sm(Y, yr + C['rows'][0] - C['row_fade'], yr + C['rows'][0]) * (1 - sm(Y, yr + C['rows'][1], yr + C['rows'][1] + C['row_fade']))
+    de = np.min([np.hypot(X - c_[0], Y - c_[1]) for c_ in cs], axis=0); cut = gaussian_filter(cut * wy, C['soft'] / st) * sm(de, C['keep'][0], C['keep'][1])
+    return np.clip(cut, 0, C['deepest']), edge, bend
+
+
+def corner(V, F, eyes, C):
+    import face_flows as FF
+    from scipy.interpolate import RegularGridInterpolator
+    K = FF.K; Vk = V / MM * K; cs = np.array([(lambda E: (E.min(0) + E.max(0)) / 2)(e * K) for e in eyes]); ys_, zs_, L = FF.landmarks(Vk, F, cs)
+    xs, ys, Z = FF.heightmap(Vk, F, cs); yr = L['root'][0]; cut, edge, bend = corner_field(xs, ys, Z, yr, cs, C)
+    H = RegularGridInterpolator((ys, xs), np.nan_to_num(Z, nan=-1e3), bounds_error=False, fill_value=-1e3); Cf = RegularGridInterpolator((ys, xs), cut, bounds_error=False, fill_value=0.0)
+    q = np.c_[Vk[:, 1], Vk[:, 0]]; skin = np.abs(Vk[:, 2] - H(q)) < 1.5; mv = np.where(skin, Cf(q), 0.0) * MM / K; V2 = V.copy(); V2[:, 2] -= mv
+    Vk2 = V2 / MM * K; _c, edge2, bend2 = corner_field(*FF.heightmap(Vk2, F, cs), yr, cs, C)
+    return dict(V=V2, root_y=float(yr * MM / K), moved=int((mv > 0.05).sum()), max=float(mv.max()), edge_before=edge, edge_after=edge2, sharpest_outward_bend=[bend, bend2], left_to_cut=float(_c.max()))
+
+
 def cheek(V, F, eye_y, C):
     import nose_patch as NP
     sn = NP.profile(V, F, eye_y)['sn2']; R = NP.carve(V, sn, NP.PATCH)
@@ -159,10 +221,10 @@ def main():
     d, V = load(a.geo); F = np.array(d['nt']['f']).reshape(-1, 3); eyes = [np.array(e['v'], float).reshape(-1, 3) for e in d['eyes']]; eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
     key = [str(V.shape), float(V.sum())]; rep = {}
     lm = sc.cached(cache, 'landmarks', [key, sc.fn_key(landmarks), sc.fn_key(midline)], lambda: landmarks(V, eye_y)); rep['landmarks'] = lm
-    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C)), ('bridge', lambda V, lm, C: bridge(V, F, lm, C)), ('fold', lambda V, lm, C: fold(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek, bridge=bridge, fold=fold)
+    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C)), ('bridge', lambda V, lm, C: bridge(V, F, lm, C)), ('fold', lambda V, lm, C: fold(V, F, eyes, C)), ('corner', lambda V, lm, C: corner(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek, bridge=bridge, fold=fold, corner=corner)
     for n, (name, fn) in enumerate(stages, 1):
         if n > a.upto: break
-        R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
+        R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), sc.fn_key(corner_field) if name == 'corner' else 0, lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
         V = R['V']; key = [key, name, CUTS[name]]; rep[name] = {k: v for k, v in R.items() if k != 'V'}
         d['nt']['v'] = (V / MM).ravel().round(7).tolist(); json.dump(d, open(os.path.join(a.out, 'cut%d.json' % n), 'w'))
     rep['seconds'] = sc.report(); json.dump(rep, open(os.path.join(a.out, 'carve.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
