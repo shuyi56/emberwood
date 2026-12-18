@@ -1,0 +1,140 @@
+"""Face-framing locks let out of the flow-pull ponytail (John 2026-12-18: "let out some frame locks").
+
+The section and its cut are front_locks.py's, from the stylists' guides and John's photo of 2026-11-30 (one section a
+side from the forehead's corner over the temple, |theta| 0.58 to 1.06, DEPTH_MM 8 back from the hairline, cut below the
+chin, END_Z -0.02 with STAGGER_HH 0.14; two pieces, the larger in front; a long soft wave, radius 7 mm, pitch 110 mm).
+The locks are let out, not added ("let the locks come from unbound hair from the roots", John 2026-11-30): their guides
+are taken out of the pull, so the tie gets the rest and these roots never reach it.
+
+    python3 tools/hair/pony_frame_locks.py split HEAD LINES OUT        # OUT/lines.npz (tied guides) + OUT/locks.npz
+    ... the tail chain on OUT/lines.npz ...
+    python3 tools/hair/pony_frame_locks.py hair HEAD OUT/locks.npz HAIR.npz OUT_HAIR.npz [--per 45]
+
+`hair`: each lock guide is laid from its root down the temple skin (gravity projected onto the skin, the way an
+unbound piece lies on the head) to the cheekbone, then hangs plumb, clear of the face, in its piece's shared wave; it is
+copied PER times round its root (a guide stands for TOTAL / guides hairs: 90,826 / 2,014 = 45), the copies sharing the
+wave (a lock), and the copies are added to the tied hair.
+
+Flags: section, cut and wave SOURCED (front_locks.py, its sources and John's photo). EXIT_Z DRAFT: the cheekbone's
+height, where the skin turns away under the lock. COPY_R_MM DRAFT: the copies' spread round their guide's root.
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scalp_field as SF  # noqa: E402
+import front_locks as FLK  # noqa: E402
+import stage_cache as SC  # noqa: E402
+
+MM = SF.MM
+EXIT_Z = 0.45            # DRAFT: the cheekbone's height (HH); below it the face recedes and the lock leaves the skin
+CLEAR_MM = 2.0           # off the skin as it lies on the temple (low_pony CLEAR_MM 1 plus the lock's own thickness)
+WAVE_R_MM, WAVE_PITCH_MM = 7.0, 110.0   # SOURCED: front_locks round 5 (root_solve.FREE_CURL), John's photo
+COPY_R_MM = 1.5          # DRAFT
+STEP_MM = 2.5
+
+
+def strands(P, n):
+    o = np.r_[0, np.cumsum(n)]
+    return [P[o[i]:o[i + 1]] for i in range(len(n))]
+
+
+def lock_roots(head, R):
+    """Which guide roots are in the left-out section: |theta| in front_locks.TH and within DEPTH_MM of the hairline."""
+    import tie_map as TM
+    S = TM.stage_skin(head)
+    bare = S['P'][~S['mask'].astype(bool)]
+    d, _ = cKDTree(bare).query(R)
+    th = np.abs(SF.theta(R))
+    return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < FLK.DEPTH_MM * MM) & (R[:, 2] > EXIT_Z)
+
+
+def cmd_split(a):
+    L = np.load(a.lines)
+    S = strands(L['P'], L['n'])
+    R = np.array([s[0] for s in S])
+    m = lock_roots(a.head, R)
+    keep = ~m
+    os.makedirs(a.out, exist_ok=True)
+    out = {k: L[k] for k in L.files}
+    out['P'] = np.concatenate([s for s, k in zip(S, keep) if k]); out['n'] = L['n'][keep]
+    for k in ('hold', 'reach', 'exit'):
+        if k in L.files and len(L[k]) == len(S):
+            out[k] = L[k][keep]
+    np.savez_compressed(os.path.join(a.out, 'lines.npz'), **out)
+    np.savez_compressed(os.path.join(a.out, 'locks.npz'), R=R[m], piece=FLK.piece_of(R[m]))
+    print(json.dumps(dict(guides=len(S), let_out=int(m.sum()), left=int((SF.theta(R[m]) > 0).sum()),
+                          right=int((SF.theta(R[m]) < 0).sum()))))
+
+
+def lay(surf, r, length):
+    """A lock from its root: down the skin (gravity on the tangent plane) to EXIT_Z, then plumb."""
+    step = STEP_MM * MM
+    q = r.copy(); pts = [q.copy()]; s = 0.0
+    while s < length and q[2] > EXIT_Z:
+        u = SF.unit((q - SF.CENTRE)[None])[0]
+        g = np.array([0, 0, -1.0]) - u * (-u[2])            # gravity on the tangent plane
+        g = g / max(np.linalg.norm(g), 1e-9)
+        q = surf.point(SF.unit((q + g * step - SF.CENTRE)[None]))[0]
+        pts.append(q.copy()); s += step
+    P = np.array(pts)
+    U = SF.unit(P - SF.CENTRE)
+    P = P + U * CLEAR_MM * MM                                # (lying on the skin, a lock's thickness off it)
+    rest = length - s
+    if rest > 0:
+        k = int(rest / step)
+        P = np.r_[P, P[-1] + np.c_[np.zeros(k), np.zeros(k), -step * np.arange(1, k + 1)]]
+    return P, len(pts) - 1
+
+
+def cmd_hair(a):
+    surf = SF.Surface(SF.load_head(a.head))
+    K = np.load(a.locks); R, piece = K['R'], K['piece']
+    H = np.load(a.hair); P, n = H['P'], H['n']
+    lens = FLK.length_mm(R) * MM
+    out_P, out_n = [], []
+    rng_keys = SC.point_keys(R)
+    for i, r in enumerate(R):
+        u = SF.unit((r - SF.CENTRE)[None])[0]
+        e1 = np.cross(u, [0, 0, 1.0]); e1 /= np.linalg.norm(e1); e2 = np.cross(u, e1)
+        ph0 = piece[i] * 2.1                                  # one phase per piece: the piece's hairs share its wave
+        # symmetry as a condition (John 2026-12-18): the guides are not mirror pairs (6 and 10 a side on f9), so each
+        # side gets the same hair: a side's guides share per x (all guides / 2)
+        side_n = int((np.sign(R[:, 0]) == np.sign(r[0])).sum())
+        per = int(round(a.per * len(R) / 2 / max(side_n, 1)))
+        for c in range(per):
+            key = np.int64(rng_keys[i]) * 131 + c
+            h = float(SC.unit_hash([key], 7)[0]); h2 = float(SC.unit_hash([key], 8)[0])
+            rc = r + COPY_R_MM * MM * np.sqrt(h) * (np.cos(2 * np.pi * h2) * e1 + np.sin(2 * np.pi * h2) * e2)
+            rc = surf.point(SF.unit((rc - SF.CENTRE)[None]))[0]
+            Lc = lens[i] * (0.92 + 0.08 * h)
+            X, kx = lay(surf, rc, Lc)
+            # the wave grows in below the skin's exit: a helix round the plumb line, radius easing in over 20 mm
+            below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
+            amp = WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)
+            ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
+            out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
+            X = X + amp[:, None] * (np.cos(ang)[:, None] * out + np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
+            X[:, 0] += np.sign(r[0]) * amp * 1.0                 # (the wave's axis offset outward by its radius: clear of the cheek)
+            out_P.append(X); out_n.append(len(X))
+    np.savez_compressed(a.out, P=np.r_[P, np.concatenate(out_P)], n=np.r_[n, np.array(out_n)])
+    print(json.dumps(dict(lock_guides=len(R), lock_hairs=len(out_n), hairs=int(len(n) + len(out_n)),
+                          tip_z=[round(float(np.percentile([x[-1, 2] for x in out_P], q)), 3) for q in (10, 50, 90)])))
+
+
+def main():
+    ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest='cmd', required=True)
+    s1 = sub.add_parser('split'); s1.add_argument('head'); s1.add_argument('lines'); s1.add_argument('out')
+    s2 = sub.add_parser('hair'); s2.add_argument('head'); s2.add_argument('locks'); s2.add_argument('hair'); s2.add_argument('out')
+    s2.add_argument('--per', type=int, default=45)
+    a = ap.parse_args()
+    {'split': cmd_split, 'hair': cmd_hair}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()
