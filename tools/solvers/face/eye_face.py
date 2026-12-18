@@ -230,14 +230,14 @@ class Face:
         line = lambda x: nas[1] + (tem[1] - nas[1]) * (x - nas[0]) / (tem[0] - nas[0]); upm = Pm[:, 1] > line(Pm[:, 0])
         mid = np.abs(Pm[:, 0]) < 0.8
         g = dict(
-            fissure_width_mm=float(nas[0] - tem[0]), corner_nasal=nas.round(2).tolist(), corner_temporal=tem.round(2).tolist(),
-            outer_corner_above_inner_mm=float(tem[1] - nas[1]),
-            inner_corner_behind_apex_mm=float(G['za'] - nas[2]), outer_corner_ahead_of_centre_mm=float(tem[2]),
-            mrd1_mm=float(Pm[mid & upm, 1].min()), mrd2_mm=float(-Pm[mid & ~upm, 1].max()),
+            front=self.front_opening(E),
+            # (from the centre the lids' edge is followed only while it is near the ball: these two are where the lids
+            # leave the ball, NOT the corners. The inner corner lies up to 3.5 mm further in, in the tear lake's pocket.)
+            lids_leave_ball_nasal=nas.round(2).tolist(), lids_leave_ball_temporal=tem.round(2).tolist(), outer_corner_ahead_of_centre_mm=float(tem[2]),
             upper_peak_x_mm=float(Pm[upm][np.argmax(Pm[upm, 1]), 0]), lower_low_x_mm=float(Pm[~upm][np.argmin(Pm[~upm, 1]), 0]),
-            edge_off_the_eye_upper_mm=[float(np.percentile(off[upm], q)) for q in (10, 50, 90)],
-            edge_off_the_eye_lower_mm=[float(np.percentile(off[~upm], q)) for q in (10, 50, 90)],
-            edge_off_the_eye_at_pupil_mm=[float(np.median(off[mid & upm])), float(np.median(off[mid & ~upm]))],
+            first_skin_over_the_eye_upper_mm=[float(np.percentile(off[upm], q)) for q in (10, 50, 90)],
+            first_skin_over_the_eye_lower_mm=[float(np.percentile(off[~upm], q)) for q in (10, 50, 90)],
+            first_skin_over_the_eye_at_pupil_mm=[float(np.median(off[mid & upm])), float(np.median(off[mid & ~upm]))],
             eye_mesh_radius_mm=self.frame['eye_r'], eye_mesh_apex_z_mm=self.frame['eye_apex_z'], traced_apex_z_mm=G['za'], mm_per_page_unit=self.frame['mm_per_unit'])
         # the traced eye must not come through the skin: where a sheet of skin lies inside the eye's surface, and how deep
         AZ, EL = np.meshgrid(az, el); Da = np.stack([np.sin(AZ) * np.cos(EL), np.sin(EL), np.cos(AZ) * np.cos(EL)], -1).reshape(-1, 3)
@@ -245,6 +245,22 @@ class Face:
         g['eye_through_skin_mm'] = float(max(0.0, deep.max())); g['eye_through_skin_share'] = float((deep > 0.05).mean())
         self._rim = (Pm, upm, off)
         return g
+
+    def front_opening(self, E):
+        """the opening as a front view shows it: where the eyeball is seen past the skin (0.1 mm columns). The eyeball
+        ends 12 mm from the pupil, so an inner corner further in than that (the tear lake's pocket) is not in this
+        width: read the corner itself from the head's own build, or from the picture."""
+        from scipy.ndimage import label
+        xs = np.arange(-20, 20.01, 0.1); ys = np.arange(-12, 12.01, 0.1); X, Y = np.meshgrid(xs, ys)
+        o = np.stack([X.ravel(), Y.ravel(), np.full(X.size, self.hi[2] - 0.5)], 1); d = np.tile([0, 0, -1.0], (len(o), 1))
+        r2 = o[:, 0] ** 2 + o[:, 1] ** 2; on = r2 < E['globe_r'] ** 2 - 0.5; ze = np.sqrt(np.clip(E['globe_r'] ** 2 - r2, 0, None))
+        t = self.march(o[on], d[on], None, 0.2); zs = np.where(np.isfinite(t), o[on, 2] - t, -99.0)
+        vis = np.zeros(len(o), bool); vis[on] = zs < ze[on] - 0.05; vis = vis.reshape(X.shape)
+        lab, _ = label(vis); vis = lab == lab[len(ys) // 2, len(xs) // 2]
+        cols = np.nonzero(vis.any(0))[0]; i0, i1 = cols[0], cols[-1]; j = int(np.argmin(np.abs(xs))); col = ys[np.nonzero(vis[:, j])[0]]
+        ym = lambda i: float(ys[np.nonzero(vis[:, i])[0]].mean())
+        return dict(eyeball_seen_x_mm=[float(xs[i0]), float(xs[i1])], eyeball_seen_width_mm=float(xs[i1] - xs[i0]),
+                    temporal_end_y_mm=ym(i0 + 2), nasal_end_y_mm=ym(i1 - 2), mrd1_mm=float(col.max()), mrd2_mm=float(-col.min()))
 
     def section_sheet(self, E, G, path):
         """two cuts of the grid through the pupil, the traced eye drawn in: the vertical one from the side and the level

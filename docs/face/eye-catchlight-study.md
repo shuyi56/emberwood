@@ -260,6 +260,36 @@ moving the corner 3.5 mm and the lid 3 to 11 mm drags the nose wall and brow wit
 opening, change only a 2 mm band at the lid edge and the corner's floor, and treat the opening's width and tilt as a
 change for the Face Creator.
 
+### Correction: the wrong face, and a gauge that misread the inner corner (same day)
+
+John: "Your model looks wrong on face creator ... look at the retrospective". Two faults in round 3 above.
+
+1. **Wrong face.** The head traced was the plain Warden from `face-creator.html` (`dump-geo.cjs`, the `nt` mesh). The
+   accepted face is the head after the whole-face solve (docs/clothing-solvers/face-midface-constraints-retrospective.md):
+   `/mnt/project-files/eye-seating/bake/mould_geo_final.json`. Before tracing a face, read the latest retrospective and
+   use the head it names; main's page is not it.
+2. **The gauge.** From the eyeball's centre the lid edge was followed only while it lay near the ball, so the "corner"
+   was where the lids leave the ball, 3.5 mm short of the true inner corner. "21.0 mm wide" and "outer corner 2.2 mm
+   low" for the plain Warden were misreadings and are withdrawn; so is "lid edge 1.4 to 2.6 mm off the eye", which
+   mixed the margin's own thickness with a gap. `Face.gauges` now reports the front view (`front`) and names the
+   radial points for what they are.
+
+The accepted head, measured:
+
+| | accepted head | norm |
+|---|---|---|
+| Corner to corner (the head's build: `openW`, `en`, `ex`) | 26.7 mm | 26.7 +- 1.8 (van den Bosch 1999); 25.1 +- 1.9 (PMC10371930) |
+| Outer corner above the inner | 1.9 mm | 1.9 +- 1.4 (van den Bosch 1999) |
+| Eyeball seen from the front (`front`) | 11.5 mm temple side to 11.7 nose side; the pocket runs on to 15.2 | |
+| Upper edge above the pupil / lower below (`front`) | 4.2 / 5.6 mm | 4.0 +- 0.8 / 5.4 +- 1.0 |
+| Margin thickness on the eye (`lid_standoff.py`) | 2.0 to 2.8, median 2.4 mm | about 2 mm; pass line 2.5 |
+| Same gauge on the plain Warden | 3.4 to 6.5, median 4.5 mm | |
+
+Read: the accepted head's opening needs no change. What it lacks is the inner corner's contents: the pocket is empty
+(no caruncle, plica or tear lake) and shows a few folded ribs (`catchlight-accepted-face.png`). The loft of round 3
+was built on the wrong face and is not to be used; what carries over is the corner's floor (plica as an arc, the
+caruncle as a swell), added into the pocket without moving any skin.
+
 ## 6. Next rounds
 
 
