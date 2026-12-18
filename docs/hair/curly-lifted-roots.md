@@ -390,3 +390,32 @@ not solved (CLAUDE.md, hair grooms rule 2).
   the Warden is longer and fuller than this 300 mm study hair, not in the bangs.
 
 Run: `python3 tools/hair/curly_roots/curtain.py HEAD CREATOR.json.gz SETTLE.pkl OUT`, then `draft.py` for the clay sheet.
+
+### Field-aware cut (John 2026-12-18: "New field aware bang cut is required so you preserve continuity and smoothness with side flow")
+
+The first pass switched hair from the solve to the bang comb at a hard triangle edge and mirrored one side, so the
+bangs and the side hair met with a step. The field-aware cut replaces the switch with a weight field:
+
+- **Weight:** w = 1 inside the triangle, falling to 0 across BLEND_MM = 20 mm outside its edge by Yu 2001's smooth
+  cosine transition (Modeling realistic virtual hairstyles, Eq. 2). BLEND_MM is EXPERIMENTAL, about 3 root spacings.
+  A band centred on the edge thinned the fringe to 27 core lines, so the band sits outside the section.
+- **Direction:** each line is (1 − w)·solved line + w·bang comb, by arc length. Past the bang's end the comb carries on
+  along the solved shape, so a part-bang line flows on into the side hair.
+- **Target:** the creator strand is read as a continuous field. The root's position across the section picks a
+  fractional rank, which blends the two neighbouring strands.
+- **Cut:** the length grades from the bang's to the solved length with the same w (Ogle School step 4, point-cut
+  shortest to longest to blend into the surrounding hair).
+- **No mirror:** each side combs its own roots to the creator's strands on that side.
+
+The gauge compares lines with their 6 nearest roots on the same side of the part. It reports how much farther apart
+they are at 30/60/90 mm than at the root, and the jump in cut length (median / p95, mm):
+
+| cut | spread 30 | spread 60 | spread 90 | length jump |
+| --- | --- | --- | --- | --- |
+| untouched solve | 1.4 / 6.9 | 2.2 / 11.0 | 2.4 / 13.2 | 0 / 0 |
+| hard section | 1.9 / 31.7 | 3.1 / 42.5 | 6.3 / 45.6 | 16 / 171 |
+| field, band centred | 2.2 / 22.7 | 3.3 / 28.8 | 3.9 / 33.1 | 26 / 95 |
+| field, band outside (kept) | 2.7 / 19.9 | 3.1 / 34.7 | 4.0 / 39.4 | 24 / 80 |
+
+Some spread is the style itself: a curtain opens away from the side hair. The tail against the untouched solve is
+the part of the cut that still breaks the flow.

@@ -20,7 +20,7 @@ end between the cheekbone and the jaw (128 to 204 mm long).
     begins).
   - OFF THE SKIN: every node is kept CLEAR_MM off the head and body (the study's body field).
 
-    python3 tools/hair/curly_roots/curtain.py HEAD.json.gz CREATOR/wavyFull.json.gz SETTLE.pkl OUT
+    python3 tools/hair/curly_roots/curtain.py HEAD.json.gz CREATOR/wavyFull.json.gz SETTLE.pkl OUT [BLEND_MM]
 Writes OUT/settle-curtain.pkl (the study's (X, report) form, nan past a cut hair's end), OUT/fibres.npz (for
 creator_truth.py --fibres) and OUT/curtain.json.
 """
@@ -43,6 +43,8 @@ import standard_profile as SP  # noqa: E402
 MM = SF.MM
 SECTION_DEPTH_MM = 60.0     # the creator's bang section depth (CLAUDE.md, hair grooms, point 4)
 SECTION_HALF_MM = 45.0      # EXPERIMENTAL: the triangle's half width at the hairline, about to the recessions
+BLEND_MM = 20.0            # EXPERIMENTAL: width of the cosine band at the section's edge, about 3 root spacings of
+                            # the 1061-line solve (7.5 mm); 0 gives the old hard triangle
 JOIN_MM = 18.0              # TOOL: how far out a hair joins its creator strand
 CLEAR_MM = 1.0              # standard_profile: no node nearer the skin than this
 BANG_LOCK = -1              # the creator export's lock id for the curtain bangs (rangerBangs)
@@ -86,8 +88,112 @@ def comb(root, d0, C, step):
     return np.vstack([H[:-1], C[j:]])
 
 
+def section_weight(P, trichion):
+    """The field-aware cut's weight (John 2026-12-18: "New field aware bang cut is required so you preserve continuity
+    and smoothness with side flow"). 1 deep in the triangle, 0 outside it, and between them Yu 2001's smooth cosine
+    transition (Modeling realistic virtual hairstyles, Eq. 2) across BLEND_MM outside the triangle's edge (the whole
+    section stays bang; the band reaches into the side hair, as the blending point-cut does), so a
+    root's share of the bang comb falls off with its distance from the section instead of switching at a line.
+    Returns (w, u): u in [0, 1] is how far out across the section the root sits (0 on the part, 1 at the edge), which
+    picks its creator strand."""
+    import study as RP
+    x, y = RP.chart(P)
+    _, yt = RP.chart(trichion[None])
+    back = y - yt[0]
+    H, D = SECTION_HALF_MM, SECTION_DEPTH_MM
+    edge = (np.abs(x) - H * (1 - back / D)) / np.hypot(1.0, H / D)     # signed distance to the slanted edges (mm)
+    d = np.maximum(edge, back - D)                                       # and to the apex behind
+    low = P[:, 2] < trichion[2] - 0.08                                   # below the temples: never part of the fringe
+    if BLEND_MM <= 0:
+        w = (d <= 0).astype(float)
+    else:
+        t = np.clip(d / BLEND_MM, 0, 1)
+        w = 0.5 * (1 + np.cos(np.pi * t))
+    w[low] = 0
+    u = np.clip(np.abs(x) / np.maximum(H * np.clip(1 - back / D, 0.15, 1), 1e-6), 0, 1)
+    return w, u
+
+
+def strand_at(Cs, u, n=120):
+    """The creator's bang field at u (0 innermost strand, 1 outermost): the two neighbouring strands by rank,
+    resampled to the same arc fractions and blended linearly, so neighbouring roots get neighbouring targets."""
+    f = u * (len(Cs) - 1); a = int(np.floor(f)); b = min(a + 1, len(Cs) - 1); t = f - a
+
+    def frac(c):
+        L = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]
+        q = np.linspace(0, L[-1], n)
+        return np.stack([np.interp(q, L, c[:, k]) for k in range(3)], 1)
+    return (1 - t) * frac(Cs[a]) + t * frac(Cs[b])
+
+
+def arc(p):
+    return np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+
+
+def at_s(p, s):
+    L = arc(p)
+    return np.stack([np.interp(s, L, p[:, k]) for k in range(3)], 1)
+
+
+def blend_line(S, B, w, step):
+    """A root's line: its solved line S (the side flow) and its bang comb B, mixed by arc length with weight w.
+    The cut length grades from the bang's to the solved length with the same w (Ogle School step 4: point-cut from
+    shortest to longest to blend the bangs into the surrounding hair). Past the bang's own end B goes on along S's
+    shape from there, so a partly-bang line flows on into the side hair instead of stopping."""
+    Lb, Ls = arc(B)[-1], arc(S)[-1]
+    Lc = w * Lb + (1 - w) * Ls
+    s = np.arange(0, Lc + 1e-9, step)
+    Sb = at_s(S, s)
+    Bs = at_s(B, np.minimum(s, Lb))
+    past = s > Lb
+    if past.any():
+        Bs[past] = B[-1] + Sb[past] - at_s(S, np.array([Lb]))[0]
+    return (1 - w) * Sb + w * Bs
+
+
+def gauges(lines, roots, w_any, mm=MM):
+    """Continuity with the side flow: for each line touched by the cut and each of its 6 nearest roots, how far the
+    two lines (same side of the part) move apart at 30, 60 and 90 mm out beyond their root spacing (mm), and the jump in cut length between
+    them (mm). Reported as median and p95; a hard section edge shows as a long tail."""
+    from scipy.spatial import cKDTree
+    tr = cKDTree(roots); dd, nb = tr.query(roots, 7)
+    spread = {30: [], 60: [], 90: []}; dl = []
+    L = np.array([arc(l)[-1] for l in lines])
+    for i in np.where(w_any)[0]:
+        for j, r in zip(nb[i, 1:], dd[i, 1:]):
+            if np.sign(roots[i, 0]) != np.sign(roots[j, 0]):
+                continue                                 # across the part the two sides are meant to split
+            dl.append(abs(L[i] - L[j]) / mm)
+            for s in spread:
+                if L[i] > s * mm and L[j] > s * mm:
+                    a = at_s(lines[i], np.array([s * mm]))[0]; b = at_s(lines[j], np.array([s * mm]))[0]
+                    spread[s].append((np.linalg.norm(a - b) - r) / mm)
+    q = lambda v: [round(float(np.median(v)), 1), round(float(np.percentile(v, 95)), 1)] if len(v) else None
+    return dict(spread_mm={str(k): q(v) for k, v in spread.items()}, length_jump_mm=q(dl), pairs=len(dl))
+
+
+def crown_bare(lines, sdf, roots, w_any, cell_mm=3.0):
+    """Bare scalp over the cut: the chart cells (cell_mm) under the section and its band that hold a root but no hair
+    node within 0 to 15 mm of the skin (the natural lift stands 9 to 10 mm) from any line except at its own first 8 mm. A pulled-forward section that leaves
+    the part open shows as bare cells."""
+    import study as RP
+    pts = []
+    for l in lines:
+        s = arc(l); pts.append(l[s > 8 * MM])
+    P = np.concatenate(pts)
+    dd, _ = HR._sample(sdf, P)
+    P = P[(dd > 0) & (dd < 15 * MM)]
+    x, y = RP.chart(P); rx, ry = RP.chart(roots[w_any])
+    have = set(zip(np.floor(x / cell_mm).astype(int), np.floor(y / cell_mm).astype(int)))
+    need = set(zip(np.floor(rx / cell_mm).astype(int), np.floor(ry / cell_mm).astype(int)))
+    return dict(cells=len(need), bare=len(need - have))
+
+
 def main():
+    global BLEND_MM
     head, style, settle, out = sys.argv[1:5]
+    if len(sys.argv) > 5:
+        BLEND_MM = float(sys.argv[5])
     os.makedirs(out, exist_ok=True)
     import study as RP
     X, rep = pickle.load(open(settle, 'rb'))
@@ -96,45 +202,40 @@ def main():
     F = SF.build(surf)
     tri = F['landmarks']['trichion']
     roots = X[:, 0]
-    sec = in_section(roots, tri)
     step = np.linalg.norm(X[0, 1] - X[0, 0])
-    side = SP.SET_SYMMETRIC_SIDE
-    keep = np.where(sec & (np.sign(roots[:, 0]) == side))[0]
-    # the creator's strands on the kept side, ranked from the part outward by where they end
-    Cs = [resample(c, step) for c in creator_bangs(style)]
-    Cs = [c for c in Cs if np.sign(c[-1, 0]) == side]
-    Cs.sort(key=lambda c: abs(c[-1, 0]))
-    order = keep[np.argsort(np.abs(roots[keep, 0]))]
-    lines = []
-    for r, i in enumerate(order):
-        c = Cs[int(round(r * (len(Cs) - 1) / max(len(order) - 1, 1)))]
-        d0 = X[i, 1] - X[i, 0]; d0 /= np.linalg.norm(d0)
-        lines.append(comb(roots[i], d0, c, step))
-    lines = SP.symmetric_set(lines, side)
-    # off the skin: the study's body field
+    w, u = section_weight(roots, tri)
+    touched = w > 1e-3
+    bangs = [resample(c, step) for c in creator_bangs(style)]
     sdf = RP.stage_sdf(head)
-    for k, l in enumerate(lines):
+    lines = [X[i] for i in range(S)]
+    for side in (-1, 1):
+        # each side combs its own roots to the creator's strands on that side (no mirror: a mirrored set would meet
+        # the other side's own solved flow with a step at the band's outer edge)
+        Cs = sorted([c for c in bangs if np.sign(c[-1, 0]) == side], key=lambda c: abs(c[-1, 0]))
+        for i in np.where(touched & (np.sign(roots[:, 0]) == side))[0]:
+            d0 = X[i, 1] - X[i, 0]; d0 /= np.linalg.norm(d0)
+            B = comb(roots[i], d0, strand_at(Cs, u[i]), step)
+            lines[i] = blend_line(X[i], B, w[i], step)
+    for i in np.where(touched)[0]:
+        l = lines[i]
         for _ in range(3):
             dd, g = HR._sample(sdf, l)
             g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
             push = np.maximum(CLEAR_MM * MM - dd, 0.0); push[0] = 0
             l = l + g * push[:, None]
-        lines[k] = l
-    # the new head of hair: the settle without the section, then the bangs (nan past each one's cut)
-    rest = X[~sec]
-    M = max(N, max(len(l) for l in lines))
-    out_X = np.full((len(rest) + len(lines), M, 3), np.nan)
-    out_X[:len(rest), :N] = rest
+        lines[i] = l
+    M = max(len(l) for l in lines)
+    out_X = np.full((S, M, 3), np.nan)
     for k, l in enumerate(lines):
-        out_X[len(rest) + k, :len(l)] = l
-    lens = np.array([np.linalg.norm(np.diff(l, axis=0), axis=1).sum() / MM for l in lines])
-    info = dict(section_roots=int(sec.sum()), kept_half=int(len(keep)), bang_lines=len(lines),
-                creator_strands_used=len(Cs), length_mm=np.percentile(lens, [5, 50, 95]).round(0).tolist(),
-                tip_z_hh=np.percentile([l[-1, 2] for l in lines], [5, 50, 95]).round(3).tolist(),
+        out_X[k, :len(l)] = l
+    lens = np.array([arc(lines[i])[-1] / MM for i in np.where(w > 0.5)[0]])
+    info = dict(mode='field', blend_mm=BLEND_MM, touched=int(touched.sum()), bang_core=int((w > 0.99).sum()),
+                length_mm_core=np.percentile(lens, [5, 50, 95]).round(0).tolist(),
+                continuity=gauges(lines, roots, touched), bare=crown_bare(lines, sdf, roots, touched),
                 section=dict(depth_mm=SECTION_DEPTH_MM, half_width_mm=SECTION_HALF_MM))
     pickle.dump((out_X, dict(rep, curtain=info)), open(os.path.join(out, 'settle-curtain.pkl'), 'wb'))
     np.savez_compressed(os.path.join(out, 'fibres.npz'), paths=out_X.astype(np.float32),
-                        hairs=np.full(len(out_X), TOTAL_HAIRS / S, np.float32))
+                        hairs=np.full(S, TOTAL_HAIRS / S, np.float32))
     json.dump(info, open(os.path.join(out, 'curtain.json'), 'w'), indent=1)
     print(json.dumps(info))
 
