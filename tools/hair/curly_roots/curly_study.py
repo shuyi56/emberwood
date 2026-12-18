@@ -70,6 +70,28 @@ CURLS_SRC = {
     'ringlet': 'SOURCED R: curve diameter 10 mm, the curl meter boundary of types VI/VII (De La Mettrie 2007); '
                'i EXPERIMENTAL (4C hair shrinks over 70%: i under 0.3, blog-level, not used)',
 }
+# Slight waves (John 2026-12-18: "too much curly, slight wavy hair"): the Face Creator's own wave as ground truth
+# (main.js wavyMass, as tools/hair/wavy_flow.py reads it: an elliptical helix 0.034 HH out and 0.040 HH sideways, mean
+# radius 8.1 mm; wavelength 0.5 + 0.08 x section HH = 110 to 180 mm, 140 mm used here; grown in by depth from z 0.30 to
+# -0.05 HH; the last inch straight, END_STRAIGHT_MM), and a slighter one at half its height (EXPERIMENTAL).
+# A wave this loose is far past Miller et al.'s helical length (1.5 Lb^3 kappa^2 = 29 mm for the creator's), so
+# gravity would pull it out: the rest wave is preloaded by 1 + h / (Lb^3 k^2), h the hair hanging below (wavy_flow's
+# small-amplitude Kirchhoff rod result, checked there against a free rod to 0.2 mm).
+WAVES = {'creator_wave': (0.5 * (0.034 + 0.040) / MM, 140.0), 'slight_wave': (0.25 * (0.034 + 0.040) / MM, 140.0)}
+WAVE_Z = (0.30, -0.05)              # SOURCED (creator wavyMass): the wave grows in over this depth (HH)
+WAVE_END_MM = 25.0                  # wavy_flow END_STRAIGHT_MM (stylists leave about an inch)
+WAVE_LENGTH_MM = 300.0              # STYLE: past the shoulder, so the creator's wave (from jaw level) is on the hair
+for _k, (_r, _p) in WAVES.items():
+    CURLS[_k] = (_r, _p / math.sqrt((2 * math.pi * _r) ** 2 + _p * _p))
+    CURLS_SRC[_k] = 'SOURCED (creator wavyMass) amplitude and wavelength' if _k == 'creator_wave' else \
+        'EXPERIMENTAL: half the creator wave height, same wavelength'
+CASES_WAVE = [(l, w) for w in WAVES for l in ('natural', 'off_base', 'half_off', 'on_base')]
+
+
+def length_of(curl):
+    return WAVE_LENGTH_MM if curl in WAVES else LENGTH_MM
+
+
 LIFTS = {'natural': None, 'off_base': 45.0, 'half_off': 90.0, 'on_base': 135.0}   # deg off the tangent plane
 CASES_QUICK = [('natural', 'straight'), ('natural', 'curly'), ('half_off', 'curly')]
 
@@ -134,12 +156,20 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0)
     hand = np.where(SC.unit_hash(seed_keys, 21) < 0.5, -1.0, 1.0)         # EXPERIMENTAL: either hand, half each
     phase = 2 * np.pi * SC.unit_hash(seed_keys, 22)                       # ringlets curl out of step with each other
 
+    Lh = length_of(curl)
+
     def rest(s):
+        if curl in WAVES:
+            z = P[:, 2:3] * MM - s * MM                                  # (the depth the hair reaches, hanging)
+            grow = SF.sm(WAVE_Z[0], WAVE_Z[1], z) * SF.sm(Lh, Lh - WAVE_END_MM, s)
+            k = 2 * math.pi / WAVES[curl][1]
+            pre = 1.0 + np.maximum(Lh - s, 0.0) / (TR.EI_HAIR / TR.W_HAIR * k * k)
+            return kap * grow * pre, hand * tau, phase
         grow = np.clip(s / CURL_FROM_MM, 0, 1); grow = grow * grow * (3 - 2 * grow)
         return kap * grow, hand * tau, phase
     rad = np.full(n, max(math.sqrt(hairs_each * HR.HAIR_AREA_MM2 / (math.pi * PACKING)), envelope * Rc))
     t0 = time.time()
-    out = TR.solve(P, fr, np.full(n, LENGTH_MM), np.full(n, float(hairs_each)), rad, head=head_fn(sdf), rest=rest,
+    out = TR.solve(P, fr, np.full(n, Lh), np.full(n, float(hairs_each)), rad, head=head_fn(sdf), rest=rest,
                    log=lambda m: print('   ', m, file=sys.stderr))
     rep = dict(out['report'], seconds=round(time.time() - t0, 1), seg_mm=round(TR.SEG_MM, 2), kappa=kap, tau=tau,
                pitch_mm=pitch, lock_radius_mm=float(rad[0]))
@@ -171,6 +201,7 @@ def gauges(X, R, sel, sdf, curl, rep):
     Xm, Am = X / MM, A / MM
     S, N, _ = X.shape
     s = np.arange(N) * seg
+    LEN = length_of(curl)
     out = {}
     # height of the axis off the skin at 10 / 20 / 40 mm along the hair, for roots on top of the head
     d = HR._sample(sdf, A.reshape(-1, 3))[0].reshape(S, N) / MM
@@ -182,20 +213,27 @@ def gauges(X, R, sel, sdf, curl, rep):
     r = np.linalg.norm(Xm - Am, axis=2)
     q = {}
     for lo_, hi_ in ((0.05, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 0.95)):
-        m = (s >= lo_ * LENGTH_MM) & (s < hi_ * LENGTH_MM)
+        m = (s >= lo_ * LEN) & (s < hi_ * LEN)
         q['%d-%d%%' % (lo_ * 100, hi_ * 100)] = round(float(np.median(r[:, m])), 2)
     out['curl_radius_mm_by_quarter'] = q
+    # (the running mean is exact only where its window lies wholly on the hair: half a turn in from each end. Waves are
+    # gauged there, past the creator's onset depth, against the rest height)
+    if Rc > 0:
+        hw = 0.5 * turn
+        ok = (s >= hw) & (s <= s[-1] - hw)
+        lower = ok & (s >= 0.5 * LEN)
+        out['wave_height_mm_lower_half'] = round(float(np.median(r[:, lower])), 2) if lower.any() else -1.0
     out['curl_radius_rest_mm'] = Rc                              # (a helix is R from its axis everywhere)
     # the settle: tip drop below the root, hang ratio (root to tip straight distance over the length: 1 - shrinkage)
     out['tip_drop_mm_median'] = round(float(np.median((X[:, 0, 2] - X[:, -1, 2]) / MM)), 1)
-    out['hang_ratio_median'] = round(float(np.median(np.linalg.norm(Xm[:, -1] - Xm[:, 0], axis=1) / LENGTH_MM)), 3)
+    out['hang_ratio_median'] = round(float(np.median(np.linalg.norm(Xm[:, -1] - Xm[:, 0], axis=1) / LEN)), 3)
     # volume: silhouette area of the hair outside the head, front and side (2 mm pixels, each node a disc of the
     # lock's radius); and the hair's width at chin height (front view)
     out.update(silhouettes(Xm, rep['lock_radius_mm'], sdf))
     # crossings: neighbouring roots (within 1.6 x the guide spacing) whose order across the fall swaps root to tip
     out['order_swaps_share'] = round(order_swaps(X, R['P'][sel], R['N'][sel]), 3)
     # the part: how many top guides end their first 60 mm on the other side of the midline, and the open part width
-    out.update(part_gauge(Xm, R['P'][sel] / MM, rep['lock_radius_mm']))
+    out.update(part_gauge(Xm, R['P'][sel] / MM, rep['lock_radius_mm'], LEN))
     out['miller_helix_mm'] = round(miller_helix_mm(kap, 1.0), 0) if kap else 0.0
     return out
 
@@ -260,13 +298,13 @@ def order_swaps(X, P, N):
 RP_ROOTS_N = []
 
 
-def part_gauge(Xm, Pm, rad):
+def part_gauge(Xm, Pm, rad, length=LENGTH_MM):
     """The centre part between the front hairline and the crown (chart y -120..0 mm). crossing: share of guides rooted
     within 25 mm of the part whose first 60 mm reach the other side of the midline (x = 0) by more than a lock radius.
     open_mm: the median width of the bare band at the part, seen from above, in the part's zone."""
     x, y = RP.chart(Pm * MM)
     zone = (y > -120) & (y < 0) & (np.abs(x) < 25)
-    k60 = Xm.shape[1] * 60 // int(LENGTH_MM)
+    k60 = max(1, int(round((Xm.shape[1] - 1) * 60.0 / length)))
     if zone.any():
         sgn = np.sign(Pm[zone, 0])
         reach = (Xm[zone, :k60, 0] * -sgn[:, None]).max(1)
@@ -386,7 +424,7 @@ def draw_cases(res, out, Pall):
             key = {'front': X[:, 0, 1], 'back': -X[:, 0, 1], 'side': -X[:, 0, 0]}[vn]
             for k in np.argsort(key):
                 ax.plot(fl * X[k, :, a], X[k, :, b], lw=0.5, color=plt.cm.twilight((X[k, 0, 0] / 219 + 0.5) % 1.0))
-            ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([]); ax.set_xlim(-170, 170); ax.set_ylim(-40, 260)
+            ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([]); ax.set_xlim(-170, 170); ax.set_ylim(-130, 260)
             if r == 0:
                 ax.set_title(vn)
         axs[r, 0].set_ylabel(nm.replace('|', '\n'), fontsize=10)
@@ -429,6 +467,7 @@ def main():
     ap.add_argument('--K', type=int, default=128)
     ap.add_argument('--cases', default=None, help='lift:curl,lift:curl (default: the full sweep, or the quick set)')
     ap.add_argument('--iters', type=int, default=ITERS, help='rod iterations (the noise-floor check runs a second count)')
+    ap.add_argument('--waves', action='store_true', help='the slight-wave sweep (creator wave and half of it)')
     ap.add_argument('--envelope', type=float, default=GUIDE_ENVELOPE)
     ap.add_argument('--full-check', default=None, help='lift:curl to hang on every root and compare with the guides')
     a = ap.parse_args()
@@ -454,6 +493,8 @@ def main():
         cases = [tuple(c.split(':')) for c in a.cases.split(',')]
     elif a.quick:
         cases = CASES_QUICK
+    elif a.waves:
+        cases = CASES_WAVE
     else:
         cases = [(l, c) for c in CURLS for l in LIFTS]
     draw_field(R, {nm: root_frames(R, LIFTS[nm]) for nm in LIFTS}, os.path.join(a.out, 'field.png'))

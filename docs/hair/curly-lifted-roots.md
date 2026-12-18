@@ -172,6 +172,63 @@ error is no better, though, because it inherits the guides' 18 mm.
 - The curl indices and the 10 mm curly radius are EXPERIMENTAL. The 5 mm ringlet radius and the 24 mm wave are
   sourced.
 
+## 6. Slight waves instead of curls (John 2026-12-18: "That's too much curly, slight wavy hair")
+
+The curls were swapped for the Face Creator's own wave as ground truth (main.js `wavyMass`, as `wavy_flow.py` reads it):
+
+- **Wave shape:** an elliptical helix 0.034 by 0.040 HH, mean height 8.1 mm, with a wavelength of 110 to 180 mm (140 mm
+  used here).
+- **Where it starts:** it grows in by depth from z 0.30 down to −0.05 HH (jaw level). The last inch is left straight.
+- **A slighter wave** at half the creator's height is also tested (EXPERIMENTAL).
+- **Hair length:** 300 mm (STYLE). On 200 mm hair the creator's wave barely starts, because it begins at jaw level.
+
+A wave this loose straightens under its own weight: Miller's helical length is only 29 mm. So the rest wave is
+preloaded by 1 + h / (Lb³ k²), as `wavy_flow` does (h is the hair hanging below the point, k the wavenumber).
+Figures: `wave_grid.png`, `wave_full_vs_guides.png`, `settle-waves.png`, `study-waves.json`.
+
+### Sweep (128 guides, about 37 s a case)
+
+| Lift, wave | Root height at 10 / 20 / 40 mm | Wave height kept (rest) | Hang ratio | Area front / side, cm² | Order swaps | Part open, mm / crossing |
+| --- | --- | --- | --- | --- | --- | --- |
+| natural, creator | 0.4 / −0.2 / −0.1 | 5.6 (8.1) | 0.96 | 224 / 254 | 0.19 | 29.7 / 0 |
+| off base, creator | 1.2 / 0.5 / 0.4 | 5.6 | 0.96 | 242 / 272 | 0.29 | 29.5 / 0 |
+| half off, creator | 8.1 / 6.7 / 6.0 | 5.6 | 0.93 | 324 / 373 | 0.20 | 0.2 / 0.05 |
+| on base, creator | 3.5 / 2.5 / 1.5 | 5.6 | 0.89 | 370 / 374 | 0.57 | 0 / 0.91 |
+| natural, slight | 0.5 / −0.2 / −0.3 | 3.1 (4.1) | 0.98 | 237 / 249 | 0.16 | 29.7 / 0 |
+| half off, slight | 7.7 / 6.7 / 5.2 | 3.1 | 0.95 | 332 / 365 | 0.10 | 0.7 / 0.05 |
+
+Wave height is the median distance from the wave's axis over the lower half of the hair. That range includes the
+grow-in, so the full rest height is not reached there.
+
+- **A slight wave doesn't move the roots.** Lift sets root height, volume and the part exactly as it does for
+  straight hair. The wave keeps about 70% of its rest height in the lower half at every lift.
+- **On base (135°) sends the top hair across the part** (91% of the roots beside it cross) and lies lower than half
+  off. For a lifted look that keeps a part, half off base is the setting.
+- A wave adds almost no crossing (0.10 to 0.20, the same as straight) and barely shortens the hair (hang ratio 0.93 to
+  0.98).
+
+### Guides against the full solve (1,061 hairs, 317 s each)
+
+| | Natural lift | 90° lift |
+| --- | --- | --- |
+| Root height at 10 / 40 mm, full | 9.4 / 10.1 | 28.4 / 31.8 |
+| Root height at 10 / 40 mm, 128 guides | 0.4 / −0.1 | 8.1 / 6.0 |
+| Wave height, full / guides | 5.8 / 5.6 | 5.8 / 5.6 |
+| Guides vs full, axis mean / p95 | 8.9 / 17.5 mm | 32.0 / 53.2 mm |
+| Filled head, naive per-node fill (axis mean) | 8.8 mm | 29.5 mm |
+| Filled head, axis plus regrown wave (axis mean) | 12.9 mm | 30.9 mm |
+| Area front, full / guides | 366 / 224 cm² | 538 / 324 cm² |
+
+**This sharpens the section 3 diagnosis.** The guides get the wave itself right (5.6 against 5.8 mm). What they miss
+is the hair's own stack under the roots, and that gap grows with the lift: 9 mm at natural lift and 32 mm at 90°. In
+the full solve, 90° roots hold each other up 30 mm off the scalp. That matches `standard-profile.md`'s half-off-base
+target (T = 25.6 mm, 22 mm at 20 mm along) without any set. On their own, the guides fall to 6 to 8 mm.
+
+So the missing piece is not curl-specific. **Any lifted root needs the hair under it.** Section 4's step 2 stands:
+hang the guides on a fill field of the hair they stand for (`hang_rods`' fill and `under`, which `standard_profile`
+already uses). For slight waves the naive per-node fill is the better of the two fills (8.8 against 12.9 mm), because
+a slight wave averaged out of phase loses little.
+
 ## Stages and timings
 
 | Stage | First run | Cached |
