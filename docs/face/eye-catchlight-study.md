@@ -102,6 +102,26 @@ film's mirror along the upper cornea, and from the temple the window's image run
 4. Speckle along the margins on the white: the lids' mirror image stepped at 0.3 mm.
 5. No lashes, no meniscus, no scatter in the skin.
 
+### Corners rounded (same day)
+
+The two lids' depths are joined by a fillet (a smooth maximum of reach k), k solved per corner to the creator's corner
+radii, and the planes' hinge points moved out until the rounded tips sit on the measured corners. The margin thins to
+a fifth within 3 mm of a corner (`docs/faces/eye-shape.md`, section 4). The mirror and shadow rays step 0.15 mm.
+
+| Gauge | Tight band | With the fillet | Target |
+| --- | --- | --- | --- |
+| Outer corner's radius | 0 (a point) | 0.40 mm | 0.4 |
+| Inner corner's radius | 0 (a point) | 0.65 mm at the reach's cap (7 mm) | 1.0 |
+| Fissure width | 27.5 | 27.49 | 27.5 |
+| Upper peak, lateral of the pupil | 1.67 mm | 1.33 mm | 0.25 +/- 0.73 |
+| Wrong-way bend, upper / lower | 2 % / 2 % | 2 % / 2 % | 0 |
+
+Read: the outer corner is solved. The inner corner cannot reach 1 mm by a fillet alone: the wedge between the lids is
+too narrow there, and a longer reach starts to move the margins over the pupil (at 9 mm the solve ran away). The U has
+to come from what the lids wrap, the caruncle, and from the margin's stiffness. Faults seen in the render: past the
+inner corner the lids flare out into a snout (the hinge point now sits 3 mm beyond the corner), a dimple at the outer
+corner, and the nose-side margin reads as a flat shelf. `lid-support-before-after.png` shows the two beds side by side.
+
 ## 6. Next rounds
 
 
