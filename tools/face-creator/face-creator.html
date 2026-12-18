@@ -3964,6 +3964,7 @@ function sAdd(a, b, k) { return [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] *
 function growLashStrands(geo, S, EF, out) {
   if (!EF.length) return;
   var MM = BLENDER_HEAD.scale, pa = geo.attributes.position.array, r = rng(P.seed * 613 + 17), stats = [];
+  window.__menisci = [];      // (the tear meniscus along each lid margin: built below, drawn by buildStrands)
   var marg = new Float32Array(pa.length);
   var lin = new Float32Array(pa.length / 3 * 4), na = geo.attributes.normal ? geo.attributes.normal.array : null, lt = hex(P.linerTone || '#140d0e'), ltl = [strandLin(lt)[0], strandLin(lt)[1], strandLin(lt)[2]];      // (the liner on the lid's own skin: apply-strands.py)      // (the margin's own coordinates for the skin shader: across 0..1, along in mm, lower lid 1)
   EF.forEach(function (E) {
@@ -3972,6 +3973,23 @@ function growLashStrands(geo, S, EF, out) {
       var top = pair[0], path = pair[1]; if (path.length < 4) return;
       var sAcc = [0]; for (var q = 1; q < path.length; q++) { var a0 = path[q - 1].lash, a1 = path[q].lash; sAcc.push(sAcc[q - 1] + Math.hypot(a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2])); }
       var SL = sAcc[sAcc.length - 1]; if (SL <= 0) return;
+      // (the tear meniscus: the water held between the lid margin and the ball, a concave fillet along the whole wet line.
+      // Height up the margin and depth onto the ball from the measured lower meniscus, 0.22 to 0.32 mm high and 0.19 to
+      // 0.22 mm deep (Uchida 2007, Fukuda 2013, Bandlitz 2014, table in PMC6583345; docs/face/eye-catchlight-study.md);
+      // the upper one smaller (EXPERIMENTAL: 0.2 and 0.15, no measured value found). The profile is the patent's
+      // construction (US 20140210815): a line on the lid, a line on the ball, a fillet curving into the corner between)
+      (function () {
+        var hM = (top ? 0.2 : 0.27) * MM, dM = (top ? 0.15 : 0.2) * MM, K = 6, rows = [];
+        path.forEach(function (p, j) {
+          var Cb = sAdd(E.c, p.dn, E.radius(p.dn)), fw = sNorm(sAdd([0, 0, 1], p.dn, -p.dn[2])), A = sAdd(p.w, p.out, hM);
+          var Bp = sAdd(Cb, fw, dM), bd = sNorm([Bp[0] - E.c[0], Bp[1] - E.c[1], Bp[2] - E.c[2]]); Bp = sAdd(E.c, bd, E.radius(bd) + 0.01 * MM);
+          var fade = Math.min(1, Math.min(j, path.length - 1 - j) / 6), row = [];
+          for (var k = 0; k <= K; k++) { var t = k / K, a0 = (1 - t) * (1 - t), a1 = 2 * t * (1 - t), a2 = t * t;
+            var C2 = sAdd(Cb, p.dn, 0.01 * MM); row.push([a0 * A[0] + a1 * C2[0] + a2 * Bp[0], a0 * A[1] + a1 * C2[1] + a2 * Bp[1], a0 * A[2] + a1 * C2[2] + a2 * Bp[2]].map(function (x, c) { return x + (Cb[c] - x) * (1 - fade); })); }
+          rows.push(row);
+        });
+        window.__menisci.push({ rows: rows, top: top });
+      })();
       var ws = path.map(function (p) { return p.width / MM; }).sort(function (a, b) { return a - b; });
       stats.push({ side: sx, top: top, bins: path.length, length_mm: +(SL / MM).toFixed(1), margin_mm_median: +ws[ws.length >> 1].toFixed(2), margin_mm_max: +ws[ws.length - 1].toFixed(2) });
       function at(s) { var j = 1; while (j < sAcc.length - 1 && sAcc[j] < s) j++; var f = Math.max(0, Math.min(1, (s - sAcc[j - 1]) / Math.max(1e-9, sAcc[j] - sAcc[j - 1]))), a = path[j - 1], b = path[j];
@@ -4152,6 +4170,17 @@ function buildStrands() {
     STRAND_U.uGround.value.set(hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b).multiplyScalar(hemi.intensity);
   };
   scene.add(m); STRANDS.mesh = m; STRANDS.count = list.length;
+  if (STRANDS.tear) { scene.remove(STRANDS.tear); STRANDS.tear.geometry.dispose(); STRANDS.tear = null; }
+  if (window.__menisci && window.__menisci.length) {      // (the tear menisci: clear water, a mirror with a little sheen, n 1.336)
+    var tp = [], ti = [];
+    window.__menisci.forEach(function (M) { var R = M.rows, K = R[0].length, b0 = tp.length / 3;
+      R.forEach(function (row) { row.forEach(function (q) { tp.push(q[0], q[1], q[2]); }); });
+      for (var j = 0; j < R.length - 1; j++) { var q0 = R[j][0], q1 = R[j + 1][0], q2 = R[j][K - 1], q3 = R[j + 1][K - 1]; if (Math.hypot(q0[0] - q1[0], q0[1] - q1[1], q0[2] - q1[2]) > 0.8 * BLENDER_HEAD.scale || Math.hypot(q2[0] - q3[0], q2[1] - q3[1], q2[2] - q3[2]) > 0.8 * BLENDER_HEAD.scale) continue;      /* (no quad across a jump in the wet line: at the corners the bins skip) */
+      for (var k = 0; k < K - 1; k++) { var i0 = b0 + j * K + k; ti.push(i0, i0 + K, i0 + 1, i0 + 1, i0 + K, i0 + K + 1); } } });
+    var tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.setIndex(ti); tg.computeVertexNormals();
+    var tm = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, ior: 1.336, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+    var tmesh = new THREE.Mesh(tg, tm); tmesh.renderOrder = 4; scene.add(tmesh); STRANDS.tear = tmesh;
+  }
   window.__strandPts = list.map(function (h) { return { k: h.kind, p: h.pts }; });
   window.__strands = { n: list.length, lash: list.filter(function (h) { return !h.kind; }).length, brow: list.filter(function (h) { return h.kind; }).length };
 }
