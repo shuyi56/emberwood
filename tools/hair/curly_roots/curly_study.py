@@ -48,6 +48,7 @@ import tail_lock_rods as TR  # noqa: E402
 import study as RP  # noqa: E402  (root_patterns/study.py)
 
 MM = SF.MM
+PATTERN = 'straight'                 # the root pattern the roots are combed by (--pattern)
 LENGTH_MM = RP.LENGTH_MM            # 200 mm, as the root-pattern study (STYLE)
 PACKING = 0.165                     # standard_profile: hair volume share in a packed lock (rod solve of the natural part)
 CLEAR_MM = 1.0                      # standard_profile: no node nearer the skin than this
@@ -126,7 +127,7 @@ def root_frames(R, lift_deg):
     """Each root's clamped frame (columns d1, d2, t) in mm. t leaves at lift_deg off the tangent plane toward the comb
     direction (natural: the follicle's own exit angle). Past 90 deg it leans back over its base (on base)."""
     P, N = R['P'], R['N']
-    pat = RP.PATTERNS['straight']
+    pat = RP.PATTERNS[PATTERN]
     g = RP.growth(P, N, pat)
     h, _ = RP.comb(P, N, pat, g)
     h = h - (h * N).sum(1, keepdims=True) * N
@@ -523,11 +524,13 @@ def main():
     ap.add_argument('--fill-profile', action='store_true', help='the fill rest follows the length (fill_field.py)')
     ap.add_argument('--fill', type=float, default=0.0, help='fill field strength K (fill_field.py); 0 off')
     ap.add_argument('--envelope', type=float, default=GUIDE_ENVELOPE)
+    ap.add_argument('--pattern', default='straight', help='root pattern for the root frames (root_patterns PATTERNS)')
     ap.add_argument('--full-check', default=None, help='lift:curl to hang on every root and compare with the guides')
     a = ap.parse_args()
     ITERS = a.iters
-    global FILL_PROFILE
+    global FILL_PROFILE, PATTERN
     FILL_PROFILE = a.fill_profile
+    PATTERN = a.pattern
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     t0 = time.time()
@@ -559,8 +562,9 @@ def main():
     for lift, curl in cases:
         key = (SC.arr_key(R['P'][sel]), K, lift, curl, LIFTS[lift], CURLS[curl], SC.fn_key(hang_rods_case), WAVE_NOISE,
                SC.fn_key(root_frames), SC.fn_key(head_fn), tr_key, SC.arr_key(sdf['d']), a.envelope) + \
-            ((a.fill, SC.file_key(os.path.join(HERE, 'fill_field.py'))) if a.fill else ())
-        X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g%s' % (lift, curl, K, a.envelope, ('_f%g' % a.fill + ('p' if a.fill_profile else '')) if a.fill else ''), key,
+            ((a.fill, SC.file_key(os.path.join(HERE, 'fill_field.py'))) if a.fill else ()) + \
+            ((PATTERN, repr(RP.PATTERNS[PATTERN]), SC.fn_key(RP.comb), SC.fn_key(RP.growth)) if PATTERN != 'straight' else ())
+        X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g%s%s' % (lift, curl, K, a.envelope, ('_f%g' % a.fill + ('p' if a.fill_profile else '')) if a.fill else '', '' if PATTERN == 'straight' else '_' + PATTERN), key,
                            lambda: hang_rods_case(R, sel, sdf, lift, curl, hpg * len(R['P']) / K, keys[sel],
                                                   envelope=a.envelope, fill_k=a.fill), keep=3)
         g = gauges(X, R, sel, sdf, curl, rep)
@@ -574,7 +578,9 @@ def main():
         alls = np.arange(len(R['P']))
         key = (SC.arr_key(R['P']), lift, curl, LIFTS[lift], CURLS[curl], SC.fn_key(hang_rods_case),
                SC.fn_key(root_frames), SC.fn_key(head_fn), tr_key, SC.arr_key(sdf['d']))
-        Xf, repf = SC.cached(cache, 'full_%s_%s' % (lift, curl), key,
+        if PATTERN != 'straight':           # the straight key stays as it was, so its cached solves still load
+            key += (PATTERN, repr(RP.PATTERNS[PATTERN]), SC.fn_key(RP.comb), SC.fn_key(RP.growth))
+        Xf, repf = SC.cached(cache, 'full_%s_%s%s' % (lift, curl, '' if PATTERN == 'straight' else '_' + PATTERN), key,
                              lambda: hang_rods_case(R, alls, sdf, lift, curl, hpg, keys), keep=2)
         nm = '%s|%s' % (lift, curl)
         Xk = res[nm]['X'] if nm in res else None

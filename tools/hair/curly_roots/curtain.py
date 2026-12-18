@@ -172,21 +172,35 @@ def gauges(lines, roots, w_any, mm=MM):
     return dict(spread_mm={str(k): q(v) for k, v in spread.items()}, length_jump_mm=q(dl), pairs=len(dl))
 
 
-def crown_bare(lines, sdf, roots, w_any, cell_mm=3.0):
-    """Bare scalp over the cut: the chart cells (cell_mm) under the section and its band that hold a root but no hair
-    node within 0 to 15 mm of the skin (the natural lift stands 9 to 10 mm) from any line except at its own first 8 mm. A pulled-forward section that leaves
-    the part open shows as bare cells."""
+def crown_bare(lines, sdf, roots, w_any, hairs_per_line, cell_mm=4.0, region=((-40, 40), (-70, 30))):
+    """Bare scalp over the crown and the cut, by hairline_gap.py's rule (HL_OFF_MM, HL_COVER): the hair is drawn as
+    the render's children (blender_render.children), every node up to 20 mm off the skin is laid on the skin along
+    the head's radius, and a chart cell (cell_mm square, region in chart mm) is covered when 4 or more hairs per mm of
+    its width pass over it. Returns the cell count, the bare cells and their centroid (chart mm)."""
     import study as RP
-    pts = []
-    for l in lines:
-        s = arc(l); pts.append(l[s > 8 * MM])
-    P = np.concatenate(pts)
-    dd, _ = HR._sample(sdf, P)
-    P = P[(dd > 0) & (dd < 15 * MM)]
-    x, y = RP.chart(P); rx, ry = RP.chart(roots[w_any])
-    have = set(zip(np.floor(x / cell_mm).astype(int), np.floor(y / cell_mm).astype(int)))
-    need = set(zip(np.floor(rx / cell_mm).astype(int), np.floor(ry / cell_mm).astype(int)))
-    return dict(cells=len(need), bare=len(need - have))
+    import blender_render as BR
+    M = max(len(l) for l in lines)
+    pad = np.full((len(lines), M, 3), np.nan)
+    for k, l in enumerate(lines):
+        pad[k, :len(l)] = l
+    P, _ = BR.children(pad, hairs_per_line, 20)
+    per = hairs_per_line[0] / 20.0
+    n, m, _ = P.shape
+    Q = P.reshape(-1, 3); dd, _ = HR._sample(sdf, Q)
+    on = (dd > -1 * MM) & (dd < 20 * MM)
+    x, y = RP.chart(Q)
+    ix = np.floor(x / cell_mm).astype(int); iy = np.floor(y / cell_mm).astype(int)
+    hid = np.repeat(np.arange(n), m)
+    (x0, x1), (y0, y1) = region
+    sel = on & (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
+    cells = {}
+    for k in set(zip(ix[sel], iy[sel], hid[sel])):
+        cells[k[:2]] = cells.get(k[:2], 0) + 1
+    gx = np.arange(int(np.floor(x0 / cell_mm)), int(np.ceil(x1 / cell_mm)))
+    gy = np.arange(int(np.floor(y0 / cell_mm)), int(np.ceil(y1 / cell_mm)))
+    bare = [(i, j) for i in gx for j in gy if cells.get((i, j), 0) * per / cell_mm < 4.0]
+    cen = (np.mean(bare, 0) * cell_mm + cell_mm / 2).round(1).tolist() if bare else None
+    return dict(cells=int(len(gx) * len(gy)), bare=len(bare), bare_centroid_mm=cen, bare_cells=bare)
 
 
 def main():
@@ -231,7 +245,7 @@ def main():
     lens = np.array([arc(lines[i])[-1] / MM for i in np.where(w > 0.5)[0]])
     info = dict(mode='field', blend_mm=BLEND_MM, touched=int(touched.sum()), bang_core=int((w > 0.99).sum()),
                 length_mm_core=np.percentile(lens, [5, 50, 95]).round(0).tolist(),
-                continuity=gauges(lines, roots, touched), bare=crown_bare(lines, sdf, roots, touched),
+                continuity=gauges(lines, roots, touched), bare={k: v for k, v in crown_bare(lines, sdf, roots, touched, np.full(S, TOTAL_HAIRS / S)).items() if k != 'bare_cells'},
                 section=dict(depth_mm=SECTION_DEPTH_MM, half_width_mm=SECTION_HALF_MM))
     pickle.dump((out_X, dict(rep, curtain=info)), open(os.path.join(out, 'settle-curtain.pkl'), 'wb'))
     np.savez_compressed(os.path.join(out, 'fibres.npz'), paths=out_X.astype(np.float32),
