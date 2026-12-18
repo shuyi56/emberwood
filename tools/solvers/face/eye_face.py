@@ -471,12 +471,113 @@ class Loft(Face):
         return g
 
 
+CORNER = dict(
+    caruncle_seen=[1.8, 3.7, 1.5],        # across, high, standing, mm: the middle of Valencia 2019's range (eye_lids.LID's)
+    plica_gap=1.3, plica_r=0.7, plica_sink=0.7,          # PROVISIONAL: the plica's edge this far to the cornea's side of the caruncle (the fold is 3 to 4 mm wide in all, PMC3566239), and its rolled edge's radius
+    plica_span=65.0,                      # PROVISIONAL: degrees of arc each side of the corner's axis
+    reach=5.0, reach_up=4.2,              # PROVISIONAL: the pocket lies within this of its tip, and no higher than this above it, mm
+    basin=0.5, close_r=2.5,               # the pocket is found, not placed: skin this far under its surroundings, the surroundings bridged over this radius, mm
+    conj=[0.74, 0.50, 0.46], caruncle=[0.62, 0.30, 0.28],
+)
+
+
+def corner_parts(face, E, P):
+    """the inner corner's pocket read off the head (a front depth map, 0.1 mm), and the parts set in it: the caruncle as
+    a mound on the pocket's floor, sized to the pocket; the plica's rolled edge as an arc round it on the eye"""
+    from scipy.ndimage import grey_closing, label
+    h = 0.1; xs = np.arange(7.0, 19.01, h); ys = np.arange(-9.0, 4.01, h); X, Y = np.meshgrid(xs, ys)
+    o = np.stack([X.ravel(), Y.ravel(), np.full(X.size, face.hi[2] - 0.5)], 1); d = np.tile([0, 0, -1.0], (len(o), 1))
+    t = face.march(o, d, None, 0.2); zs = np.where(np.isfinite(t), o[:, 2] - t, -99.0).reshape(X.shape)
+    r2 = X * X + Y * Y; ze = np.where(r2 < E['globe_r'] ** 2, np.sqrt(np.clip(E['globe_r'] ** 2 - r2, 0, None)), -99.0)
+    z = np.maximum(zs, ze); on_eye = ze > zs      # what a front view sees: the skin or the eyeball
+    n = int(P['close_r'] / h); yy, xx = np.mgrid[-n:n + 1, -n:n + 1]; depth = grey_closing(z, footprint=(xx * xx + yy * yy <= n * n)) - z
+    lab, _ = label((depth > P['basin']) & ~on_eye & (X > 9.0)); sizes = np.bincount(lab.ravel()); sizes[0] = 0
+    m_all = lab == int(np.argmax(sizes))
+    # the basin runs on along the groove above the upper lid: keep only the corner's own triangle, within `reach` of its tip
+    dp = m_all & (depth > 1.0); k0 = int(np.argmax(np.where(dp, X, -99))); tx, ty = X.ravel()[k0], Y.ravel()[k0]
+    m_all &= ((X - tx) ** 2 + (Y - ty) ** 2 < P['reach'] ** 2) & (Y < ty + P['reach_up']) & (Y > ty - 1.2)
+    m = m_all & (depth < 2.0) & (zs > -50)      # (deeper than 2 mm: the slit beside the eyeball, open to the socket; the floor bridges it)
+    px, py, pz = X[m], Y[m], z[m]
+    tip = np.array([px[np.argmax(px)], py[np.argmax(px)]]); cen = np.array([px.mean(), py.mean()])
+    e = (cen - tip) / np.linalg.norm(cen - tip); v = np.array([-e[1], e[0]]); u_ = (px - tip[0]) * e[0] + (py - tip[1]) * e[1]; w_ = (px - tip[0]) * v[0] + (py - tip[1]) * v[1]
+    L = float(u_.max()); core = depth[m] > 0.6 * depth[m].max()
+    A = np.stack([px[core], py[core], np.ones(core.sum())], 1); pl = np.linalg.lstsq(A, pz[core], rcond=None)[0]      # the floor: z = pl . (x, y, 1)
+    uc = 0.45 * L; band = np.abs(u_ - uc) < 0.3; wide = float(np.ptp(w_[band])) if band.any() else 2.0; wmid = float(w_[band].mean()) if band.any() else 0.0
+    c2 = tip + e * uc + v * wmid; k = int(np.argmin((px - c2[0]) ** 2 + (py - c2[1]) ** 2)); stand = float(min(P['caruncle_seen'][2], depth[m][k] + 0.3))
+    side = math.sqrt(m.sum() * h * h); a_al = float(min(0.5 * P['caruncle_seen'][0], 0.25 * side)); a_ac = float(min(0.5 * P['caruncle_seen'][1], 0.36 * side))      # (sized to the pocket: it must leave floor round it)
+    zf = float(pl @ [c2[0], c2[1], 1.0]); car = dict(c=[float(c2[0]), float(c2[1]), zf - 0.25 * stand / 0.75], e=e.tolist(), v=v.tolist(), ax=[a_al, a_ac, stand / 0.75])
+    # the plica's edge: an arc round the caruncle, hollow side to the cornea, lying on the eye (or the floor past the eye's edge)
+    rho = a_al + P['plica_gap']; ph = np.radians(np.linspace(-P['plica_span'], P['plica_span'], 81))
+    q = c2[None] + rho * (np.cos(ph)[:, None] * e[None] + np.sin(ph)[:, None] * v[None]); qr2 = (q ** 2).sum(1)
+    qz = np.where(qr2 < E['globe_r'] ** 2 - 1.0, np.sqrt(np.clip(E['globe_r'] ** 2 - qr2, 0, None)), q @ pl[:2] + pl[2])
+    qz = np.maximum(qz, q @ pl[:2] + pl[2]); rad = P['plica_r'] * np.cos(ph / math.radians(P['plica_span']) * 1.2)      # (thinner to its ends)
+    plica = np.concatenate([q, (qz - P['plica_sink'] * rad)[:, None], rad[:, None]], 1)
+    return dict(car=car, plica=plica, plane=pl.tolist(), tip=tip.tolist(), length=L, width=wide, depth_max=float(depth[m].max()), area_mm2=float(m.sum() * h * h),
+                slit_area_mm2=float((m_all & ~m).sum() * h * h), mask=m_all, x0=float(xs[0]), y0=float(ys[0]), h=h)
+
+
+class Corner(Face):
+    """the head with the inner corner's parts set into its pocket (the caruncle, the plica's edge, the pocket's floor
+    as conjunctiva). Material is only added: no skin is moved."""
+
+    def __init__(self, geo, E, cache=None, P=None, C=None):
+        Face.__init__(self, geo, cache, P); self.C = dict(CORNER, **(C or {})); face = Face.__new__(Face); face.__dict__.update(self.__dict__); self.face = face
+        kc = [self.key, sc.fn_key(corner_parts), self.C, E['globe_r']]
+        self.parts = sc.cached(cache, 'corner-parts', kc, lambda: corner_parts(face, E, self.C))
+        g = sc.cached(cache, 'corner-grid', [kc, sc.src_key(inspect.getsource(Corner))], self._grid)
+        self.sdf, self.soft = g['sdf'], g['soft']; self.P = dict(self.P, conj=self.C['conj'], caruncle=self.C['caruncle'])
+        self.key = [kc, sc.src_key(inspect.getsource(Corner))]
+
+    def _car(self, p):
+        c = self.parts['car']; q = p - np.array(c['c']); e, v = np.array(c['e']), np.array(c['v'])
+        k = np.sqrt(((q[:, :2] @ e) / c['ax'][0]) ** 2 + ((q[:, :2] @ v) / c['ax'][1]) ** 2 + (q[:, 2] / c['ax'][2]) ** 2)
+        return (k - 1) * min(c['ax'])      # about mm from the mound's surface
+
+    def _plica(self, p):
+        pc = self.parts['plica']; best = np.full(len(p), 9.0)
+        near = np.nonzero(np.linalg.norm(p - pc[len(pc) // 2, :3], axis=1) < 8.0)[0]
+        for c in pc: best[near] = np.minimum(best[near], np.linalg.norm(p[near] - c[:3], axis=1) - c[3])
+        return best
+
+    def _floor(self, p):
+        """the pocket's floor carried across the slit beside the eyeball: solid under the floor's plane, inside the pocket's outline"""
+        from scipy.ndimage import map_coordinates
+        m = self.parts; pl = m['plane']
+        mk = map_coordinates(m['mask'].astype(np.float32), np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant')
+        return np.maximum(p[:, 2] - (pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] - 0.1), (0.5 - mk) * 2.0)
+
+    def _grid(self):
+        from scipy.ndimage import gaussian_filter
+        f = self.face; sdf = f.sdf.copy(); c = np.array(self.parts['car']['c']); lo = np.floor((c - 8.0 - f.lo) / f.h).astype(int); hi = np.ceil((c + 8.0 - f.lo) / f.h).astype(int)
+        lo = np.maximum(lo, 0); hi = np.minimum(hi, np.array(sdf.shape))
+        G = np.stack(np.meshgrid(*[f.lo[i] + np.arange(lo[i], hi[i]) * f.h for i in range(3)], indexing='ij'), -1).reshape(-1, 3)
+        add = np.minimum(np.minimum(self._car(G), self._plica(G)), self._floor(G)).reshape(hi - lo); sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+        sdf[sl] = np.minimum(sdf[sl], add)
+        return dict(sdf=sdf, soft=gaussian_filter(sdf, f.P['blur']).astype(np.float32))
+
+    def solid(self, p):
+        """the material at p: 3 caruncle, 4 conjunctiva (the plica, the pocket's floor), else skin"""
+        from scipy.ndimage import map_coordinates
+        m = self.parts; mk = map_coordinates(m['mask'].astype(np.float32), np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant') > 0.5
+        pl = m['plane']; low = p[:, 2] < pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + 0.5      # (the floor, not the lids' edges over it)
+        mat = np.where((mk & low) | (self._plica(p) < 0.12), 4, 1)
+        return None, np.where(self._car(p) < 0.12, 3, mat)
+
+    def gauges(self, E, G):
+        g = Face.gauges(self.face, E, G); m = self.parts
+        g['corner'] = dict(pocket_tip_xy=m['tip'], pocket_length_mm=m['length'], pocket_width_mm=m['width'], pocket_depth_max_mm=m['depth_max'], pocket_area_mm2=m['area_mm2'], slit_beside_the_eyeball_mm2=m['slit_area_mm2'],
+                           caruncle_centre=m['car']['c'], caruncle_half_axes_mm=m['car']['ax'], caruncle_seen_mm=[2 * m['car']['ax'][0], 2 * m['car']['ax'][1], 0.75 * m['car']['ax'][2]],
+                           caruncle_norm_mm=self.C['caruncle_seen'])
+        return g
+
+
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--loft', action='store_true')
+    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--loft', action='store_true'); ap.add_argument('--corner', action='store_true')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); t0 = time.time()
     import eye_trace
     G = eye_trace.geometry(eye_trace.EYE); cache = a.cache or os.path.join(a.out, 'cache')
-    Fc = Loft(a.geo, eye_trace.EYE, G, cache) if a.loft else Face(a.geo, cache)
-    g = Fc.gauges(eye_trace.EYE, G); Fc.section_sheet(eye_trace.EYE, G, os.path.join(a.out, 'loft-sections.png' if a.loft else 'face-sections.png'))
+    Fc = Loft(a.geo, eye_trace.EYE, G, cache) if a.loft else Corner(a.geo, eye_trace.EYE, cache) if a.corner else Face(a.geo, cache)
+    tag = 'loft' if a.loft else 'corner' if a.corner else 'face'
+    g = Fc.gauges(eye_trace.EYE, G); Fc.section_sheet(eye_trace.EYE, G, os.path.join(a.out, tag + '-sections.png'))
     g['seconds'] = dict(sc.report(), total='%.1f s' % (time.time() - t0))
-    json.dump(g, open(os.path.join(a.out, 'loft.json' if a.loft else 'face-opening.json'), 'w'), indent=1); print(json.dumps(g, indent=1))
+    json.dump(g, open(os.path.join(a.out, tag + ('-opening.json' if tag == 'face' else '.json')), 'w'), indent=1); print(json.dumps(g, indent=1))

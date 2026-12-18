@@ -425,6 +425,7 @@ def main():
     ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--ss', type=int, default=3)
     ap.add_argument('--face', default=None, help='the eye in the creator\'s own face (eye_face.py, a dump-geo.cjs geo.json): its own sheet, catchlight-face.png')
+    ap.add_argument('--corner', action='store_true', help='with --face: the inner corner\'s caruncle and plica set into the head\'s pocket (eye_face.Corner): catchlight-corner.png')
     ap.add_argument('--loft', action='store_true', help='with --face: the lids rebuilt through the landmarks and lofted into the face (eye_face.Loft): catchlight-loft.png')
     ap.add_argument('--lids', action='store_true', help='the eye in its lids (eye_lids.py): its own sheet, catchlight-lids.png')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
@@ -474,8 +475,8 @@ def main():
         sheet(lt, 2 if a.quick else 3, ll, 'Eye catchlight study, round 2: the traced eye in lids solved on the ball (skin as clay)', os.path.join(a.out, 'catchlight-lids.png'))
     if a.face:
         import eye_face
-        tag = 'loft' if a.loft else 'face'
-        Fc = eye_face.Loft(a.face, EYE, geometry(EYE), cache) if a.loft else eye_face.Face(a.face, cache)
+        tag = 'loft' if a.loft else 'corner' if a.corner else 'face'
+        Fc = eye_face.Loft(a.face, EYE, geometry(EYE), cache) if a.loft else eye_face.Corner(a.face, EYE, cache) if a.corner else eye_face.Face(a.face, cache)
         rep['face'] = Fc.gauges(EYE, geometry(EYE)); Fc.section_sheet(EYE, geometry(EYE), os.path.join(a.out, tag + '-sections.png')); ft, fl = [], []
         shots = [('window', 'front', 0.0, 17.0, (1.0, -0.5))] + ([] if a.quick else [
             ('window', 'front, wide', 0.0, 27.0, (3.0, 1.0)), ('window', 'three-quarter from the temple', -35.0, 17.0, (1.0, -0.5)),
@@ -492,7 +493,7 @@ def main():
                 c = to8(r['rgb'], exposure)[int(560 * (17.5 - 8.5) / 34):int(560 * (17.5 + 6.5) / 34), int(560 * (16 - 7.5) / 34):int(560 * (16 + 7.5) / 34)]
                 ft.insert(len(ft) - 1 if ln == 'lamp' else len(ft), np.asarray(Image.fromarray(c).resize((560, 560), Image.BICUBIC))) if ln == 'window' else None
                 if ln == 'window': fl.append('window, front, close')
-        sheet(ft, 2 if a.quick else 3, fl, 'Eye catchlight study, round 3: the traced eye in the Face Creator\'s own face' + (', lids rebuilt through the landmarks' if a.loft else '') + ' (skin as clay)', os.path.join(a.out, 'catchlight-%s.png' % tag))
+        sheet(ft, 2 if a.quick else 3, fl, 'Eye catchlight study, round 3: the traced eye in the Face Creator\'s own face' + (', lids rebuilt through the landmarks' if a.loft else ', caruncle and plica set in the corner' if a.corner else '') + ' (skin as clay)', os.path.join(a.out, 'catchlight-%s.png' % tag))
     sheet(tiles, len(views), labels, 'Eye catchlight study: the creator\'s opaque shell against the ray traced eye, same light and exposure', os.path.join(a.out, 'catchlight-compare.png'))
     sheet(close, 2, labels_close, 'Front, close on the iris (2x)', os.path.join(a.out, 'catchlight-closeup.png'), scale=2)
     sheet(ctiles, 2, clabels, 'The caustic: the key\'s light on the iris through the cornea', os.path.join(a.out, 'iris-caustic.png'))

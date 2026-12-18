@@ -290,6 +290,18 @@ Read: the accepted head's opening needs no change. What it lacks is the inner co
 was built on the wrong face and is not to be used; what carries over is the corner's floor (plica as an arc, the
 caruncle as a swell), added into the pocket without moving any skin.
 
+### The corner's contents set into the accepted head (`eye_face.Corner`, same day, John: "Yes")
+
+Material is only added; no skin moves. The pocket is read off the head (front depth map, 0.1 mm): a triangle of 13 mm2
+whose tip is 14.2 mm to the nose side and 3.2 mm below the pupil, with a slit of 2.4 mm2 beside the eyeball that was
+open to the socket (the dark notch in the render). Set in: the pocket's floor carried across the slit as conjunctiva;
+the caruncle as a mound on the floor, sized to the pocket (seen 1.8 by 2.6 mm standing 1.1, against Valencia 2019's
+1.8 by 3.7 by 1.5: the pocket is smaller than the lake the norm sits in); the plica's rolled edge as an arc on the
+eye 1.3 mm to the cornea's side of the caruncle (PROVISIONAL: gap, radius, span). A round is one minute.
+
+Open: the plica reads as a separate horn (its ends come to points and it stands as a tube, not as a fold of the white's
+own surface); two of the head's own folded ribs still show beside it; the caruncle is smooth clay.
+
 ## 6. Next rounds
 
 

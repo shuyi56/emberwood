@@ -727,8 +727,11 @@ outer corner's depth from `docs/face/eye-socket-seating.md`. PROVISIONAL numbers
 **What it is for.** The Face Creator's own skin round one eye as a signed distance grid in the eye's frame (mm, the
 eyeball's centre at the origin, the nose on +x), with `eye_lids.Lids`'s calls, so `eye_trace.py --face GEO.json` stands
 the traced eye in the real face. `Face.gauges` measures the creator's opening from the eyeball's centre (width, heights,
-corner tilt, how far the lid edge stands off the eye). `Loft` (EXPERIMENTAL, `--loft`) rebuilds the lid edge through
-measured landmarks and draws the creator's skin in to meet it.
+corner tilt, how far the lid edge stands off the eye). `Corner` (`--corner`) sets the inner corner's contents into the head's own pocket (floor across the slit beside the
+eyeball, caruncle sized to the pocket, the plica's edge), adding material only. `Loft` (EXPERIMENTAL, `--loft`, built on
+the plain Warden and not to be used on the accepted head) rebuilds the lid edge through measured landmarks and draws the
+creator's skin in to meet it. Trace the accepted head (the one the latest face retrospective names, for example
+`/mnt/project-files/eye-seating/bake/mould_geo_final.json`), not the page's plain dump.
 
 **Run.** `node tools/face-creator/dump-geo.cjs tools/face-creator/face-creator.html DIR Warden`, then
 `python3 tools/solvers/face/eye_face.py DIR/geo.json OUT [--loft]` (gauges and section cuts) or
