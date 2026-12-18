@@ -1,0 +1,160 @@
+# Iris shading as an eclipse: the lid's and lashes' shadow field solved in 3D (2026-12-18)
+
+John: "a new study on iris shading generation: it must solve a 3D eclipse field and then give the proper
+parameterization". Read, after his correction, as a solar eclipse: a light of finite size and an occluder make a 3D
+field of full shadow, partial shadow and annular shadow behind the occluder, and the iris's shading is that field
+sampled on the iris. Tool: `tools/solvers/face/iris_eclipse.py` (numpy; every stage cached). Builds on the traced eye
+of `docs/face/eye-catchlight-study.md` (its cornea, aqueous, recessed iris and solved lids). Images:
+`/mnt/project-files/iris-eclipse/r1b/`, the crypt test in `/mnt/project-files/iris-eclipse/crypts/`, the reference
+sheet in `/mnt/project-files/iris-eclipse/ref/`.
+
+## 1. The model
+
+| Eclipse | Eye |
+| --- | --- |
+| the sun's disc, its limb darker than its centre | the key light: a disc of angular radius a, optionally limb darkened (`SOURCES`) |
+| the moon | the upper lid's margin and its lashes (the lower lid barely matters under a high key) |
+| the observer on the ground | a point of the iris, 3.6 mm behind the cornea's apex, seeing the light through the cornea |
+| umbra: the moon covers the whole disc | V = 0: under the lid |
+| penumbra: part of the disc covered | 0 < V < 1: the soft band below the lid |
+| antumbra: the moon looks smaller than the sun, a ring of sun round it | a lash (0.06 mm) seen against a studio light: it dims, never blacks out |
+
+The field: V(p) = (integral over the disc of I(w) vis(p, w) dw) / (integral of I(w) dw). Inside the eye the ray to w is
+the refracted one. V is the share of the light a point sees. It is solved without noise: the disc is cut into K
+stratified directions (a sunflower, equal solid angle each, weighted by the limb law), and for each direction a regular
+beam of parallel rays (0.05 mm apart) is traced through the lids, the lashes and the cornea onto the iris. Each ray
+carries the same flux, so V in a bin is the lit flux over the unobstructed flux: the cornea's focusing (the caustic
+of the catchlight study) cancels out of V and is kept apart as E. The light reaching the iris is then E x V for the key,
+plus the room's light, which V does not touch. The 3D field is read where the rays cross 25 sagittal planes.
+
+## 2. Numbers and sources
+
+| Number | Value | Source |
+| --- | --- | --- |
+| Eclipse geometry: penumbra width behind an edge | 2 a D (D: edge to receiver) | similar triangles (Meeus 1989, Elements of Solar Eclipses); the same as Fernando 2005, Percentage-Closer Soft Shadows (NVIDIA): w = (d_receiver - d_blocker) w_light / d_blocker, "blocker, receiver and light parallel" |
+| Umbra or antumbra | umbra while the body's angular width b / D > 2 a | the same geometry |
+| The sun | a = 15.99 arcmin; linear limb darkening u = 0.6 | Meeus; Wikipedia, Limb darkening (the limb near 30 % of the centre, the disc's mean 80.5 %: u 0.6 gives 40 % and 80 %) |
+| The lamp | a = 3.43 degrees (120 mm at 1 m) | eye_trace.py's lamp |
+| The softbox | a = 25 degrees, PROVISIONAL | the reference photo's catchlight: 0.37 iris diameters (4.3 mm) wide, so 32 degrees each side in the cornea's mirror (2 asin(4.3 / 15.6)); its height is cut by the lid |
+| Upper / lower lashes | 150 / 75 | Patel et al., StatPearls (90 to 160 upper, 75 to 80 lower); Na et al. 2006 |
+| Lash length, upper / lower | 7.5 / 5.5 mm at the centre | Thibaut et al. 2009 (typically 7 to 8 mm); Amador et al. 2015 (a third of the eye's 24.2 mm width); the Japanese normal-eyelash study (lower 5 to 6) |
+| Lash diameter | 0.061 mm | Na et al. 2006 (Caucasian 61.0 um, Asian 71.7) |
+| Longest at the lid's centre | taper to 0.55 at the corners (PROVISIONAL share) | Na et al. 2006 |
+| Rows; lift; curl; tip | 3 rows; -15 degrees; 75 degrees; 0.3 of the root | PROVISIONAL (Wikipedia: "up to six layers"; Na 2006 measured lift-up and curl-up but the abstract gives no values) |
+| Lid, cornea, chamber, indices | as the catchlight study | eye_trace.py `EYE`, eye_lids.py `LID` |
+
+## 3. The reference, measured first
+
+`ref/eye-photo.jpg` (the brow study's eye photo), measured with refmeasure (PR #89) against the iris's diameter (108 px,
+11.7 mm), sheet `ref/eye-photo.measure.json`, overlay `ref/eye-photo.measure.png`.
+
+| Ratio (iris diameters) | Photo | Solve (lids of the catchlight study) | Gap |
+| --- | --- | --- | --- |
+| Upper lid over the iris | 0.181 (2.1 mm) | 0.158 (1.85 mm) | the photo's lid 0.3 mm lower |
+| Lid edge to the end of the deep shadow | 0.157 (1.84 mm) | 0.162 (1.9 mm: lid at 4.0, the hard edge at 2.1 above the pupil) | 0.06 mm |
+| The ramp out of the shadow | 0.102 (1.19 mm) | lamp: 0.11 (the lash band, 0.7 to 2.0 mm); softbox 0.29 | the photo matches a compact key |
+| Depth of the shadow (top over bottom at the same radius) | about 0.2 | V 0 for the key; 0.21 to 0.24 with the fill the fit asks for | the room's fill, not the key |
+
+Fitting each solved profile to the photo's (top over bottom, so the iris's pattern cancels; fill and a small shift
+free): lamp rms 0.13 (fill 0.24), sun 0.14, point 0.14, softbox 0.18. The photo's shadow says its key is a few degrees
+across, not the 25 degrees the catchlight suggested: the catchlight is either another light (a window behind the
+camera) or its spread is not the key's. The geometry (where the shadow ends) agrees to 0.06 mm.
+
+## 4. Findings
+
+1. **The edge is where the lid's lip meets the light, and the cornea moves it.** With the key at the creator's place
+   (45 degrees off the axis, up and to the viewer's left) the hard shadow line crosses the pupil's column 2.1 mm above
+   its centre, 1.9 mm below the lid's edge: the lid stands 2.6 mm in front of the iris, and the refracted key comes in
+   about 30 degrees off the axis. Across the iris it slopes: 2.3 mm on the temple side (x -2.5), 1.5 mm on the nose side.
+2. **At the pupil's column the lid rests on the cornea**, so the occluding edge is 0.04 mm from the cornea and the whole
+   penumbra grows in the aqueous (1.63 mm). Off the centre the edge stands 1.6 to 2.0 mm off the cornea.
+3. **The size of the light only spreads the shadow; it does not change the total.** The mean V over the iris ring is
+   0.66 for every light (point 0.662, sun 0.664, lamp 0.662, softbox 0.670). A big light makes a wide, shallow
+   gradient; a small one a step.
+4. **Penumbra width against the eclipse law** (column fits of V to the obscuration law F, below):
+
+   | Light | Column | Fitted half-width | a (D_air + D_ch) / cos (no refraction) | a (D_air + D_ch / n) / cos | D_eff |
+   | --- | --- | --- | --- | --- | --- |
+   | lamp, 3.4 deg | temple, x -2.5 | 0.240 mm | 0.332 | 0.281 | 2.91 mm |
+   | lamp | centre | 0.103 | 0.108 | 0.082 | 1.59 |
+   | lamp | nose, x +2.5 | 0.306 | 0.402 | 0.339 | 4.07 |
+   | softbox, 25 deg | centre | 1.47 | 0.79 | 0.60 | 3.10 |
+   | sun, 0.27 deg | all | 0.01 to 0.04 | | | below the 0.08 mm bin |
+
+   For a compact light the closed form with refraction is within 10 to 15 % off the centre and 20 % low at it, where
+   the cornea's power bends the penumbra open again. For the softbox the single-edge law fails outright (twice the
+   width at the centre): a 50 degree disc sees the curved lid and the lid's thickness, not a straight edge.
+5. **Lashes are antumbral under any studio light.** Their angular width over the disc's: softbox 0.006, lamp 0.041,
+   sun 0.5 (to about 1.3 for the near half of each lash: borderline umbra). Below the lid's penumbra the lash band lets
+   through 0.93 of the light under the softbox, with almost no ripple (0.01: a smooth veil); 0.72 to 0.84 under the
+   lamp with a ripple of 0.14 (soft streaks); 0.68 to 0.84 under the sun with 0.19 to 0.25 (sharp strands). The
+   eclipse sheet (`eclipse-sky.png`) shows it: under the lamp single lashes cross the disc as bars; under the softbox
+   the whole fringe is a comb across a wide disc.
+6. **The creator's lid shade is painted, not lit.** `paintEye` darkens the iris by `1 - 0.22 sm(0.55, 1, up)` whatever
+   the light, and `makeIris` bakes a top darkening (`-0.42 sm(0, 0.8, Z + 0.15 X^2)`) and a lower glow into the albedo.
+   Against the solve the ramp is too shallow (0.78 at the lid where the key gives 0) and in the wrong place (it starts
+   at 0.55 of the way to the lid, where the solve is already in full shadow).
+
+## 5. The parameterization
+
+The shading of the iris under the lid, for a key of direction k and angular radius a:
+
+    L_iris = albedo x [ E(p) x V(p) + fill ]
+    V(p)   = F_u( (y_e(x) - y) / w(x) ) x T_lash(p)
+
+- `E(p)`: the cornea's caustic for k (catchlight study), unshadowed.
+- `F_u`: the eclipse obscuration law for a straight edge, the share of a limb-darkened disc (law 1 - u(1 - mu)) on the
+  lit side of an edge at offset s disc radii (`F_disc`: F(-1) 0, F(0) 0.5, F(1) 1; for u 0.6, F(0.5) 0.82).
+- `y_e(x)`: the hard shadow line on the iris, from the point-light solve for k (3 s per direction): a curve across the
+  iris, here 2.32 / 2.12 / 1.54 mm above the pupil at x -2.5 / 0 / +2.5.
+- `w(x) = a x D_eff(x) / cos`: the half-width; D_eff 2.9 / 1.6 / 4.1 mm across the iris from the lamp's fits. Valid while
+  a is a few degrees; past about 10 degrees use the solved V directly (below).
+- `T_lash`: below the lid's penumbra, a band of mean transmittance tau and ripple c: tau 0.72 to 0.93 and
+  c = 0.01 (softbox) to 0.25 (sun). In closed form c follows the lashes' angular width over the disc,
+  min(1, b / (2 a D)).
+- `fill`: the room's light, which the lid hardly blocks; the photo wants it at 0.21 to 0.24 of the key.
+
+For the creator this means a few numbers per eye and light, not paint: the edge curve (three values across the iris),
+D_eff (three values), a and u from the light, tau and c for the lashes. For a large light (a softbox, a window) the
+single edge breaks down, so the right form there is a small table of V over the iris solved offline for a few light
+sizes (0, 1, 3, 8, 25 degrees) and blended by the key's size. Either way the painted ramp and the baked top darkening
+come out of the albedo.
+
+## 6. Checks on the solve
+
+- The point light's V is a step at the lid's shadow line (`eclipse-iris-maps.png`, top left) and the 3D cuts' shadow
+  starts at the lid's lip (`eclipse-field-cuts.png`).
+- The binned lash test agrees with a brute-force ray-capsule test on 20 000 rays exactly (1184 hits each, depths equal
+  to 1e-14 mm).
+- Fits: rms 0.003 to 0.06 per column (0.085 for the sun at the centre, where its 0.01 mm penumbra is under a bin).
+- Contour sheet (`eclipse-field-cuts.png`, side view): the umbra wedge runs from the lid's lip through the cornea to the
+  iris, narrowing to a line for the sun and fanning out for the softbox; the lashes' antumbra trails up and out from the
+  lip; no steps or holes after the 3 x 3 pooling (the sun's 24 near-parallel beams land on one lattice, which aliased
+  against the bins before it).
+
+## 7. Crypts as small eclipses (John's question; `crypt_eclipse.py`, EXPERIMENTAL)
+
+A crypt is the eclipse turned inside out: its floor is the observer and its rim the moon, and the floor sees the key
+only through the opening. Its wall's shadow is depth x tan(theta) long (theta about 33 degrees inside the aqueous:
+0.064 mm per 0.1 mm of depth) with a penumbra of 2 a' x depth (0.065 mm per 0.1 mm under the softbox, nothing under
+the sun). Tested by making the iris texture's crypt layer a depth map and running a horizon-map shadow over the same
+disc (Max 1988), on the key only. The iris is 0.40 to 0.42 mm thick (Lee et al. 2013, J Glaucoma 22(9), IT750 and
+IT2000, Caucasian); no crypt depth is published, so 0.1 and 0.2 mm were tried.
+
+| Depth | Floor's mean V | Look |
+| --- | --- | --- |
+| 0.1 mm | 0.96 | not visible |
+| 0.2 mm | 0.82 | thin grey crescents on the side away from the light: read as scratches, not pits |
+
+Not kept. A crypt reads dark because its floor shows darker deeper tissue (albedo); the walls' eclipse only adds a
+crescent that moves with the light.
+
+## 8. Not in this round, and next
+
+1. The mirror's rays (the tear film's reflection) see the lids but not the lashes; the white's shadow takes one
+   direction of the light (eye_trace's shading). Only the iris is solved with the whole disc.
+2. Lash lift and curl are PROVISIONAL; a profile photo measured with refmeasure would set them, and they move the lash
+   band's place.
+3. The key's direction is fixed (the creator's). The edge curve and D_eff should be tabled over a few directions.
+4. Then the creator: take the painted ramp and the baked top darkening out of `paintEye` and `makeIris`, and light the
+   iris with the parameters of section 5 (or the V table for large lights).
