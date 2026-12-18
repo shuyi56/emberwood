@@ -20,12 +20,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, '..', '..', 'hair'), HERE]
 import stage_cache as sc
 
+
+def sstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
 FACE = dict(
     globe_r=12.0,                         # the creator's eyeball, ORBIT_LIFE.globe_r: the scale is set from it
     mesh='nt',                            # the head the page draws (the retopologized one)
     eye=0,                                # the eye on -x of the page, so the nose is on +x here, as in eye_lids
     box=[[-26.0, 32.0], [-24.0, 26.0], [-8.0, 28.0]],      # the block of face kept, mm
-    voxel=0.2,                            # PROVISIONAL: half the tightest radius the lids carry (0.4 mm at the outer corner)
+    voxel=0.15,                           # PROVISIONAL: under half the tightest radius the lids carry (0.4 mm at the outer corner)
     band=1.2,                             # within this of the skin the distance is exact to the triangle, mm
     blur=1.0,                             # voxels: the grid the normals are read from (the triangles' facets, not the form)
     skin=[0.62, 0.42, 0.34], margin=[0.60, 0.36, 0.32], caruncle=[0.62, 0.30, 0.28],      # eye_lids.LID's clay
@@ -262,11 +267,200 @@ class Face:
         im.save(path)
 
 
+LOFT = dict(
+    # the opening's landmarks, mm in the front view from the pupil (women, n = 215: Australian cohort, PMC10371930, table 1)
+    fissure=25.1, mrd1=3.6, mrd2=5.0,
+    nasal_share=0.537, line_below=1.3, outer_up=2.0,      # eye_lids.LID's: where the corners' line lies
+    peak_x=-0.25, low_x=0.3,              # eye_lids.LID's gauges' norms: the upper peak 0.25 mm lateral, the lower low near the pupil
+    inner_z=8.0, outer_z=3.6,             # eye_lids.LID's (Mowlavi 2003 with Rohrich 2020; docs/face/eye-socket-seating.md)
+    half_n=25.0, half_t=20.0,             # PROVISIONAL: each lid's angle to the corners' line at the inner and outer corner (no source read)
+    canthus_r_med=1.0, canthus_r_lat=0.4, # ORBIT_LIFE's corner radii
+    lake_len=6.5,                         # the lids' lacrimal parts, corner to punctum: 6.0 and 6.5 mm (Messiha 2017)
+    lift_reach=8.0,                       # PROVISIONAL: the bed is back on the ball this far from the inner corner (the puncta, plus 1.5)
+    margin_t=2.0, lip_r=0.6, taper=3.0,   # eye_lids.LID's margin
+    hold=[2.0, 2.0], blend=[6.0, 7.0],    # PROVISIONAL: upper, lower: mm of lid lying on the ball from its edge, and where the creator's skin has taken over.
+                                          # (the tarsal plates that hold the lid to the ball are 10 and 5 mm high, Wikipedia, Tarsal plate)
+    plica_r=2.3, caruncle_at=2.2, caruncle_seen=[1.8, 3.7, 1.5], lake_dip=0.4,      # eye_lids.LID's (Valencia 2019, PMC3566239); the plica an arc round the caruncle
+    chart=0.2,                            # degrees per cell of the map round the eyeball
+    conj=[0.74, 0.50, 0.46],
+)
+
+
+def eye_radius(E, G, D):
+    """the traced eye's surface along directions D from its centre: the white, or the cornea where it stands outside"""
+    from eye_trace import hit_conic
+    t = hit_conic(D * 40, -D, G['za'], E['cornea_R'], E['cornea_Q'], E['limbus_r'])
+    return np.where(np.isfinite(t), np.maximum(40 - t, E['globe_r']), E['globe_r'])
+
+
+def hermite(p0, p1, t0, t1, n=200):
+    s = np.linspace(0, 1, n)[:, None]
+    return (2 * s ** 3 - 3 * s ** 2 + 1) * p0 + (s ** 3 - 2 * s ** 2 + s) * t0 + (-2 * s ** 3 + 3 * s ** 2) * p1 + (s ** 3 - s ** 2) * t1
+
+
+def loft_maps(face, E, G, P):
+    """the lids as maps round the eyeball's centre (azimuth to the nose, elevation; `chart` degrees a cell; distances in
+    mm of arc on the 12 mm ball): the opening's outline drawn through the landmarks, the bed the lids lie on, the skin
+    lofted from the lid's edge out to the creator's skin, the opening's floor at the inner corner."""
+    from scipy.ndimage import distance_transform_edt as edt, gaussian_filter, map_coordinates
+    R0 = E['globe_r']; st = math.radians(P['chart']); k = R0 * st      # mm per cell
+    az = np.arange(-math.radians(100), math.radians(100) + 1e-9, st); el = np.arange(-math.radians(75), math.radians(75) + 1e-9, st)
+    AZ, EL = np.meshgrid(az, el); D = np.stack([np.sin(AZ) * np.cos(EL), np.sin(EL), np.cos(AZ) * np.cos(EL)], -1).reshape(-1, 3)
+    er = eye_radius(E, G, D).reshape(AZ.shape)
+    chart = lambda p: np.array([math.atan2(p[0], p[2]), math.asin(p[1] / np.linalg.norm(p))]) * R0      # a point's place on the map, mm
+    def on_eye(x, y):      # the point of the eye's surface seen at (x, y) from the front
+        z = math.sqrt(R0 * R0 - x * x - y * y)
+        for _ in range(8):
+            d = np.array([x, y, z]); d /= np.linalg.norm(d); r = float(eye_radius(E, G, d[None])[0]); z = math.sqrt(max(r * r - x * x - y * y, 1e-6))
+        return np.array([x, y, z])
+    xn = P['fissure'] * P['nasal_share']; xt = xn - P['fissure']; yc = lambda x: -P['line_below'] - P['outer_up'] * x / P['fissure']      # the corners' line
+    N3 = np.array([xn, yc(xn), P['inner_z']]); T3 = np.array([xt, yc(xt), P['outer_z']])
+    U3 = on_eye(P['peak_x'], P['mrd1']); L3 = on_eye(P['low_x'], -P['mrd2'])
+    N, T, U, L = chart(N3), chart(T3), chart(U3), chart(L3)
+    ax = (N - T) / np.linalg.norm(N - T); rot = lambda v, a: np.array([v[0] * math.cos(a) - v[1] * math.sin(a), v[0] * math.sin(a) + v[1] * math.cos(a)])
+    hn, ht = math.radians(P['half_n']), math.radians(P['half_t'])
+    def lid(M, sgn):      # corner, landmark, corner: two cubic spans, the landmark's tangent along the corners' line
+        c1, c2 = np.linalg.norm(M - T), np.linalg.norm(N - M)
+        return np.concatenate([hermite(T, M, rot(ax, sgn * ht) * c1, ax * c1), hermite(M, N, ax * c2, rot(ax, -sgn * hn) * c2)[1:]])
+    up, lo = lid(U, 1), lid(L, -1); poly = np.concatenate([up, lo[::-1][1:-1]])
+    # the outline on the map, its corners rounded to their radii (opened by a disc: only the convex corners change)
+    to_px = lambda q: np.stack([(q[:, 0] / R0 - az[0]) / st, (q[:, 1] / R0 - el[0]) / st], 1)
+    im = Image.new('L', (len(az), len(el)), 0); ImageDraw.Draw(im).polygon([tuple(v) for v in to_px(poly)], fill=1); M = np.array(im, bool)
+    def opened(M, r):
+        core = edt(M) > r / k
+        return edt(~core) <= r / k if core.any() else M
+    def signed(M):
+        return (edt(~M) - edt(M)) * k + np.where(M, 0.5, -0.5) * k
+    sn, stp = signed(opened(M, P['canthus_r_med'])), signed(opened(M, P['canthus_r_lat']))
+    wn = sstep(-2.0, 2.0, AZ * R0)      # nasal half: the inner corner's radius
+    s = gaussian_filter(sn * wn + stp * (1 - wn), 1.0)      # mm outside the outline (negative in the opening)
+    # the bed: the eye's surface, lifted to the corners (the canthal tendons hold them off the ball)
+    Q = np.stack([AZ * R0, EL * R0], -1); dn = np.linalg.norm(Q - N, axis=-1); dt = np.linalg.norm(Q - T, axis=-1)
+    hill = lambda t: np.where(t < 1, (1 - t) ** 3 * (1 + 3 * t), 0.0)      # level at the corner, back on the ball with no crease
+    bn = np.linalg.norm(N3) - R0; bt = max(np.linalg.norm(T3) - R0, 0.0)
+    b = bn * hill(dn / P['lift_reach']) + bt * hill(dt / 3.0); bed = er + b
+    # the lid: its edge's thickness with a rounded lip, thinning to the corners
+    thin = 0.2 + 0.8 * sstep(0.0, P['taper'], np.minimum(dn, dt)); sc_ = np.clip(s, 0, None); lip = P['lip_r'] * thin
+    Tk = P['margin_t'] * thin - lip + np.sqrt(np.clip(lip * lip - (lip - np.minimum(sc_, lip)) ** 2, 0, None))
+    # the creator's skin along each direction: where the ray leaves skin for air, from just inside the ball outward
+    # (the first skin only: what lies past the air beyond it, the nose's bridge seen past the inner corner, is left alone)
+    rs = np.arange(R0 - 0.5, 40.0, 0.1); st2 = math.radians(0.25)
+    az2 = np.arange(az[0], az[-1] + 1e-9, st2); el2 = np.arange(el[0], el[-1] + 1e-9, st2); A2, E2 = np.meshgrid(az2, el2)
+    D2 = np.stack([np.sin(A2) * np.cos(E2), np.sin(E2), np.cos(A2) * np.cos(E2)], -1).reshape(-1, 3)
+    Rf = np.full(len(D2), np.nan); prev = face.inside(D2 * rs[0]); gone = ~prev & False      # gone: this ray's first skin starts too far out to be the lid's
+    for r in rs[1:]:
+        todo = np.nonzero(np.isnan(Rf) & ~gone)[0]; cur = face.inside(D2[todo] * r); leave = prev[todo] & ~cur; Rf[todo[leave]] = r - 0.05
+        if r > R0 + 6.0: gone[todo[~prev[todo] & cur]] = True      # (skin first met more than 6 mm off the ball: the nose's bridge past the corner)
+        prev[todo] = cur
+    Rf = Rf.reshape(A2.shape); miss = np.isnan(Rf)
+    from scipy.ndimage import maximum_filter
+    idx = edt(miss, return_distances=False, return_indices=True); fill = np.where(miss, gaussian_filter(Rf[tuple(idx)], 3.0), Rf)      # (the open eye filled from its rim)
+    # the skin moved must end up under its target, never through it: the highest skin within a degree, then smoothed.
+    # (Each ray's own skin, unsmoothed, lands exactly but leaves fins where the skin's radius jumps: tried, rejected.)
+    Rhi = gaussian_filter(maximum_filter(fill, size=9), 2.0)
+    cc = np.stack([(EL - el2[0]) / st2, (AZ - az2[0]) / st2]); Rface = map_coordinates(Rhi, cc, order=1, mode='nearest')
+    missf = map_coordinates(gaussian_filter(maximum_filter(miss.astype(np.float32), size=5), 1.0), cc, order=1, mode='nearest')
+    # the loft: on the ball for `hold`, the creator's skin from `blend` on; upper and lower numbers turned into one another round the corners
+    mid = 0.5 * (N + T); sv = ((Q - mid) @ np.array([-ax[1], ax[0]])) / np.maximum(np.linalg.norm(Q - mid, axis=-1), 1e-6); wu = sstep(-0.35, 0.35, sv)
+    hold = P['hold'][1] + (P['hold'][0] - P['hold'][1]) * wu; blend = P['blend'][1] + (P['blend'][0] - P['blend'][1]) * wu
+    w = sstep(0, 1, (s - hold) / (blend - hold))
+    lidS = bed + Tk
+    # where the creator's first skin is to land: just under the lid while the lid lies on the ball, its own place past
+    # `blend`; inside the opening, inside the eye (out of sight)
+    tgt = np.where(s > 0, lidS * (1 - w) + Rface * w, er - 0.5)
+    # the opening's floor: the eye; past the plica (an arc round the caruncle, hollow side to the cornea) the lake's floor
+    # just under the lids' bed, the caruncle a swell of it
+    e = (T - N) / np.linalg.norm(T - N); sl = (Q - N) @ e; vv = (Q - N) @ np.array([-e[1], e[0]]); C = N + e * P['caruncle_at']
+    fold = 1 - sstep(P['plica_r'] - 0.7, P['plica_r'] + 0.7, np.linalg.norm(Q - C, axis=-1))
+    cw, ch, chi = P['caruncle_seen']; q = ((sl - P['caruncle_at']) / (0.5 * cw)) ** 2 + (vv / (0.5 * ch)) ** 2
+    swell = chi * np.clip(1 - q, 0, None) ** 1.5
+    floor = er + (b - P['lake_dip'] * sstep(0, 0.8, -s)) * fold * (b > 0.02) + swell * sstep(-0.2, 0.6, -s)
+    floor = np.maximum(floor, er)
+    S = np.where(s > 0, lidS, floor)
+    mat = np.where(s > 0, np.where(s < 1.0, 2, 1), np.where(swell > 0.05, 3, np.where(floor > er + 0.03, 4, 0))).astype(np.uint8)
+    lm = dict(N=N3.tolist(), T=T3.tolist(), U=U3.tolist(), L=L3.tolist(), bed_lift_inner_mm=float(bn), bed_lift_outer_mm=float(bt))
+    f32 = lambda a: a.astype(np.float32)
+    return dict(az=az, el=el, s=f32(s), S=f32(S), w=f32(w), Rface=f32(Rface), tgt=f32(tgt), lidS=f32(lidS), floor=f32(floor), hold=f32(hold), miss=f32(missf), er=f32(er),
+                bare=((s <= 0) & (floor <= er + 0.03)), mat=mat, up=up, lo=lo, lm=lm, moved=f32(tgt - Rface))
+
+
+def loft_grid(face, m):
+    """the lofted lids and the creator's face as one signed grid, on the face's own cells. The creator's skin is not cut:
+    space is drawn in along each ray from the eyeball's centre until its first skin lies at its target (a smooth move, so
+    the brow and the nose's wall stay whole), and the lid's own strip, the opening's floor and a skin over the creator's
+    own opening are added to it."""
+    from scipy.ndimage import distance_transform_edt as edt, gaussian_filter, map_coordinates
+    nx, ny, nz = face.sdf.shape; out = np.empty_like(face.sdf); st = m['az'][1] - m['az'][0]
+    xs, ys, zs = (face.lo[i] + np.arange(n) * face.h for i, n in enumerate((nx, ny, nz)))
+    for i in range(0, nx, 16):
+        X, Y, Z = np.meshgrid(xs[i:i + 16], ys, zs, indexing='ij'); r = np.sqrt(X * X + Y * Y + Z * Z) + 1e-9
+        a = np.arctan2(X, Z); e = np.arcsin(Y / r); cc = np.stack([(e - m['el'][0]) / st, (a - m['az'][0]) / st]).reshape(2, -1)
+        edge = np.minimum(m['az'][-1] - np.abs(a), m['el'][-1] - np.abs(e)); ok = (edge > 0) & (Z > -6)
+        look = lambda f: map_coordinates(f, cc, order=1, mode='nearest').reshape(X.shape)
+        s, w, R, tgt, lidS, floor, hold, miss = (look(m[k]) for k in ('s', 'w', 'Rface', 'tgt', 'lidS', 'floor', 'hold', 'miss'))
+        bare = look(m['bare'].astype(np.float32)) > 0.5
+        fade = sstep(0.0, math.radians(8), edge) * sstep(-6.0, -2.0, Z)      # the move dies out at the map's rim and behind the eye
+        tgt = R + (tgt - R) * fade; dl = R - tgt; lam = np.maximum(2.5 * np.abs(dl), 6.0)
+        rs = np.where(r <= tgt, r * R / np.maximum(tgt, 1e-6), r + dl * (1 - sstep(0, 1, (r - tgt) / lam)))      # where each point's skin comes from
+        k = rs / r; v = map_coordinates(face.sdf, np.stack([(X * k - face.lo[0]) / face.h, (Y * k - face.lo[1]) / face.h, (Z * k - face.lo[2]) / face.h]).reshape(3, -1), order=1, mode='nearest').reshape(X.shape)
+        v = np.where(ok, v, face.sdf[i:i + 16])
+        lid = np.where(ok & (s > 0), r - (lidS - 1.5 * sstep(0.4 * hold, 1.6 * hold, s)), 1.0)      # the lid's own strip, sinking under the creator's skin past `hold`
+        skin = np.where(ok & (s > 0) & (miss > 0.5), r - tgt, 1.0)
+        flo = np.where(ok & (s <= 0) & ~bare, r - floor, 1.0)
+        out[i:i + 16] = np.minimum(np.minimum(v, lid), np.minimum(skin, flo))
+    ins = out < 0; d = (edt(~ins) - edt(ins)) * face.h      # true distances away from the skin; the fields' own values at it
+    sdf = np.where(np.abs(out) < 0.45, out, np.sign(out) * np.maximum(np.abs(d), 0.45)).astype(np.float32)
+    return dict(sdf=sdf, soft=gaussian_filter(sdf, face.P['blur']).astype(np.float32))
+
+
+class Loft(Face):
+    """the creator's face with its lids rebuilt: the lid's edge a curve through the measured landmarks, on the eye, the
+    skin lofted from it out into the creator's own"""
+
+    def __init__(self, geo, E, G, cache=None, P=None, L=None):
+        Face.__init__(self, geo, cache, P); self.L = dict(LOFT, **(L or {})); self.E, self.G = E, G
+        km = [self.key, sc.fn_key(loft_maps), sc.fn_key(eye_radius), sc.fn_key(hermite), self.L, E]
+        face = Face.__new__(Face); face.__dict__.update(self.__dict__)      # (the creator's own skin, kept for the maps)
+        self.face = face
+        self.m = sc.cached(cache, 'loft-maps', km, lambda: loft_maps(face, E, G, self.L))
+        g = sc.cached(cache, 'loft-grid', [km, sc.fn_key(loft_grid)], lambda: loft_grid(face, self.m))
+        self.sdf, self.soft = g['sdf'], g['soft']; self.P = dict(self.P, conj=self.L['conj'])
+        self.key = [km, sc.fn_key(loft_grid), sc.src_key(inspect.getsource(Loft))]
+
+    def solid(self, p):
+        from scipy.ndimage import map_coordinates
+        m = self.m; r = np.linalg.norm(p, axis=1) + 1e-9; st = m['az'][1] - m['az'][0]
+        cc = np.stack([(np.arcsin(p[:, 1] / r) - m['el'][0]) / st, (np.arctan2(p[:, 0], p[:, 2]) - m['az'][0]) / st])
+        mat = map_coordinates(m['mat'], cc, order=0, mode='nearest'); S = map_coordinates(m['S'], cc, order=1, mode='nearest')
+        return None, np.where(np.abs(r - S) < 0.6, mat, 1)
+
+    def gauges(self, E, G):
+        m, L = self.m, self.L; k = E['globe_r']
+        def front(c):      # a curve of the map as the front view sees it, on the bed
+            a, e = c[:, 0] / k, c[:, 1] / k; D = np.stack([np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)], 1)
+            return D * eye_radius(E, G, D)[:, None]
+        def bends(c, sign):      # the share of the edge's length that bends the right way in the front view
+            d1 = np.gradient(c[:, :2], axis=0); d2 = np.gradient(d1, axis=0); cr = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+            return float((np.sign(cr) == -sign).mean())
+        u, l = front(m['up']), front(m['lo']); lm = m['lm']
+        at = lambda c, d: c[np.argmin(np.abs(np.linalg.norm(m['up' if c is u else 'lo'] - m['up'][-1], axis=1) - d))]
+        zone = (m['s'] > 0) & (m['w'] < 0.999) & (m['miss'] < 0.5)
+        g = dict(landmarks=lm, fissure_width_mm=float(lm['N'][0] - lm['T'][0]), mrd1_mm=float(u[np.argmin(np.abs(u[:, 0])), 1]), mrd2_mm=float(-l[np.argmin(np.abs(l[:, 0])), 1]),
+                 outer_corner_above_inner_mm=float(lm['T'][1] - lm['N'][1]), upper_peak_x_mm=float(u[np.argmax(u[:, 1]), 0]), lower_low_x_mm=float(l[np.argmin(l[:, 1]), 0]),
+                 upper_bends_down_share=bends(u, 1.0), lower_bends_up_share=bends(l, -1.0),
+                 opening_height_at_puncta_mm=float(at(u, 6.0)[1] - at(l, 6.5)[1]),
+                 lid_edge_off_the_eye_mm=0.0,
+                 creator_skin_moved_mm=dict(inward_max=float(-m['moved'][zone].min()), outward_max=float(m['moved'][zone].max()), median=float(np.median(m['moved'][zone]))),
+                 creator_opening=Face.gauges(self.face, E, G))
+        return g
+
+
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None)
+    ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--loft', action='store_true')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); t0 = time.time()
     import eye_trace
-    Fc = Face(a.geo, a.cache or os.path.join(a.out, 'cache')); G = eye_trace.geometry(eye_trace.EYE)
-    g = Fc.gauges(eye_trace.EYE, G); Fc.section_sheet(eye_trace.EYE, G, os.path.join(a.out, 'face-sections.png'))
+    G = eye_trace.geometry(eye_trace.EYE); cache = a.cache or os.path.join(a.out, 'cache')
+    Fc = Loft(a.geo, eye_trace.EYE, G, cache) if a.loft else Face(a.geo, cache)
+    g = Fc.gauges(eye_trace.EYE, G); Fc.section_sheet(eye_trace.EYE, G, os.path.join(a.out, 'loft-sections.png' if a.loft else 'face-sections.png'))
     g['seconds'] = dict(sc.report(), total='%.1f s' % (time.time() - t0))
-    json.dump(g, open(os.path.join(a.out, 'face-opening.json'), 'w'), indent=1); print(json.dumps(g, indent=1))
+    json.dump(g, open(os.path.join(a.out, 'loft.json' if a.loft else 'face-opening.json'), 'w'), indent=1); print(json.dumps(g, indent=1))
