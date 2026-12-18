@@ -307,6 +307,34 @@ dark). The floor is lifted 0.35 mm to cover the head's own folded ribs (PROVISIO
 Open: the plica reads as a short lobe beside the caruncle, not yet a crescent the lake's full height; one rib still
 shows above the caruncle; the caruncle is smooth clay; no tear fluid.
 
+### How modellers build the caruncle, and what that says about ours (same day, John: "Read the modelers")
+
+Read after three plica forms in a row came out wrong (a tube that read as a rib, a raised skin that shaded dark, a solid
+lobe). What production modellers do:
+
+| source | what they do |
+|---|---|
+| Chris Jones, Human Progress #1096 (blenderartists.org/t/human-progress/1143224/1096) and the Eyelids and Caruncle thread (blenderartists.org/t/eyelids-and-caruncle/1468750) | The caruncle is the face mesh, joined to the eyelid. The plica is "this little triangle of mesh": the face extruded along the caruncle's inner edge into a flap that runs behind the lids, with edge loops so it follows the eyeball; thin enough to lie between eyeball and lids without touching; less subsurface depth where it is thinnest; a transparency gradient with a glossy coat on its leading edge. The tear line is reshaped to cover the caruncle and ends there as a still bump. |
+| Epic, Digital Humans (dev.epicgames.com/documentation/en-us/unreal-engine/digital-humans) and the MetaHuman meshes | Separate helper meshes round the eye: a "caruncle blend mesh" (eyeEdge) "to soften the transition of the head geometry to the eyeball geometry", a lacrimal fluid mesh for "the wetness that gathers underneath the eye and the lower eyelid", and an occlusion sheet. The scanned eyeball has a bulge on the nose side. |
+| Reallusion, CC Face Topology Guide and the tearline shader pages | The caruncle is checked on the face mesh ("properly positioned and sized"); the tear line is its own mesh that "should hug the eyeball as closely as possible", under an occlusion mesh. Do not bend the eyeball to fit: change the lids' depth at the corners. |
+| US patent application 20140210815, procedural CG eye meniscus | A ribbon round the whole lid loop: 20 to 40 stations where the lid meets the tear film, an outer line offset along the lid, lofted inward onto the eyeball; thicker below; the shader curves it concave and fades its inner edge into the eyeball. |
+| Anatomy (Nature Eye 2009, eye2008316; Gray's via the Iowa atlas) | The caruncle is "about 5 mm high and 3 mm broad", a soft ovoid or conical body in the lake, nasal to the plica; embryologically a piece of the lower lid cut off by the canaliculus. It stands out on outward gaze and draws back on inward gaze. The plica's concave edge faces the cornea. |
+
+What ours got wrong, by that standard:
+
+1. **The caruncle was an added body.** `Corner._car` unions an ellipsoid onto the pocket. Modellers and the embryology
+   agree it is lid skin: a swelling of the corner's own surface. (This project deleted a "loose caruncle" once already,
+   see `blender/face/guide_face.py`'s header.) It should be a smooth swell of the pocket's floor, marked by colour.
+2. **The plica was built as relief.** Every form raised it 0.3 mm or more with its own edge. The modellers' plica is a
+   thin sheet lying on the eyeball whose leading edge is hidden by shading (transparency and gloss), not by shape.
+3. **Nothing joins skin to eye.** Every production eye hides that seam with a tear ribbon round the whole opening, which
+   also covers the caruncle. Ours has none, which is why a rib of the head's mesh and the plica's edge both show.
+
+Next form (not built; shown to John first under the repeat-correction rule): caruncle as a smooth swell of the
+accepted head's own corner floor; plica as a crescent sheet about 0.1 mm proud of the eyeball, concave to the cornea,
+its edge faded in albedo and gloss; one tear ribbon round the opening (patent's construction), ending as a still
+wet bump on the caruncle.
+
 ## 6. Next rounds
 
 
