@@ -153,6 +153,9 @@ GUIDE_ENVELOPE = 0.0               # EXPERIMENTAL (being tested): a guide's cont
 #                                     curl radius R, so K guides fill the space of the curls they stand for
 
 
+FILL_PROFILE = False                # the fill field's rest follows the hair's length (fill_field.REST_PROFILE); --fill-profile
+
+
 def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0, fill_k=0.0):
     """One case: the guides `sel` as Kirchhoff locks. Returns X (K, M+1, 3) in HH and the solver's report."""
     Rc, ic = CURLS[curl]
@@ -209,7 +212,8 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0,
         lo = sdf['lo'] / MM; hi = lo + (np.array(sdf['d'].shape) - 1) * sdf['voxel'] / MM
         spacing = RP.GUIDE_MM * math.sqrt(len(R['P']) / n)
         ff = FF.FillField(head, lo, hi, hairs_each * FF.HAIR_AREA_MM2 * seg, spacing, k=fill_k,
-                          head_k=TR.HEAD_K, seg_s=np.tile(np.arange(M + 1) * seg, n))
+                          head_k=TR.HEAD_K, seg_s=np.tile(np.arange(M + 1) * seg, n),
+                          profile=FILL_PROFILE)
         head = ff
     out = TR.solve(P, fr, np.full(n, Lh), np.full(n, float(hairs_each)), rad, head=head, rest=rest,
                    log=lambda m: print('   ', m, file=sys.stderr))
@@ -516,11 +520,14 @@ def main():
     ap.add_argument('--cases', default=None, help='lift:curl,lift:curl (default: the full sweep, or the quick set)')
     ap.add_argument('--iters', type=int, default=ITERS, help='rod iterations (the noise-floor check runs a second count)')
     ap.add_argument('--waves', action='store_true', help='the slight-wave sweep (creator wave and half of it)')
+    ap.add_argument('--fill-profile', action='store_true', help='the fill rest follows the length (fill_field.py)')
     ap.add_argument('--fill', type=float, default=0.0, help='fill field strength K (fill_field.py); 0 off')
     ap.add_argument('--envelope', type=float, default=GUIDE_ENVELOPE)
     ap.add_argument('--full-check', default=None, help='lift:curl to hang on every root and compare with the guides')
     a = ap.parse_args()
     ITERS = a.iters
+    global FILL_PROFILE
+    FILL_PROFILE = a.fill_profile
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     t0 = time.time()
@@ -553,7 +560,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, lift, curl, LIFTS[lift], CURLS[curl], SC.fn_key(hang_rods_case), WAVE_NOISE,
                SC.fn_key(root_frames), SC.fn_key(head_fn), tr_key, SC.arr_key(sdf['d']), a.envelope) + \
             ((a.fill, SC.file_key(os.path.join(HERE, 'fill_field.py'))) if a.fill else ())
-        X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g%s' % (lift, curl, K, a.envelope, '_f%g' % a.fill if a.fill else ''), key,
+        X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g%s' % (lift, curl, K, a.envelope, ('_f%g' % a.fill + ('p' if a.fill_profile else '')) if a.fill else ''), key,
                            lambda: hang_rods_case(R, sel, sdf, lift, curl, hpg * len(R['P']) / K, keys[sel],
                                                   envelope=a.envelope, fill_k=a.fill), keep=3)
         g = gauges(X, R, sel, sdf, curl, rep)

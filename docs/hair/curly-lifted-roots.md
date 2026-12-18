@@ -312,6 +312,40 @@ What this says:
   same as without the field. With 128 guides there are no hairs right beside the part, so a part needs its own guides
   or the band-limited fill with the part-aware graph (`root-patterns-and-guide-compression.md`).
 
+### Round 2: the rest follows the length (John: "Solve")
+
+**What was measured.** In both full solves, loose hair packs more densely along its length than at the root (median
+fibre share by arc length):
+
+- At 90° lift it rises from 0.010 at the root to 0.021 by 140 mm.
+- At natural lift it rises from 0.011 to 0.031, and to 0.037 near the tips.
+
+One rest for the whole hair therefore under-asks at the root and over-pushes the lengths. The rest now follows the
+90° profile (`fill_field.REST_PROFILE`, CALIBRATED on that case; `--fill-profile`). K was then raised to win back the
+root height. The natural lift was the check, with the same settings.
+
+| Setting | 90° root height at 10 / 20 / 40 / 80 mm | 90° area front / side, chin, temple | Natural root height | Natural area front / side, chin, temple |
+| --- | --- | --- | --- | --- |
+| full solve | 28.4 / 30.1 / 31.8 / 34.0 | 544 / 533, 256, 261 | 9.4 / 9.6 / 10.0 / 12.5 | 372 / 286, 215, 201 |
+| flat rest, K 2e-2 (round 1) | 27.3 / 29.3 / 32.4 / 38.7 | 577 / 642, 318, 295 | 12.2 / 13.2 / 14.9 / 19.4 | 405 / 434, 272, 238 |
+| profile, K 2e-2 | 15.6 / 15.5 / 15.0 / 15.5 | 389 / 443, 241, 231 | 5.0 / 4.4 / 4.2 / 6.1 | 278 / 307, 210, 192 |
+| profile, K 3.5e-2 | 20.7 / 21.3 / 21.3 / 22.5 | 424 / 503, 252, 240 | 8.1 / 8.4 / 8.2 / 9.2 | 322 / 343, 224, 206 |
+| **profile, K 5e-2** | **24.2 / 25.1 / 26.2 / 29.5** | **488 / 569, 281, 264** | **10.6 / 11.0 / 11.3 / 13.3** | **329 / 401, 233, 212** |
+
+**Result.** With the profile and K 5e-2, both lifts are close at once:
+
+- At natural lift the root height is within 1 mm.
+- At 90° it is 4 to 6 mm low.
+- The widths are within about 10% (the flat rest was 24 to 27% wide at the chin).
+
+Two misses remain: the natural side area is still 40% over, and the 90° front area is 10% under. Figure:
+`fill_fade.png`. Each run takes 45 to 52 s on the Rust backend, with two jobs at a time (RAYON_NUM_THREADS 1 or 2).
+
+**Stopping here, per the iteration rule.** Two rounds improved the numbers. Pushing the 90° roots higher would widen
+the natural lift again, because one profile cannot fit both lifts exactly (their own profiles rise by 2.1× and 2.8×).
+A better fit needs the rest to depend on how the hair lies (lift, or the local fill of the drawn lines), not on a
+tuned constant.
+
 ## Stages and timings
 
 | Stage | First run | Cached |

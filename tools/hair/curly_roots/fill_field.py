@@ -46,6 +46,14 @@ PACKING = 0.165                          # standard_profile: fibre share of a pa
 SIGMA_MM = 2.0                           # TOOL: blur of the deposit
 REST_LOOSE = 0.02                        # CALIBRATED (see the note): fibre share of loose lifted hair
 VOXEL_MM = 4.0                           # TOOL
+# The rest along the hair (CALIBRATED, 2026-12-18): in the 90 deg full solve, loose hair packs about twice as densely
+# at mid-length as at the root (median fibre share by arc length, mm: ratio to the root). With one rest for the whole
+# hair, 128 guides matched the root height but came out 20 to 50% too wide at the sides and chin, so the rest follows
+# this profile (the natural-lift full solve rises 1 -> 2.8, steeper: the check case)
+REST_PROFILE_S = np.array([0, 28, 56, 84, 112, 140, 168, 196, 224, 252, 280], float)
+REST_PROFILE = np.array([1.0, 1.1, 1.4, 1.7, 1.9, 2.1, 1.9, 1.8, 1.9, 2.1, 2.1])
+K_PROFILE = 5e-2                         # CALIBRATED with the profile (90 deg: 24 / 25 / 26 mm against 28 / 30 / 32;
+#                                          natural check: 10.6 / 11.0 / 11.3 against 9.4 / 9.6 / 10.0)
 EVERY = 8                                # TOOL: rebuild the field every this many solver iterations
 K_DRAFT = 2e-2                           # CALIBRATED on the 90 deg full solve (root height 28 / 30 / 32 mm at 10 / 20 /
 #                                          40 mm; 128 guides in the field 27 / 29 / 32), from K 3e-3, 6e-3, 1.2e-2, 2e-2,
@@ -55,7 +63,7 @@ K_DRAFT = 2e-2                           # CALIBRATED on the 90 deg full solve (
 
 class FillField:
     def __init__(self, head, lo_mm, hi_mm, vol_per_node_mm3, spacing_mm=None, k=K_DRAFT, rest=REST_LOOSE, sigma_mm=SIGMA_MM,
-                 voxel_mm=VOXEL_MM, every=EVERY, head_k=6e-4, ramp_mm=0.0, seg_s=None):
+                 voxel_mm=VOXEL_MM, every=EVERY, head_k=6e-4, ramp_mm=0.0, seg_s=None, profile=False):
         """head: the solver's head contact, f(points mm, rad) -> (depth mm, normal); vol_per_node_mm3: fibre volume
         at each node (scalar or per node, the solver's flat order); spacing_mm: unused (kept for callers);
         head_k: the solver's HEAD_K, so the push is returned as an equivalent depth along a direction; ramp_mm with
@@ -66,6 +74,9 @@ class FillField:
         self.vol = vol_per_node_mm3
         self.sig = sigma_mm / self.vox
         self.ramp = None
+        self.rest_node = None
+        if seg_s is not None and profile:
+            self.rest_node = rest * np.interp(np.asarray(seg_s, float), REST_PROFILE_S, REST_PROFILE)
         if ramp_mm and seg_s is not None:
             u = np.clip(np.asarray(seg_s, float) / ramp_mm, 0, 1)
             self.ramp = u * u * (3 - 2 * u)
@@ -80,7 +91,10 @@ class FillField:
         np.add.at(g, (ix[:, 0], ix[:, 1], ix[:, 2]), v)
         g = ndi.gaussian_filter(g / self.vox ** 3, max(self.sig, 0.5))
         self.F = g
-        ex = np.maximum(g - self.rest, 0.0)
+        if self.rest_node is None:
+            ex = np.maximum(g - self.rest, 0.0)
+        else:                                   # (per-node rest: the excess is taken at the node, the direction from the fill)
+            ex = g
         self.G = [a.astype(np.float32) for a in np.gradient(ex, self.vox)]
         self.ex = ex.astype(np.float32)
         self.stats['fill_max'] = float(g.max())
@@ -92,6 +106,8 @@ class FillField:
         self.calls += 1
         q = ((X - self.lo) / self.vox).T
         e = ndi.map_coordinates(self.ex, q, order=1, mode='nearest')
+        if self.rest_node is not None:
+            e = np.maximum(e - self.rest_node, 0.0)
         gr = np.stack([ndi.map_coordinates(a, q, order=1, mode='nearest') for a in self.G], 1)
         n = np.linalg.norm(gr, axis=1, keepdims=True)
         f = -self.k * e[:, None] * gr / np.maximum(n, 1e-12)
