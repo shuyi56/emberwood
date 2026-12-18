@@ -183,3 +183,28 @@ Generated against solved, over the iris where the solve has light:
 So the closed form holds to about 0.07 for compact lights and drifts for large ones, where the table is the truth.
 Next: port the closed form to the creator's `paintEye` (four numbers for the edge's offset and width, two for the
 lashes, the fill) once the new eye settles, and solve the table on that eye.
+
+## 10. Iris shading: the layers (2026-12-18)
+
+The iris is shaded as three layers, after the ILIT light-transport model (Lam and Baranoski 2006, "A predictive light
+transport model for the human iris", Eurographics; layer data as tabulated in Kravchenko 2016, U. Waterloo MMath):
+
+| layer | thickness | what it does |
+|---|---|---|
+| anterior border layer (ABL) | 57 um | holds 10 % of the melanin in a light iris, 50 % moderate, 90 % dark |
+| stroma | 286 um | collagen fibrils (radius 30 nm, volume fraction 0.91) scatter short wavelengths: the blue |
+| pigment epithelium | 2 cells | black-brown in every iris, near constant (Sturm and Larsson 2009, Eye 23) |
+
+Rules taken into the generator page (`layered()`):
+- colour = (stroma scatter x stroma melanin transmission^2 + melanin reflectance) seen through the ABL's melanin twice;
+  eumelanin absorption (l/500)^-3.33 (Jacques 2013), pheomelanin (l/500)^-4.75 (PROVISIONAL).
+- the stroma's scatter grows with its thickness, 1 - exp(-2 K h) with K = 0.6 (PROVISIONAL): trabeculae (thicker) read
+  lighter, crypt floors and furrows (thinner) darker, because more of the black epithelium shows.
+- a crypt lacks the ABL (Remington), so a crypt loses the ABL's share of the melanin; the share removed is 0.5
+  (PROVISIONAL: the crypt walls and floor still hold some).
+- the texture's own luminance keeps the fine fibre detail (to the power 0.8) and its ring ramp (limbal darkening).
+
+The texture rebuild of the same day (iris_tex): white trabeculae only in the ciliary zone (the pupillary zone lies
+under the thick ABL), the collarette a 0.6 mm ridge 1.5 mm from the pupil (Remington), crypts per Edwards et al. 2016
+grade 3, strands parting round crypts, and an even pale veil in the pupillary zone (inner_veil 0.12, matched to the
+previous texture's ring means so the Warden's violet ramp is kept).

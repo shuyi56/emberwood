@@ -64,8 +64,10 @@ P = dict(
                                                 # back on. A crypt has no anterior border layer, so the darker deep stroma
                                                 # shows (Remington); the darkness is PROVISIONAL. Furrows: Edwards 2016
                                                 # grades them by arc, and they rarely run past one quadrant
-    pupil_zone_dark=0.12,                       # PROVISIONAL size: the anterior border layer is thickest in the pupillary
-                                                # zone (Remington), so it is smoother and holds more pigment there
+    inner_veil=0.12,                            # the pupillary zone keeps the Warden's palette (palest at the pupil): the
+                                                # old whitened crests there gave it a pale lavender, so the rebuild lays the
+                                                # same white as an even veil, no streaks (John 2026-12-18, "color is wrong
+                                                # now"). The share is set to match the old texture's ring means
     fibre_amp=0.12,                             # stroma strand contrast: render 474 measured 2.7 to 5 % round the iris, 476 6 to 10 %
     white_amt=0.55, white_in=0.0,               # PROVISIONAL: how white a trabecula's crest turns in the ciliary zone, and the
                                                 # share of that in the pupillary zone. Radial collagen trabeculae show in
@@ -246,11 +248,11 @@ def build(p=None, palette=None):
     zs = np.clip(zs + p['zone_warp'] * value_fbm(n, p['half'], rng, cell=0.9, octaves=3), 0, 1)
     k = np.array([0.0, sc, 0.55, 0.8, 0.93, 1.0]); cols = np.array([pal[3], pal[3] * 0.85 + pal[4] * 0.15, pal[2] * 0.5 + pal[3] * 0.5, pal[2], pal[1], pal[0] * 0.5])      # (no pale band: a smooth fall from pupil to root)
     c = np.stack([np.interp(zs, k, cols[:, j]) for j in range(3)], -1)
-    c = c * (1 - p['pupil_zone_dark'] * inner[..., None])                                       # the thicker, more pigmented border layer
     c = c * (1 + p['collar_light'] * collar[..., None])                                          # the ridge, the iris's thickest part, catches the light
     c = c * (1 + p['fibre_amp'] * np.clip(strands, -2, 2)[..., None])                         # stroma strands: lighter ridges, darker valleys
     W = srgb_to_lin(np.array(p['white_tone']) / 255.0)
     a = np.clip(p['white_amt'] * white, 0, 0.9)[..., None]; c = c * (1 - a) + W[None, None] * a      # the white fibres
+    v = (p['inner_veil'] * inner)[..., None]; c = c * (1 - v) + W[None, None] * v                 # the pupillary zone's even pale veil
     c = c * (1 - p['furrow_dark'] * furrow[..., None]) + pal[0][None, None] * p['furrow_dark'] * furrow[..., None]
     c = c * (1 - p['crypt_dark'] * crypt[..., None]) + (pal[0] * 0.3)[None, None] * p['crypt_dark'] * crypt[..., None]
     c = c * (1 - p['fleck_dark'] * fleck[..., None]) + np.array([0.09, 0.05, 0.03])[None, None] * p['fleck_dark'] * fleck[..., None]
