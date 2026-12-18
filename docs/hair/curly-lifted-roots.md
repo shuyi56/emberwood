@@ -1,0 +1,199 @@
+# Curly hair with lifted roots (study, 2026-12-18)
+
+John asked for a test of curly hair with lifted roots. This study sweeps two inputs together on the house head and the
+root-pattern study's 1,061 roots (centre part, one crown whorl, 200 mm hair). The question is how root lift and curl
+change the settle, the crossings, the volume and the part, and whether the spectral rule (hang a few guides, fill the
+rest) still holds for curls.
+
+Code: `tools/hair/curly_roots/curly_study.py` (stages, gauges, guide fill, full check) and `draft.py` (clay drafts with
+`render.py`'s clay pass). Figures and numbers: `/mnt/project-files/hair-rebuild/curly-roots/` (`field.png`,
+`sweep_grid.png`, `full_vs_guides.png`, `study.json`, `noise.json`).
+
+Flags as in `ranger-foundations.md`: **SOURCED**, **EXPERIMENTAL**, **STYLE**, **TOOL**.
+
+## 1. Definitions
+
+**Root lift** is the angle at which the hair leaves the scalp, measured off the scalp's tangent plane toward the comb
+direction (the part-aware comb of `root_patterns/study.py`). The root is **clamped** in that direction. The follicle
+anchors the shaft at its angle, and this is the "follicle-length clamp" that the root-pattern study (section 6) named
+as missing.
+
+| Lift | Angle | Source |
+| --- | --- | --- |
+| natural | the follicle's exit angle: 12.5° sides, 15° front hairline, 35° mid-scalp | SOURCED, `scalp_field` (Park 2023 citing Unger 2004; Wu 2025) |
+| off base | 45° | SOURCED, salon base control (Zoltan, eHair College lesson 5), as `standard-profile.md` |
+| half off base | 90° | same |
+| on base | 135°, leaning back over its own base | same |
+
+**Curl** is a helix of radius R and pitch p as the rod's natural shape: curvature κ0 = R / (R² + c²) and torsion
+τ0 = c / (R² + c²), with c = p / 2π (Bertails et al. 2006, Super-Helices). The pitch comes from the curl index i (relaxed
+over extended length, the definition in Loussouarn et al. 2007): p = 2πR · i / sqrt(1 − i²).
+
+| Curl | R | i | Pitch | Flags |
+| --- | --- | --- | --- | --- |
+| straight | — | 1 | — | reference |
+| wavy | 20 mm | 0.85 | 203 mm | R SOURCED: Lasisi et al. 2016, European mean curvature 0.042/mm, so R is about 24 mm. i EXPERIMENTAL |
+| curly | 10 mm | 0.60 | 47 mm | EXPERIMENTAL, between the European and African means (Lasisi 2016) |
+| ringlet | 5 mm | 0.45 | 16 mm | R SOURCED: a 10 mm curve diameter, the curl-meter boundary of types VI/VII (De La Mettrie et al. 2007). i EXPERIMENTAL |
+
+Lasisi 2016 does not print the units of its curvature table. They are read as per mm from its definition (curve
+diameter halved), which gives African hair a 2.5 mm radius and European hair 24 mm. That reading is plausible but
+inferred. Each ringlet's hand (left or right) and its phase are drawn per root (EXPERIMENTAL), so neighbouring
+ringlets curl out of step. The curl starts at the skin, eased in over 3 mm, because a curly hair is curved from the
+bulb (Thibaut et al. 2005).
+
+**Solver.** Each guide is one lock (a ringlet), solved as a Kirchhoff rod with `tools/solvers/hair/tail_lock_rods.py`.
+The rod has its root clamped, its natural curl and twist, gravity, lock-on-lock contact at the lock's packed radius
+(packing 0.165, as `standard_profile`), and the head and body as a signed distance field. A lock's stiffness and weight
+both scale with its hair count, so its bending length (EI / w)^(1/3) is 45 mm at any size (Robbins ch. 9 values, as in
+`tail_lock_rods`).
+
+**The prediction it is checked against.** Miller, Lazarus, Audoly and Reis 2014 ("Shapes of a suspended curly hair",
+PRL 112, 068103) show that a hanging, naturally curved rod keeps its helix only over the last
+s_LH = 1.5 · EI κ0² / w of its length (ν = 0.5) and is pulled straight above that.
+
+## 2. Results: the sweep (128 guides per case, 25 to 39 s each)
+
+Root height is the curl axis's height off the skin, for roots on top of the head. The axis is a running mean over one
+turn of the curl. Volume is the hair's silhouette area beyond the head and body.
+
+| Case (lift, curl) | Root height at 10 / 20 / 40 mm | Curl radius kept, by quarter | Hang ratio | Area front / side, cm² | Order swaps | Part open, mm / crossing |
+| --- | --- | --- | --- | --- | --- | --- |
+| natural, straight | 2.9 / 4.6 / 4.3 | — | 0.98 | 182 / 171 | 0.19 | 29.7 / 0 |
+| off base, straight | 3.8 / 6.3 / 5.9 | — | 0.97 | 199 / 199 | 0.16 | 32.0 / 0 |
+| half off, straight | 6.7 / 13.4 / 15.9 | — | 0.92 | 281 / 281 | 0.10 | 0 / 0.05 |
+| on base, straight | 4.6 / 8.4 / 9.0 | — | 0.88 | 313 / 280 | 0.61 | 0 / 0.91 |
+| natural, curly | 4.0 / 3.5 / 5.0 | 9.2 9.2 9.5 10.1 (rest 10) | 0.67 | 257 / 193 | 0.38 | 13.4 / 0 |
+| off base, curly | 4.6 / 4.0 / 5.1 | 9.3 9.2 9.5 10.1 | 0.66 | 308 / 213 | 0.40 | 12.1 / 0.05 |
+| half off, curly | 8.0 / 6.4 / 5.7 | 10.4 9.0 9.5 10.2 | 0.62 | 277 / 228 | 0.32 | 0.4 / 0.36 |
+| on base, curly | 7.5 / 6.0 / 4.7 | 11.1 8.6 9.7 10.1 | 0.61 | 235 / 204 | 0.43 | 0 / 0.55 |
+| natural, ringlet | 6.3 / 8.9 / 14.1 | 3.8 3.5 3.6 3.8 (rest 5) | 0.39 | 252 / 225 | 0.48 | 0 / 0.14 |
+| half off, ringlet | 7.3 / 8.7 / 14.0 | 4.0 3.9 3.9 4.0 | 0.41 | 288 / 259 | 0.52 | 0 / 0.46 |
+
+The wavy rows are in `study.json`. Their curl gauge cannot be read, because one turn (238 mm) is longer than the hair.
+
+What this says:
+
+1. **Curls survive the full length, as Miller et al. predict.** For R = 10 mm, s_LH is 575 mm, nearly three times
+   the hair, and the solve keeps 9 to 10 mm of curl radius in every quarter, root to tip. Ringlets keep 3.5 to 4 mm of
+   their 5 mm (−25%). Gravity does not pull 200 mm of curly hair straight. A curl straightens at the root only on hair
+   longer than s_LH, which is about 0.6 m for curly hair and 3.6 m for ringlets. **The preloading that `wavy_flow.py`
+   uses for loose waves is not needed for curls of this length.**
+2. **Curl sets the length, not lift.** The hang ratio (root-to-tip distance over hair length) tracks the curl index:
+   0.67 for curly (rest 0.60) and 0.39 to 0.45 for ringlets (rest 0.45). This is shrinkage: 200 mm curly hair hangs
+   about 130 mm, and ringlets about 85 mm. Lift moves it by 0.05 at most.
+3. **A clamped root alone does not hold a lift.** A single lock at 90° falls over within about 10 mm, because the
+   200 mm of hair below it is 4.4 bending lengths long. The axis then stands 8 mm off at 10 mm along (natural: 4 mm).
+   On straight hair, a 90° root reaches 13 to 16 mm at 20 to 40 mm, which is below the styled 22 mm of
+   `standard-profile.md`. That profile also holds a set over the first 20 to 45 mm. The clamp gives the angle, and the
+   height comes from the set or from other hair. On base (135°) stands lower than half off, because the hair leans back
+   over its base and falls across the part (91% of the part's roots cross it on straight hair).
+4. **Ringlets stand off the head without any lift.** Their axis is 14 mm off the skin at 40 mm whatever the lift,
+   because the helix's own envelope keeps the axis about one radius off the skin, and neighbouring ringlets stack.
+   For tight curls, root lift barely changes the root height (6 to 7 mm at 10 mm for every lift). The curl is the
+   volume.
+5. **Curls close the part.** At natural lift, the bare band seen from above narrows from 29.7 mm (straight) to
+   13.4 mm (curly) to none (ringlets). Lift closes it further: at 90° with curls it is 0.4 mm, and 36% of the roots
+   beside the part reach across it in their first 60 mm. A visible part on curly hair has to be styled in (a set or a
+   cut), because it does not hold by itself.
+6. **Curls cross much more.** The share of neighbouring roots whose order across the fall flips from root to tip goes
+   from 0.19 (straight) to 0.38 (curly) to 0.48 (ringlets). This is expected (ringlets interleave), but it means any
+   child interpolation that assumes neighbours stay neighbours will be wrong for curls.
+
+## 3. The spectral rule does not hold for curls as it stands
+
+The rule: hang a small set of guides, fill the rest, and check against a full rod solve on one case. The test case
+was a 90° lift with R 10 mm curls (`full_vs_guides.png`).
+
+| | Full solve (1,061 rods) | 128 guides only |
+| --- | --- | --- |
+| Time | 220 s (3,000 iterations), 310 s (4,200) | 27 s |
+| Root height at 10 / 20 / 40 mm | 15.8 / 16.7 / 15.8 | 8.0 / 6.4 / 5.7 |
+| Area front / side, cm² | 422 / 353 (380 / 316 at 4,200 iterations) | 277 / 228 |
+| Where the guides land, axis mean / p95 | — | 18.5 / 41 mm from the same roots in the full solve |
+| Whole field filled from the guides: naive fill (harmonic, per node) | — | axis 27.6 mm, curl radius 6.8 mm (full 9.9, −31%) |
+| Whole field filled from the guides: axis plus regrown curl | — | axis 28.2 mm, curl radius 11.1 mm (+12%) |
+| **Noise floor**: full solve at 3,000 against 4,200 iterations | axis mean 5.3 mm, p95 11 | |
+
+**Diagnosis: a modelling cause, not a tuning one.** In the full solve, the curls hold each other out. Neighbouring
+helices 6.5 mm apart with 10 mm radii interleave and stack, and that doubles the root height and adds about half
+again to the volume. Hang only 128 guides, 19 mm apart, and that contact is gone, so each guide falls as if it were
+alone. The root-pattern study found that straight guides barely act on each other ("a guide hung alone lands where it
+lands in the full hang"). For curls the opposite is true: **the volume of curly hair is hair-on-hair contact.** The
+gap between guides and full solve (18.5 mm) is three and a half times the full solve's own noise floor (5.3 mm), so it
+is real.
+
+**Two fixes tried, then stopped under the iteration rule.** Both gave each guide a contact radius that stands for the
+curls it carries:
+
+| Guide contact radius | Root height at 10 / 20 / 40 / 80 mm | Area front, cm² | Guides vs full, axis mean |
+| --- | --- | --- | --- |
+| packed lock (2.1 mm) | 8.0 / 6.4 / 5.7 / 8.5 | 277 | 18.5 mm |
+| 0.5 R (5 mm) | 10.8 / 10.1 / 9.9 / 18.1 | 330 | 24.3 mm |
+| 1.0 R (10 mm) | 16.1 / 18.4 / 21.9 / 37.3 | 546 | 36.0 mm |
+| full solve | 15.8 / 16.7 / 15.8 / 17.0 | 422 | — |
+
+At 1.0 R the root height matches, but volume overshoots by 30% and the hair stands up along its whole length. No
+single radius matches the full solve's profile, and the per-guide placement gets worse as the radius grows. Per the
+stopping rule, no third round was run.
+
+**What the fill test says.** Filling per node averages ringlets that are out of phase, so the curls flatten by 31%.
+Filling the axis and regrowing each strand's own curl about it keeps the radius (+12%), and that is the right
+decompression for curls (Perm, He et al. 2024: curl lives in the high frequencies along the strand). Its placement
+error is no better, though, because it inherits the guides' 18 mm.
+
+## 4. Recommended next steps (John's call)
+
+1. **Hang curly hair with every lock for now.** At 1,061 locks a case costs 4 to 5 minutes, which fits a round. The
+   16-case sweep at full resolution is about 75 minutes, so it needs John's go.
+2. **Make guides carry the hair they stand for as a fill, not a fatter rod.** Hang the guides inside `hang_rods`'s
+   density field, with each guide's volume set to the helix envelopes of the curls it stands for (π (R + r)² per
+   length of axis, times its ringlet count), calibrate the rest fill on this full solve, and check it on a second case
+   (natural lift, ringlets). This is the hair version of a coarse grid with a pressure term (Quaffure 2024's density
+   term; Bando et al.'s SPH hair). EXPERIMENTAL until checked.
+3. **Judge curly settles statistically.** Use root height, volume, curl radius kept, the part and the crossings, not
+   per-strand position. The full solve itself moves 5 mm a strand between 3,000 and 4,200 iterations. In a contact-held
+   mass, where one ringlet lands is not a stable quantity, and its envelope is.
+4. **A styled part on curly hair needs a set.** Per finding 5, use `standard_profile`'s set weights over the first
+   20 to 45 mm near the part, or cut the part in.
+5. **Reference.** There is no creator curly style yet, so these settles have no ground truth to trace. Before a curly
+   style is built, measure a reference photo with `refmeasure` (curl diameter against head height, shrinkage, root
+   height at the part) and export the creator's style.
+
+## 5. Limits
+
+- The front roots are combed forward-down by the comb field, and with no style cut the curls fall over the face.
+  That is a style question, not a solver fault.
+- A few guides leave nearly horizontally where the comb meets the face, and show as strays in `sweep_grid.png`.
+- The curly guide solves end at 0.15 to 0.19 mm a step (straight hair: under 0.001), within `tail_lock_rods`'
+  0.5 mm limit, but the full solve still drifts (section 3, noise floor). For a final settle, raise the iterations and
+  log the drift.
+- Hair-on-hair friction is not modelled (only contact), so the real stacking may hold more volume than this.
+- The curl indices and the 10 mm curly radius are EXPERIMENTAL. The 5 mm ringlet radius and the 24 mm wave are
+  sourced.
+
+## Stages and timings
+
+| Stage | First run | Cached |
+| --- | --- | --- |
+| scalp, roots, sdf, walk, guides | 7.5 s | under 0.1 s |
+| one case, 64 guides | 14 s | load |
+| one case, 128 guides | 25 to 39 s | load |
+| full solve, 1,061 locks | 220 s (3,000 iterations) | load |
+| gauges and figures for the whole sweep | 4 s | — |
+
+`--quick` runs 64 guides and three cases (under 1 minute cold). A whole warm rerun takes 4 seconds.
+
+## Sources
+
+- Miller, J. T., Lazarus, A., Audoly, B. and Reis, P. M. 2014. Shapes of a suspended curly hair. PRL 112, 068103.
+- Bertails, F. et al. 2006. Super-helices for predicting the dynamics of natural hair. SIGGRAPH.
+- Lasisi, T., Ito, S., Wakamatsu, K. and Shriver, M. 2016. Quantifying variation in human scalp hair fiber shape and
+  pigmentation (AMNH). Table 2 curvature.
+- De La Mettrie, R. et al. 2007. Shape variability and classification of human hair: a worldwide approach. Human
+  Biology 79(3). Loussouarn, G. et al. 2007. Worldwide diversity of hair curliness. Int J Dermatol 46 Suppl 1. The
+  curl meter and the curl index, as summarised in PMC5453415.
+- Thibaut, S. et al. 2005. Human hair shape is programmed from the bulb. Br J Dermatol 152.
+- He et al. 2024. Perm (arXiv 2407.19451). Stuyck et al. 2024, Quaffure (arXiv 2412.10061).
+- Salon base control: Zoltan, eHair College lesson 5 (via `standard-profile.md`).
+- Robbins, Chemical and Physical Behavior of Human Hair, ch. 9 (via `tail_lock_rods.py`).
