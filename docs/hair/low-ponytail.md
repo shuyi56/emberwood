@@ -464,3 +464,26 @@ the whorl and falls off smoothly. Still open after f3: the outer surface along t
 11 mm in 5 mm steps), 224 line points still pass inside the ear's footprint, and roots within 20 mm of the whorl run
 105 deg against their growth on average (the hair in front of a crown whorl grows forward and is brushed back over it;
 a stylist blow-dries it against its growth first, Pure Spa Direct).
+
+### The tail hung spectrally (John 2026-12-18: "solve tail hangs spectrally as well, you don't want to simulate every strand")
+
+`tools/hair/tail_spectral.py`: 128 guide rods picked by pivoted QR on the first 128 modes of the band points' graph
+(as the head study, `docs/hair/root-patterns-and-guide-compression.md`), hung alone (`pony_hang.py --guides`, each rod
+carrying the hair of the strands it stands for), the rest filled by a least-squares fit on the same modes. On the flow
+pull's tail against the full merged hang of all 2,014 strands:
+
+| | full hang | 128 guides |
+| --- | --- | --- |
+| time | 27 min | 141 s + 1 s fill |
+| width / depth at 55 mm | 60 / 76 mm | 66 / 72 mm |
+| width / depth at 150 mm | 83 / 101 mm | 89 / 99 mm |
+
+Per strand the two hangs differ by 13 mm mean (31 mm p95), and the hung guides themselves by 13.7 mm: a tangled tail's
+strand places are not repeatable between hangs, so score a tail fill by its cuts, not by strand distance. The usual
+3-nearest child blend scores the same as the band-limited fit (13.1 mm): across the band the tail is smooth.
+
+Collider: hang with `/mnt/project-files/mannequin/body.npz`. `body-mesh.npz`'s neck reaches z 0.5 HH and fills the
+nape: every launch line was cut for skin and the tail burst outward (rejection 739).
+
+Declumped (John 2026-12-18, "declump", "move out of tail as well"): `pony_blender_interp.py` with `"use": [2]` (noise
+only, no Clump Hair Curves) on both builds; the clump passes drew children into streaks along the flow's guides.

@@ -295,7 +295,7 @@ def sheets(X, X0, n, heads, cuts, sdf, out, every):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('lines'); ap.add_argument('headmesh'); ap.add_argument('body'); ap.add_argument('out')
-    ap.add_argument('--every', type=int, default=1); ap.add_argument('--fill', type=float, default=FILL_REST)
+    ap.add_argument('--every', type=int, default=1); ap.add_argument('--guides', default=None, help='npy of strand indices: hang only these (tail_spectral.py)'); ap.add_argument('--fill', type=float, default=FILL_REST)
     ap.add_argument('--passes', type=int, default=HANG['passes'])
     ap.add_argument('--cache', default=None); ap.add_argument('--soft', type=float, default=0.0); ap.add_argument('--allowance', action='store_true')
     ap.add_argument('--chain', action='store_true'); ap.add_argument('--merge', action='store_true'); ap.add_argument('--curl', type=float, default=0.0, help='curl size, 1 = loose 3A (radius 9 mm, pitch 45 mm)'); ap.add_argument('--launch-deg', type=float, default=LAUNCH_DEG); ap.add_argument('--bend-len', type=float, default=CR.BEND_LEN_MM)
@@ -309,13 +309,13 @@ def main():
                                        SC.src_key('def parity_mask' + open(__file__).read().split('def parity_mask')[1].split('def _arc')[0])),
                     lambda: stage_field(meshes), keep=1)
     st['bodysdf'] = round(time.time() - t0, 1); t1 = time.time()
-    idx = set(range(0, len(n), a.every))
-    X0, nn, heads = SC.cached(cache, 'tails', (SC.arr_key(P, n, hold), a.every, SEG_MM),
+    idx = set(range(0, len(n), a.every)) if a.guides is None else set(int(i) for i in np.load(a.guides))
+    X0, nn, heads = SC.cached(cache, 'tails', (SC.arr_key(P, n, hold), a.every, None if a.guides is None else SC.arr_key(np.load(a.guides)), SEG_MM),
                               lambda: stage_tails(P, n, hold, idx), keep=4)
     st['tails'] = round(time.time() - t1, 1); t1 = time.time()
     hp = TOTAL_HAIRS / len(n)
     under = under_fill(heads, hp)
-    hairs = np.full(len(nn), hp * a.every)
+    hairs = np.full(len(nn), hp * len(n) / len(idx))                 # (each hung rod carries the hair of the strands it stands for)
     kw = dict(HANG); kw['passes'] = a.passes
     Tj, Wj, jn_ = joint(X0, nn, sdf, HANG['clear_mm'] * MM, a.launch_deg)
     if a.allowance:      # (EXPERIMENTAL, off: with the rod's bending it changes nothing, 0.347 against 0.344 head at 55 mm)
