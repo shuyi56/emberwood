@@ -63,8 +63,12 @@ SECTIONS = {
     # patch: John 2026-12-18 "gather from the same part": each wisp is taken from one spot, a disc of PATCH_MM round
     # the strip's centre (MEASURED: the mean of the strip's scalp samples, on the skin, mirror-true to 0.1 mm),
     # radius 6 mm (EXPERIMENTAL: a 1/2-inch piece, the small piece a stylist pulls out for a tendril)
+    # John 2026-12-18 "add one wisp like this in front of the ear": a second patch, the same size, on the hairline just
+    # in front of the ear's top (MEASURED: the mean of the scalp samples within 15 mm of the hairline at |theta|
+    # 1.20-1.35, z 0.50-0.66: the hairline there runs z 0.60-0.66, the ear's top is z 0.60; mirror-true to 0.2 mm)
     'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0, end_z=-0.30, gather=0.85, mirror_from=1,
-                 patch=(0.2874, 0.1290, 0.4185), patch_mm=6.0),
+                 patch=[(0.2874, 0.1290, 0.4185), (0.3376, -0.0615, 0.6339)], patch_mm=6.0,
+                 ahead=[False, True]),
 }
 SECTION = 'temple'
 
@@ -74,11 +78,19 @@ def section_params(name=None):
     return (p['th'] or FLK.TH), (p['z_min'] if p['z_min'] is not None else Z_MIN), (p['depth_mm'] or DEPTH_MM)
 
 
+def patch_of(P, sp, pad_mm=0.0):
+    """Which patch each point is in (-1: none). Both sides: |x| against the patch centres (given on +x)."""
+    C = np.atleast_2d(np.array(sp['patch'], float))
+    Pm = P.copy(); Pm[:, 0] = np.abs(P[:, 0])
+    D = np.linalg.norm(Pm[:, None] - C[None], axis=2)
+    k = np.argmin(D, axis=1)
+    return np.where(D[np.arange(len(P)), k] < (sp['patch_mm'] + pad_mm) * MM, k, -1)
+
+
 def in_section(P, bare, name=None, pad_mm=0.0):
     sp = SECTIONS[name or SECTION]
     if sp.get('patch') is not None:
-        c = np.array(sp['patch']); Pm = P.copy(); Pm[:, 0] = np.abs(P[:, 0])      # both sides: |x| against the patch
-        return np.linalg.norm(Pm - c[None], axis=1) < (sp['patch_mm'] + pad_mm) * MM
+        return patch_of(P, sp, pad_mm) >= 0
     th_r, z_min, depth = section_params(name)
     d, _ = cKDTree(bare).query(P)
     th = np.abs(SF.theta(P))
@@ -216,13 +228,14 @@ def section_roots(head, R, nhair_groom):
     return P[idx], np.c_[j1, j2] * sp, keys[idx]
 
 
-def gather(laid, G):
+def gather(laid, G, group=None):
     """Each side's hairs drawn toward the side's mean line, by fraction of length: 0 at the root, G at the tip, rising
     as t^0.7 (Blender's child clump with a shape bias to the tip). The mean line is the hairs' average at the same
     fraction of length, so the lock narrows to a point where the longest hairs end."""
     out = list(laid)
-    for sgn in (-1, 1):
-        ids = [i for i, L in enumerate(laid) if np.sign(L[2][0]) == sgn]
+    group = np.zeros(len(laid), int) if group is None else np.asarray(group)
+    for sgn, g in {(s_, g_) for s_ in (-1, 1) for g_ in set(group.tolist())}:
+        ids = [i for i, L in enumerate(laid) if np.sign(L[2][0]) == sgn and group[i] == g]
         if not ids:
             continue
         T = np.linspace(0, 1, 64)
@@ -265,10 +278,21 @@ def cmd_hair(a):
             g0 = (wk[:, None] * g0s[k]).sum(0); g0 /= max(np.linalg.norm(g0), 1e-9)
         hs = SC.unit_hash([c], 7)[0]; ha = SC.unit_hash([c], 8)[0]; hp = SC.unit_hash([c], 9)[0]
         Lc = float((wk * lens[k]).sum()) * (1.0 - TAPER * hs ** 2)
+        ahead = False
+        if sp.get('ahead') is not None:
+            pk = patch_of(r[None], sp, 10.0)[0]
+            ahead = pk >= 0 and sp['ahead'][pk]
+        if ahead:
+            # in front of the ear (f16: started along the side flow, which runs back to the tie, the wisp went into
+            # the ear): it leaves straight down and never moves back past its root (the ear's front edge is behind it)
+            g0 = None
         X, kx = lay(surf, r, Lc, g0)
+        if ahead:
+            X[:, 1] = np.minimum(X[:, 1], r[1])
         laid.append((X, kx, r, k, ha, hp))
     if G > 0:
-        laid = gather(laid, G)
+        grp = patch_of(np.array([L[2] for L in laid]), sp, 10.0) if sp.get('patch') is not None else None
+        laid = gather(laid, G, grp)
     for X, kx, r, k, ha, hp in laid:
         # the wave grows in below the skin's exit; its phase drifts along the hairline (SPREAD_MM) and per hair. A
         # gathered lock waves as one: the side's phase, the drift and scatter kept only where the hairs are apart
