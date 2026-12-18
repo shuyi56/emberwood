@@ -587,7 +587,7 @@ def views(a, E, G, L, caps, fields, names, srcs, cache, rep):
     exposure = 0.8 / (max(E['sclera']) * (target + math.pi * et.AMBIENT) / math.pi)
     tiles, labels = [], []
     vlist = [('front', 0.0)] + ([] if a.quick else [('three-quarter from the temple', -35.0)])
-    k_view = [sc.src_key(inspect.getsource(f)) for f in (et.shade, et.render, Occluders, lash_hits)] + [et.AMBIENT, et.BG]
+    k_view = [sc.src_key(inspect.getsource(f)) for f in (et.shade, et.render, Occluders, lash_hits)] + [et.AMBIENT, et.BG, iris_tex.key({'size': 768})]      # (the texture too: a new iris re-renders the views)
     for nm in names:
         s = srcs[nm]; R = 1000 * math.tan(math.radians(max(s['alpha_deg'], 0.05)))
         lp = dict(dir=KEY.tolist(), dist=1000.0, half=[R, R], shape='disc', bar=0.0, L=1.0); lt = et.Light(lp)
