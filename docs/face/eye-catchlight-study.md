@@ -153,6 +153,39 @@ is speckled; the upper peak is unchanged. A lid render round now takes 8 minutes
 
 Stopped here after two rounds on the inner corner, for John to see.
 
+### Research on the inner corner, and what the caruncle build got wrong (same day)
+
+| Fact | Number | Source |
+| --- | --- | --- |
+| Caruncle: transverse / vertical / height | 1.1 to 2.5 / 2.3 to 5.0 / 1.5 to 3.0 mm | Valencia 2019, in ScienceDirect Topics, Lacrimal Punctum |
+| It lies in the lacus, medial to the plica; its lateral margin runs on into the lower lid margin | rule | the same |
+| Plica semilunaris: a loose fold of the ball's conjunctiva between the caruncle and the lacrimal papilla | rule | Messiha 2017, Valencia 2019 (same page); Wikipedia, Plica semilunaris |
+| Puncta from the inner corner, upper / lower | 6.0 / 6.5 mm | Messiha 2017 |
+| The puncta split each lid into a ciliary part (lashes) and a lacrimal part; each sits on a papilla and faces the ball | rule | Messiha 2017, Remington 2012 |
+| Inner corner further forward than the outer | rule | Proko, How to Sculpt the Eye (instructor note) |
+| Production eyes use separate pieces round the ball: a tear duct mesh, a caruncle blend mesh "blending the head into the eyeball", lacrimal fluid geometry under the lid, and an occlusion and blur mesh to seat the eye | rule | Epic Games, Digital Humans (Unreal Engine docs) |
+| The eyeball there has a bulge on the nasal side, from scans; soft shadow where eye meets lid and tear duct comes from scatter | rule | the same |
+
+**What is wrong in the build, by cause.**
+
+1. **The caruncle was built as an object in a hole. It is part of one continuous lining.** In the eye the surface runs
+   without a break: the white's conjunctiva, the plica's fold, the caruncle's mound, the lid margin. Ours is an
+   ellipsoid cut by the opening's outline, with bare gaps to the ball and to the lids. That is the drum with a flat
+   face. Epic's rig says the same thing from the other side: its caruncle piece is a blend mesh joining head to ball.
+2. **It is too big.** 3 by 5 mm (Levy 2009) is the top of Valencia's range, and we showed all of it. The middle of
+   the range is 1.8 by 3.7 mm, standing about 2 mm.
+3. **The tear lake is too short and too tall.** Ours is 4.5 mm long and 4 mm high at the caruncle. The lids' lacrimal
+   parts run 6 and 6.5 mm from the corner to the puncta, so the lake is a long narrow triangle.
+4. **No plica.** The crescent fold that covers the join between the caruncle and the white is missing, so the ball
+   shows bare beside the caruncle.
+5. **No fluid.** The tear lake's water and the meniscus join these parts visually; production rigs carry a mesh for
+   it. Ours has none, so every join shows as a hard step.
+6. **The lid has no lacrimal part.** The margin is the same lashed strip all the way to the corner. Past the punctum
+   it should be a smooth rounded edge with the papilla's small rise at 6 mm.
+
+Upstream cause for 1, 3, 4 and 5: the floor of the opening is undefined between the ball and the lids. It must be one
+surface (ball, plica, caruncle, margin), and the caruncle a swell of it.
+
 ## 6. Next rounds
 
 
