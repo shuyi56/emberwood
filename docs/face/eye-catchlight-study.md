@@ -186,6 +186,45 @@ Stopped here after two rounds on the inner corner, for John to see.
 Upstream cause for 1, 3, 4 and 5: the floor of the opening is undefined between the ball and the lids. It must be one
 surface (ball, plica, caruncle, margin), and the caruncle a swell of it.
 
+### The floor as one surface (same day, John: "Yes")
+
+Built as proposed: inside the opening the surface is now one height over the ball, `ball + (bed - ball) * fold -
+dip + swell`. It runs from the white, up the plica's fold at 4.2 mm from the corner (plica 3 to 4 mm wide, PMC3566239),
+across the tear lake's floor and over the caruncle as a swell of the same surface (seen size 1.8 by 3.7 mm standing
+1.5 mm, the middle of Valencia 2019's range). The tear lake runs 6.0 mm to the puncta (Messiha 2017), and the lids
+stay on the ball up to there, then leave it over 7.5 mm (PROVISIONAL blend, no source for its length).
+
+| Gauge | round the caruncle | one floor |
+|---|---|---|
+| Gaps between ball, caruncle and lids | open on three sides | none |
+| Inner corner tightest radius (target 1.0) | 0.56 | 0.56 |
+| Angle between the lids 1.5 mm from the tip | 79 deg | 79 deg |
+| Upper peak, lateral of pupil (norm 0.25 +- 0.73) | 1.32 | 1.26 |
+| Margin bending the wrong way, upper / lower | 2% / 1.5% | 13.8% / 14.9% |
+| Render, lid views | 8 min 1 s | 7 min 47 s |
+
+**Read of the render (`catchlight-lids.png`).** The drum and the gaps are gone and the caruncle now grows from the
+floor. Three faults remain or are new:
+
+1. The plica reads as a square pink pad with a straight vertical step. The fold is a ramp at a fixed distance from
+   the corner and the colour switches at the same line; a plica is a crescent, concave to the cornea, with the white's
+   own colour fading to pink.
+2. The margins have a knee near the puncta, where the bed changes from ball to bridge. That knee is the 14% wrong-way
+   bend. A sharper blend gave 9% and a visible notch.
+3. The inner tip still closes at 0.56 mm with a notch, and the lower margin still speckles.
+
+**Stopped here, by the iteration rule.** This is the fourth round on the inner corner (fillet, caruncle embedded,
+lids round the caruncle, one floor). Each round fixed the fault it aimed at and left a seam somewhere else, and this
+one made the bend number worse. The cause is the modelling, not tuning: the corner is assembled from analytic pieces
+(cone, ball, ramps, a swell) joined by blends in a height field, and the lid margin is whatever a plane cuts out of
+that assembly. Every blend is a seam, and any change to the floor moves the margin.
+
+Proposed next build, not started: draw the corner the way an anatomical model is made. (a) The lid margin is a curve
+through measured landmarks (tip, punctum at 6.0 and 6.5 mm, peak, outer corner), held on the bed, so the floor can
+change without moving it. (b) The corner's floor is lofted through cross-sections at measured stations (plica edge,
+caruncle middle, tip), each a smooth profile, with the plica's edge a crescent. The plane cut and the stack of blends
+go.
+
 ## 6. Next rounds
 
 

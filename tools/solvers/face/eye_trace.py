@@ -251,7 +251,7 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
 
         def skin(p):      # the lids' own light: matt skin, no shadow of its own, no scatter (clay)
             n = lids.normal(p); mat = lids.solid(p - 0.03 * n)[1]
-            alb = np.array([lids.P['skin'], lids.P['skin'], lids.P['margin'], lids.P['caruncle']])[mat]
+            alb = np.array([lids.P['skin'], lids.P['skin'], lids.P['margin'], lids.P['caruncle'], lids.P.get('conj', lids.P['caruncle'])])[mat]
             return alb * ((light.irradiance(n) + math.pi * AMBIENT) / math.pi)[:, None]
         tl = lids.march(o, d, np.minimum(ts, tc))
         k = np.where(np.isfinite(tl))[0]

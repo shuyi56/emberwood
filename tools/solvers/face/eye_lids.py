@@ -34,7 +34,12 @@ LID = dict(
     canthus_r_med=1.0, canthus_r_lat=0.4,   # the corners' radii: the creator's ORBIT_LIFE ("slightly rounded" medial, "more acute" lateral)
     inner='caruncle',             # the inner corner: 'caruncle' (the lids wrap the tear lake's body, below) or 'point' (both planes through the corner)
     lacus_tip_r=1.0,              # the U at the inner corner (docs/faces/eye-shape.md section 7: 1.0 mm, the floor for a corner that holds the lacus)
-    caruncle_size=[3.0, 5.0],        # the caruncle, broad and high (Levy 2009, in docs/faces/eye-shape.md section 7)
+    caruncle_size=[3.0, 5.0],     # the body the lids wrap, broad and high (Levy 2009, in docs/faces/eye-shape.md section 7): the top of Valencia's range
+    caruncle_seen=[1.8, 3.7, 1.5],   # the caruncle's own swell: across, vertical, height (the middle of Valencia 2019: 1.1-2.5, 2.3-5.0, 1.5-3.0 mm)
+    caruncle_at=2.2,              # PROVISIONAL: its centre from the corner's tip, along the lake
+    lake_len=6.0,                 # the lids' lacrimal part: corner to punctum 6.0 upper, 6.5 lower (Messiha 2017); the lids lie on the ball lateral of it (PMC3566239)
+    plica_at=4.2, lake_dip=0.6,   # PROVISIONAL: the plica's fold from the tip, and how far the lake's floor lies under the lids' bed
+    conj=[0.72, 0.50, 0.46],      # PROVISIONAL: the lake's lining, scene linear
     caruncle_cover=0.5,           # PROVISIONAL: how much of the caruncle's height each lid lies over
     caruncle_deep=1.2, caruncle_back=1.0,   # PROVISIONAL: its half-depth, and its centre behind the lids' bed
     bed='tight',                  # 'tight': the cone from each corner (kept). 'swell': the rejected first bed
@@ -157,7 +162,12 @@ class Lids:
             return R + (np.linalg.norm(self.corner_n) - R) * sstep(math.radians(30), an, al) + (np.linalg.norm(self.corner_t) - R) * sstep(math.radians(40), -at, -al)
         for c in (self.corner_n, self.corner_t):
             cl = np.linalg.norm(c); g = math.asin(R / cl); th = np.arccos(np.clip(u @ (c / cl), -1, 1))
-            out = np.maximum(out, np.where(th < math.pi / 2 - g, R / np.sin(np.minimum(th, math.pi / 2 - g) + g), R))
+            cone = np.where(th < math.pi / 2 - g, R / np.sin(np.minimum(th, math.pi / 2 - g) + g), R)
+            if c is self.corner_n and self.P['inner'] == 'caruncle':
+                # "the lids leave the ball only at the tear lake": the tight surface holds from the corner to the puncta
+                # (lake_len), and gives way to the ball over the next few mm
+                L = self.P['lake_len']; cone = R + (cone - R) * sstep(L + 5.5, L - 2.0, np.linalg.norm(u * cone[:, None] - c, axis=1))
+            out = np.maximum(out, cone)
         return out
 
     def bed(self, al, be):
@@ -217,15 +227,22 @@ class Lids:
         T = P['margin_t'] * thin - lip + np.sqrt(np.clip(lip * lip - (lip - np.minimum(dc, lip)) ** 2, 0, None))
         T = T + np.where(top, P['fold'] * sstep(P['crease'], P['crease'] + 5, dc) - P['crease_d'] * np.exp(-((dc - P['crease']) / 1.2) ** 2),
                          -0.4 * sstep(1.5, 5, dc) + (P['cheek'] + 0.4) * sstep(6, 13, dc))
-        if self.car:      # the caruncle: an ellipsoid in the tear lake, its centre a little behind the lids' bed
-            ce = self.c1 * (1 - P['caruncle_back'] / np.linalg.norm(self.c1)); sx = np.array([0.5 * P['caruncle_size'][0], 0.5 * P['caruncle_size'][1], P['caruncle_deep']])
-            qa = np.sum((u / sx) ** 2, 1); qb = -2 * np.sum(u * ce / sx ** 2, 1); qc = np.sum((ce / sx) ** 2) - 1; dq = qb * qb - 4 * qa * qc
-            car = np.where(dq > 0, (-qb + np.sqrt(np.clip(dq, 0, None))) / (2 * qa), 0)
+        mat_in = 3
+        if self.car:
+            # the opening's floor as one surface: the ball; at the plica a fold up to the lake's floor, which lies a little
+            # under the lids' bed and meets it at the opening's outline; on that floor the caruncle's swell
+            b3 = u * bed[:, None]; e = (self.c1 - self.c0) / np.linalg.norm(self.c1 - self.c0); sl = (b3 - self.target_n) @ e
+            nb = self.c1 / np.linalg.norm(self.c1); v = np.cross(nb, e); v /= np.linalg.norm(v)
+            fold = 1 - sstep(P['plica_at'] - 0.8, P['plica_at'] + 0.8, sl)
+            w, hgt, hi = P['caruncle_seen']; q = ((sl - P['caruncle_at']) / (0.5 * w)) ** 2 + (((b3 - self.target_n) @ v) / (0.5 * hgt)) ** 2
+            swell = hi * np.clip(1 - q, 0, None) ** 0.9
+            car = ball + (bed - ball) * fold - P['lake_dip'] * fold * sstep(0, 0.8, -d) + swell
+            mat_in = np.where(swell > 0.05, 3, 4)
         else:
             car = self.E['globe_r'] + (tis - self.E['globe_r']) * 0.8 * sstep(self.a_tip - P['caruncle_w'] / 15.0, self.a_tip - 0.03, al) * np.sqrt(sstep(0, 1.2, -d))
         car = np.where(car > ball + 0.05, car, 0)
         S = np.where(d > 0, bed + T, car)
-        mat = np.where(d > 0, np.where(d < 1.0, 2, 1), 3)
+        mat = np.where(d > 0, np.where(d < 1.0, 2, 1), mat_in)
         return S, mat, d, r
 
     def inside(self, p):
