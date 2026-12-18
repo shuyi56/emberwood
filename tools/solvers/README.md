@@ -752,6 +752,24 @@ band changes with the light's size; and before giving the creator's iris a lid s
 triangles); the linear limb-darkening law (Wikipedia, Limb darkening); lashes: Na et al. 2006, Patel et al.
 (StatPearls), Thibaut et al. 2009, Amador et al. 2015. Study: `docs/face/iris-eclipse-study.md`.
 
+### Iris generator: `face/iris_gen.py`
+
+**What it is for.** Making a lit iris from a few numbers, without the eye built: the albedo of `blender/face/iris_tex.py`
+(seeded noise) times (the cornea's gain x the eclipse V x the lash band + the room's fill). Closed form for a light of a
+few degrees (the lid's solved shadow line, the penumbra's half-width a x W(x), the eclipse law F_u, the lash band's
+mean transmittance and streaks); table form for any size (the solved V blended over the log of the light's size).
+
+**In and out.** `--beams DIR` builds `iris_v_table.npz` once from `iris_eclipse.py`'s cache (V per light, the lid
+alone, the cornea's gain, the shadow line every 0.25 mm, the streaks' direction from the sun's solve); after that
+`--table FILE` is enough. `--params FILE.json` overrides `PARAMS` (`"tex": {"seed": 3}` for another iris). Out:
+`iris-gen.png` (solved, generated, difference per light; the painted ramp; 10 degrees from table and closed form),
+`iris_gen.json` (rms against the solve), `iris-gen-lamp.npz` (albedo, V, E for a shader). 16 s.
+
+**Trouble looks like.** `closed_rms` over 0.1 for a compact light (the sun's 0.12 is the streaks' random places: its
+mean V agrees to 0.005); the closed and table forms apart by more than 0.1 at a size between solves.
+
+**Grounded in.** `docs/face/iris-eclipse-study.md`, sections 5 and 9.
+
 ### Crypts as small eclipses: `face/crypt_eclipse.py` (EXPERIMENTAL depths)
 
 **What it is for.** Testing whether a crypt's walls eclipsing the key (a horizon-map shadow on the iris texture's crypt

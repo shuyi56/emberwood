@@ -158,3 +158,28 @@ crescent that moves with the light.
 3. The key's direction is fixed (the creator's). The edge curve and D_eff should be tabled over a few directions.
 4. Then the creator: take the painted ramp and the baked top darkening out of `paintEye` and `makeIris`, and light the
    iris with the parameters of section 5 (or the V table for large lights).
+
+## 9. The iris generator (`tools/solvers/face/iris_gen.py`)
+
+John: "New eye still wip, create an iris gen". It makes the lit iris from the parameters of section 5 on its own:
+`L = albedo x (E x V + fill)`, with the albedo from `iris_tex.py` (its seeded noise layers, untouched) and V either in
+closed form or from the solved table. Two parameters were refined against the solve on the way:
+
+- **The edge.** Three points on a parabola missed the shadow line near the limbus; the line is now the point light's
+  own, read every 0.25 mm across the iris (2.4 mm above the pupil at x -3.5, 2.1 at the centre, 0.9 at x +5).
+- **The lash streaks run along the lashes' shadows, not the light.** A thin occluder's shadow is its own projection
+  along the light, so the streaks follow the lashes; their direction is measured from the sun's solved field with a
+  structure tensor: 123, 135, 151, 154 and 161 degrees from x at x -4 to +4 mm (they fan with the lashes).
+
+Generated against solved, over the iris where the solve has light:
+
+| Light | rms of V | mean V generated / solved |
+| --- | --- | --- |
+| sun, 0.27 deg | 0.116 | 0.698 / 0.703 (the rms is the streaks' random places; their statistics match) |
+| lamp, 3.4 deg | 0.073 | 0.703 / 0.704 |
+| softbox, 25 deg | 0.087 | 0.717 / 0.732 |
+| 10 deg (closed form against the table) | 0.064 | |
+
+So the closed form holds to about 0.07 for compact lights and drifts for large ones, where the table is the truth.
+Next: port the closed form to the creator's `paintEye` (four numbers for the edge's offset and width, two for the
+lashes, the fill) once the new eye settles, and solve the table on that eye.
