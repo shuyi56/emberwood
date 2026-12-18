@@ -697,6 +697,24 @@ anatomical; pad, septum width and groove depth are not sourced (a 1.5 mm septum 
 
 ---
 
+### Eye fit: `face/eye_fit.py` (fit; EXPERIMENTAL weights)
+
+The lid settings that reproduce a given eye curve: a traced curve (mm), a solved face's opening (`geo`), or a front photo
+(`photo`, the iris as the 11.7 mm scale, optional canthi read off a gridded zoom). The model is `lid_seat.outline()`,
+the one `eye_mould.py` builds the eye from, so the answer is an `eye_mould` key=value line for the full face resolve.
+
+- Method: bounded least squares (3 sd about the measured means in `lid_seat.FREE`) of the symmetric curve distance,
+  robust past 0.5 mm, with a weak pull to the means (PRIOR 0.05 mm per sd) and the canthi held at CORNER_W.
+- Checks: recovers each of five synthetic shapes within 0.25 mm under 0.15 mm noise; the Warden's solved opening at
+  0.29 mm rms; John's frontal photo at 0.7 mm rms with the canthi held.
+- Run: `python3 tools/solvers/face/eye_fit.py photo IMG OUT --iris CX,CY,R --side left --corners IX,IY,OX,OY`.
+
+### Eye shape warp: `face/eye_shape.py` (EXPERIMENTAL, preview only)
+
+Moves a solved face's lids from their outline to a new one (both `lid_seat.outline()`), with the tarsal plates held and
+a 10 mm fade. A preview only: a real shape change needs the full resolve (eye_mould onward), because the ridge and the
+rings round the eye depend on the lids (John, 2026-12-18).
+
 ## Faces: the traced eye
 
 ### The eye as optics, ray traced: `face/eye_trace.py`
