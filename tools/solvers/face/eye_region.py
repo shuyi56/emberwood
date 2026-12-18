@@ -84,6 +84,17 @@ BEND_LEN = 3.0       # mm (E, derived): the length over which the skin rounds wh
 BROW_AHEAD = 10.0      # mm, the brow's soft tissue ahead of the cornea (Yaremchuk): 0.41 of the globe. The rim's first parameter
 CORNER_ROUND = 2.5      # degrees round the ring over which the outline's corners are rounded (E): a canthus is not a knife point, and a sharp one creases every row outside it
 CARUNCLE_RISE, CARUNCLE_RINGS = 1.9, 4      # mm (E: in the section cut through the inner corner the margins stand 1.9 mm over the lacus floor at the commissure; the mound comes up to them), rings
+# The conjunctival sleeve (sleeve=1), EXPERIMENTAL: the lid's back edge (the wet line, the line of Marx: Knop et al. 2011, PMC3077527)
+# does not end in the air. The conjunctiva is one sheet from there over the eyeball, so the lid's surface runs on from
+# its wet row inward, through the tear meniscus onto the ball; at the inner corner, where the wet points lie off the
+# ball on the lacus, the same sheet crosses the lacus as the caruncle's swell and meets the ball in the plica's fold.
+MENISCUS = 0.30            # mm, the tear meniscus's height, where the sheet comes down from the margin's back edge onto the ball (0.27 upper to 0.34 lower: Wang, Palakuru and Aquavella 2008)
+SLEEVE_LAP = 0.3           # mm (E) the sheet runs on past the meniscus and ends SLEEVE_TUCK under the ball's surface, so the ball's own white (the bulbar conjunctiva over the sclera) takes over with no second surface on it
+SLEEVE_TUCK = 0.05
+SLEEVE_ROWS = 12
+CAR_STAND = 1.5            # mm, the caruncle stands this far out of the lacus (Valencia 2019: about 1.5 mm standing, 3 mm broad)
+CAR_HALF = 12.0            # degrees round the ring either side of the inner corner: 5 mm high (Nature Eye 2009, doi 10.1038/eye.2008.316) at the corner's 12 mm radius is 2 x 12 degrees
+PLICA_FOLD, PLICA_W, PLICA_HALF = 0.15, 2.0, 15.0      # mm high, mm wide on the ball (2 to 4 mm, PMC3566239), degrees either side of the corner (E: it runs from the upper to the lower fornix)
 SAC_FROM, SAC_TO, SAC_OFF = 80.0, 125.0, 0.1      # degrees off the eye's axis, mm off the ball (E): the fornix starts past the corners' wet points (about 72 degrees) so it never shows inside the opening
 NTH = 180
 sm = LS.sm
@@ -322,7 +333,33 @@ def build(geo, side, pr, mesh='nt', cache=None):
             lo = Pq[:, 2] < zfloor[cl] + 0.02; T_ = Pq.copy(); T_[:, 2] = zfloor[cl]; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
             return K, KT
         G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr, tension=tens, iters=240 if drape else 60, damp=0.35 if drape else 0.7); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
+    def sleeve(W0):
+        """rows from the solved wet row inward (toward the pupil) along the surface the lid lies on: down through the
+        meniscus onto the ball, and at the inner corner across the lacus (the caruncle's swell) to the ball's flank (the
+        plica's fold). Returned outermost-first so they join the lid's rows as one sheet: [innermost, ..., next to wet]"""
+        Rf = LACUS_ROUND; ph1 = np.arccos(np.clip((zc + Rf) / (r + Rf), -1, 1)); sb = r * ph1; rhoc = (r + Rf) * np.sin(ph1)
+        p0 = np.arcsin(np.minimum(rho0 / r, 1)); onb = (p0 < ph1) & (rho0 < r); onf = ~onb & (rho0 < rhoc)
+        s0 = np.where(onb, r * p0, np.where(onf, r * ph1 + Rf * (ph1 - np.arcsin(np.clip((rhoc - rho0) / Rf, -1, 1))), r * ph1 + Rf * ph1 + rho0 - rhoc))
+        off = np.maximum(s0 - sb, 0.0)      # (how far the wet point lies off the ball along the surface: 0 except at the inner corner)
+        d_en = angdist(C['th'], C['a_en']); cw = np.exp(-(d_en / CAR_HALF) ** 2); pw = np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.3, 1.5, off + 0.0 * d_en)
+        pw = np.maximum(pw, np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.0, 0.5, ring_smooth(off, 6.0)))
+        Lend = MENISCUS + SLEEVE_LAP + off + PLICA_W * pw
+        ro0, z0, n0r, n0z = surf(0 * rho0, rho0, zc, r); A0 = c + (ro0 + FILM * n0r)[:, None] * er + (z0 + FILM * n0z)[:, None] * ez; dW = W0 - A0
+        rows_ = []
+        for f_ in np.linspace(0, 1, SLEEVE_ROWS + 1)[1:]:
+            L = f_ * Lend; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r)
+            h_ = FILM * (1 - sm(0.0, MENISCUS, L)) - SLEEVE_TUCK * sm(MENISCUS, Lend, L)      # (the tear meniscus: from the margin's back edge down onto the ball, then just under it)
+            t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
+            q_ = L - off - 0.5 * PLICA_W; h_ = h_ + PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
+            bmp = bump(np.degrees(np.arctan2(ro_, z_))) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
+            Pq = c + (ro_ + (h_ + bmp) * nr_)[:, None] * er + (z_ + (h_ + bmp) * nz_)[:, None] * ez + dW * (1 - sm(0.0, 1.0, L))[:, None]
+            rows_.append(Pq)
+        print('sleeve: wet point off the ball, mm (max, at the corner):', round(float(off.max()), 2), ' path mm (max):', round(float(Lend.max()), 2), ' columns off the ball:', int((off > 0.3).sum()))
+        return np.stack(rows_[::-1], 0)
     if pr.get('stage', 2) < 2 and not pr.get('mould', 0): G = HA; nR = len(G)      # (stage=1 writes the hollow alone, under closed-lid skin, to look at)
+    sleeve_on = pr.get('sleeve', 0) > 0      # (EXPERIMENTAL, off by default until accepted: pass sleeve=1)
+    sleeve_on = sleeve_on and pr.get('stage', 2) >= 2
+    if sleeve_on: G = np.concatenate([sleeve(G[0]), G], 0); nR = len(G)
     pv = G.reshape(-1, 3); idx = lambda i, j: i * NTH + (j % NTH); pf = []
     for i in range(nR - 1):
         for j in range(NTH): pf += [(idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)), (idx(i, j), idx(i + 1, j + 1), idx(i, j + 1))]
@@ -337,7 +374,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
             for j in range(NTH): a_, b_ = o0 + i * NTH + j, o0 + i * NTH + (j + 1) % NTH; pf += [(a_, a_ + NTH, b_ + NTH), (a_, b_ + NTH, b_)]
     # the lacus: the inner corner's floor between the lids, behind the ball's edge
     nas = np.nonzero(-np.cos(th) * rho0 > 9.5)[0]
-    if len(nas) > 2 and pr.get('stage', 2) >= 2:
+    if len(nas) > 2 and pr.get('stage', 2) >= 2 and not sleeve_on:      # (with the sleeve the lacus is the sheet's own swell)
         # the caruncle fills it: a soft ovoid mound (5 mm high, 3 mm broad: Eye 2008, doi 10.1038/eye.2008.316), not a pit.
         # A flat floor 0.3 mm behind the wet row sat 1.2-1.7 mm under the corner's margins (section cut), so the bake
         # shadowed it and the corner read as a dark triangle. Rings from the wet row in to a centre raised CARUNCLE_RISE,
