@@ -33,6 +33,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, '..', '..', 'hair'), os.path.join(HERE, '..', '..', 'gauges', 'face'), HERE]
 import stage_cache as sc
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402      (face_rs when installed; fast.dump writes JSON with the C encoder)
 
 MM = 25.07      # mm per page unit
 
@@ -240,7 +242,7 @@ def main():
         if n > a.upto: break
         R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), sc.fn_key(corner_field) if name == 'corner' else 0, lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))
         V = R['V']; key = [key, name, CUTS[name]]; rep[name] = {k: v for k, v in R.items() if k != 'V'}
-        d['nt']['v'] = (V / MM).ravel().round(7).tolist(); json.dump(d, open(os.path.join(a.out, 'cut%d.json' % n), 'w'))
+        d['nt']['v'] = (V / MM).ravel().round(7).tolist(); fast.dump(d, os.path.join(a.out, 'cut%d.json' % n))
     rep['seconds'] = sc.report(); json.dump(rep, open(os.path.join(a.out, 'carve.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
 
 

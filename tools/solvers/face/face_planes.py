@@ -32,6 +32,8 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'gauges', 'face'))
 import face_flows as FF
 import plane_breaks as PB
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402      (the fits in Rust when face_rs is installed)
 
 REACH = 12.0; ROUNDS = 2; STEP = 1.0
 FADE = 6.0      # (mm from a feature to the full move)
@@ -124,6 +126,9 @@ def form(V, N, src, move, reach):
     are not read from the cheek). Returns the move along the normal, mm."""
     from scipy.spatial import cKDTree
     S = np.nonzero(src)[0]; tree = cKDTree(V[S]); I = np.nonzero(move > 1e-3)[0]; out = np.zeros(len(V)); nb = tree.query_ball_point(V[I], 2.6 * reach)
+    if fast.backend() == 'rust':      # (the fits in Rust, face_rs.mls_quadric; a rank-deficient one, NaN there, is fitted below as before)
+        ptr, idx = fast.csr(nb, S); c = fast.FR().mls_quadric(np.ascontiguousarray(V, float), np.ascontiguousarray(N, float), I.astype(np.int64), ptr, idx, float(reach), float(FACING))
+        out[I] = np.nan_to_num(c); redo = np.isnan(c); I = I[redo]; nb = [js for js, r in zip(nb, redo) if r]
     for i, js in zip(I, nb):
         js = S[js]; n = N[i]; w = np.exp(-0.5 * (np.linalg.norm(V[js] - V[i], axis=1) / reach) ** 2) * np.clip((N[js] @ n - FACING) / (1 - FACING), 0, 1)
         k = w > 1e-4; js, w = js[k], w[k]
@@ -141,6 +146,10 @@ def ride(V, dn, move, fz, carry, reach):
     S = np.nonzero((move > 0.5) & (fz > 0.99))[0]; T = np.nonzero((carry > 1e-3) | ((move > 1e-3) & (fz < 0.99)))[0]
     if not len(S) or not len(T): return dn
     tree = cKDTree(V[S]); out = dn.copy(); nb = tree.query_ball_point(V[T], 3.0 * reach)
+    if fast.backend() == 'rust':      # (the spread in Rust, face_rs.gauss_mean; the same combination as below)
+        ptr, idx = fast.csr(nb, S); sp_ = fast.FR().gauss_mean(np.ascontiguousarray(V, float), np.ascontiguousarray(dn, float), T.astype(np.int64), ptr, idx, float(reach))
+        ok = ~np.isnan(sp_); i = T[ok]; spr = sp_[ok]
+        out[i] = np.where(carry[i] <= 1e-3, fz[i] * dn[i] + (1 - fz[i]) * spr, carry[i] * spr); return out
     for i, js in zip(T, nb):
         if not js: continue
         js = S[js]; w = np.exp(-0.5 * (np.linalg.norm(V[js] - V[i], axis=1) / reach) ** 2); spread = float(w @ dn[js] / w.sum())
@@ -161,7 +170,7 @@ def main(a):
             N = PB.vnormals(V2, F); src, move, fz, carry = weights(V2, N, xs, ys, Z, L, cs, pr); dn = form(V2, N, src & used, move, pr['reach']) * move; dn = ride(V2, dn, move, fz, carry * used, pr['reach']); lo_ = 1 - _s(L['llip'][0] - 6.0, L['llip'][0], V2[:, 1]); dn = dn - lo_ * (1 - pr['carve']) * np.minimum(dn, 0.0); os.makedirs(cache, exist_ok=True); np.savez(f, dn=dn, N=N)
         T['form_%d' % r] = round(time.time() - t0, 1); V2 = V2 + dn[:, None] * N
     dv = np.einsum('ij,ij->i', V2 - V, PB.vnormals(V, F))
-    d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['face_planes'] = dict(pr, most_out_mm=round(float(dv.max()), 2), most_in_mm=round(float(dv.min()), 2)); json.dump(d, open(out, 'w'))
+    d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['face_planes'] = dict(pr, most_out_mm=round(float(dv.max()), 2), most_in_mm=round(float(dv.min()), 2)); fast.dump(d, out)
     r0, _ = FF.plane_break(V, F, L, cs, cache=cache); r1, _ = FF.plane_break(V2, F, L, cs, cache=cache)
     print(json.dumps(dict(before=r0, after=r1, most_out_mm=round(float(dv.max()), 2), most_in_mm=round(float(dv.min()), 2), seconds=T)))
 

@@ -27,6 +27,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, '..', '..', 'hair'), HERE]
 import stage_cache as sc      # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast as _fast  # noqa: E402      (rays in Rust when face_rs is installed: face_rs/README.md)
 
 MM = 25.07      # mm per page unit (eye_face's frame: the eyeball's radius 12 mm)
 
@@ -90,7 +92,7 @@ def profile(V, F, ey):
     """the midline's landmarks from the front: tip (most forward), subnasale (where the columella turns into the lip)"""
     import trimesh
     m = trimesh.Trimesh(V, F, process=False); ys = np.arange(ey - 70, ey + 20, 0.25)
-    loc, ri, _ = m.ray.intersects_location(np.c_[np.zeros_like(ys), ys, np.full_like(ys, 400.0)], np.tile([0, 0, -1.0], (len(ys), 1)), multiple_hits=False)
+    loc, ri, _ = _fast.rays(m.vertices, m.faces, np.c_[np.zeros_like(ys), ys, np.full_like(ys, 400.0)], np.tile([0, 0, -1.0], (len(ys), 1)), multiple_hits=False, mesh=m)
     z = np.full(len(ys), np.nan); z[ri] = loc[:, 2]
     it = int(np.nanargmax(np.where((ys < ey - 20) & (ys > ey - 60), z, np.nan)))
     below = np.where((ys < ys[it] - 3) & (ys > ys[it] - 20))[0]; dz = np.gradient(z, ys); i_sn = below[np.nanargmax(np.gradient(dz, ys)[below])]      # the sharpest turn under the tip
@@ -108,7 +110,7 @@ def pits(V, F, lm, P):
     m = trimesh.Trimesh(V, F, process=False); h = 0.2
     xs = np.arange(-22, 22 + 1e-9, h); zs = np.arange(lm['sn'][1] - 6, lm['tip'][1] + 1, h); X, Z = np.meshgrid(xs, zs)
     o = np.c_[X.ravel(), np.full(X.size, lm['sn'][0] - 30.0), Z.ravel()]
-    loc, ri, _ = m.ray.intersects_location(o, np.tile([0, 1.0, 0], (len(o), 1)), multiple_hits=False)
+    loc, ri, _ = _fast.rays(m.vertices, m.faces, o, np.tile([0, 1.0, 0], (len(o), 1)), multiple_hits=False, mesh=m)
     H = np.full(X.size, np.nan); H[ri] = loc[:, 1]; H = H.reshape(X.shape); ok = np.isfinite(H); Hf = np.where(ok, H, np.nanmax(H))
     base = grey_opening(Hf, size=int(P['open_mm'] / h)); pit = (Hf - base > P['pit_min']) & ok & (Hf < lm['tip'][0] + 2)
     lab, n = label(pit); out = []
@@ -133,7 +135,7 @@ def field(V, F, pt, lm):
     D = []
     for p in pt:
         c, ax = np.array(p['centre']), np.array(p['axis']); t = np.linspace(-0.6 * p['half_len'], 0.6 * p['half_len'], 15); q = c + t[:, None] * ax
-        loc, ri, ti = m.ray.intersects_location(np.c_[q[:, 0], np.full(len(q), lm['sn'][0] - 30.0), q[:, 1]], np.tile([0, 1.0, 0], (len(q), 1)), multiple_hits=False)
+        loc, ri, ti = _fast.rays(m.vertices, m.faces, np.c_[q[:, 0], np.full(len(q), lm['sn'][0] - 30.0), q[:, 1]], np.tile([0, 1.0, 0], (len(q), 1)), multiple_hits=False, mesh=m)
         seeds = np.unique(F[ti][np.arange(len(ti)), np.argmin(np.linalg.norm(V[F[ti]] - loc[:, None], axis=2), axis=1)])
         D.append(dijkstra(G, indices=seeds, min_only=True, limit=40.0))
     return np.array(D)
@@ -404,7 +406,7 @@ def main():
     D = sc.cached(cache, 'field', [kg, sc.fn_key(field), pt], lambda: field(V, F, pt, lm))
     R = sc.cached(cache, 'remesh', [kg, sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: remesh(V, F, D, P))
     d['nt']['v'] = (R['V'] / MM).ravel().round(7).tolist(); d['nt']['f'] = R['F'].ravel().tolist()
-    json.dump(d, open(os.path.join(a.out, 'geo-flow.json'), 'w'))
+    _fast.dump(d, os.path.join(a.out, 'geo-flow.json'))
     A = sc.cached(cache, 'ala', [kg, sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P], lambda: ala(R['V'], R['F'], R['d'], R['n_new'], pt, P))
     if os.environ.get('NOSE_NO_ALA'): A = dict(V=fair(R['V'], R['F'], R['n_new'], P['fair_n']), moved=0)      # (for a before and after)
     C = sc.cached(cache, 'cavity', [kg, sc.fn_key(cavity), sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P, bool(os.environ.get('NOSE_NO_ALA'))], lambda: cavity(A['V'], R['F'], R['d'], R['n_new'], P))
@@ -415,7 +417,7 @@ def main():
     K = sc.cached(cache, 'carve', [kg, sc.fn_key(carve), sc.arr_key(X['V']) if hasattr(sc, 'arr_key') else float(X['V'].sum()), SN, P], lambda: carve(X['V'], SN, P))
     if not os.environ.get('NOSE_NO_CARVE'): X = dict(X, V=K['V'])
     d['nt']['v'] = (X['V'] / MM).ravel().round(7).tolist(); d['nt']['occ'] = X['occ'].round(4).tolist()
-    json.dump(d, open(os.path.join(a.out, 'geo.json'), 'w'))
+    _fast.dump(d, os.path.join(a.out, 'geo.json'))
     rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, ala={k: v for k, v in A.items() if k != 'V'}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, stretch=st, carve={k: v for k, v in K.items() if k != 'V'}, PATCH=P, seconds=sc.report())
     json.dump(rep, open(os.path.join(a.out, 'patch.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
 

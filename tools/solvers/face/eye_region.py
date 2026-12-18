@@ -55,6 +55,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lid_seat as LS  # noqa: E402
 import lid_shell  # noqa: E402
 import eye_hollow as EH  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast as _fast  # noqa: E402      (rays in Rust when face_rs is installed: face_rs/README.md)
 
 # The orbit's bony rim against the eyeball, at the ear side, above, the nose side and below (theta 0, 90, 180, 270):
 RIM_OUT = (4.6, 3.7, 7.6, 6.6)       # mm, the rim outside the eyeball's circumference seen from the front: Eckstein et al. 2011 (Arch Facial Plast Surg 13: 51, PubMed 21242432), CT, 15 orbits
@@ -152,7 +154,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
     apex = E[:, 2].max(); h0 = trimesh.Trimesh(V, F, process=False); yy = np.arange(8.0, 24.0, 0.5); o = np.c_[np.full(len(yy), c[0]), c[1] + yy, np.full(len(yy), c[2] + 200.0)]
-    loc, ri, _ = h0.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True); zb = np.full(len(o), -1e9); np.maximum.at(zb, ri, loc[:, 2])
+    loc, ri, _ = _fast.rays(h0.vertices, h0.faces, o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True, mesh=h0); zb = np.full(len(o), -1e9); np.maximum.at(zb, ri, loc[:, 2])
     kb = int(np.argmax(zb)); brow_now = float(zb[kb] - apex); rb = float(yy[kb]); back = brow_now - (float(np.clip(brow_now, *EH.PARAMS['browAhead'][1:3])) if pr.get('keepInRange', KEEP_IN_RANGE) else pr.get('browAhead', BROW_AHEAD))      # (inside the sourced range the brow stays where she has it)
     dv0 = V - c; rv0 = np.hypot(dv0[:, 0], dv0[:, 1]); sn0 = dv0[:, 1] / np.maximum(rv0, 1e-9)
     wb = sm(-0.2, 0.5, sn0) * sm(6.0, rb, rv0) * (1 - sm(rb, rb + 22.0, rv0)) * sm(0.0, 8.0, side * V[:, 0]) * (dv0[:, 2] > -20)
@@ -171,7 +173,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         else: hi_ = lean
     zT = cornea - EH.rim_back(C['th'], pr) + EH.rim_tissue(C['th'], pr) / np.cos(lean * upw)
     er0 = np.cos(np.radians(C['th']))[:, None] * np.array([side, 0, 0.]) + np.sin(np.radians(C['th']))[:, None] * np.array([0, 1., 0])
-    h1 = trimesh.Trimesh(V, F, process=False); o = c + rhoE[:, None] * er0 + np.array([0, 0, 200.0]); loc, ri, _ = h1.ray.intersects_location(o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True)
+    h1 = trimesh.Trimesh(V, F, process=False); o = c + rhoE[:, None] * er0 + np.array([0, 0, 200.0]); loc, ri, _ = _fast.rays(h1.vertices, h1.faces, o, np.repeat([[0, 0, -1.0]], len(o), 0), multiple_hits=True, mesh=h1)
     zN = np.full(len(o), -1e9); np.maximum.at(zN, ri, loc[:, 2] - c[2])
     wn_ = EH._s(95.0, 125.0, C['th']) * (1 - EH._s(215.0, 245.0, C['th'])) * pr['noseFollow']      # (from the nose root, where the rim runs into the glabella and no rim depth is measured, down the nose's wall); zT = zT + (ring_smooth(zN) - zT) * wn_      # (the nose side is the nose's own wall)
     nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose'])); dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
@@ -208,11 +210,11 @@ def build(geo, side, pr, mesh='nt', cache=None):
     head = trimesh.Trimesh(V, F, process=False)
 
     def zface(rho):
-        o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = head.ray.intersects_location(o, np.repeat(-ez[None], len(o), 0), multiple_hits=True)
+        o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = _fast.rays(head.vertices, head.faces, o, np.repeat(-ez[None], len(o), 0), multiple_hits=True, mesh=head)
         z = np.full(len(o), -1e9); np.maximum.at(z, ri, loc[:, 2] - c[2]); return z
 
     def zface_on(hm, rho):
-        o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = hm.ray.intersects_location(o, np.repeat(-ez[None], len(o), 0), multiple_hits=True)
+        o = c + rho[:, None] * er + ez * 200.0; loc, ri, _ = _fast.rays(hm.vertices, hm.faces, o, np.repeat(-ez[None], len(o), 0), multiple_hits=True, mesh=hm)
         z = np.full(len(o), -1e9); np.maximum.at(z, ri, loc[:, 2] - c[2]); return z
     zE, zE2 = zface(rhoE), zface(rhoE + 1.5); sl = ring_smooth(zE2 - zE); zE = ring_smooth(zE, 1.0); zE2 = zE + sl; tEp, tEz = 1.5 / np.hypot(1.5, zE2 - zE), (zE2 - zE) / np.hypot(1.5, zE2 - zE)
     # the fold's roll: from under itself on the platform, round its edge, until it heads for the brow. A full half
@@ -385,7 +387,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         if (a_ in ring_set) and (c_ in ring_set): m1, m2 = mid(a_, b_), mid(b_, c_); st2 += [(a_, m1, c_), (m1, m2, c_), (m1, b_, m2)]
         else: m1, m2 = mid(a_, b_), mid(a_, c_); st2 += [(a_, m1, m2), (m1, b_, c_), (m1, c_, m2)]
     if mp:
-        mp = np.array(mp); o_ = mp + np.array([0, 0, 60.0]); loc, ri, _ = head.ray.intersects_location(o_, np.repeat([[0, 0, -1.0]], len(o_), 0), multiple_hits=True)
+        mp = np.array(mp); o_ = mp + np.array([0, 0, 60.0]); loc, ri, _ = _fast.rays(head.vertices, head.faces, o_, np.repeat([[0, 0, -1.0]], len(o_), 0), multiple_hits=True, mesh=head)
         zb_ = np.full(len(mp), -1e9); np.maximum.at(zb_, ri, loc[:, 2]); ok_ = np.abs(zb_ - mp[:, 2]) < 4.0; mp[ok_, 2] = zb_[ok_]; allv = np.r_[allv, mp]
     allf = np.r_[keep, np.array(pf) + off, np.array(st2)]
     # windings: the generated faces must face out of the head like the skin's
