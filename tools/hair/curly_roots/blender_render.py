@@ -65,31 +65,79 @@ def place(sc, v, frame, size):
     sc.render.resolution_x = int(size * 0.8); sc.render.resolution_y = size; sc.camera.data.sensor_fit = 'VERTICAL'
 
 
+WAVE_WINDOW_MM = 140.0      # the creator wave's mean wavelength (curly_study WAVES): the running mean over it is a
+                            # rod's axis, and the rod minus its axis is its wave
+
+
+def _axis(X, step_mm):
+    """Each rod's axis: the running mean of its nodes over one wavelength (shrinking at the ends), nan kept."""
+    k = max(1, int(round(WAVE_WINDOW_MM / step_mm / 2)))
+    A = np.full_like(X, np.nan)
+    for g, q in enumerate(X):
+        n = int((~np.isnan(q[:, 0])).sum())
+        c = np.r_[np.zeros((1, 3)), np.cumsum(q[:n], 0)]
+        i = np.arange(n); lo = np.maximum(0, i - k); hi = np.minimum(n, i + k + 1)
+        A[g, :n] = (c[hi] - c[lo]) / (hi - lo)[:, None]
+    return A
+
+
 def scalp_children(head, fibres, n, seed=5):
-    """Children rooted over the whole scalp (John 2026-12-18, "Yes" to rooting them across the scalp): render.py's
-    grow_children: roots drawn by the scalp's density times area, each path the inverse-square blend of its three
-    nearest guide lines in root space, clumped toward the nearest. Guides blend only within their own side of the part
-    (the part runs down the midline from the front hairline to PART_END_Y, root_patterns), so no child is blended
-    across the part and stands up between the sides. Each child is resampled to NODES by arc length; its radius
-    carries its share of the 76,462 hairs (coverage = count x width)."""
+    """Children rooted over the whole scalp (John 2026-12-18, "Yes" to rooting them across the scalp), in locks that
+    wave together (John: "Form is perfect but is not curled anymore why").
+      - ROOTS: drawn by the scalp's density times area (render.py grow_children's sampling), so the scalp between the
+        rods' roots has hair rooted in it and a part or a whorl reads as a line or a small eye.
+      - WHERE A HAIR GOES: the inverse-square blend of its three nearest rods' AXES (the running mean over one
+        wavelength), in root space, never across the part (the part runs down the midline from the front hairline to
+        root_patterns PART_END_Y). Blending the rods themselves averaged waves of different phase and flattened them.
+      - ITS WAVE: its nearest rod's wave (rod minus axis), whole. A wisp's strands share the wisp's master strand's
+        shape (Plante, Cani & Poulin 2001, A layered wisp model; Choe & Ko 2005, A statistical wisp model), so each
+        rod's patch of scalp waves as one lock, which is how wavy hair reads.
+      - Clumped toward the nearest rod at the tip (render.py CLUMP, t^1.5); its length the nearest rod's within a 10%
+        cut jitter. Resampled to NODES by arc length; the radius carries its share of the hairs (coverage = count x
+        width)."""
+    from scipy.spatial import cKDTree
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'root_patterns'))
     import scalp_field as SF, render as RD, study as RP
+    rng = np.random.default_rng(seed)
     F = SF.build(SF.Surface(SF.load_head(head)))
-    D = np.load(fibres); X = D['paths'].astype(float)
-    R = X[:, 0]
-    x, y = RP.chart(R)
-    lock = np.where(y < RP.PART_END_Y, np.where(x >= 0, 1, 2), 0)
-    path, share = RD.grow_children(F, dict(roots=R, X=X, lock=lock), n, seed)
+    D = np.load(fibres); X = D['paths'].astype(float); R = X[:, 0]
+    G, S1 = X.shape[:2]
+    last = np.array([np.max(np.where(~np.isnan(X[g, :, 0]))[0]) for g in range(G)])
+    Xf = X.copy()
+    for g in range(G):
+        Xf[g, last[g] + 1:] = X[g, last[g]]
+    step_mm = float(np.linalg.norm(X[0, 1] - X[0, 0]) / MM)
+    A = _axis(X, step_mm)
+    for g in range(G):
+        A[g, last[g] + 1:] = A[g, last[g]]
+    W = Xf - A                                                       # each rod's wave
+    p = F['density'] * SF.point_area(F); p = p / p.sum()
+    idx = rng.choice(len(p), size=n, p=p)
+    share = np.full(n, 1.0 / n)
+    root = F['P'][idx] + (rng.random((n, 3)) - 0.5) * 0.004
+    lock = lambda Q: (lambda x, y: np.where(y < RP.PART_END_Y, np.where(x >= 0, 1, 2), 0))(*RP.chart(Q))
+    gl, cl = lock(R), lock(root)
+    d = np.zeros((n, 3)); nb = np.zeros((n, 3), int)
+    for g in np.unique(gl):
+        gi = np.where(gl == g)[0]; ci = np.where(cl == g)[0]
+        if len(ci):
+            dd, kk = cKDTree(R[gi]).query(root[ci], k=3)
+            d[ci], nb[ci] = dd, gi[kk]
+    w = 1.0 / np.maximum(d, 1e-4) ** 2; w /= w.sum(1, keepdims=True)
+    near = nb[:, 0]
+    axis = root[:, None] + ((A - R[:, None])[nb] * w[:, :, None, None]).sum(1)
+    t = np.linspace(0, 1, S1)[None, :, None]
+    axis = axis + (A[near] - R[near][:, None] + root[:, None] - axis) * RD.CLUMP * t ** 1.5
+    path = axis + W[near]
+    L = last[near] * (0.9 + 0.1 * rng.random(n))
     P = np.zeros((n, NODES, 3), np.float32)
-    for i, q in enumerate(path):
-        q = q[~np.isnan(q).any(1)]
-        if len(q) < 2:
-            q = np.vstack([q, q + 1e-4]) if len(q) else np.zeros((2, 3))
-        L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
-        t = np.linspace(0, L[-1], NODES)
-        P[i] = np.stack([np.interp(t, L, q[:, k]) for k in range(3)], 1)
-    Rr = (HAIR_R_M * share * float(D["hairs"].sum())).astype(np.float32)
+    for i in range(n):
+        q = path[i, :max(2, int(L[i]) + 1)]
+        Ls = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        tt = np.linspace(0, Ls[-1], NODES)
+        P[i] = np.stack([np.interp(tt, Ls, q[:, k]) for k in range(3)], 1)
+    Rr = (HAIR_R_M * share * float(D['hairs'].sum())).astype(np.float32)
     return P, Rr
 
 
