@@ -250,6 +250,24 @@ Full solve at 90° (329 s), against the regular wave:
 The noise changes the look of the lengths and nothing at the roots. The guides alone still miss the root stack in the
 same way (31.8 mm axis mean), which is section 6's open step.
 
+### The fill field (written; calibration waits for the Rust solvers, John 2026-12-18)
+
+`tools/hair/curly_roots/fill_field.py` gives each guide the hair it stands for as volume. Each node deposits its
+hairs' fibre volume on a 4 mm grid (blurred 2 mm), and where the fibre share is over the loose-hair rest, the node is
+pushed down the gradient of the excess (Quaffure 2024's density term; Petrovic et al. 2005). It plugs into
+`tail_lock_rods` as the head contact (`curly_study.py --fill K`), so the solver needs no change. Figure:
+`fill_field.png`, with sections of the field for the full solve, the guides alone, and the guides in the field.
+
+- **The rest is loose hair, not a packed lock.** On the 90° full solve the hair fills only 1.6% of the volume (median;
+  90th percentile 3.3%). The same 128 guides concentrate it to 8.9%, so lifted hair is about 98% air. The standard
+  profile's 0.165 is the packing inside a lock. As a rest value it never pushed: the first smoke test peaked at 0.035
+  and did nothing. REST_LOOSE is 0.02 (CALIBRATED on that solve).
+- **Smoke test** (128 guides, 90° lift, noisy wave, draft K 1.5e-3, 42 s): root height 10.4 / 9.7 / 9.1 mm at
+  10 / 20 / 40 mm. That is against 7.7 / 7.1 / 6.4 with no field and 28 / 30 / 32 in the full solve. The field lifts
+  in the right direction, and K still needs calibrating.
+- **Next**, on the Rust solver: calibrate K on the 90° full solve (root height and front area), then check it with no
+  change on the natural lift's full solve (9 to 10 mm, 366 cm²).
+
 ## Stages and timings
 
 | Stage | First run | Cached |
