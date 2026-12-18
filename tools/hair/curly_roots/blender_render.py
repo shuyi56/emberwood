@@ -156,6 +156,13 @@ def scalp_children(head, fibres, n, seed=5, lock_clump=0.0):
         # lock gathers onto its rod toward the end, so the taper closes along the rod's own sweep, not across it.
         # Weighted by the curtain's field weight, so it fades into the side hair with the cut (EXPERIMENTAL amounts).
         L = L * (1 - bw * BANG_TAPER * rng.random(n) ** 1.5)
+    # the eye cut (curtain.eye_cut): a drawn hair blended into the window in front of the eyes is cut where it enters
+    import curtain as CT
+    ez = CT.eye_zone(F['landmarks'])
+    ins = (np.abs(path[..., 0]) < ez['x']) & (path[..., 2] < ez['z_hi']) & (path[..., 2] > ez['z_lo']) & (path[..., 1] < ez['y'])
+    ins[:, :3] = False
+    hitc = ins.any(1)
+    L[hitc] = np.minimum(L[hitc], np.argmax(ins[hitc], 1) - 1)
     P = np.zeros((n, NODES, 3), np.float32)
     for i in range(n):
         q = path[i, :max(2, int(L[i]) + 1)]

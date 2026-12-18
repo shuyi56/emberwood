@@ -151,6 +151,29 @@ def blend_line(S, B, w, step):
     return (1 - w) * Sb + w * Bs
 
 
+def eye_zone(lm):
+    """The window in front of the eyes, from the head's landmarks (HH): below the brow (the glabella's height), above
+    the nose tip, out to the eye's outer corner (pupil x 1.4: the eye mesh ends at 0.196 HH for a pupil at 0.14), and
+    in front of the eyes (forward of the pupil plus 0.08 HH, so hair lying back along the temples is not counted)."""
+    return dict(z_hi=float(lm['glabella'][2]), z_lo=float(lm['pronasale'][2]), x=1.4 * abs(float(lm['pupil'][0])),
+                y=float(lm['pupil'][1]) + 0.08)
+
+
+def eye_cut(lines, lm):
+    """Cut every line at the first node that falls in front of the eyes (John 2026-12-18: "cut the strands flowing
+    down the eyes"): a curtain is opened off the eyes, and a piece that still falls across them is cut at the brow.
+    Returns the lines (cut ones shortened) and how many were cut."""
+    z = eye_zone(lm); out = []; k = 0
+    for l in lines:
+        inside = (np.abs(l[:, 0]) < z['x']) & (l[:, 2] < z['z_hi']) & (l[:, 2] > z['z_lo']) & (l[:, 1] < z['y'])
+        inside[:3] = False
+        if inside.any():
+            j = int(np.argmax(inside)); out.append(l[:max(j, 3)]); k += 1
+        else:
+            out.append(l)
+    return out, k
+
+
 def gauges(lines, roots, w_any, mm=MM):
     """Continuity with the side flow: for each line touched by the cut and each of its 6 nearest roots, how far the
     two lines (same side of the part) move apart at 30, 60 and 90 mm out beyond their root spacing (mm), and the jump in cut length between
@@ -238,12 +261,13 @@ def main():
             push = np.maximum(CLEAR_MM * MM - dd, 0.0); push[0] = 0
             l = l + g * push[:, None]
         lines[i] = l
+    lines, n_eye = eye_cut(lines, F['landmarks'])
     M = max(len(l) for l in lines)
     out_X = np.full((S, M, 3), np.nan)
     for k, l in enumerate(lines):
         out_X[k, :len(l)] = l
     lens = np.array([arc(lines[i])[-1] / MM for i in np.where(w > 0.5)[0]])
-    info = dict(mode='field', blend_mm=BLEND_MM, touched=int(touched.sum()), bang_core=int((w > 0.99).sum()),
+    info = dict(mode='field', blend_mm=BLEND_MM, eye_cut=n_eye, touched=int(touched.sum()), bang_core=int((w > 0.99).sum()),
                 length_mm_core=np.percentile(lens, [5, 50, 95]).round(0).tolist(),
                 continuity=gauges(lines, roots, touched), bare={k: v for k, v in crown_bare(lines, sdf, roots, touched, np.full(S, TOTAL_HAIRS / S)).items() if k != 'bare_cells'},
                 section=dict(depth_mm=SECTION_DEPTH_MM, half_width_mm=SECTION_HALF_MM))
