@@ -556,7 +556,7 @@ A finished groom is kept as the generator's inputs, not its hairs. The low ponyt
 the output of Blender's Interpolate Hair Curves on about 2,000 guides, so the stored form is 2.9 MB: the settled
 guides (`graft`), the head lines (`lines`), the let-out wisps' guides and tie (`locks`, `tie`), quantised to 0.017 mm
 (`tools/hair/groom_pack.py`). Spectral analysis of the finished groom backs this: a hair is about 16 numbers, and
-about 2,000 guides rebuild all hairs to 2 mm even with a plain interpolation (`groom-spectral-compression.png`).
+about 2,000 guides rebuild all hairs to 2 mm even with a plain interpolation (`hair-rebuild/low-ponytail/groom-compressed/spectral/`, with its scripts).
 
     python3 tools/hair/groom_pack.py unpack PACK.npz DIR            # graft, lines, locks, tie
     PONY_NC=90826 python3 tools/hair/pony_blender_interp.py DIR/graft.npz DIR/lines.npz DIR/bl \
