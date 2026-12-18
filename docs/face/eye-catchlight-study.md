@@ -355,6 +355,43 @@ are gone and nothing in the corner has an edge. Still wrong: the caruncle now re
 white; the upper lid's edge is toothed against the eyeball in the 4.5 mm close-up (the 0.15 mm grid); the tear ribbon
 is two or three pixels at these sizes and hardly catches the window. Stopped after two passes for John's eye.
 
+### Eyelashes and brows grown as hairs (`tools/solvers/face/eye_lashes.py`, same day, John: "proper hair gen proper curl")
+
+Each hair is a rod with its follicle's own curvature, rooted on the accepted head's skin and drawn as a fibre of its
+real width over the traced views (`eye_trace.py --face GEO --corner --lashes`; strands build in under 1 s, a view's
+hairs draw in about 1 s, all cached).
+
+**Why an arc, not a solve.** A lash's curl is made in the follicle (curved "in all individuals", the bulb's sheaths
+thicker on the concave side: Thibaut 2010 via Aumond and Bitton 2018, J Optom 11:211). A hair of this width holds its
+shape over about 45 mm, five times a lash's length, so gravity does not reshape it. The lash is its natural shape: a
+circular arc fixed by the two angles lashes are measured by (Na 2006, Br J Dermatol 155:1170): lift-up (root against
+the lid edge) and curl-up (root against tip).
+
+| lashes | value | source |
+|---|---|---|
+| count | 125 upper, 78 lower | 90 to 160 and 75 to 80 (Aumond and Bitton 2018) |
+| rows | 5 to 6 upper, 3 to 4 lower | same |
+| longest upper | 8.9 mm | a third of the opening's 26.7 mm (Amador 2015); range 8 to 12 mm |
+| longest lower | 6.5 mm | 6 to 8 mm (keratin.com review) |
+| width | 61 um | Na 2006 via Wikipedia |
+| none nasal of the puncta | 6.0 and 6.5 mm from the inner corner | Messiha 2017 |
+| lift 25 and 10 deg, curl 75 and 35 deg, fan -20 to 38 deg, strip 1.0 and 0.7 mm, taper | PROVISIONAL | Na 2006 measures lift and curl but its values were not readable (paywall) |
+
+Built: upper lashes 4.1 to 10.0 mm (median 7.1), lower 2.5 to 7.3 (median 5.3); upper tips rise 49 deg and stand
+4.9 mm ahead of their roots.
+
+**Brows.** The outline is the Face Creator's own painted brow (338 brow-coloured vertices of the guide head's paint),
+posed onto this head (0.8 mm off its skin, median) and dropped onto the skin; 27 % of it lies outside the trace's grid
+(the tail past x -26 and the top past y 26). Direction by place (Thai J Surg 25(2), "Anatomical Restoration Surgery of
+the Eyebrow in Asian"): the first 5 mm point up, then turn up and out; in the body the upper hairs run down and out and
+the lower hairs up and out, meeting along a line; the tail's hairs run along it; hairs leave the skin at an acute
+angle. Count (420), angles, lift (16 deg), lengths and widths are PROVISIONAL: no measured values read.
+
+Read of the first sheet (`lashes-brows.png`): the lashes' curl reads right from the side and three-quarter; a few
+outer upper lashes cross over the white at the outer corner. The brow's head hairs stand as separate spikes and the
+brow is thin against a real one. Not done: the hairs' shadow on the eye and lid, their image in the cornea, the
+creator's port (its lashes today are `apply-lash-strands.py`, with a guessed curl).
+
 ## 6. Next rounds
 
 

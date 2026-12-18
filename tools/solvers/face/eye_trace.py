@@ -449,7 +449,7 @@ def paraxial_check(E):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
+    ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true'); ap.add_argument('--lashes', action='store_true', help='with --face --corner: eyelashes and brow hairs drawn over the views (eye_lashes.py)')
     ap.add_argument('--size', type=int, default=420); ap.add_argument('--ss', type=int, default=3)
     ap.add_argument('--face', default=None, help='the eye in the creator\'s own face (eye_face.py, a dump-geo.cjs geo.json): its own sheet, catchlight-face.png')
     ap.add_argument('--corner', action='store_true', help='with --face: the inner corner\'s caruncle and plica set into the head\'s pocket (eye_face.Corner): catchlight-corner.png')
@@ -508,6 +508,11 @@ def main():
         shots = [('window', 'front', 0.0, 17.0, (1.0, -0.5))] + ([('window', 'inner corner, close', 0.0, 4.5, (10.3, -2.2)), ('window', 'lower lid, close', 0.0, 4.5, (1.0, -5.2))] if a.corner else []) + ([] if a.quick else [
             ('window', 'front, wide', 0.0, 27.0, (3.0, 1.0)), ('window', 'three-quarter from the temple', -35.0, 17.0, (1.0, -0.5)),
             ('window', 'side from the temple', -75.0, 17.0, (1.0, -0.5)), ('lamp', 'front', 0.0, 17.0, (1.0, -0.5))])
+        H = None
+        if a.lashes:
+            import eye_lashes
+            H = eye_lashes.build(Fc, EYE, Fc.parts['tip'][0] + 1.0 if a.corner else 15.2, cache); rep['hairs'] = H['gauges']
+            shots = shots[:1] + [('window', 'upper lashes, close', 0.0, 6.0, (-1.0, 4.5)), ('window', 'brow', 0.0, 22.0, (-2.0, 14.0)), ('window', 'lashes from the side', -75.0, 9.0, (0.0, 0.0))] + shots[1:]
         for ln, vn, yaw, ext, ctr in shots:
             light = lights[ln]
             cm = sc.cached(cache, 'caustic-' + tag + '-' + ln, [k_caustic, Fc.key, EYE, light.p, float(light.L)], lambda: caustic(EYE, light, n=2000000, lids=Fc), keep=4)
@@ -515,12 +520,14 @@ def main():
             rep['face']['light_reaching_iris_share / ' + ln] = cm['flux_on_iris'] / bare['flux_on_iris']
             r = sc.cached(cache, tag + 'view-%s-%s' % (ln, vn.replace(',', '').replace(' ', '-')), [k_view, Fc.key, EYE, light.p, float(light.L), yaw, 560, 2, ext, ctr],
                           lambda: render(EYE, light, tex, cm, yaw, 560, 2, False, Fc, ext, ctr), keep=2)
-            ft.append(to8(r['rgb'], exposure)); fl.append('%s, %s' % (ln, vn))
+            im8 = to8(r['rgb'], exposure)
+            if H is not None: im8 = eye_lashes.draw(im8, H, Fc, EYE, geometry(EYE)['zl'], yaw, ext, ctr, light.dir, cache=cache, tag=vn.replace(',', '').replace(' ', '-'))
+            ft.append(im8); fl.append('%s, %s' % (ln, vn))
             if vn == 'front':
-                c = to8(r['rgb'], exposure)[int(560 * (17.5 - 8.5) / 34):int(560 * (17.5 + 6.5) / 34), int(560 * (16 - 7.5) / 34):int(560 * (16 + 7.5) / 34)]
+                c = im8[int(560 * (17.5 - 8.5) / 34):int(560 * (17.5 + 6.5) / 34), int(560 * (16 - 7.5) / 34):int(560 * (16 + 7.5) / 34)]
                 ft.insert(len(ft) - 1 if ln == 'lamp' else len(ft), np.asarray(Image.fromarray(c).resize((560, 560), Image.BICUBIC))) if ln == 'window' else None
                 if ln == 'window': fl.append('window, front, close')
-        sheet(ft, 2 if a.quick else 3, fl, 'Eye catchlight study, round 3: the traced eye in the Face Creator\'s own face' + (', lids rebuilt through the landmarks' if a.loft else ', caruncle and plica set in the corner' if a.corner else '') + ' (skin as clay)', os.path.join(a.out, 'catchlight-%s.png' % tag))
+        sheet(ft, 2 if a.quick else 3, fl, 'Eye catchlight study, round 3: the traced eye in the Face Creator\'s own face' + (', lids rebuilt through the landmarks' if a.loft else ', caruncle and plica set in the corner' if a.corner else '') + ' (skin as clay)', os.path.join(a.out, 'catchlight-%s%s.png' % (tag, '-lashes' if a.lashes else '')))
     sheet(tiles, len(views), labels, 'Eye catchlight study: the creator\'s opaque shell against the ray traced eye, same light and exposure', os.path.join(a.out, 'catchlight-compare.png'))
     sheet(close, 2, labels_close, 'Front, close on the iris (2x)', os.path.join(a.out, 'catchlight-closeup.png'), scale=2)
     sheet(ctiles, 2, clabels, 'The caustic: the key\'s light on the iris through the cornea', os.path.join(a.out, 'iris-caustic.png'))
