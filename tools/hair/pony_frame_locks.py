@@ -345,12 +345,22 @@ def cmd_hair(a):
         q = r - SF.CENTRE; along = np.arctan2(q[1], q[2]) * np.linalg.norm(q[1:]) / MM   # arc along the temple (mm)
         loose = 1.0 - G
         ph0 = piece[k[0]] * 2.1 + loose * (2 * np.pi * along / SPREAD_MM + PHASE_JIT * (2 * hp - 1))
+        ysgn = 1.0
+        if sp.get('patch') is not None and sp.get('ahead') is not None:
+            # John 2026-12-18 "let the two locks reflect": a side's wisps share the back wisp's phase, and the front
+            # one swings front-back the other way, so in profile they curve away from each other, ( )
+            c0 = np.array(sp['patch'][0], float) * np.array([np.sign(r[0]), 1, 1])
+            pb = piece[tree.query(c0)[1]]
+            pk = patch_of(r[None], sp, 10.0)[0]
+            ph0 = pb * 2.1 + loose * PHASE_JIT * (2 * hp - 1)
+            if pk >= 0 and sp['ahead'][pk]:
+                ysgn = -1.0
         below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
         amp = WAVE_R_MM * MM * (AMP_RANGE[0] + (AMP_RANGE[1] - AMP_RANGE[0]) * ha) * np.clip(below / 20.0, 0, 1)
         ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
         out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
         fb = 0.0 if sp.get('wave_plane') == 'x' else 1.0       # front-back swing of the helix (off: a planar wave)
-        X = X + amp[:, None] * (np.cos(ang)[:, None] * out + fb * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
+        X = X + amp[:, None] * (np.cos(ang)[:, None] * out + fb * ysgn * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
         X[:, 0] += np.sign(r[0]) * WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)   # (axis clear of the cheek)
         out_P.append(X); out_n.append(len(X))
     if sp.get('mirror_from'):
