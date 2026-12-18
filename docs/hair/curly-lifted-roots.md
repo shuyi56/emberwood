@@ -229,6 +229,27 @@ hang the guides on a fill field of the hair they stand for (`hang_rods`' fill an
 already uses). For slight waves the naive per-node fill is the better of the two fills (8.8 against 12.9 mm), because
 a slight wave averaged out of phase loses little.
 
+### Noisy waves (John 2026-12-18: "add some noise, too regular waves", on the 90° full solve)
+
+`creator_wave_noisy` breaks up the regular wave in two layers. Figure: `noisy_vs_regular.png`.
+
+- **The creator's own variation (SOURCED, `wavy_flow.creator_wave`).** Each section round the head gets its own
+  wavelength, 0.5 + 0.08 × section HH (110 to 180 mm), and its own phase.
+- **Per-lock noise (EXPERIMENTAL, `WAVE_NOISE`).** Height varies by ±30% and wavelength by ±15%, and the phase is
+  jittered by ±0.3 rad.
+- **Along each lock (EXPERIMENTAL).** The bend varies by ±30% through a smooth three-sine field over one wavelength.
+  Lasisi 2016 measure each hair's largest and smallest curve diameter, but do not print the spread.
+
+Full solve at 90° (329 s), against the regular wave:
+
+- Wave height in the lower half: 4.9 mm against 5.8 mm.
+- Root height: 28 to 34 mm against 28 to 34 mm.
+- Front area: 544 against 538 cm².
+- Order swaps: 0.24 against 0.22.
+
+The noise changes the look of the lengths and nothing at the roots. The guides alone still miss the root stack in the
+same way (31.8 mm axis mean), which is section 6's open step.
+
 ## Stages and timings
 
 | Stage | First run | Cached |

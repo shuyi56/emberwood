@@ -85,6 +85,16 @@ for _k, (_r, _p) in WAVES.items():
     CURLS[_k] = (_r, _p / math.sqrt((2 * math.pi * _r) ** 2 + _p * _p))
     CURLS_SRC[_k] = 'SOURCED (creator wavyMass) amplitude and wavelength' if _k == 'creator_wave' else \
         'EXPERIMENTAL: half the creator wave height, same wavelength'
+# Noisy waves (John 2026-12-18: "add some noise, too regular waves"): (1) SOURCED, the creator's own variation: each
+# section round the head has its own wavelength, 0.5 + 0.08 x section HH (110 to 180 mm), and phase (wavy_flow
+# creator_wave); (2) EXPERIMENTAL, per lock: height x U(1 -/+ WAVE_NOISE['amp']), wavelength x U(1 -/+ 'lam'); along
+# each lock the bend is modulated by a smooth random field (+/- 'along', correlation 'corr' wavelengths), since a real
+# hair's curvature varies along it (Lasisi 2016 measure each hair's largest and smallest curve diameter; values not
+# printed, so the size is a guess)
+WAVES['creator_wave_noisy'] = WAVES['creator_wave']
+CURLS['creator_wave_noisy'] = CURLS['creator_wave']
+CURLS_SRC['creator_wave_noisy'] = 'creator wave with its per-section wavelength and phase (SOURCED) and lock noise (EXPERIMENTAL)'
+WAVE_NOISE = dict(amp=0.3, lam=0.15, along=0.3, corr=1.0)
 CASES_WAVE = [(l, w) for w in WAVES for l in ('natural', 'off_base', 'half_off', 'on_base')]
 
 
@@ -158,13 +168,34 @@ def hang_rods_case(R, sel, sdf, lift, curl, hairs_each, seed_keys, envelope=0.0)
 
     Lh = length_of(curl)
 
+    if curl.endswith('_noisy'):
+        th = np.arctan2(P[:, 0], -(P[:, 1] - SF.CENTRE[1] / MM))              # (round the head, 0 at the front)
+        a_ = np.abs(th)
+        sec = np.minimum(4, np.floor((a_ + 0.2) / 0.75)).astype(int)
+        lam = (0.5 + 0.08 * sec) / MM * (1 + WAVE_NOISE['lam'] * (2 * SC.unit_hash(seed_keys, 31) - 1))
+        phase = np.array([0.0, 1.9, 3.6, 5.1, 0.8])[sec] + np.where(th > 0, 0.6, 0.0) + 0.6 * (SC.unit_hash(seed_keys, 34) - 0.5)
+        Rn = Rc * (1 + WAVE_NOISE['amp'] * (2 * SC.unit_hash(seed_keys, 32) - 1))
+        cn = lam / (2 * np.pi)
+        kap = (Rn / (Rn ** 2 + cn ** 2))[:, None]
+        tau = cn / (Rn ** 2 + cn ** 2)
+        ws = [np.stack([SC.unit_hash(seed_keys, 40 + j), SC.unit_hash(seed_keys, 50 + j)], 1) for j in range(3)]
+
+        def along(s):                                                    # smooth noise along each lock, unit-ish RMS
+            out = 0.0
+            for j, (f, amp) in enumerate(((1.0, 1.0), (1.7, 0.5), (2.9, 0.25))):
+                out = out + amp * np.sin(2 * np.pi * f * s / (WAVE_NOISE['corr'] * lam[:, None]) + 2 * np.pi * ws[j][:, :1])
+            return out / 0.8
+    else:
+        lam = np.full(n, WAVES[curl][1] if curl in WAVES else 1.0)
+
     def rest(s):
         if curl in WAVES:
             z = P[:, 2:3] * MM - s * MM                                  # (the depth the hair reaches, hanging)
             grow = SF.sm(WAVE_Z[0], WAVE_Z[1], z) * SF.sm(Lh, Lh - WAVE_END_MM, s)
-            k = 2 * math.pi / WAVES[curl][1]
+            k = 2 * math.pi / lam[:, None]
             pre = 1.0 + np.maximum(Lh - s, 0.0) / (TR.EI_HAIR / TR.W_HAIR * k * k)
-            return kap * grow * pre, hand * tau, phase
+            mod = 1.0 + WAVE_NOISE['along'] * np.clip(along(s), -1.5, 1.5) if curl.endswith('_noisy') else 1.0
+            return kap * grow * pre * mod, hand * tau, phase
         grow = np.clip(s / CURL_FROM_MM, 0, 1); grow = grow * grow * (3 - 2 * grow)
         return kap * grow, hand * tau, phase
     rad = np.full(n, max(math.sqrt(hairs_each * HR.HAIR_AREA_MM2 / (math.pi * PACKING)), envelope * Rc))
@@ -457,6 +488,12 @@ def draw_field(R, fr, out):
     fig.savefig(out, dpi=85); plt.close(fig)
 
 
+def _js(o):
+    """JSON for numpy values (a noisy wave's per-lock curvature is an array)."""
+    a = np.asarray(o)
+    return float(np.median(a)) if a.ndim else float(a)
+
+
 # ------------------------------------------------------------------------------------------------ main
 def main():
     global ITERS
@@ -501,7 +538,7 @@ def main():
     tr_key = SC.file_key(TR.__file__)
     res = {}
     for lift, curl in cases:
-        key = (SC.arr_key(R['P'][sel]), K, lift, curl, LIFTS[lift], CURLS[curl], SC.fn_key(hang_rods_case),
+        key = (SC.arr_key(R['P'][sel]), K, lift, curl, LIFTS[lift], CURLS[curl], SC.fn_key(hang_rods_case), WAVE_NOISE,
                SC.fn_key(root_frames), SC.fn_key(head_fn), tr_key, SC.arr_key(sdf['d']), a.envelope)
         X, rep = SC.cached(cache, 'hang_%s_%s_K%d_e%g' % (lift, curl, K, a.envelope), key,
                            lambda: hang_rods_case(R, sel, sdf, lift, curl, hpg * len(R['P']) / K, keys[sel],
@@ -533,7 +570,7 @@ def main():
         guides_in_full = compare(Xf[sel], Xk, curl, repf['seg_mm'])
         full = dict(case=nm, seconds_full=repf['seconds'], seconds_guides=res[nm]['rep']['seconds'], report=repf,
                     gauges_full=gf, gauges_guides=res[nm]['gauges'], fill=rec, guides_vs_full=guides_in_full)
-        print('FULL', json.dumps(full, default=float), file=sys.stderr)
+        print('FULL', json.dumps(full, default=_js), file=sys.stderr)
         draw_cases({'full ' + nm: dict(X=Xf), 'guides+%s %s' % ('axis_curl', nm):
                     dict(X=fill('axis_curl', sel, Xk, R['P'], L1, curl, repf['seg_mm'], keys)),
                     'guides+naive ' + nm: dict(X=fill('naive', sel, Xk, R['P'], L1, curl, repf['seg_mm'], keys))},
@@ -543,7 +580,7 @@ def main():
                                                                   pitch_mm=round(helix(*CURLS[c])[2], 1),
                                                                   source=CURLS_SRC[c]) for c in CURLS},
                lifts=LIFTS, cases={nm: dict(gauges=v['gauges'], solver=v['rep']) for nm, v in res.items()}, full=full)
-    json.dump(rep, open(os.path.join(a.out, 'study.json'), 'w'), indent=1, default=float)
+    json.dump(rep, open(os.path.join(a.out, 'study.json'), 'w'), indent=1, default=_js)
     print(json.dumps(rep['stages']), file=sys.stderr)
 
 
