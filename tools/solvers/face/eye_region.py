@@ -293,11 +293,37 @@ def build(geo, side, pr, mesh='nt', cache=None):
             K += kp; KT += kp[:, None] * (Cp[cl] + d2 * (Rp[cl] / n2)[:, None])      # it lifted every few columns clear of their neighbours and ribbed the fold)
             return K, KT
         return lid_shell.relax_soft(GA, fixedA, springsA, tension=tens, iters=120 if drape else 60)
+    def sleeve(W0):
+        """rows from the solved wet row inward (toward the pupil) along the surface the lid lies on: down through the
+        meniscus onto the ball, and at the inner corner across the lacus (the caruncle's swell) to the ball's flank (the
+        plica's fold). Returned outermost-first so they join the lid's rows as one sheet: [innermost, ..., next to wet]"""
+        Rf = LACUS_ROUND; ph1 = np.arccos(np.clip((zc + Rf) / (r + Rf), -1, 1)); sb = r * ph1; rhoc = (r + Rf) * np.sin(ph1)
+        p0 = np.arcsin(np.minimum(rho0 / r, 1)); onb = (p0 < ph1) & (rho0 < r); onf = ~onb & (rho0 < rhoc)
+        s0 = np.where(onb, r * p0, np.where(onf, r * ph1 + Rf * (ph1 - np.arcsin(np.clip((rhoc - rho0) / Rf, -1, 1))), r * ph1 + Rf * ph1 + rho0 - rhoc))
+        off = np.maximum(s0 - sb, 0.0)      # (how far the wet point lies off the ball along the surface: 0 except at the inner corner)
+        d_en = angdist(C['th'], C['a_en']); cw = np.exp(-(d_en / CAR_HALF) ** 2); pw = np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.3, 1.5, off + 0.0 * d_en)
+        pw = np.maximum(pw, np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.0, 0.5, ring_smooth(off, 6.0)))
+        Lend = MENISCUS + SLEEVE_LAP + off + PLICA_W * pw
+        ro0, z0, n0r, n0z = surf(0 * rho0, rho0, zc, r); f0 = FILM + bump(np.degrees(np.arctan2(ro0, z0))) * (np.abs(np.hypot(ro0, z0) - r) < 1e-6); A0 = c + (ro0 + f0 * n0r)[:, None] * er + (z0 + f0 * n0z)[:, None] * ez; dW = W0 - A0      # (the wet row as laid: over the cornea it stands on the cornea's bump too; without it the sheet stepped 0.86 mm at the upper lid's wet line)
+        rows_ = []
+        for f_ in np.linspace(0, 1, SLEEVE_ROWS + 1)[1:]:
+            L = f_ * Lend; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r)
+            h_ = FILM * (1 - sm(0.0, MENISCUS, L)) - SLEEVE_TUCK * sm(MENISCUS, Lend, L)      # (the tear meniscus: from the margin's back edge down onto the ball, then just under it)
+            t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
+            q_ = L - off - 0.5 * PLICA_W; h_ = h_ + PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
+            bmp = bump(np.degrees(np.arctan2(ro_, z_))) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
+            Pq = c + (ro_ + (h_ + bmp) * nr_)[:, None] * er + (z_ + (h_ + bmp) * nz_)[:, None] * ez + dW * (1 - sm(0.0, 1.0, L))[:, None]
+            rows_.append(Pq)
+        return np.stack(rows_[::-1], 0)
     if pr.get('mould', 0) > 0:      # (the sculptor's order: masses, moulding, carving; eye_mould.py)
         import eye_mould as EM
         G0 = np.stack([c + p_[:, None] * er + q_[:, None] * ez for p_, q_ in P[:Kr + 1]], 0)
+        couple = pr.get('sleeve', 0) > 0 and pr.get('couple', 1) > 0; KrM = Kr; soft = None
+        if couple:      # (the conjunctiva's rows and the lid plate solved with the skin as one shell: eye_mould.stages, soft)
+            G0 = np.concatenate([sleeve(G0[0]), G0], 0); KrM = Kr + SLEEVE_ROWS
+            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
-        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=Kr, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
+        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
     else:
         key = hashlib.sha1(json.dumps([open(geo, 'rb').read().__len__(), hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if k in EH.PARAMS or k in ('eyeAhead', 'lidThick', 'drape', 'bendLen')}, [hashlib.sha1(open(f_, 'rb').read()).hexdigest() for f_ in (__file__, EH.__file__, lid_shell.__file__)]], sort_keys=True).encode()).hexdigest()[:16]
@@ -333,33 +359,10 @@ def build(geo, side, pr, mesh='nt', cache=None):
             lo = Pq[:, 2] < zfloor[cl] + 0.02; T_ = Pq.copy(); T_[:, 2] = zfloor[cl]; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
             return K, KT
         G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr, tension=tens, iters=240 if drape else 60, damp=0.35 if drape else 0.7); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
-    def sleeve(W0):
-        """rows from the solved wet row inward (toward the pupil) along the surface the lid lies on: down through the
-        meniscus onto the ball, and at the inner corner across the lacus (the caruncle's swell) to the ball's flank (the
-        plica's fold). Returned outermost-first so they join the lid's rows as one sheet: [innermost, ..., next to wet]"""
-        Rf = LACUS_ROUND; ph1 = np.arccos(np.clip((zc + Rf) / (r + Rf), -1, 1)); sb = r * ph1; rhoc = (r + Rf) * np.sin(ph1)
-        p0 = np.arcsin(np.minimum(rho0 / r, 1)); onb = (p0 < ph1) & (rho0 < r); onf = ~onb & (rho0 < rhoc)
-        s0 = np.where(onb, r * p0, np.where(onf, r * ph1 + Rf * (ph1 - np.arcsin(np.clip((rhoc - rho0) / Rf, -1, 1))), r * ph1 + Rf * ph1 + rho0 - rhoc))
-        off = np.maximum(s0 - sb, 0.0)      # (how far the wet point lies off the ball along the surface: 0 except at the inner corner)
-        d_en = angdist(C['th'], C['a_en']); cw = np.exp(-(d_en / CAR_HALF) ** 2); pw = np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.3, 1.5, off + 0.0 * d_en)
-        pw = np.maximum(pw, np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.0, 0.5, ring_smooth(off, 6.0)))
-        Lend = MENISCUS + SLEEVE_LAP + off + PLICA_W * pw
-        ro0, z0, n0r, n0z = surf(0 * rho0, rho0, zc, r); A0 = c + (ro0 + FILM * n0r)[:, None] * er + (z0 + FILM * n0z)[:, None] * ez; dW = W0 - A0
-        rows_ = []
-        for f_ in np.linspace(0, 1, SLEEVE_ROWS + 1)[1:]:
-            L = f_ * Lend; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r)
-            h_ = FILM * (1 - sm(0.0, MENISCUS, L)) - SLEEVE_TUCK * sm(MENISCUS, Lend, L)      # (the tear meniscus: from the margin's back edge down onto the ball, then just under it)
-            t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
-            q_ = L - off - 0.5 * PLICA_W; h_ = h_ + PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
-            bmp = bump(np.degrees(np.arctan2(ro_, z_))) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
-            Pq = c + (ro_ + (h_ + bmp) * nr_)[:, None] * er + (z_ + (h_ + bmp) * nz_)[:, None] * ez + dW * (1 - sm(0.0, 1.0, L))[:, None]
-            rows_.append(Pq)
-        print('sleeve: wet point off the ball, mm (max, at the corner):', round(float(off.max()), 2), ' path mm (max):', round(float(Lend.max()), 2), ' columns off the ball:', int((off > 0.3).sum()))
-        return np.stack(rows_[::-1], 0)
     if pr.get('stage', 2) < 2 and not pr.get('mould', 0): G = HA; nR = len(G)      # (stage=1 writes the hollow alone, under closed-lid skin, to look at)
     sleeve_on = pr.get('sleeve', 0) > 0      # (EXPERIMENTAL, off by default until accepted: pass sleeve=1)
     sleeve_on = sleeve_on and pr.get('stage', 2) >= 2
-    if sleeve_on: G = np.concatenate([sleeve(G[0]), G], 0); nR = len(G)
+    if sleeve_on and not (pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0): G = np.concatenate([sleeve(G[0]), G], 0); nR = len(G)      # (uncoupled: laid on after the solve)
     pv = G.reshape(-1, 3); idx = lambda i, j: i * NTH + (j % NTH); pf = []
     for i in range(nR - 1):
         for j in range(NTH): pf += [(idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)), (idx(i, j), idx(i + 1, j + 1), idx(i, j + 1))]
