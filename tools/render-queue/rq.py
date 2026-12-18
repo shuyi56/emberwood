@@ -933,7 +933,13 @@ def finish(run):
             files[os.path.relpath(p, run["out"])] = {"bytes": os.path.getsize(p),
                                                        "git_blob": git("hash-object", p).stdout.strip()}
     tele = telemetry(run, rc)
-    m = {"ok": rc == 0, "key": job["key"], "kind": job["kind"], "param": job["param"], "commit": job["commit"],
+    # (2026-12-10: eye_build.py read its arguments only after a "--" that this runner does not pass, so #418 and #421
+    #  ran its defaults, drew nothing into --out and still came back "done" from its own picture cache. A views job
+    #  whose output holds only the log has not done what was asked: fail it, with the cause.)
+    no_pictures = rc == 0 and job["kind"] == "views" and not [f for f in files if f != "render.log"]
+    if no_pictures:
+        tele["cause"] = "no pictures written to --out: the script did not read its arguments (needs: argv after '--', else sys.argv[1:])"
+    m = {"ok": rc == 0 and not no_pictures, "key": job["key"], "kind": job["kind"], "param": job["param"], "commit": job["commit"],
          **tele,
          "combines": job["combines"], "seconds": round(time.time() - run["t0"]), "files": files, "finished": now(),
          "requests": job["requests"], **{k: job[k] for k in ("merged_from", "set", "pieces") if k in job}}

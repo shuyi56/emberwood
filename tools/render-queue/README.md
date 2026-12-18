@@ -58,6 +58,20 @@ Do not message the render-queue thread to ask for a render or to ask whether it 
 }
 ```
 
+**Give the script path first, with no interpreter in front of it.** A `views` command that begins `python3 tools/...`
+makes the queue look for a file called `python3` and fails in 10 s before any render (#511 on 2026-12-14, 1 of 40
+requests that day). Write `tools/hair/lpb_blender_render.py ARGS`, the way every other request does.
+
+**A request's cache key is its command and commit, not the files the script reads.** When only an input folder or a
+data file changed, a repeat of the old command is answered from the cache: #503 came back with #502's pictures
+(1 of the 4 cache hits that day), and #522 repeated #521's failed key and failed the same way, so each cost a round
+of waiting. Change the command (a new folder name or a harmless `--nc N`) to get a fresh run, and read the reply's
+"cached" line before judging a picture.
+
+**Clear your own round caches as you go.** The shared folder reached 8.9 GB of its 10 GB limit on 2026-12-14, and #521
+failed with `No space left on device` while writing its pictures. Keep the Blender stage caches of the newest two
+rounds only and delete the older rounds' caches yourself; the nightly cleanup does not touch a working thread's folders.
+
 Add `"quality": "check"` for a quick look: every `views` job of the request renders at 8 Cycles samples with the
 denoiser, about four times faster per image, and is cached apart from the final render. Leave it out (or say
 `"final"`) for anything John signs off on. `frames`, `glb` and the sheet always render at full quality.
@@ -462,7 +476,15 @@ nothing watches it. The queue cannot see it either, because it only watches the 
 - **How the queue reports a death:** a job it started that exits is failed at once, with `exit N after S s` and the
   cause in the manifest (exit 137 is a memory kill). A job past 10 minutes is warned, past 30 minutes killed. A
   pending request that waits with no serve running is the one thing it cannot report from inside, so the renderer
-  thread watches every state change and starts serve whenever a request waits.
+  thread runs `keepserve.py` as a daemon, which starts serve whenever a request has waited 15 s with none running
+  (a watcher that expires every 30 min lapsed once for 18 min, and #410 waited that long). The watcher is only for
+  telling threads and refreshing the dashboard.
+- **Wake the renderer after every `add`:** the renderer thread's container restarts and its background programs die
+  with it, and a scheduled task cannot run more often than hourly. Nothing in the queue can start itself, so a request
+  waits (8.7 min on 2026-12-11, and the two restarts on 2026-12-11 left #447 and #448 waiting) until something wakes
+  that thread. After `rq.py add`, send one line to the render queue thread (cmsg_01CnnKqGvuWEUi2G9X9cb9nBSQLhQLoJJHsp7fdxZwKVin):
+  the request number and what it is. That wake starts serve and keeps it alive until the request is done. The hourly
+  check at :13 is only the backstop.
 
 ## John's desktop (GPU worker)
 
