@@ -16,6 +16,7 @@ locks and swing take over), so the tail below is unchanged. Points move in the s
 then restored along each hair. The loose wisps (the last WISPS curves) are left alone.
 """
 import json
+import os
 import sys
 
 import numpy as np
@@ -72,7 +73,9 @@ def remap(P, n, c, ax, edge=6.0, merge=40.0, wisps=150):
     cu = np.interp(h[sel], hs, cus); cv = np.interp(h[sel], hs, cvs)
     du, dv = u[sel] - cu, v[sel] - cv; r = np.hypot(du, dv)
     k = np.clip(np.searchsorted(hs, h[sel]), 0, len(hs) - 1)
-    rank = np.array([np.interp(ri, Q[ki], qs) for ri, ki in zip(r, k)])
+    rank = np.empty(len(r))                                  # (each point's rank in its slice: np.interp per slice)
+    for ki in np.unique(k):
+        m = k == ki; rank[m] = np.interp(r[m], Q[ki], qs)
     r_new = np.interp(rank, qs, band_q) * np.interp(h[sel], hs, p90)
     r_to = (1 - w) * r + w * r_new
     s = r_to / np.maximum(r, 1e-6)
@@ -80,6 +83,13 @@ def remap(P, n, c, ax, edge=6.0, merge=40.0, wisps=150):
     X[sel] += ((du * (s - 1))[:, None] * e1 + (dv * (s - 1))[:, None] * e2) * MM
     # restore segment lengths along each hair from its first moved point
     moved = np.zeros(len(P), bool); moved[sel] = True; worst = 0.0
+    try:                                                     # (the same walk in Rust: tools/solvers/hair/rods_rs)
+        import hair_rods
+        if os.environ.get('HAIR_RODS_BACKEND', 'auto') != 'python':
+            worst = hair_rods.relength(X, P, np.asarray(n, np.int64), moved, int(len(n) - wisps)) / MM
+            return X, dict(moved_points=int(sel.sum()), max_move_mm=round(worst, 1))
+    except ImportError:
+        pass
     for i in range(len(n) - wisps):
         a, b = o[i], o[i + 1]
         if not moved[a:b].any(): continue

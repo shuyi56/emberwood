@@ -345,7 +345,8 @@ def main():
             fill_voxel=kw['fill_voxel_mm'] * MM, mm=MM, styled=(Tj, Wj)), keep=8)
     else:
         key = (SC.arr_key(X0, nn, hairs, under[0], under[1]), sorted(kw.items()), a.fill, a.bend_len,
-               SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()))
+               SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()),
+               CR._backend(None))
         X, rep = SC.cached(cache, 'rodhang', key, lambda: CR.solve(
             X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'],
             bend_len=a.bend_len * MM, clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,
@@ -391,7 +392,8 @@ def main():
             rb = X0[:, 1] - X0[:, 1].mean(0)
             Rc = curl_rest(X0, nn, CURL_R_MM * a.curl, CURL_PITCH_MM, np.arctan2(rb @ e2_, rb @ e1_) * 3.0)
         key = (SC.arr_key(X0, nn, hairs, under[0], under[1], *( [] if Rc is None else [Rc])), sorted(kw.items()), a.fill, a.bend_len, a.curl,
-               SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()))
+               SC.src_key(open(HR.__file__).read()), SC.src_key(open(CR.__file__).read()), sdf['d'].shape, float(sdf['d'].sum()),
+               CR._backend(None))
         X, rep = SC.cached(cache, 'rodhang', key, lambda: CR.solve(
             X0, nn, sdf, SEG_MM * MM, hairs=hairs, under=under, passes=kw['passes'], gravity=kw['gravity'],
             bend_len=a.bend_len * MM, clear=kw['clear_mm'] * MM, friction=kw['friction'], fill_rest=a.fill,

@@ -89,7 +89,7 @@ def exit_angle(R, edge):
 
 def heights(P, tree, R, N, k=16):
     """Height off the scalp (mm) of each point, over the plane of its nearest roots, and that plane's normal."""
-    dd, ii = tree.query(P, k=k)
+    dd, ii = tree.query(P, k=k, workers=-1)          # (all cores: the same neighbours, 4x faster on 11.6M points)
     c = R[ii].mean(1)
     nrm = N[ii].mean(1)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
@@ -110,7 +110,7 @@ def lift(P, n, bend_mm=BEND_MM):
     s -= s[st][sid]                                                          # mm along each strand
     h_old, nrm, d_root = heights(P, tree, R, N)
     # the roots' rise under each point
-    dd, ii = tree.query(P, k=12)
+    dd, ii = tree.query(P, k=12, workers=-1)
     wf = (dd < FIELD_MM * MM).astype(float)
     field = (hump[ii] * wf).sum(1) / np.maximum(wf.sum(1), 1.0)
     u = np.clip(s / bend_mm, 0.0, 1.0)
