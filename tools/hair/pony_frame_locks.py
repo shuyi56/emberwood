@@ -172,7 +172,7 @@ def cmd_hair(a):
             rc = r + COPY_R_MM * MM * np.sqrt(h) * (np.cos(2 * np.pi * h2) * e1 + np.sin(2 * np.pi * h2) * e2)
             rc = surf.point(SF.unit((rc - SF.CENTRE)[None]))[0]
             Lc = lens[i] * (0.92 + 0.08 * h)
-            X, kx = lay(surf, rc, Lc)
+            X, kx = lay(surf, rc, Lc, K['g0'][i] if 'g0' in K.files else None)
             # the wave grows in below the skin's exit: a helix round the plumb line, radius easing in over 20 mm
             below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
             amp = WAVE_R_MM * MM * np.clip(below / 20.0, 0, 1)
