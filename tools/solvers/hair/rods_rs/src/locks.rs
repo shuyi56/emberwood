@@ -34,6 +34,8 @@ pub struct LockProblem<'a> {
     pub k0: &'a [f64],     // [n, m, 3] natural bend in the lock's frame
     pub rad: &'a [f64],    // [n, m + 1]
     pub alpha: &'a [f64],  // [n, m] each joint's step
+    /// the head as a body field: (field, mm per field unit, clearance mm, HEAD_K); depth = rad + clear - d mm
+    pub head: Option<(&'a crate::Field32, f64, f64, f64)>,
 }
 
 pub struct LockOut {
@@ -214,6 +216,22 @@ pub fn lock_solve(
             }
         }
         contact(pb, &x, p.contact_k, &mut f);
+        if let Some((fd, mpu, clear, hk)) = pb.head {
+            let push = |q: usize, o: &mut [f64]| {
+                let pt = [x[q * 3] / mpu, x[q * 3 + 1] / mpu, x[q * 3 + 2] / mpu];
+                let (d, g) = crate::sample32(fd, &pt);
+                let gn = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt().max(1e-9f32);
+                let dep = pb.rad[q] + clear - (d as f64) * mpu;
+                let s = hk * dep.max(0.0);
+                for c in 0..3 {
+                    o[c] += s * ((g[c] / gn) as f64);
+                }
+            };
+            #[cfg(feature = "parallel")]
+            f.par_chunks_mut(3).enumerate().for_each(|(q, o)| push(q, o));
+            #[cfg(not(feature = "parallel"))]
+            f.chunks_mut(3).enumerate().for_each(|(q, o)| push(q, o));
+        }
         if let Some(e) = extra(&x, it) {
             for (a, b) in f.iter_mut().zip(e.iter()) {
                 *a += b;

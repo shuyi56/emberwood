@@ -54,6 +54,19 @@ G_DIR = np.array([0.0, 0.0, -1.0])
 LEAD_PHASE = np.pi / 2    # (see `lead` in solve)
 
 
+def _field_head(h):
+    """A body field as a head function: depth = radius + clear - distance (mm), normal = the field's gradient (as
+    hang_rods._sample gives it, float32), for the numpy loop; the Rust loop samples the same field itself."""
+    import hang_rods as _HR
+    sdf, mpu, clear = h['sdf'], float(h.get('mm_per_unit', 219.0)), float(h.get('clear_mm', 0.0))
+
+    def f(P, rr):
+        d, g = _HR._sample(sdf, P / mpu)
+        g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), np.float32(1e-9))
+        return rr + clear - d.astype(float) * mpu, g
+    return f
+
+
 def _rot(v):
     """Rodrigues: rotation matrices for rotation vectors v (n, 3)."""
     th = np.linalg.norm(v, axis=1)
@@ -78,7 +91,11 @@ def _build(x0, R0, W, l):
 def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL_R_MM, CURL_PITCH_MM), log=None, squeeze=1.0, squeeze_mm=45.0,
           rest=None, force=None, backend=None):
     """roots (n, 3) mm; frames (n, 3, 3) columns d1, d2, t at the tie; lengths (n,) mm; n_hairs (n,); radius (n,) mm,
-    a lock's radius at the tie; head: f(points mm) -> (depth inside mm, outward normal) or None.
+    a lock's radius at the tie; head: f(points mm, radii mm) -> (depth inside mm, outward normal) or None, or a body
+    field to sample in place of a function: dict(sdf=hang_rods' field dict (body_field), mm_per_unit=219.0,
+    clear_mm=0.0), where depth = radius + clear - distance and the normal is the field's gradient. A field runs
+    natively in the Rust backend (no Python call per iteration: a Python head sampling 80k nodes every iteration made
+    the Rust run slower than numpy under load, curly-roots thread 2026-12-18).
     rest: optional per-lock natural curl in place of `curl` (loose wavy hair, wavy_flow.py): a function
     f(s (n, M) mm along each lock) -> (k0 (n, M) rest curvature per mm, tau0 (n,) signed rad per mm, phi (n,) rad).
     force: optional f(X (n, M+1, 3) mm, iteration) -> extra force (n, M+1, 3) N, added each iteration after the head's
@@ -87,6 +104,9 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     HAIR_RODS_BACKEND (auto: Rust when built)."""
     rng = np.random.default_rng(seed)
     n = len(roots)
+    head_field = head if isinstance(head, dict) else None
+    if head_field is not None:
+        head = _field_head(head_field)
     M = int(np.ceil(lengths.max() / SEG_MM))
     l = lengths / M
     s = (np.arange(M)[None, :] + 0.5) * l[:, None]
@@ -129,11 +149,18 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
         import hair_rods
         radf = rad.reshape(-1)
 
+        native = head_field is not None
+        hf = None
+        if native:
+            hs = head_field['sdf']
+            hf = (np.ascontiguousarray(hs['d'], np.float32), [float(v) for v in hs['lo']], float(hs['voxel']),
+                  float(head_field.get('mm_per_unit', 219.0)), float(head_field.get('clear_mm', 0.0)), float(HEAD_K))
+
         def extra(Xc, it):
-            if head is None and force is None:
+            if (head is None or native) and force is None:
                 return None
             F = np.zeros((n, M + 1, 3))
-            if head is not None:
+            if head is not None and not native:
                 dep, nrm = head(Xc.reshape(-1, 3), radf)
                 F += (HEAD_K * np.maximum(dep, 0))[:, None].reshape(n, M + 1, 1) * nrm.reshape(n, M + 1, 3)
             if force is not None:
@@ -145,7 +172,7 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
             np.ascontiguousarray(EI, float), np.ascontiguousarray(w, float), np.ascontiguousarray(K0, float),
             np.ascontiguousarray(rad, float), np.ascontiguousarray(alpha[..., 0], float), int(ITERS), int(RAMP),
             float(STEP_MAX), float(CONTACT_K), float(GJ_OVER_EI), [float(v) for v in G_DIR],
-            extra if (head is not None or force is not None) else None)
+            extra if ((head is not None and not native) or force is not None) else None, hf)
     for it in (range(ITERS) if bk == 'python' else ()):                # (the reference loop)
         lam = min(1.0, (it + 1) / RAMP)
         F = np.zeros((n, M + 1, 3))

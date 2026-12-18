@@ -109,6 +109,14 @@ The same checks as commands:
    perturbed runs give 62.9 to 65.1, 68.0 to 72.0 and 83.3 to 85.4. Times: 128 locks 40 s to 6.9 s; 1,061 locks
    (radius 1.2 mm) 379 s to 64 s, with the Python head function still called every iteration.
 
+6. **The head as a body field** (`tail_lock_rods.solve(head=dict(sdf=..., mm_per_unit=219.0, clear_mm=0))`). The
+   curly-roots thread ran a Python head function that sampled the body field at all 80 k nodes every iteration, with
+   three jobs on the machine. There the Rust run took 809 s against numpy's 317 s: the call into Python each
+   iteration, and Rust's worker threads competing with the other jobs. A field given as a dict is sampled inside Rust.
+   On 128 locks, 4,000 iterations: numpy 53 s, Rust with a Python head function 15 s, Rust with the field 7.6 s.
+   Pass for pass it agrees to 6e-10 mm after five iterations. When several solves share a machine, set
+   `RAYON_NUM_THREADS` to the cores each one may use.
+
 ## Found on the way
 
 - **The tail hang does not settle in 4,000 passes.** The last pass still moves a node by 1.0 to 1.4 mm (the tolerance
