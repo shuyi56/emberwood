@@ -264,3 +264,25 @@ Melanin reflectances and presets fitted to brown a* 22 b* 16 (Research Square rs
 After, under the lamp, lower half: hazel hue 51 (IQR 117 deg: blue-grey and orange areas both present), chroma 10.1;
 blue chroma 10.8, IQR 15; brown hue 51 (target 35 not reached), chroma 23.
 Known gaps: blue keeps a slight violet (a* about +2); brown stays more yellow than the measured 35 deg.
+
+## 15. Reading: how the iris is coloured and shaded elsewhere (2026-12-18)
+
+- Ocularists (Lefohn, Budge, Shirley, Caruso and Reinhard 2003, IEEE CG&A 23(6)): an opaque base holding the dominant
+  colour (white added for grey and blue eyes, darker for brown) on a black button, then 30 to 70 semi-transparent
+  layers with clear coat between (green eye 30 layers, brown 12, blue 50). Each layer is one tint times an opacity map,
+  of one or two components: stroma (dots, smeared dots, radial smears over the whole iris), collarette (radial spokes
+  or dots, inner half), sphincter (a coloured ring by the pupil), limbus (a fuzzy dark border). Fewer than 10 base
+  paints; each layer's colour an HSL mix of two. Depth comes from alternating sharp, fairly opaque layers with cloudy,
+  more transparent ones.
+- François, Gautron, Breton and Bouatouch 2009 (Image-based modeling of the human eye, IEEE TVCG): the photo's grey
+  level read as stroma thickness (lighter = thicker; total 372 to 645 um from ultrasound); melanin fraction and the
+  eu/pheo ratio set per layer (ABL and stroma); power-law absorption; Rayleigh/Mie scatter; the epithelium absorbs all;
+  single-scattering ray marching through the layers; corneal refraction "a key aspect" (it makes the outer edge dark);
+  a thicker front layer reads bluer.
+- Game and film shaders (Unity HDRP Eye, Reallusion CC4): the iris has its own normal map apart from the cornea's,
+  a plane offset and depth for refraction parallax, a caustic term, a subsurface diffusion profile, an inner-colour
+  mask and scale (the ring), and an aqueous tint.
+Gaps against ours, ranked: (1) the iris relief is not lit: its height feeds the colour, but no normal map takes the
+key's direction, so ridges, crypt walls and the collarette get no light side and dark side and no self-shadow;
+(2) all pigment is one layer: no sharp surface layer over a blurred deep one, which is the ocularists' source of depth;
+(3) no parallax between depths as the view turns; (4) brown's hue (needs full spectral sampling).
