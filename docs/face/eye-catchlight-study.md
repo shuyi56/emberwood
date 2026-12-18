@@ -102,6 +102,129 @@ film's mirror along the upper cornea, and from the temple the window's image run
 4. Speckle along the margins on the white: the lids' mirror image stepped at 0.3 mm.
 5. No lashes, no meniscus, no scatter in the skin.
 
+### Corners rounded (same day)
+
+The two lids' depths are joined by a fillet (a smooth maximum of reach k), k solved per corner to the creator's corner
+radii, and the planes' hinge points moved out until the rounded tips sit on the measured corners. The margin thins to
+a fifth within 3 mm of a corner (`docs/faces/eye-shape.md`, section 4). The mirror and shadow rays step 0.15 mm.
+
+| Gauge | Tight band | With the fillet | Target |
+| --- | --- | --- | --- |
+| Outer corner's radius | 0 (a point) | 0.40 mm | 0.4 |
+| Inner corner's radius | 0 (a point) | 0.65 mm at the reach's cap (7 mm) | 1.0 |
+| Fissure width | 27.5 | 27.49 | 27.5 |
+| Upper peak, lateral of the pupil | 1.67 mm | 1.33 mm | 0.25 +/- 0.73 |
+| Wrong-way bend, upper / lower | 2 % / 2 % | 2 % / 2 % | 0 |
+
+Read: the outer corner is solved. The inner corner cannot reach 1 mm by a fillet alone: the wedge between the lids is
+too narrow there, and a longer reach starts to move the margins over the pupil (at 9 mm the solve ran away). The U has
+to come from what the lids wrap, the caruncle, and from the margin's stiffness. Faults seen in the render: past the
+inner corner the lids flare out into a snout (the hinge point now sits 9 mm beyond the corner, at x 23.6 mm), a dimple at the outer
+corner, and the nose-side margin reads as a flat shelf. `lid-support-before-after.png` shows the two beds side by side.
+
+### The lids re-solved round the caruncle (same day, John: "resolve the lid with caruncle in mind")
+
+Grounding, all from the repo's own notes: the caruncle is 3 mm broad and 5 mm high (Levy 2009) and with the plica
+fills the tear lake between the lids; the inner corner's tip is a U of 1.0 mm; the inner corner lies 5 mm behind the
+cornea's apex (Mowlavi 2003 with Rohrich 2020), so `inner_z` 8.0 is now sourced.
+
+**The solve.** The tear lake is a body the two lids wrap: a 1 mm ball at the corner's tip and, 1.5 mm further in, a
+2 mm ball (the caruncle's half-height less the 0.5 mm each lid lies over, PROVISIONAL), joined as a round cone. Each
+lid's plane no longer passes through the inner corner. It passes through the outer hinge point and the pupil's point
+and is tangent to the caruncle's ball, so the margin comes to the caruncle in tangent, runs along it and closes round
+the tip. The inner fillet and its runaway hinge are gone. The caruncle itself is an ellipsoid 3 by 5 mm in the lake.
+
+| Gauge | Fillet | Round the caruncle | Target |
+| --- | --- | --- | --- |
+| Inner hinge point beyond the corner | 9 mm (the snout) | none | none |
+| Angle between the lids 1.5 mm from the inner tip | not read | 79 degrees | photo 95 (a wide eye); creator 110 to 119 |
+| Inner corner's tightest radius | 0.65 mm | 0.56 mm | 1.0 |
+| Outer corner's radius | 0.40 | 0.40 | 0.4 |
+| Upper peak, lateral of the pupil | 1.33 mm | 1.32 mm | 0.25 +/- 0.73 |
+| Wrong-way bend, upper / lower | 2 % / 2 % | 2 % / 1.5 % | 0 |
+
+**Read.** The corner's form is now right in kind: a blunt U holding a lake, no snout, the lids meeting at 79 degrees.
+The tightest radius is still short: the tip's ball is 1.0 mm, but the plane and the ball are tangent in space and
+not on the bed, so they meet on the bed at a slight angle. The join must be made on the bed's surface.
+
+**Faults in the render** (`catchlight-lids.png`): the caruncle reads as a drum with a flat face and a gap round it
+(it is cut by the opening's outline, and has no plica or tear film joining it to the ball); the lower margin's strip
+is speckled; the upper peak is unchanged. A lid render round now takes 8 minutes (the finer mirror step).
+
+Stopped here after two rounds on the inner corner, for John to see.
+
+### Research on the inner corner, and what the caruncle build got wrong (same day)
+
+| Fact | Number | Source |
+| --- | --- | --- |
+| Caruncle: transverse / vertical / height | 1.1 to 2.5 / 2.3 to 5.0 / 1.5 to 3.0 mm | Valencia 2019, in ScienceDirect Topics, Lacrimal Punctum |
+| It lies in the lacus, medial to the plica; its lateral margin runs on into the lower lid margin | rule | the same |
+| Plica semilunaris: a loose fold of the ball's conjunctiva between the caruncle and the lacrimal papilla | rule | Messiha 2017, Valencia 2019 (same page); Wikipedia, Plica semilunaris |
+| Puncta from the inner corner, upper / lower | 6.0 / 6.5 mm | Messiha 2017 |
+| The puncta split each lid into a ciliary part (lashes) and a lacrimal part; each sits on a papilla and faces the ball | rule | Messiha 2017, Remington 2012 |
+| Inner corner further forward than the outer | rule | Proko, How to Sculpt the Eye (instructor note) |
+| Production eyes use separate pieces round the ball: a tear duct mesh, a caruncle blend mesh "blending the head into the eyeball", lacrimal fluid geometry under the lid, and an occlusion and blur mesh to seat the eye | rule | Epic Games, Digital Humans (Unreal Engine docs) |
+| The eyeball there has a bulge on the nasal side, from scans; soft shadow where eye meets lid and tear duct comes from scatter | rule | the same |
+
+**What is wrong in the build, by cause.**
+
+1. **The caruncle was built as an object in a hole. It is part of one continuous lining.** In the eye the surface runs
+   without a break: the white's conjunctiva, the plica's fold, the caruncle's mound, the lid margin. Ours is an
+   ellipsoid cut by the opening's outline, with bare gaps to the ball and to the lids. That is the drum with a flat
+   face. Epic's rig says the same thing from the other side: its caruncle piece is a blend mesh joining head to ball.
+2. **It is too big.** 3 by 5 mm (Levy 2009) is the top of Valencia's range, and we showed all of it. The middle of
+   the range is 1.8 by 3.7 mm, standing about 2 mm.
+3. **The tear lake is too short and too tall.** Ours is 4.5 mm long and 4 mm high at the caruncle. The lids' lacrimal
+   parts run 6 and 6.5 mm from the corner to the puncta, so the lake is a long narrow triangle.
+4. **No plica.** The crescent fold that covers the join between the caruncle and the white is missing, so the ball
+   shows bare beside the caruncle.
+5. **No fluid.** The tear lake's water and the meniscus join these parts visually; production rigs carry a mesh for
+   it. Ours has none, so every join shows as a hard step.
+6. **The lid has no lacrimal part.** The margin is the same lashed strip all the way to the corner. Past the punctum
+   it should be a smooth rounded edge with the papilla's small rise at 6 mm.
+
+Upstream cause for 1, 3, 4 and 5: the floor of the opening is undefined between the ball and the lids. It must be one
+surface (ball, plica, caruncle, margin), and the caruncle a swell of it.
+
+### The floor as one surface (same day, John: "Yes")
+
+Built as proposed: inside the opening the surface is now one height over the ball, `ball + (bed - ball) * fold -
+dip + swell`. It runs from the white, up the plica's fold at 4.2 mm from the corner (plica 3 to 4 mm wide, PMC3566239),
+across the tear lake's floor and over the caruncle as a swell of the same surface (seen size 1.8 by 3.7 mm standing
+1.5 mm, the middle of Valencia 2019's range). The tear lake runs 6.0 mm to the puncta (Messiha 2017), and the lids
+stay on the ball up to there, then leave it over 7.5 mm (PROVISIONAL blend, no source for its length).
+
+| Gauge | round the caruncle | one floor |
+|---|---|---|
+| Gaps between ball, caruncle and lids | open on three sides | none |
+| Inner corner tightest radius (target 1.0) | 0.56 | 0.56 |
+| Angle between the lids 1.5 mm from the tip | 79 deg | 79 deg |
+| Upper peak, lateral of pupil (norm 0.25 +- 0.73) | 1.32 | 1.26 |
+| Margin bending the wrong way, upper / lower | 2% / 1.5% | 13.8% / 14.9% |
+| Render, lid views | 8 min 1 s | 7 min 47 s |
+
+**Read of the render (`catchlight-lids.png`).** The drum and the gaps are gone and the caruncle now grows from the
+floor. Three faults remain or are new:
+
+1. The plica reads as a square pink pad with a straight vertical step. The fold is a ramp at a fixed distance from
+   the corner and the colour switches at the same line; a plica is a crescent, concave to the cornea, with the white's
+   own colour fading to pink.
+2. The margins have a knee near the puncta, where the bed changes from ball to bridge. That knee is the 14% wrong-way
+   bend. A sharper blend gave 9% and a visible notch.
+3. The inner tip still closes at 0.56 mm with a notch, and the lower margin still speckles.
+
+**Stopped here, by the iteration rule.** This is the fourth round on the inner corner (fillet, caruncle embedded,
+lids round the caruncle, one floor). Each round fixed the fault it aimed at and left a seam somewhere else, and this
+one made the bend number worse. The cause is the modelling, not tuning: the corner is assembled from analytic pieces
+(cone, ball, ramps, a swell) joined by blends in a height field, and the lid margin is whatever a plane cuts out of
+that assembly. Every blend is a seam, and any change to the floor moves the margin.
+
+Proposed next build, not started: draw the corner the way an anatomical model is made. (a) The lid margin is a curve
+through measured landmarks (tip, punctum at 6.0 and 6.5 mm, peak, outer corner), held on the bed, so the floor can
+change without moving it. (b) The corner's floor is lofted through cross-sections at measured stations (plica edge,
+caruncle middle, tip), each a smooth profile, with the plica's edge a crescent. The plane cut and the stack of blends
+go.
+
 ## 6. Next rounds
 
 

@@ -251,7 +251,7 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
 
         def skin(p):      # the lids' own light: matt skin, no shadow of its own, no scatter (clay)
             n = lids.normal(p); mat = lids.solid(p - 0.03 * n)[1]
-            alb = np.array([lids.P['skin'], lids.P['skin'], lids.P['margin'], lids.P['caruncle']])[mat]
+            alb = np.array([lids.P['skin'], lids.P['skin'], lids.P['margin'], lids.P['caruncle'], lids.P.get('conj', lids.P['caruncle'])])[mat]
             return alb * ((light.irradiance(n) + math.pi * AMBIENT) / math.pi)[:, None]
         tl = lids.march(o, d, np.minimum(ts, tc))
         k = np.where(np.isfinite(tl))[0]
@@ -266,8 +266,8 @@ def shade(E, light, tex, cmap, o, d, opaque, lids=None):
         Lr, m = light.radiance(p, rd); vis = 1.0
         if lids is not None:
             q0 = p + 0.02 * n
-            vis = np.mean([~np.isfinite(lids.march(q0, np.broadcast_to(sd, q0.shape), 30.0)) for sd in shadow_dirs], 0)      # the lids' shadow
-            tr = lids.march(q0, rd, 40.0); h = np.isfinite(tr)      # the lids in the mirror
+            vis = np.mean([~np.isfinite(lids.march(q0, np.broadcast_to(sd, q0.shape), 30.0, 0.15)) for sd in shadow_dirs], 0)      # the lids' shadow
+            tr = lids.march(q0, rd, 40.0, 0.15); h = np.isfinite(tr)      # the lids in the mirror
             if h.any(): Lr = Lr.copy(); Lr[h] = skin(q0[h] + tr[h][:, None] * rd[h]).mean(1)
         Ed = light.irradiance(n) * vis + math.pi * AMBIENT
         return albedo * (Ed / math.pi)[:, None] * (1 - F)[:, None], F * Lr, F
