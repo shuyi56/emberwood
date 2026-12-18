@@ -11,6 +11,9 @@ skin in one region, sized from a measured gap in `tools/gauges/face/face_flows.p
 the gauge and sections can be run after each. The eyeballs never move.
 
 Cuts (CUTS below; every size is flagged with its source):
+  3 cheek      the face cut away from the nose: the cheek plane beside it lowered, the cut carried up toward the socket and
+               down into the smile line (nose_patch.carve, sized there). The wing and the nostrils are cut after it by
+               nose_patch.py, run on this solver's output with NOSE_NO_CARVE=1.
   2 edge       the front-to-side edge from cheekbone to jaw drawn onto one arc (a long C, Proko, Planes and Forms of the
                Head): the skin is slid sideways by the edge's own distance from the arc, row by row.
   1 saddle     the forehead-to-nose angle. On a digital face the saddle is deepened by bringing the glabella forward,
@@ -19,12 +22,13 @@ Cuts (CUTS below; every size is flagged with its source):
 import os, sys, json, argparse
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', '..', 'hair'), os.path.join(HERE, '..', '..', 'gauges', 'face')]
+sys.path[:0] = [os.path.join(HERE, '..', '..', 'hair'), os.path.join(HERE, '..', '..', 'gauges', 'face'), HERE]
 import stage_cache as sc
 
 MM = 25.07      # mm per page unit
 
 CUTS = dict(
+    cheek=dict(sizes='nose_patch.PATCH carve_*', v=5),      # (the depths and the line are flagged and sourced there)
     edge=dict(
         band_in=4.0, band_out=4.0,      # mm inside the 45 degree line and outside the 60 degree line that slide in full
         fall=12.0,       # PROVISIONAL: mm over which the slide dies away to each side of that band
@@ -105,13 +109,19 @@ def edge(V, F, eyes, C):
     return dict(V=V2, rounds=log, moved=int((np.abs(V2 - V).max(1) > 0.05).sum()))
 
 
+def cheek(V, F, eye_y, C):
+    import nose_patch as NP
+    sn = NP.profile(V, F, eye_y)['sn2']; R = NP.carve(V, sn, NP.PATCH)
+    return dict(V=R['V'], sn=sn, moved=R['moved'], max=R['max'], top_y=R['top_y'])
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('geo'); ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--upto', type=int, default=99)
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache')
     d, V = load(a.geo); F = np.array(d['nt']['f']).reshape(-1, 3); eyes = [np.array(e['v'], float).reshape(-1, 3) for e in d['eyes']]; eye_y = float(np.mean([np.array(e['v'], float).reshape(-1, 3)[:, 1].mean() * MM for e in d['eyes']]))
     key = [str(V.shape), float(V.sum())]; rep = {}
     lm = sc.cached(cache, 'landmarks', [key, sc.fn_key(landmarks), sc.fn_key(midline)], lambda: landmarks(V, eye_y)); rep['landmarks'] = lm
-    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C))]; fns = dict(saddle=saddle, edge=edge)
+    stages = [('saddle', lambda V, lm, C: saddle(V, lm, C)), ('edge', lambda V, lm, C: edge(V, F, eyes, C)), ('cheek', lambda V, lm, C: cheek(V, F, eye_y, C))]; fns = dict(saddle=saddle, edge=edge, cheek=cheek)
     for n, (name, fn) in enumerate(stages, 1):
         if n > a.upto: break
         R = sc.cached(cache, name, [key, sc.fn_key(fns[name]), lm, CUTS[name]], lambda: fn(V, lm, CUTS[name]))

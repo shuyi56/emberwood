@@ -52,8 +52,10 @@ PATCH = dict(
     # the face cut away from the nose (stage `carve`), in the carver's order: the cheek plane beside the nose lowered, the
     # cut carried up toward the eye socket and down into the smile line; the wing is what is left standing (Enlow,
     # Carving a Nose, Woodcarving Illustrated; Geisler-Moroder, Carving the Head in the Classic European Tradition)
-    carve_u=[0.0, 2.0, 5.0, 15.0, 22.0, 30.0],      # mm outside the nose-to-cheek line
-    carve_mm=[0.0, 0.3, 1.0, 3.7, 2.4, 0.0],        # mm the skin is set back there. 1.0 and 3.7 are the sculpt study's reference
+    carve_u=[0.0, 1.5, 3.5, 6.0, 9.0],      # (out to 13 mm still shortened the cheek's mound 22 mm off the midline to under 5 mm: S fail)      # mm outside the nose-to-cheek line
+    carve_mm=[0.0, 0.5, 1.0, 0.4, 0.0],        # mm the skin is set back there: only the hollow beside the nose. The first sizes took
+                       # 3.7 mm off 30 mm out as well and sank the cheek's mound at the pupil line (under_eye_cuts: S fail, 3.7 mm
+                       # off the accepted face), so the mound is left. 1.0 (and the 3.7 not used) are the sculpt study's reference
                        # less this face, 20 and 30 mm off the midline in the wing's rows (12.3 and 19.0 mm behind the subnasale
                        # against 11.3 and 15.3: docs/faces/sculpt-study.md). These move 1.5 mm either way with where the subnasale is
                        # read on the columella's foot (`sn2`). The rest is PROVISIONAL: nothing at the line itself, none by the cheekbone
@@ -62,7 +64,8 @@ PATCH = dict(
     carve_line=[[-14.0, 22.0], [0.0, 16.0], [4.0, 15.0], [24.0, 15.5], [32.0, 12.5], [40.0, 10.0]],      # (mm over sn, mm off the
                        # midline): the nose-to-cheek line as measured on this face row by row (the deepest concave point), and
                        # below the nose the smile line running out toward the mouth's corner (ch-ch 50, Farkas)
-    socket_cut=0.8, socket_w=3.0,      # PROVISIONAL: mm deep and wide, the side cut carried on up to the socket's inner corner
+    socket_cut=0.3, socket_w=3.0,      # PROVISIONAL: mm deep and wide, the side cut carried on up to the socket's inner corner. 0.8, with the
+                       # wing's groove on top, took the skin 18 mm off the midline more than 1.5 mm off the accepted face (under_eye_cuts)
     groove_d=15.0,     # PROVISIONAL: mm along the skin from the nostril's axis to the groove: 6 mm through the rim to the outer
                        # wall, plus a lobule 9 mm tall (no measured lobule height found; the lateral crus over it is 12 mm tall)
     groove_out=6.0,    # PROVISIONAL: mm, the groove's outer flank: the side wall above and the cheek beside take the change up over this
