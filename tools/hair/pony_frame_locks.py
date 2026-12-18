@@ -47,23 +47,42 @@ def strands(P, n):
     return [P[o[i]:o[i + 1]] for i in range(len(n))]
 
 
+# the let-out sections, by |theta| (0 at the front, pi at the back), lowest root height and depth from the hairline
+SECTIONS = {
+    'temple': dict(th=None, z_min=None, depth_mm=None),          # front_locks.TH, Z_MIN, DEPTH_MM (rejected, rq 742)
+    # John 2026-12-18 "get rid of the front ones ... keep the wisps at the back": the hairline just behind the ear.
+    # MEASURED on the creator's head (stage_skin, hair within 30 mm of the bare skin): the ear's own hairline arc is
+    # |theta| 1.35-1.65; behind it the mastoid hairline runs at z 0.37-0.44 over |theta| 1.65-2.10. Depth 15 mm is
+    # DEPTH_MM (John's "let out the hair"); at 8 mm no guide root falls in the section (the nearest is 8.5 mm in).
+    'back': dict(th=(1.70, 2.10), z_min=0.36, depth_mm=15.0),
+}
+SECTION = 'temple'
+
+
+def section_params(name=None):
+    p = SECTIONS[name or SECTION]
+    return (p['th'] or FLK.TH), (p['z_min'] if p['z_min'] is not None else Z_MIN), (p['depth_mm'] or DEPTH_MM)
+
+
+def in_section(P, bare, name=None):
+    th_r, z_min, depth = section_params(name)
+    d, _ = cKDTree(bare).query(P)
+    th = np.abs(SF.theta(P))
+    return (th >= th_r[0]) & (th <= th_r[1]) & (d < depth * MM) & (P[:, 2] > z_min)
+
+
 def lock_roots(head, R):
-    """Which guide roots are in the left-out section: |theta| in front_locks.TH and within DEPTH_MM of the hairline."""
+    """Which roots are in the let-out section (SECTION)."""
     import tie_map as TM
     S = TM.stage_skin(head)
-    bare = S['P'][~S['mask'].astype(bool)]
-    d, _ = cKDTree(bare).query(R)
-    th = np.abs(SF.theta(R))
-    return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < DEPTH_MM * MM) & (R[:, 2] > Z_MIN)
+    return in_section(R, S['P'][~S['mask'].astype(bool)])
 
 
 BLEND_MM = 10.0          # DRAFT: the release eases from 1 in the section to 0 this far outside it
 
 
 def section_mask(P, bare):
-    d, _ = cKDTree(bare).query(P)
-    th = np.abs(SF.theta(P))
-    return (th >= FLK.TH[0]) & (th <= FLK.TH[1]) & (d < DEPTH_MM * MM) & (P[:, 2] > Z_MIN)
+    return in_section(P, bare)
 
 
 def release_weight(S):
@@ -219,7 +238,11 @@ def main():
     s3 = sub.add_parser('field'); s3.add_argument('head'); s3.add_argument('lines'); s3.add_argument('cache'); s3.add_argument('out')
     s2 = sub.add_parser('hair'); s2.add_argument('head'); s2.add_argument('locks'); s2.add_argument('hair'); s2.add_argument('out')
     s2.add_argument('--per', type=int, default=45)
+    for p in (s1, s2, s3):
+        p.add_argument('--section', default='temple', choices=sorted(SECTIONS))
     a = ap.parse_args()
+    global SECTION
+    SECTION = a.section
     {'split': cmd_split, 'hair': cmd_hair, 'field': cmd_field}[a.cmd](a)
 
 
