@@ -154,6 +154,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Lapel and collar base check | gauge | tailoring | numpy, scipy, shapely | main: `gauges/tailoring/collar_basecheck.py` |
 | Colour-map check | gauge | colour | Blender's Python modules (reads the ramps) | main: `gauges/color/colorcheck.py` |
 | Face colour-map check | gauge | colour, face | numpy, PIL | main: `gauges/color/face_colorcheck.py` |
+| Face Creator slider speed (time a slider move per stage with the CPU profiler; check a page change gives the same head, eyes and paint bit for bit, before and after times per slider) | gauge | face | node, playwright | this branch: `face-creator/profile-sliders.cjs`, `face-creator/compare-sliders.cjs`; `docs/face/slider-speed.md` |
 | Face flow (brow-to-mouth lines against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/face_flow.py` |
 | Shadow trace (the shade's line from brow to wing against a reference) | gauge | face | numpy, scipy, PIL, scikit-image | main: `gauges/face/shadow_trace.py` |
 | Eye seat (the creator's eyeball against Blender's: lid crossings, opening and pupil height in front projection) | gauge | face | numpy | this branch: `gauges/face/eye_seat.py` |

@@ -22,3 +22,4 @@ python3 apply-blush-normal.py face-creator.html      # (blush, cheek flush and c
 python3 apply-presets-speed.py face-creator.html
 python3 apply-warden-preset.py face-creator.html      # (John's Warden jaw, 2026-12-13)
 python3 apply-new-topology.py face-creator.html blender-head/new_topology_shapes.json      # (the new head: its own blend shapes, layers bound to the old build; newtopo_shapes.py, experimental)
+python3 apply-slider-speed.py face-creator.html      # (faster shape and lid sliders, same output bit for bit; docs/face/slider-speed.md)
