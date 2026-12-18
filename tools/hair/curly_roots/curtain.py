@@ -249,7 +249,7 @@ def main():
                 section=dict(depth_mm=SECTION_DEPTH_MM, half_width_mm=SECTION_HALF_MM))
     pickle.dump((out_X, dict(rep, curtain=info)), open(os.path.join(out, 'settle-curtain.pkl'), 'wb'))
     np.savez_compressed(os.path.join(out, 'fibres.npz'), paths=out_X.astype(np.float32),
-                        hairs=np.full(S, TOTAL_HAIRS / S, np.float32))
+                        hairs=np.full(S, TOTAL_HAIRS / S, np.float32), bang=w.astype(np.float32))
     json.dump(info, open(os.path.join(out, 'curtain.json'), 'w'), indent=1)
     print(json.dumps(info))
 

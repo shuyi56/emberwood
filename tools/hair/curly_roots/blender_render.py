@@ -65,6 +65,7 @@ def place(sc, v, frame, size):
     sc.render.resolution_x = int(size * 0.8); sc.render.resolution_y = size; sc.camera.data.sensor_fit = 'VERTICAL'
 
 
+BANG_TAPER, BANG_GATHER = 0.35, 0.8         # EXPERIMENTAL: the bang's point-cut depth (under the half Kenra names), its gather
 TIP_MM, TIP_R = 15.0, 0.25                  # tips thin over their last 15 mm to a quarter (pony_render TAPER_MM, TAPER_TIP)
 LOCK_FROM_MM, LOCK_FULL_MM = 15.0, 45.0   # EXPERIMENTAL: where the lock gathering starts and is complete (mm along)
 WAVE_WINDOW_MM = 140.0      # the creator wave's mean wavelength (curly_study WAVES): the running mean over it is a
@@ -140,7 +141,21 @@ def scalp_children(head, fibres, n, seed=5, lock_clump=0.0):
         c = lock_clump * np.clip((sm - LOCK_FROM_MM) / (LOCK_FULL_MM - LOCK_FROM_MM), 0, 1)
         axis = axis + (A[near] - axis) * c[None, :, None]
     path = axis + W[near]
+    if 'bang' in D.files and D['bang'].any():
+        bw0 = D['bang'][near].astype(float)
+        u = np.clip((np.arange(S1)[None] - 0.55 * last[near][:, None]) / (0.45 * last[near][:, None]), 0, 1) ** 2
+        g = (bw0[:, None] * BANG_GATHER * u)[:, :, None]                # onto the rod in the last 45% of the bang
+        path = path + (Xf[near] - path) * g
     L = last[near] * (0.9 + 0.1 * rng.random(n))
+    bw = D['bang'][near].astype(float) if 'bang' in D.files else np.zeros(n)
+    if bw.any():
+        # TAPERED BANG FINISH (John 2026-12-18: "Tapered finish respecting the flow of the bangs"): the curtain is
+        # slide-cut down the hair's own direction and point-cut (Kenra, Fringe 101: the slide follows the hair and leaves
+        # the sides longer; the deeper the point cut the more piecey; a razor starts at least halfway down the fringe).
+        # So within a bang lock the hairs end over its last BANG_TAPER of length, most near the full length, and the
+        # lock gathers onto its rod toward the end, so the taper closes along the rod's own sweep, not across it.
+        # Weighted by the curtain's field weight, so it fades into the side hair with the cut (EXPERIMENTAL amounts).
+        L = L * (1 - bw * BANG_TAPER * rng.random(n) ** 1.5)
     P = np.zeros((n, NODES, 3), np.float32)
     for i in range(n):
         q = path[i, :max(2, int(L[i]) + 1)]
