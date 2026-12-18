@@ -292,7 +292,7 @@ Figure: `fill_check.png`.
 
 | | Root height at 10 / 20 / 40 / 80 mm | Area front / side, cm² | Width at chin / temple, mm | Part open |
 | --- | --- | --- | --- | --- |
-| guides alone | 0.4 / −0.3 / −0.1 / 0.9 | 224 / 254 | 183 / 178 | 29.7 mm |
+| guides alone | 0.4 / −0.3 / −0.1 / 0.9 | 230 / 253 | 185 / 179 | 29.7 mm |
 | guides in the field | 12.2 / 13.2 / 14.9 / 19.4 | 405 / 434 | 272 / 238 | 36.1 mm |
 | full solve | 9.4 / 9.6 / 10.0 / 12.5 | 372 / 286 | 215 / 201 | 5.1 mm |
 
