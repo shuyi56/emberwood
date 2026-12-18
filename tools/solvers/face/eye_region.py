@@ -90,7 +90,7 @@ CARUNCLE_RISE, CARUNCLE_RINGS = 1.9, 4      # mm (E: in the section cut through 
 # ball on the lacus, the same sheet crosses the lacus as the caruncle's swell and meets the ball in the plica's fold.
 MENISCUS = 0.30            # mm, the tear meniscus's height, where the sheet comes down from the margin's back edge onto the ball (0.27 upper to 0.34 lower: Wang, Palakuru and Aquavella 2008)
 SLEEVE_LAP = 0.9           # mm (E) the sheet runs on past the meniscus and ends SLEEVE_TUCK under the ball's surface, so the ball's own white (the bulbar conjunctiva over the sclera) takes over with no second surface on it
-SLEEVE_TUCK = 0.05
+SLEEVE_TUCK = 0.3      # (0.05 lay inside the ball mesh's own facets and showed as a ragged edge; 0.3 crosses the surface at a clean line)
 SLEEVE_ROWS = 8             # (with the lap, rows about 0.15 mm apart on the ball: at 0.05 mm against columns 0.26 mm apart they bunched and folded 266 quads)
 CAR_STAND = 1.5            # mm, the caruncle stands this far out of the lacus (Valencia 2019: about 1.5 mm standing, 3 mm broad)
 CAR_SHARE = 0.6            # the caruncle takes this share of the lacus's length from the corner (3 mm broad beside a plica of 2: Nature Eye 2009; PMC3566239)
@@ -126,7 +126,7 @@ def columns(pr, r, cornea):
     kk = np.arange(-4, 5); kw = np.exp(-0.5 * (kk * (360.0 / NTH) / CORNER_ROUND) ** 2); rho0 = sum(w_ * np.roll(rho0, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     a_ex, a_en = oa[0] % 360, oa[64] % 360      # (the table starts at the outer corner; its 65th point is the inner)
     up = np.sin(np.radians(th)); wu = sm(-0.35, 0.35, up); d_en, d_ex = angdist(th, a_en), angdist(th, a_ex)
-    tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(60, 25, d_en)      # (1 at the inner corner)
+    tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(pr.get('nasalOut', 60), pr.get('nasalIn', 25), d_en)      # (1 at the inner corner. E: 60 to 25 degrees round the ring; with the corner hung from the crest (crestFixed) the lids left the ball 18 degrees above the corner and stood 3.6 mm off it there, a lump: try nasalOut=45 nasalIn=12, the tendon's own width, eye_mould.TENDON_DEG 10)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.1 + 0.9 * tip)      # (the tarsal plates end at the corners, where the canthal tendons take over)
     rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
@@ -335,7 +335,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
             car = dict(c=(c + uc * e_ + 0.5 * (wu_ + wl_) * v_ + zc[ie] * ez).tolist(), e=e_.tolist(), v=v_.tolist(), ax=[float(ax_a), float(ax_b), float(ax_h)], span=span, gap=float(wu_ - wl_))
             print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (span, wu_ - wl_, 2 * ax_a, 2 * ax_b, ax_h))
             G0 = np.concatenate([sleeve(G0[0], swell=False), G0], 0); KrM = Kr + SLEEVE_ROWS
-            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=car)
+            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=car, tuck=SLEEVE_TUCK)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
         G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
