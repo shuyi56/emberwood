@@ -3,7 +3,7 @@ the creator head and mannequin the curtain-bangs threads use (blender/hair/curta
 orthographic cameras). Cycles, no denoise (the denoiser fuses sub-pixel hairs into ribbons).
 
     python3 tools/hair/curly_roots/blender_render.py FIBRES.npz [FIBRES.npz ...] --out OUT
-    python3 tools/hair/curly_roots/blender_render.py --prep HEAD FIBRES.npz CHILDREN.npz [N]   (scalp-rooted children)
+    python3 tools/hair/curly_roots/blender_render.py --prep HEAD FIBRES.npz CHILDREN.npz [N] [LOCK_CLUMP]   (scalp-rooted children)
     [--labels 'a;b'] [--views front,front34L,sideL,back,top]
             [--size 640] [--samples 16] [--children 40]
 
@@ -65,6 +65,7 @@ def place(sc, v, frame, size):
     sc.render.resolution_x = int(size * 0.8); sc.render.resolution_y = size; sc.camera.data.sensor_fit = 'VERTICAL'
 
 
+LOCK_FROM_MM, LOCK_FULL_MM = 15.0, 45.0   # EXPERIMENTAL: where the lock gathering starts and is complete (mm along)
 WAVE_WINDOW_MM = 140.0      # the creator wave's mean wavelength (curly_study WAVES): the running mean over it is a
                             # rod's axis, and the rod minus its axis is its wave
 
@@ -81,7 +82,7 @@ def _axis(X, step_mm):
     return A
 
 
-def scalp_children(head, fibres, n, seed=5):
+def scalp_children(head, fibres, n, seed=5, lock_clump=0.0):
     """Children rooted over the whole scalp (John 2026-12-18, "Yes" to rooting them across the scalp), in locks that
     wave together (John: "Form is perfect but is not curled anymore why").
       - ROOTS: drawn by the scalp's density times area (render.py grow_children's sampling), so the scalp between the
@@ -129,6 +130,14 @@ def scalp_children(head, fibres, n, seed=5):
     axis = root[:, None] + ((A - R[:, None])[nb] * w[:, :, None, None]).sum(1)
     t = np.linspace(0, 1, S1)[None, :, None]
     axis = axis + (A[near] - R[near][:, None] + root[:, None] - axis) * RD.CLUMP * t ** 1.5
+    if lock_clump > 0:
+        # LOCKS (John 2026-12-18, "Last pic as baseline", then the lock gathering tried against it): from LOCK_FROM_MM
+        # out the hair is drawn toward its rod's own axis (not carried to its root), lock_clump of the way by
+        # LOCK_FULL_MM, so the evenly rooted hair parts into locks that wave as one with shadow between them
+        # (EXPERIMENTAL: the creator gathers 55% only toward the tips)
+        sm = np.arange(S1) * step_mm
+        c = lock_clump * np.clip((sm - LOCK_FROM_MM) / (LOCK_FULL_MM - LOCK_FROM_MM), 0, 1)
+        axis = axis + (A[near] - axis) * c[None, :, None]
     path = axis + W[near]
     L = last[near] * (0.9 + 0.1 * rng.random(n))
     P = np.zeros((n, NODES, 3), np.float32)
@@ -202,7 +211,8 @@ def main():
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--prep':       # --prep HEAD FIBRES.npz OUT.npz [N]: scalp-rooted children
-        P, R = scalp_children(sys.argv[2], sys.argv[3], int(sys.argv[5]) if len(sys.argv) > 5 else 60000)
+        P, R = scalp_children(sys.argv[2], sys.argv[3], int(sys.argv[5]) if len(sys.argv) > 5 else 60000,
+                              lock_clump=float(sys.argv[6]) if len(sys.argv) > 6 else 0.0)
         np.savez_compressed(sys.argv[4], P=P, R=R); print(P.shape, float(R.min()), float(R.max()))
     else:
         main()
