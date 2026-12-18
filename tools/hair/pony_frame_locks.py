@@ -236,6 +236,11 @@ def section_roots(head, R, nhair_groom):
     return P[idx], np.c_[j1, j2] * sp, keys[idx]
 
 
+END_POINTS = 3            # EXPERIMENTAL: a wavy lock's end splits into a few small points, not one tip
+END_SPLIT = (0.6, 1.0, 0.6)   # EXPERIMENTAL: the split runs from 60% of the length to the tip; the pull eases to 60%
+END_SPREAD_MM = 5.0       # EXPERIMENTAL: the points' distance from the lock's line at the tip
+
+
 def gather(laid, G, group=None):
     """Each side's hairs drawn toward the side's mean line, by fraction of length: 0 at the root, G at the tip, rising
     as t^0.7 (Blender's child clump with a shape bias to the tip). The mean line is the hairs' average at the same
@@ -256,7 +261,15 @@ def gather(laid, G, group=None):
             _, a = res(X)
             w = G * a ** 0.7
             Ci = np.c_[[np.interp(a, T, C[:, j]) for j in range(3)]].T
-            out[i] = (X + w[:, None] * (Ci - X), kx, r, k, ha, hp)
+            # split ends (John 2026-12-18 "so they don't converge into one line"): past END_SPLIT[0] of the length
+            # each hair goes to one of END_POINTS small points, set apart round the lock's line by up to END_SPREAD_MM
+            # at the tip, and the pull to the line eases to END_SPLIT[2] of G (EXPERIMENTAL, by eye)
+            t2 = np.clip((a - END_SPLIT[0]) / (END_SPLIT[1] - END_SPLIT[0]), 0, 1); t2 = t2 * t2 * (3 - 2 * t2)
+            w = w * (1 - (1 - END_SPLIT[2]) * t2)
+            kp = int(SC.unit_hash([i], 21)[0] * END_POINTS) % END_POINTS
+            th = 2 * np.pi * kp / END_POINTS + 0.7 * g
+            off = END_SPREAD_MM * MM * (np.cos(th) * np.array([0, 1.0, 0]) + np.sin(th) * np.array([sgn * 1.0, 0, 0]))
+            out[i] = (X + w[:, None] * (Ci - X) + t2[:, None] * off[None], kx, r, k, ha, hp)
     return out
 
 
