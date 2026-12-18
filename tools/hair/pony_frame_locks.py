@@ -236,9 +236,12 @@ def section_roots(head, R, nhair_groom):
     return P[idx], np.c_[j1, j2] * sp, keys[idx]
 
 
-END_POINTS = 3            # EXPERIMENTAL: a wavy lock's end splits into a few small points, not one tip
+END_POINTS = 0            # split ends off: rejected by John 2026-12-18 ("looks worse", rq log); 3 split the end into points
 END_SPLIT = (0.6, 1.0, 0.6)   # EXPERIMENTAL: the split runs from 60% of the length to the tip; the pull eases to 60%
 END_SPREAD_MM = 5.0       # EXPERIMENTAL: the points' distance from the lock's line at the tip
+
+
+END_FAN = (0.5, 0.9)      # EXPERIMENTAL: the lower half of the drop; up to 0.9 rad (about 6 mm at the 7 mm radius)
 
 
 def gather(laid, G, group=None):
@@ -265,7 +268,11 @@ def gather(laid, G, group=None):
             # each hair goes to one of END_POINTS small points, set apart round the lock's line by up to END_SPREAD_MM
             # at the tip, and the pull to the line eases to END_SPLIT[2] of G (EXPERIMENTAL, by eye)
             t2 = np.clip((a - END_SPLIT[0]) / (END_SPLIT[1] - END_SPLIT[0]), 0, 1); t2 = t2 * t2 * (3 - 2 * t2)
-            w = w * (1 - (1 - END_SPLIT[2]) * t2)
+            if END_POINTS:
+                w = w * (1 - (1 - END_SPLIT[2]) * t2)
+            if not END_POINTS:
+                out[i] = (X + w[:, None] * (Ci - X), kx, r, k, ha, hp)
+                continue
             kp = int(SC.unit_hash([i], 21)[0] * END_POINTS) % END_POINTS
             th = 2 * np.pi * kp / END_POINTS + 0.7 * g
             off = END_SPREAD_MM * MM * (np.cos(th) * np.array([0, 1.0, 0]) + np.sin(th) * np.array([sgn * 1.0, 0, 0]))
@@ -357,7 +364,12 @@ def cmd_hair(a):
                 ysgn = -1.0
         below = np.maximum(X[kx, 2] - X[:, 2], 0) / MM
         amp = WAVE_R_MM * MM * (AMP_RANGE[0] + (AMP_RANGE[1] - AMP_RANGE[0]) * ha) * np.clip(below / 20.0, 0, 1)
-        ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0
+        # John 2026-12-18 ("change the wave subtly so the ends don't converge to one point"): each hair's own phase
+        # offset grows over the last END_FAN[0] of the drop to +-END_FAN[1] rad, so the tips spread a few mm along the
+        # wave instead of meeting (EXPERIMENTAL, by eye)
+        fr = below / max(below.max(), 1e-9)
+        tf = np.clip((fr - (1 - END_FAN[0])) / END_FAN[0], 0, 1); tf = tf * tf * (3 - 2 * tf)
+        ang = 2 * np.pi * below / WAVE_PITCH_MM + ph0 + END_FAN[1] * (2 * hp - 1) * tf
         out = np.array([1.0 if r[0] > 0 else -1.0, 0, 0])   # away from the face (Glam, herhairdo)
         fb = 0.0 if sp.get('wave_plane') == 'x' else 1.0       # front-back swing of the helix (off: a planar wave)
         X = X + amp[:, None] * (np.cos(ang)[:, None] * out + fb * ysgn * np.sin(ang)[:, None] * np.array([0, 1.0, 0]))
