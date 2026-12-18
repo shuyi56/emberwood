@@ -1042,6 +1042,8 @@ pub fn relength(x: &mut [f64], p: &[f64], n: &[usize], moved: &[bool], count: us
     w
 }
 
+pub mod locks;
+
 #[cfg(feature = "python")]
 mod python;
 

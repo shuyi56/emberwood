@@ -204,6 +204,77 @@ fn relength(x: &Bound<'_, numpy::PyArray2<f64>>, p: PyReadonlyArray2<'_, f64>, n
     Ok(crate::relength(xs, &pv, &nv, &mv, count))
 }
 
+/// lock_solve(roots [n,3], frames [n,3,3], l [n], ei [n], w [n], k0 [n,m,3], rad [n,m+1], alpha [n,m], iters, ramp,
+/// step_max, contact_k, gj_over_ei, g_dir [3], extra=None) -> (X [n,m+1,3], R [n,m,3,3], W [n,m,3], residual, imbalance)
+/// extra(X [n,m+1,3], it) -> forces [n,m+1,3] or None, called once per iteration (the head's push, a fill field).
+#[pyfunction]
+#[pyo3(signature = (roots, frames, l, ei, w, k0, rad, alpha, iters, ramp, step_max, contact_k, gj_over_ei, g_dir, extra=None))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn lock_solve<'py>(
+    py: Python<'py>,
+    roots: PyReadonlyArray2<'py, f64>,
+    frames: PyReadonlyArray3<'py, f64>,
+    l: PyReadonlyArray1<'py, f64>,
+    ei: PyReadonlyArray1<'py, f64>,
+    w: PyReadonlyArray1<'py, f64>,
+    k0: PyReadonlyArray3<'py, f64>,
+    rad: PyReadonlyArray2<'py, f64>,
+    alpha: PyReadonlyArray2<'py, f64>,
+    iters: usize,
+    ramp: usize,
+    step_max: f64,
+    contact_k: f64,
+    gj_over_ei: f64,
+    g_dir: [f64; 3],
+    extra: Option<Bound<'py, PyAny>>,
+) -> PyResult<(Bound<'py, PyArray3<f64>>, Bound<'py, numpy::PyArray4<f64>>, Bound<'py, PyArray3<f64>>, f64, f64)> {
+    let n = roots.as_array().shape()[0];
+    let m = k0.as_array().shape()[1];
+    let (rv, fv, lv, ev, wv, kv, radv, av) = (
+        owned(&roots.as_array()), owned(&frames.as_array()), l.as_array().to_vec(), ei.as_array().to_vec(),
+        w.as_array().to_vec(), owned(&k0.as_array()), owned(&rad.as_array()), owned(&alpha.as_array()),
+    );
+    let pb = crate::locks::LockProblem { n, m, roots: &rv, frames: &fv, l: &lv, ei: &ev, w: &wv, k0: &kv, rad: &radv, alpha: &av };
+    let pr = crate::locks::LockParams { iters, ramp, step_max, contact_k, gj_over_ei, g_dir };
+    let mut err: Option<PyErr> = None;
+    let out = match extra {
+        None => py.detach(|| crate::locks::lock_solve(&pb, &pr, &mut |_x: &[f64], _it: usize| None)),
+        Some(cb) => {
+            let mut call = |x: &[f64], it: usize| -> Option<Vec<f64>> {
+                if err.is_some() {
+                    return None;
+                }
+                let arr = numpy::ndarray::Array3::from_shape_vec((n, m + 1, 3), x.to_vec()).unwrap().to_pyarray(py);
+                match cb.call1((arr, it)) {
+                    Ok(r) if r.is_none() => None,
+                    Ok(r) => match r.extract::<PyReadonlyArray3<f64>>() {
+                        Ok(a) => Some(owned(&a.as_array())),
+                        Err(e) => {
+                            err = Some(e);
+                            None
+                        }
+                    },
+                    Err(e) => {
+                        err = Some(e);
+                        None
+                    }
+                }
+            };
+            crate::locks::lock_solve(&pb, &pr, &mut call)
+        }
+    };
+    if let Some(e) = err {
+        return Err(e);
+    }
+    Ok((
+        numpy::ndarray::Array3::from_shape_vec((n, m + 1, 3), out.x).unwrap().to_pyarray(py),
+        numpy::ndarray::Array4::from_shape_vec((n, m, 3, 3), out.r).unwrap().to_pyarray(py),
+        numpy::ndarray::Array3::from_shape_vec((n, m, 3), out.w).unwrap().to_pyarray(py),
+        out.residual,
+        out.imbalance,
+    ))
+}
+
 /// Test hook: scipy.ndimage.gaussian_filter(a, sigma) (mode reflect, truncate 4) as the solver computes it.
 #[pyfunction]
 fn _gaussian_filter<'py>(py: Python<'py>, a: PyReadonlyArray3<'py, f64>, sigma: f64) -> Bound<'py, PyArray3<f64>> {
@@ -245,6 +316,7 @@ fn hair_rods(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solve, m)?)?;
     m.add_function(wrap_pyfunction!(solve_chain, m)?)?;
     m.add_function(wrap_pyfunction!(relength, m)?)?;
+    m.add_function(wrap_pyfunction!(lock_solve, m)?)?;
     m.add_function(wrap_pyfunction!(_gaussian_filter, m)?)?;
     m.add_function(wrap_pyfunction!(_sample, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

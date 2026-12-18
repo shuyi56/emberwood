@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'hair'))
 import hang_rods as HR  # noqa: E402
 import clamped_rods as CR  # noqa: E402
+import tail_lock_rods as TL  # noqa: E402
 
 MM = 1.0 / 219.0
 TOL_MM = 1e-7
@@ -79,6 +80,29 @@ def main():
                                                 clear=1.5 * MM), passes)
         print('passes %3d: hang_rods %.2e mm, clamped_rods %.2e mm' % (passes, e1, e2))
         worst = max(worst, e1, e2)
+    # tail_lock_rods: 40 locks at a tie, a sphere for the head, a force hook; 1 and 5 iterations (its contact makes the
+    # iteration sensitive from about 10 on: numpy against itself moved by 1e-12 mm differs by 4e-8 mm at 10, mm at 40)
+    rng = np.random.default_rng(0); nl = 40
+    a = rng.uniform(0, 2 * np.pi, nl); r = 15 * np.sqrt(rng.uniform(0, 1, nl))
+    roots = np.c_[r * np.cos(a), r * np.sin(a) + 100, np.zeros(nl)]
+    t = np.array([0, 0.25, -1.0]); t /= np.linalg.norm(t); d1 = np.cross(t, [1.0, 0, 0]); d1 /= np.linalg.norm(d1)
+    frames = np.repeat(np.stack([d1, np.cross(t, d1), t], 1)[None], nl, 0)
+    lengths = rng.uniform(180, 260, nl); nh = np.full(nl, 700.0); rad = np.full(nl, 2.5)
+
+    def head(P, rr):
+        v = P - [0, 0, 60.0]; d = np.linalg.norm(v, axis=1)
+        return 100 + rr - d, v / np.maximum(d, 1e-9)[:, None]
+    force = lambda X, it: np.broadcast_to([1e-6, 0, 0], X.shape)
+    keep = TL.ITERS
+    try:
+        for iters in (1, 5):
+            TL.ITERS = iters
+            xs = [TL.solve(roots, frames, lengths, nh, rad, head=head, force=force, backend=b)['x'] for b in ('python', 'rust')]
+            e3 = float(np.abs(xs[0] - xs[1]).max())                     # (tail_lock_rods works in mm)
+            print('iterations %d: tail_lock_rods %.2e mm' % (iters, e3))
+            worst = max(worst, e3)
+    finally:
+        TL.ITERS = keep
     ok = worst < TOL_MM
     print('PASS' if ok else 'FAIL', 'worst %.2e mm (tolerance %.0e)' % (worst, TOL_MM))
     return 0 if ok else 1

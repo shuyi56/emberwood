@@ -45,9 +45,11 @@ reference.
 | `hair_rods.solve` | `clamped_rods.solve`'s loop | fill and `under`, `rest` (kappa K R), `styled`, body contact with friction, tension solve, implicit rod bending |
 | `hair_rods.solve_chain` | `hang_rods.solve`'s loop | everything above with hang_rods' chain bending, plus `comb` (with its plane), `hold`, `floor`, `cohere`. `final_lengths` and the report stay in Python (they run once) |
 | `hair_rods.relength` | `pony_joint.remap`'s walk | segment lengths restored from the first moved point |
+| `hair_rods.lock_solve` | `tail_lock_rods.solve`'s iteration | gravity ramp, lock-on-lock contact (a cell grid in place of cKDTree's pairs), the moments, the constitutive step, the frames rebuilt; `head` and the new `force` hook are Python functions called once per iteration. The setup (curl, radii, step sizes) and the gauges stay in Python |
 
-Not ported: `tail_lock_rods.solve` (the Kirchhoff locks; next, for the curly-roots thread). The rest of the hair
-code calls these solvers or is not loop-bound.
+`tail_lock_rods.solve` gains `force=f(X (n, M+1, 3) mm, iteration) -> N`, an extra force added each iteration after
+the head's push, in both backends (for a fill field over the locks). The rest of the hair code calls these solvers or
+is not loop-bound.
 
 ## How it was checked, and the tolerance
 
@@ -91,6 +93,21 @@ The same checks as commands:
     python3 tools/solvers/hair/rods_rs/check.py capture OUT -- LINES HEADMESH BODY HANGOUT --merge --guides G.npy
     python3 tools/solvers/hair/rods_rs/check.py compare OUT [--every 4]      # --every: quick mode
     python3 tools/solvers/hair/rods_rs/check.py wasm OUT --passes 400
+
+5. **tail_lock_rods.** Pass for pass, 1e-13 mm after one iteration and 2e-11 after five. The iteration is sensitive
+   from about the 10th on: numpy against itself with the roots moved by 1e-12 mm differs by 4e-8 mm at 10 iterations,
+   9 mm at 40. So the full run is held to the reference's own spread. Test case: 128 locks of 180 to 260 mm, radius
+   2.5 mm, at a 15 mm tie over a sphere head, 4,000 iterations.
+
+| Node distance, mm (mean / p95 / max) | 128 locks |
+| --- | --- |
+| Rust vs Python | 2.34 / 7.69 / 17.8 |
+| Python (+1e-12) vs Python | 2.02 / 7.09 / 13.5 |
+| Python (-1e-12) vs Python | 2.69 / 7.62 / 21.2 |
+
+   Widths at 0, 33, 66 and 100 % down the tail: Rust 28.1, 65.1, 73.7, 82.5 mm. Python 28.1, 65.4, 72.4, 82.7. The
+   perturbed runs give 62.9 to 65.1, 68.0 to 72.0 and 83.3 to 85.4. Times: 128 locks 40 s to 6.9 s; 1,061 locks
+   (radius 1.2 mm) 379 s to 64 s, with the Python head function still called every iteration.
 
 ## Found on the way
 

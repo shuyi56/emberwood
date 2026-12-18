@@ -1,6 +1,6 @@
 # hair_rods: the rod solvers in Rust
 
-`hang_rods.solve` and `clamped_rods.solve` loops (and pony_joint's walk), compiled. Docs, checks and numbers:
+`hang_rods.solve`, `clamped_rods.solve` and `tail_lock_rods.solve` loops (and pony_joint's walk), compiled. Docs, checks and numbers:
 `docs/hair/rust-solvers.md`.
 
     pip install maturin
