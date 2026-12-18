@@ -776,3 +776,7 @@ mean V agrees to 0.005); the closed and table forms apart by more than 0.1 at a 
 layer, Max 1988) are worth adding to the iris. Answer from the first run: no (see the study, section 7).
 
 **Run.** `python3 tools/solvers/face/crypt_eclipse.py OUT --cache DIR` with `iris_eclipse.py`'s cache. 4 to 5 min.
+
+
+### iris_colour (face)
+`tools/solvers/face/iris_colour.py`: the iris's albedo from separate pigment populations (eumelanin patches, pheomelanin ring and flecks, bare stroma) over the layered ILIT model, built on iris_tex's layers. Presets blue, grey, green, hazel, amber, brown, dark. `iris_eclipse.py --colour hazel` renders it in the eye. Sources and numbers: docs/face/iris-eclipse-study.md sections 10 to 14.

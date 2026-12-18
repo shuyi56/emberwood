@@ -384,6 +384,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--cache', default=None); ap.add_argument('--quick', action='store_true')
     ap.add_argument('--size', type=int, default=480)
+    ap.add_argument('--colour', default=None, help='an iris_colour preset (blue, hazel, brown, ...) instead of the violet texture')
     ap.add_argument('--draft', action='store_true', help='a sixth of the disc samples, softbox and sun, front only: a check under 10 minutes')
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'cache'); t0 = time.time()
     if a.draft: a.quick = True
@@ -582,12 +583,17 @@ def lash_hits_any(caps, o, d):
 def views(a, E, G, L, caps, fields, names, srcs, cache, rep):
     """the traced eye in its lids and lashes (clay skin), the iris lit by the solved field (E times V per light), against
     the creator's painted lid ramp on the same traced eye"""
-    O = Occluders(E, G, caps); tex = sc.cached(cache, 'iris', [iris_tex.key({'size': 768})], lambda: {k: v for k, v in iris_tex.build({'size': 768}).items() if k in ('albedo', 'half')})
+    if a.colour:      # the iris coloured from its pigment populations (iris_colour.py) instead of the creator's violet
+        import iris_colour
+        tkey = iris_colour.key(a.colour, {'size': 768}); tex = sc.cached(cache, 'iris-' + a.colour, [tkey], lambda: iris_colour.build(a.colour, {'size': 768}))
+    else:
+        tkey = iris_tex.key({'size': 768}); tex = sc.cached(cache, 'iris', [tkey], lambda: {k: v for k, v in iris_tex.build({'size': 768}).items() if k in ('albedo', 'half')})
+    O = Occluders(E, G, caps)
     win = et.Light(et.LIGHTS['window']); target = win.irradiance(np.array([[0, 0, 1.0]]))[0]
     exposure = 0.8 / (max(E['sclera']) * (target + math.pi * et.AMBIENT) / math.pi)
     tiles, labels = [], []
     vlist = [('front', 0.0)] + ([] if a.quick else [('three-quarter from the temple', -35.0)])
-    k_view = [sc.src_key(inspect.getsource(f)) for f in (et.shade, et.render, Occluders, lash_hits)] + [et.AMBIENT, et.BG, iris_tex.key({'size': 768})]      # (the texture too: a new iris re-renders the views)
+    k_view = [sc.src_key(inspect.getsource(f)) for f in (et.shade, et.render, Occluders, lash_hits)] + [et.AMBIENT, et.BG, tkey]      # (the texture too: a new iris re-renders the views)
     for nm in names:
         s = srcs[nm]; R = 1000 * math.tan(math.radians(max(s['alpha_deg'], 0.05)))
         lp = dict(dir=KEY.tolist(), dist=1000.0, half=[R, R], shape='disc', bar=0.0, L=1.0); lt = et.Light(lp)

@@ -144,6 +144,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Eyelids solved on the eyeball for the traced eye (a convex bed from ball to corners, each margin a plane cut through the corners with its tilt solved to MRD1 and MRD2; gauges for the arcs, the peak, the wrap in depth) | solver, gauge | face, eye | numpy, pillow | `solvers/face/eye_lids.py`; `eye_trace.py --lids` |
 | Iris shading as an eclipse: the lid's and lashes' umbra, penumbra and antumbra solved in 3D for a light of finite size (limb darkened), sampled on the iris through the cornea; fits of the edge and penumbra width per column; the eclipse as each iris point sees it | solver, gauge | face, eye | numpy, pillow | `solvers/face/iris_eclipse.py`; study `docs/face/iris-eclipse-study.md` |
 | Iris generator: albedo (seeded noise) x (cornea gain x eclipse V x lash band + fill), closed form for compact lights and a solved table for any size, checked against the solve | solver, gauge | face, eye | numpy, pillow | `solvers/face/iris_gen.py` |
+| Iris colour (iris_colour) | solver | face | numpy | `tools/solvers/face/iris_colour.py` |
 | Crypts as small eclipses (crypt walls shadowing the floor, horizon map on the iris texture; EXPERIMENTAL depths) | solver | face, eye | numpy, pillow | `solvers/face/crypt_eclipse.py` |
 | Contour sheet (folds) | gauge | cloth | numpy (PIL for labels) | main: `gauges/contours/contours.py` |
 | Collar fold contour sheet | gauge | tailoring | numpy, matplotlib | main: `gauges/contours/collar_contours.py` |
