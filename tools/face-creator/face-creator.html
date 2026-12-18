@@ -3018,10 +3018,15 @@ function browFieldAt(T, f) { var K = BROW_FIELD.f; for (var i = 1; i < K.length;
 var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 12, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
 function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.6, -0.15, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
 /* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.74096,0.76193,0.77920,0.79587,0.81594,0.83965,0.86251,0.87994,0.89120,0.89860,0.90415,0.90876,0.91222,0.91479,0.91604,0.91491,0.91113,0.90625,0.90227,0.89943,0.89583,0.88974,0.88100,0.87066,0.86026,0.85088,0.84239,0.83392,0.82449,0.81311,0.79948,0.78462,0.76959,0.75280,0.72566] };      // (the brows on the orbital bone: brow_place.py on our measured skull, apply-brow-bone.py; Kashkouli 2017 (PMC5587258): head 0.75 mm over the rim, apex 3 mm at x 42, tail end 1.5 mm over the head)
+/* the brow's taper (John 2026-12-18, "soften the taper, too much taper"). Measured on his photo, the brow's width
+   against its widest: body 0.88 to 1.0 through f 0.25 to 0.6, tail 0.68, 0.64, 0.59 over the last 15%. Ours ran to a
+   point: 0.51, 0.47, 0.34 (2.2 mm at the tail), because the radius fell as (1 - t)^0.65 to almost nothing. A floor of
+   half the head's radius keeps the tail at about 0.6 of the widest, as in the photo */
+var BROW_TAIL = 0.5;
 function browCentre(u) {
   var Kb = RX / 1.1, us0 = -0.6, us1 = 1.1 * P.browLen, ub = clamp(u * Kb, us0, us1), t = (ub - us0) / (us1 - us0);
   var sxb = P.sex || 0, zc = 1.0 + 0.24 * P.browArch * (1 - 0.6 * sxb) * Math.sin(Math.PI * Math.pow(t, 1.6)) - 0.08 * t + P.browHeight - 0.06 * sxb;      // (sex: his brows sit lower on the ridge, flatter, heavier)
-  var rise = Math.sin(0.5 * Math.PI * Math.min(1, t / 0.28)), r = (0.016 + 0.17 * Math.pow(1 - t, 0.65) * (0.62 + 0.38 * rise)) * P.browThick * (1 + 0.35 * sxb);
+  var rise = Math.sin(0.5 * Math.PI * Math.min(1, t / 0.28)), r = (0.016 + 0.17 * (BROW_TAIL + (1 - BROW_TAIL) * Math.pow(1 - t, 0.65)) * (0.62 + 0.38 * rise)) * P.browThick * (1 + 0.35 * sxb);
   /* sculpt study (apply-sculpt-study.py) */ if (P.sculpt) { var bq = clamp((ub - BROWT.ub0) / (BROWT.ub1 - BROWT.ub0), 0, 1) * (BROWT.zc.length - 1), bi = Math.min(BROWT.zc.length - 2, Math.floor(bq)); zc = lerp(BROWT.zc[bi], BROWT.zc[bi + 1], bq - bi) + P.browHeight; }
   return [zc - EYE_LIFT - u * RX * P.tilt, r];
 }
