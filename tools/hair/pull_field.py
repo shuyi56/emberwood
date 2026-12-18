@@ -46,6 +46,17 @@ PART_SHARE = 0.12         # EXPERIMENTAL: the part's line of sources carries thi
 PART_END_Y = 0.25         # CREATOR (low_pony PART_FADE_Y[1]): the part runs from the front hairline to here
 EAR_TUCK_MM = 4.0         # DRAFT (low_pony EAR_TUCK_MM 2 + the stack): the hole round each ear's attachment
 K_NEIGH = 10
+SYMMETRY = True           # John 2026-12-18 ("use symmetry as a condition"): the continuity field is made mirror-even
+
+
+def mirror_even(P, v, live):
+    """The even part of a tangent field under the mirror x -> -x: (v(p) + M v(Mp)) / 2, Mp's value by inverse-distance
+    blend of its 4 nearest live samples."""
+    idx = np.where(live)[0]
+    d, j = cKDTree(P[idx]).query(P * [-1.0, 1.0, 1.0], 4)
+    w = 1.0 / np.maximum(d, 1e-9) ** 2; w /= w.sum(1, keepdims=True)
+    vm = (v[idx][j] * w[..., None]).sum(1) * [-1.0, 1.0, 1.0]
+    return np.where(live[:, None], 0.5 * (v + vm), v)
 
 
 def unit(v):
@@ -134,6 +145,14 @@ def build(S, tie_idx, whorl, part='none', ear_pts=()):
     keep = lambda i, j: ~cut(i, j)
     gP = gradient(P, N, Phi, keep=keep)
     v_c = -gP
+    if SYMMETRY:
+        # left-right symmetry as a condition (John 2026-12-18): the head is mirror-symmetric (skin 1.1 mm median off its
+        # mirror, the scalp mask 0.3 %), and so is every term of the continuity problem (rho, the tie on the midline, the
+        # part, both ears), so its exact solution is even under x -> -x. The solved field was 7.5 deg off its mirror
+        # (median, 16 p90): sampling and gradient error only. The even part, (v(p) + M v(Mp)) / 2, is the projection
+        # onto the symmetric solutions (a symmetric linear problem's solution lies in the even subspace), so it keeps
+        # the field and drops the error. The whorl, the head's one asymmetry, is added after
+        v_c = mirror_even(P, v_c, live)
     # 3. the whorl: a vortex there and its counter-vortex at the tie (zero net vorticity on the closed skin), and a small
     # source there with its sink at the tie. Scaled so that at 20 mm from the whorl the swirl and the source stand to
     # the drain's own speed as a / r and tan(swirl) a / r, the Rankine half-body's ratios

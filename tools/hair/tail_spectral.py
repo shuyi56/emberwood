@@ -15,7 +15,7 @@ reconstruction). For a tail the strand's start is its place in the band: the gra
 unchanged. With --ref (a full hang's settled.npz) it scores the fill: node error along the tail, tip error, and the
 tail's width cuts.
 
-Flags: K_NEIGH 10 (study.py's graph), MODES = K (as many modes as guides: the QR's square case) SOURCED (study.py);
+Flags: K_NEIGH 10 (study.py's graph), MODES = K / 2 (half the guides, as the head study's gappy fit) SOURCED (study.py);
 SEG_MM from pony_hang.
 """
 import argparse
@@ -74,10 +74,22 @@ def tail_signal(S, hold, N):
 def cmd_select(a):
     B, ax, _ = band_points(a.lines)
     t0 = time.time()
-    V = graph_modes(B, a.k)
-    sel = np.sort(ST.select('graph_qr', a.k, B, V=V))
+    if a.mirror:
+        # symmetry as a condition (John 2026-12-18): the band's left half is picked by QR on its own graph's modes and
+        # each pick's mirror partner (the strand whose band point is nearest the mirrored one) is hung too, so the guide
+        # set is mirror-symmetric and the hang sees the same sampling on both sides
+
+        half = np.where(B[:, 0] >= 0)[0]
+        V = graph_modes(B[half], a.k // 2)
+        pick = half[ST.select('graph_qr', a.k // 2, B[half], V=V)]
+        from scipy.spatial import cKDTree
+        _, mate = cKDTree(B).query(B[pick] * [-1.0, 1.0, 1.0])
+        sel = np.unique(np.r_[pick, mate])
+    else:
+        V = graph_modes(B, a.k)
+        sel = np.sort(ST.select('graph_qr', a.k, B, V=V))
     os.makedirs(a.out, exist_ok=True)
-    np.save(os.path.join(a.out, 'guides-%d.npy' % a.k), sel)
+    np.save(os.path.join(a.out, 'guides-%d%s.npy' % (a.k, 'm' if a.mirror else '')), sel)
     print(json.dumps(dict(guides=int(len(sel)), strands=int(len(B)), seconds=round(time.time() - t0, 1))))
 
 
@@ -102,8 +114,18 @@ def cmd_fill(a):
     tail_len = min(arc(p)[-1] - h for p, h in zip(S, hold))
     N = int(tail_len / SEG)
     Yg, Bg = tail_signal(Sg, hold[sel], N)
-    V = graph_modes(B0, len(sel))
-    Yf = ST.reconstruct('bandlimit', sel, Yg.reshape(len(sel), -1), B0, V=V, K=len(sel)).reshape(len(S), N, 3)
+    # half as many modes as guides (the head study's gappy fit used K/2 - 1)
+    K = max(len(sel) // 2, 2)
+    V = graph_modes(B0, K)
+    # least squares on the modes, truncated SVD (rcond 1e-3 of the largest singular value): the mirror-paired guides
+    # leave some mode combinations unseen (condition 1.6e13 on f5), and a plain fit sends those to 10^5 mm
+    if a.fill == 'bandlimit':
+        c, *_ = np.linalg.lstsq(V[sel], Yg.reshape(len(sel), -1), rcond=1e-3)
+        Yf = (V @ c).reshape(len(S), N, 3)
+    else:
+        # the 3 nearest guides by band place, 1/d^2 (scored the same as the mode fit on the full set: 13.1 against
+        # 13.2 mm; and stable on mirror pairs, where the mode fit is not: f5's paired guides sent it to 10^3 mm)
+        Yf = ST.reconstruct('idw', sel, Yg.reshape(len(sel), -1), B0).reshape(len(S), N, 3)
     Yf[sel] = Yg
     # each strand: its own head up to its hold length (as drawn: the hang holds the head), then its filled tail
     X, X0, n = [], [], []
@@ -133,9 +155,9 @@ def cmd_fill(a):
 
 def main():
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest='cmd', required=True)
-    s1 = sub.add_parser('select'); s1.add_argument('lines'); s1.add_argument('out'); s1.add_argument('--k', type=int, default=128)
+    s1 = sub.add_parser('select'); s1.add_argument('lines'); s1.add_argument('out'); s1.add_argument('--k', type=int, default=128); s1.add_argument('--mirror', action='store_true')
     s2 = sub.add_parser('fill'); s2.add_argument('lines'); s2.add_argument('hang'); s2.add_argument('guides'); s2.add_argument('out')
-    s2.add_argument('--ref', default=None)
+    s2.add_argument('--ref', default=None); s2.add_argument('--fill', default='idw', choices=('idw', 'bandlimit'))
     a = ap.parse_args()
     {'select': cmd_select, 'fill': cmd_fill}[a.cmd](a)
 

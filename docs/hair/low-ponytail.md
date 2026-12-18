@@ -487,3 +487,17 @@ nape: every launch line was cut for skin and the tail burst outward (rejection 7
 
 Declumped (John 2026-12-18, "declump", "move out of tail as well"): `pony_blender_interp.py` with `"use": [2]` (noise
 only, no Clump Hair Curves) on both builds; the clump passes drew children into streaks along the flow's guides.
+
+### Symmetry as a condition (John 2026-12-18: "use symmetry as a condition")
+
+Measured: the head is mirror-symmetric (skin 1.1 mm median off its mirror, scalp mask 0.3 % different), and so is
+every term of the continuity problem (rho, the tie on the midline, the part, the ears), so its exact solution is even
+under x -> -x. The solved field was 7.5 deg off its mirror (median; 16 p90): discretisation error. `pull_field.SYMMETRY`
+keeps the field's even part, (v(p) + M v(Mp)) / 2, the projection onto the symmetric solutions, and adds the whorl (the
+head's one asymmetry) after it. Field: 7.5 -> 0.7 deg off its mirror (median; 16 -> 2.6 p90). Head lines against their
+mirror partner's: 6.4 -> 4.2 mm (median; 12.7 -> 8.0 p90), the rest being the whorl's turn and the roots' own 2.3 mm.
+
+Tail guides as mirror pairs (`tail_spectral.py select --mirror`): QR on the band's left half, each pick's mirror
+partner added (123 guides, hung in 135 s). The mode fit is unstable on pairs (condition 1.6e13: some mode combinations
+are unseen), so the fill is the 3-nearest blend, which scored the same as the mode fit on the full set (13.1 against
+13.2 mm).
