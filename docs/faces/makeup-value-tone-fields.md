@@ -4,6 +4,8 @@ Started 2026-12-18 for John: "a study on makeup and value and tonal field awaren
 regards to smoothing those two fields". Nothing in the Face Creator is changed by this study. The prototype at the end
 works on screenshots only and is labelled experimental until John has read this.
 
+Measured on the current Warden (section 3) and on main's Warden, Rogue and Ranger (section 3b).
+
 ## 1. The two fields, and what makeup is for
 
 A face as the eye reads it carries two fields over its surface:
@@ -77,7 +79,34 @@ and three numbers for whether the makeup is aware of the form:
 Timings: the shots take about 55 s per face (19 s of it the page load), cached per face on the page's mtime; the gauge
 takes 1.5 s per view, cached per view on the shots' mtimes.
 
-## 3. What the faces do now (2026-12-18, main)
+## 3. The current Warden (the accepted solved and carved head, 2026-12-18)
+
+John asked for the study to run on the Warden that is being built now. That is the solved, carved head with the brow
+fixes and lid texture, as the face thread's working page (`/mnt/project-files/makeup-fields/warden-current.html`, the
+same head as `apply-solved-head.py` with `eye-seating/bake/mould_geo_final.json` on PR #136's page). It is not on
+main. Sheets: `makeup-fields-data/current-warden-*.png`. Everything in `/mnt/project-files/makeup-fields/current-warden/`.
+
+| Current Warden | agree | iso | step | makeup dL* range |
+| --- | --- | --- | --- | --- |
+| preset, front | **-0.26** | 0.43 | x0.35 | -1.3 to +0.5 |
+| preset, q34 | +0.80 | 0.42 | x0.37 | |
+| preset, side | -0.28 | 0.38 | x0.23 | |
+| slider max, front | +0.28 | 0.61 | x0.93 | -3.5 to +2.9 |
+| slider max, q34 | +0.36 | 0.49 | x0.71 | |
+| slider max, side | +0.20 | 0.40 | x0.62 | |
+| EXPERIMENTAL prototype, front | **+0.75** | 0.66 | x1.05 | -3.9 to +3.2 |
+
+The skin field is unchanged from the old head: dL* -6.6, da* +10.6, iso 0.62 (the paint did not move with the
+carving). The under-eye still sits 3.4 L* lighter than the cheek and 2.1 a* less red when bare. The prototype's
+concealer and corrector bring the a* gap to -0.65.
+
+**The one new finding: the carving turned the preset's front-view agreement negative.** It was +0.23 on main's head and
+is -0.26 on the solved head. The makeup did not change. The form under it did: the contour and highlight are painted at
+fixed places in the face texture, and the carved cheekbones and jaw now turn the light somewhere else. This is the
+strongest argument for proposal point 3 below. Makeup must take its weights from the head's own geometry, or every
+reshaping of the face leaves it behind. The prototype, which reads the form, still scores +0.75 on the new head.
+
+## 3b. Earlier faces (main's head, 2026-12-18)
 
 Warden, Rogue and Ranger at their presets ("made") and with blush 1.4, contour 1.2, highlight 1.2 ("heavy"). Sheets in
 `makeup-fields-data/` and `/mnt/project-files/makeup-fields/`.
