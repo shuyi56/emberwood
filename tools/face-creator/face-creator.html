@@ -4019,7 +4019,7 @@ function growLashStrands(geo, S, EF, out) {
           clumps and gaps (the upper lid's 90 to 160 lashes stand in 5 to 6 rows, the lower's 75 to 80 in 3 to 4: StatPearls
           NBK537278, PMC6147748). No measured profile along the lid was found: the weights are EXPERIMENTAL) */
           a = 0.14 + 0.86 * r(); aa = (a - 0.14) / 0.86;
-          var wd = (top ? 0.3 + 0.7 * sm(0.0, 0.4, aa) - 0.15 * sm(0.9, 1.0, aa) : 0.12 + 0.88 * sm(0.05, 0.6, aa)) * (0.55 + 0.45 * sm(0.3, 0.7, noise2(aa * 14, 0.5, sd + 77)));
+          var wd = (top ? 0.3 + 0.7 * sm(0.0, 0.4, aa) - 0.15 * sm(0.9, 1.0, aa) : 0.05 + 0.95 * sm(0.1, 0.75, aa)) * (0.55 + 0.45 * sm(0.3, 0.7, noise2(aa * 14, 0.5, sd + 77)));
           if (r() < wd) break;
         }
         var row = 0.3 * Math.pow(r(), 1.5), A = at(a * SL);
@@ -4032,7 +4032,7 @@ function growLashStrands(geo, S, EF, out) {
         var sweep = 0.45 * P.lashLean * outer + 0.08 * clump + 0.05 * (r() - 0.5);
         d0 = sNorm(strandRot(d0, sNorm(sCross(d0, lp)), sweep));
         o = sNorm(sAdd(o, d0, -sDot(o, d0)));
-        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.89 + 0.9 * P.lashCurl : 0.45) * (0.7 + 0.6 * r());      // (the turn from root to tip. John 2026-12-18 "More curl on both": upper 60 deg at the default curl 0.18, a C curl, the lash trade's natural curled lash, CC being 65 and D 70 (curacoro.com, eyelash extension curl); was 29. Lower 26 deg, PROVISIONAL: lower lashes curve away from the eye (Procianoy, in Aumond and Bitton 2018), no measured angle found; was 7)
+        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.89 + 0.9 * P.lashCurl : 0.8) * (0.7 + 0.6 * r());      /* (lower 46 deg, was 26: John 2026-12-18 "More curve ... for the bottom" with a photo, where the lower lashes leave the lid downward and bend about 40 to 50 deg out and away from the eye by the tip, read on a grid over the photo) */      // (the turn from root to tip. John 2026-12-18 "More curl on both": upper 60 deg at the default curl 0.18, a C curl, the lash trade's natural curled lash, CC being 65 and D 70 (curacoro.com, eyelash extension curl); was 29. Lower 26 deg, PROVISIONAL: lower lashes curve away from the eye (Procianoy, in Aumond and Bitton 2018), no measured angle found; was 7)
         var len = peak * (endF + (1 - endF) * Math.pow(Math.sin(Math.PI * Math.min(1, aa / 1.1 + 0.05)), 0.8)) * (1 + 0.15 * fbm1(aa * 3 + 5, sd + 21, 3)) * (0.85 + 0.3 * r());
         var K = 10, pts = [p0], p = p0;
         for (var k = 1; k <= K; k++) {
@@ -8279,7 +8279,7 @@ var FACES = {
     // (her skin: fair and cool, almost no freckles, a matte finish)
     skinTone: '#efcfb9', freckles: 0, blotch: 0, oil: 0, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
     // (her make-up: a light plum wash of shadow, lined and winged, wine lips, a little contour; her brows a shade lighter than her hair)
-    shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 78,
+    shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 45,
     lipstick: '#6e2438', lipstickAmt: 0.85, contour: 0.4, highlight: 0.3,
     // (her brows: slim and set low, rising to a sharp high arch before a long tail; a shade lighter than her hair, as brows on dark hair are matched (L'Oreal Paris, brow colour by hair colour: one to two shades lighter), not near black)
     browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 2.0 }      // (density 1.35 -> 2.0: John 2026-12-18 "More hair for brows". Over the 200-300 hairs a real brow holds (hair-transplant-clinics.co.uk), set for the read at the page's scale)
