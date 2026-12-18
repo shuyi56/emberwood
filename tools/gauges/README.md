@@ -444,6 +444,34 @@ sitting on top of the blush's edge); a* falling over less than about 20 px at th
 **Misses.** L* along the lines is mostly the light's shading, so judge the blush's own fade on a* and on the dE map.
 The line ends are set for the Warden at this camera; move them for another face.
 
+### Value and tone fields: `face/tone_field_shots.cjs`, `face/value_tone_field.py`
+
+**What it is for.** Whether a face's makeup (and its painted skin) follows the form or fights it, and whether it smooths
+or roughens the skin. Three shots of one face from one camera: flat (one albedo, no makeup: the form field), bare (the
+skin, no makeup) and made (the preset, or any extra layer); the differences are the skin field and the makeup field.
+
+**In and out.** `tone_field_shots.cjs PAGE OUT FACES [VIEWS] [EXTRA_LAYERS_JSON]` writes `OUT/<face>/<layer>-<view>.png`
+and the eyes' pixel positions. `value_tone_field.py OUT/<face> RES [--made LAYER] [--views ...]` writes `fields-<view>.png`
+(form, skin dL* and da*, makeup dL* and da*, edge-against-isophote map), `regions-front.png` and `fields.json`. Bands:
+high under 2 mm, mid 2 to 14 mm (Jones et al. 2018's 10 cycles per face width), low above. Per region: mid-band RMS
+(evenness, Matts et al. 2007), high-band RMS (texture), under-eye minus cheek (Lim et al. 2021). For the makeup:
+`agree` (correlation with the form's local residual), `iso` (edges along isophotes 1, across 0), `step` (steepest makeup
+edge over the form's p95 gradient).
+
+**Trouble looks like.** agree near 0 or negative (in any view; the side view shows texture-space bands); iso near 0.5;
+step above 1 on the skin; the skin field's da* in level bands.
+
+**Run.**
+```
+node tools/gauges/face/tone_field_shots.cjs tools/face-creator/face-creator.html SHOTS Warden
+python3 tools/gauges/face/value_tone_field.py SHOTS/Warden OUT/Warden
+```
+About 55 s of shots per face (cached on the page's mtime), 1.5 s per view of gauge (cached on the shots).
+
+**Misses.** The form field is the render's light, so it carries cast shadows; the skin mask follows the skin's
+chromaticity and can lose the turned-away edge of the face. Regions are set in the front view only.
+`face/makeup_field_proto.py` is an EXPERIMENTAL image-space prototype of the field-aware base and sculpt, not a gauge.
+
 ### Face flow: `face/face_flow.py`, `face/render_clay.cjs`
 
 **What it is for.** The brow-to-mouth lines a sculptor reads, traced on a reference photo and on a Face Creator head
