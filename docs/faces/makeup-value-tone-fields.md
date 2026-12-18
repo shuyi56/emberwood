@@ -201,6 +201,42 @@ Next steps once John has read it: feature contrast (Michelson per channel, as Po
 gauge, so smoothing the skin is checked against keeping the features' contrast; and a real-skin reference photo
 measured with the same bands, to set how much mid-band variation a believable face keeps.
 
+## 6. Eyeliner and the lid (John 2026-12-18: "Read on eyeliner how they respect the eyelid")
+
+What artists and the eye literature say:
+
+- **It sits in the lash roots, not on the lid.** Artists draw "as close to the root of the lashes as possible" and
+  tightline by pushing pencil between the lashes on the margin's front edge (Charlotte Tilbury, "Eyeliner for hooded
+  eyes"; mindbodygreen's artist round-up). The lid margin from front to back is skin and lash roots, then the meibomian
+  gland orifices, then the mucocutaneous junction and the wet lid wiper (AAO; Zhou and Robertson 2018, IOVS 59:4249).
+  Liner on the inner lash line (the waterline, behind the lashes) gets into the tear film faster and more than liner at
+  the outer or mid lash line (Goto et al., 75 people, in Wang and Craig 2018, Clin Optom 10:33). So a liner ends at the
+  lashes' front row, and the wet line behind it stays its own pink colour.
+- **It follows the lash line's curve, and it is drawn with the eye open.** Pulling the lid or closing the eye moves the
+  line onto skin that folds away; on a hooded lid the line is kept thin so the fold does not swallow it, and the wing is
+  mapped over the fold with the eye open (Tilbury; Emily Rudman in mindbodygreen).
+- **Its width runs thin to thick, inner to outer.** The wing continues the lower lash line's slope up toward the tail of
+  the brow, and it tapers to its thinnest at the tip (Tilbury).
+- **Its value is a gradient, not a slab.** It is darkest at the roots, where it merges with the lashes. Above that it
+  is either a crisp liquid edge or smudged upward (kohl, gel), and the lower line is kept soft and often partial.
+- **Its job is feature contrast.** Eye makeup raised the eyes' L* contrast with d = 1.46 (Jones, Russell, Ward 2015).
+
+How the Face Creator's liner compares (`paintFace`, `P.liner`, `P.wing`; off on the Warden since 2026-12-12):
+
+| Rule | Creator now |
+| --- | --- |
+| In the lash roots, under the lashes | A band from 0.004 eye units below the lid's top edge upward onto the lid skin, so it lies on the skin above the roots. This is the "flat band under the lashes reads as a hole" John rejected. |
+| Follows the lid in 3D, eye open | Drawn on the flat 2D eye canvas along `lidTop(u)`, so it does not foreshorten where the lid turns at the corners, or on the far eye in 3/4. |
+| Width thin to thick inner to outer | Yes: 0.8 mm inner third to 2.4 mm outer at liner 1 (matches). |
+| Wing on the lower lash line's slope, toward the brow tail | A fixed 0.42 rad (24 degree) wing, not taken from the lower lid or the brow. |
+| Darkest at the roots, softening upward | One flat tone at alpha 0.92, with a 2 px blur on the whole canvas. That is a hard slab, step far above 1 in section 2's terms. |
+
+Proposal (no change until John says): draw the liner on the solved lid's own lash line (the `lidLines` the solved page
+already finds), with its value falling off across the margin from the roots upward (a field across the lid, not a
+band). Leave the wet line behind the lashes uncoloured, so the lashes' root shade carries the edge. Take the wing's angle
+from the lower lash line's outer slope, aimed at the brow tail. Then gauge it with section 2's step and iso numbers in
+front, 3/4 and side.
+
 ## Run
 
 ```
