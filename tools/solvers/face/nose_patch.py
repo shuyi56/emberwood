@@ -49,6 +49,20 @@ PATCH = dict(
     # the ala (stage `ala`): a convex lobe over the nostril, framed above by the crescent alar groove, which deepens toward
     # the cheek (plasticsurgerykey, Reconstruction of Alar Defects). The solved face's wing stopped at the nostril's rim:
     # above it the side wall ran as one plain ramp (sections 9 to 15 mm over the subnasale)
+    # the face cut away from the nose (stage `carve`), in the carver's order: the cheek plane beside the nose lowered, the
+    # cut carried up toward the eye socket and down into the smile line; the wing is what is left standing (Enlow,
+    # Carving a Nose, Woodcarving Illustrated; Geisler-Moroder, Carving the Head in the Classic European Tradition)
+    carve_u=[0.0, 2.0, 5.0, 15.0, 22.0, 30.0],      # mm outside the nose-to-cheek line
+    carve_mm=[0.0, 0.3, 1.0, 3.7, 2.4, 0.0],        # mm the skin is set back there. 1.0 and 3.7 are the sculpt study's reference
+                       # less this face, 20 and 30 mm off the midline in the wing's rows (12.3 and 19.0 mm behind the subnasale
+                       # against 11.3 and 15.3: docs/faces/sculpt-study.md). These move 1.5 mm either way with where the subnasale is
+                       # read on the columella's foot (`sn2`). The rest is PROVISIONAL: nothing at the line itself, none by the cheekbone
+    carve_rows=[-14.0, 0.0, 13.0, 30.0],      # mm over the subnasale: none, full, full, none. It ends 14 mm under the eyes' centre,
+                       # short of the lid-cheek seam (8 to 24 mm below, under_eye_cuts.py), so the under-eye S is not cut
+    carve_line=[[-14.0, 22.0], [0.0, 16.0], [4.0, 15.0], [24.0, 15.5], [32.0, 12.5], [40.0, 10.0]],      # (mm over sn, mm off the
+                       # midline): the nose-to-cheek line as measured on this face row by row (the deepest concave point), and
+                       # below the nose the smile line running out toward the mouth's corner (ch-ch 50, Farkas)
+    socket_cut=0.8, socket_w=3.0,      # PROVISIONAL: mm deep and wide, the side cut carried on up to the socket's inner corner
     groove_d=15.0,     # PROVISIONAL: mm along the skin from the nostril's axis to the groove: 6 mm through the rim to the outer
                        # wall, plus a lobule 9 mm tall (no measured lobule height found; the lateral crus over it is 12 mm tall)
     groove_out=6.0,    # PROVISIONAL: mm, the groove's outer flank: the side wall above and the cheek beside take the change up over this
@@ -56,7 +70,8 @@ PATCH = dict(
     relax_n=40,        # rounds the patch's points slide along the finished skin to even out their spacing (stage `relax`)
     groove_w=2.4,      # PROVISIONAL: mm, the groove's half-width
     groove_front=0.3, groove_back=0.9,      # PROVISIONAL: mm deep at the tip's end and at the cheek's end (it deepens posteriorly). Round 1 (0.5 to 1.5 deep, 1.6 wide) cut an undercut 1 mm over and read as a hard ridge
-    lobe=1.2,          # mm the lobe swells at its fullest: flare stays under 2 mm past the wing's insertion (Silver, in Entokey,
+    lobe=0.0,   # was 1.2: a lobe pushed outward. Carvers never add the wing, they lower the face beside it (stage `carve`)
+    _lobe_was=1.2,          # mm the lobe swells at its fullest: flare stays under 2 mm past the wing's insertion (Silver, in Entokey,
                        # Management of the Alar Base)
         # mm the rim's roll is drawn in      # the direction the zone is flattened along: from below and in front, so base and wings are both seen
 )
@@ -76,7 +91,12 @@ def profile(V, F, ey):
     z = np.full(len(ys), np.nan); z[ri] = loc[:, 2]
     it = int(np.nanargmax(np.where((ys < ey - 20) & (ys > ey - 60), z, np.nan)))
     below = np.where((ys < ys[it] - 3) & (ys > ys[it] - 20))[0]; dz = np.gradient(z, ys); i_sn = below[np.nanargmax(np.gradient(dz, ys)[below])]      # the sharpest turn under the tip
-    return dict(tip=[float(ys[it]), float(z[it])], sn=[float(ys[i_sn]), float(z[i_sn])])
+    # sn2: the columella's foot, where its steep fall under the tip eases to under 1 mm per mm (the lip begins). `sn`
+    # above lands on the columella's slope, 3 mm higher and 3 mm proud; the pits and the field were built on it and keep it
+    j = it - 1
+    while j > 0 and not dz[j] > 2.0: j -= 1      # (down to the steep fall)
+    while j > 0 and not dz[j] < 1.0: j -= 1      # (and on to where it eases)
+    return dict(tip=[float(ys[it]), float(z[it])], sn=[float(ys[i_sn]), float(z[i_sn])], sn2=[float(ys[j]), float(z[j])])
 
 
 def pits(V, F, lm, P):
@@ -299,6 +319,22 @@ def ala(V, F, d, n_new, pt, P):
     return dict(V=V2, moved=int((np.abs(out) > 0.05).sum()), out_max=float(out.max()), in_max=float(-out.min()))
 
 
+def carve(V, sn, P):
+    """the cheek plane lowered beside the nose: every point of the face outside the nose-to-cheek line is set back
+    (along -z) by a depth that depends on how far outside the line it lies and on its row. The nose's own wall, inside
+    the line, does not move, so the cut reads as a stop cut on the nose's side and a long slope on the cheek's."""
+    from scipy.interpolate import PchipInterpolator
+    sm = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
+    h = V[:, 1] - sn[0]; ln = np.array(P['carve_line']); xw = PchipInterpolator(ln[:, 0], ln[:, 1], extrapolate=False)(np.clip(h, ln[0, 0], ln[-1, 0]))
+    u = np.abs(V[:, 0]) - xw; r = P['carve_rows']
+    A = PchipInterpolator(P['carve_u'], P['carve_mm'])(np.clip(u, P['carve_u'][0], P['carve_u'][-1]))
+    wy = sm(h, r[0], r[1]) * (1 - sm(h, r[2], r[3]))
+    sock = P['socket_cut'] * np.exp(-0.5 * ((u - 2.0) / P['socket_w']) ** 2) * sm(h, r[2] - 4, r[2] + 4) * (1 - sm(h, r[3] - 8, r[3]))      # (it stops with the rest, under the lids: the accepted eye is not cut)
+    front = V[:, 2] > sn[1] - 45      # (the face only, not the back of the head)
+    s = np.where(front, A * wy + sock, 0.0); V2 = V.copy(); V2[:, 2] -= s
+    return dict(V=V2, moved=int((s > 0.05).sum()), max=float(s.max()), top_y=float(V[s > 0.05, 1].max()))
+
+
 def relax(V, F, occ, n_new, new_from, n):
     """the stretch spread out: carrying the loops up into the cavities and out over the lobe left the triangles there
     3 to 8 times longer than they were cut, with the rest of the patch untouched. Each of the patch's points is moved
@@ -372,9 +408,12 @@ def main():
     X = sc.cached(cache, 'relax', [kg, sc.fn_key(relax), sc.fn_key(cavity), sc.fn_key(ala), sc.fn_key(fair), sc.fn_key(field), sc.fn_key(remesh), sc.fn_key(delaunay_flips), pt, P, bool(os.environ.get('NOSE_NO_ALA'))], lambda: relax(C['V'], R['F'], C['occ'], R['n_new'], R['new_from'], P['relax_n']))
     T = R['F'][R['new_from']:]; st = dict(before_relax=stretch(R['V'], C['V'], T), after_relax=stretch(R['V'], X['V'], T))
     if os.environ.get('NOSE_NO_RELAX'): X = C
+    SN = profile(V, F, ey)['sn2']
+    K = sc.cached(cache, 'carve', [kg, sc.fn_key(carve), sc.arr_key(X['V']) if hasattr(sc, 'arr_key') else float(X['V'].sum()), SN, P], lambda: carve(X['V'], SN, P))
+    if not os.environ.get('NOSE_NO_CARVE'): X = dict(X, V=K['V'])
     d['nt']['v'] = (X['V'] / MM).ravel().round(7).tolist(); d['nt']['occ'] = X['occ'].round(4).tolist()
     json.dump(d, open(os.path.join(a.out, 'geo.json'), 'w'))
-    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, ala={k: v for k, v in A.items() if k != 'V'}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, stretch=st, PATCH=P, seconds=sc.report())
+    rep = dict(landmarks=lm, nostrils=pt, patch={k: v for k, v in R.items() if k not in ('V', 'F', 'd')}, ala={k: v for k, v in A.items() if k != 'V'}, cavity={k: v for k, v in C.items() if k not in ('V', 'occ')}, stretch=st, carve={k: v for k, v in K.items() if k != 'V'}, PATCH=P, seconds=sc.report())
     json.dump(rep, open(os.path.join(a.out, 'patch.json'), 'w'), indent=1, default=float); print(json.dumps(rep, indent=1, default=float))
 
 
