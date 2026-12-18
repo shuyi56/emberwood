@@ -335,6 +335,26 @@ accepted head's own corner floor; plica as a crescent sheet about 0.1 mm proud o
 its edge faded in albedo and gloss; one tear ribbon round the opening (patent's construction), ending as a still
 wet bump on the caruncle.
 
+### The corner rebuilt the modellers' way (same day, John: "Yes")
+
+`eye_face.Corner` now follows the table above. Two passes, 115 s for the full set (grid 1 s, a view 3 to 15 s; the
+head's grid and opening stay cached).
+
+- **Caruncle:** the ellipsoid joins the pocket's floor and the lids by a smooth union (`swell_k` 0.6 mm, PROVISIONAL),
+  so it is a swell of the corner's own surface. Its red is blended in (`Corner.albedo`), with no edge.
+- **Plica:** the floor runs onto the eyeball in one curve (`plica_k` 1.0 mm, PROVISIONAL) and pales to the white as it
+  nears it; on the white itself a tinted sheet 0.1 mm thick runs 4.0 mm from the caruncle (3 to 4 mm, PMC3566239), its
+  leading edge an arc about the gaze axis (concave to the cornea, Gray's) faded over 0.6 mm.
+- **Tear ribbon:** a concave fillet between skin and eye, traced as a clear mirror (n 1.336): 0.267 mm high on the
+  upper lid and 0.339 mm on the lower (Wang, Palakuru and Aquavella 2008, Am J Ophthalmol 145:795, 36 eyes), 0.6 mm in
+  the lake (PROVISIONAL).
+
+Read of the result (`corner-modellers-before-after.png`): the added bean, the lobe and the pocket's square pink patch
+are gone and nothing in the corner has an edge. Still wrong: the caruncle now reads as a blush more than a body
+(the union flattens a mound already cut to 1.1 mm by the pocket); the plica's leading edge shows as a faint arc on the
+white; the upper lid's edge is toothed against the eyeball in the 4.5 mm close-up (the 0.15 mm grid); the tear ribbon
+is two or three pixels at these sizes and hardly catches the window. Stopped after two passes for John's eye.
+
 ## 6. Next rounds
 
 

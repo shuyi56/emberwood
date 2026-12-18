@@ -473,11 +473,17 @@ class Loft(Face):
 
 CORNER = dict(
     caruncle_seen=[1.8, 3.7, 1.5],        # across, high, standing, mm: the middle of Valencia 2019's range (eye_lids.LID's)
-    plica_gap=1.3, plica_r=0.3, plica_h=0.35, floor_lift=0.35,          # PROVISIONAL: the plica's edge this far to the cornea's side of the caruncle (the fold is 3 to 4 mm wide in all, PMC3566239), and its rolled edge's radius
-    plica_span=65.0,                      # PROVISIONAL: degrees of arc each side of the corner's axis
+    floor_lift=0.35,          # PROVISIONAL: the plica's edge this far to the cornea's side of the caruncle (the fold is 3 to 4 mm wide in all, PMC3566239), and its rolled edge's radius
     reach=5.0, reach_up=4.2,              # PROVISIONAL: the pocket lies within this of its tip, and no higher than this above it, mm
     basin=0.5, close_r=2.5,               # the pocket is found, not placed: skin this far under its surroundings, the surroundings bridged over this radius, mm
     conj=[0.74, 0.50, 0.46], caruncle=[0.62, 0.30, 0.28],
+    # the modellers' form (docs/face/eye-catchlight-study.md, "How modellers build the caruncle"):
+    swell_k=0.6,                          # PROVISIONAL: the caruncle and floor join the skin over this blend, mm (it is lid skin, not an added body)
+    plica_arc=4.0,                        # the plica runs this far over the eyeball from the caruncle, mm (3 to 4 mm wide, PMC3566239)
+    plica_k=1.0,                          # PROVISIONAL: the floor runs onto the eyeball over this blend, mm (the plica is a fold of the eye's own lining, not a shelf)
+    plica_feather=0.6, plica_half=4.0, plica_tint=0.7, plica_h=0.1,      # PROVISIONAL: its leading edge fades over this many mm; half height; share of conjunctiva colour; thickness
+    tear_up=0.267, tear_lo=0.339,         # tear meniscus height, upper and lower, mm (Wang, Palakuru and Aquavella 2008, Am J Ophthalmol 145:795, 36 eyes)
+    tear_lake=0.6, lake_r=3.0,            # PROVISIONAL: the ribbon thickens to this within lake_r of the caruncle (the tear lake; no measured depth read)
 )
 
 
@@ -517,7 +523,7 @@ class Corner(Face):
     def __init__(self, geo, E, cache=None, P=None, C=None):
         Face.__init__(self, geo, cache, P); self.C = dict(CORNER, **(C or {})); face = Face.__new__(Face); face.__dict__.update(self.__dict__); self.face = face
         kc = [self.key, sc.fn_key(corner_parts), self.C, E['globe_r']]
-        self.R0 = E['globe_r']; self.parts = sc.cached(cache, 'corner-parts', kc, lambda: corner_parts(face, E, self.C))
+        self.R0 = E['globe_r']; self.C['sclera'] = list(E['sclera']); self.parts = sc.cached(cache, 'corner-parts', kc, lambda: corner_parts(face, E, self.C))
         g = sc.cached(cache, 'corner-grid', [kc, sc.src_key(inspect.getsource(Corner))], self._grid)
         self.sdf, self.soft = g['sdf'], g['soft']; self.P = dict(self.P, conj=self.C['conj'], caruncle=self.C['caruncle'])
         self.key = [kc, sc.src_key(inspect.getsource(Corner))]
@@ -527,30 +533,67 @@ class Corner(Face):
         k = np.sqrt(((q[:, :2] @ e) / c['ax'][0]) ** 2 + ((q[:, :2] @ v) / c['ax'][1]) ** 2 + (q[:, 2] / c['ax'][2]) ** 2)
         return (k - 1) * min(c['ax'])      # about mm from the mound's surface
 
-    def _plica(self, p):
-        """the plica as a fold of the eye's own surface: the white raised `plica_h` on the caruncle's side of an arc, with a
-        rounded free edge facing the cornea; its height dies out toward the arc's ends"""
-        C = self.C; c = self.parts['car']; e, v = np.array(c['e']), np.array(c['v']); q = p[:, :2] - np.array(c['c'][:2])
-        d = np.linalg.norm(q, axis=1); ang = np.degrees(np.arctan2(q @ v, q @ e)); rho = c['ax'][0] + C['plica_gap']
-        up = sstep(rho + C['plica_r'], rho - C['plica_r'], d) * sstep(C['plica_span'] + 20.0, C['plica_span'] - 10.0, np.abs(ang))
-        r = np.linalg.norm(p, axis=1)
-        # (solid down into the eyeball, 0.3 mm under its surface where the fold has died out: a thin skin over the socket's air shades wrongly)
-        return np.where((p[:, 2] > 0) & (d < rho + 2.0) & (r > self.R0 - 2.5), r - (self.R0 - 0.3 + (C['plica_h'] + 0.3) * up), 9.0)
+    def plica(self, p):
+        """the plica's share at points on the eyeball, 0 to 1: a thin sheet from the caruncle `plica_arc` over the white,
+        its leading edge an arc about the gaze axis (so concave to the cornea) faded over `plica_feather`. It is drawn by
+        shading (colour and a slight tilt), not relief: the modellers' flap with a transparent leading edge"""
+        C = self.C; c = np.array(self.parts['car']['c']); R = self.R0
+        th = np.arctan2(np.hypot(p[:, 0], p[:, 1]), p[:, 2]); thc = math.atan2(math.hypot(c[0], c[1]), c[2])
+        e0 = thc - C['plica_arc'] / R
+        return np.where(p[:, 0] > 0, sstep(e0, e0 + C['plica_feather'] / R, th) * sstep(C['plica_half'], 0.6 * C['plica_half'], np.abs(p[:, 1] - c[1])), 0.0)
+
+    def plica_normal(self, p, n):
+        """the eyeball's normal tilted by the sheet's thickness (plica_h times its share)"""
+        h = 0.05; g = np.stack([self.plica(p + h * e) - self.plica(p - h * e) for e in np.eye(3)], 1) * (self.C['plica_h'] / (2 * h))
+        m = n - (g - np.einsum('ij,ij->i', g, n)[:, None] * n); return m / np.linalg.norm(m, axis=1, keepdims=True)
+
+    def tear_k(self, p):
+        C = self.C; c = np.array(self.parts['car']['c'])
+        k = np.where(p[:, 1] > c[1] + 1.0, C['tear_up'], C['tear_lo'])
+        return k + (C['tear_lake'] - k) * sstep(C['lake_r'], 0.5 * C['lake_r'], np.linalg.norm(p - c, axis=1))
+
+    def tear(self, p, eye_d, soft=False):
+        """the tear ribbon's field: the skin and the eye (eye_d, mm outside the eye's surface) joined by a concave fillet
+        whose height up each is the meniscus height. Negative inside skin, eye or tear"""
+        a = self.value(p, soft); k = self.tear_k(p); h = np.clip(k - np.abs(a - eye_d), 0, None) / k
+        return np.minimum(a, eye_d) - 0.25 * h * h * k
+
+    def _mask(self, p):
+        """the pocket's outline at p's front-view place, 0 to 1, its edge softened over 0.3 mm"""
+        from scipy.ndimage import map_coordinates, gaussian_filter
+        m = self.parts
+        if not hasattr(self, '_mk'): self._mk = gaussian_filter(np.asarray(m['mask'], np.float32), 0.3 / m['h'])
+        return map_coordinates(self._mk, np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant')
+
+    def _zfloor(self, p):
+        pl = self.parts['plane']; return pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + self.C['floor_lift']
 
     def _floor(self, p):
-        """the pocket's floor carried across the slit beside the eyeball: solid under the floor's plane, inside the pocket's outline"""
-        from scipy.ndimage import map_coordinates
-        m = self.parts; pl = m['plane']
-        mk = map_coordinates(m['mask'].astype(np.float32), np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant')
-        return np.maximum(p[:, 2] - (pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + self.C['floor_lift']), (0.5 - mk) * 2.0)      # (lifted a little: it covers the head's own folded ribs in the pocket)
+        """the pocket's floor carried across the slit beside the eyeball (solid under the floor's plane, inside the
+        pocket's outline), and run onto the eyeball in one curve: the plica's body"""
+        out = (0.5 - self._mask(p)) * 2.0; f = np.maximum(p[:, 2] - self._zfloor(p), out); e = np.maximum(np.linalg.norm(p, axis=1) - self.R0, out)
+        k = self.C['plica_k']; h = np.clip(k - np.abs(f - e), 0, None) / k
+        return np.minimum(f, e) - 0.25 * h * h * k
+
+    def albedo(self, p):
+        """the corner's colour at skin points, blended: conjunctiva on the floor, paling to the white where it runs onto
+        the eyeball; the caruncle's red fading into it. None of it has an edge"""
+        C = self.C; n = len(p); skin = np.tile(np.array(self.P['skin'], float), (n, 1)); white = np.array(C['sclera']); conj = np.array(C['conj'])
+        wf = np.clip(self._mask(p) * 1.4 - 0.2, 0, 1) * sstep(0.5, 0.0, p[:, 2] - self._zfloor(p))
+        near = sstep(0.0, 0.6, np.linalg.norm(p, axis=1) - self.R0)[:, None]; cj = white[None] * (1 - near) + conj[None] * near
+        a = skin * (1 - wf)[:, None] + cj * wf[:, None]; wc = sstep(0.35, -0.05, self._car(p))[:, None]
+        return a * (1 - wc) + np.array(C['caruncle'])[None] * wc
 
     def _grid(self):
         from scipy.ndimage import gaussian_filter
         f = self.face; sdf = f.sdf.copy(); c = np.array(self.parts['car']['c']); lo = np.floor((c - 8.0 - f.lo) / f.h).astype(int); hi = np.ceil((c + 8.0 - f.lo) / f.h).astype(int)
         lo = np.maximum(lo, 0); hi = np.minimum(hi, np.array(sdf.shape))
         G = np.stack(np.meshgrid(*[f.lo[i] + np.arange(lo[i], hi[i]) * f.h for i in range(3)], indexing='ij'), -1).reshape(-1, 3)
-        add = np.minimum(np.minimum(self._car(G), self._plica(G)), self._floor(G)).reshape(hi - lo); sl = tuple(slice(a, b) for a, b in zip(lo, hi))
-        sdf[sl] = np.minimum(sdf[sl], add)
+        def smin(a, b, k):
+            h = np.clip(k - np.abs(a - b), 0, None) / k; return np.minimum(a, b) - 0.25 * h * h * k
+        k = self.C['swell_k']; sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+        add = smin(self._car(G), self._floor(G), k).reshape(hi - lo)      # the caruncle swells out of the floor
+        sdf[sl] = smin(sdf[sl], add, k)                                   # and both run into the lids' skin
         return dict(sdf=sdf, soft=gaussian_filter(sdf, f.P['blur']).astype(np.float32))
 
     def solid(self, p):
@@ -558,7 +601,7 @@ class Corner(Face):
         from scipy.ndimage import map_coordinates
         m = self.parts; mk = map_coordinates(m['mask'].astype(np.float32), np.stack([(p[:, 1] - m['y0']) / m['h'], (p[:, 0] - m['x0']) / m['h']]), order=1, mode='constant') > 0.5
         pl = m['plane']; low = p[:, 2] < pl[0] * p[:, 0] + pl[1] * p[:, 1] + pl[2] + 0.5 + self.C['floor_lift']      # (the floor, not the lids' edges over it)
-        mat = np.where((mk & low) | ((self._plica(p) < 0.12) & (np.linalg.norm(p, axis=1) > self.R0 + 0.08)), 4, 1)
+        mat = np.where(mk & low, 4, 1)
         return None, np.where(self._car(p) < 0.12, 3, mat)
 
     def gauges(self, E, G):
