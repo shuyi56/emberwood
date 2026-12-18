@@ -151,6 +151,33 @@ def blend_line(S, B, w, step):
     return (1 - w) * Sb + w * Bs
 
 
+CENTRE_MM = 8.0             # STYLE: a curtain opens at the part; a bang still this near the midline
+DROP_MM = 15.0              # this far below the trichion hangs down the middle of the forehead
+
+
+def pull_aside(lines, roots, w, lm):
+    """Pull a bang that hangs down the middle to its own side (John 2026-12-18: "Pull that single strand in the middle
+    to one side"): each side of a curtain is combed away from the part (Ogle School step 2), so a bang line (w > 0)
+    that still runs within CENTRE_MM of the midline more than DROP_MM below the trichion (down the forehead, not just
+    leaving the part) is re-combed along its nearest bang neighbour on the same side that
+    does open out, carried to its own root (the neighbour's shape, the strand's own root and length). Returns the lines
+    and the indices pulled."""
+    zt = float(lm['trichion'][2]) - DROP_MM * MM
+    mid = np.array([bool(((np.abs(l[:, 0]) < CENTRE_MM * MM) & (l[:, 2] < zt)).any()) for l in lines])
+    bad = np.where((w > 0) & mid)[0]
+    good = np.where((w > 0) & ~mid)[0]
+    out = list(lines)
+    for i in bad:
+        same = good[np.sign(roots[good, 0]) == np.sign(roots[i, 0] if roots[i, 0] != 0 else -1)]
+        if not len(same):
+            continue
+        j = same[np.argmin(np.linalg.norm(roots[same] - roots[i], axis=1))]
+        L = arc(lines[i])[-1]
+        nb = lines[j] - lines[j][0] + roots[i]
+        out[i] = at_s(nb, np.linspace(0, min(L, arc(nb)[-1]), max(3, len(lines[i]))))
+    return out, bad
+
+
 def eye_zone(lm):
     """The window in front of the eyes, from the head's landmarks (HH): below the brow (the glabella's height), above
     the nose tip, out to the eye's outer corner (pupil x 1.4: the eye mesh ends at 0.196 HH for a pupil at 0.14), and
@@ -261,13 +288,14 @@ def main():
             push = np.maximum(CLEAR_MM * MM - dd, 0.0); push[0] = 0
             l = l + g * push[:, None]
         lines[i] = l
+    lines, pulled = pull_aside(lines, roots, w, F['landmarks'])
     lines, n_eye = eye_cut(lines, F['landmarks'])
     M = max(len(l) for l in lines)
     out_X = np.full((S, M, 3), np.nan)
     for k, l in enumerate(lines):
         out_X[k, :len(l)] = l
     lens = np.array([arc(lines[i])[-1] / MM for i in np.where(w > 0.5)[0]])
-    info = dict(mode='field', blend_mm=BLEND_MM, eye_cut=n_eye, touched=int(touched.sum()), bang_core=int((w > 0.99).sum()),
+    info = dict(mode='field', blend_mm=BLEND_MM, eye_cut=n_eye, pulled_aside=[int(i) for i in pulled], touched=int(touched.sum()), bang_core=int((w > 0.99).sum()),
                 length_mm_core=np.percentile(lens, [5, 50, 95]).round(0).tolist(),
                 continuity=gauges(lines, roots, touched), bare={k: v for k, v in crown_bare(lines, sdf, roots, touched, np.full(S, TOTAL_HAIRS / S)).items() if k != 'bare_cells'},
                 section=dict(depth_mm=SECTION_DEPTH_MM, half_width_mm=SECTION_HALF_MM))
