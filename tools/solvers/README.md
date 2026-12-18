@@ -674,3 +674,29 @@ Sets the cheek's and jowl's fat pads forward of the lip and chin along the lines
 crease at each septum and the lip side eased to its smooth form (the skin there is tied to the muscle). Positions are
 anatomical; pad, septum width and groove depth are not sourced (a 1.5 mm septum read as an incision, 6 mm vanished).
 `python3 tools/solvers/face/perioral_fat.py GEO OUT [pad=1.0] [septum=4] [groove=0.35] [width=14]`.
+
+---
+
+## Face
+
+### The eye as optics, ray traced: `face/eye_trace.py`
+
+**What it is for.** Finding what a real catchlight is before any change to the creator's eye: the bare eyeball traced as
+optics (tear film, clear cornea, aqueous, recessed iris, soft limbus, the key's light refracted onto the iris), beside
+the creator's opaque painted shell under the same light and exposure.
+
+**In and out.** No input files: the eye's numbers are in `EYE` (each with its source), the creator's shell in
+`CURRENT`, the lights in `LIGHTS`. Out: `catchlight-compare.png` (front, three-quarter, side; two lights),
+`catchlight-closeup.png`, `iris-caustic.png`, `cornea-section.png` (the contour sheet, with rays), `eye_trace.json`.
+
+**Run.** `python3 tools/solvers/face/eye_trace.py OUT [--cache DIR] [--quick]`. Stages cached on their own inputs:
+the iris texture (22 s), the caustic per light (6 s), each view (3 to 8 s). First run 84 s, a second run 1 s.
+`--quick` draws the front view only.
+
+**Trouble looks like.** `paraxial.back_focus_traced_mm` off the thick-lens value; the catchlight's centre off
+`mirror_centre_mm` by more than a pixel or two; `share_of_entering_flux_on_iris_plane` under 0.9.
+
+**Use it when.** Any change to the eye's highlight, cornea, limbus, iris depth or tear film.
+
+**Grounded in.** Nishino and Nayar 2006 (cornea as a mirror, its ellipsoid); Escudero-Sanz and Navarro 1999 (radii,
+thickness, indices); Berard et al. 2014 (the limbus, measured indices). Full table: `docs/face/eye-catchlight-study.md`.
