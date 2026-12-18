@@ -549,3 +549,23 @@ one u holds for the whole groom (u = 0.333), draw them 1/u wider (`--hairs-per-s
 depth and light as the full groom (`--bake-hairs` 1.143 / u = 3.41). 30,368 strands, built in 3 min; the full 91k
 build did not finish in 10. Not done yet: the paper's contrast correction (fewer, wider strands show more strand-to-
 strand tone variance; scale per-strand tone deviations by sqrt(u) if the page adds any).
+
+## Stored compressed (John 2026-12-18: "store hair compressed from now")
+
+A finished groom is kept as the generator's inputs, not its hairs. The low ponytail's 91,102 hairs (13.7 M points) are
+the output of Blender's Interpolate Hair Curves on about 2,000 guides, so the stored form is 2.9 MB: the settled
+guides (`graft`), the head lines (`lines`), the let-out wisps' guides and tie (`locks`, `tie`), quantised to 0.017 mm
+(`tools/hair/groom_pack.py`). Spectral analysis of the finished groom backs this: a hair is about 16 numbers, and
+about 2,000 guides rebuild all hairs to 2 mm even with a plain interpolation (`hair-rebuild/low-ponytail/groom-compressed/spectral/`, with its scripts).
+
+    python3 tools/hair/groom_pack.py unpack PACK.npz DIR            # graft, lines, locks, tie
+    PONY_NC=90826 python3 tools/hair/pony_blender_interp.py DIR/graft.npz DIR/lines.npz DIR/bl \
+        '{"r25": {"nb": 4, "groups": 2, "clump": 1, "use": [2], "noise_mm": 0.25}, "r5": {"nb": 4, "groups": 0, "clump": 1, "use": [2], "noise_mm": 0.5}}'
+    python3 tools/hair/pony_holdmix.py DIR/bl/r25.npz DIR/bl/r5.npz DIR/bl/mix.npz DIR/tie.npz
+    python3 tools/hair/pony_joint.py DIR/bl/mix.npz DIR/tie.npz DIR/bl/joint.npz
+    python3 tools/hair/pony_frame_locks.py hair HEAD.json.gz DIR/locks.npz DIR/bl/joint.npz DIR/groom.npz --section back
+
+Checked 2026-12-18: the rebuild (2 min 39 s) gives the same 91,102 hairs, roots within 0.005 mm of the original,
+sampled curves within 0.014 mm median (0.054 mm at the 95th percentile) and lengths within 0.01 mm. Keep the pack
+beside a MANIFEST.md naming the repo commit (the Blender settings and the wisp section are code and flags).
+Keep the guides, not the hairs, for every groom from now; keep a full groom only while it is being judged.
