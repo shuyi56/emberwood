@@ -273,3 +273,37 @@ carries the same look in a form that no small set of charges recovers.
 - Goldstein, R. E., Warren, P. B. and Ball, R. C. 2012. Shape of a ponytail and the statistical physics of hair fiber
   bundles. PRL 108 (bending length).
 - Iben et al. 2019 (the root set), as in `standard_profile.py`.
+
+## 7. The part as one structure for guides, children and the render (2026-12-19)
+
+John: "nobody has a zigzag like that in real life ... use [stylists' fix] combined with flow reconstruction tools to get
+the proper part line", then "unify the rasterization and guide picking with our new structure".
+
+- **Cause of a zigzag part.** The children took their side from their nearest guide, so the part was the boundary of
+  the left and right guides' cells, a sawtooth at the guide spacing (thick waves: 7.1% of the strands within 12 mm
+  of the part on the wrong side, the boundary wandering 1.6 mm on average and 3.6 mm at worst).
+- **The part line** (`tools/hair/part_line.py`): the flow's separation line (where the early lateral direction flips,
+  the source ridge of the Hodge split) fitted as one near-straight stroke, as a stylist draws it with a tail comb from
+  the nose line at the hairline back toward the crown (makeup.com, stylist Stenson), ending where the lateral flow
+  fades into the whorl. Thick waves: 0.3 to 0.7 mm right of the face midline, from the front hairline to 43 mm past
+  the top of the head. Saved as `part.json` beside the groom.
+- **One structure.** `part_line.side` and `nearest_sided` decide everything that is interpolated: the children's lock
+  and clump (`render.grow_children` with `render.PART`), each strand's colour and low-mode denoise group
+  (`hair_rt_scene`), and the light-state groups (the side as a far-apart feature). Thick waves: wrong-side strands
+  7.1% to 0, boundary wander 1.6 to 0.3 mm (the roots' own spacing), denoise groups across the part 3.4% to 0.
+- **Guide picking** (`part_line.pick_guides`): pivoted QR on the modes of the part-cut graph. Tested on the straight,
+  zigzag, side and S-curve patterns against full settles, mean over the four:
+
+| Guides + fill | 64 guides p95 | 128 guides p95 |
+| --- | --- | --- |
+| farthest point + IDW | 21.3 mm | 11.0 |
+| cut-graph QR + harmonic | 10.3 | 5.3 |
+| **cut-graph QR + band-limited** | **5.5** | **4.1** |
+| cut-graph QR + IDW on its own side | 13.9 | 6.5 |
+| mirrored pairs across the part + harmonic | 10.0 | 5.0 |
+| mirrored pairs + band-limited | fails (pairs are near-duplicate rows) | fails |
+
+  Mirroring guides across the part (VoroCrust's rule, Abdelkader et al. 2020) gains 3 to 6% with the harmonic fill
+  and breaks the band-limited one. The cut belongs in the graph, not in where the guides sit. The children of a groom
+  still use IDW on their own side; moving them to the band-limited fill on the cut graph would cut the p95 from 13.9
+  to 5.5 mm at 64 guides, but it changes the settled look, so it waits for John.

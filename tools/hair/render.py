@@ -101,15 +101,10 @@ def grow_children(F, Gm, n, seed=5):
         cl = gl[cKDTree(R).query(root)[1]]
     if PART is not None:
         import part_line as PLN
-        gside = np.where(PLN.side(PART, R * SF.HH_MM) != 0, np.sign(PLN.sides(Gm)[1]), 0).astype(int)  # a guide: the side it falls to
-        cside = PLN.side(PART, root * SF.HH_MM)                                                  # a child: the side its root is on
+        gside = PLN.guide_sides(PART, Gm)                       # a guide: the side it falls to
         # a child's lock (and wave clump) is its nearest guide's on its own side of the part
         gl2 = gl * 3 + (gside + 1)
-        cl2 = gl2[cKDTree(R).query(root)[1]]
-        for sv in (-1, 1):
-            gi = np.where(gside == sv)[0]; ci = np.where(cside == sv)[0]
-            if len(gi) and len(ci):
-                cl2[ci] = gl2[gi[cKDTree(R[gi]).query(root[ci])[1]]]
+        cl2 = gl2[PLN.nearest_sided(PART, R * SF.HH_MM, gside, root * SF.HH_MM)]
         gl, cl = gl2, cl2
     d = np.zeros((n, 3)); nb = np.zeros((n, 3), int)
     for g in np.unique(gl):

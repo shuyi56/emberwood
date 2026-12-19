@@ -117,6 +117,41 @@ def side(part, P_mm):
     return np.where(inb, np.sign(d), 0).astype(int)
 
 
+def guide_sides(part, G):
+    """each guide's side of the part (+1/-1) where it lies in the part's band, the side it falls to; 0 elsewhere"""
+    R, ux = sides(G)
+    return np.where(side(part, R) != 0, np.sign(ux), 0).astype(int)
+
+
+def nearest_sided(part, R_mm, gside, Q_mm):
+    """for each query root, the nearest guide on its own side of the part (the one structure the children, the
+    render's denoise groups and its light groups share: nothing is interpolated across the part)"""
+    from scipy.spatial import cKDTree
+    near = cKDTree(R_mm).query(Q_mm)[1]
+    qs = side(part, Q_mm)
+    for sv in (-1, 1):
+        gi = np.where(gside == sv)[0]; ci = np.where(qs == sv)[0]
+        if len(gi) and len(ci):
+            near[ci] = gi[cKDTree(R_mm[gi]).query(Q_mm[ci])[1]]
+    return near
+
+
+def pick_guides(P_mm, K, part, prior=None, tau=25.0, m=400):
+    """K guides by pivoted QR on the first K modes of the part-cut graph over the roots (root_patterns/study.py:
+    edges across the part dropped, and with a prior the drawn lines' first 40 mm weaken edges between unlike roots).
+    The study's test (straight, zigzag, side and S-curve parts, against full settles): QR on the cut graph with the
+    band-limited fill gives p95 5.5 mm at 64 guides and 4.1 at 128. Mirrored pairs across the part (VoroCrust's
+    rule) did not help: p95 10.0 against 10.3 with the harmonic fill, and they break the band-limited fit (pairs are
+    near-duplicate rows), so the cut lives in the graph, not in where the guides sit."""
+    import scipy.linalg as sl
+    sys.path.insert(0, os.path.join(HERE, 'root_patterns'))
+    import study as ST
+    _, L = ST.graph(P_mm / 1000.0, prior=prior, tau=tau, cut=side(part, P_mm))
+    _, V = ST.eig(L, min(m, len(P_mm) - 1))
+    _, _, piv = sl.qr(V[:, :K].T, pivoting=True, mode='economic')
+    return piv[:K], V
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('gdir'); ap.add_argument('--end-mm', type=float, default=None)

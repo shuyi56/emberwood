@@ -124,7 +124,11 @@ def build_scene(head, gdir, colour, cache, children, nodes):
         gk = (gk, RD.PART['coef_mm'], RD.PART['y_end_mm'], SC.src_key(open(os.path.join(HERE, 'part_line.py')).read()))
     paths, share = SC.cached(cache, 'children', (gk, n, SC.src_key(open(RD.__file__).read())),
                              lambda: RD.grow_children(F, Gm, n), keep=3)
-    near = cKDTree(Gm['roots']).query(paths[:, 0])[1]
+    if RD.PART is not None:          # colour and the denoise group: the nearest guide on the strand's own side
+        import part_line as PLN
+        near = PLN.nearest_sided(RD.PART, Gm['roots'] * SF.HH_MM, PLN.guide_sides(RD.PART, Gm), paths[:, 0] * SF.HH_MM)
+    else:
+        near = cKDTree(Gm['roots']).query(paths[:, 0])[1]
     SIG = C['sigma'].astype(float); nN = SIG.shape[1]
     if COLOUR == 'chiang':
         SIG = colour_sigma(C['fill'].astype(float))
@@ -193,7 +197,13 @@ def light_denoise(sdir, out, tag, w, h, spp, k=512, pos_mm=40.0):
     direct = np.fromfile(os.path.join(out, tag + '.direct.f32'), np.float32).reshape(-1, 3).astype(float)
     st = rec['st'].astype(np.int64); jn = np.clip(np.round(rec['s'] * (M - 1)).astype(np.int64), 0, M - 1)
     I = np.where(np.isfinite(rec['c']), rec['c'], 0).astype(float)
-    pred = LG.knn_mean(LG.features(F, st, jn, pos_mm), I, k)
+    X = LG.features(F, st, jn, pos_mm)
+    pj = os.path.join(sdir, 'part.json')
+    if os.path.exists(pj):           # never average light across the part: its side as a far-apart feature
+        import part_line as PLN
+        sd = PLN.side(json.load(open(pj)), F['pos'][st, 0])
+        X = np.column_stack([X, 1e3 * sd]).astype(np.float32)
+    pred = LG.knn_mean(X, I, k)
     ind = np.stack([np.bincount(rec['px'], weights=pred[:, c], minlength=w * h) for c in range(3)], 1) / spp
     return (direct + ind).reshape(h, w, 3)
 
@@ -239,6 +249,9 @@ def main():
     if not os.path.exists(os.path.join(sdir, 'crv_p.f32')):
         d = build_scene(a.head, a.gdir, a.colour, cache, a.children, a.nodes)
         write(d, sdir, 0, a.size, a.spp, a.depth)
+        if os.path.exists(pj):
+            import shutil
+            shutil.copy(pj, os.path.join(sdir, 'part.json'))
         print('scene built %.0f s: %d strands' % (time.time() - t, len(d['rad'])), flush=True)
     else:
         print('scene from cache', flush=True)

@@ -355,7 +355,26 @@ def err_mm(Yt, Yr, nodes=3):
     return D.mean(1)
 
 
-def select(method, K, P, V=None, Y=None, seed=0):
+MIRROR_MM = 10.0          # DRAFT: guides picked within this of the part bring their mirror across it
+
+
+def mirror_partner(P, pat, i, taken):
+    """the root nearest to root i reflected across the pattern's part line (in the chart), on the part's other side,
+    or None when i is far from the part or past its ends"""
+    x, y = chart(P)
+    kind, x0, amp, lam = pat['part']
+    xp = part_x(kind, x0, amp, lam, y)
+    d = x - xp
+    if not (PART_FRONT_Y <= y[i] <= PART_END_Y) or abs(d[i]) > MIRROR_MM:
+        return None
+    tx, ty = xp[i] - d[i], y[i]
+    other = np.where((np.sign(d) == -np.sign(d[i])) & ~taken)[0]
+    if not len(other):
+        return None
+    return int(other[np.argmin((x[other] - tx) ** 2 + (y[other] - ty) ** 2)])
+
+
+def select(method, K, P, V=None, Y=None, seed=0, pat=None):
     if method == 'random':
         return np.random.default_rng(seed).choice(len(P), K, replace=False)
     if method == 'fps':                                                  # farthest point sampling
@@ -369,6 +388,23 @@ def select(method, K, P, V=None, Y=None, seed=0):
     if method == 'graph_qr':                                             # pivoted QR on the first K graph modes
         _, _, piv = sl.qr(V[:, :K].T, pivoting=True, mode='economic')    # (Chen 2015's E-optimal greedy, QDEIM form)
         return piv[:K]
+    if method == 'graph_qr_mirror':
+        # QR pivots in order; a pivot near the part brings its mirror across it, so the part is the boundary between
+        # the two sides' guide cells (seeds mirrored across a surface make it a Voronoi face: VoroCrust, Abdelkader
+        # et al. 2020) instead of a sawtooth of alternating guides
+        _, _, piv = sl.qr(V[:, :K].T, pivoting=True, mode='economic')
+        _, _, piv2 = sl.qr(V[:, :min(V.shape[1], 2 * K)].T, pivoting=True, mode='economic')
+        taken = np.zeros(len(P), bool); sel = []
+        for i in list(piv) + [j for j in piv2 if j not in set(piv)]:
+            if len(sel) >= K:
+                break
+            if taken[i]:
+                continue
+            taken[i] = True; sel.append(int(i))
+            j = mirror_partner(P, pat, i, taken) if pat is not None else None
+            if j is not None and len(sel) < K:
+                taken[j] = True; sel.append(j)
+        return np.array(sel[:K])
     if method == 'pod_qr':                                               # oracle: QR on the settle's own POD modes
         Yc = Y - Y.mean(0)
         U, s, _ = np.linalg.svd(Yc, full_matrices=False)
@@ -377,11 +413,31 @@ def select(method, K, P, V=None, Y=None, seed=0):
     raise ValueError(method)
 
 
-def reconstruct(method, sel, Ysel, P, L=None, V=None, K=None):
+def part_side(P, pat):
+    """+1 / -1 either side of the pattern's part within its reach, 0 elsewhere"""
+    x, y = chart(P)
+    kind, x0, amp, lam = pat['part']
+    d = x - part_x(kind, x0, amp, lam, y)
+    return np.where((y >= PART_FRONT_Y) & (y <= PART_END_Y) & (np.abs(d) < PART_REACH_MM), np.sign(d), 0).astype(int)
+
+
+def reconstruct(method, sel, Ysel, P, L=None, V=None, K=None, side=None):
     """The whole settle from the guides' strands: idw (3 nearest guides, 1/d^2: the usual child interpolation),
     harmonic (the graph's smoothest fill, guides fixed: solve L_uu Y_u = -L_ul Y_l), bandlimit (least squares on
     the first K graph modes)."""
     n = len(P)
+    if method == 'idw' and side is not None:     # the children's rule with a part: blend only own-side guides
+        from scipy.spatial import cKDTree
+        out = np.zeros((n, Ysel.shape[1])); ss = side[sel]
+        for sv in (-1, 0, 1):
+            ci = np.where(side == sv)[0]
+            gi = np.where((ss == sv) | (ss == 0))[0] if sv != 0 else np.arange(len(sel))
+            if not len(ci):
+                continue
+            d, j = cKDTree(P[sel][gi]).query(P[ci], 3)
+            w = 1.0 / np.maximum(d, 1e-6) ** 2; w /= w.sum(1, keepdims=True)
+            out[ci] = (Ysel[gi][j] * w[..., None]).sum(1)
+        return out
     if method == 'idw':
         from scipy.spatial import cKDTree
         d, j = cKDTree(P[sel]).query(P, 3)
@@ -400,7 +456,7 @@ def reconstruct(method, sel, Ysel, P, L=None, V=None, K=None):
     raise ValueError(method)
 
 
-def compress(name, R, Xd, X, prior_tau=25.0):
+def compress(name, R, Xd, X, prior_tau=25.0, pat=None):
     """The settle X [S, N, 3] as K guides: spectral energy of the strand field on the plain and the prior-aware
     graph, POD per strand, and guide selection x reconstruction against the full settle."""
     P = R['P']
@@ -434,6 +490,8 @@ def compress(name, R, Xd, X, prior_tau=25.0):
     # guides and reconstruction
     combos = [('random', 'idw', V0, L0), ('fps', 'idw', V0, L0), ('fps', 'harmonic', V0, L0),
               ('graph_qr', 'harmonic', V1, L1), ('graph_qr', 'bandlimit', V1, L1), ('fps', 'harmonic_aware', V1, L1),
+              ('graph_qr_mirror', 'harmonic', V1, L1), ('graph_qr_mirror', 'bandlimit', V1, L1), ('graph_qr_mirror', 'idw_sided', V1, L1),
+              ('graph_qr', 'idw_sided', V1, L1),
               ('pod_qr', 'idw', V0, L0), ('pod_qr', 'gappy', None, None)]
     # the oracle's basis: POD over the strands' roots (the spatial modes of the whole settle). It needs the full
     # settle, so it stands for a library of earlier settles on this head, as Chai et al. 2014 train on simulations
@@ -444,7 +502,7 @@ def compress(name, R, Xd, X, prior_tau=25.0):
     for sm_, rm, V, L in combos:
         rows = []
         for K in Ks:
-            sel = select(sm_, K, P, V=V, Y=Y)
+            sel = select(sm_, K, P, V=V, Y=Y, pat=pat)
             rmeth = 'harmonic' if rm == 'harmonic_aware' else rm
             if rm == 'gappy':
                 # each strand's POD coefficient field over the roots: the modes are the columns of Uo (one per mode)
@@ -452,6 +510,8 @@ def compress(name, R, Xd, X, prior_tau=25.0):
                 B = Uo[:, :K]
                 c, *_ = np.linalg.lstsq(B[sel], Ys - Ym, rcond=1e-6)
                 Yr = Ym + B @ c
+            elif rm == 'idw_sided':
+                Yr = reconstruct('idw', sel, Y[sel], P, side=part_side(P, pat))
             else:
                 Yr = reconstruct(rmeth, sel, Y[sel], P, L=L, V=V, K=K)
             e = err_mm(Y, Yr)
@@ -662,7 +722,7 @@ def main():
         hk2 = (SC.arr_key(Xd, dens), SC.fn_key(hang), SC.file_key(HR.__file__))
         X, hrep = SC.cached(cache, 'hang_' + nm, hk2, lambda: hang(Xd, sdf, hpg * dens), keep=2)
         lift = lift_of(a.head, X)
-        comp, maps, modes = compress(nm, R, Xd, X)
+        comp, maps, modes = compress(nm, R, Xd, X, pat=pat)
         results[nm] = dict(X=X, Xd=Xd, lift=lift, hang=hrep, compress=comp, maps=maps)
         if not a.no_quick_test:
             qt = []
