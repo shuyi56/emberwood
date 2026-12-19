@@ -34,35 +34,45 @@ WET_ROUGH = 0.03      # the lining is under the same tear film as the eyeball: t
 OCC_RAD, OCC_DIRS, OCC_FLOOR = 4.0, 96, 0.2      # PROVISIONAL: rays shorter than this many mm shade a point (the lacus is about 4 x 5 mm); directions over the sphere; the darkest a point goes
 
 
-def corner_occlusion(V, Fi, eyes, pts, cache):
-    """the shade the inner corner's recess gives itself: for each point in pts (indices into V) the share of its sky
-    hemisphere, cosine weighted, that is open within OCC_RAD mm (ambient occlusion, Landis 2002, "Production-Ready Global
-    Illumination", SIGGRAPH course 16). The page draws without tracing rays, so a point in the cleft between the caruncle
-    and the eyeball was lit like the cheek (John 2026-12-18, with a photo). Traced once here, against the skin and the
-    eyeballs round the eyes, and stored per point; cached on the geometry"""
+KEY_DIR, KEY_CONE, KEY_N, SHADE_AMB = [-9.8, 16.2 - 0.5 * 8.6, 18.4], 4.0, 12, 0.3      # the page's key light as the Warden's rig sets it (read off the running page: position (-9.8, 16.2, 18.4) less its target at half the head's height, page units); PROVISIONAL: the cone of rays round it in degrees (a soft edge) and their count; the share of light left in the lid's shadow (John's photo: the white under the lid is 0.24 to 0.32 of the white in the light)
+
+
+def corner_occlusion(V, Fi, eyes, o, vn, cache, tag=''):
+    """the shade the lids' and the corner's curves give: for each point o (mm) with normal vn, (the share of its sky
+    hemisphere, cosine weighted, open within OCC_RAD mm; the share of the key light's cone that reaches it). Ambient
+    occlusion as Landis 2002 ("Production-Ready Global Illumination", SIGGRAPH course 16), and a traced shadow for the
+    key. The page draws without tracing rays and its shadow map's bias (0.76 mm) is wider than a lid's overhang, so the
+    lining under the lid and the iris under the lid's edge were lit like the open cheek (John 2026-12-18, with a
+    photo). Traced once here against the skin and the eyeballs round the eyes, stored per point; cached on the geometry"""
     import hashlib, os
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'face')); import fast as _fast, trimesh
-    KP = 219 / 8.6; key = hashlib.sha1(V.tobytes() + Fi.tobytes() + b''.join(e.tobytes() for e, _ in eyes) + np.asarray(pts).tobytes() + repr((OCC_RAD, OCC_DIRS)).encode()).hexdigest()[:16]
-    fn = os.path.join(cache, 'occ-%s.npy' % key) if cache else None
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'face')); import fast as _fast
+    KP = 219 / 8.6; key = hashlib.sha1(V.tobytes() + Fi.tobytes() + b''.join(e.tobytes() for e, _ in eyes) + np.asarray(o).tobytes() + repr((OCC_RAD, OCC_DIRS, KEY_DIR, KEY_CONE, KEY_N)).encode()).hexdigest()[:16]
+    fn = os.path.join(cache, 'occ-%s%s.npy' % (tag, key)) if cache else None
     if fn and os.path.exists(fn): return np.load(fn)
-    P = V.astype(float) * KP; F = Fi.reshape(-1, 3).astype(np.int64); cs = [e.astype(float).mean(0) * KP for e, _ in eyes]
+    P = V.astype(float) * KP; F = Fi.reshape(-1, 3).astype(np.int64); cs = [e.astype(float).mean(0) * KP for e, _ in eyes] or [np.asarray(o, float).mean(0)]
     near = np.zeros(len(P), bool)
-    for c in cs: near |= np.linalg.norm(P - c, axis=1) < 30.0
-    Fl = F[near[F].all(1)]; vn = trimesh.Trimesh(P, F, process=False).vertex_normals[pts]
-    off = len(P); Vs = [P]; Fs = [Fl]
+    for c in cs: near |= np.linalg.norm(P - c, axis=1) < 45.0
+    Fl = F[near[F].all(1)]; off = len(P); Vs = [P]; Fs = [Fl]
     for e, f in eyes: Vs.append(e.astype(float) * KP); Fs.append(np.asarray(f).reshape(-1, 3).astype(np.int64) + off); off += len(e)
-    Va = np.concatenate(Vs); Fa = np.concatenate(Fs); o = P[pts] + vn * 0.03
+    Va = np.concatenate(Vs); Fa = np.concatenate(Fs); o = np.asarray(o, float) + vn * 0.03
+
+    def open_share(D, far, floor_cos):
+        num = np.zeros(len(o)); den = np.zeros(len(o))
+        for d in D:
+            cw = vn @ d; m = cw > floor_cos
+            if not m.any(): continue
+            loc, ri, _ = _fast.rays(Va, Fa, o[m], d, multiple_hits=True); hit = np.zeros(int(m.sum()), bool)
+            if len(ri): t = (loc - o[m][ri]) @ d; ok = (t > 1e-4) & (t < far); hit[ri[ok]] = True
+            w_ = np.maximum(cw[m], 0.05) if floor_cos < 0 else cw[m]; den[m] += w_; num[m] += w_ * ~hit
+        return np.where(den > 0, num / np.maximum(den, 1e-9), 1.0)
     k = np.arange(OCC_DIRS) + 0.5; ph = np.arccos(1 - 2 * k / OCC_DIRS); th = np.pi * (1 + 5 ** 0.5) * k; D = np.c_[np.sin(ph) * np.cos(th), np.sin(ph) * np.sin(th), np.cos(ph)]
-    num = np.zeros(len(pts)); den = np.zeros(len(pts))
-    for d in D:
-        cw = vn @ d; m = cw > 0.05
-        if not m.any(): continue
-        loc, ri, _ = _fast.rays(Va, Fa, o[m], d, multiple_hits=True); hit = np.zeros(int(m.sum()), bool)
-        if len(ri): t = (loc - o[m][ri]) @ d; ok = (t > 1e-4) & (t < OCC_RAD); hit[ri[ok]] = True
-        den[m] += cw[m]; num[m] += cw[m] * ~hit
-    ao = np.where(den > 0, num / np.maximum(den, 1e-9), 1.0)
-    if fn: os.makedirs(cache, exist_ok=True); np.save(fn, ao)
-    return ao
+    ao = open_share(D, OCC_RAD, 0.05)
+    L = np.array(KEY_DIR, float); L /= np.linalg.norm(L); a_ = np.cross(L, [0, 1., 0]); a_ /= np.linalg.norm(a_); b_ = np.cross(L, a_); rc = np.tan(np.radians(KEY_CONE))
+    kk = np.arange(KEY_N) + 0.5; rr = rc * np.sqrt(kk / KEY_N); tt = np.pi * (1 + 5 ** 0.5) * kk; DL = L + rr[:, None] * (np.cos(tt)[:, None] * a_ + np.sin(tt)[:, None] * b_); DL /= np.linalg.norm(DL, axis=1)[:, None]
+    kv = open_share(DL, 60.0, -2.0)      # (a point turned from the key is the page's own to darken: only what stands in the way counts here)
+    out = np.stack([ao, kv], 1)
+    if fn: os.makedirs(cache, exist_ok=True); np.save(fn, out)
+    return out
 
 
 def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topology_shapes.json'):
@@ -92,6 +102,7 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
         print('caruncle side %+d stood on the floor at %.2f mm over its laid plane' % (cp['side'], zs0 - cc[2]))
     eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
     J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
+    lids = (S.get('info') or {}).get('lid_tag') or []
     tags = (S.get('info') or {}).get('conj_tag') or []
     if tags:      # (the conjunctiva's sheet and the caruncle, tagged by eye_region: a tint per point)
         cj = np.zeros(len(V), np.float32); cr = np.zeros(len(V), np.float32)
@@ -103,21 +114,33 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
             nth = 180; rows = t['n'] // nth; wet = V[t['i0'] + (rows - 1) * nth:t['i0'] + rows * nth].astype(float) * (219 / 8.6)
             ev = [e for e in eyes if np.sign(e[:, 0].mean()) == np.sign(wet[:, 0].mean())][0].astype(float) * (219 / 8.6); bk = ev[ev[:, 2] < np.median(ev[:, 2])]
             x_ = np.linalg.lstsq(np.c_[2 * bk, np.ones(len(bk))], (bk ** 2).sum(1), rcond=None)[0]; ce = x_[:3]; re = np.sqrt(x_[3] + ce @ ce)
-            u_ = np.clip((np.linalg.norm(wet - ce, axis=1) - re - 0.4) / 0.8, 0, 1); wc_ = np.tile(u_ * u_ * (3 - 2 * u_), rows)
+            u_ = (np.linalg.norm(wet - ce, axis=1) - re > 0.4).astype(float); u_ = np.max([np.roll(u_, k_) for k_ in range(-8, 9)], 0); u_ = np.mean([np.roll(u_, k_) for k_ in range(-2, 3)], 0); wc_ = np.tile(u_, rows)      # (the corner's columns, and 16 degrees to each side: the lining's flanks are the same tissue. Fading by the stand-off itself left the flanks skin coloured, the white John circled)
             cj[t['i0']:t['i0'] + t['n']] = np.array(t['conj']) * wc_; cr[t['i0']:t['i0'] + t['n']] = np.array(t['car']) * wc_
+        for t_ in lids:      # (the lid edge's back part is lining too, wet and red all along both lids: the skin ends at the mucocutaneous junction, behind the gland openings on the margin (Knop 2011, PMC3077527). The wet row whole, the margin's middle row half)
+            cj[t_['i0'] + t_['wet'] * t_['nth']:t_['i0'] + (t_['wet'] + 1) * t_['nth']] = 1.0; cj[t_['i0'] + (t_['wet'] + 1) * t_['nth']:t_['i0'] + (t_['wet'] + 2) * t_['nth']] = np.maximum(cj[t_['i0'] + (t_['wet'] + 1) * t_['nth']:t_['i0'] + (t_['wet'] + 2) * t_['nth']], 0.5)
         J['conj'] = b64(cj); J['car'] = b64(cr)
-    lids = (S.get('info') or {}).get('lid_tag') or []
+        if '--dump-tags' in sys.argv: np.savez(out + '.tags.npz', conj=cj, car=cr)      # (for the traced reference: tools/face-creator/eye_truth.py)
     if lids: J['lid'] = lids      # (the lid margins' own rows, tagged by eye_region: the wet row, the lash row and the corners' columns)
     occ = np.array(S['nt']['occ'], np.float32) if 'occ' in S['nt'] else None      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
     if lids:      # (and the inner corners: the lining and the lid margins shade themselves, corner_occlusion)
         import os, time; t0 = time.time()
         sel = np.zeros(len(V), bool)
         for t_ in lids: sel[t_['i0']:t_['i0'] + (t_['lash'] + 1) * t_['nth']] = True
-        pts = np.flatnonzero(sel); eraw = [(np.array(e['v'], np.float32).reshape(-1, 3), np.array(e['f'])) for e in S['eyes']]
-        ao = corner_occlusion(V, Fi, eraw, pts, os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'))
+        import trimesh
+        pts = np.flatnonzero(sel); eraw = [(np.array(e['v'], np.float32).reshape(-1, 3), np.array(e['f'])) for e in S['eyes']]; KPm = 219 / 8.6; cdir = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache')
+        vnA = trimesh.Trimesh(V.astype(float) * KPm, Fi.reshape(-1, 3), process=False).vertex_normals[pts]
+        sh = corner_occlusion(V, Fi, eraw, V[pts].astype(float) * KPm, vnA, cdir); ao = sh[:, 0]; lit = SHADE_AMB * ao + (1 - SHADE_AMB) * sh[:, 1]
         aoA = np.ones(len(V), np.float32); aoA[pts] = ao; J['ao'] = b64(aoA)      # (the open share itself, for the baked ambient light: the added points take their nearest kept point's bake, which is the open cheek's or lid's)
-        occ = np.ones(len(V), np.float32) if occ is None else occ; occ[pts] *= (OCC_FLOOR + (1 - OCC_FLOOR) * ao).astype(np.float32)
-        print('corner occlusion: %d points, open share median %.2f, least %.2f, %.1f s' % (len(pts), np.median(ao), ao.min(), time.time() - t0))
+        occ = np.ones(len(V), np.float32) if occ is None else occ; occ[pts] *= np.maximum(lit, OCC_FLOOR * 0.5).astype(np.float32)
+        print('lining and lid edges: %d points, open share median %.2f, key reaches median %.2f, least %.2f, %.1f s' % (len(pts), np.median(ao), np.median(sh[:, 1]), sh[:, 1].min(), time.time() - t0))
+        # the eyeballs under the lids' curves: the same two shares on each eyeball point (against the skin only: the ball
+        # is convex), into its colour. The page's own shadow on the eyes is switched off below, so it is not laid twice
+        t0 = time.time(); esh = []
+        for e_, f_ in eraw:
+            me = trimesh.Trimesh(e_.astype(float) * KPm, np.asarray(f_).reshape(-1, 3), process=False); ce = me.vertices.mean(0); ne = me.vertex_normals.copy(); ne[((me.vertices - ce) * ne).sum(1) < 0] *= -1
+            she = corner_occlusion(V, Fi, [], me.vertices, ne, cdir, 'eye-'); esh.append((SHADE_AMB * she[:, 0] + (1 - SHADE_AMB) * she[:, 1]).astype(np.float32))
+        order = np.argsort([e_[:, 0].mean() for e_, _ in eraw]); J['eyeShadeL'] = b64(esh[order[0]]); J['eyeShadeR'] = b64(esh[order[1]])
+        print('eyeballs: front points lit share median %.2f, least %.2f, %.1f s' % (np.median(np.concatenate(esh)), min(x.min() for x in esh), time.time() - t0))
     if occ is not None: J['occ'] = b64(occ)
     s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
     assert MARK not in s, 'already applied'
@@ -133,6 +156,7 @@ function solvedEyes() {      // the eyeballs where the solve set them (same vert
   eyeMeshes.forEach(function (m) { var g = m.geometry, pa = g.attributes.position; if (!pa || pa.count !== SOLVED.ne || g.userData.solved) return; var sx = 0; for (var j = 0; j < pa.count; j++) sx += pa.getX(j);
     m.updateWorldMatrix(true, false); Mi.copy(m.matrixWorld).invert(); var E = SOLVED.eyes[sx < 0 ? 0 : 1];
     for (var i = 0; i < pa.count; i++) { v.set(E[i * 3], E[i * 3 + 1], E[i * 3 + 2]).applyMatrix4(Mi); pa.setXYZ(i, v.x, v.y, v.z); }
+    if (SOLVED.eyeShadeL) { var SHd = (function (b) { var q = atob(b), u = new Uint8Array(q.length); for (var z = 0; z < q.length; z++) u[z] = q.charCodeAt(z); return new Float32Array(u.buffer); })(sx < 0 ? SOLVED.eyeShadeL : SOLVED.eyeShadeR), ca = g.attributes.color; if (ca && SHd.length === ca.count) { for (var i2 = 0; i2 < ca.count; i2++) ca.setXYZ(i2, ca.getX(i2) * SHd[i2], ca.getY(i2) * SHd[i2], ca.getZ(i2) * SHd[i2]); ca.needsUpdate = true; m.receiveShadow = false; } }      /* @@SOLVED_HEAD@@ the lids' traced shade on the eyeball (corner_occlusion); the page's own shadow off, so it is not laid twice */
     pa.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); g.userData.solved = true; }); }
 """ % (MARK, json.dumps(J)))
     b = "eyeMeshes.forEach(function (m, k) { m.geometry = M.eyeGeos[k]; });"
@@ -249,4 +273,4 @@ function solvedEyes() {""")
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    main(*[a_ for a_ in sys.argv[1:] if not a_.startswith('--')][:3])
