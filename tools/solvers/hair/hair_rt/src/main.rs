@@ -34,6 +34,7 @@ struct Scene {
     seg_a: Vec<u32>,
     seg_strand: Vec<u32>,
     cstart: Vec<u32>,
+    nbr: Vec<u32>,
     tb: Bvh,
     sb: Bvh,
     sun_dir: V3,
@@ -113,6 +114,7 @@ impl Scene {
         let l = &js["light"];
         let h = &js["hair"];
         Scene {
+            nbr: f.get("crv_nbr").and_then(|v| v.as_str()).map(|n| read_u32(dir, n)).unwrap_or_default(),
             tv, tf, tc, cp, csig, crad, seg_a, seg_strand, cstart: cs.clone(), tb, sb,
             sun_dir: jv(&l["sun_dir"]).norm(),
             sun_rad: jv(&l["sun_radiance"]),
@@ -237,15 +239,58 @@ impl Scene {
         self.intersect(o, d, skip, 1e9, true).is_some()
     }
 
+    /// the segment and its parameter at position s (0 root .. 1 tip) along strand st
+    fn at(&self, st: u32, s: f64) -> (u32, f64) {
+        let a0 = self.cstart[st as usize] as f64;
+        let n = self.cstart[st as usize + 1] as f64 - a0;
+        let u = (s.clamp(0.0, 1.0) * (n - 1.0)).min(n - 1.0 - 1e-9);
+        let k = u.floor();
+        ((a0 + k) as u32 - st, u - k)
+    }
+
+    /// light leaving fibre segment i at tpar, offset h, toward wo: (the sun directly, the rest bounced). The shifted
+    /// partners of the gradient-domain denoiser call this at another (strand, s) with the same h, wo and random numbers.
+    fn shade_fibre(&self, i: u32, tpar: f64, h: f64, wo: V3, rng: &mut Rng, max_depth: usize) -> (V3, V3) {
+        let ia = self.seg_a[i as usize] as usize;
+        let (pa, pb) = (self.cp[ia], self.cp[ia + 1]);
+        let x = (pb - pa).norm();
+        let z = (wo - x * wo.dot(x)).norm();
+        let y = z.cross(x);
+        let sig = self.csig[ia] * (1.0 - tpar) + self.csig[ia + 1] * tpar;
+        let hr = Hair::new(h, self.eta, sig, self.beta_m, self.beta_n, self.alpha);
+        let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
+        let axis = pa + (pb - pa) * tpar;
+        let wol = loc(wo);
+        let omega = 2.0 * PI * (1.0 - self.sun_cos);
+        let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
+        let mut direct = v3(0.0, 0.0, 0.0);
+        if !self.occluded(axis, wl, Some(i)) {
+            direct = hr.f(wol, loc(wl)).mul(self.sun_rad) * omega;
+        }
+        let (wil, f, pdf) = hr.sample(wol, [rng.f(), rng.f(), rng.f(), rng.f()]);
+        if !(pdf > 0.0) || !pdf.is_finite() {
+            return (direct, v3(0.0, 0.0, 0.0));
+        }
+        let beta = f / pdf;
+        let d = (x * wil.x + y * wil.y + z * wil.z).norm();
+        let (li, _) = self.path(axis, d, Some(i), 1, rng, max_depth);
+        let ind = beta.mul(li);
+        if ind.x.is_finite() && ind.y.is_finite() && ind.z.is_finite() { (direct, ind) } else { (direct, v3(0.0, 0.0, 0.0)) }
+    }
+
     /// the path's radiance, and when the camera ray hits a fibre: (strand, position along it 0..1, the radiance
     /// before the first bounce: the direct sun at the primary hit) so the bounced remainder can be denoised along strands
-    fn radiance(&self, mut o: V3, mut d: V3, rng: &mut Rng, max_depth: usize) -> (V3, Option<(u32, f32, V3)>) {
+    fn radiance(&self, o: V3, d: V3, rng: &mut Rng, max_depth: usize) -> (V3, Option<(u32, f32, V3)>) {
+        self.path(o, d, None, 0, rng, max_depth)
+    }
+
+    fn path(&self, mut o: V3, mut d: V3, skip0: Option<u32>, depth0: usize, rng: &mut Rng, max_depth: usize) -> (V3, Option<(u32, f32, V3)>) {
         let mut rec: Option<(u32, f32, V3)> = None;
         let mut l = v3(0.0, 0.0, 0.0);
         let mut beta = v3(1.0, 1.0, 1.0);
-        let mut skip: Option<u32> = None;
+        let mut skip: Option<u32> = skip0;
         let omega = 2.0 * PI * (1.0 - self.sun_cos);
-        for depth in 0..max_depth {
+        for depth in depth0..max_depth {
             let hit = self.intersect(o, d, skip, 1e9, false);
             match hit {
                 None => {
@@ -385,7 +430,8 @@ fn main() {
     let depth = js["max_depth"].as_u64().unwrap() as usize;
     let seed = js["seed"].as_u64().unwrap_or(1);
     let t0 = std::time::Instant::now();
-    let records = js["records"].as_bool().unwrap_or(false);
+    let grad = js["gradient"].as_bool().unwrap_or(false);
+    let records = js["records"].as_bool().unwrap_or(false) || grad;
     let rows: Vec<(Vec<f32>, Vec<f32>, Vec<u8>)> = (0..h)
         .into_par_iter()
         .map(|j| {
@@ -400,6 +446,63 @@ fn main() {
                     let sx = bx[0] + (bx[1] - bx[0]) * ((i as f64 + rng.f()) / w as f64);
                     let sz = bx[3] - (bx[3] - bx[2]) * ((j as f64 + rng.f()) / h as f64);
                     let o = right * sx + up * sz - fwd * 2000.0;
+                    if grad {
+                        // the camera ray; on a fibre, the base sample and its two shifted partners share random numbers
+                        match sc.intersect(o, fwd, None, 1e9, false) {
+                            Some((_, Hit::Seg(si))) => {
+                                if let Some((_, q, tpar)) = sc.seg_geom(si, o, fwd) {
+                                    let ia = sc.seg_a[si as usize] as usize;
+                                    let x = (sc.cp[ia + 1] - sc.cp[ia]).norm();
+                                    let wo = -fwd;
+                                    let z = (wo - x * wo.dot(x)).norm();
+                                    let y = z.cross(x);
+                                    let st = sc.seg_strand[si as usize];
+                                    let hh = (q.dot(y) / sc.crad[st as usize]).clamp(-0.999, 0.999);
+                                    let a0 = sc.cstart[st as usize];
+                                    let n = (sc.cstart[st as usize + 1] - a0) as f64;
+                                    let sp = ((ia as f64 - a0 as f64) + tpar) / (n - 1.0);
+                                    let r0 = rng.clone();
+                                    let (dl, il) = sc.shade_fibre(si, tpar, hh, wo, &mut rng, depth);
+                                    acc += dl + il;
+                                    dacc += dl;
+                                    // shift along the strand by one node
+                                    let ds = 1.0 / (n - 1.0);
+                                    let (s2, t2) = sc.at(st, (sp + ds).min(1.0));
+                                    let mut r1 = r0.clone();
+                                    let (_, i1) = sc.shade_fibre(s2, t2, hh, wo, &mut r1, depth);
+                                    // shift to the neighbour strand across the lock (same s)
+                                    let nb = if sc.nbr.is_empty() { u32::MAX } else { sc.nbr[st as usize] };
+                                    let i2 = if nb != u32::MAX {
+                                        let (s3, t3) = sc.at(nb, sp);
+                                        let mut r2 = r0.clone();
+                                        sc.shade_fibre(s3, t3, hh, wo, &mut r2, depth).1
+                                    } else {
+                                        v3(0.0, 0.0, 0.0)
+                                    };
+                                    let px = (j * w + i) as u32;
+                                    let ok: u32 = if sp + ds <= 1.0 { 1 } else { 0 } | if nb != u32::MAX { 2 } else { 0 };
+                                    for v in [px.to_le_bytes(), st.to_le_bytes(), (sp as f32).to_le_bytes(), ok.to_le_bytes()] {
+                                        recs.extend_from_slice(&v);
+                                    }
+                                    for v in [il, i1 - il, i2 - il] {
+                                        for c in [v.x, v.y, v.z] {
+                                            recs.extend_from_slice(&(c as f32).to_le_bytes());
+                                        }
+                                    }
+                                    continue;
+                                }
+                                let (lr, _) = sc.radiance(o, fwd, &mut rng, depth);
+                                acc += lr;
+                                dacc += lr;
+                            }
+                            _ => {
+                                let (lr, _) = sc.radiance(o, fwd, &mut rng, depth);
+                                acc += lr;
+                                dacc += lr;
+                            }
+                        }
+                        continue;
+                    }
                     let (lr, rec) = sc.radiance(o, fwd, &mut rng, depth);
                     acc += lr;
                     match rec {

@@ -79,12 +79,59 @@ def denoise(out, tag, w, h, spp, guide, modes):
     return (direct + ind).reshape(h, w, 3), secs, len(rec)
 
 
+ALPHA = 0.2         # SOURCED: the primal's weight in the L2 screened Poisson reconstruction (Kettunen et al. 2015,
+                    # "Gradient-domain path tracing", alpha 0.2): energy alpha^2 |u - primal|^2 + |grad u - g|^2
+
+
+def poisson_strands(out, tag, w, h, spp, nstrand, nbr, M=64):
+    """Gradient-domain reconstruction in strand space: unknowns at each (strand, node), the base samples as the screened
+    primal, the paired differences along the strand and to the neighbour strand as the gradients (Hodge projection: the
+    curl of the sampled gradient field, which true radiance does not have, is what the solve throws away)."""
+    dt = np.dtype([('px', '<u4'), ('st', '<u4'), ('s', '<f4'), ('ok', '<u4'), ('b', '<f4', 3), ('ds', '<f4', 3), ('dc', '<f4', 3)])
+    rec = np.fromfile(os.path.join(out, tag + '.rec'), dtype=dt)
+    direct = np.fromfile(os.path.join(out, tag + '.direct.f32'), np.float32).reshape(-1, 3).astype(float)
+    t = time.time()
+    st = rec['st'].astype(np.int64); jn = np.clip(np.round(rec['s'] * (M - 1)).astype(np.int64), 0, M - 1)
+    b = st * M + jn; U = nstrand * M
+    fin = lambda x: np.where(np.isfinite(x), x, 0.0)  # noqa: E731
+    base, ds, dc = fin(rec['b'].astype(float)), fin(rec['ds'].astype(float)), fin(rec['dc'].astype(float))
+    nb_ = np.bincount(b, minlength=U).astype(float)
+    mean = np.stack([np.bincount(b, weights=base[:, c], minlength=U) for c in range(3)], 1) / np.maximum(nb_, 1)[:, None]
+    rows, cols, wts, gs = [], [], [], []
+    oka = (rec['ok'] & 1) > 0
+    a_from, a_to = b[oka], (b + 1)[oka]
+    okc = ((rec['ok'] & 2) > 0) & (nbr[st] != 0xFFFFFFFF)
+    c_from, c_to = b[okc], nbr[st[okc]].astype(np.int64) * M + jn[okc]
+    edges_from = np.concatenate([a_from, c_from]); edges_to = np.concatenate([a_to, c_to])
+    g = np.concatenate([ds[oka], dc[okc]])
+    # aggregate duplicate edges: weight = count, target = mean
+    key = edges_from * U + edges_to
+    uk, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
+    ef, et = uk // U, uk % U
+    gm = np.stack([np.bincount(inv, weights=g[:, c]) for c in range(3)], 1) / cnt[:, None]
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as sla
+    ne = len(uk)
+    B = sp.csr_matrix((np.concatenate([-np.ones(ne), np.ones(ne)]), (np.concatenate([np.arange(ne)] * 2), np.concatenate([ef, et]))), shape=(ne, U))
+    Wd = sp.diags(cnt.astype(float))
+    A = (B.T @ Wd @ B + sp.diags(ALPHA ** 2 * nb_ + 1e-6)).tocsr()
+    pre = sp.diags(1.0 / A.diagonal())
+    u = np.zeros((U, 3))
+    for c in range(3):
+        rhs = B.T @ (cnt * gm[:, c]) + ALPHA ** 2 * nb_ * mean[:, c]
+        u[:, c], _ = sla.cg(A, rhs, x0=mean[:, c], M=pre, rtol=1e-6, maxiter=2000)
+    ind = np.stack([np.bincount(rec['px'], weights=u[b, c], minlength=w * h) for c in range(3)], 1) / spp
+    secs = time.time() - t
+    return (direct + ind).reshape(h, w, 3), secs, dict(records=len(rec), edges=int(ne), along=int(oka.sum()), across=int(okc.sum()))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('sdir'); ap.add_argument('out')
     ap.add_argument('--view', default='back'); ap.add_argument('--size', type=int, default=200)
     ap.add_argument('--spp', type=int, default=64); ap.add_argument('--ref-spp', type=int, default=1024)
     ap.add_argument('--modes', type=int, default=12); ap.add_argument('--exposure', type=float, default=0.9)
+    ap.add_argument('--gradient-spp', type=int, default=0, help='also the gradient-domain (Hodge-cut) denoiser at this spp')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     subprocess.run(['cargo', 'build', '--release', '-q'], cwd=RT, check=True)
@@ -110,6 +157,14 @@ def main():
     N = np.fromfile(os.path.join(a.out, 'noisy.rgb.f32'), np.float32).reshape(h, w, 3).astype(float)
     D, rep['denoise_seconds'], rep['records'] = denoise(a.out, 'noisy', w, h, a.spp, guide, a.modes)
     rep['denoise_seconds'] = round(rep['denoise_seconds'], 1)
+    imgs = [('noisy', N), ('denoised', D)]
+    if a.gradient_spp:
+        nbr = np.fromfile(os.path.join(a.sdir, 'crv_nbr.u32'), np.uint32)
+        jg = dict(js); jg['files'] = dict(js['files'], crv_nbr='crv_nbr.u32')
+        rep['gradient_seconds'] = round(render(a.sdir, a.out, jg, dict(tag='grad', spp=a.gradient_spp, seed=7, gradient=True)), 1)
+        Gd, rep['poisson_seconds'], rep['gradient_records'] = poisson_strands(a.out, 'grad', w, h, a.gradient_spp, len(guide), nbr)
+        rep['poisson_seconds'] = round(rep['poisson_seconds'], 1)
+        imgs.append(('gradient', Gd))
     # regions: hair pixels (where the reference differs from the background) split by height thirds of the hair
     bg = np.median(R[:5, :5].reshape(-1, 3), 0)
     hair = np.abs(R - bg).sum(2) > 0.02
@@ -117,7 +172,7 @@ def main():
     z0, z1 = rows.min(), rows.max()
     regions = dict(roots=(z0, z0 + (z1 - z0) // 5), mid=((z1 - z0) * 2 // 5 + z0, (z1 - z0) * 3 // 5 + z0), ends=(z0 + (z1 - z0) * 4 // 5, z1))
     e = lambda X: X * a.exposure  # noqa: E731
-    for name, img in (('noisy', N), ('denoised', D)):
+    for name, img in imgs:
         r = {}
         for rn, (r0, r1) in list(regions.items()) + [('all', (z0, z1))]:
             m = hair.copy(); m[:r0] = False; m[r1:] = False
@@ -128,7 +183,7 @@ def main():
     sp2 = iu.spec_from_file_location('hbr', os.path.join(HERE, 'blonde_render.py')); m2 = iu.module_from_spec(sp2); sp2.loader.exec_module(m2)
     import render as RD
     from PIL import Image
-    ims = [(RD.to_srgb(m2.shoulder(a.exposure * x, 70.0, 82.0)) * 255).clip(0, 255).astype(np.uint8) for x in (N, D, R)]
+    ims = [(RD.to_srgb(m2.shoulder(a.exposure * x, 70.0, 82.0)) * 255).clip(0, 255).astype(np.uint8) for x in [i for _, i in imgs] + [R]]
     Image.fromarray(np.concatenate(ims, 1)).save(os.path.join(a.out, 'noisy-denoised-ref.png'))
     json.dump(rep, open(os.path.join(a.out, 'report.json'), 'w'), indent=1)
     print(json.dumps(rep, indent=1))

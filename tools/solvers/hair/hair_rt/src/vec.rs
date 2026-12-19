@@ -93,6 +93,7 @@ impl Index<usize> for V3 {
 }
 
 /// PCG32 (O'Neill 2014)
+#[derive(Clone)]
 pub struct Rng {
     state: u64,
     inc: u64,
