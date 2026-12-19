@@ -6,6 +6,12 @@ committing. Render all 8 facings and a few walk frames (columns 2, 4 and 6), and
 area you changed. One good front view proves nothing: most problems show up in the 3/4 and
 profile rows.
 
+## Reference form is confirmation, never a baseline
+
+For every project (clothes, hair, faces, bodies): build from the material, the pattern and the physics. A reference
+photo, outline or creator asset is measured and compared only after the build, as its check. If the material is
+correct, the form will follow; where the check disagrees, find the cause in the material, not in the shape.
+
 ## Start every project and thread with the solvers and gauges index
 
 Before any build, read `tools/INDEX.md`. Find your kind of project in its decision guide, take the solvers and gauges
@@ -72,10 +78,13 @@ Build a new hairstyle as a style file in `tools/hair/pipeline/styles/` and run i
 (README there). Put the style's numbers in its file with a flag and a source, never in a tool's constants: the tools
 keep their defaults, so one style's change cannot move another's.
 
-## Hair grooms: the Face Creator's lines are the ground truth
+## Hair grooms: the Face Creator's lines are the check, not the baseline
 
-Build and check every groom (`tools/hair/`) against the creator's own hairstyle, not against a look
-or a measurement alone.
+John's rule (2026-12-19): reference form confirms a result after the fact and is never a baseline. If the material
+is right (roots, growth field, rods, cloth's rest lengths and stiffness), the form follows. So build every groom
+(`tools/hair/`) from the hair's own structure and physics, then check it against the creator's hairstyle, not
+against a look or a measurement alone. A gap in that check points to a fault in the material or the operators;
+fix it there, never by combing hair onto the creator's outline.
 
 1. Export the creator's style and head: `node tools/render-queue/rq_hair_export.cjs face-creator.html DIR <style>`
    (working copy in `hair-stress/code`). It writes `DIR/<style>.json.gz` (the cap grid and the strand clumps) and
