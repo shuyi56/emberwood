@@ -383,7 +383,12 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 let mut cl = vec![];
                 for di in [nt - 1, 0, 1] {
                     let ii = (i0 + di) % nt;
-                    for kk in 0..nl { if (kk as i64 - k0 as i64).abs() > 3 && norm(sub(x[q], x[id(kk, ii)])) < reach { cl.push(id(kk, ii)); } }
+                    // two points of one sheet can only face each other across a fold if the sheet between them can turn:
+                    // a turn of leaf gap g takes pi g / 2 of material, so points nearer than that along the column are
+                    // neighbours, not leaves. (With a fixed 3-row window, the lids' short columns, 0.05 mm a row, met
+                    // their own neighbours 4 rows on at 0.2 mm and were pushed into a 1 mm bulge.)
+                    let msep = (3.0f64).max((std::f64::consts::PI * gap / 2.0 / hcol[ii]).ceil() + 1.0) as i64;
+                    for kk in 0..nl { if (kk as i64 - k0 as i64).abs() > msep && norm(sub(x[q], x[id(kk, ii)])) < reach { cl.push(id(kk, ii)); } }
                 }
                 cand[q] = cl;
             }
