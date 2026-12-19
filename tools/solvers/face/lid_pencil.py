@@ -90,3 +90,40 @@ def blink(G, wet, en, ex, c, r, bs):
     for b in bs:
         a2 = al.copy(); a2[up] += (aL - aU) * b * wt; out.append(P.point(a2, s, rho))
     return P, up, out
+
+
+ROLL_DEPTH = 2.5      # mm (E): a column's fold is rolled only where its pocket (the crease down to the roll's lowest point) is at least this deep; toward the corners the pocket flattens onto the plate and the skin solve takes it
+
+
+def roll(col, u, j, W0, M1, c, r, w=1.0):
+    """The fold of one column of the upper lid in a pose, as a rolling diaphragm on the pencil's motion.
+
+    col (m, 3): the open eye's curve of the column from its crease row on (the crease, the turn, the fold's underside
+    back down, the roll at the show line, the front). u: the lid's upward direction on the ball at the crease. j, W0, M1,
+    c, r, w: the band's carry (carry_points) and its fade at the corners.
+    Facts: skin, orbicularis and tarsus are one unit up to the crease (PMC4536062), so the pretarsal skin and the crease
+    ride with the band; the fold's underside, its roll and front are held by the septum, the fat and the brow and do
+    not move; skin keeps its length (Bergou 2006). So the crease is a rolling loop between a moving layer and a still
+    one ("a rolling action rather than a sliding one", Machine Design): the skin just past the loop passes round it onto
+    the moving layer, which grows on the ball beyond the carried crease, and the loop goes down at half the band's
+    speed. e, the skin passed round, is found where the grown layer's end meets the still underside's point at the same
+    arc length (one bisection). Returns (curve, e, short): short is the skin the band asked for past the pocket (mm)."""
+    c = np.asarray(c, float); Pc = col[0]; rc = np.linalg.norm(Pc - c); qh = (Pc - c) / rc
+    sig = np.r_[0, np.cumsum(np.linalg.norm(np.diff(col, axis=0), axis=1))]; kb = int(np.argmin((col - Pc) @ u)); Lav = sig[kb]
+    jj = np.array([j])
+    def grown(x):
+        x = np.atleast_1d(x); X = c + rc * (np.cos(x / rc)[:, None] * qh + np.sin(x / rc)[:, None] * u)
+        return X + w * (carry_points(X, np.repeat(jj, len(x)), W0, M1, c, r) - X)
+    U = lambda x: np.array([np.interp(x, sig, col[:, k]) for k in range(3)])
+    f = lambda e: float((grown(e)[0] - U(e)) @ u)
+    if f(0.0) >= 0: e = 0.0      # (the crease not going down: nothing rolls)
+    elif f(Lav) < 0: e = Lav
+    else:
+        lo_, hi_ = 0.0, Lav
+        for _ in range(40):
+            mid = 0.5 * (lo_ + hi_); lo_, hi_ = (mid, hi_) if f(mid) < 0 else (lo_, mid)
+        e = 0.5 * (lo_ + hi_)
+    out = col.copy(); m = sig <= e
+    if m.any(): out[m] = grown(sig[m])
+    short = max(-f(Lav), 0.0) if e >= Lav else 0.0
+    return out, e, short

@@ -23,6 +23,7 @@ from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
+PENCIL_ROLL = 1      # --pencil: 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
@@ -165,7 +166,7 @@ def solve_skin_pencil(sc, frames, out):
     import lid_pencil as LP
     V = sc['V']; c = sc['c']; r = float(frames[0]['r']); lt = sc['lid_tag']; n_ = lt['nth']; cr = np.array(lt['crease'])
     idx = np.flatnonzero(np.linalg.norm(V - c, axis=1) < 24.0); g = sc['gi'][idx] - lt['i0']; gr, gc = g // n_, g % n_; ing = (g >= 0) & (gr <= cr.max() + 40)
-    loc = -np.ones(int(sc['gi'].max()) + 1, int); loc[sc['gi']] = np.arange(len(sc['gi'])); nrow = int(cr.max()) + 1
+    loc = -np.ones(int(sc['gi'].max()) + 1, int); loc[sc['gi']] = np.arange(len(sc['gi'])); nrow = (lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else int(cr.max()) + 1
     G = sc['V'][loc[lt['i0'] + np.arange(nrow)[:, None] * n_ + np.arange(n_)[None]]]
     bs = [f['b'] for f in frames]; P, up, Ms = LP.blink(G, lt['wet'], lt['en'], lt['ex'], c, r, bs); isup = np.zeros(n_, bool); isup[up] = True
     W0_ = G[lt['wet']]; sa = np.zeros(n_); seg_ = np.linalg.norm(np.diff(W0_[up], axis=0), axis=1); sa[up] = np.r_[0, np.cumsum(seg_)]; dca = np.minimum(sa, sa[up].max() - sa)
@@ -173,10 +174,25 @@ def solve_skin_pencil(sc, frames, out):
     carry_w = lambda X, j, M1: X + wcol[j][:, None] * (LP.carry_points(X, j, W0_, M1, c, r) - X)
     band = ing & (gr <= cr[np.clip(gc, 0, n_ - 1)])      # (the band: the sleeve and the lid from the fornix to the crease, every column)
     pin = band.copy(); fix = ~pin & (np.linalg.norm(V[idx] - c, axis=1) > 21.0)
+    rolled = {}      # (column: its rows past the crease, placed by the rolling fold, lid_pencil.roll, per pose)
+    if PENCIL_ROLL and lt.get('pocket'):
+        R1 = nrow; tng = lambda a, b: (lambda a_, t: (t - (t @ a_) * a_) / np.linalg.norm(t - (t @ a_) * a_))((a - c) / np.linalg.norm(a - c), b - a)
+        short = np.zeros(n_); es = np.zeros((len(Ms), n_))
+        for j in up:
+            k = int(cr[j]); col = G[k:R1, j]; u_ = tng(G[k - 3, j], G[k, j]); Pc = col[0]
+            if wcol[j] <= 0 or -float(np.min((col - Pc) @ u_)) < LP.ROLL_DEPTH: continue
+            rolled[j] = []
+            for q, M1 in enumerate(Ms):
+                X, es[q, j], sh = LP.roll(col, u_, j, W0_, M1, c, r, wcol[j]); rolled[j].append(X); short[j] = max(short[j], sh)
+        rr_ = ing & np.isin(gc, list(rolled)) & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < R1); pin |= rr_; fix &= ~rr_
+        print('pencil roll: the fold rolled in %d columns; skin passed round the crease at shut %.2f mm median, %.2f most; the pocket runs short in %d columns by up to %.2f mm' % (len(rolled), float(np.median(es[-1, list(rolled)])), float(es[-1].max()), int((short > 0).sum()), float(short.max())))
     poses = []
     for k, M1 in enumerate(Ms):
-        T = V[idx][pin].copy(); m = isup[gc[pin]]
-        T[m] = carry_w(V[idx][pin][m], gc[pin][m], M1); poses.append(dict(pinned=T.tolist()))
+        T = V[idx][pin].copy(); m = isup[gc[pin]] & (gr[pin] <= cr[np.clip(gc[pin], 0, n_ - 1)])
+        T[m] = carry_w(V[idx][pin][m], gc[pin][m], M1)
+        for i_, (r_, c_) in enumerate(zip(gr[pin], gc[pin])):
+            if c_ in rolled and r_ > cr[c_]: T[i_] = rolled[c_][k][r_ - cr[c_]]
+        poses.append(dict(pinned=T.tolist()))
     print('pencil: %d points of the band held to it (%d on the upper lid), %d free, %d still' % (int(pin.sum()), int((pin & isup[np.clip(gc, 0, n_ - 1)]).sum()), int((~pin & ~fix).sum()), int(fix.sum())))
     re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
     fold = ing & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else np.zeros(len(idx), bool)

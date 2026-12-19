@@ -842,6 +842,18 @@ the ball, swung 12 times its spacing), the lashes carried with the margin, the f
 plates, 94 % before the fold). Left: the fold's top edge still stands as a lip over the turned band, and the hidden
 lining tears at the inner corner (rows 0 and 1, columns 90 to 94).
 
+The fold on the pencil (`lid_pencil.roll`, `PENCIL_ROLL = 1`, on by default with `--pencil`): each column's skin past
+the crease is a rolling diaphragm between the moving band and the still fold (underside, roll and front held by the
+septum and the brow). The skin just past the crease passes round it onto the band, which grows on the ball beyond the
+carried crease; the amount e is found where the grown band's end meets the still underside at the same arc length
+(one bisection a column, about half the crease's travel, the rolling diaphragm's rule). Measured first on the Warden:
+the crease travels up to 10.8 mm at shut, the pocket is 5.7 to 7.7 mm deep across the lid, so it holds in 94 of 95
+columns. Rolled in 86 columns (pocket at least `ROLL_DEPTH` 2.5 mm deep): e 4.55 mm median, 6.12 most, short nowhere.
+At shut the free skin's stretch is 0.2 % at the 90th percentile (2.0 % with the fold left to the solve), and the lip is
+gone: the lid is one smooth dome with the crease as a groove round its top (rejection 792). Left: a notch where the
+groove meets the medial corner, the inner-corner lining, and the share of free edges over 50 % rose from 1.0 to 2.0 %
+(at the corners, where rolled columns meet the solved ones).
+
 ### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
 
     python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
