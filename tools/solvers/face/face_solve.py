@@ -120,7 +120,7 @@ def weights(V, F, cs, pr, cache):
         box = (np.abs(X - c[0]) < 2.0 * LID_A) & (np.abs(Y - c[1]) < 2.0 * LID_B); hole = box & (np.nan_to_num(Z, nan=-999) < c[2] - 1.0) & (np.abs(Y - c[1]) < LID_B)
         out_ = np.sign(c[0]) * (X[hole] - c[0]); hm, hl = -out_.min(), out_.max(); dist = distance_transform_edt(~hole) * st      # (the opening's half widths, toward the nose and toward the ear)
         med = np.sign(c[0]) * (X - c[0]) < 0; tars = np.where(Y > c[1], pr['tarsUp'], pr['tarsDown']) * np.sqrt(np.clip(1 - ((X - c[0]) / np.where(med, hm, hl + 1.0)) ** 2, np.where(med, 0.0, 0.06), 1))      # (medially the plates end at the lacrimal lake: nothing past the opening's inner end is held)
-        if pr.get('canthHold', 0) > 0: tars = np.where(med, np.maximum(tars, pr['canthHold']), tars)      # (EXPERIMENTAL: the lids do not end where the tarsal plates do. Their lacrimal part runs on to the canthus, carried by the medial canthal tendon, whose superficial band is about 2.4 mm wide (Medial palpebral ligament, Wikipedia, citing a morphometric study) and splits to both lids. With no hold there the 10 mm blend smoothed the lower lid's inner 4 mm away: at 30 and 60 degrees below the corner the eye build stood 2 to 4 mm proud and the solve returned it to the rest head, the band John drew round the corner, 2026-12-18)
+        if pr.get('canthHold', 0) > 0: tars = np.where(med, (tars ** 4 + pr['canthHold'] ** 4) ** 0.25, tars)      # (a smooth maximum: a hard one left a corner in the hold where the plate's taper met the band)      # (EXPERIMENTAL: the lids do not end where the tarsal plates do. Their lacrimal part runs on to the canthus, carried by the medial canthal tendon, whose superficial band is about 2.4 mm wide (Medial palpebral ligament, Wikipedia, citing a morphometric study) and splits to both lids. With no hold there the 10 mm blend smoothed the lower lid's inner 4 mm away: at 30 and 60 degrees below the corner the eye build stood 2 to 4 mm proud and the solve returned it to the rest head, the band John drew round the corner, 2026-12-18)
         lidg = np.maximum(lidg, box * (1 - _s(tars, tars + pr['lidFade'], dist)))
     zf = RGI((ys, xs), np.nan_to_num(Z, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')(V[:, [1, 0]]); front = np.abs(V[:, 2] - zf) < 2.0
     lid = RGI((ys, xs), lidg, bounds_error=False, fill_value=0.0)(V[:, [1, 0]]) * front
@@ -239,6 +239,19 @@ def main(a):
     T['laplacian'] = round(time.time() - t0, 1); t0 = time.time()
     pr.setdefault('canthus', canthus(Ve, F, cs, cache)); pr['canthusNorm'] = CANTHUS_NORM
     lid, hol = weights(Ve, F, cs, pr, cache); lid[hidden(Ve, F, cs, cache)] = 1.0      # stage 3: targets and the one solve
+    if pr.get('tagHold', 0) > 0:      # (EXPERIMENTAL: the eye build's own lid edge, band and lining are held by their tags, not found again in a height map. The height map's eye opening ends where the lining begins, about 5 mm short of the canthus, so the hold stopped there and the solve moved the inner corner's lid edge by up to 3.9 mm, the corner's floor with it: the kink it put back on the lower lid (19 to 46 degrees) and the lining's creases. John 2026-12-18: find the root cause)
+        def _find(o, k_):
+            if isinstance(o, dict):
+                if k_ in o: return o[k_]
+                o = list(o.values())
+            if isinstance(o, list):
+                for v_ in o:
+                    r_ = _find(v_, k_)
+                    if r_ is not None: return r_
+        E_ = json.load(open(eyes)) if not eyes.endswith('.gz') else fast.load(eyes); nb_ = 0
+        for t_ in (_find(E_, 'conj_tag') or []): lid[t_['i0']:t_['i0'] + t_['n']] = 1.0; nb_ += t_['n']
+        for t_ in (_find(E_, 'lid_tag') or []): m_ = (t_['lash'] + 1 + int(pr['tagHold'])) * t_['nth']; lid[t_['i0']:t_['i0'] + m_] = 1.0; nb_ += m_
+        print('tag hold: %d points held by the eye build\'s tags' % nb_)
     from scipy.interpolate import RegularGridInterpolator as RGI
     xs, ys, Zr = FF.heightmap(Vr, Fr, cs, step=0.5, cache=cache); H = Ve.copy(); H[:, 2] = RGI((ys, xs), np.nan_to_num(Zr, nan=-1e9), bounds_error=False, fill_value=-1e9)(Ve[:, [1, 0]])      # (the hollow's target: the rest head's depth seen from the front, at the same place; on a steep wall the rest surface nearest a point is not under it)
     h = pr['hollow'] * hol[:, None] * (H[:, 2] > -1e8)[:, None]; X = Vg * (1 - h) + H * h
