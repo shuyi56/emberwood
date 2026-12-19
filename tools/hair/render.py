@@ -62,6 +62,11 @@ def unit(v):
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 
+PART = None     # a part line (part_line.py's part.json): set it and children take their side from it, not from their
+                # nearest guide, and blend only guides on their own side (a nearest-guide side drew the part as the
+                # boundary of the left and right guides' cells: a sawtooth)
+
+
 def grow_children(F, Gm, n, seed=5):
     """Children: roots spread by the scalp's density; each path the root-space blend of its three nearest guides,
     gathered toward its nearest guide along the length (clumping), its length its nearest guide's within a 10% cut
@@ -94,6 +99,17 @@ def grow_children(F, Gm, n, seed=5):
         if 'clump' in Gm and Gm['clump'].max() > 0:      # the wave locks: a child blended across two waves' phases
             gl = gl * 1000 + Gm['clump'].astype(int)    # would hang half as wavy, so it blends within its own
         cl = gl[cKDTree(R).query(root)[1]]
+    if PART is not None:
+        import part_line as PLN
+        gside = np.where(PLN.side(PART, R * SF.HH_MM) != 0, np.sign(PLN.sides(Gm)[1]), 0).astype(int)  # a guide: the side it falls to
+        cside = PLN.side(PART, root * SF.HH_MM)                                                  # a child: the side its root is on
+        gl2, cl2 = gl * 3 + (gside + 1), cl * 3 + (cside + 1)
+        have = set(np.unique(gl2).tolist())
+        miss = np.array([c not in have for c in cl2])
+        cl2[miss] = cl[miss] * 3 + 1                    # no guide of that lock on that side: the lock's unsided guides
+        miss = np.array([c not in have for c in cl2])
+        cl2[miss] = gl2[cKDTree(R).query(root[miss])[1]] if miss.any() else cl2[miss]
+        gl, cl = gl2, cl2
     d = np.zeros((n, 3)); nb = np.zeros((n, 3), int)
     for g in np.unique(gl):
         gi = np.where(gl == g)[0]; ci = np.where(cl == g)[0]

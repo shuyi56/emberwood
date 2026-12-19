@@ -1,7 +1,22 @@
 """Write a hair_rt scene (tools/solvers/hair/hair_rt) for a groom with its blonde colour, render it, tone it.
 
     python3 tools/hair/hair_rt_scene.py HEAD.json.gz GROOM_DIR COLOUR.npz OUT [--views front,side,back,three]
-            [--size 375] [--spp 16] [--children 0] [--nodes 64] [--depth 32] [--cache DIR]
+            [--size 375] [--spp 64] [--children 0] [--nodes 64] [--depth 32] [--cache DIR]
+            [--denoise modes|light|none] [--no-trans] [--reference]
+
+The renderer's rule (the lessons of the hair_rt study, tools/solvers/hair/hair_rt/README.md): compute exactly every
+part of the light whose structure is known and sample only the rest (the Rao-Blackwell theorem: replacing a sampled
+quantity by its expectation never adds variance). So by default:
+- the sun reaches the head and body through the hair as forward transmittance from a deep opacity grid (a cached
+  stage, hair_rt_light_features.py --trans), not through rare bright chains of fibre bounces (they made the specks);
+  between fibres it stays a traced blocked-or-clear test (the grid there lost the backscatter or counted it twice);
+- the bounced light on the hair is fitted along each strand (hair_rt_denoise.denoise: 12 cosine modes per guide lock,
+  one gain per strand), and the direct sun stays per pixel. --denoise light groups by light state instead (optical
+  depth to the sun and sky, density, colour, position: hair_rt_light_groups.py), better (back view dE 2.91 against
+  3.16) but about 90 s a view;
+- 64 samples plus the fit beats 256 brute force at a quarter of the time (back view: 99 s + 44 s against 470 s);
+- --reference renders the check image: --spp samples, the same transmittance, no fit. A brute-force image without
+  the transmittance is not a reference any more: it still holds the specks the transmittance removes.
 
 The hair: every hair as its own fibre by default (--children 0 means the groom's hair count, render.grow_children's
 children, one hair each), radius HAIR_R_MM. A child stands for its share of the hairs (`hairs`, the front boosted
@@ -103,6 +118,10 @@ def build_scene(head, gdir, colour, cache, children, nodes):
     RD.HEAD_CLOUD = SF.load_head(head); surf = SF.Surface(RD.HEAD_CLOUD); F = SF.build(surf); RD.SCALP_F = F
     n = children or int(round(float(Gm['total'])))
     gk = SC.arr_key(Gm['roots'], Gm['X'][:, ::8])
+    pj = os.path.join(gdir, 'part.json')             # the part line (part_line.py): children split by its side
+    RD.PART = json.load(open(pj)) if os.path.exists(pj) else None
+    if RD.PART is not None:
+        gk = (gk, RD.PART['coef_mm'], RD.PART['y_end_mm'], SC.src_key(open(os.path.join(HERE, 'part_line.py')).read()))
     paths, share = SC.cached(cache, 'children', (gk, n, SC.src_key(open(RD.__file__).read())),
                              lambda: RD.grow_children(F, Gm, n), keep=3)
     near = cKDTree(Gm['roots']).query(paths[:, 0])[1]
@@ -136,7 +155,7 @@ def build_scene(head, gdir, colour, cache, children, nodes):
                 guide=np.array(guide, np.uint32))
 
 
-def write(d, sdir, az, size, spp, depth, seed=1):
+def write(d, sdir, az, size, spp, depth, seed=1, trans=True, records=False):
     os.makedirs(sdir, exist_ok=True)
     names = dict(tri_v='tri_v.f32', tri_f='tri_f.u32', tri_c='tri_c.f32', crv_p='crv_p.f32', crv_sig='crv_sig.f32',
                  crv_start='crv_start.u32', crv_r='crv_r.f32')
@@ -155,9 +174,28 @@ def write(d, sdir, az, size, spp, depth, seed=1):
                           h=int(size * (FULL[3] - FULL[2]) / (FULL[1] - FULL[0]))),
               light=dict(sun_dir=list(L / np.linalg.norm(L)), sun_radiance=[SUN_E / om] * 3, sun_half_deg=SUN_HALF_DEG,
                          sky_top=list(SKY_TOP), sky_horizon=list(SKY_HOR), ground=list(GROUND)),
-              hair=dict(eta=ETA, beta_m=BETA_M, beta_n=BETA_N, alpha_deg=ALPHA_DEG))
+              hair=dict(eta=ETA, beta_m=BETA_M, beta_n=BETA_N, alpha_deg=ALPHA_DEG), records=records)
+    tj = os.path.join(sdir, 'hair_tau.json')
+    if trans and os.path.exists(tj):
+        js['hair_tau'] = json.load(open(tj))
     json.dump(js, open(os.path.join(sdir, 'scene.json'), 'w'), indent=1)
     return js
+
+
+def light_denoise(sdir, out, tag, w, h, spp, k=512, pos_mm=40.0):
+    """each record's bounced light: the mean of its k nearest records in light state (hair_rt_light_groups.py; back
+    view dE 2.91 at k 512 and 40 mm, against 3.16 for the lock fit)"""
+    import importlib.util as iu
+    sp = iu.spec_from_file_location('hlg', os.path.join(HERE, 'hair_rt_light_groups.py')); LG = iu.module_from_spec(sp); sp.loader.exec_module(LG)
+    F = np.load(os.path.join(sdir, 'light_feat.npz'))
+    M = F['tau_sun'].shape[1]
+    rec = np.fromfile(os.path.join(out, tag + '.rec'), dtype=np.dtype([('px', '<u4'), ('st', '<u4'), ('s', '<f4'), ('c', '<f4', 3)]))
+    direct = np.fromfile(os.path.join(out, tag + '.direct.f32'), np.float32).reshape(-1, 3).astype(float)
+    st = rec['st'].astype(np.int64); jn = np.clip(np.round(rec['s'] * (M - 1)).astype(np.int64), 0, M - 1)
+    I = np.where(np.isfinite(rec['c']), rec['c'], 0).astype(float)
+    pred = LG.knn_mean(LG.features(F, st, jn, pos_mm), I, k)
+    ind = np.stack([np.bincount(rec['px'], weights=pred[:, c], minlength=w * h) for c in range(3)], 1) / spp
+    return (direct + ind).reshape(h, w, 3)
 
 
 def code_key():
@@ -171,12 +209,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('gdir'); ap.add_argument('colour'); ap.add_argument('out')
     ap.add_argument('--views', default='front,side,back,three'); ap.add_argument('--size', type=int, default=375)
-    ap.add_argument('--spp', type=int, default=16); ap.add_argument('--children', type=int, default=0)
+    ap.add_argument('--spp', type=int, default=64); ap.add_argument('--children', type=int, default=0)
     ap.add_argument('--nodes', type=int, default=64); ap.add_argument('--depth', type=int, default=32)
     ap.add_argument('--exposure', type=float, default=1.7); ap.add_argument('--cache', default=None)
     ap.add_argument('--colour-map', default='recipe', choices=['recipe', 'chiang'])
     ap.add_argument('--natural', default='creator', choices=['creator', 'measured'])
+    ap.add_argument('--denoise', default='modes', choices=['modes', 'light', 'none'])
+    ap.add_argument('--no-trans', action='store_true', help='the sun through the hair onto the body as traced chains (old)')
+    ap.add_argument('--reference', action='store_true', help='a check image: --spp samples, transmittance, no fit')
     a = ap.parse_args()
+    if a.reference:
+        a.denoise = 'none'
     global COLOUR, NATURAL
     COLOUR, NATURAL = a.colour_map, a.natural
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'stages')
@@ -187,7 +230,8 @@ def main():
     exe = os.path.join(RT, 'target/release/hair_rt')
     t = time.time()
     Gm = np.load(os.path.join(a.gdir, 'groom.npz')); C = np.load(a.colour)
-    skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
+    pj = os.path.join(a.gdir, 'part.json')
+    skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), open(pj).read() if os.path.exists(pj) else None, SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
             SC.src_key(open(__file__).read().split('def write')[0]))
     sid = hashlib.sha1(json.dumps(skey, default=str).encode()).hexdigest()[:12]
     sdir = os.path.join(cache, 'hair_rt_scene_' + sid)
@@ -198,9 +242,23 @@ def main():
     else:
         print('scene from cache', flush=True)
     rows, rep = [], {}
+    feat = os.path.join(HERE, 'hair_rt_light_features.py')
+    if not a.no_trans and not os.path.exists(os.path.join(sdir, 'hair_tau.json')):
+        t = time.time()
+        write(None, sdir, 0, a.size, a.spp, a.depth)
+        subprocess.run([sys.executable, feat, sdir, '--trans'], check=True)
+        rep['transmittance_grid_s'] = round(time.time() - t, 1)
+    if a.denoise == 'light':
+        t = time.time()
+        write(None, sdir, 0, a.size, a.spp, a.depth)
+        subprocess.run([sys.executable, feat, sdir], check=True)            # cached on its own key
+        rep['light_features_s'] = round(time.time() - t, 1)
+    dn = iu.spec_from_file_location('hrd', os.path.join(HERE, 'hair_rt_denoise.py')); DN = iu.module_from_spec(dn); dn.loader.exec_module(DN)
+    guide = np.fromfile(os.path.join(sdir, 'crv_guide.u32'), np.uint32)
     for v in a.views.split(','):
         az = VIEWS[v]
-        js = write(None if os.path.exists(os.path.join(sdir, 'crv_p.f32')) else {}, sdir, az, a.size, a.spp, a.depth)
+        js = write(None if os.path.exists(os.path.join(sdir, 'crv_p.f32')) else {}, sdir, az, a.size, a.spp, a.depth,
+                   trans=not a.no_trans, records=a.denoise != 'none')
         vk = hashlib.sha1(json.dumps([sid, js, code_key()]).encode()).hexdigest()[:12]
         raw = os.path.join(cache, 'hair_rt_view_%s' % vk)
         t = time.time()
@@ -208,9 +266,21 @@ def main():
             subprocess.run([exe, sdir, raw], check=True)
         meta = json.load(open(raw + '.json'))
         img = np.fromfile(raw + '.rgb.f32', np.float32).reshape(meta['h'], meta['w'], 3).astype(float)
+        t2 = time.time()
+        dnf = raw + '.dn_%s.f32' % a.denoise                          # the fit is a stage too, keyed on the view
+        if a.denoise != 'none' and os.path.exists(dnf):
+            img = np.fromfile(dnf, np.float32).reshape(meta['h'], meta['w'], 3).astype(float)
+        elif a.denoise != 'none':
+            if a.denoise == 'modes':
+                img, _, _ = DN.denoise(cache, os.path.basename(raw), meta['w'], meta['h'], meta['spp'], guide, 12)
+            else:
+                img = light_denoise(sdir, cache, os.path.basename(raw), meta['w'], meta['h'], meta['spp'])
+            img.astype(np.float32).tofile(dnf)
+        fit_s = round(time.time() - t2, 1)
         out = (RD.to_srgb(m.shoulder(a.exposure * img, 70.0, 82.0)) * 255).clip(0, 255).astype(np.uint8)
         Image.fromarray(out).save(os.path.join(a.out, 'pt-%s.png' % v))
-        rows.append(out); rep[v] = dict(seconds=meta['seconds'], wall=round(time.time() - t, 1), spp=meta['spp'])
+        rows.append(out); rep[v] = dict(seconds=meta['seconds'], wall=round(time.time() - t, 1), spp=meta['spp'],
+                                        denoise=a.denoise, fit_s=fit_s, transmittance='hair_tau' in js)
         print(v, rep[v], flush=True)
     h = min(r.shape[0] for r in rows)
     Image.fromarray(np.concatenate([r[:h] for r in rows], 1)).save(os.path.join(a.out, 'pt-row.png'))
