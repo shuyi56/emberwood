@@ -31,7 +31,11 @@ import stage_cache as SC  # noqa: E402
 RIBBON_MM = 13.5        # MEASURED: the photo's ribbons are 12-15 mm wide (round 1 measure sheet)
 CLUMP_REF_MM = -100.0   # DRAFT: the height (mm from the shoulder) where locks are sorted into ribbons, in the waves
 LEN_BAND_MM = 40.0      # DRAFT: locks in one ribbon differ in length by less than this
-CLUMP_BASE = 0.3        # DRAFT: clumpiness where the set starts (a brushed set already lies in ribbons: the photo)
+CLUMP_BASE = 0.0        # round 11b (John 2026-12-19 "the new waves are wrong"): 0.3 from the set start pulled the body's
+                        # waves into narrow vertical ripples. The body is held in step by the weight below it; only the
+                        # end, where that weight runs out, needs the ribbon to hold it
+END_ZONE_MM = 90.0      # DERIVED: two bending lengths (45 mm, the solve's report) from the tip, where the tip angle climbs
+                        # (round 11 ends sheet: from 44 to 68 deg over the last 50 mm); clumping and fibre noise act here only
 CLUMP_TIP = 0.8         # DRAFT: clumpiness at the tip (the ramp's direction is the source's; the values are not)
 CLUMP_LEAD_MM = 60.0    # DRAFT: clumpiness grows in over this arc above the set start, from 0 on the smooth top
 FIBRE_MM = 0.8          # EXPERIMENTAL: fibre noise half amplitude at the set start, under a tenth of a ribbon
@@ -84,9 +88,9 @@ def clump(X, P, g):
                 C[:, k] += np.interp(grid, fromtip[i][::-1], X[i, ::-1, k])
         C /= len(m)
         for i in m:
-            u = np.clip((A[i] - s_set[i]) / np.maximum(L[i] - s_set[i], 1.0), 0, 1)
-            lead = np.clip((A[i] - (s_set[i] - CLUMP_LEAD_MM)) / CLUMP_LEAD_MM, 0, 1)
-            cl = lead * (CLUMP_BASE + (CLUMP_TIP - CLUMP_BASE) * u)
+            u = np.clip((A[i] - (L[i] - END_ZONE_MM)) / END_ZONE_MM, 0, 1)
+            u = u * u * (3 - 2 * u)
+            cl = CLUMP_BASE + (CLUMP_TIP - CLUMP_BASE) * u
             if stray[i]:
                 cl = cl * (1 - u)                       # (a stray leaves its ribbon toward the tip)
             Ci = np.stack([np.interp(fromtip[i], grid, C[:, k]) for k in range(3)], 1)
@@ -104,9 +108,8 @@ def clump(X, P, g):
             return (np.sin(2 * np.pi * A / FIBRE_LAM_MM + ph1[:, None])
                     + 0.5 * np.sin(2 * np.pi * A / (0.53 * FIBRE_LAM_MM) + ph2[:, None])) / 1.5
         w = FIBRE_SHARED * wave(ck, salt) + (1 - FIBRE_SHARED) * wave(keys, salt + 2)
-        u = np.clip((A - s_set[:, None]) / np.maximum(L - s_set, 1.0)[:, None], 0, 1)
-        on = np.clip((A - s_set[:, None] + CLUMP_LEAD_MM) / CLUMP_LEAD_MM, 0, 1)
-        amp = FIBRE_MM * on * (1 + (FIBRE_TIP - 1) * u) * np.where(stray, 2.0, 1.0)[:, None]
+        u = np.clip((A - (L - END_ZONE_MM)[:, None]) / END_ZONE_MM, 0, 1)
+        amp = FIBRE_MM * FIBRE_TIP * u * np.where(stray, 2.0, 1.0)[:, None]
         out += (amp * w)[:, :, None] * dirn
     sizes = np.bincount(lab)
     rep = dict(ribbons=int(len(sizes)), locks_per_ribbon_median=float(np.median(sizes)),
@@ -123,7 +126,7 @@ def main():
     g = np.load(a.sections)
     X = d['X'] / BS.MM
     key = (SC.arr_key(X), SC.arr_key(g), SC.fn_key(clump), SC.fn_key(assign), RIBBON_MM, LEN_BAND_MM, CLUMP_REF_MM, CLUMP_BASE,
-           CLUMP_TIP, CLUMP_LEAD_MM, FIBRE_MM, FIBRE_TIP, FIBRE_LAM_MM, FIBRE_SHARED, STRAY_FRAC)
+           CLUMP_TIP, END_ZONE_MM, FIBRE_MM, FIBRE_TIP, FIBRE_LAM_MM, FIBRE_SHARED, STRAY_FRAC)
     Y, rep = SC.cached(a.cache, 'clumps', key, lambda: clump(X, d['P'] / BS.MM, g))
     np.savez_compressed(a.out, X=Y * BS.MM, P=d['P'], seg=d['seg'], lock_radius=d['lock_radius'])
     json.dump(rep, open(os.path.splitext(a.out)[0] + '.json', 'w'), indent=1)
