@@ -75,6 +75,7 @@ impl TauGrid {
 
 struct Scene {
     tau: Option<TauGrid>,
+    hair_shadow: u32,
     tv: Vec<V3>,
     tf: Vec<[u32; 3]>,
     tc: Vec<V3>,
@@ -184,6 +185,7 @@ impl Scene {
             TauGrid { lo: jv(&t["lo"]), vox: t["vox"].as_f64().unwrap(), n: [n[0], n[1], n[2]], v: read_f32(dir, t["file"].as_str().unwrap()) }
         });
         Scene {
+            hair_shadow: js["hair_shadow"].as_u64().unwrap_or(0) as u32,
             tau,
             nbr: f.get("crv_nbr").and_then(|v| v.as_str()).map(|n| read_u32(dir, n)).unwrap_or_default(),
             tv, tf, tc, cp, csig, crad, seg_a, seg_strand, cstart: cs.clone(), tb, sb,
@@ -563,8 +565,19 @@ impl Scene {
                     let axis = pa + (pb - pa) * tpar;
                     let wol = loc(wo);
                     let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
-                    if !after_body && !self.occluded(axis, wl, Some(i)) {
-                        l += beta.mul(hr.f(wol, loc(wl))).mul(self.sun_rad) * omega;
+                    // hair-to-hair shadowing: 0 binary (a fibre blocks or not), 1 the camera's fibre through the grid and
+                    // the rest none, 2 every fibre through the grid, 3 the camera's fibre through the grid, the rest binary
+                    let tm = if self.tau.is_some() { self.hair_shadow } else { 0 };
+                    if !after_body {
+                        let grid = match tm { 1 | 3 => depth == 0, 2 => true, _ => false };
+                        if grid {
+                            if !self.tri_occluded(axis, wl) {
+                                let tg = self.tau.as_ref().unwrap();
+                                l += beta.mul(hr.f(wol, loc(wl))).mul(self.sun_rad).mul(tg.trans(axis, wl)) * omega;
+                            }
+                        } else if !(tm == 1 && depth > 0) && !self.occluded(axis, wl, Some(i)) {
+                            l += beta.mul(hr.f(wol, loc(wl))).mul(self.sun_rad) * omega;
+                        }
                     }
                     if depth == 0 {
                         let st = self.seg_strand[i as usize];

@@ -152,6 +152,7 @@ def main():
     ap.add_argument('--hybrid', action='store_true', help='EXPERIMENTAL hybrid shift: copy random numbers, reconnect at the first long edge')
     ap.add_argument('--reconnect-k', type=float, default=1.0, help='reconnect at the first base edge longer than k times the shift')
     ap.add_argument('--hair-trans', action='store_true', help='the body takes the sun through the hair as forward transmittance')
+    ap.add_argument('--hair-shadow', type=int, default=0, help='with --hair-trans: 0 binary, 1 camera fibre via grid and the rest none, 2 all via grid, 3 camera fibre via grid and the rest binary')
     ap.add_argument('--gradient-spp', type=int, default=0, help='also the gradient-domain (Hodge-cut) denoiser at this spp')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -165,6 +166,7 @@ def main():
         js['camera']['h'] = int(a.size * (bx[3] - bx[2]) / (bx[1] - bx[0]))
     if a.hair_trans:                                # EXPERIMENTAL: sun through the hair onto the body as transmittance
         js['hair_tau'] = json.load(open(os.path.join(a.sdir, 'hair_tau.json')))
+        js['hair_shadow'] = a.hair_shadow
     w, h = js['camera']['w'], js['camera']['h']
     guide = np.fromfile(os.path.join(a.sdir, 'crv_guide.u32'), np.uint32)
     gpath = os.path.join(a.sdir, 'crv_group.u32')
