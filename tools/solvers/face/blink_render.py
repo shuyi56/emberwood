@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
 CLAY, IRIS, PUPIL, BALL = (0.80, 0.76, 0.72), (0.62, 0.62, 0.62), (0.30, 0.30, 0.30), (0.88, 0.88, 0.88)
 
 
@@ -110,7 +111,7 @@ class FaceBind:
         return dirn / np.linalg.norm(dirn, axis=1, keepdims=True) * rad + s.c
 
 
-def solve_skin(sc, B, frames, out):
+def solve_skin(sc, B, frames, out, roll=False):
     """--skin: the skin solved (Rust, blink_rs/lid_skin) instead of tied. Skin over a plate (within 3 mm of it, not past
     its far row or its ends) is held to the plate; skin more than 9 mm from the plates, or 21 mm from the ball's centre,
     is held still (the orbital rim); the rest is free. Returns (indices, positions per pose)."""
@@ -123,9 +124,24 @@ def solve_skin(sc, B, frames, out):
         g = sc['gi'][idx] - lt['i0']; n_ = lt['nth']; gr, gc = g // n_, g % n_; p0, pn = lt['pocket']; inside = (g >= 0) & (gr < p0 + pn)
         fold = inside & (gr >= p0) & (gr > np.array(lt['crease'])[np.clip(gc, 0, n_ - 1)]); pin &= ~fold
         print('skin: %d points of the fold freed from the plate' % int(fold.sum()))
+    rolled = None
+    if roll and lt.get('pocket'):      # (--roll: the fold moved as a rolling loop, lid_fold.py, and held there; the skin around it is solved as before)
+        import lid_fold
+        cr = np.array(lt['crease']); n_ = lt['nth']; p0, pn = lt['pocket']; k0 = int(cr.min()); rows_ = np.arange(k0, p0 + pn)
+        gidx = lt['i0'] + rows_[:, None] * n_ + np.arange(n_)[None]; loc = -np.ones(int(sc['gi'].max()) + 1, int); loc[sc['gi']] = np.arange(len(sc['gi']))
+        G = sc['V'][loc[gidx]]; Fd = lid_fold.Fold(G, c, float(frames[0]['r']), len(rows_) - 1); okc = Fd.depth > ROLL_DEPTH
+        sel = (rows_[:, None] > cr[None]) & okc[None] & (loc[gidx] >= 0); ip = -np.ones(len(V), int); ip[idx] = np.arange(len(idx)); pidx = ip[loc[gidx][sel]]; keep = pidx >= 0
+        ct = B.tie(G[0]); rolled = (pidx[keep], [Fd.pose(B.move(ct, f, full=True).reshape(-1, 3))[0][sel][keep] for f in frames])
+        pin[rolled[0]] = True
+        print('roll: %d points of the fold placed by the rolling loop in %d columns; at the last pose the pocket runs out by up to %.2f mm' % (len(rolled[0]), int(okc.sum()), float(Fd.pose(B.move(ct, frames[-1], full=True).reshape(-1, 3))[1][okc].max())))
     fix = ~pin & ((d > 9.0) | (np.linalg.norm(V[idx] - c, axis=1) > 21.0))
     re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
-    tp = B.tie(V[idx][pin]); poses = [dict(pinned=B.move(tp, f, full=True).tolist()) for f in frames]
+    if rolled is not None: fix[rolled[0]] = False
+    tp = B.tie(V[idx][pin]); poses = [B.move(tp, f, full=True) for f in frames]
+    if rolled is not None:
+        wh = np.searchsorted(np.flatnonzero(pin), rolled[0])
+        for k_, P_ in enumerate(poses): P_[wh] = rolled[1][k_]
+    poses = [dict(pinned=P_.tolist()) for P_ in poses]
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), c=c.tolist(), r=float(frames[0]['r']), poses=poses), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     if not os.path.exists(exe): subprocess.run(['cargo', 'build', '--release', '--manifest-path', os.path.join(os.path.dirname(exe), '..', '..', 'Cargo.toml')], check=True)
@@ -141,7 +157,7 @@ def main_face(a):
     sc = scene(geo, -1); B = FaceBind(sc, frames[0]); near = np.linalg.norm(sc['V'] - sc['c'], axis=1) < 22.0; tV = B.tie(sc['V'][near])
     L = np.load(a[a.index('--lashes') + 1])['lashes'] if '--lashes' in a else np.zeros((0, 12, 3)); tL = B.tie(L.reshape(-1, 3)) if len(L) else None
     views = [('front', 0.0), ('three', 30.0)] if '--full' in a else [('front', 0.0)]; code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:10]
-    skinV = solve_skin(sc, B, frames, out) if '--skin' in a else None
+    skinV = solve_skin(sc, B, frames, out, roll='--roll' in a) if '--skin' in a else None
     for v, deg in views:
         ims = []
         for f in frames:

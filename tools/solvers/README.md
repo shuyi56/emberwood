@@ -821,6 +821,19 @@ curl like a hoop. `bend=hinge` (EXPERIMENTAL) puts in the discrete-shell bending
 D = E h^3 / 12; gradient from Bridson 2003, checked against finite differences) with a 0.1 mm step cap, but its L-BFGS
 stalls after about 100 steps from the second pose, so it is off by default.
 
+### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
+
+The fold of a face built with `eye_region.py pocket=1` moved in closed form, per slice of the lid: the pretarsal skin
+rides the plate (PMC4536062: skin, orbicularis and tarsus lift as one unit up to the crease), skin keeps its length
+(Bergou 2006), the fold rolls without slipping like a rolling diaphragm (the loop keeps its shape and moves at about half
+the crease's speed), and the skin above it stays put. Every point keeps its arc length from the crease. About 10 ms a
+pose for 180 slices, exact at the open pose, nothing to cache; the fold's points are then held there and the skin
+round them solved by `lid_skin`. Not usable yet (rejection 789): the blink's plates are not a rigid turn, so slices roll
+by different amounts and tear the ring between them. `lid_skin` also takes `bend=hinge` (discrete shells, stalls),
+`bend=quad` (Bergou's quadratic bending with a flat rest: unrolls the fold even in the open eye) and `sub=N`.
+
 ### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
 
     python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]

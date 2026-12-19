@@ -64,14 +64,23 @@ fn main() {
     let mut edges: HashMap<(usize, usize), Vec<(usize, usize, usize)>> = HashMap::new();
     for t in &f { for k in 0..3 { let (p, q, o) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]); edges.entry((p.min(q), p.max(q))).or_default().push((p, q, o)); } }
     let mut st: Vec<(usize, usize, f64, f64)> = vec![]; let ks = E_SKIN * H_SKIN; let dflex = E_SKIN * H_SKIN.powi(3) / 12.0;
-    let hinge_mode = a.iter().any(|s| s == "bend=hinge"); let mean_e: f64 = edges.keys().map(|&(p, q)| norm(sub(v0[p], v0[q]))).sum::<f64>() / edges.len() as f64; let kb = dflex / (mean_e * mean_e);
+    let hinge_mode = a.iter().any(|s| s == "bend=hinge"); let quad_mode = a.iter().any(|s| s == "bend=quad"); let mut quads: Vec<([usize; 4], [f64; 4], f64)> = vec![]; let mean_e: f64 = edges.keys().map(|&(p, q)| norm(sub(v0[p], v0[q]))).sum::<f64>() / edges.len() as f64; let kb = dflex / (mean_e * mean_e);
     let hs: f64 = std::env::var("HINGE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);      // (diagnostics only: the hinges' stiffness times this)
     let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
     for (&(p, q), opp) in &edges {
         if kind[p] != 0 && kind[q] != 0 && opp.iter().all(|e| kind[e.2] != 0) { continue; }
         if !(kind[p] != 0 && kind[q] != 0) { st.push((p, q, norm(sub(v0[p], v0[q])), ks)); }
-        if opp.len() == 2 && !hinge_mode {      // (default: a strut across each pair of triangles, about 0.13 of the membrane's stiffness)
+        if opp.len() == 2 && !hinge_mode && !quad_mode {      // (default: a strut across each pair of triangles, about 0.13 of the membrane's stiffness)
             let (o1, o2) = (opp[0].2, opp[1].2); if !(kind[p] != 0 && kind[q] != 0) && !(kind[o1] != 0 && kind[o2] != 0) { st.push((o1, o2, norm(sub(v0[o1], v0[o2])), kb)); }
+        }
+        if opp.len() == 2 && quad_mode {      // (Bergou, Wardetzky, Harmon, Zorin and Grinspun 2006, "A quadratic bending model for inextensible surfaces": per interior edge x0 x1 with opposite corners x2, x3, the energy (D / 2) 3 / A_e |sum K_i x_i|^2 with cotangent weights K from the rest mesh. The rest is flat, as skin cut free is: the energy is quadratic, so the solve is smooth and never stalls)
+            let (x0, x1, x2) = opp[0]; let x3 = opp[1].2;
+            let ar = |i: usize, j: usize, k: usize| 0.5 * norm(cross(sub(v0[j], v0[i]), sub(v0[k], v0[i])));
+            let el = norm(sub(v0[x1], v0[x0])); let (t1, t2) = (ar(x2, x0, x1), ar(x3, x0, x1));
+            if t1.min(t2) < HINGE_SHAPE * el * el { continue; }
+            let cot = |a: usize, b: usize, c: usize| { let (u, w) = (sub(v0[b], v0[a]), sub(v0[c], v0[a])); dot(u, w) / norm(cross(u, w)).max(1e-12) };      // (the cotangent of the angle at a)
+            let (c01, c02, c03, c04) = (cot(x0, x1, x2), cot(x0, x1, x3), cot(x1, x0, x2), cot(x1, x0, x3));
+            quads.push(([x0, x1, x2, x3], [c03 + c04, c01 + c02, -c01 - c03, -c02 - c04], 0.5 * dflex * 3.0 / (t1 + t2) * hs));
         }
         if opp.len() == 2 && hinge_mode {
             let (a, b, o1) = opp[0]; let o2 = opp[1].2; let ids = [o1, o2, a, b];
@@ -85,12 +94,15 @@ fn main() {
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
+    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {}", nsub, a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
     let mut x: Vec<V3> = v0.clone(); let mut out = vec![]; let mut times = vec![];
     for (pi, pose) in poses.iter().enumerate() {
-        let tg: Vec<V3> = pose["pinned"].as_array().unwrap().iter().map(v3).collect(); for (k, &i) in pinned.iter().enumerate() { x[i] = tg[k]; }
+        let tg: Vec<V3> = pose["pinned"].as_array().unwrap().iter().map(v3).collect(); let prev: Vec<V3> = pinned.iter().map(|&i| x[i]).collect(); for (k, &i) in pinned.iter().enumerate() { x[i] = tg[k]; }
         key = fnv(key, &(pi as u64).to_le_bytes()); let fc = cache.join(format!("skin_{:016x}.bin", key)); let t0 = Instant::now();
         let hit = if let Ok(b) = fs::read(&fc) { let y: Vec<f64> = b.chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect(); for (k, &i) in free.iter().enumerate() { x[i] = [y[3 * k], y[3 * k + 1], y[3 * k + 2]]; } true } else {
-            let mut z: Vec<V3> = free.iter().map(|&i| x[i]).collect(); let xs = x.clone();
+            let mut z: Vec<V3> = free.iter().map(|&i| x[i]).collect();
+            for ss in 1..=nsub {      // (sub=N: the plates' move split into N steps, each solved from the last)
+            let mut xs = x.clone(); let tt = ss as f64 / nsub as f64; for (k, &i) in pinned.iter().enumerate() { for c3 in 0..3 { xs[i][c3] = prev[k][c3] + (tg[k][c3] - prev[k][c3]) * tt; } }
             let fg = |zz: &[V3], g: &mut [V3]| -> f64 {
                 for v in g.iter_mut() { *v = [0.0; 3]; }
                 let at = |i: usize| if slot[i] != usize::MAX { zz[slot[i]] } else { xs[i] }; let mut e = 0.0;
@@ -99,6 +111,10 @@ fn main() {
                     for c3 in 0..3 { let gd = fr / l * d[c3]; if slot[p] != usize::MAX { g[slot[p]][c3] += gd; } if slot[q] != usize::MAX { g[slot[q]][c3] -= gd; } }
                 }
                 let xa: Vec<V3> = (0..n).map(|i| at(i)).collect();
+                for &(h, w, kq) in &quads {
+                    let mut v = [0.0; 3]; for j in 0..4 { let p_ = xa[h[j]]; for c3 in 0..3 { v[c3] += w[j] * p_[c3]; } }
+                    e += kq * dot(v, v); for j in 0..4 { let s_ = slot[h[j]]; if s_ != usize::MAX { for c3 in 0..3 { g[s_][c3] += 2.0 * kq * w[j] * v[c3]; } } }
+                }
                 for &(h, t0, kh) in &hinges {
                     { let (x1, x2, x3, x4) = (xa[h[0]], xa[h[1]], xa[h[2]], xa[h[3]]); let l2 = dot(sub(x4, x3), sub(x4, x3)); let n1 = cross(sub(x1, x3), sub(x1, x4)); let n2 = cross(sub(x2, x4), sub(x2, x3));
                       if dot(n1, n1).min(dot(n2, n2)) < 1e-4 * l2 * l2 { continue; } }      // (a triangle squeezed to a sliver by the plate's move: its dihedral is undefined, the membrane holds it)
@@ -110,6 +126,7 @@ fn main() {
                 e
             };
             let (fe_, it_) = lbfgs_capped(fg, &mut z, 20, 20000, if hinge_mode { STEP_CAP } else { f64::INFINITY }); eprintln!("  energy {:.6e} after {} iterations", fe_, it_);
+            }
             for (k, &i) in free.iter().enumerate() { x[i] = z[k]; }
             fs::write(&fc, z.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect::<Vec<u8>>()).unwrap(); false
         };
@@ -118,5 +135,5 @@ fn main() {
         println!("pose {}: skin stretch up to {:+.0} %, squash to {:+.0} %; {} free points sunk over {} mm toward the ball; {:.2} s {}", pi, 100.0 * worst.0, 100.0 * worst.1, inside, CLEAR, t0.elapsed().as_secs_f64(), if hit { "(cached)" } else { "" });
         times.push(t0.elapsed().as_secs_f64()); out.push(json!(x));
     }
-    fs::write(&a[1], serde_json::to_string(&json!({"V": out})).unwrap()).unwrap(); println!("free {} pinned {} fixed {}; struts {}, hinges {}", free.len(), pinned.len(), fixed.len(), st.len(), hinges.len());
+    fs::write(&a[1], serde_json::to_string(&json!({"V": out})).unwrap()).unwrap(); println!("free {} pinned {} fixed {}; struts {}, hinges {}, quadratic hinges {}", free.len(), pinned.len(), fixed.len(), st.len(), hinges.len(), quads.len());
 }
