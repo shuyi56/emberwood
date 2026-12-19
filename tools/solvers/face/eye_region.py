@@ -131,6 +131,7 @@ def angdist(a, b):
 
 INNER_ANGLE = 60.0         # degrees: the lids meet at about 60 degrees medially (Entokey, Anatomy of the eyelids)
 PUNCTUM_AT = 6.25          # mm from the medial canthus: the upper punctum at 6, the lower at 6.5 (eyeplastics.com, lacrimal anatomy)
+FOLD_TAPER = 12.0         # mm (derived, EXPERIMENTAL): with foldPunct the fold's nasal taper runs from nothing at the upper punctum to full over this length along the outline. The crease "should not extend beyond the upper lid punctum" and its ends taper with no acute angles (Triple Arc Lift, plasticsurgerykey); the lid is "flatter medially and fuller laterally" (PMC11185332); ends steeper than 30 degrees leave dog-ears (StatPearls NBK537078). A smoothstep's steepest slope is 1.5 x its mean, so a fold of half-depth about 4 mm needs 1.5 x 4 / tan 30 = 10.4 mm or more: 12, which runs the taper over the lid's medial half
 MENISCUS_REACH = 0.305     # mm: the gap a tear meniscus bridges, 0.27 to 0.34 (Wang et al. 2008)
 STRING_ROUND = 2.0      # mm (E): the round of the string seat's V at the canthus itself
 STRING_RELEASE = 0.15   # per mm (E): how fast the seat sinks under the ball past the band's tangent point (mm per mm squared)
@@ -171,7 +172,15 @@ def columns(pr, r, cornea):
     up = np.sin(np.radians(th)); wu = sm(-0.35, 0.35, up); d_en, d_ex = angdist(th, a_en), angdist(th, a_ex)
     tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(pr.get('nasalOut', 60), pr.get('nasalIn', 25), d_en)      # (1 at the inner corner. E: 60 to 25 degrees round the ring; with the corner hung from the crest (crestFixed) the lids left the ball 18 degrees above the corner and stood 3.6 mm off it there, a lump: try nasalOut=45 nasalIn=12, the tendon's own width, eye_mould.TENDON_DEG 10)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (pr.get('showTip', 0.1) + (1 - pr.get('showTip', 0.1)) * tip)      # (the tarsal plates end at the corners, where the canthal tendons take over. showTip, EXPERIMENTAL: the share of the lid's band left at the corner. At 0.1 the lower lid's band is 0.4 mm there, narrower than its own lip, so the lid-cheek crease closed onto the lid edge 4 mm short of the corner and the band John drew round it (2026-12-18) was not built; 0.6 leaves 2.4 mm, the medial canthal tendon's superficial band's width (Medial palpebral ligament, Wikipedia), the band that carries both lids on to the corner)
-    rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-3)      # (how far the fold stands off the lid at its edge)
+    f_en = sm(10, 45, d_en)
+    if pr.get('foldPunct', 0) > 0:      # (EXPERIMENTAL: the fold dies out at the punctum and tapers over FOLD_TAPER, measured along the outline from the corner round the upper lid. The ring-angle taper (10 to 45 degrees) left a 35 degree dart over the last 5 mm, the inner-end crumple)
+        ie_ = int(np.argmin(d_en)); dth = np.radians(360.0 / NTH); s_up = np.full(NTH, 1e9); s_up[ie_] = 0.0
+        sn_ = 1 if np.sin(np.radians(th[(ie_ + 1) % NTH])) > np.sin(np.radians(th[(ie_ - 1) % NTH])) else -1
+        for k_ in range(1, NTH // 2):
+            a_, b_ = (ie_ + sn_ * (k_ - 1)) % NTH, (ie_ + sn_ * k_) % NTH
+            s_up[b_] = s_up[a_] + np.hypot(0.5 * (rho0[a_] + rho0[b_]) * dth, rho0[b_] - rho0[a_])
+        f_en = sm(PUNCTUM_AT, PUNCTUM_AT + FOLD_TAPER, s_up)
+    rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * f_en, 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)
     lacus = cornea - pr['backNose'] - pr.get('lacusBack', LACUS_BEHIND_CREST)      # (ahead of the eyeball's centre)
