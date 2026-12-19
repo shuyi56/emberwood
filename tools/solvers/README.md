@@ -864,6 +864,20 @@ in the side cut. Cause: each column is placed alone, the underside in the band's
 the lid in the world's frame; at shut the lid has turned 67 degrees, so the two frames disagree and neighbouring
 columns disagree where e changes fast. Stopped here (the stopping rule: this round is worse in the render).
 
+Round 3 on: the rolled fold is only the skin solve's starting shape (`PENCIL_ROLL = 2`, lid_skin's per-pose `guess_i`,
+`guess_x`). The crease then sits level, but ragged with holes: the solve has no skin-on-skin contact and the fold
+passed up to 1.6 mm through the lid. Contact (`contact`, `contact_on`, GAP 0.2 mm, stiffened over 8 rounds) stopped
+that (0.18 mm at most) but brought vertical wrinkles and an 11 min solve (`PENCIL_CONTACT`, off by default). The
+wrinkles and John's tent fold are one thing: at shut the rows by the crease shorten up to 9.4 % along the lid (each row
+is a parallel of the lash line; open the lash line is an arched small circle, shut it lies nearly on a great circle, and
+the parallels of a great circle are shorter), and a skin with its open shape as rest must buckle to shorten. Real skin
+is pre-stretched in the body: cut out it shrinks 9 % along its tension lines and 5 % across (Ridge and Wright, via
+Destrade et al.), and on the lid the lines run along it. `SKIN_SLACK = 1` gives lid_skin each grid point's direction
+along the lid (`lid_dir`), and a strut may shorten by 9 % along it, 5 % across, for nothing (tension field theory,
+Stein and Hedgepeth 1961). With it, at shut: the holes and wrinkles are gone, the crease is a soft roll at its open
+height above the lashes, free skin p90 stretch 0.6 %. Left: the inner corner (the band rides the margin's frame and
+swings up to 4 mm there) and 1.4 mm of fold still through the lid in places.
+
 ### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
 
     python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll

@@ -25,6 +25,12 @@ const H_SKIN: f64 = 0.5; // mm
 const HINGE_SHAPE: f64 = 0.05; // a hinge needs both triangles at least this area over its edge squared (E)
 const STEP_CAP: f64 = 0.1; // (bend=hinge only) mm, the most a point moves in one L-BFGS step (E: a quarter of the mesh's 0.4 mm edge, so no triangle flips in one step)
 const CLEAR: f64 = 0.3; // mm off the ball (GUESSED)
+const GAP: f64 = 0.2; // mm, skin on skin: the fold's underside is kept this far off the lid skin it lies on (`contact`), the gap eye_region leaves between them (POCKET_GAP, E)
+const REACH: f64 = 0.6; // mm: a contact point is held off a lid vertex's tangent plane only within this distance of it across the plane (E: about 1.5 edges of the 0.4 mm mesh)
+const CONTACT_RAMP: f64 = 0.001; // the contact's stiffness in the first round, as a share of the last (E: penalty continuation)
+const ROUNDS: usize = 8;
+const SLACK_ALONG: f64 = 0.09; // skin's in vivo pre-stretch along its tension lines, taken up before it resists shortening: excised human skin shrinks 9 % parallel to Langer's lines (Ridge and Wright, via Destrade et al.); on the upper lid the lines run along the lid
+const SLACK_ACROSS: f64 = 0.05; // the same across the lines: 5 % (same source) // contact pairs are found again this many times a pose, the L-BFGS run in between (E)
 const SRC: &str = include_str!("lid_skin.rs");
 
 fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
@@ -58,11 +64,21 @@ fn main() {
     let fixed: Vec<usize> = js["fixed"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
     let c = v3(&js["c"]); let r = js["r"].as_f64().unwrap();
     // kind: 0 free, 1 pinned, 2 fixed
+    let ids = |k: &str| -> Vec<usize> { js.get(k).and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_u64().unwrap() as usize).collect()).unwrap_or_default() };
+    let con = ids("contact"); let con_on = ids("contact_on");      // (skin on skin: the points kept off (contact) the lid skin they lie on (contact_on); blink_render --pencil: the fold's own skin over the pretarsal band)
+    let gap0: HashMap<usize, f64> = {      // (each contact point's own gap: GAP, or less where the open eye already lies closer (the pocket flattened onto the plate toward the corners): the open eye is the rest and must cost nothing)
+        let mut nr0 = vec![[0.0f64; 3]; n]; for t in &f { let nn = cross(sub(v0[t[1]], v0[t[0]]), sub(v0[t[2]], v0[t[0]])); for &v in t { for c3 in 0..3 { nr0[v][c3] += nn[c3]; } } }
+        let cc = v3(&js["c"]);
+        con.iter().map(|&i| { let (mut bd, mut bb) = (f64::INFINITY, usize::MAX); for &b in &con_on { let d = sub(v0[i], v0[b]); let q = dot(d, d); if q < bd { bd = q; bb = b; } }
+            if bb == usize::MAX { return (i, GAP); } let l = norm(nr0[bb]).max(1e-12); let mut nv = [nr0[bb][0] / l, nr0[bb][1] / l, nr0[bb][2] / l]; if dot(nv, sub(v0[bb], cc)) < 0.0 { nv = [-nv[0], -nv[1], -nv[2]]; }
+            (i, GAP.min(dot(sub(v0[i], v0[bb]), nv) - 0.01)) }).collect() };
     let mut kind = vec![0u8; n]; for &i in &pinned { kind[i] = 1; } for &i in &fixed { kind[i] = 2; }
     let free: Vec<usize> = (0..n).filter(|&i| kind[i] == 0).collect(); let mut slot = vec![usize::MAX; n]; for (k, &i) in free.iter().enumerate() { slot[i] = k; }
     // struts: edges (stretch) and the opposite corners of each edge's two triangles (bending)
     let mut edges: HashMap<(usize, usize), Vec<(usize, usize, usize)>> = HashMap::new();
     for t in &f { for k in 0..3 { let (p, q, o) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]); edges.entry((p.min(q), p.max(q))).or_default().push((p, q, o)); } }
+    let lid_dir: Vec<V3> = js.get("lid_dir").and_then(|v| v.as_array()).map(|a| a.iter().map(v3).collect()).unwrap_or_default();      // (per vertex, the direction along the lid, its skin tension lines; zero where unknown: there the smaller slack. Absent: no slack, skin resists any shortening as before)
+    let mut slk: Vec<f64> = vec![];      // (per strut: the share of its length it may lose for free, the skin's pre-stretch relaxing; tension field theory, Stein and Hedgepeth 1961: a membrane carries no compression, it goes slack)
     let mut st: Vec<(usize, usize, f64, f64)> = vec![]; let ks = E_SKIN * H_SKIN; let dflex = E_SKIN * H_SKIN.powi(3) / 12.0;
     let mut soft = vec![false; n]; if let Some(fl) = js.get("fold").and_then(|v| v.as_array()) { for x in fl { soft[x.as_u64().unwrap() as usize] = true; } }
     let foldbend: f64 = a.iter().find_map(|s| s.strip_prefix("foldbend=").and_then(|v| v.parse().ok())).unwrap_or(1.0);      // (the fold's own skin, eye_region pocket=1: its bending struts times this)
@@ -71,9 +87,11 @@ fn main() {
     let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
     for (&(p, q), opp) in &edges {
         if kind[p] != 0 && kind[q] != 0 && opp.iter().all(|e| kind[e.2] != 0) { continue; }
-        if !(kind[p] != 0 && kind[q] != 0) { st.push((p, q, norm(sub(v0[p], v0[q])), ks)); }
+        if !(kind[p] != 0 && kind[q] != 0) { st.push((p, q, norm(sub(v0[p], v0[q])), ks));
+            slk.push(if lid_dir.is_empty() { 0.0 } else { let e_ = sub(v0[q], v0[p]); let l_ = norm(e_).max(1e-12); let mut d_ = [lid_dir[p][0] + lid_dir[q][0], lid_dir[p][1] + lid_dir[q][1], lid_dir[p][2] + lid_dir[q][2]];
+                if dot(d_, d_) < 1e-12 { SLACK_ACROSS } else { if dot(lid_dir[p], lid_dir[q]) < 0.0 { d_ = sub(lid_dir[p], lid_dir[q]); } let c2 = (dot(e_, d_) / (l_ * norm(d_).max(1e-12))).powi(2); SLACK_ALONG * c2 + SLACK_ACROSS * (1.0 - c2) } }); }
         if opp.len() == 2 && !hinge_mode && !quad_mode {      // (default: a strut across each pair of triangles, about 0.13 of the membrane's stiffness)
-            let (o1, o2) = (opp[0].2, opp[1].2); if !(kind[p] != 0 && kind[q] != 0) && !(kind[o1] != 0 && kind[o2] != 0) { st.push((o1, o2, norm(sub(v0[o1], v0[o2])), if soft[o1] || soft[o2] || soft[p] || soft[q] { kb * foldbend } else { kb })); }
+            let (o1, o2) = (opp[0].2, opp[1].2); if !(kind[p] != 0 && kind[q] != 0) && !(kind[o1] != 0 && kind[o2] != 0) { st.push((o1, o2, norm(sub(v0[o1], v0[o2])), if soft[o1] || soft[o2] || soft[p] || soft[q] { kb * foldbend } else { kb })); slk.push(0.0); }
         }
         if opp.len() == 2 && quad_mode {      // (Bergou, Wardetzky, Harmon, Zorin and Grinspun 2006, "A quadratic bending model for inextensible surfaces": per interior edge x0 x1 with opposite corners x2, x3, the energy (D / 2) 3 / A_e |sum K_i x_i|^2 with cotangent weights K from the rest mesh. The rest is flat, as skin cut free is: the energy is quadratic, so the solve is smooth and never stalls)
             let (x0, x1, x2) = opp[0]; let x3 = opp[1].2;
@@ -102,14 +120,27 @@ fn main() {
         let tg: Vec<V3> = pose["pinned"].as_array().unwrap().iter().map(v3).collect(); let prev: Vec<V3> = pinned.iter().map(|&i| x[i]).collect(); for (k, &i) in pinned.iter().enumerate() { x[i] = tg[k]; }
         key = fnv(key, &(pi as u64).to_le_bytes()); let fc = cache.join(format!("skin_{:016x}.bin", key)); let t0 = Instant::now();
         let hit = if let Ok(b) = fs::read(&fc) { let y: Vec<f64> = b.chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect(); for (k, &i) in free.iter().enumerate() { x[i] = [y[3 * k], y[3 * k + 1], y[3 * k + 2]]; } true } else {
+            if let (Some(gi), Some(gx)) = (pose.get("guess_i").and_then(|v| v.as_array()), pose.get("guess_x").and_then(|v| v.as_array())) {      // (a starting shape for some free points in this pose, from a closed-form model: the solve relaxes it instead of the last pose's shape. blink_render --pencil: the fold rolled by lid_pencil.roll)
+                for (q, gv) in gi.iter().zip(gx.iter()) { let i = q.as_u64().unwrap() as usize; if kind[i] == 0 { x[i] = v3(gv); } }
+            }
             let mut z: Vec<V3> = free.iter().map(|&i| x[i]).collect();
             for ss in 1..=nsub {      // (sub=N: the plates' move split into N steps, each solved from the last)
             let mut xs = x.clone(); let tt = ss as f64 / nsub as f64; for (k, &i) in pinned.iter().enumerate() { for c3 in 0..3 { xs[i][c3] = prev[k][c3] + (tg[k][c3] - prev[k][c3]) * tt; } }
+            let mut nrm = vec![[0.0f64; 3]; n];      // (the lid skin's vertex normals in this pose, outward from the ball: the contact's planes)
+            if !con.is_empty() { for t in &f { let nn = cross(sub(xs[t[1]], xs[t[0]]), sub(xs[t[2]], xs[t[0]])); for &v in t { for c3 in 0..3 { nrm[v][c3] += nn[c3]; } } }
+                for &b in &con_on { let l = norm(nrm[b]).max(1e-12); let mut nv = [nrm[b][0] / l, nrm[b][1] / l, nrm[b][2] / l]; if dot(nv, sub(xs[b], c)) < 0.0 { nv = [-nv[0], -nv[1], -nv[2]]; } nrm[b] = nv; } }
+            let nr_ = if con.is_empty() { 1 } else { ROUNDS };
+            for rd in 0..nr_ {
+            let kc = if nr_ > 1 { kball * CONTACT_RAMP.powf((nr_ - 1 - rd) as f64 / (nr_ - 1) as f64) } else { kball };      // (the contact stiffened round by round: a fold that starts up to 1.8 mm through the lid, shoved out at full stiffness at once, crushed its triangles (stretch to 3147 %) and the line search thrashed)      // (contact: each fold point paired with the nearest lid vertex under it, again every round as the fold moves)
+            let pairs: Vec<(usize, V3, V3, f64)> = con.iter().filter_map(|&i| { let k = slot[i]; if k == usize::MAX { return None; } let p = z[k];
+                let (mut bd, mut bb) = (f64::INFINITY, usize::MAX); for &b in &con_on { let d = sub(p, xs[b]); let q = dot(d, d); if q < bd { bd = q; bb = b; } }
+                if bb != usize::MAX && bd.sqrt() < 3.0 * REACH { Some((k, xs[bb], nrm[bb], gap0[&i])) } else { None } }).collect();
             let fg = |zz: &[V3], g: &mut [V3]| -> f64 {
                 for v in g.iter_mut() { *v = [0.0; 3]; }
                 let at = |i: usize| if slot[i] != usize::MAX { zz[slot[i]] } else { xs[i] }; let mut e = 0.0;
-                for &(p, q, l0, k) in &st {
-                    let d = sub(at(p), at(q)); let l = norm(d).max(1e-12); let fr = k * (l - l0) / l0; e += 0.5 * k * (l - l0) * (l - l0) / l0;
+                for (si, &(p, q, l0, k)) in st.iter().enumerate() {
+                    let d = sub(at(p), at(q)); let l = norm(d).max(1e-12); let lo = l0 * (1.0 - slk[si]); let dl = if l >= l0 { l - l0 } else if l >= lo { 0.0 } else { l - lo };
+                    let fr = k * dl / l0; e += 0.5 * k * dl * dl / l0;
                     for c3 in 0..3 { let gd = fr / l * d[c3]; if slot[p] != usize::MAX { g[slot[p]][c3] += gd; } if slot[q] != usize::MAX { g[slot[q]][c3] -= gd; } }
                 }
                 let xa: Vec<V3> = (0..n).map(|i| at(i)).collect();
@@ -124,10 +155,15 @@ fn main() {
                     e += kh * d * d; let gr = dihedral_grad(&xa, h);
                     for j in 0..4 { let s_ = slot[h[j]]; if s_ != usize::MAX { for c3 in 0..3 { g[s_][c3] += 2.0 * kh * d * gr[j][c3]; } } }
                 }
+                for &(k, pb, nb, gk) in &pairs {      // (skin on skin: the fold held its gap off the lid's tangent plane where it lies over it)
+                    let d = sub(zz[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]);
+                    if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { let pen = gk - sn; e += kc * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kc * pen * nb[c3]; } }
+                }
                 for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * d[c3] / l; } } }
                 e
             };
-            let (fe_, it_) = lbfgs_capped(fg, &mut z, 20, 20000, if hinge_mode { STEP_CAP } else { f64::INFINITY }); eprintln!("  energy {:.6e} after {} iterations", fe_, it_);
+            let (fe_, it_) = lbfgs_capped(fg, &mut z, 20, 20000 / nr_, if hinge_mode { STEP_CAP } else { f64::INFINITY }); eprintln!("  energy {:.6e} after {} iterations{}", fe_, it_, if con.is_empty() { String::new() } else { format!(", {} contact pairs", pairs.len()) });
+            }
             }
             for (k, &i) in free.iter().enumerate() { x[i] = z[k]; }
             fs::write(&fc, z.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect::<Vec<u8>>()).unwrap(); false

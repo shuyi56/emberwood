@@ -23,7 +23,9 @@ from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
-PENCIL_ROLL = 1      # --pencil: 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
+PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
+SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
+PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin under it (lid_skin contact, GAP 0.2 mm): without it the solved fold passed through the band up to 1.6 mm and the crease read ragged, with holes
 PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
@@ -183,10 +185,14 @@ def solve_skin_pencil(sc, frames, out):
             if wcol[j] <= 0 or -float(np.min((col - Pc) @ u_)) < LP.ROLL_DEPTH: continue
             rolled[j] = []
             for q, M1 in enumerate(Ms):
-                X, es[q, j], sh, fr_ = LP.roll(col, u_, j, W0_, M1, c, r, wcol[j]); X = X.copy(); X[fr_] = np.nan; rolled[j].append(X); short[j] = max(short[j], sh)
+                X, es[q, j], sh, fr_ = LP.roll(col, u_, j, W0_, M1, c, r, wcol[j]); X = X.copy()
+                if PENCIL_ROLL == 1: X[fr_] = np.nan
+                rolled[j].append(X); short[j] = max(short[j], sh)
         loose = {j: np.isnan(np.array(v)).any(axis=(0, 2)) for j, v in rolled.items()}      # (the front's foot where the underside ran short, in any pose: left to the skin solve)
         rr_ = ing & np.isin(gc, list(rolled)) & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < R1)
-        rr_ &= np.array([not (c_ in loose and cr[c_] < r_ < R1 and loose[c_][r_ - cr[c_]]) for r_, c_ in zip(gr, gc)]); pin |= rr_; fix &= ~rr_
+        rr_ &= np.array([not (c_ in loose and cr[c_] < r_ < R1 and loose[c_][r_ - cr[c_]]) for r_, c_ in zip(gr, gc)]); fix &= ~rr_
+        if PENCIL_ROLL == 1: pin |= rr_
+        guess_i = np.flatnonzero(rr_)      # (PENCIL_ROLL 2: the rolled fold is the solve's starting shape, not held)
         print('pencil roll: the fold rolled in %d columns; skin passed round its edge at shut %.2f mm median, %.2f most; the pocket runs short in %d columns by up to %.2f mm' % (len(rolled), float(np.median(es[-1, list(rolled)])), float(es[-1].max()), int((short > 0).sum()), float(short.max())))
     poses = []
     for k, M1 in enumerate(Ms):
@@ -194,11 +200,20 @@ def solve_skin_pencil(sc, frames, out):
         T[m] = carry_w(V[idx][pin][m], gc[pin][m], M1)
         for i_, (r_, c_) in enumerate(zip(gr[pin], gc[pin])):
             if c_ in rolled and r_ > cr[c_]: T[i_] = rolled[c_][k][r_ - cr[c_]]
-        poses.append(dict(pinned=T.tolist()))
+        pz = dict(pinned=T.tolist())
+        if PENCIL_ROLL == 2 and rolled:
+            pz['guess_i'] = guess_i.tolist(); pz['guess_x'] = [rolled[gc[i_]][k][gr[i_] - cr[gc[i_]]].tolist() for i_ in guess_i]
+        poses.append(pz)
     print('pencil: %d points of the band held to it (%d on the upper lid), %d free, %d still' % (int(pin.sum()), int((pin & isup[np.clip(gc, 0, n_ - 1)]).sum()), int((~pin & ~fix).sum()), int(fix.sum())))
     re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
     fold = ing & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else np.zeros(len(idx), bool)
-    js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses), open(js, 'w'))
+    if SKIN_SLACK:      # (the skin's tension lines run along the lid: each grid point's row direction, for lid_skin's slack)
+        nb_ = lambda dj: loc[np.clip(lt['i0'] + gr * n_ + (gc + dj) % n_, 0, len(loc) - 1)]
+        okg = (g >= 0) & (nb_(1) >= 0) & (nb_(-1) >= 0); ld = np.zeros((len(idx), 3)); ld[okg] = sc['V'][nb_(1)[okg]] - sc['V'][nb_(-1)[okg]]
+        ld /= np.maximum(np.linalg.norm(ld, axis=1, keepdims=True), 1e-12); ld[~okg] = 0
+    con = dict(lid_dir=ld.tolist()) if SKIN_SLACK else {}
+    con.update(dict(contact=np.flatnonzero(fold & ~pin).tolist(), contact_on=np.flatnonzero(band & isup[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet'])).tolist()) if (PENCIL_CONTACT and lt.get('pocket')) else {})
+    js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses, **con), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND], check=True)
     W0 = G[lt['wet']]
