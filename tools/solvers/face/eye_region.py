@@ -123,6 +123,8 @@ def angdist(a, b):
     return np.abs((a - b + 180) % 360 - 180)
 
 
+PUNCTUM_AT = 6.25          # mm from the medial canthus: the upper punctum at 6, the lower at 6.5 (eyeplastics.com, lacrimal anatomy)
+MENISCUS_REACH = 0.305     # mm: the gap a tear meniscus bridges, 0.27 to 0.34 (Wang et al. 2008)
 STRING_ROUND = 2.0      # mm (E): the round of the string seat's V at the canthus itself
 STRING_RELEASE = 0.15   # per mm (E): how fast the seat sinks under the ball past the band's tangent point (mm per mm squared)
 
@@ -240,7 +242,11 @@ def build(geo, side, pr, mesh='nt', cache=None):
     if pr.get('crestFixed', 0) > 0:      # (EXPERIMENTAL: the inner corner's seat hangs from the head's own anterior lacrimal crest (her nose-side skin at the rim less its tissue), where the canthal tendon is fixed, not from the eyeball: moving the eye forward then leaves the corner behind and shortens the lacus, as it does in a head. John 2026-12-18: the eye's offset is the free parameter that sets the corner)
         C['zc'] = C['zc0'] + (float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST) - C['zc0']) * C['nasal']
         C['zA'] = float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST)
-        if pr.get('seatString', 0) > 0: C['zc'], ms_ = string_seat(C['th'], C['rho0'], C['a_en'], r, float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST), C['zc0']); print('string seat: slopes %.2f, %.2f mm per mm (the two lids)' % tuple(ms_))
+        if pr.get('seatPunctum', 0) > 0:      # (EXPERIMENTAL, the corner's depth derived, not guessed. Geometry: every straight line from a point A that touches a ball of radius r touches it at the same distance from A, t = sqrt(|A - centre|^2 - r^2). A lid tied at the canthus and lying on the eyeball further out is such a line, so t is where the lids leave the eye, and s mm short of that the lid stands sqrt(r^2 + s^2) - r off the ball. The puncta "touch the tear lake" (eyeplastics.com, lacrimal anatomy) 6 and 6.5 mm from the canthus, and a tear meniscus bridges 0.27 to 0.34 mm (Wang 2008): so t = PUNCTUM_AT + sqrt((r + MENISCUS_REACH)^2 - r^2), which fixes |A - centre| and, with the corner's distance from the eye's axis given by the face, its depth. The measured numbers close on themselves: with the 15.0 mm from pupil to inner corner of Gao's 59 women and r = 12.1, t is at least 8.9 mm, less the meniscus's 2.7 is 6.2, between the two puncta)
+            ie_ = int(np.argmin(angdist(C['th'], C['a_en']))); rhoA = float(C['rho0'][ie_]); t_ = PUNCTUM_AT + float(np.sqrt((r + MENISCUS_REACH) ** 2 - r * r)); dA = float(np.hypot(r, t_)); zA_ = float(np.sqrt(max(dA * dA - rhoA * rhoA, 0.0)))
+            print('corner depth from the puncta: tangent length %.2f mm, corner %.2f mm from the eye centre (%.2f from its axis), so %.2f mm ahead of the centre; the crest rule gave %.2f (%.2f mm behind the crest now)' % (t_, dA, rhoA, zA_, C['zA'], C['zA'] + pr.get('lacusBack', LACUS_BEHIND_CREST) - zA_))
+            if dA > rhoA: C['zA'] = zA_; C['zc'] = C['zc0'] + (zA_ - C['zc0']) * C['nasal']
+        if pr.get('seatString', 0) > 0: C['zc'], ms_ = string_seat(C['th'], C['rho0'], C['a_en'], r, C['zA'], C['zc0']); print('string seat: slopes %.2f, %.2f mm per mm (the two lids)' % tuple(ms_))
     dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     # above the eye the rim's skin follows the brow, not the bony margin (John 2026-12-14: "the skin surrounding the
     # rings looks overly depressed to the brow ridge"). Kim's and Eckstein's superior depth (6.3, 4.6 mm behind the
@@ -418,7 +424,16 @@ def build(geo, side, pr, mesh='nt', cache=None):
             # 2026-12-18): it takes the nasal CAR_SHARE of the lacus's length, stays a tear meniscus off each lid, and stands
             # half its breadth (Valencia 2019: 1.5 mm standing, about 3 mm broad)
             W_ = G0[0]; ie = int(np.argmin(angdist(C['th'], C['a_en']))); e_ = er[ie]; v_ = np.cross(ez, e_); q_ = W_ - c; u_ = q_ @ e_; w_ = q_ @ v_
-            rho1 = float(r * np.sin(np.arccos(np.clip((zc[ie] + LACUS_ROUND) / (r + LACUS_ROUND), -1, 1)))); span = float(u_[ie] - rho1); ax_a = 0.5 * CAR_SHARE * span; uc = float(u_[ie]) - MENISCUS - ax_a
+            rho1 = float(r * np.sin(np.arccos(np.clip((zc[ie] + LACUS_ROUND) / (r + LACUS_ROUND), -1, 1)))); span = float(u_[ie] - rho1)
+            if pr.get('seatPunctum', 0) > 0:      # (EXPERIMENTAL: the lacus runs from the canthus to the puncta, which dip into its lake (eyeplastics.com): its length is the puncta's distance from the corner measured along the corner's axis, PUNCTUM_AT along each lid. With lids meeting at 60 degrees that is 6.25 cos 30 = 5.4 mm, against the 5 mm of a 3 mm caruncle beside a 2 mm plica (Nature Eye 2009; PMC3566239): the same length reached two ways. The flat seat's own length, corner to where the seat meets the ball, shrank to 3.2 mm once the depth was derived, and the caruncle with it)
+                sg_ = np.linalg.norm(np.roll(W_, -1, 0) - W_, axis=1); ua_ = []
+                for sn_ in (1, -1):
+                    acc_ = 0.0
+                    for k_ in range(1, 60):
+                        acc_ += sg_[(ie + sn_ * k_ - (1 if sn_ > 0 else 0)) % NTH]
+                        if acc_ >= PUNCTUM_AT: ua_.append(float(u_[(ie + sn_ * k_) % NTH])); break
+                span = float(u_[ie] - np.mean(ua_))
+            ax_a = 0.5 * CAR_SHARE * span; uc = float(u_[ie]) - MENISCUS - ax_a
             nr_ = angdist(C['th'], C['a_en']) < 70; up_ = nr_ & (w_ > 0); lo_ = nr_ & (w_ < 0); wu_ = np.interp(uc, np.sort(u_[up_]), w_[up_][np.argsort(u_[up_])]); wl_ = np.interp(uc, np.sort(u_[lo_]), w_[lo_][np.argsort(u_[lo_])])
             ax_b = max(0.5 * (wu_ - wl_) - MENISCUS, 0.3); ax_a = min(ax_a, 1.5 * ax_b + 10 * (ax_b > 1.0)); ax_h = min(ax_a, ax_b)
             car = dict(c=(c + uc * e_ + 0.5 * (wu_ + wl_) * v_ + zc[ie] * ez).tolist(), e=e_.tolist(), v=v_.tolist(), ax=[float(ax_a), float(ax_b), float(ax_h)], span=span, gap=float(wu_ - wl_))
