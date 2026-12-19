@@ -25,6 +25,13 @@ After the build the form is measured like a body (girths of horizontal slices, b
 its targets; the table is in form.json.
 
 python3 tools/mannequin/toile_form.py OUT [--fit ANSUR_CSV] [--body]     (--body: her five, measured on the Blender body)
+
+STATUS (2026-12-19): the bust's numbers hold (girth +1-3% from the closing, chest depth within 3 mm, bust point
+spacing within 2 mm) but its SHAPE IS WRONG, after five rounds: ANSUR's chest girth sits 0.6 of the way from an
+ellipse to a box of its breadth and depth, so one symmetric superellipse comes out boxy (exponent 5-7) with a flat
+front, and the bust can only peak at the bust points as 1-1.5 cm nipples. The cause is the section model (one exponent
+for front, sides and back), not the numbers. Also the closing's voxel distance field terraces the surface. Next:
+separate front and back exponents, a sourced breast base width instead of a solved one, and a smooth closing.
 """
 import hashlib, json, math, os, sys
 import numpy as np
@@ -93,36 +100,129 @@ def se_exponent(a, b, girth):
     return 0.5 * (lo + hi)
 
 
-def sections(D):
-    """(z, a, b, n) from the hip up to the axilla, and the shoulder girdle above."""
+BUST_SPACING = (8.0 / 36.0 + 8.25 / 37.5) / 2    # MEASURED: ASTM D5585, misses 10 and 12, bust point spacing / bust
+NECK_TO_BP = (10.25 / 36.0 + 10.625 / 37.5) / 2  # MEASURED: ASTM D5585, neck to bust point / bust (a check only)
+SIGMA_BP = 0.33                # the bump's Gaussian width: a start only, solved so the bust points land at the spacing
+CUP_IN = 2.0                   # MEASURED: misses patterns are drafted for a B cup, bust - high bust = 2 in (Simplicity)
+SIGMA_Z = 0.6                  # INFERRED: its height, 0.6 of its width (the fold under the breast is close below the point)
+
+
+def se_front(a, b, n, x):
+    return b * (1 - np.clip(np.abs(x / a), 0, 1) ** n) ** (1 / n)
+
+
+def bust_solve(D):
+    """The chest at the bust: a ribcage section and two bumps at the bust points (spacing from ASTM D5585), each a
+    Gaussian SIGMA_BP x the spacing wide (INFERRED), carried forward only, so the bust wraps the ribcage.
+
+    Three conditions fix the ribcage's half-depth, its superellipse exponent and the bust's projection:
+      - the ribcage alone (no bust) has the high-bust girth, the bust girth less 2 in: patterns are drafted for a B cup,
+        2 in between bust and high bust (Simplicity's sizing sheet, misses);
+      - with the bumps, the tape's girth (the convex hull, which bridges the cleavage) is ANSUR's chest girth;
+      - the deepest point, back to bust point, is ANSUR's chest depth.
+    (Earlier tries that put all the section's girth into the bust flattened the ribcage to 3-5 cm deep: ANSUR's chest
+    girth is 0.6 of the way from an ellipse to a box of its breadth and depth, and much of that is the back.)"""
+    from scipy.spatial import ConvexHull
+    a, b, G = D['chestbreadth'] / 2, D['chestdepth'] / 2, D['chestcircumference']
+    G_hb = G - CUP_IN * 0.0254
+    s_bp = BUST_SPACING * G; x_bp = s_bp / 2; sig = SIGMA_BP * s_bp     # sig is solved below
+    t = np.linspace(0, 2 * math.pi, 1440, endpoint=False)
+
+    xq = np.linspace(0, a, 400)
+
+    def bumps(x, x0, P):
+        return P * (np.exp(-(x - x0) ** 2 / (2 * sig ** 2)) + np.exp(-(x + x0) ** 2 / (2 * sig ** 2)))
+
+    def at(b_r, x0):
+        n_r = se_exponent(a, b_r, G_hb)
+        c = b - b_r
+        unit = se_front(a, b_r, n_r, xq) + bumps(xq, x0, 1.0)          # where does a unit bust peak?
+        # P so the deepest point reaches -b: front(x) + P bumps(x) peaks at 2b - b_r ... solved on the samples
+        lo_, hi_ = 0.0, 2 * b
+        for _ in range(50):
+            P = 0.5 * (lo_ + hi_)
+            if (se_front(a, b_r, n_r, xq) + bumps(xq, x0, P)).max() + b_r > 2 * b:
+                hi_ = P
+            else:
+                lo_ = P
+        P = 0.5 * (lo_ + hi_)
+        x = a * np.sign(np.cos(t)) * np.abs(np.cos(t)) ** (2 / n_r)
+        y = c + b_r * np.sign(np.sin(t)) * np.abs(np.sin(t)) ** (2 / n_r)
+        y = np.where(y < c, y - bumps(x, x0, P), y)
+        apex = float(xq[np.argmax(se_front(a, b_r, n_r, xq) + bumps(xq, x0, P))])
+        return ConvexHull(np.c_[x, y]).area, n_r, c, P, float(np.ptp(y)), apex
+
+    def solve_br(x0):
+        lo, hi = 0.5 * b, b                             # a deeper ribcage leaves less for the bust
+        for _ in range(50):
+            m = 0.5 * (lo + hi)
+            if at(m, x0)[0] > G:
+                lo = m
+            else:
+                hi = m
+        return 0.5 * (lo + hi)
+
+    # the bumps sit at the bust points; their width is solved so the surface peaks there (two Gaussians wider than
+    # about a third of their spacing merge into one mound with its peak inside: measured 15.6 cm for 20.9)
+    x0 = x_bp
+    s_lo, s_hi = 0.05 * s_bp, 0.45 * s_bp
+    for _ in range(25):
+        sig = 0.5 * (s_lo + s_hi)
+        b_r = solve_br(x0)
+        apex = at(b_r, x0)[5]
+        if apex < x_bp - 0.001:
+            s_hi = sig
+        else:
+            s_lo = sig
+    L, n_r, c, P, depth, apex = at(b_r, x0)
+    return dict(P=P, a=a, b_r=b_r, c=c, n_r=n_r, spacing=s_bp, centres=2 * x0, apex_spacing=2 * apex, sigma=sig,
+                hull_girth=L, depth=depth, high_bust=G_hb)
+
+
+def sections(D, bust):
+    """(z, a, b, n, c): hip, waist, the ribcage at the bust and again at the armpit (the bust is added as mounds);
+    c is the section's centre, front-back."""
     S = []
     for z, br, dp, g in [(D['buttockheight'], D['hipbreadth'], D['buttockdepth'], D['buttockcircumference']),
-                         (D['waistheightomphalion'], D['waistbreadth'], D['waistdepth'], D['waistcircumference']),
-                         (D['chestheight'], D['chestbreadth'], D['chestdepth'], D['chestcircumference']),
-                         (D['axillaheight'], D['chestbreadth'], D['chestdepth'], D['chestcircumference'])]:
+                         (D['waistheightomphalion'], D['waistbreadth'], D['waistdepth'], D['waistcircumference'])]:
         a, b = br / 2, dp / 2
-        S.append((z, a, b, se_exponent(a, b, g)))
+        S.append((z, a, b, se_exponent(a, b, g), 0.0))
+    for z in (D['chestheight'], D['axillaheight']):
+        S.append((z, bust['a'], bust['b_r'], bust['n_r'], bust['c']))
     S.sort()
     return np.array(S)
 
 
 def field(D):
     from scipy.interpolate import PchipInterpolator
-    S = sections(D)
+    bust = bust_solve(D)
+    S = sections(D, bust)
     zb = D['buttockheight'] - SKIRT
     zt = D['cervicaleheight'] + NECK_UP                   # the neck's top, NECK_UP over the cervicale
     B = D['biacromialbreadth']
     r_neck = D['neckcircumferencebase'] / (2 * math.pi)
+    R_d = D['bicepscircumferenceflexed'] / (2 * math.pi)
     xs = np.arange(-0.30, 0.30 + 1e-9, GRID); ys = np.arange(-0.22, 0.22 + 1e-9, GRID)
     zs = np.arange(zb - 0.02, zt + 0.02, GRID)
     Xg, Yg, Zg = np.meshgrid(xs, ys, zs, indexing='ij')
     zc = np.clip(Zg, S[0, 0], S[-1, 0])
-    a = PchipInterpolator(S[:, 0], S[:, 1])(zc); b = PchipInterpolator(S[:, 0], S[:, 2])(zc)
-    n = PchipInterpolator(S[:, 0], S[:, 3])(zc)
+    a, b, n, c = [PchipInterpolator(S[:, 0], S[:, k])(zc) for k in (1, 2, 3, 4)]
     zA, zS = D['axillaheight'], D['acromialheight']
     up = np.clip((Zg - zA) / (zS - zA), 0, 1)
-    a = np.where(Zg > zA, a + (B / 2 - a) * up, a)            # the girdle widens to the acromion
-    r = (np.abs(Xg / a) ** n + np.abs(Yg / b) ** n) ** (1 / n)
+    # the girdle: wider to the acromion, and thinner front to back, from the ribcage's depth at the armpit to the
+    # deltoid's (INFERRED: the shoulder is as deep as the arm's ball under it); centred as the neck is
+    a = np.where(Zg > zA, a + (B / 2 - a) * up, a)
+    b = np.where(Zg > zA, b + (R_d - b) * up, b)
+    c = np.where(Zg > zA, c * (1 - up), c)
+    r = (np.abs(Xg / a) ** n + np.abs((Yg - c) / b) ** n) ** (1 / n)
+    f_t = (r - 1) * np.minimum(a, b)
+    # the bust: the ribcage's front carried forward (along -y only, so the sides do not swell) by the two bumps
+    zbp = D['chestheight']; sx, sz = bust['sigma'], SIGMA_Z * bust['sigma']
+    bump = bust['P'] * (np.exp(-(Xg - bust['spacing'] / 2) ** 2 / (2 * sx ** 2)) + np.exp(-(Xg + bust['spacing'] / 2) ** 2 / (2 * sx ** 2))) \
+        * np.exp(-(Zg - zbp) ** 2 / (2 * sz ** 2))
+    Yb = np.where(Yg < c, Yg + bump, Yg)
+    Yb = np.where((Yg < c) & (Yb > c), c, Yb)
+    r = (np.abs(Xg / a) ** n + np.abs((Yb - c) / b) ** n) ** (1 / n)
     f_t = (r - 1) * np.minimum(a, b)
     slope = (D['cervicaleheight'] - zS) / max(B / 2 - r_neck, 1e-3)
     ztop = zS + slope * (B / 2 - np.abs(Xg))
@@ -130,7 +230,6 @@ def field(D):
     # neck
     f_n = np.maximum.reduce([np.hypot(Xg, Yg) - r_neck, Zg - zt, (zS - 0.02) - Zg])
     # deltoid caps, cut at the axilla
-    R_d = D['bicepscircumferenceflexed'] / (2 * math.pi)
     xc = D['bideltoidbreadth'] / 2 - R_d
     fs = []
     for s in (-1, 1):
@@ -140,7 +239,7 @@ def field(D):
     for g in [f_n] + fs:
         h = np.clip(FOLD_K - np.abs(f - g), 0, None) / FOLD_K
         f = np.minimum(f, g) - h * h * FOLD_K / 4
-    return f, (xs, ys, zs), dict(sections=S.tolist(), shoulder_slope_deg=math.degrees(math.atan(slope)), neck_r=r_neck,
+    return f, (xs, ys, zs), dict(bust={k: float(v) for k, v in bust.items()}, sections=S.tolist(), shoulder_slope_deg=math.degrees(math.atan(slope)), neck_r=r_neck,
                                  deltoid_R=R_d, deltoid_x=xc)
 
 
@@ -198,7 +297,14 @@ def measure(v, F, D):
     band = v[np.abs(v[:, 2] - zd) < 0.01]
     rows.append(dict(what='bideltoid', breadth_target_mm=D['bideltoidbreadth'] * 1000,
                      breadth_form_mm=float(band[:, 0].max() - band[:, 0].min()) * 1000))
-    top = v[np.abs(v[:, 0]) > D['biacromialbreadth'] / 2 - 0.01]
+    band = v[(np.abs(v[:, 2] - D['chestheight']) < 0.004) & (v[:, 1] < 0)]
+    rows.append(dict(what='chest depth', depth_target_mm=D['chestdepth'] * 1000,
+                     depth_form_mm=float(np.ptp(v[np.abs(v[:, 2] - D['chestheight']) < 0.004][:, 1])) * 1000))
+    # the bust points: the most forward point on each side at the bust height
+    l = band[band[:, 0] < 0]; r = band[band[:, 0] > 0]
+    bp = [l[np.argmin(l[:, 1])], r[np.argmin(r[:, 1])]]
+    rows.append(dict(what='bust point spacing', target_mm=BUST_SPACING * D['chestcircumference'] * 1000,
+                     form_mm=float(abs(bp[1][0] - bp[0][0])) * 1000))
     rows.append(dict(what='acromial height', height_target_mm=D['acromialheight'] * 1000))
     return rows
 
