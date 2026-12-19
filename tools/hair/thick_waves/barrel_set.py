@@ -124,6 +124,11 @@ NOISE = dict(diam=0.11, lam=0.06, amp=0.25, along=0.25, len=0.06, phase=0.25)
 #   as one ribbon (the photo: ribbons 12-15 mm). Diameter and length stay per lock (biology, Cottington, Hayashi).
 NOISY = False                # --noise
 STAGED = True               # round 8 (John 2026-12-19 "yes"): settle without contact, then contact from there (w0)
+CIRC_AIM = True             # round 13 (John 2026-12-19 "we want it to echo the front"): every lock but the face frame waves
+                            # across its own part of the hair sheet (round the body at the set height), not along +x for
+                            # all: at the sides +x points into the body and the side camera saw the waves edge-on
+                            # (lateral.py: side half amplitude 2.4 mm against the front's 8.0)
+CIRC_FROM = (0.8, 1.3)      # DRAFT: radians round the body from the back's centre: +x up to 46 deg, round the body past 74
 COHESION = False            # --cohesion (round 12, John 2026-12-19 "get rid of these clumps", "get the proper gauge"): friction
                             # between neighbouring locks in the contact stage (lock_cohesion.py, MU 0.25: Robbins ch. 9),
                             # in place of drawing the ends into ribbons after the solve (the lock-ends gauge: 27% roped)
@@ -202,7 +207,7 @@ def stage_sdf(head):
                          (0.85, 0.9, 1.2), 4.0 * MM)
 
 
-def bishop_aim(X0, fr, z_on, seg, away=None):
+def bishop_aim(X0, fr, z_on, seg, away=None, circ=None):
     """Per lock: the arc (mm) where the straight hang passes z_on (mm) and the angle, in the root frame carried down
     without twist, of the direction across the sheet (+x projected off the tangent) there."""
     n, N, _ = X0.shape
@@ -226,7 +231,19 @@ def bishop_aim(X0, fr, z_on, seg, away=None):
             tp = tn
         d1 -= np.dot(d1, tp) * tp; d1 /= np.linalg.norm(d1)
         d2 = np.cross(tp, d1)
-        b = np.array([away[i], 0.0, 0.0]) - away[i] * tp[0] * tp; b /= np.linalg.norm(b)
+        if circ is not None and circ[i]:
+            # across the lock's own part of the sheet: round the body's axis at the set height (+x at the back's
+            # centre, as before; front to back at the sides, so the side camera sees the wave)
+            r = x[k, :2] - np.array([0.0, SF.CENTRE[1] / MM])
+            c = np.array([r[1], -r[0], 0.0]) / max(np.linalg.norm(r), 1e-9)
+            # (only at the sides: across the back the brush's +x stays; round 13a turned the whole back and its
+            # waves lost 12% of their amplitude to depth)
+            a = abs(math.atan2(r[0], r[1]))
+            wgt = float(np.clip((a - CIRC_FROM[0]) / (CIRC_FROM[1] - CIRC_FROM[0]), 0, 1)); wgt = wgt * wgt * (3 - 2 * wgt)
+            b = (1 - wgt) * np.array([1.0, 0.0, 0.0]) + wgt * c
+        else:
+            b = np.array([away[i], 0.0, 0.0])
+        b = b - np.dot(b, tp) * tp; b /= np.linalg.norm(b)
         s_on[i] = k * seg
         # (the solver's rest K0 is the curvature vector, t x dt/ds, a quarter turn on from the way the hair bends)
         phi[i] = math.atan2(np.dot(b, d2), np.dot(b, d1)) + math.pi / 2
@@ -299,7 +316,8 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
     elif cfg['kind'] == 'aimed':
         z_on = np.where(g == 1, FRAME_SET_Z * HH_MM, SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
         away = np.where(g == 1, np.sign(P[:, 0]) + (P[:, 0] == 0), 1.0)      # framing: away from the face
-        s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away)
+        s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away,
+                               (g != 1) if (CIRC_AIM and cfg.get('route')) else None)
         if cfg.get('route') and FRAME_CUT_Z is not None:
             # the face frame cut on the straight hang: the arc where it passes its tip height, by depth behind the hairline
             _, dist = hairline_dist(R)
@@ -469,7 +487,7 @@ def main():
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, CIRC_AIM, CIRC_FROM, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
               ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '')), key,
