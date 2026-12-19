@@ -194,11 +194,27 @@ TUCK_CAP = 8e-3             # N: a 72-hair, 650 mm lock weighs about 2.3e-3 N (7
 def pushed_mask(R):
     """The pushed-back side's front-of-ear roots (FRONT back=left|right), else none."""
     P = R['P'] / MM
-    if FRONT['split'] != 'ear' or FRONT['back'] not in ('left', 'right'):
+    if FRONT['split'] != 'ear' or FRONT['back'] not in ('left', 'right', 'both'):
         return np.zeros(len(P), bool)
-    th, _ = hairline_dist(R)
+    th, dist = hairline_dist(R)
+    if FRONT['back'] == 'both':
+        return (P[:, 1] < SF.AXIS[1] / MM) & ~frame_strip(th, dist)
     side = (P[:, 0] > 0) if FRONT['back'] == 'left' else (P[:, 0] < 0)
     return (np.abs(th) > FRAME_RAD[0]) & (P[:, 1] < SF.AXIS[1] / MM) & side
+
+
+# Round 22 (John 2026-12-19 "stop fighting, the hair is saying drape both back, she uses frame locks"): both sides go back
+# behind the ears on the tuck, and the hairline strip (FRAME_DEPTH_MM behind the front hairline, as rounds 5-18, now from
+# the part itself, so the roots on the part line belong to it) hangs as frame locks beside the face. Each frame lock rests
+# at the cheekbone on its own side (FRAME_REST: the zygomatic arch, level with the ear canal, SF.EAR_CANAL; FRAME_REST_TH
+# round the head from the front; FRAME_REST_OUT_MM off the skin), held there the way the tuck holds the back, below the
+# root (the hair rule): its root still leaves along the growth field.
+FRAME_REST_TH = 0.95        # rad: beside the cheekbone (DRAFT, between the eye's outer corner and the temple)
+FRAME_REST_OUT_MM = 10.0    # DRAFT: off the cheek
+
+
+def frame_strip(th, dist):
+    return (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
 
 
 class Tuck:
@@ -232,11 +248,34 @@ class Tuck:
         return F
 
 
+class Rest(Tuck):
+    """The frame locks' rest beside the cheekbone on their own side (same capped springs as the tuck)."""
+    def __init__(self, roots_mm, mask, seg_mm, head_hh):
+        self.idx = np.where(mask)[0]
+        H = head_hh / MM; ax = np.array(SF.AXIS) / MM
+        thh = np.arctan2(H[:, 0] - ax[0], -(H[:, 1] - ax[1]))
+        self.W = np.zeros((len(self.idx), 3))
+        for k, i in enumerate(self.idx):
+            sg = 1.0 if roots_mm[i, 0] >= 0 else -1.0
+            d = np.hypot((thh - sg * FRAME_REST_TH) * 80.0, H[:, 2] - SF.EAR_CANAL[0] / MM)
+            q = H[np.argmin(d)].copy()
+            r = np.array([q[0] - ax[0], q[1] - ax[1], 0.0]); r /= np.linalg.norm(r)
+            self.W[k] = q + FRAME_REST_OUT_MM * r
+        dist = np.linalg.norm(self.W - roots_mm[self.idx], axis=1)
+        self.node = np.round(TUCK_SLACK * dist / seg_mm[self.idx]).astype(int)
+        self.err = []
+
+
+HEAD_HH = None              # the head's point cloud (HH), set in main for Rest
+
+
 def sections(R):
     """1 for the framing section (forward), 2 for the top band, 0 for the back."""
     P = R['P'] / MM
     th, dist = hairline_dist(R)
-    if FRONT['split'] == 'ear':
+    if FRONT['split'] == 'ear' and FRONT['back'] == 'both':
+        frame = frame_strip(th, dist)
+    elif FRONT['split'] == 'ear':
         frame = (np.abs(th) > FRAME_RAD[0]) & (P[:, 1] < SF.AXIS[1] / MM)
     else:
         frame = (np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
@@ -244,6 +283,8 @@ def sections(R):
     if FRONT['back'] in ('left', 'right'):           # (the character's left is +x)
         pushed = frame & ((P[:, 0] > 0) if FRONT['back'] == 'left' else (P[:, 0] < 0))
         frame &= ~pushed
+    elif FRONT['back'] == 'both':
+        pushed = pushed_mask(R)
     # the pushed side's front section is combed back behind the ear with the back (round 19a: left in the top band, laid
     # flat from the hairline, 23 of its locks still fell in front of the shoulder as a thin straight strip)
     top = ~frame & ~pushed & (P[:, 1] < SF.CENTRE[1] / MM)
@@ -501,6 +542,12 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             M = int(np.ceil(Ls.max() / TR.SEG_MM))
             pm = pushed_mask(R)[sel]
             tuck = Tuck(P, pm, Ls / M, R['P'] / MM) if pm.any() else None
+            if FRONT['back'] == 'both':
+                rest_ = Rest(P, g == 1, Ls / M, HEAD_HH)
+                t0_ = tuck
+                tuck = rest_ if t0_ is None else (lambda X, it, a_=t0_, b_=rest_: a_(X, it) + b_(X, it))
+                tuck.idx = getattr(t0_, 'idx', np.zeros(0)) if t0_ is not None else rest_.idx
+                tuck.err = rest_.err
             o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, diam_scale=ds, force=tuck)
             TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, STAGE2_ITERS, 1
             coh = None
@@ -605,7 +652,9 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     t0 = time.time()
-    hk = SC.arr_key(SF.load_head(a.head))
+    global HEAD_HH
+    HEAD_HH = SF.load_head(a.head)
+    hk = SC.arr_key(HEAD_HH)
     F = SC.cached(cache, 'scalp', (hk, SC.file_key(SF.__file__)), lambda: RP.stage_scalp(a.head))
     R = SC.cached(cache, 'roots', (SC.arr_key(F['P'], F['density']), SC.fn_key(RP.stage_roots), RP.GUIDE_MM),
                   lambda: RP.stage_roots(F))
@@ -629,7 +678,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP, FRAME_REST_TH, FRAME_REST_OUT_MM), SC.fn_key(Rest.__init__), SC.fn_key(frame_strip), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
@@ -637,7 +686,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP, FRAME_REST_TH, FRAME_REST_OUT_MM), SC.fn_key(Rest.__init__), SC.fn_key(frame_strip), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + (('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back'])) + ('_field' if FIELD_COMB else '') + ('' if CS.PATTERN == 'straight' else '_' + CS.PATTERN))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
