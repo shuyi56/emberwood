@@ -134,7 +134,7 @@ def stages(a):
 
     def masses(Pq, rw, cl):
         K = np.zeros(len(Pq)); KT = np.zeros((len(Pq), 3)); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1)
-        bm = a['bump'](np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))); skin = rw > Kr if soft else None
+        bm = a['bump_v'](d_) if a.get('bump_v') else a['bump'](np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))); skin = rw > Kr if soft else None      # (the cornea's bulge by direction: eye_region)
         one_sided(Pq, K, KT, c, r + tL + bm, 30.0, skin)      # (the eyeball and cornea under the lid's thickness)
         if soft:
             pl = (rw >= nS + nM) & (rw <= Kr); sv = rw < nS

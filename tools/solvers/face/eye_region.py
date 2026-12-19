@@ -179,7 +179,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
                      lining=({k_[7:]: I[k_] for k_ in I if k_.startswith('lining_')} | dict(sections=R['sections'])) if R['sheet_rows'] else None)
         if R['car'] is not None: print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (R['car']['span'], R['car']['gap'], 2 * R['car']['ax'][0], 2 * R['car']['ax'][1], R['car']['ax'][2]))
         ex = dict(shell=shell, nose_bone_back=I['nose_bone_back'], lift=I['brow_lifted'], rim_move={q_: I['rim_move_' + q_] for q_ in ('ear', 'up', 'nose', 'down')}, lean=np.radians(I['brow_lean_deg']),
-                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0))
+                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, th_=None, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0))
         return _finish(V, F, d, side, pr, c, r, er, ez, C, R['rhoE'] + R['Wb'], R['G'], R['nR'], R['car'], None, trimesh.Trimesh(V, F, process=False), ex)
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
@@ -269,10 +269,20 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # the eyeball is not a plain sphere: the cornea stands off it. Its height by angle from the eye's axis, off the mesh
     dE = E - c; rE = np.linalg.norm(dE, axis=1); psE = np.degrees(np.arccos(np.clip(dE[:, 2] / rE, -1, 1))); pb = np.arange(0.0, 46.0, 1.0)
     cb = np.array([max(rE[(psE >= a_ - 1.0) & (psE < a_ + 1.0)].max(initial=r) - r, 0.0) for a_ in pb]); cb[-3:] = 0.0
-    bump = lambda ps_: np.interp(ps_, pb, cb, right=0.0)      # (mm of cornea over the sphere at ps_ degrees from the axis)
+    # the cornea's bulge is round about the eye's own axis, and the eye is turned to meet the viewer (GAZE_PAINT_UP 5.2
+    # degrees down, the vergence inward): read about the head's forward axis, the ring's highest point (the cornea's low
+    # side) was given to every direction. Measured on the mesh at 22 degrees from forward: 0.14 mm of cornea upward,
+    # 0.80 downward, the table 0.80, so the upper lid's wet row was laid 0.7 mm off the eye (the lower 0.2 to 0.3).
+    # With a direction (th_ degrees round the axis, as C['th']) the bulge is read by the angle from the eye's own axis
+    axc = Rg @ np.array([0, 0, 1.]); paE = np.degrees(np.arccos(np.clip(dE @ axc / rE, -1, 1))); cbA = np.array([max(rE[(paE >= a_ - 0.5) & (paE < a_ + 0.5)].max(initial=r) - r, 0.0) for a_ in pb]); cbA[-3:] = 0.0
+    bump_v = lambda d_: np.interp(np.degrees(np.arccos(np.clip(d_ @ axc / np.maximum(np.linalg.norm(d_, axis=-1), 1e-9), -1, 1))), pb, cbA, right=0.0)      # (mm of cornea over the sphere along the direction d_)
+
+    def bump(ps_, th_=None):      # (mm of cornea over the sphere at ps_ degrees from the head's forward axis; th_ None: the ring's highest)
+        if th_ is None: return np.interp(ps_, pb, cb, right=0.0)
+        p_, t_ = np.radians(ps_), np.radians(th_); return bump_v(np.stack([side * np.sin(p_) * np.cos(t_), np.sin(p_) * np.sin(t_), np.cos(p_)], -1))
     P = []
     for a, h in rows:
-        ro2, z2, nr2, nz2 = surf(a, rho0, zc, r); onball = np.abs(np.hypot(ro2, z2) - r) < 1e-6; h2 = h + bump(np.degrees(np.arctan2(ro2, z2))) * onball; P.append((ro2 + h2 * nr2, z2 + h2 * nz2))
+        ro2, z2, nr2, nz2 = surf(a, rho0, zc, r); onball = np.abs(np.hypot(ro2, z2) - r) < 1e-6; h2 = h + bump(np.degrees(np.arctan2(ro2, z2)), C['th']) * onball; P.append((ro2 + h2 * nr2, z2 + h2 * nz2))
     Kr = len(P) - 1      # (the crease's row: up to here the lid is the tarsal plate, a stiff plate on the eyeball)
     # the fold, in the plane (rho, z): from the crease at the platform's end its underside runs toward the viewer (10
     # degrees up from the eye's axis: a radial underside sends the fold's edge up and leaves an awning), then the
@@ -318,7 +328,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
 
         def springsA(Pq, rw, cl):
             K = np.zeros(len(Pq)); KT = np.zeros((len(Pq), 3)); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1)
-            one_sided(Pq, K, KT, c, r + tL + bump(np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))), 30.0, rw < NAi)      # (the eyeball and cornea under the lid's thickness)
+            one_sided(Pq, K, KT, c, r + tL + bump_v(d_), 30.0, rw < NAi)      # (the eyeball and cornea under the lid's thickness)
             one_sided(Pq, K, KT, Mrim[cl], Trim[cl], 10.0)      # (the tissue over the bony rim)
             if drape:      # (every mass is a contact: the skin is pulled taut over them and is held nowhere but at its two edges)
                 one_sided(Pq, K, KT, Cp[cl], Rp[cl], 10.0, (rw > 1) & (rw < NAi) & (pad[cl] > 0.05))
@@ -340,7 +350,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         d_en = angdist(C['th'], C['a_en']); cw = np.exp(-(d_en / CAR_HALF) ** 2); pw = np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.3, 1.5, off + 0.0 * d_en)
         pw = np.maximum(pw, np.exp(-(d_en / PLICA_HALF) ** 2) * sm(0.0, 0.5, ring_smooth(off, 6.0)))
         Lend = MENISCUS + SLEEVE_LAP + off + PLICA_W * pw
-        ro0, z0, n0r, n0z = surf(0 * rho0, rho0, zc, r); f0 = FILM + bump(np.degrees(np.arctan2(ro0, z0))) * (np.abs(np.hypot(ro0, z0) - r) < 1e-6); A0 = c + (ro0 + f0 * n0r)[:, None] * er + (z0 + f0 * n0z)[:, None] * ez; dW = W0 - A0      # (the wet row as laid: over the cornea it stands on the cornea's bump too; without it the sheet stepped 0.86 mm at the upper lid's wet line)
+        ro0, z0, n0r, n0z = surf(0 * rho0, rho0, zc, r); f0 = FILM + bump(np.degrees(np.arctan2(ro0, z0)), C['th']) * (np.abs(np.hypot(ro0, z0) - r) < 1e-6); A0 = c + (ro0 + f0 * n0r)[:, None] * er + (z0 + f0 * n0z)[:, None] * ez; dW = W0 - A0      # (the wet row as laid: over the cornea it stands on the cornea's bump too; without it the sheet stepped 0.86 mm at the upper lid's wet line)
         rows_ = []
         for f_ in np.linspace(0, 1, SLEEVE_ROWS + 1)[1:]:
             L = f_ * Lend; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r)
@@ -361,7 +371,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
                 L = L * (1 - wq) + Ln * wq; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r); h_ = h_ * (1 - wq) + hx * wq
             t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + swell * CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
             q_ = L - off - 0.5 * PLICA_W; h_ = h_ + (1 - wq) * PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
-            bmp = bump(np.degrees(np.arctan2(ro_, z_))) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
+            bmp = bump(np.degrees(np.arctan2(ro_, z_)), C['th']) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
             Pq = c + (ro_ + (h_ + bmp) * nr_)[:, None] * er + (z_ + (h_ + bmp) * nz_)[:, None] * ez + dW * (1 - sm(0.0, 1.0, L))[:, None]
             rows_.append(Pq)
         return np.stack(rows_[::-1], 0)
@@ -383,7 +393,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
             G0 = np.concatenate([sleeve(G0[0], swell=False), G0], 0); KrM = Kr + SLEEVE_ROWS
             soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=(None if pr.get('carBody', 0) > 0 else car), tuck=SLEEVE_TUCK)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
-        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
+        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, bump_v=bump_v, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
     else:
         key = hashlib.sha1(json.dumps([open(geo, 'rb').read().__len__(), hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if k in EH.PARAMS or k in ('eyeAhead', 'lidThick', 'drape', 'bendLen')}, [hashlib.sha1(open(f_, 'rb').read()).hexdigest() for f_ in (__file__, EH.__file__, lid_shell.__file__)]], sort_keys=True).encode()).hexdigest()[:16]
@@ -415,7 +425,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
                 tq_ = ((Pq - A2[cl]) * ch[cl]).sum(1) / Lch[cl] ** 2      # (the pad lies between the crease's ring and the rim, and not over the inner corner: the canthal tendon is there, the nasal fat is above it)
                 one_sided(Pq, K, KT, Cp[cl], Rp[cl], 10.0, (pad[cl] > PAD_MIN) & (tq_ > 0) & (tq_ < 1))      # (a thin pad's sphere is the whole slab under the crease-to-rim line, which is no fat at all: below PAD_MIN there is no pad); one_sided(Pq, K, KT, Mrim[cl], Trim[cl], 10.0)
             K += kf; KT += kf[:, None] * T_      # (the skin lies on the hollow)
-            one_sided(Pq, K, KT, c, r + tL + bump(np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))), 30.0)
+            one_sided(Pq, K, KT, c, r + tL + bump_v(d_), 30.0)
             lo = Pq[:, 2] < zfloor[cl] + 0.02; T_ = Pq.copy(); T_[:, 2] = zfloor[cl]; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
             return K, KT
         G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr, tension=tens, iters=240 if drape else 60, damp=0.35 if drape else 0.7); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
@@ -530,7 +540,7 @@ def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, 
             else: s_ = s_e - 0.05; hx = -0.15
             ball, fil = s_ < sb, (s_ >= sb) & (s_ < sf); ph = np.where(ball, s_ / r, np.where(fil, ph1 - (s_ - sb) / Rf, 0.0)); sn_, cs_ = np.sin(ph), np.cos(ph)
             rho = np.where(ball, r * sn_, np.where(fil, rhoc - Rf * sn_, rhoc + s_ - sf)); z_ = np.where(ball, r * cs_, np.where(fil, zcj + Rf - Rf * cs_, zcj))
-            bmp = bump(np.degrees(np.arctan2(rho, z_))) * ball
+            bmp = bump(np.degrees(np.arctan2(rho, z_)), np.degrees(thj)) * ball
             tp = -0.15 + (Tp + 0.15) * sm(sb + 0.5 * (sf - sb), sb + 0.1 * (sf - sb), s_) * gj if hx is None else -0.15 + (hx + 0.15) * gj
             Pq = c + (rho + (tp + bmp) * sn_)[:, None] * erj + (z_ + (tp + bmp) * cs_)[:, None] * ez
             q_ = 1 - (((Pq - cc) @ e_) / ax_a) ** 2 - (((Pq - cc) @ v_) / ax_b) ** 2; pass      # (the caruncle's body is stood on the floor by apply-solved-head.py, from info.corner_parts: face_solve lifts the lacus's floor about 1.3 mm after this stage, measured, and a body placed here was buried to its top)
