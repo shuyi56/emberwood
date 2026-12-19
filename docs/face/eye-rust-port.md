@@ -136,3 +136,11 @@ not lay it down: the seed already put it out of capture range. Diagnosis: modell
 ball; in the real corner the lids close the conjunctival sac over it and the plica lies against the globe inside the
 lacus. Next: the lids' inner surfaces as a one-sided contact (the sac's other wall), so the fold has to lie down;
 also check liningAbd, whose 2 mm of slack in primary gaze is a guess. Sheet: `lining-sections-round5.png`.
+
+John's read of the colour close-ups (2026-12-19): "the groove is correct", "the ball is not". The caruncle came out a
+ball because eye_region sizes its mass to the lids' gap, so its half-axes are nearly equal (1.62, 1.72, 1.62 mm).
+The lining's caruncle now takes the measured shape, "a soft, pink, ovoid body, about 5 mm high and 3 mm broad"
+(Levy et al. 2009, Eye 23:1004), standing 1.5 mm (CAR_STAND): half-axes 1.5, 2.5, 1.5 about the same centre
+(`liningCarOvoid`, default on with lining=1; the mould's own caruncle contact is unchanged). Its top and bottom run
+under the lid margins, as the lacus there is 4.04 mm high. Fold heights after: 0.40 / 1.83 / 2.69 mm (abduction /
+primary / adduction). Sheet: `lining-caruncle-ovoid.png`.

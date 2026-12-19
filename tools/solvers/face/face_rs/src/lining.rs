@@ -53,6 +53,13 @@ pub const W_TIE: f64 = 1.0;
 // CAPTURE = the meniscus's height, 0.3 mm (Wang, Palakuru and Aquavella 2008); W_ADH (E: no measured stiffness).
 pub const CAPTURE: f64 = 0.3;
 pub const W_ADH: f64 = 1.0;
+// The caruncle's own shape (John 2026-12-19: "the groove is correct, the ball is not"). eye_region sizes its mass to
+// fit the lids' gap, so its three half-axes come out nearly equal (1.62, 1.72, 1.62 mm on the Warden): a ball. It is
+// "a soft, pink, ovoid body, about 5 mm high and 3 mm broad" (Levy et al. 2009, Eye 23:1004, doi 10.1038/eye.2008.316),
+// standing about 1.5 mm out of the lacus (CAR_STAND, Valencia 2019). The lining's caruncle takes those axes about the
+// same centre; its top and bottom run under the lids' margins where the lacus is lower than 5 mm. `liningCarOvoid`.
+pub const CAR_HIGH: f64 = 5.0;
+pub const CAR_BROAD: f64 = 3.0;
 pub const SEAT_TOL: f64 = 0.02; // mm: a laid point this close to the caruncle or the lacus's floor lies on it
 pub const LINING_RAMP: usize = 600; // iterations over which the slack is let in (continuation: the buckle is chosen while the slack is small)
 pub const CAND_EVERY: usize = 10; // self-contact candidates rebuilt this often (iterations)
@@ -128,6 +135,12 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let pr = inp.pr;
     let nl = g(pr, "liningRows", LINING_ROWS as f64) as usize;
     let (mut x0, lend, off, hl, nrm0) = laid(inp, nl);
+    let car_ov: Option<Caruncle> = inp.car.map(|cr| {
+        let mut c2 = cr.clone();
+        if g(pr, "liningCarOvoid", 1.0) > 0.0 { c2.ax = [0.5 * CAR_BROAD, 0.5 * CAR_HIGH, crate::eye::k::CAR_STAND]; }
+        c2
+    });
+    let car_ref = car_ov.as_ref();
     let (c, r) = (inp.c, inp.r);
     let id = |k: usize, i: usize| k * nt + (i % nt);
     let n = nl * nt;
@@ -138,7 +151,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut on_car = 0usize;
     for q in 0..n {
         if fixed[q] { continue; }
-        if let Some(cr) = inp.car {
+        if let Some(cr) = car_ref {
             let qc = sub(x0[q], cr.c);
             let sv = [dot(qc, cr.e) / cr.ax[0], dot(qc, cr.v) / cr.ax[1], qc[2] / cr.ax[2]];
             let sn = norm(sv);
@@ -245,7 +258,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut x = xs.clone();
     let rmin = g(pr, "liningRmin", LINING_RMIN);
     let gap = g(pr, "liningGap", SELF_GAP);
-    let car = inp.car;
+    let car = car_ref;
     let mut rhs = vec![0.0; 3 * nf];
     let mut it_done = 0;
     let mut last = 0.0;
