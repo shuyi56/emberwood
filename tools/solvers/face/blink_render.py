@@ -43,6 +43,7 @@ PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin und
 TARSUS_SEAM = 1      # --pencil: 1 frees the upper band from the lash row to the crease (the pretarsal lid, over the tarsus: 10 mm high centrally against a crease 8 to 10 mm up, AAO) as a stiff plate that keeps its length (TARSUS_K) on the true eye surface (sclera and cornea), instead of carrying its rows on the ball, where they shortened up to 11 % along the lid and left the crease a dart; 0 carries them as before
 ROLL_LEVATOR = 1      # --pencil: 1 scales the fold's rolled starting shape by the levator's pull, 1 - closure: the crease is "most notable when the eyelid opens and the levator contracts" (EyeWiki, Single Fold/Double Fold Lid Surgery), and "the tonic activity of the levator muscle is inhibited during the blink down-phase" (PMC3885353). Linear in closure is INFERRED. Started rolled at every pose, the solve kept a 1.3 mm loop on the crease at shut, a ledge. 0: rolled at every pose
 TARSUS_H = 10.0      # mm, the upper tarsus's height at the centre of the lid, from the margin: "of a semilunar form, about 10 mm in breadth at the center, and gradually narrowing toward its extremities" (Gray's, via Wikipedia, Tarsus (eyelids)). As a rectangle out to the corners, every row of it kept its length, and the rows by the crease, which the shut lid needs 11 % shorter, bowed the plate 2 mm off the cornea and left a ledge at the crease
+BROW_VISIBLE = 0      # (off: freed 261 more points but no change to the turnover; the mesh's own edge, SKIN_REACH 30 mm round the eye, holds the skin a few mm above the fold mid-lid) BROW_SKIN measured on the visible skin, the tucked pocket not counted
 BROW_SKIN = 20.0      # mm of skin from the upper lash line that is free to move: surgeons "leave at least 20 mm of skin between the eyelid margin and the thicker brow skin" (EyeWiki, Upper Eyelid Blepharoplasty), or the lid cannot close (lagophthalmos), and cutting the skin too far toward the nose leaves medial canthal webbing (same page): a garment cut without its ease. 0: the old 21 mm ball round the eye held all skin beyond it
 SKIN_REACH = 30.0      # mm round the eye's centre taken into the skin solve (was 24), so the free skin above can reach BROW_SKIN at the inner end
 TARSUS_FEATHER = 2.0      # mm over which the tarsus's stiffness fades into the skin's at its top edge, centred on it, evenly in log stiffness (EXPERIMENTAL width: a tailor grades a canvas's edge in layers cut smaller and smaller so it does not show through; anatomically the levator aponeurosis and Mueller's muscle carry on above the tarsus, so its edge is no free step). As a step, the half-moon edge, crossing the rows at the inner end, set a shear of 0.7 between the plate (travelling 13 mm) and the skin (4.5 mm): the crumple at the crease's inner end and the diagonal fold
@@ -206,6 +207,8 @@ def solve_skin_pencil(sc, frames, out):
         from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import dijkstra
         re_ = -np.ones(len(V), int); re_[idx] = np.arange(len(idx)); Fi = re_[sc['F']]; Fi = Fi[(Fi >= 0).all(1)]
         E_ = np.r_[Fi[:, [0, 1]], Fi[:, [1, 2]], Fi[:, [2, 0]]]; w_ = np.linalg.norm(V[idx][E_[:, 0]] - V[idx][E_[:, 1]], axis=1)
+        if BROW_VISIBLE and lt.get('pocket'):      # (the 20 mm is skin as the surgeon sees it, lid edge to brow on the lid's surface: the fold's tucked pocket (crease to the pocket's end, about 14 mm of skin) does not count. Counted through it, the skin was held from 1 to 3 mm above the fold, and in columns 48 to 66 the closing lid ran up to 2.6 mm short of skin and pulled the roll inside out)
+            rr_ = gr[E_]; cc_ = np.clip(gc[E_], 0, n_ - 1); hid = ((rr_ > cr[cc_]) & (rr_ < nrow) & (gr[E_] >= 0)).all(1); w_ = np.where(hid, 0.0, w_)
         Gm = coo_matrix((np.r_[w_, w_], (np.r_[E_[:, 0], E_[:, 1]], np.r_[E_[:, 1], E_[:, 0]])), shape=(len(idx),) * 2).tocsr()
         src = np.flatnonzero((gr == lt['lash']) & isup[np.clip(gc, 0, n_ - 1)] & (g >= 0)); geo_ = dijkstra(Gm, indices=src, min_only=True)
         fix = ~pin & (((rad_ > 21.0) & (geo_ > BROW_SKIN)) | (rad_ > SKIN_REACH - 1.5))      # (the mesh's own edge always held)
@@ -241,7 +244,6 @@ def solve_skin_pencil(sc, frames, out):
         guess_i = np.flatnonzero(rr_ & ~pin)      # (PENCIL_ROLL 2: the rolled fold is the solve's starting shape, not held)
         kb_ = {j: int(np.argmin((G[int(cr[j]):R1, j] - G[int(cr[j]), j]) @ tng(G[int(cr[j]) - 3, j], G[int(cr[j]), j]))) for j in rolled}      # (each rolled column's roll bottom: the fold's front starts there)
         print('pencil roll: the fold rolled in %d columns; skin passed round its edge at shut %.2f mm median, %.2f most; the pocket runs short in %d columns by up to %.2f mm' % (len(rolled), float(np.median(es[-1, list(rolled)])), float(es[-1].max()), int((short > 0).sum()), float(short.max())))
-        print("  short columns: " + " ".join("c%d:%.1f" % (j_, short[j_]) for j_ in np.flatnonzero(short > 0)))
     deep_floor = None
     fold = ing & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else np.zeros(len(idx), bool)
     if DEEP_LAYER and PENCIL_ROLL == 2 and rolled:
@@ -290,18 +292,26 @@ def solve_skin_pencil(sc, frames, out):
     poses = []
     tfree = np.flatnonzero(band & ~pin & isup[np.clip(gc, 0, n_ - 1)]) if TARSUS_SEAM else np.zeros(0, int)
     lev = [1.0 - float(np.clip(b_, 0, 1)) if ROLL_LEVATOR else 1.0 for b_ in bs]      # (the levator's pull per pose: full open, none at shut)
+    def side(j, P_):      # (the loop's signed area in its column's own plane, measured as the open eye's fold is: along the lid's up direction and out from the eye's centre, the lid's along direction t taken from the open eye's crease)
+        t = G[int(cr[(j + 1) % n_]), (j + 1) % n_] - G[int(cr[j - 1]), j - 1]; q = (P_[0] - c) / np.linalg.norm(P_[0] - c); t = t - q * (t @ q); t = t / max(np.linalg.norm(t), 1e-12); u_ = np.cross(t, q)
+        y_, z_ = (P_ - P_[0]) @ u_, (P_ - P_[0]) @ q; return 0.5 * float(np.sum(y_[:-1] * z_[1:] - y_[1:] * z_[:-1])), u_, q
+    def mirror_to_rest(j, P_):      # (a strip of fixed length between two fixed ends has two mirror shapes, curled to either side of its chord, of the same length: keep the one curled as the open eye's fold is. The closed-form roll turned in at shut in columns 57 to 75)
+        a0_ = side(j, G[int(cr[j]):R1, j])[0]; a1_, u_, q = side(j, P_)
+        if a0_ * a1_ >= 0: return P_
+        ch = P_[-1] - P_[0]; e1 = (ch @ u_) * u_ + (ch @ q) * q; e1 = e1 / max(np.linalg.norm(e1), 1e-12); e2 = np.cross(np.cross(u_, q), e1); e2 = e2 / max(np.linalg.norm(e2), 1e-12)
+        d_ = P_ - P_[0]; return P_ - 2.0 * (d_ @ e2)[:, None] * e2[None]
     def roll_start(j, k):      # (the fold's starting shape in pose k: the rolled loop times the levator's pull, laid flat along its chord from the crease to the front's end where the pull is gone)
         X = rolled[j][k]; a_ = max(lev[k], ROLL_BRIDLE)
         rest = np.r_[0, np.cumsum(np.linalg.norm(np.diff(G[int(cr[j]):R1, j], axis=0), axis=1))]; t_ = (rest / max(rest[-1], 1e-9))[:, None]
         blend = lambda a: a * X + (1 - a) * (X[0] + t_ * (X[-1] - X[0]))
         if ROLL_BRANCH:      # (the column's fold is a strip of fixed length between two ends the pose fixes (the crease, carried; the front's top, held), so it has few shapes: curled out, as at rest, or in. Its start is the outward loop sized by its own length, not by the levator: the blend whose arc length is the strip's rest length, found by bisection. Flattened toward its chord by the levator alone, the start lost its side at shut and the roll turned in across columns 30 to 57)
             L_ = lambda a: float(np.linalg.norm(np.diff(blend(a), axis=0), axis=1).sum()); lo_, hi_ = 0.0, 1.0
-            if L_(hi_) <= rest[-1]: return X
+            if L_(hi_) <= rest[-1]: return mirror_to_rest(j, X)
             for _ in range(30):
                 mid = 0.5 * (lo_ + hi_)
                 if L_(mid) < rest[-1]: lo_ = mid
                 else: hi_ = mid
-            return blend(max(hi_, ROLL_BRIDLE))
+            return mirror_to_rest(j, blend(max(hi_, ROLL_BRIDLE)))
         if a_ >= 1.0: return X
         return blend(a_)
     for k, M1 in enumerate(Ms):
