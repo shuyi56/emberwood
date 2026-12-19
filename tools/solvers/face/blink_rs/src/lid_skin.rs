@@ -67,7 +67,15 @@ fn main() {
     let c = v3(&js["c"]); let r = js["r"].as_f64().unwrap();
     // kind: 0 free, 1 pinned, 2 fixed
     let ids = |k: &str| -> Vec<usize> { js.get(k).and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_u64().unwrap() as usize).collect()).unwrap_or_default() };
-    let con = ids("contact"); let con_on = ids("contact_on");      // (skin on skin: the points kept off (contact) the lid skin they lie on (contact_on); blink_render --pencil: the fold's own skin over the pretarsal band)
+    let con = ids("contact"); let con_on = ids("contact_on");
+    let self_i = ids("self_i"); let self_on = ids("self_on"); let selfgap: f64 = a.iter().find_map(|s| s.strip_prefix("selfgap=").and_then(|v| v.parse().ok())).unwrap_or(0.0);      // (the fold on itself: its front (self_i) kept selfgap off its underside's (self_on) tangent plane, as the fold keeps off the lid: a fold is skin and orbicularis turned on itself, two skin-orbicularis layers thick at least (2 x 0.57 mm at the crease, PMID 26914446))
+    let mut vf_: Vec<Vec<usize>> = vec![vec![]; n]; for (ti, t) in f.iter().enumerate() { for &v in t { vf_[v].push(ti); } }
+    let vnorm = |pos: &dyn Fn(usize) -> V3, b: usize| -> V3 { let mut nn = [0.0f64; 3]; for &ti in &vf_[b] { let t = f[ti]; let c_ = cross(sub(pos(t[1]), pos(t[0])), sub(pos(t[2]), pos(t[0]))); for c3 in 0..3 { nn[c3] += c_[c3]; } } let l = norm(nn).max(1e-12); [nn[0] / l, nn[1] / l, nn[2] / l] };
+    let (self_sg, self_g): (HashMap<usize, f64>, HashMap<usize, f64>) = {      // (each underside vertex's side, from the open eye: its normal turned toward the front above it; each front point's gap, selfgap or less where the open eye has them closer)
+        let p0 = |i: usize| v0[i]; let mut sg = HashMap::new(); let mut gg = HashMap::new();
+        if selfgap > 0.0 { for &b in &self_on { let (mut bd, mut bf) = (f64::INFINITY, usize::MAX); for &i in &self_i { let d = sub(v0[i], v0[b]); let q = dot(d, d); if q < bd { bd = q; bf = i; } } if bf != usize::MAX { let nb = vnorm(&p0, b); sg.insert(b, if dot(nb, sub(v0[bf], v0[b])) >= 0.0 { 1.0 } else { -1.0 }); } }
+            for &i in &self_i { let (mut bd, mut bb) = (f64::INFINITY, usize::MAX); for &b in &self_on { let d = sub(v0[i], v0[b]); let q = dot(d, d); if q < bd { bd = q; bb = b; } } if bb != usize::MAX { let nb = vnorm(&p0, bb); let sn = sg[&bb] * dot(sub(v0[i], v0[bb]), nb); gg.insert(i, selfgap.min(sn - 0.01)); } } }
+        (sg, gg) };      // (skin on skin: the points kept off (contact) the lid skin they lie on (contact_on); blink_render --pencil: the fold's own skin over the pretarsal band)
     let gap0: HashMap<usize, f64> = {      // (each contact point's own gap: GAP, or less where the open eye already lies closer (the pocket flattened onto the plate toward the corners): the open eye is the rest and must cost nothing)
         let mut nr0 = vec![[0.0f64; 3]; n]; for t in &f { let nn = cross(sub(v0[t[1]], v0[t[0]]), sub(v0[t[2]], v0[t[0]])); for &v in t { for c3 in 0..3 { nr0[v][c3] += nn[c3]; } } }
         let cc = v3(&js["c"]);
@@ -134,7 +142,7 @@ fn main() {
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
-    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("tense=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=") || s.starts_with("predict=") || s.starts_with("predpolish=") || s.starts_with("padstitch=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
+    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("tense=") || s.starts_with("selfgap=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=") || s.starts_with("predict=") || s.starts_with("predpolish=") || s.starts_with("padstitch=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
     let mut x: Vec<V3> = v0.clone(); let mut out = vec![]; let mut times = vec![];
     let predict = a.iter().any(|s| s == "predict=1"); let mut hist: Vec<Vec<V3>> = vec![]; let predpolish: usize = a.iter().find_map(|s| s.strip_prefix("predpolish=").and_then(|v| v.parse().ok())).unwrap_or(0);      // (predict=1: from the third pose on, each pose starts from the straight line through the last two solved poses, a secant predictor (Allgower & Georg, Introduction to Numerical Continuation Methods, ch. 2). The blink is one path through closure and the skin moves smoothly along it: measured on the solved poses the predictor lands within 0.05 mm (median) of the answer, the closed-form rolled shape 1.65 mm)
     for (pi, pose) in poses.iter().enumerate() {
@@ -164,6 +172,9 @@ fn main() {
             let pairs: Vec<(usize, V3, V3, f64)> = con.iter().filter_map(|&i| { let k = slot[i]; if k == usize::MAX { return None; } let p = z[k];
                 let (mut bd, mut bb) = (f64::INFINITY, usize::MAX); for &b in &con_on { let d = sub(p, xs[b]); let q = dot(d, d); if q < bd { bd = q; bb = b; } }
                 if bb != usize::MAX && bd.sqrt() < 3.0 * REACH { Some((k, xs[bb], nrm[bb], gap0[&i])) } else { None } }).collect();
+            let spairs: Vec<(usize, usize, f64, f64)> = if selfgap > 0.0 { self_i.iter().filter_map(|&i| { let k = slot[i]; if k == usize::MAX { return None; } let g_ = *self_g.get(&i)?; if g_ <= 0.0 { return None; } let p = z[k];
+                let (mut bd, mut bb) = (f64::INFINITY, usize::MAX); for &b in &self_on { let pb = if slot[b] != usize::MAX { z[slot[b]] } else { xs[b] }; let d = sub(p, pb); let q = dot(d, d); if q < bd { bd = q; bb = b; } }
+                if bb != usize::MAX && bd.sqrt() < 3.0 * REACH { Some((k, bb, g_, self_sg[&bb])) } else { None } }).collect() } else { vec![] };      // (the fold on itself: each front point with the nearest underside vertex as the pose starts)
             let flc = std::cell::RefCell::new(floor.clone());      // (the floors the polish sees: the pose's, then the fat's as the projections left them)
             let fg = |zz: &[V3], g: &mut [V3]| -> f64 {
                 for v in g.iter_mut() { *v = [0.0; 3]; }
@@ -184,6 +195,10 @@ fn main() {
                     let mut d = dihedral(&xa, h) - t0; while d > std::f64::consts::PI { d -= 2.0 * std::f64::consts::PI; } while d < -std::f64::consts::PI { d += 2.0 * std::f64::consts::PI; }
                     e += kh * d * d; let gr = dihedral_grad(&xa, h);
                     for j in 0..4 { let s_ = slot[h[j]]; if s_ != usize::MAX { for c3 in 0..3 { g[s_][c3] += 2.0 * kh * d * gr[j][c3]; } } }
+                }
+                for &(k, b, gk, sgb) in &spairs {      // (the fold's front off its own underside's tangent plane, the plane moving with the underside)
+                    let pb = at(b); let nb0 = vnorm(&|i: usize| at(i), b); let nb = [sgb * nb0[0], sgb * nb0[1], sgb * nb0[2]]; let d = sub(zz[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]);
+                    if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { let pen = gk - sn; e += kc * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kc * pen * nb[c3]; } if slot[b] != usize::MAX { for c3 in 0..3 { g[slot[b]][c3] += 2.0 * kc * pen * nb[c3]; } } }
                 }
                 for &(k, pb, nb, gk) in &pairs {      // (skin on skin: the fold held its gap off the lid's tangent plane where it lies over it)
                     let d = sub(zz[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]);
