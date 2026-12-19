@@ -77,7 +77,7 @@ def scene(geo, side):
     t = [t for t in find(S, 'lid_tag') if t['side'] == side][0]; n = t['nth']; rows = np.stack([V[t['i0'] + k * n:t['i0'] + (k + 1) * n] for k in range(t['lash'] + 4)])
     used = np.zeros(len(V), bool); used[F.ravel()] = True      # (the geo file also holds 5,821 points no face uses, a sheet of them 3 to 9 mm in front of the lash line: not skin. Counted as skin, they held 85 of 140 curled lashes to a J curl)
     near = (np.linalg.norm(V - c, axis=1) < 34) & used; keep = near[F].all(1); idx = np.flatnonzero(near); re = -np.ones(len(V), int); re[idx] = np.arange(len(idx))
-    return dict(V=V[idx], F=re[F[keep]], ev=ev, ef=ef, c=c, rows=rows, tag=np.array([t['wet'], t['lash'], t['en'], t['ex'], n]))
+    return dict(V=V[idx], F=re[F[keep]], ev=ev, ef=ef, c=c, rows=rows, tag=np.array([t['wet'], t['lash'], t['en'], t['ex'], n]), gi=idx, lid_tag=t)      # (gi: each kept point's index in the geo file; lid_tag: the eye build's tag, with the fold's pocket rows when it has one)
 
 
 def eye_map(sc, p):

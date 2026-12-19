@@ -627,6 +627,16 @@ back off the old face's facets (0.5 mm of ripple from column to column); pin it 
 **Stages and cache.** Hollow first (about 3.2 s, cached beside OUT in `cache/`, 0 s when loaded), then the lids
 solved into it (about 1.4 s). `stage=1` writes the hollow alone.
 
+**The fold's pocket (`pocket=1`, EXPERIMENTAL, Python path only).** Without it the upper lid's skin stops at the visible
+show line, so a blink has no skin to unroll (the skin solve stretched 94 % at the 90th percentile at shut). With it the
+pretarsal skin runs on up the plate to the crease (`creaseUp` 9.5 mm above the margin: Putterman 9 to 11, Wolfort and
+Kashkouli 2017 8 to 10), turns back down as the fold's underside, rolls round the fold's edge at the show line
+(`lidShowUp`) and heads for the brow, where the moulded sheet takes over: 14.4 mm of hidden skin at mid-lid, scaled by the
+fold's taper and flattened onto the plate where it runs out (`POCKET_MIN`, `POCKET_FLAT`). Its rows are held where laid in
+the moulding, the crease carve is off, and `info.lid_tag` gains `pocket` (first row, count) and `crease` (row per
+column), which `blink_render.py --skin` uses to free the fold's skin from the plate. Her measurements (`eye_measured`)
+and the open eye's look are unchanged; `eye_seams` counts the crease turn and the roll as seams, by design.
+
 **Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
 paint and lashes are bound to the old points.
 
@@ -801,6 +811,15 @@ centre is held still, the rest is solved per pose (L-BFGS, cached), never nearer
 and 19.3 mm shut, so the skin must stretch to twice its length (up to 397 % on single edges): her lid has no spare
 skin. A real upper lid keeps that skin folded above a crease 8 to 11 mm over the margin; hers has its crease at 3 mm and
 a taut sheet from there to the brow. The fix is in the Face Creator's lid, not in the solver (rejection 786).
+
+With the folded lid (`eye_region.py pocket=1`, 2026-12-19) only the pretarsal skin up to the crease is held to the plate
+and the fold's underside and roll are free: at shut the 90th percentile stretch of the free skin fell from 94 % to 11 %
+(edges over 50 %: 14.6 % to 0.6 %; the remaining peaks of 300 % sit on single edges where the pin boundary is jagged).
+About 32 s a pose with 13,500 points. Still wrong (rejection 787): the fold's edge stays rolled while the lid shuts,
+because the bending is a strut across each pair of triangles at about 0.13 of the membrane's stiffness, which holds a 1 mm
+curl like a hoop. `bend=hinge` (EXPERIMENTAL) puts in the discrete-shell bending of real 0.5 mm skin (Grinspun 2003,
+D = E h^3 / 12; gradient from Bridson 2003, checked against finite differences) with a 0.1 mm step cap, but its L-BFGS
+stalls after about 100 steps from the second pose, so it is off by default.
 
 ### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
 

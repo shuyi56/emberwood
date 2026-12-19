@@ -117,7 +117,13 @@ def solve_skin(sc, B, frames, out):
     import subprocess
     V = sc['V']; c = sc['c']; idx = np.flatnonzero(np.linalg.norm(V - c, axis=1) < 24.0); t = B.tie(V[idx]); j = t['j'][:, 0]
     d = np.linalg.norm((V[idx] - c) - B.P0[j], axis=1); nv, ns2 = B.G0.shape[:2]; row, st = j // ns2, j % ns2 % (ns2 // 2)
-    pin = (d < 3.0) & (row < nv - 1) & (st > 0) & (st < ns2 // 2 - 1); fix = ~pin & ((d > 9.0) | (np.linalg.norm(V[idx] - c, axis=1) > 21.0))
+    pin = (d < 3.0) & (row < nv - 1) & (st > 0) & (st < ns2 // 2 - 1)
+    lt = sc.get('lid_tag') or {}
+    if lt.get('pocket'):      # (the eye built with its fold, eye_region pocket=1: only the pretarsal skin, up to the crease, is held to the plate; the fold's underside and roll lie near the plate but are the fold's own skin, free to unroll)
+        g = sc['gi'][idx] - lt['i0']; n_ = lt['nth']; gr, gc = g // n_, g % n_; p0, pn = lt['pocket']; inside = (g >= 0) & (gr < p0 + pn)
+        fold = inside & (gr >= p0) & (gr > np.array(lt['crease'])[np.clip(gc, 0, n_ - 1)]); pin &= ~fold
+        print('skin: %d points of the fold freed from the plate' % int(fold.sum()))
+    fix = ~pin & ((d > 9.0) | (np.linalg.norm(V[idx] - c, axis=1) > 21.0))
     re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
     tp = B.tie(V[idx][pin]); poses = [dict(pinned=B.move(tp, f, full=True).tolist()) for f in frames]
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), c=c.tolist(), r=float(frames[0]['r']), poses=poses), open(js, 'w'))
