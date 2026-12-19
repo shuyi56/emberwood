@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+CANAL_SHORTEN = 1      # (EXPERIMENTAL: cleaned the corner knot, edges over 20 % 52 to 34, but the lash row there now squashes up to 68 % and the tent above the corner stayed) the medial end of the band's move spread evenly over the lacrimal part of the lid, canthus to punctum (see solve_skin_pencil)
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
@@ -189,7 +190,10 @@ def solve_skin_pencil(sc, frames, out):
     G = sc['V'][loc[lt['i0'] + np.arange(nrow)[:, None] * n_ + np.arange(n_)[None]]]
     bs = [f['b'] for f in frames]; P, up, Ms = LP.blink(G, lt['wet'], lt['en'], lt['ex'], c, r, bs); isup = np.zeros(n_, bool); isup[up] = True
     W0_ = G[lt['wet']]; sa = np.zeros(n_); seg_ = np.linalg.norm(np.diff(W0_[up], axis=0), axis=1); sa[up] = np.r_[0, np.cumsum(seg_)]; dca = np.minimum(sa, sa[up].max() - sa)
-    wcol = np.where(isup, np.clip((dca - CANTH_HOLD[0]) / (CANTH_HOLD[1] - CANTH_HOLD[0]), 0, 1), 0.0); wcol = wcol * wcol * (3 - 2 * wcol)      # (the band's move faded to nothing at the corners, where the canthal tendons hold it: carried by the margin's frame there, a corner's sleeve swung 11 mm on the first pose, the margin turning a corner)
+    wcol = np.where(isup, np.clip((dca - CANTH_HOLD[0]) / (CANTH_HOLD[1] - CANTH_HOLD[0]), 0, 1), 0.0); wcol = wcol * wcol * (3 - 2 * wcol)
+    if CANAL_SHORTEN:      # (the medial end: the band's move grows evenly from the canthus to the punctum, so the lacrimal part of the lid (no tarsus, the canaliculi inside it) shortens evenly as the lid closes. Blinking contracts the orbicularis, "closing the puncta, shortening the canaliculi, and moving them medially" (Entokey, Tearing and the lacrimal system); the punctum is 6 to 7 mm from the canthus. Faded over CANTH_HOLD's 2.5 mm instead, the lash row there squashed 51 % and stretched 113 % at shut and the skin above it tented)
+        dmd_ = sa if up[0] == lt['en'] else sa[up].max() - sa; med_ = isup & (dmd_ < 0.5 * sa[up].max())
+        wcol = np.where(med_, np.clip(dmd_ / LP.MEDIAL_HOLD, 0, 1), wcol)      # (the band's move faded to nothing at the corners, where the canthal tendons hold it: carried by the margin's frame there, a corner's sleeve swung 11 mm on the first pose, the margin turning a corner)
     carry_w = lambda X, j, M1: X + wcol[j][:, None] * (LP.carry_points(X, j, W0_, M1, c, r) - X)
     band = ing & (gr <= cr[np.clip(gc, 0, n_ - 1)])      # (the band: the sleeve and the lid from the fornix to the crease, every column)
     pin = band.copy(); rad_ = np.linalg.norm(V[idx] - c, axis=1); fix = ~pin & (rad_ > 21.0)
