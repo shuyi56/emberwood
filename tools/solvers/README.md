@@ -110,6 +110,91 @@ Normals of a cloth collider must have one sign for the whole mesh.
 friction against the body; long-range attachments (Kim, Chentanez and Mueller 2012) for `tether`; follow-the-leader
 chains (Mueller et al. 2012) for `hold_chain`.
 
+### Woven local solver: `cloth/woven.py`, Rust core `cloth/woven_rs/`, bench `cloth/woven_bench.py` (EXPERIMENTAL)
+
+**What it is for.** The local fabric solver started from the woven embedding instead of from an isotropic sheet
+(John, 2026-12-19: "Use our local for now", "Tune it for our new embedding of cloth"). The same XPBD solver as
+`fabric.py` (small steps, Gauss-Seidel, a body with Coulomb friction, compliance over the step squared), with:
+the rest shape from the Chebyshev net flattening (`codesign_net.net_flatten`, warp along flat x on the piece's grain);
+woven triangles in the grain frame with their own warp, weft and shear stiffness and a shear lock; signed bending hinges
+whose rest angle stores a roll's side; seams sewn by share of length, so a seam's leftover length is eased evenly
+along it; layers as separate sheets, each the one-sided floor of the next. No garment uses it yet.
+
+**In and out.** `woven.make_sheet(X, w)` (Rust, or `backend='python'` for the reference) and the builders:
+`tri_constraints(U, T, mat)`, `hinges(T)` with `hinge_constraints(U, T, H, mat, rest)`, `seams(T, src, group)` with
+`sew_by_share(U, seam)`, `masses(U, T, mat, n)`. The sheet takes `add_tris`, `add_hinges`, `add_ties`, `add_sews`,
+`add_floors`, `set_mirror`, `set_body`, `set`, then `settle(h, most, tol, damping)` or `step(h, neutral)`; out
+`pos`, `tri_measures()` (warp, weft, shear per triangle), `hinge_angles()`. SI units (metres).
+`MATERIALS` holds wool (Kocic et al. 2008, FAST), a silk lining and a cotton interlining, every value flagged
+MEASURED, INFERRED or GUESSED with its reason.
+
+**Run.**
+```
+cd tools/solvers/cloth/woven_rs && maturin build --release && pip install --force-reinstall target/wheels/*.whl
+python3 tools/solvers/tests/test_woven.py                        # Rust against numpy, gradients, the lock
+python3 tools/solvers/cloth/woven_bench.py OUT [--quick]          # half bodice, roll strip, three layers
+```
+Stages cached in `OUT/cache` (the repattern's cut, the nets, each solve; keyed on inputs, code and the Rust source
+without comments). Cold: about 6 minutes (`--quick`: 1.5); warm: seconds. Writes `bench.json`,
+`bodice-contours.png` (sections, profiles, strain and bend maps, seams, settling), `bodice-clay.png`, `roll-strip.png`.
+
+**Results (2026-12-19, habit bodice repattern from PR #153 with its slivers collapsed in the cut, commit aec2700d; half
+bodice mirrored, wool).**
+
+| Solve | Step x walks | Run | Time | Off the full solve (RMS / worst) | Seams |
+| --- | --- | --- | --- | --- | --- |
+| full (reference) | 1/9600 s x 4 | to rest (0.66 s) | 72 s | 0 | all closed within 0.36 mm |
+| quick, from the net embedding | 1/9600 s x 4 | 0.15 s | 16.4 s | 0.29 / 1.31 mm | all closed within 0.35 mm, no flags |
+| woven model on the ARAP rest | 1/9600 s x 4 | not at rest at 1.0 s | 96 s | 5.5 / 19 mm | |
+| today's `fabric.py`, same steps | 1/9600 s x 4 | 0.15 s | 28 s | 26 / 38 mm | open 6 to 38 mm |
+
+At rest the wool's threads hold within 0.24 % (warp) and 0.29 % (weft) at p95; the shear falls from the net's 13 deg
+to 2.9 deg at p95, none past the lock. The front / back shoulder seam carries 5.9 % of ease (front edge 11.54 cm,
+back 10.89) and takes it evenly: -3.8 % and +1.9 %, spread 1.4 % along the seam, no cone at either end.
+
+**Step sweep (findings).** Step size and walks set how stiff the wool is, not the material: 1/2400 s x 1 walk lands
+13.4 mm off (threads stretched 3.6 %), 1/4800 x 1 8.4 mm, 1/9600 x 1 4.9 mm, 1/4800 x 4 4.1 mm. Smaller steps beat more
+walks for the same cost (Macklin et al. 2019). Run length does nothing once the step is too coarse (on the first cut, 1/4800 x 1: 9.001 mm
+after 0.25 s and after 0.5 s): a soft solve lets the bodice slide down the corset, and the body's friction holds it
+there, so a stiff polish afterwards does not recover it (0.1 s more at 1/9600 x 4: still 8.3 mm). At the full step the
+run length is what the embedding buys: 0.05 s 3.7 mm, 0.1 s 1.0 mm, 0.15 s 0.29 mm, 0.25 s 0.09 mm.
+
+**Spectral check.** The move from the embedding to rest (5 to 11 mm RMS by piece) does not compress: the first 16
+modes of each piece leave 16 to 39 % of it, 32 modes 11 to 21 %. A modal solve cannot stand in for this one, unlike the
+curvature field (16 modes to 3-11 %, `codesign_spectral.py`). The cheap solve here is the short run from the embedding.
+
+**Roll strip.** Squeezed 40 % across, a wool strip with unsigned bending (`fabric.py`'s ties) wrinkles into 8 waves
+across its width and its roll line goes whichever way the start's 0.02 mm noise leans: all 49 columns on the stored
+side for one seed, all 49 on the wrong side for another, 12 wrong with 8 flips for a third. A stored curl in the start
+keeps the side but still makes 6 waves. Signed hinges with the rest curl make one roll, on the stored side, in every
+column, for both seeds tried.
+
+**Layers.** The front in three layers (silk lining on the shell, cotton interlining, wool face), each its own net,
+joined at the piece's rim: slip on the layer beneath p95 0.62 mm (lining to interlining), 0.79 (interlining to face),
+1.44 (lining to face). The fishnet march found 2.6 and 1.8 mm; it lays the layers apart and joins them nowhere, so the
+gap points at the rim join, not at the floor (checked after the fact, as the reference-form rule says). The floor holds
+everywhere but 1, 6 and 1 points (to -0.5, -1.0, -1.5 mm), near the centre front and the hem.
+
+**Trouble looks like.** A triangle thrown 1,000 % in the first steps: a sliver in the cut (quality under 0.05; the
+cut now collapses them, and the bench's `clean_cut` drops any that remain: none on the current cut). Threads stretched several percent and the piece slid down the body: the step is too
+coarse for the material (see the sweep), not a material fault. A seam open by millimetres: check `seam_filter`'s gap
+and that its two edges' points are in order (`seams`). Layers through each other at the rim: vertex normals at a raw
+edge are one-sided; the rim ties carry the layers there.
+
+**Use it when.** Any sewn woven piece once it has a flat cut from the net (`codesign_net.py`, `fishnet_pieces.py`):
+the bodice, the lapel and collar roll (signed hinges for the roll line), lined or interlined pieces. Keep `fabric.py`
+for the existing garments until John asks for them to be rebuilt.
+
+**Grounded in.** Mueller, Chentanez, Kim and Macklin 2014, "Strain Based Dynamics" (stretch along each material axis
+and normalised shear as separate constraints, each with its own stiffness); Macklin, Mueller and Chentanez 2016 (XPBD)
+and Macklin et al. 2019 (small steps); Bridson, Marino and Fedkiw 2003 (the signed dihedral angle and its gradient,
+checked here against finite differences to 1e-8); Grinspun et al. 2003 (discrete shells: the hinge weight
+3 |e|^2 / (A1 + A2)); Allaoui et al. 2011, arXiv 1110.5178 (shear stiffness rises sharply past the locking angle and
+the cloth wrinkles); Kocic et al. 2008 (the wool's FAST values); Chassagne et al. 2020, AUTEX Res. J. 20(2)
+(fabric-on-fabric friction 0.5 to 0.7). GUESSED: the shear locks (40 wool, 45 silk, 30 cotton; no measured apparel
+value found: picture-frame studies report curves, not angles), the lock's stiffness (the weft thread's), the lining's
+and interlining's stiffness and weight, the sew ramp.
+
 ### Local fabric solver, game: `src/world/fabric-core.js`, `fabric-stiff.js` (PR #83)
 
 The runtime twin of `fabric.py`, used by the cape, the cloak's settle (`blender/cloak/fabric_settle.mjs`) and the
