@@ -250,6 +250,15 @@ def sections(R):
     return np.where(frame, 1, np.where(top, 2, 0))
 
 
+# Round 20 (John 2026-12-19 "bend angle relative to roots is wrong", "you need to drape according to the root field",
+# "that's why the hair is pulling"): route() turned each root's comb toward its section's fall, 18 deg (back, median) to 54
+# deg (top band) off the scalp's growth field, and the top band left at 10 deg instead of its follicle's angle; the locks
+# then turned 35-49 deg within 25-50 mm of the root, hair pulled against its follicles. FIELD_COMB: every root leaves
+# along the growth field at its follicle's exit angle; which way a section falls is left to the field and gravity (and
+# the ear tuck for the pushed-back side).
+FIELD_COMB = False          # --comb field
+
+
 def route(fr, Pm, N, group, exit_deg):
     """Turn each root's comb toward its section's fall: framing forward and down, the back back and down. The
     root still leaves the skin at its follicle's angle."""
@@ -259,6 +268,8 @@ def route(fr, Pm, N, group, exit_deg):
                     np.where(group[:, None] == 2, np.array(TOP_WANT), np.array([0.0, 1.0, -0.6])))
     want = want - (want * N).sum(1, keepdims=True) * N
     want /= np.maximum(np.linalg.norm(want, axis=1, keepdims=True), 1e-9)
+    if FIELD_COMB:
+        return fr
     h2 = h + np.where(group == 2, TOP_BIAS, COMB_BIAS)[:, None] * want; h2 /= np.linalg.norm(h2, axis=1, keepdims=True)
     a = np.radians(np.where(group == 2, TOP_EXIT_DEG, exit_deg))[:, None]
     t2 = np.cos(a) * h2 + np.sin(a) * N; t2 /= np.linalg.norm(t2, axis=1, keepdims=True)
@@ -562,6 +573,7 @@ def main():
     ap.add_argument('--noise', action='store_true', help='per-lock variation (NOISE)')
     ap.add_argument('--cohesion', action='store_true', help='friction between neighbouring locks (lock_cohesion)')
     ap.add_argument('--side', default='', help='the side section takes the face frame finish: set, cut (comma-separated)')
+    ap.add_argument('--comb', default='', help="'field': every root combed along the scalp's growth field (no section comb)")
     ap.add_argument('--front', default='', help="front drape: 'ear' splits at the ear; add ',back=left' or ',back=right'")
     ap.add_argument('--phase', type=float, default=None, help='phase spread in turns (tune)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
@@ -573,6 +585,8 @@ def main():
     COHESION = a.cohesion
     global SIDE
     SIDE = set(v for v in a.side.split(',') if v)
+    global FIELD_COMB
+    FIELD_COMB = a.comb == 'field'
     for v in [v for v in a.front.split(',') if v]:
         if v == 'ear':
             FRONT['split'] = 'ear'
@@ -612,7 +626,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
@@ -620,9 +634,9 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
-        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + ('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back']))), key,
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + (('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back'])) + ('_field' if FIELD_COMB else ''))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
