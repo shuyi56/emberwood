@@ -97,8 +97,8 @@ async function build() {
   parts.cornea.renderOrder = 2;
   // iris: a disc 3.6 mm behind the cornea's apex, limbus radius 5.85 mm (eye-catchlight-study.md)
   const iz = info.apexZ - 3.6;
-  parts.iris = new T.Mesh(new T.CircleGeometry(5.85, 96), new T.MeshPhysicalMaterial({map: irisMap(), normalMap: new T.TextureLoader().load('img/iris-model-normal.jpg'), normalScale: new T.Vector2(1, 1), roughness: 0.85, transparent: true}));
-  parts.iris.position.z = iz;
+  // the iris from the eye ray tracer: refracted through the cornea per pixel (iris_rt.js)
+  const rt = window.irisRT(T, info.apexZ); parts.iris = rt.mesh; parts.iris.userData.rtUpdate = rt.update;
   // the limbus: the cornea joins the sclera in a band 1 to 1.5 mm wide, and the iris's edge is seen through it as a dark
   // limbal ring. Drawn as one smooth band on the ball (rho 5.25 to 6.5 mm) over the mesh's polygonal seam
   parts.sclera.add((() => {
@@ -173,7 +173,10 @@ function loop(now) {
   }
   if (playing && !anim && now - t0 > (STEPS[step].hold || 5200)) { t0 = now; go(step + 1); }
   if (!anim && !reduce) group.rotation.y = Math.sin(now / 5200) * 0.12;
-  controls.update(); renderer.render(scene, cam); drawLeader();
+  controls.update();
+  if (parts.iris && parts.iris.userData.rtUpdate) { const c = parts.cornea, ir = parts.iris, off = c && c.userData.base && ir.userData.base ? c.position.clone().sub(c.userData.base).distanceTo(ir.position.clone().sub(ir.userData.base)) : 0;
+    parts.iris.userData.rtUpdate(cam, [key, fill, rim], c && c.visible ? Math.max(0, 1 - off / 1.5) * (c.userData.op ?? 1) : 0); }
+  renderer.render(scene, cam); drawLeader();
   requestAnimationFrame(loop);
 }
 function showLabel(s) {

@@ -13,6 +13,7 @@ a{color:inherit}
 #poster{position:fixed;inset:0;z-index:20;background:#0a090c;transition:opacity .7s ease,visibility .7s;overflow:hidden}
 #poster.gone{opacity:0;visibility:hidden;pointer-events:none}
 #poster .eye{position:absolute;inset:0;background:url(img/poster-eye.jpg) no-repeat;background-size:auto 108%;background-position:left 22vw top 46%}
+#poster[data-act="1"] .eye{background-size:auto 100%;background-position:right center}
 #poster .eye::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0a090c 0,rgba(10,9,12,.86) 24%,rgba(10,9,12,0) 52%),linear-gradient(0deg,rgba(10,9,12,.7) 0,rgba(10,9,12,0) 30%)}
 #poster .txt{position:absolute;left:clamp(24px,5.5vw,84px);bottom:clamp(28px,8vh,84px);width:min(46vw,640px);display:flex;flex-direction:column;gap:clamp(14px,2.4vh,26px)}
 #poster .kick{font-size:13px;letter-spacing:.26em;text-transform:uppercase;color:var(--acc);display:flex;align-items:center;gap:14px}
@@ -30,6 +31,10 @@ header{border-bottom:1px solid var(--line);padding:14px clamp(16px,3vw,36px) 0;d
 .top{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
 .q{font:400 clamp(20px,2.2vw,28px)/1.1 var(--serif);margin:0;cursor:pointer;background:none;border:0;padding:0;text-align:left}
 .q em{color:var(--rose)}
+#acts{display:flex;gap:4px}
+#acts button{background:none;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--dim);white-space:nowrap}
+#acts button b{font-weight:500;color:var(--ink);margin-right:5px}
+#acts button[aria-current=true]{border-color:var(--acc);color:var(--ink)}
 .links{margin-left:auto;display:flex;gap:8px}
 .links a{font-size:13px;color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:7px 13px;white-space:nowrap}
 .links a:hover{color:var(--ink);border-color:var(--acc)}
@@ -70,6 +75,7 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);min-h
 #more a,#more button{padding:11px 16px;border-radius:999px;border:1px solid var(--acc);color:var(--acc);background:none;font-size:14.5px;text-decoration:none}
 @media (max-aspect-ratio:1/1),(max-width:820px){
  #poster .eye{background-size:auto 74%;background-position:58% top}
+ #poster[data-act="1"] .eye{background-size:auto 46%;background-position:40% top}
  #poster .eye::after{background:linear-gradient(0deg,#0a090c 0,#0a090c 30%,rgba(10,9,12,0) 56%)}
  #poster .txt{width:auto;right:24px}
  #poster h1{font-size:clamp(44px,10.5vw,96px)}
@@ -85,11 +91,11 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);min-h
 </head>
 <body>
 <section id="poster" aria-label="Exhibition poster">
-  <div class="eye" role="img" aria-label="The finished eye in raking light, with contour lines every 0.75 mm"></div>
+  <div class="eye" id="peye" role="img" aria-label="The finished eye in raking light, with contour lines every 0.75 mm"></div>
   <div class="txt">
-    <div class="kick">An exhibition in eleven rooms</div>
-    <h1>How do you model a <em>caruncle?</em></h1>
-    <p>The small pink body in the inner corner touches everything around it. Every draft in these rooms is a partial answer.</p>
+    <div class="kick" id="pkick">Act 1 · Form · nine rooms</div>
+    <h1 id="ph">How do you model a <em>caruncle?</em></h1>
+    <p id="plede">The small pink body in the inner corner touches everything around it. Every draft in these rooms is a partial answer.</p>
     <button class="go" id="enter" type="button">Enter &rarr;</button>
     <small>Swipe or use the arrows to walk the drafts. The answer builds along the top.</small>
   </div>
@@ -97,6 +103,7 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);min-h
 <div id="app">
   <header>
     <div class="top"><button class="q" id="q" type="button" title="Back to the poster">How do you model a <em>caruncle?</em></button>
+      <nav id="acts" aria-label="Acts"></nav>
       <nav class="links"><a href="classic.html">3D museum</a><a href="catalogue.html">Catalogue</a></nav></div>
     <nav id="ledger" aria-label="The answer so far, room by room"></nav>
   </header>

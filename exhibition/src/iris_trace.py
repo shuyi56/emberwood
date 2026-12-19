@@ -6,7 +6,7 @@ from PIL import Image
 base, mask, out = sys.argv[1:4]
 info = json.load(open('/home/user/pub/geo2/eye-parts.json')); apexZ = info['apexZ']
 W, H = 2400, 1800; az, el, D, tx, ty, fov = np.radians(-12), np.radians(8), 82.0, 3.0, -1.0, 22.0
-RC, N_AQ, R_LIMB, R_PUP = 7.8, 1.336, 5.85, 2.0            # sourced: Gullstrand; limbus and pupil from the eye study
+RC, QC, N_AQ, R_LIMB, R_PUP = 7.568, -0.25, 1.336, 5.85, 1.45   # eye_rt: conicoid cornea fitted to the build (Q from Nishino and Nayar 2006); pupil 2.90 mm at 100 cd/m2 (Watson and Yellott 2012)
 cz = apexZ - RC; iz = apexZ - 3.6
 C = np.array([tx + D*np.sin(az)*np.cos(el), ty + D*np.sin(el), 4 + D*np.cos(az)*np.cos(el)]); tgt = np.array([tx, ty, 4.0])
 fw = tgt - C; fw /= np.linalg.norm(fw); rt = np.cross(fw, [0, 1, 0]); rt /= np.linalg.norm(rt); up = np.cross(rt, fw)
@@ -14,8 +14,9 @@ B = np.asarray(Image.open(base).convert('RGB'), np.float32) / 255; M = np.asarra
 ys, xs = np.nonzero(M > 0.02); t = np.tan(np.radians(fov) / 2)
 KG = float(sys.argv[4]) if len(sys.argv) > 4 else 2.2
 SS = 3; acc = np.zeros((len(ys), 3), np.float32)
-alb = (np.asarray(Image.open('/home/user/pub/img/iris-model-hazel.jpg').convert('RGB'), np.float32) / 255) ** 2.2
-nrm = np.asarray(Image.open('/home/user/pub/img/iris-model-normal.jpg').convert('RGB'), np.float32) / 255
+Z = np.load('/tmp/irisnew/iris.npz'); alb = Z['albedo'][::-1].astype(np.float32)            # eye_rt's own iris (linear), row 0 at +y
+hg = Z['height'][::-1].astype(np.float32) * 0.25; px = 2 * 6.2 / (hg.shape[0] - 1)                 # relief 0.25 mm (eye_rt, guessed there)
+gy, gx = np.gradient(hg, px); nrm = np.stack([-gx, gy, np.ones_like(hg)], 2); nrm /= np.linalg.norm(nrm, axis=2, keepdims=True); nrm = (nrm + 1) / 2
 def tex(img, u, v):                                           # bilinear; u right, v up
     h, w = img.shape[:2]; x = np.clip(u * (w - 1), 0, w - 1.001); y = np.clip((1 - v) * (h - 1), 0, h - 1.001)
     x0 = x.astype(int); y0 = y.astype(int); fx = (x - x0)[:, None]; fy = (y - y0)[:, None]
@@ -54,8 +55,9 @@ for sy in range(SS):
   for sx in range(SS):
     px = (xs + (sx + .5) / SS) / W * 2 - 1; py = 1 - (ys + (sy + .5) / SS) / H * 2
     d = fw + px[:, None] * t * W / H * rt + py[:, None] * t * up; d /= np.linalg.norm(d, axis=1, keepdims=True)
-    oc = C - ctr; b = d @ oc; disc = b * b - (oc @ oc - RC * RC); hit = disc > 0
-    s = -b - np.sqrt(np.maximum(disc, 0)); P = C + s[:, None] * d; n = (P - ctr) / RC; rhoP = np.hypot(P[:, 0], P[:, 1])
+    w0 = apexZ - C[2]; A = d[:, 0] ** 2 + d[:, 1] ** 2 + (1 + QC) * d[:, 2] ** 2; Bq = 2 * (C[0] * d[:, 0] + C[1] * d[:, 1]) - 2 * (1 + QC) * w0 * d[:, 2] + 2 * RC * d[:, 2]
+    Cq = C[0] ** 2 + C[1] ** 2 + (1 + QC) * w0 ** 2 - 2 * RC * w0; disc = Bq * Bq - 4 * A * Cq; hit = disc > 0
+    s = (-Bq - np.sqrt(np.maximum(disc, 0))) / (2 * A); P = C + s[:, None] * d; n = np.stack([P[:, 0], P[:, 1], RC - (1 + QC) * (apexZ - P[:, 2])], 1); n /= np.linalg.norm(n, axis=1, keepdims=True); rhoP = np.hypot(P[:, 0], P[:, 1])
     cosi = np.clip(-(d * n).sum(1), 0, 1); F = 0.021 + (1 - 0.021) * (1 - cosi) ** 5      # tear film: 2.1 % at normal incidence
     # the mirror: a window around the key, 0.46 rad square (0.21 sr), four panes
     R = d + 2 * cosi[:, None] * n; u = R @ a1 / np.maximum(R @ Lw, 1e-3); v = R @ a2 / np.maximum(R @ Lw, 1e-3)
