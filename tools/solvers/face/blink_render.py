@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+FAT_CANVAS, FAT_ABOVE, FAT_REACH = 0, 0.5, 1.0      # (off: no change to the turnover, -3.4 mid-lid at shut; the pocket's fat points reach above the crease in only 1 to 57 places, and a radial floor would push skin out through the front, not down out of the fat) the fat above the crease (by more than FAT_ABOVE mm) a floor for the fold's turn, underside and roll, found by direction within FAT_REACH mm (both E)
 PAD_STITCH = 0.0      # (off: at 1.0 the polish stalled after 36 to 140 steps, edges over 20 % went 34 to 777, and the roll still turned over, -4.2 mid-lid at shut: the projections, which see only the struts, turn it before the polish starts) the fold's skin bends about its rest curl with a signed hinge at the skin's own bending stiffness (lid_skin padstitch), as pad stitching sets a lapel's roll: the distance struts alone let the roll turn inside out mid-lid (EXPERIMENTAL strength)
 ROLL_BRIDLE = 0.0      # (off until tested alone; 0.25 proposed) the starting roll never flattens below this share of its loop (EXPERIMENTAL), as a bridle tape holds a roll line: flattened to its chord at shut, the start had no side to curl to
 LASH_ON_PLATE, LASH_FIT_PTS = 1, 24      # the lashes carried by the solved plate round each root (a rigid fit to its 24 nearest plate points, E), not by the prescribed margin path
@@ -277,6 +278,11 @@ def solve_skin_pencil(sc, frames, out):
                 Xf = Vi[fi_] + wcol[gc[fi_]][:, None] * (LP.carry_points(Vi[fi_], gc[fi_], W0_, Ms[k], c, r) - Vi[fi_]); uk = (Xf - c) / np.linalg.norm(Xf - c, axis=1)[:, None]; rk = np.linalg.norm(Xf - c, axis=1) - SOOC; tk = cKDTree(uk)
             else: tk, rk = tf, rf_
             d2, j2 = tk.query(u); fl = np.where(isfront & (d2 * r < DEEP_REACH), np.maximum(fl, rk[j2]), fl)
+            if FAT_CANVAS and FAT_RIDES == 2:      # (the fat as the fold's canvas: the fat above the carried crease, as a floor for the rest of the fold's skin (the turn, the underside, the roll), looked up by each point's current direction inside the solve (lid_skin fat_*), so the spare skin at shut can only fold outward. Surgeons: removing the central fat risks a hollow sulcus and multiple creases (PMC5330792; PMC6188243). Without it the roll turned inside out across columns 30 to 57 at shut)
+                ycr = {int(c_): T[pidx[int(i_)]][1] for i_, r_, c_ in zip(np.flatnonzero(band), gr[band], gc[band]) if r_ == cr[c_]}
+                sel = np.array([Xf[q][1] > ycr.get(int(c_), 1e9) + FAT_ABOVE for q, c_ in enumerate(gc[fi_])])
+                rows_ = gr[fold_free]; cols_ = np.clip(gc[fold_free], 0, n_ - 1); el_ = ~isfront & (rows_ > cr[cols_])
+                lay.update(fat_u=uk[sel].tolist(), fat_r=rk[sel].tolist(), fat_i=fold_free[el_].tolist(), fat_reach=FAT_REACH / r)
             m = fl > 0; return dict(floor_i=fold_free[m].tolist(), floor_r=fl[m].tolist(), **lay)
     poses_guess = []
     poses = []

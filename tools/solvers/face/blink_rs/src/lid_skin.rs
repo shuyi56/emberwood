@@ -159,6 +159,7 @@ fn main() {
             let pairs: Vec<(usize, V3, V3, f64)> = con.iter().filter_map(|&i| { let k = slot[i]; if k == usize::MAX { return None; } let p = z[k];
                 let (mut bd, mut bb) = (f64::INFINITY, usize::MAX); for &b in &con_on { let d = sub(p, xs[b]); let q = dot(d, d); if q < bd { bd = q; bb = b; } }
                 if bb != usize::MAX && bd.sqrt() < 3.0 * REACH { Some((k, xs[bb], nrm[bb], gap0[&i])) } else { None } }).collect();
+            let flc = std::cell::RefCell::new(floor.clone());      // (the floors the polish sees: the pose's, then the fat's as the projections left them)
             let fg = |zz: &[V3], g: &mut [V3]| -> f64 {
                 for v in g.iter_mut() { *v = [0.0; 3]; }
                 let at = |i: usize| if slot[i] != usize::MAX { zz[slot[i]] } else { xs[i] }; let mut e = 0.0;
@@ -183,7 +184,7 @@ fn main() {
                     let d = sub(zz[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]);
                     if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { let pen = gk - sn; e += kc * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kc * pen * nb[c3]; } }
                 }
-                for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { let kf = if deep { kc } else { kball }; e += kf * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kf * pen * d[c3] / l; } } }
+                let flb = flc.borrow(); for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = flb[k] - l; if pen > 0.0 { let kf = if deep { kc } else { kball }; e += kf * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kf * pen * d[c3] / l; } } }
                 for &(k, bv, gp) in &layer {      // (the riding floor, both ways: it pushes the fold out and the lid under it in)
                     let xb = at(bv); let db = sub(xb, c); let lb = norm(db); let df = sub(zz[k], c); let lf = norm(df); let pen = lb + gp - lf;
                     if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * df[c3] / lf; if slot[bv] != usize::MAX { g[slot[bv]][c3] += 2.0 * kball * pen * db[c3] / lb; } } }
@@ -196,8 +197,12 @@ fn main() {
                 v_.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); eprintln!("  unmet {}: {:?}", v_.len(), &v_[..v_.len().min(12)]);
             }
             if let (Some(tl), true) = (pdtol, con.is_empty() && (hinges.is_empty() || padstitch > 0.0) && quads.is_empty()) {
-                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone() };
-                let (it_, mv) = pd::solve(&mut z, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
+                let fat = match (pose.get("fat_u").and_then(|v| v.as_array()), pose.get("fat_r").and_then(|v| v.as_array()), pose.get("fat_i").and_then(|v| v.as_array()), pose.get("fat_reach").and_then(|v| v.as_f64())) {
+                    (Some(fu), Some(fr), Some(fi), Some(re)) => Some((fu.iter().map(v3).collect::<Vec<V3>>(), fr.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<f64>>(), fi.iter().filter_map(|q| { let i = q.as_u64().unwrap() as usize; if slot[i] == usize::MAX { None } else { Some(slot[i]) } }).collect::<Vec<usize>>(), re)), _ => None };
+                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone(), fat };
+                let mut rr = floor.clone();
+                let (it_, mv) = pd::solve(&mut z, &mut rr, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
+                *flc.borrow_mut() = rr.clone();
                 let mut gtmp = vec![[0.0; 3]; z.len()]; let fe0 = fg(&z, &mut gtmp);
                 let (fe_, it2) = if pdpolish > 0 { lbfgs_capped(&fg, &mut z, 20, if predict && hist.len() >= 2 && predpolish > 0 { predpolish } else { pdpolish }, f64::INFINITY) } else { (fe0, 0) };      // (the projections find the sheet's broad shape in a few hundred cheap steps; L-BFGS then settles the fine one, which it does fast)
                 eprintln!("  energy {:.6e} after {} projective steps (last move {:.1e} mm), {:.6e} after {} L-BFGS steps", fe0, it_, mv, fe_, it2); continue;
