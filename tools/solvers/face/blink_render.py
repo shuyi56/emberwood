@@ -37,6 +37,8 @@ PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin und
 TARSUS_SEAM = 1      # --pencil: 1 frees the upper band from the lash row to the crease (the pretarsal lid, over the tarsus: 10 mm high centrally against a crease 8 to 10 mm up, AAO) as a stiff plate that keeps its length (TARSUS_K) on the true eye surface (sclera and cornea), instead of carrying its rows on the ball, where they shortened up to 11 % along the lid and left the crease a dart; 0 carries them as before
 ROLL_LEVATOR = 1      # --pencil: 1 scales the fold's rolled starting shape by the levator's pull, 1 - closure: the crease is "most notable when the eyelid opens and the levator contracts" (EyeWiki, Single Fold/Double Fold Lid Surgery), and "the tonic activity of the levator muscle is inhibited during the blink down-phase" (PMC3885353). Linear in closure is INFERRED. Started rolled at every pose, the solve kept a 1.3 mm loop on the crease at shut, a ledge. 0: rolled at every pose
 TARSUS_H = 10.0      # mm, the upper tarsus's height at the centre of the lid, from the margin: "of a semilunar form, about 10 mm in breadth at the center, and gradually narrowing toward its extremities" (Gray's, via Wikipedia, Tarsus (eyelids)). As a rectangle out to the corners, every row of it kept its length, and the rows by the crease, which the shut lid needs 11 % shorter, bowed the plate 2 mm off the cornea and left a ledge at the crease
+BROW_SKIN = 20.0      # mm of skin from the upper lash line that is free to move: surgeons "leave at least 20 mm of skin between the eyelid margin and the thicker brow skin" (EyeWiki, Upper Eyelid Blepharoplasty), or the lid cannot close (lagophthalmos), and cutting the skin too far toward the nose leaves medial canthal webbing (same page): a garment cut without its ease. 0: the old 21 mm ball round the eye held all skin beyond it
+SKIN_REACH = 30.0      # mm round the eye's centre taken into the skin solve (was 24), so the free skin above can reach BROW_SKIN at the inner end
 TARSUS_FEATHER = 2.0      # mm over which the tarsus's stiffness fades into the skin's at its top edge, centred on it, evenly in log stiffness (EXPERIMENTAL width: a tailor grades a canvas's edge in layers cut smaller and smaller so it does not show through; anatomically the levator aponeurosis and Mueller's muscle carry on above the tarsus, so its edge is no free step). As a step, the half-moon edge, crossing the rows at the inner end, set a shear of 0.7 between the plate (travelling 13 mm) and the skin (4.5 mm): the crumple at the crease's inner end and the diagonal fold
 TARSUS_KB = 1714      # the tarsus's bending stiffness over the skin's: D = E h^3 / 12, 1.5 MPa at about 1 mm against 0.007 MPa at 0.5 mm (1.5 x 1 / (0.007 x 0.125) = 1714; PMC6900964 for the tarsus). With the skin's bending only, any push on the plate (the fold riding on it) dented it into vertical pleats (rejection 802)
 TARSUS_K = 430      # the tarsus's membrane stiffness over the skin's: tarsus 1.5 MPa in its toe region under 5 % strain (cadaver tension tests, PMC6900964) at about 1 mm thick, against lid_skin's skin, 0.007 MPa at 0.5 mm (1.5 x 1 / (0.007 x 0.5) = 429). Bending: TARSUS_KB
@@ -182,7 +184,7 @@ def solve_skin_pencil(sc, frames, out):
     import subprocess
     import lid_pencil as LP
     V = sc['V']; c = sc['c']; r = float(frames[0]['r']); lt = sc['lid_tag']; n_ = lt['nth']; cr = np.array(lt['crease'])
-    idx = np.flatnonzero(np.linalg.norm(V - c, axis=1) < 24.0); g = sc['gi'][idx] - lt['i0']; gr, gc = g // n_, g % n_; ing = (g >= 0) & (gr <= cr.max() + 40)
+    idx = np.flatnonzero(np.linalg.norm(V - c, axis=1) < SKIN_REACH); g = sc['gi'][idx] - lt['i0']; gr, gc = g // n_, g % n_; ing = (g >= 0) & (gr <= cr.max() + 40)
     loc = -np.ones(int(sc['gi'].max()) + 1, int); loc[sc['gi']] = np.arange(len(sc['gi'])); nrow = (lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else int(cr.max()) + 1
     G = sc['V'][loc[lt['i0'] + np.arange(nrow)[:, None] * n_ + np.arange(n_)[None]]]
     bs = [f['b'] for f in frames]; P, up, Ms = LP.blink(G, lt['wet'], lt['en'], lt['ex'], c, r, bs); isup = np.zeros(n_, bool); isup[up] = True
@@ -190,7 +192,14 @@ def solve_skin_pencil(sc, frames, out):
     wcol = np.where(isup, np.clip((dca - CANTH_HOLD[0]) / (CANTH_HOLD[1] - CANTH_HOLD[0]), 0, 1), 0.0); wcol = wcol * wcol * (3 - 2 * wcol)      # (the band's move faded to nothing at the corners, where the canthal tendons hold it: carried by the margin's frame there, a corner's sleeve swung 11 mm on the first pose, the margin turning a corner)
     carry_w = lambda X, j, M1: X + wcol[j][:, None] * (LP.carry_points(X, j, W0_, M1, c, r) - X)
     band = ing & (gr <= cr[np.clip(gc, 0, n_ - 1)])      # (the band: the sleeve and the lid from the fornix to the crease, every column)
-    pin = band.copy(); fix = ~pin & (np.linalg.norm(V[idx] - c, axis=1) > 21.0)
+    pin = band.copy(); rad_ = np.linalg.norm(V[idx] - c, axis=1); fix = ~pin & (rad_ > 21.0)
+    if BROW_SKIN:      # (the skin held still only past BROW_SKIN of skin from the upper lash line, measured along the skin: the 21 mm ball round the eye's centre cut in close by the nose, leaving 11 to 16 mm of skin at the lid's inner end where the rest of the lid had 21 to 27)
+        from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import dijkstra
+        re_ = -np.ones(len(V), int); re_[idx] = np.arange(len(idx)); Fi = re_[sc['F']]; Fi = Fi[(Fi >= 0).all(1)]
+        E_ = np.r_[Fi[:, [0, 1]], Fi[:, [1, 2]], Fi[:, [2, 0]]]; w_ = np.linalg.norm(V[idx][E_[:, 0]] - V[idx][E_[:, 1]], axis=1)
+        Gm = coo_matrix((np.r_[w_, w_], (np.r_[E_[:, 0], E_[:, 1]], np.r_[E_[:, 1], E_[:, 0]])), shape=(len(idx),) * 2).tocsr()
+        src = np.flatnonzero((gr == lt['lash']) & isup[np.clip(gc, 0, n_ - 1)] & (g >= 0)); geo_ = dijkstra(Gm, indices=src, min_only=True)
+        fix = ~pin & (((rad_ > 21.0) & (geo_ > BROW_SKIN)) | (rad_ > SKIN_REACH - 1.5))      # (the mesh's own edge always held)
     dmed_ = sa if up[0] == lt['en'] else sa[up].max() - sa      # (each column's distance along the margin from the medial canthus)
     tcol = isup & (wcol >= 1.0) & (dmed_ >= LP.MEDIAL_HOLD)      # (the tarsus's columns: it ends at the punctum medially, the lacrimal part of the lid has none, and laterally where the lateral canthal tendon takes over (CANTH_HOLD); run into the corners, the stiff plate pulled the pinned lash row's edges to +77 %)
     arc_ = np.zeros(G.shape[:2]); arc_[lt['lash'] + 1:] = np.cumsum(np.linalg.norm(np.diff(G[lt['lash']:], axis=0), axis=2), axis=0)      # (each grid point's distance up its column from the lash row)
