@@ -4,21 +4,21 @@
   const T = window.THREE, stage = document.getElementById('dr-stage'), canvas = document.getElementById('dr-canvas');
   if (!T || !stage) return;
   const L = [   // lane, image, room, caption
-    ['fin', 'fin-eye', 'The finished form', 'Build T1: twelve pieces joined at nine interfaces, the iris from our own model, the limbus smooth. Every layer behind it is a draft that led here.'],
-    ['eye', 'a01-painted-front', 'Room 1', 'The first awkward form: an opaque ball, the iris and its light painted on'],
-    ['eye', 'a02-side-diptych', 'Room 4', 'Traced as optics: the painted iris against the recessed one'],
-    ['eye', 'e05-lid-support', 'Room 5', 'The bed under the lid, before and after'],
-    ['eye', 'e06-inner-corner-crop', 'Room 6', 'Four rounds on one corner: the square pink plica'],
-    ['eye', 'e08-loft-ripples', 'Room 7', 'The wrong face: loft ripples on the plain head'],
-    ['eye', 'e09-accepted-face', 'Room 7', 'The eye traced in the accepted head'],
-    ['eye', 'e11-corner-modellers', 'Room 8', "The corner before and after the modellers' build"],
-    ['eye', 'e12-lashes-brows', 'Room 9', 'Built and never rendered: lashes and brows as hairs'],
-    ['eye', 'r03-2d-fold', 'Room 10', 'One lining: the fold close-ups'],
-    ['eye', 't1-trace-eye', 'Room 11', 'Build T1, ray traced'],
-    ['eye', 't1-corner-before-after', 'Room 11', 'The inner corner, the build before against T1'],
-    ['eye', 'f02-carve-reordered', 'Room 13', "The face cut in a carver's order"],
-    ['eye', 'l04-natural', 'The hall', 'The lashes grown from the lid margin, natural'],
-    ['eye', 'l04-curled', 'The hall', 'The lashes curled to the makeup guides'],
+    ['fin', 'fin-eye', 'The finished form', 'Build T1: twelve pieces joined at nine interfaces, the iris from our own model, the limbus smooth. Every layer behind it is a draft that led here.', 'what is left in the corner once everything it touches is built.'],
+    ['eye', 'a01-painted-front', 'Room 1', 'The first awkward form: an opaque ball, the iris and its light painted on', 'No answer: painted, the corner never had to be filled.'],
+    ['eye', 'a02-side-diptych', 'Room 4', 'Traced as optics: the painted iris against the recessed one', 'Its light: a wet body read through the tear film.'],
+    ['eye', 'e05-lid-support', 'Room 5', 'The bed under the lid, before and after', 'Its walls: where the two lids end.'],
+    ['eye', 'e06-inner-corner-crop', 'Room 6', 'Four rounds on one corner: the square pink plica', 'What it is not: a placed shape makes seams.'],
+    ['eye', 'e08-loft-ripples', 'Room 7', 'The wrong face: loft ripples on the plain head', 'Where it is: the corner belongs to the face.'],
+    ['eye', 'e09-accepted-face', 'Room 7', 'The eye traced in the accepted head', 'Where it is: corners 26.7 mm apart, on the norm.'],
+    ['eye', 'e11-corner-modellers', 'Room 8', "The corner before and after the modellers' build", 'What it is made of: the face\'s own skin.'],
+    ['eye', 'e12-lashes-brows', 'Room 9', 'Built and never rendered: lashes and brows as hairs', 'Its neighbours: the margins that end at the ducts.'],
+    ['eye', 'r03-2d-fold', 'Room 10', 'One lining: the fold close-ups', 'Its size, from the gap one lining leaves.'],
+    ['eye', 't1-trace-eye', 'Room 11', 'Build T1, ray traced', 'Measured: 3.0 by 3.2 by 1.5 mm against 3 by 5 by 1.5.'],
+    ['eye', 't1-corner-before-after', 'Room 11', 'The inner corner, the build before against T1', 'It reads as its own body.'],
+    ['eye', 'f02-carve-reordered', 'Room 13', "The face cut in a carver's order", 'Its setting: placed by the face around it.'],
+    ['eye', 'l04-natural', 'The hall', 'The lashes grown from the lid margin, natural', 'No lashes grow medial of the ducts, beside it.'],
+    ['eye', 'l04-curled', 'The hall', 'The lashes curled to the makeup guides', 'No lashes grow medial of the ducts, beside it.'],
     ['hair', 'h01-ref-measure', 'Room 14', 'The thick waves: the reference, measured first'],
     ['hair', 'h02-round1-clay', 'Room 14', 'Round 1, in clay'],
     ['hair', 'h03-round2-guides-vs-all', 'Room 14', 'Round 2: guides against every strand'],
@@ -61,8 +61,8 @@
       l.frame.material.opacity = on ? 0.9 : 0; });
   }
   function label() {
-    const [lane, , room, cap] = L[cur];
-    document.getElementById('dr-label').innerHTML = `<div class="lab-no">${cur + 1} / ${L.length} · ${lane === 'eye' ? 'the eye' : lane === 'hair' ? 'the hair' : 'headliner'}</div><h3>${room}</h3><p>${cap}</p>`;
+    const [lane, , room, cap, ans] = L[cur];
+    document.getElementById('dr-label').innerHTML = `<div class="lab-no">${cur + 1} / ${L.length} · ${lane === 'eye' ? 'the eye' : lane === 'hair' ? 'the hair' : 'headliner'}</div><h3>${room}</h3><p>${cap}</p>${ans ? `<p class="dr-ans">The caruncle: ${ans}</p>` : ''}`;
     document.getElementById('dr-next').textContent = cur === L.length - 1 ? 'Back to the finished form' : cur === 0 ? 'Walk back through the drafts' : 'Next draft';
   }
   function go(i) { from = {p: cam.position.clone(), t: look.clone()}; cur = (i + L.length) % L.length; t0 = performance.now(); label(); req(); }
