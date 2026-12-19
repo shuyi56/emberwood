@@ -17,7 +17,7 @@ pub fn rcm(adj: &[Vec<usize>]) -> Vec<usize> {
     loop {
         let s = match (0..n).filter(|&i| !seen[i]).min_by_key(|&i| deg[i]) { Some(s) => s, None => break };
         let mut q = std::collections::VecDeque::new(); q.push_back(s); seen[s] = true;
-        while let Some(v) = q.pop_front() { order.push(v); let mut nb: Vec<usize> = adj[v].iter().cloned().filter(|&u| !seen[u]).collect(); nb.sort_by_key(|&u| deg[u]); for u in nb { seen[u] = true; q.push_back(u); } }
+        while let Some(v) = q.pop_front() { order.push(v); let mut nb: Vec<usize> = adj[v].iter().cloned().filter(|&u| !seen[u]).collect(); nb.sort_unstable(); nb.dedup(); nb.sort_by_key(|&u| deg[u]); for u in nb { seen[u] = true; q.push_back(u); } }      // (dedup: two struts on one pair (a tie beside a mesh edge) listed a neighbour twice and queued it twice)
     }
     order.reverse(); order
 }

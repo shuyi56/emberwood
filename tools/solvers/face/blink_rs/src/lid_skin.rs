@@ -87,6 +87,7 @@ fn main() {
     let foldbend: f64 = a.iter().find_map(|s| s.strip_prefix("foldbend=").and_then(|v| v.parse().ok())).unwrap_or(1.0);      // (the fold's own skin, eye_region pocket=1: its bending struts times this)
     let hinge_mode = a.iter().any(|s| s == "bend=hinge"); let quad_mode = a.iter().any(|s| s == "bend=quad"); let mut quads: Vec<([usize; 4], [f64; 4], f64)> = vec![]; let mean_e: f64 = edges.keys().map(|&(p, q)| norm(sub(v0[p], v0[q]))).sum::<f64>() / edges.len() as f64; let kb = dflex / (mean_e * mean_e);
     let hs: f64 = std::env::var("HINGE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);      // (diagnostics only: the hinges' stiffness times this)
+    if let Some(t_) = js.get("ties").and_then(|v| v.as_array()) { for e in t_ { let e = e.as_array().unwrap(); let (p, q) = (e[0].as_u64().unwrap() as usize, e[1].as_u64().unwrap() as usize); if kind[p] != 0 && kind[q] != 0 { continue; } st.push((p, q, e[2].as_f64().unwrap(), ks * e[3].as_f64().unwrap())); slk.push(0.0); } }      // (ties: struts between points not joined by the mesh, [a, b, rest length, stiffness over the skin's]: blink_render's levator fibres from the crease to the tarsus's top)
     let padstitch: f64 = a.iter().find_map(|s| s.strip_prefix("padstitch=").and_then(|v| v.parse().ok())).unwrap_or(0.0);
     let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
     for (&(p, q), opp) in &edges {

@@ -36,6 +36,7 @@ CANAL_SHORTEN = 1      # (EXPERIMENTAL: cleaned the corner knot, edges over 20 %
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
+CREASE_RIDES, FIBRE_K = 2, 100.0      # --pencil with TARSUS_SEAM: 2 ties each crease point to the tarsus's top edge by stiff struts that fan to the top-edge points of its own and the next columns each side (the aponeurosis's fibres, FIBRE_K times the skin's stiffness, E: collagen fibres against skin), so the crease rides with the solved plate; 1 held the crease row where the carry takes it, which fought the solved plate (stretch to +263 %, 75 to 65 edges over 20 %). The crease is where the levator aponeurosis's distal fibres fan out and insert into the pretarsal orbicularis and the skin, so the levator drags that line of skin with it (EyeWiki, Single fold/double fold lid surgery; PMC4536062): the line moves with the lid's lifter, not as free skin. Left free, it was one more row the solve had to find, and at shut the fold turned 450 to 580 degrees in columns 87 to 90 against 14 at 93 (EXPERIMENTAL: the carry stands in for the solved plate)
 CREASE_BAND = 0      # --pencil: rows past the crease held with the tarsus (the crease's attachment as a band, about 0.9 mm: the levator's dermal fibres, PMC4536062, give no width) (E)
 FAT_RIDES = 2      # --pencil: 2 the fat as an incompressible pocket between the orbital rim (held) and the septum's fusion with the levator (carried with the tarsus, 3.7 mm above it: PMC4536062), thinning as it lengthens (INFERRED from incompressibility; the fat moves with the aponeurosis: it is found migrated up into the orbit when the aponeurosis recedes, EyeRounds, levator advancement in a deep superior sulcus). With 1 it rode down at full thickness and, once the fold unrolled, domed the skin over it 10 to 16 % at the crease's inner end and set a slanted ridge across the lid; 1 carries the fat under the fold's front down with the lid (the septum fuses with the levator); 0 holds it where the open eye has it
 DEEP_LAYER = 2      # --pencil: 2 as 1 with the lid skin's floor riding on the solved lid (lid_skin layer_*); 1 gives the fold's skin the tissue under it as a floor (deep_floor in solve_skin_pencil)
@@ -228,6 +229,7 @@ def solve_skin_pencil(sc, frames, out):
     tw_ = np.clip((hin + 0.5 * TARSUS_FEATHER) / max(TARSUS_FEATHER, 1e-9), 0, 1); tw_ = tw_ * tw_ * (3 - 2 * tw_); tw_[gr <= lt['lash']] = 1.0      # (the plate's share at each point: full inside, fading to the skin's over TARSUS_FEATHER centred on the edge)
     tars = band & tcol[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet']) & ((gr <= lt['lash']) | in_t) if TARSUS_SEAM else np.zeros(len(idx), bool)      # (the plate: the lid from the wet row up to the tarsus's semilunar top edge; past the lash row it goes free, and the skin above that edge, out to the crease, is plain skin)
     if TARSUS_SEAM: pin &= ~(band & isup[np.clip(gc, 0, n_ - 1)] & (gr > lt['lash']))      # (the whole upper lid past the lash row goes free: over the tarsus as the plate, beyond it (the lacrimal part, the lateral corner) as plain skin. Held there by the carry, whose fade is set by arc length along the margin, the corner's columns, which fan in toward the canthus, were pulled apart up to +467 % at the lateral corner and gathered to -60 % in the lacrimal part)
+    if TARSUS_SEAM and CREASE_RIDES == 1: pin |= band & tcol[np.clip(gc, 0, n_ - 1)] & (gr == cr[np.clip(gc, 0, n_ - 1)]); print('crease rides with the levator: %d crease points held' % int((band & tcol[np.clip(gc, 0, n_ - 1)] & (gr == cr[np.clip(gc, 0, n_ - 1)])).sum()))
     rolled = {}      # (column: its rows past the crease, placed by the rolling fold, lid_pencil.roll, per pose)
     if PENCIL_ROLL and lt.get('pocket'):
         R1 = nrow; tng = lambda a, b: (lambda a_, t: (t - (t @ a_) * a_) / np.linalg.norm(t - (t @ a_) * a_))((a - c) / np.linalg.norm(a - c), b - a)
@@ -365,6 +367,19 @@ def solve_skin_pencil(sc, frames, out):
         ev = sc['ev']; P_ = ev[np.linalg.norm(ev - c, axis=1) > r + 0.15]; xs_ = np.linalg.lstsq(np.c_[2 * P_, np.ones(len(P_))], (P_ ** 2).sum(1), rcond=None)[0]
         con.update(stiff=np.flatnonzero(tars).tolist(), stiff_w=tw_[tars].tolist(), stiff_k=TARSUS_K, stiff_kb=TARSUS_KB, cornea=list(xs_[:3]) + [float(np.sqrt(xs_[3] + xs_[:3] @ xs_[:3]))])
         print('tarsus seam: %d points in the plate (x%g), %d upper lid points free, cornea radius %.2f mm' % (int((tars & ~pin).sum()), TARSUS_K, len(tfree), con['cornea'][3]))
+    if TARSUS_SEAM and CREASE_RIDES == 2:      # (the levator's fibres: from each crease point in the tarsus's columns to the plate's top-edge point two rows in, in its own column and two columns either side, a fan)
+        pm_ = {(int(r_), int(c_)): q for q, (r_, c_) in enumerate(zip(gr, gc)) if r_ >= 0}; top_ = {}
+        for q in np.flatnonzero(tars & (tw_ >= 0.999)): top_[int(gc[q])] = max(top_.get(int(gc[q]), -1), int(gr[q]))
+        ties = []
+        for j in sorted(top_):
+            a_ = pm_.get((int(cr[j]), j))
+            if a_ is None or not tcol[j]: continue
+            for dj in (-2, 0, 2):
+                jj = (j + dj) % n_; b_ = pm_.get((top_.get(jj, -9), jj))
+                if b_ is None: continue
+                l_ = float(np.linalg.norm(V[idx][a_] - V[idx][b_]))
+                if l_ > 0.3: ties.append([int(a_), int(b_), l_, FIBRE_K])
+        con['ties'] = ties; print('levator fibres: %d ties from %d crease points, %.1f to %.1f mm long' % (len(ties), len({t[0] for t in ties}), min(t[2] for t in ties), max(t[2] for t in ties)))
     if FOLD_UNROLLED and rolled:      # (the fold's rows cut to the length they lie at unrolled: the tucked skin is the skin that lies smooth on the shut lid, so each tucked row's rest length along the lid is the crease row's; it fades to the front's own length at the pocket's end (E: linearly). Read off the tucked mesh, the rows by the roll were 10 to 16 % shorter than the crease row, at shut asked +13 to 15 % in the outer third, and twisted)
         pmap = {(int(r_), int(c_)): q for q, (r_, c_) in enumerate(zip(gr, gc)) if r_ >= 0}; rl = []
         fit_ = None
@@ -417,7 +432,7 @@ def solve_skin_pencil(sc, frames, out):
 
 
 def main_face(a):
-    """POSES.json OUTDIR --face GEO.json [--lashes LASHES.npz] [--full]: the blink on the Warden's own face"""
+    """POSES.json OUTDIR --face GEO.json [--lashes LASHES.npz] [--full | --quick]: the blink on the Warden's own face"""
     from PIL import Image
     from lashes import scene, clay
     frames = json.load(open(a[0])); out = a[1]; os.makedirs(os.path.join(out, 'cache'), exist_ok=True); geo = a[a.index('--face') + 1]
@@ -427,9 +442,11 @@ def main_face(a):
     lashmove = None
     if '--pencil' in a: skinV, lashmove = solve_skin_pencil(sc, frames, out)
     else: skinV = solve_skin(sc, B, frames, out, roll='--roll' in a) if '--skin' in a else None
+    if '--quick' in a: views = [('three', 30.0)]      # (--quick: the 3/4 view at 75 % and shut only, the frames the fold is judged on; the skin solve still runs every pose, as the predictor needs them)
     for v, deg in views:
         ims = []
         for f in frames:
+            if '--quick' in a and f['b'] < 0.7: continue
             k = hashlib.sha1(json.dumps([f['lids']['upper']['grid'], f['lids']['lower']['grid'], v, geo, a, code, None if skinV is None else float(skinV[1].sum())]).encode()).hexdigest()[:14]; p = os.path.join(out, 'cache', 'face_' + k + '.png')
             if not os.path.exists(p):
                 s2 = dict(sc); V = sc['V'].copy()
@@ -439,6 +456,7 @@ def main_face(a):
                 Lm = (lashmove(L.reshape(-1, 3), frames.index(f), L.shape[1]).reshape(L.shape) if lashmove else B.move(tL, f, full=True).reshape(L.shape)) if tL is not None else L
                 Image.fromarray(clay(s2, list(Lm), 0.035, v, deg)).save(p)
             im = Image.open(p).convert('RGB'); im.save(os.path.join(out, 'face_%s_%03d.png' % (v, round(100 * f['b'])))); ims.append(im)
+        if '--quick' in a: print('face view', v, ':', len(ims), 'poses (quick)'); continue
         sm = [i.resize((i.width // 2, i.height // 2)) for i in ims]; seq = sm + sm[-2:0:-1]
         seq[0].save(os.path.join(out, 'face_blink_%s.gif' % v), save_all=True, append_images=seq[1:], duration=[500] + [80] * (len(seq) - 1), loop=0)
         pick = [ims[i] for i in np.linspace(0, len(ims) - 1, 5).round().astype(int)]; w_ = pick[0].width // 2; h_ = pick[0].height // 2

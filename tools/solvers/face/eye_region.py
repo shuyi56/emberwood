@@ -184,7 +184,19 @@ def columns(pr, r, cornea):
         xo, yo = rho0 * np.cos(np.radians(th)), rho0 * np.sin(np.radians(th)); upm, lom = yo > 0, yo < 0
         ol = np.argsort(xo[lom]); y_lo = np.interp(xo, xo[lom][ol], yo[lom][ol]); ap = np.where(upm, yo - y_lo, 0.0)
         nas = d_en < d_ex; f_en = np.where(nas, np.clip(ap / max(ap[upm].max(), 1e-6), 0.0, 1.0), 1.0)
-    rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * f_en, 1e-3)      # (how far the fold stands off the lid at its edge)
+    if pr.get('foldGorge', 0) > 0:      # (EXPERIMENTAL, derived: the crease is one roll line from the outer end to the inner corner, as a jacket's collar and lapel rolls are drafted as one line through the gorge; a break there leaves each rolling on its own. Shut, foldTravel's pocket fell from 4.6 mm at the punctum to nothing 1.5 mm from the corner, and the roll stopped at column 93 while a separate roll ran up from the corner (John, 2026-12-19). Medially the crease runs on into the canthal fold (a nasally tapered crease meets the epicanthal fold: EyeWiki, Single fold/double fold lid surgery). So from the punctum to the corner the pocket tapers no steeper than the dart rule allows: ends steeper than 30 degrees leave dog-ears (StatPearls NBK537078), and a smoothstep's steepest slope is 1.5 x its mean, so over the PUNCTUM_AT between them it may drop PUNCTUM_AT tan 30 / 1.5 = 2.4 mm and keeps the rest)
+        ie_ = int(np.argmin(d_en)); dth = np.radians(360.0 / NTH); s_g = np.full(NTH, 1e9); s_g[ie_] = 0.0
+        sn_ = 1 if np.sin(np.radians(th[(ie_ + 1) % NTH])) > np.sin(np.radians(th[(ie_ - 1) % NTH])) else -1
+        for k_ in range(1, NTH // 2):
+            a_, b_ = (ie_ + sn_ * (k_ - 1)) % NTH, (ie_ + sn_ * k_) % NTH
+            s_g[b_] = s_g[a_] + np.hypot(0.5 * (rho0[a_] + rho0[b_]) * dth, rho0[b_] - rho0[a_])
+        jp_ = int(np.argmin(np.abs(s_g - PUNCTUM_AT))); inner_ = s_g < PUNCTUM_AT
+    rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * f_en, 1e-3)
+    if pr.get('foldGorge', 0) > 0:      # (the floor on the fold's standoff itself, the pocket's share: on f_en it was undone by the upper lid's own weight wu, which falls toward the corner, and moved the pocket 0.1 mm)
+        r_p = float(rf[jp_]); D_p = max((pr.get('creaseUp', CREASE_UP) - float(show[jp_])) * min(r_p / pr['foldThick'], 1.0), 1e-6)
+        g_ = 1.0 - min(1.0, PUNCTUM_AT * np.tan(np.radians(30.0)) / 1.5 / D_p)
+        rf = np.where(inner_, np.maximum(rf, r_p * (g_ + (1 - g_) * sm(0.0, PUNCTUM_AT, s_g))), rf)
+        print('fold gorge: pocket %.2f mm at the punctum, kept %.0f %% of it at the corner' % (D_p, 100 * g_))      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)
     lacus = cornea - pr['backNose'] - pr.get('lacusBack', LACUS_BEHIND_CREST)      # (ahead of the eyeball's centre)
