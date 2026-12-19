@@ -2,91 +2,7 @@
 // and the camera only slides along the rail. Drafts of one kind hang one behind another; a click brings one forward and opens its story.
 import * as THREE from './three.webgpu.min.js';
 
-const TAGS = {M: 'measured', S: 'sourced', I: 'inferred', G: 'guessed', O: 'still open'};
-// room: [title, [exhibits]]; exhibit: [image, title, what it was (50 words or fewer), its answer, [[number, tag]...]]
-const ROOMS = [
-  ['First we painted it', [
-    ['a01-painted-front', 'The painted eye', 'An opaque ball with the iris and its light painted on. It looked like an eye from the front and like a sticker from the side.',
-      'No answer. Painted, the corner never had to be filled. The question could not come up until the eye had depth.',
-      [['Painted light 0.57 iris radii out at 10:35. A traced light lands at 0.52 at 10:40', 'M'], ['Gloss coat 0.04 against the tear film’s 0.021, twice too strong', 'I']]],
-    ['a02-side-diptych', 'The eye traced as optics', 'Tear film as a mirror, a clear cornea, an iris recessed behind it. In profile the painted iris is a sticker on the dome and the traced one sits behind glass.',
-      'Its light, not its shape. The caruncle is wet, so what makes it read is the tear film over it. A caruncle painted pink would never shine.',
-      [['The tear film returns 2.1% of a source', 'I'], ['Traced back focus 31.068 mm against the thick-lens 31.071', 'M'], ['Method from Nishino and Nayar 2006', 'S']]],
-  ]],
-  ['Then we built its walls', [
-    ['e05-lid-support', 'The bed under the lid', 'A tight band over a ball lies in a plane, so each lid margin became a cone from a corner. Two other beds were rejected on the section sheet before any render.',
-      'Its walls. The two lids end at the inner corner on straight lines from the corner point, and the caruncle lives in the space those lines leave.',
-      [['Wrong-way bend along the margin: radial swell 8% and 12%, plane cuts 14% and 14%, tight cones 2% and 2%', 'M']]],
-    ['e06-inner-corner-crop', 'Four rounds on one corner', 'The corner assembled from pieces joined by blends. A fillet made a snout 9 mm past the corner, lids wrapped round a caruncle made a drum, and one floor turned the plica into a square pad.',
-      'What it is not. A body that touches everything cannot be added after everything else: every blend round it made a seam.',
-      [['Wrong-way bend rose from 2% to 13.8% and 14.9%. Stopped at round four', 'M']]],
-  ]],
-  ['Then we found where it sits', [
-    ['e09-accepted-face', 'The accepted head', 'The eye traced in the head from the whole-face solve. Its opening already met the norm.',
-      'Where it is. The caruncle sits at the corner point, and that point belongs to the face.',
-      [['Corners 26.7 mm apart', 'M'], ['Norm 26.7 ± 1.8 mm, van den Bosch 1999', 'S']]],
-    ['e08-loft-ripples', 'The wrong face', 'The eye lofted into the plain head. The loft pulled the skin along rays from the eye and dragged the nose wall into ridges.',
-      'Where it is not. A wrong head moves the corner and everything in it.',
-      [['The gauge read 21.0 mm because it stopped 3.5 mm short of the corner. Withdrawn', 'M']]],
-    ['e11-corner-modellers', 'The modellers’ corner', 'Three plica forms failed: a tube, a raised skin, a lobe. Production modellers agree on the rule we had missed: nothing in the corner has an edge.',
-      'What it is made of. The caruncle is the face’s own skin, the plica is a thin sheet, and a tear ribbon hides the join between skin and eye.',
-      [['Tear ribbon 0.267 mm above and 0.339 mm below, Wang 2008', 'S'], ['Chris Jones, Epic’s Digital Humans, Reallusion, a meniscus patent', 'S']]],
-  ]],
-  ['Then its neighbours', [
-    ['l04-natural', 'The lashes, natural', 'The lashes grown from the lid margin, counted and measured, each leaving the margin straight out from the eye.',
-      'None grow beside it. The part of the lid between the tear ducts and the corner carries no lashes.',
-      [['Upper 140 lashes in a range of 90 to 160. Lower 78 in a range of 75 to 80', 'M'], ['About 8 mm long at the middle, 61 µm thick', 'M'], ['Every lash passes at least 2.2 mm clear of the eye', 'M']]],
-    ['l04-curled', 'The lashes, curled', 'The same lashes curled to the published curl guides and held off the skin.',
-      'The curl changes nothing at the corner. The lash row still stops at the ducts.',
-      [['Unheld, the curl sends 89 of 140 lashes through the skin under the brow', 'M'], ['Lift, curl and fan', 'G']]],
-    ['l05-section', 'The cut through the lid', 'The upper lid cut through the pupil. It shows why curled lashes hit the skin: the lid crease sits close above the lash line.',
-      'No direct answer. It shows the method: judge a form from a cut, not from the render.',
-      [['Crease 3 mm above the lash line', 'M'], ['Putterman measures 8 to 11 mm', 'S']]],
-    ['e12-lashes-brows', 'Built and never rendered', 'Lashes and brows grown as hairs, and lids with proper margins that had sat in the tracer all along.',
-      'Its neighbours. The lid margins end at the tear ducts, either side of the caruncle.',
-      [['A hair this thin holds its shape over about 45 mm, five times a lash’s length, so gravity cannot reshape it', 'I']]],
-  ]],
-  ['It is what is left over', [
-    ['t1-trace-eye', 'Build T1, measured', 'The final build, ray traced and held against 17 published measurements until measured and modelled agreed.',
-      'A measured one. Breadth and depth are on the norm and the height is short. The answer is close and says where it is not.',
-      [['Caruncle 3.0 by 3.2 by 1.5 mm', 'M'], ['Norm 3 by 5 by 1.5 mm', 'S'], ['Upper lid 1.68 mm below the top of the iris, norm 1.5 to 2.0', 'M'], ['Lid margin 2.21 mm thick, norm about 2', 'M']]],
-    ['t1-corner-before-after', 'The corner, before and after', 'The inner corner ray traced: the build before on the left, build T1 on the right.',
-      'It reads as its own body, with no edge drawn round it.',
-      [['Lids meet at the inner corner at 59°, norm 60', 'M'], ['Lacus 5.02 mm long, norm 5 to 5.4', 'M']]],
-    ['r03-2d-fold', 'One lining', 'Shaped parts kept failing, so the corner was restated as six rules for one closed lining and solved in Rust: slack so the eye can turn, contact with ball and caruncle, anchored lid edges, tears in every groove.',
-      'Its size, from the gap. The caruncle is sized from the gap the lining leaves. This was the first answer of the right kind.',
-      [['Energy rose 13% per 1,000 steps until the tear bridges were held in pairs', 'M'], ['Then it converges in 1,356 steps, 15.9 s down to 7.0 s', 'M'], ['Rupture at twice the capture distance', 'G']]],
-  ]],
-  ['Its room is a tangent', [
-    ['g01-tangent', 'A guess became a tangent', 'The depth of the inner corner was a guessed constant. Asked why, it became a tangent from a point to a ball, and the tangent predicts where the tear ducts are.',
-      'Its room. The lacus runs from the corner to the ducts and the caruncle takes 0.6 of it. A corner 3 mm deeper shrank the caruncle, so that fix was dropped.',
-      [['√(D² − r²) with D 15.0 and r 12.1 mm: a taut lid meets the eye 8.9 mm from the corner', 'I'], ['A 0.3 mm tear bridge brings that to 6.2 mm', 'I'], ['Ducts at 6.0 and 6.5 mm, Messiha 2017', 'S'], ['Lower lid 0.27 mm off the eye at its duct against 0.3 predicted', 'M']]],
-    ['f02-carve-reordered', 'The carver’s order', 'The face recut the way woodcarvers work: away from the nose, big planes first, nostrils last.',
-      'Its setting. Big planes come first and small features inside them after, so the caruncle is placed by the face around it, never the other way round.',
-      [['Nose saddle from 148° to 134°, inside the range of 115 to 135', 'M'], ['A jowl cut sized from a gauge’s fitted arc, a flat 1.5 mm dent, rejected', 'M']]],
-  ]],
-  ['What the blink predicts', [
-    ['b02-turn', 'Turn the plates', 'A plate lying on a ball moves without strain only by turning about the ball’s centre. With both corners held still, the upper plate comes down and in, the path measured in real blinks.',
-      'The geometry found the tear pump. The soft part beside the caruncle has to shorten 31%, which is the muscle that drains tears in every blink. Nothing in the model put it there.',
-      [['Upper plate down 9.9 mm and 1.1 mm toward the nose, zero strain', 'M'], ['Path from Evinger 1984. Still corners from Fatt and Weissman 1992', 'S'], ['Soft inner part 9.83 to 6.81 mm', 'I'], ['Driven by muscles, worst stretch 10%, under the tarsus limit of 15.8%, Flinders', 'M']]],
-    ['b01-redraw', 'Redraw the edge', 'The rules say where each lid’s edge lies, not what a lid is made of. So the first blink redrew the edges lower, frame by frame, and a strain gauge read the stiff plate inside the lid.',
-      'A position is not a material. The same holds at the corner: knowing where the caruncle is does not say what it is.',
-      [['Shut, 99% of the upper plate is strained past 3%', 'M'], ['95th percentile stretch 43%', 'M']]],
-  ]],
-  ['A dome, its shells and its awnings', [
-    ['x01-opera', 'One sphere for every shell', 'Utzon’s free-drawn opera house shells had no geometry anyone could build. In 1961 every shell became a section of one sphere, and the roof could be cast from a few moulds.',
-      'An analogy, not an identity. One surface gave the builders one geometry, which is what the eyeball gives the corner.',
-      [['Sphere radius 246 ft, about 75 m, AIP', 'S'], ['1,498 standard rib segments of 12 types, plus 280 others, AIP', 'S'], ['1,056,006 tiles, Sydney Opera House', 'S'], ['Arup’s page gives 75 m as the diameter, which contradicts the others', 'S']]],
-    ['x02-lid', 'One sphere for the lid', 'The Warden’s lid plate drawn the same way. Each plate lies on one sphere, the eyeball, so the lid’s path and the blink both come from that one surface.',
-      'The cost goes to the soft membrane in the corner, which shortens while the plates turn. That membrane is the caruncle’s neighbour.',
-      [['Eyeball radius 12.1 mm, about 6,200 times smaller than the opera house sphere', 'M'], ['The membrane shortens 31%', 'I']]],
-  ]],
-  ['The finished form', [
-    ['fin-eye', 'Build T1', 'Twelve pieces joined at nine interfaces, the iris from our own colour model, the limbus smooth. Every draft in the rooms behind led here.',
-      'The caruncle is what is left in the corner once everything it touches is built.',
-      [['Caruncle 3.2 mm high against a norm of 5', 'O'], ['Lids stand 0.61 and 0.40 mm off the eye at the ducts against 0.3', 'O'], ['The plica has no measurement of its own yet', 'O']]],
-  ]],
-];
+import {TAGS, ROOMS} from './rooms.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('stage'), PITCH = 9.5, FOV = 32, TAN = Math.tan(FOV * Math.PI / 360);
@@ -114,7 +30,7 @@ const SERIF = '"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif';
 const glowTex = text(256, 256, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(255,236,205,.34)'); r.addColorStop(.55, 'rgba(255,236,205,.09)'); r.addColorStop(1, 'rgba(255,236,205,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
 
 const loader = new THREE.TextureLoader(), rooms = [], picks = [];
-ROOMS.forEach(([title, list], r) => {
+ROOMS.forEach(([title, , list], r) => {
   const g = new THREE.Group(); g.position.x = r * PITCH; scene.add(g);
   const sign = flat(1, 1, 0xffffff, {transparent: true, map: text(1024, 560, (c, w) => {
     c.fillStyle = '#d9b26a'; c.font = '600 34px system-ui,sans-serif'; c.fillText(('ROOM ' + (r + 1)).split('').join('\u200a\u200a'), 6, 60);

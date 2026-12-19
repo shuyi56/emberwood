@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How do you model a caruncle? The 3D museum</title>
+<style>
+:root{--ink:#eee6df;--dim:#a79fa6;--bg:#0d0b0f;--panel:#17141a;--line:#3a3440;--acc:#d9b26a;--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);overflow:hidden;overscroll-behavior:none}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;color:inherit;cursor:pointer}
+/* the poster */
+#poster{position:fixed;inset:0;z-index:20;background:#0a090c;transition:opacity .7s ease,visibility .7s;overflow:hidden}
+#poster.gone{opacity:0;visibility:hidden;pointer-events:none}
+#poster .eye{position:absolute;inset:0;background:url(img/poster-eye.jpg) no-repeat;background-size:auto 108%;background-position:left 22vw top 46%}
+#poster .eye::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0a090c 0,rgba(10,9,12,.86) 24%,rgba(10,9,12,0) 52%),linear-gradient(0deg,rgba(10,9,12,.7) 0,rgba(10,9,12,0) 30%)}
+#poster .txt{position:absolute;left:clamp(24px,5.5vw,84px);bottom:clamp(28px,8vh,84px);width:min(46vw,640px);display:flex;flex-direction:column;gap:clamp(14px,2.4vh,26px)}
+#poster .kick{font-size:13px;letter-spacing:.26em;text-transform:uppercase;color:var(--acc);display:flex;align-items:center;gap:14px}
+#poster .kick::before{content:"";width:44px;height:1px;background:var(--acc)}
+#poster h1{font:400 clamp(46px,7.2vw,112px)/.94 var(--serif);margin:0;letter-spacing:-.015em}
+#poster h1 em{font-style:italic;color:#e9b3a4}
+#poster p{font-size:clamp(17px,1.5vw,20px);line-height:1.5;color:#c9c1c6;max-width:34ch;margin:0}
+.go{text-decoration:none;align-self:flex-start;padding:16px 28px;border-radius:999px;border:1px solid var(--acc);background:var(--acc);color:#17120a;font-weight:650;font-size:17px}
+.go:hover{filter:brightness(1.08)}
+#poster small{color:var(--dim);font-size:13px}
+/* museum chrome */
+.arrow{position:fixed;z-index:10;top:50%;width:64px;height:64px;margin-top:-32px;border-radius:50%;border:1px solid var(--line);background:rgba(23,20,26,.82);font-size:26px;line-height:1;display:grid;place-items:center;backdrop-filter:blur(6px)}
+.arrow:hover{border-color:var(--acc)}
+.arrow[disabled]{opacity:.25;cursor:default}
+#prev{left:max(14px,env(safe-area-inset-left))}#next{right:max(14px,env(safe-area-inset-right))}
+#where{position:fixed;z-index:10;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}
+#where .lab{font-size:14px;color:var(--dim);letter-spacing:.04em;text-align:center;padding:0 80px}
+#where .lab b{color:var(--ink);font-weight:600}
+#dots{display:flex;gap:4px;pointer-events:auto}
+#dots button{width:30px;height:30px;border:0;background:none;padding:0;display:grid;place-items:center}
+#dots button::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--line);transition:all .25s}
+#dots button[aria-current=true]::after{background:var(--acc);width:22px;border-radius:5px}
+#cat{position:fixed;z-index:10;left:50%;bottom:104px;transform:translateX(-50%);white-space:nowrap}
+#cat[hidden]{display:none}
+#be{position:fixed;z-index:10;top:12px;right:14px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#6d6570}
+#home{position:fixed;z-index:10;top:10px;left:14px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(23,20,26,.82);font-size:13px;color:var(--dim)}
+/* the story card */
+#card{position:fixed;z-index:15;right:max(92px,calc(env(safe-area-inset-right) + 92px));top:50%;transform:translateY(-50%);width:min(430px,42vw);max-height:86vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px 26px 20px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+#card[hidden]{display:block;opacity:0;visibility:hidden;pointer-events:none}
+#card .k{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--acc);margin-right:40px}
+#card h2{font:400 30px/1.1 var(--serif);margin:10px 0 12px;text-wrap:balance}
+#card p{font-size:18px;line-height:1.5;margin:0 0 16px;max-width:52ch}
+#card .ans{border-left:2px solid var(--acc);padding:2px 0 2px 14px;margin:0 0 16px}
+#card .ans b{display:block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:600;margin-bottom:6px}
+#card .ans span{font:400 19px/1.42 var(--serif)}
+#card details{border-top:1px solid var(--line);padding-top:12px}
+#card summary{font-size:15px;font-weight:600;cursor:pointer;padding:4px 0}
+#card ul{margin:10px 0 4px;padding:0;list-style:none}
+#card li{font-size:15.5px;line-height:1.45;padding:7px 0;border-bottom:1px solid #26222b;color:#d8d0d2}
+.tag{display:inline-block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:999px;margin-left:6px;vertical-align:1px;border:1px solid}
+.tag.M{color:#8fd0a8;border-color:#3d6a50}.tag.S{color:#9db8f0;border-color:#40557f}.tag.I{color:#e3c27c;border-color:#73602f}.tag.G{color:#ee9a86;border-color:#7d4436}.tag.O{color:#c9a7e8;border-color:#5f4780}
+#card .row{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
+#card .row button,#card .row a{padding:11px 16px;border-radius:999px;border:1px solid var(--line);background:none;font-size:14.5px;color:var(--ink);text-decoration:none}
+#card .row .pri{border-color:var(--acc);color:var(--acc)}
+#x{position:absolute;top:14px;right:14px;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:none;font-size:20px;line-height:1}
+#fail{position:fixed;inset:0;z-index:30;display:none;place-items:center;text-align:center;padding:30px;background:var(--bg)}
+#fail a{color:var(--acc)}
+@media (max-aspect-ratio:1/1){
+ #poster .eye{background-size:auto 74%;background-position:58% top}
+ #poster .eye::after{background:linear-gradient(0deg,#0a090c 0,#0a090c 30%,rgba(10,9,12,0) 56%)}
+ #poster .txt{width:auto;right:24px}
+ #poster h1{font-size:clamp(44px,10.5vw,96px)}
+ .arrow{top:auto;bottom:max(64px,calc(env(safe-area-inset-bottom) + 64px));margin:0}
+ #card{left:12px;right:12px;top:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:none;width:auto;max-height:52vh}
+ #cat{bottom:150px}
+ .reading .arrow,.reading #where{visibility:hidden}
+}
+@media (prefers-reduced-motion:reduce){#poster,#card{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="The museum: rooms of drafts hung in depth"></canvas>
+
+<section id="poster" aria-label="Exhibition poster">
+  <div class="eye" role="img" aria-label="The finished eye in raking light, with contour lines every 0.75 mm"></div>
+  <div class="txt">
+    <div class="kick">An exhibition in eleven rooms</div>
+    <h1>How do you model a <em>caruncle?</em></h1>
+    <p>The small pink body in the inner corner touches everything around it. Every draft in these rooms is a partial answer.</p>
+    <button class="go" id="enter" type="button">Enter the museum &rarr;</button>
+    <small>Walk with the arrows. Swipe up to fan a stack, sideways to step through it, or tap a draft.</small>
+  </div>
+</section>
+
+<button class="arrow" id="prev" type="button" aria-label="Previous room">&larr;</button>
+<button class="arrow" id="next" type="button" aria-label="Next room">&rarr;</button>
+<button id="home" type="button">Poster</button>
+<a id="newui" href="index.html" style="position:fixed;z-index:10;top:10px;left:96px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(23,20,26,.82);font-size:13px;color:var(--dim);text-decoration:none">New gallery</a>
+<div id="be"></div>
+<a class="go" id="cat" href="catalogue.html" hidden>Open the catalogue: take the eye apart &rarr;</a>
+<div id="where"><div class="lab" id="lab"></div><div id="dots" role="tablist" aria-label="Rooms"></div></div>
+
+<aside id="card" hidden aria-live="polite">
+  <button id="x" type="button" aria-label="Close the story">&times;</button>
+  <div class="k" id="c-k"></div>
+  <h2 id="c-t"></h2>
+  <p id="c-w"></p>
+  <div class="ans"><b>How it answers the question</b><span id="c-a"></span></div>
+  <details id="c-d"><summary>The numbers behind it</summary><ul id="c-n"></ul></details>
+  <div class="row" id="c-r"></div>
+</aside>
+
+<div id="fail"><div><h2>The museum needs WebGPU or WebGL 2.</h2><p>This browser has neither. <a href="catalogue.html">Read the catalogue instead.</a></p></div></div>
+<script type="module" src="museum.js"></script>
+</body>
+</html>
