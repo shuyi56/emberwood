@@ -75,7 +75,14 @@ COMB_BIAS = 0.8             # DRAFT: how far the comb turns each section's roots
 # section and the ear-to-ear line (in front of the head's centre, y < CENTRE y). With the back's comb they left the head
 # sideways and a lock dropped over the arm. A stylist takes this band with the back, combed straight back from the part
 # and laid flat over the crown (the photo: a smooth, flat top with no lift), so it is combed back harder and less down.
-TOP_BIAS = 2.5              # DRAFT
+TOP_BIAS = 1.5              # DRAFT (2.5 in round 6 drove the band up over the hair beneath it in the full solve)
+# Round 7 (John 2026-12-19 "yes"): the band is blow-dried flat with a paddle brush, held off base (no lift: Zoltan,
+# eHair College lesson 5, as standard_profile), so its first TOP_SET_MM is a set lying along the skull: the root leaves
+# at TOP_EXIT_DEG and the rest curvature bends it onto the head at the skull's radius (standard_profile: the first
+# 20 to 45 mm held as a set, Iben et al. 2019).
+TOP_SET_MM = 40.0           # SOURCED range 20-45 mm (standard_profile); 40 DRAFT
+TOP_EXIT_DEG = 10.0         # DRAFT: laid flat by the brush
+SKULL_R_MM = 85.0           # DERIVED: head breadth 146 mm and length 190 mm (ANSUR II female means), radius about 85
 TOP_WANT = (0.0, 1.0, -0.15)  # DRAFT: back along the head, barely down
 
 
@@ -109,7 +116,7 @@ def route(fr, Pm, N, group, exit_deg):
     want = want - (want * N).sum(1, keepdims=True) * N
     want /= np.maximum(np.linalg.norm(want, axis=1, keepdims=True), 1e-9)
     h2 = h + np.where(group == 2, TOP_BIAS, COMB_BIAS)[:, None] * want; h2 /= np.linalg.norm(h2, axis=1, keepdims=True)
-    a = np.radians(exit_deg)[:, None]
+    a = np.radians(np.where(group == 2, TOP_EXIT_DEG, exit_deg))[:, None]
     t2 = np.cos(a) * h2 + np.sin(a) * N; t2 /= np.linalg.norm(t2, axis=1, keepdims=True)
     d1 = np.cross(t2, h2); d1 /= np.linalg.norm(d1, axis=1, keepdims=True)
     return np.stack([d1, np.cross(t2, d1), t2], 2)
@@ -173,6 +180,23 @@ def bishop_aim(X0, fr, z_on, seg, away=None):
     return s_on, phi
 
 
+def flat_set(fr, N, g):
+    """Per lock, the curvature vector's angle in the root frame that bends the hair onto the skull (toward -N), and
+    its size (0 outside the top band)."""
+    t, d1 = fr[:, :, 2], fr[:, :, 0]
+    d2 = fr[:, :, 1]
+    b = -N - (-N * t).sum(1, keepdims=True) * t
+    psi = np.arctan2((b * d2).sum(1), (b * d1).sum(1)) + np.pi / 2
+    return psi, np.where(g == 2, 1.0 / SKULL_R_MM, 0.0)
+
+
+def with_flat(kk, phi, s, psi, kf):
+    """Add the flat set over the first TOP_SET_MM (eased out over its last 10 mm) to a planar rest bend kk at angle
+    phi: its part along phi goes into kk, the rest into tail_lock_rods' lead term (a bend a quarter turn on)."""
+    w = kf[:, None] * SF.sm(TOP_SET_MM, TOP_SET_MM - 10.0, s)
+    return kk + w * np.cos(psi - phi)[:, None], w * np.sin(psi - phi)[:, None]
+
+
 def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
     cfg = CASES[name]
     Rc, kap, tau = set_helix(cfg['D'])
@@ -210,19 +234,24 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             wave = np.sin(2 * np.pi * (z_on - z) / turn + phase0[:, None])
             return kap * grow * wave, np.zeros(n), np.zeros(n)
     elif cfg['kind'] == 'straight':
+        psi, kf = flat_set(fr, R['N'][sel], g)
+
         def rest(s):
-            return np.zeros_like(s), np.zeros(n), np.zeros(n)
+            kk, lead = with_flat(np.zeros_like(s), np.zeros(n), s, psi, kf)
+            return kk, np.zeros(n), np.zeros(n), lead
     elif cfg['kind'] == 'aimed':
         z_on = np.where(g == 1, FRAME_SET_Z * HH_MM, SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
         away = np.where(g == 1, np.sign(P[:, 0]) + (P[:, 0] == 0), 1.0)      # framing: away from the face
         s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away)
         jit = 2 * np.pi * PHASE_JITTER * (SC.unit_hash(keys, 22) - 0.5)
+        psi, kf = flat_set(fr, R['N'][sel], g)
 
         def rest(s):
             u = s - s_on[:, None]
             grow = SF.sm(0.0, SET_EASE_TURNS * turn, u) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
             wave = np.sin(2 * np.pi * u / turn + jit[:, None])
-            return kap * grow * wave, np.zeros(n), phi
+            kk, lead = with_flat(kap * grow * wave, phi, s, psi, kf)
+            return kk, np.zeros(n), phi, lead
     else:
         hand = np.where(SC.unit_hash(keys, 21) < 0.5, -1.0, 1.0)
         phase = 2 * np.pi * SC.unit_hash(keys, 22)
@@ -305,7 +334,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT)
+                  TR.GJ_OVER_EI) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d' % (sname, K), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=2)
@@ -313,7 +342,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim)) + \
-              ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT)
+              ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g' % (name, K, TR.GJ_OVER_EI), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
