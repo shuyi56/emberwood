@@ -73,7 +73,7 @@ def table(geo, side=-1):
     add('between inner corners', abs(P[en, 0] - Pe[0]), 30.35, 2.39, 'Gao QIMS', 'design')
     add('between pupils', 2 * abs(c[0]), 60.36, 2.86, 'Gao QIMS', 'design')
     add('iris diameter', 2 * IRIS_R, 11.83, 0.39, 'Gao QIMS', 'design')
-    add('lid margin thickness', float(np.median(np.linalg.norm(Q - P, axis=1)[far])), 2.0, None, 'Entokey', 'build')
+    add('lid margin thickness (along its surface)', float(np.median(sum(np.linalg.norm(row(k_ + 1) - row(k_), axis=1) for k_ in range(5))[far])), 2.0, None, 'Entokey', 'build')
     def gap_at(sgn, L):
         u = 0.0
         for k in range(1, 70):
@@ -84,7 +84,12 @@ def table(geo, side=-1):
     add('lower lid edge off the eye at its punctum (6.5 mm)', g_lo, 0.305, 0.035, 'eyeplastics; Wang 2008', 'build')
     add('upper lid edge below the upper limbus', (pc[1] + IRIS_R) - P[ku, 1], 1.75, 0.25, 'Entokey (1.5 to 2.0)', 'build')
     add('lower lid edge below the lower limbus', (pc[1] - IRIS_R) - P[kl, 1], 0.0, 0.5, 'Entokey (at the limbus; spread assumed)', 'build')
-    if slack is not None: add('slack in the lining at the corner', slack, 2.0, None, "Duane's (plica pocket about 2 mm)", 'build')
+    if ct:      # (the caruncle as tagged: its breadth along the corner's axis and its height across it)
+        cw_ = np.array(ct[0]['car']) > 0.5; Cp = V[ct[0]['i0']:ct[0]['i0'] + ct[0]['n']][cw_]
+        if len(Cp) > 3:
+            add('caruncle breadth', float(np.ptp(Cp[:, 0])), 3.0, None, 'Valencia 2019; Nature Eye 2009', 'build'); add('caruncle height', float(np.ptp(Cp[:, 1])), 5.0, None, 'Nature Eye 2009 (doi 10.1038/eye.2008.316)', 'build')
+    R_note = "the plica's pocket, about 2 mm (Duane's), is measured with the eye turned in and is 'nearly gone' turned out: it has no like-for-like number in the primary position, so the lining's slack (%.2f mm here) is reported and not scored" % (slack if slack is not None else float('nan'))
+    R.append(dict(name='note', note=R_note, own='note', gap=0, gap_unit=''))
     return R
 
 
@@ -94,6 +99,8 @@ def main(a):
         print('%s:' % ('the eye build\'s to close' if own == 'build' else 'from the Face Creator\'s design (reported, not changed)'))
         for r_ in sorted([r_ for r_ in R if r_['own'] == own], key=lambda r_: -abs(r_['gap']) * (1 if r_['gap_unit'] == 'sd' else 0.05)):
             print('  %-44s ours %6.2f  measured %6.2f%s  gap %+5.1f %s   (%s)' % (r_['name'], r_['ours'], r_['measured'], (' +- %.2f' % r_['sd']) if r_['sd'] else '        ', r_['gap'], r_['gap_unit'], r_['source']))
+    for r_ in R:
+        if r_['own'] == 'note': print('note: ' + r_['note'])
     if '--json' in a: json.dump(R, open(a[a.index('--json') + 1], 'w'), indent=1)
     return R
 
