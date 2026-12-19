@@ -206,6 +206,9 @@ def build(geo, side, pr, mesh='nt', cache=None):
         ev = np.array(e['v'], float).reshape(-1, 3)
         if np.sign(ev[:, 0].mean()) == side: ev[:, 2] += pr.get('eyeAhead', EYE_AHEAD) / LS.K; ev = (ev - c / LS.K) @ Rg.T + c / LS.K; e['v'] = ev.ravel().tolist()
     if pr.get('mould', 0) > 0 and _fast.backend() == 'rust':      # (the mould path in Rust, same parameters and constants: face_rs/src/eye.rs, docs/face/eye-rust-port.md)
+        if hasattr(_fast.FR(), 'eye_keys'):      # (a key the Rust build does not read would be ignored without a word: say so)
+            unk_ = sorted(k_ for k_, v_ in pr.items() if isinstance(v_, (int, float)) and k_ not in set(_fast.FR().eye_keys()) | set(EH.PARAMS) | {'eyeAhead', 'gazeDist', 'gazePaintUp', 'mould'})
+            if unk_: print('WARNING: the Rust eye build does not read %s (FACE_BACKEND=python does, or port them: face_rs/src/eye.rs)' % ', '.join(unk_))
         R = _fast.FR().eye_build(np.ascontiguousarray(V), np.ascontiguousarray(F, np.int64), np.ascontiguousarray(E), np.ascontiguousarray(c, float), float(r), float(side),
                                  {k_: float(v_) for k_, v_ in pr.items() if isinstance(v_, (int, float))}, cache)
         C = R['C']; V = R['V']; th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.]); I = R['info']

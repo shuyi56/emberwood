@@ -287,6 +287,79 @@ pub struct Cols {
 
 pub const PUNCTUM_AT: f64 = 6.25; // mm from the medial canthus: the upper punctum at 6, the lower at 6.5 (eye_region)
 pub const MENISCUS_REACH: f64 = 0.305; // mm: the gap a tear meniscus bridges, 0.27 to 0.34 (eye_region)
+pub const INNER_ANGLE: f64 = 60.0; // degrees: the lids meet at about 60 degrees medially (eye_region)
+
+/// eye_region's seatCone (EXPERIMENTAL): the lid edges near the corner laid on the tangent cone from the corner A
+fn cone_seat(cols: &mut Cols, ie: usize, rho_a: f64, za: f64, da: f64, t: f64, r: f64, mode: f64, info: &mut Vec<(&'static str, f64)>) {
+    let n = NTH as i64;
+    let at = |k: i64| -> usize { k.rem_euclid(n) as usize };
+    let thr: Vec<f64> = cols.th.iter().map(|&v| rad(v)).collect();
+    let ax = [rho_a * thr[ie].cos(), rho_a * thr[ie].sin(), za];
+    let ch = mul(ax, -1.0 / da);
+    let al = ((r + FILM) / da).min(1.0).asin();
+    let n1 = { let v = sub([0.0, 0.0, 1.0], mul(ch, ch[2])); mul(v, 1.0 / norm(v)) };
+    let n2 = cross(ch, n1);
+    let gen: Vec<V3> = (0..1440).map(|i| { let ps = rad(i as f64 * 0.25); add(mul(ch, al.cos()), mul(add(mul(n1, ps.cos()), mul(n2, ps.sin())), al.sin())) }).collect();
+    let xy: Vec<[f64; 2]> = (0..NTH).map(|i| [cols.rho0[i] * thr[i].cos(), cols.rho0[i] * thr[i].sin()]).collect();
+    let sg: Vec<f64> = (0..NTH).map(|i| { let j = (i + 1) % NTH; (xy[j][0] - xy[i][0]).hypot(xy[j][1] - xy[i][1]) }).collect();
+    let unit2 = |v: [f64; 2]| -> [f64; 2] { let l = v[0].hypot(v[1]).max(1e-9); [v[0] / l, v[1] / l] };
+    let d2 = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+    let step = |sn: i64, k: i64| sg[at(ie as i64 + sn * k - if sn > 0 { 1 } else { 0 })];
+    let mut hds: BTreeMap<i64, [f64; 2]> = BTreeMap::new();
+    for sn in [1i64, -1] {
+        let mut acc = 0.0;
+        for k in 1..60i64 { acc += step(sn, k); if acc >= t { let j = at(ie as i64 + sn * k); hds.insert(sn, unit2([xy[j][0] - ax[0], xy[j][1] - ax[1]])); break; } }
+    }
+    let gh: Vec<[f64; 2]> = gen.iter().map(|q| unit2([q[0], q[1]])).collect();
+    let mut pick: BTreeMap<i64, V3> = BTreeMap::new();
+    if mode >= 2.0 {
+        let bis = unit2([hds[&1][0] + hds[&-1][0], hds[&1][1] + hds[&-1][1]]);
+        let ib = (0..gen.len()).max_by(|&a, &b| { let fa = d2(gh[a], bis) - if gen[a][2] >= 0.0 { 0.0 } else { 1e3 }; let fb = d2(gh[b], bis) - if gen[b][2] >= 0.0 { 0.0 } else { 1e3 }; fa.partial_cmp(&fb).unwrap().then(b.cmp(&a)) }).unwrap();
+        let dl = 0.5 * clip((rad(INNER_ANGLE).cos() - al.cos().powi(2)) / al.sin().powi(2), -1.0, 1.0).acos().to_degrees();
+        for sgn in [1.0f64, -1.0] {
+            let qi = ((ib as f64 + sgn * dl / 0.25).round_ties_even() as i64).rem_euclid(gen.len() as i64) as usize;
+            let q = gen[qi];
+            let qd = unit2([q[0], q[1]]);
+            let sn = if d2(qd, hds[&1]) > d2(qd, hds[&-1]) { 1 } else { -1 };
+            pick.insert(sn, q);
+        }
+    }
+    let mut new = cols.rho0.clone();
+    let mut heads = vec![];
+    for sn in [1i64, -1] {
+        let mut acc = 0.0;
+        let mut us: BTreeMap<i64, f64> = BTreeMap::new();
+        for k in 1..60i64 { acc += step(sn, k); us.insert(k, acc); }
+        let mut kt = 1i64;
+        for k in 1..60i64 { if (us[&k] - t).abs() < (us[&kt] - t).abs() { kt = k; } }
+        let jt = at(ie as i64 + sn * kt);
+        let hd = unit2([xy[jt][0] - ax[0], xy[jt][1] - ax[1]]);
+        let q = match pick.get(&sn) { Some(q) => *q, None => {
+            let mut bi = 0; let mut bv = f64::NEG_INFINITY;
+            for i in 0..gen.len() { let v = d2(gh[i], hd) - if gen[i][2] < 0.0 { 1e3 } else { 0.0 }; if v > bv { bv = v; bi = i; } }
+            gen[bi]
+        } };
+        heads.push(clip(d2(unit2([q[0], q[1]]), hd), -1.0, 1.0).acos().to_degrees());
+        let ss = linspace(0.0, 1.3 * t, 400);
+        let ln: Vec<[f64; 3]> = ss.iter().map(|&v| add(ax, mul(q, v))).collect();
+        let thl: Vec<f64> = ln.iter().map(|l| l[1].atan2(l[0]).to_degrees()).collect();
+        let rl: Vec<f64> = ln.iter().map(|l| l[0].hypot(l[1])).collect();
+        for k in 1..kt + 12 {
+            let j = at(ie as i64 + sn * k);
+            let mut bi = 0; let mut bd = f64::INFINITY;
+            for (i, &v) in thl.iter().enumerate() { let dth = ((v - cols.th[j] + 180.0).rem_euclid(360.0) - 180.0).abs(); if dth < bd { bd = dth; bi = i; } }
+            if bd > 1.0 { continue; }
+            let w = sm(1.15 * t, 0.75 * t, *us.get(&k).unwrap_or(&1e9));
+            new[j] = cols.rho0[j] + (rl[bi] - cols.rho0[j]) * w;
+        }
+    }
+    info.push(("cone_half_angle_deg", al.to_degrees()));
+    info.push(("cone_heading_miss_0_deg", heads[0]));
+    info.push(("cone_heading_miss_1_deg", heads[1]));
+    info.push(("cone_outline_moved_mm", new.iter().zip(&cols.rho0).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)));
+    cols.rho0 = new;
+}
+
 pub const STRING_ROUND: f64 = 2.0; // mm (E): the round of the string seat's V at the canthus itself
 pub const STRING_RELEASE: f64 = 0.15; // per mm (E): how fast the seat sinks under the ball past the band's tangent point
 
@@ -332,7 +405,7 @@ pub fn columns(pr: &Pr, r: f64, cornea: f64) -> Cols {
     let (oa, orh) = outline(pr);
     let mut rho0: Vec<f64> = interp_np(&th.iter().map(|&t| pmod(t - oa[0], 360.0) + oa[0]).collect::<Vec<_>>(), &oa, &orh);
     rho0 = ring_gauss_deg(&rho0, 4, CORNER_ROUND);
-    let (a_ex, a_en) = (pmod(oa[0], 360.0), pmod(oa[64], 360.0));
+    let (a_ex, mut a_en) = (pmod(oa[0], 360.0), pmod(oa[64], 360.0));
     let enr = g(pr, "enRound", 0.0);
     if enr > 0.0 {
         let rs = ring_gauss_deg(&rho0, 20, enr);
@@ -343,6 +416,12 @@ pub fn columns(pr: &Pr, r: f64, cornea: f64) -> Cols {
             let wn = (-(dn[i] / 30.0).powi(2)).exp();
             rho0[i] = rho0[i] + (rs[i] - rho0[i]) * wn + (r0je - rsje) * (-(dn[i] / (2.5 * enr)).powi(2)).exp();
         }
+    }
+    if g(pr, "enTip", 0.0) > 0.0 {
+        // (enTip, EXPERIMENTAL: the corner is the outline's own tip, the largest rho0 within 8 degrees of the table's)
+        let mut best = (f64::NEG_INFINITY, a_en);
+        for i in 0..NTH { if angd(th[i], a_en) <= 8.0 && rho0[i] > best.0 { best = (rho0[i], th[i]); } }
+        a_en = best.1;
     }
     let mut c = Cols { a_en, a_ex, ..Default::default() };
     let rim = rim_rho(&th, pr);
@@ -522,7 +601,7 @@ pub fn armature(inp: &Input) -> Armature {
     let zn = zface(&h1, &o, 200.0, c[2]);
     let nose_bone_back = cornea - (zn[NTH / 2] - p(pr, "tisNose"));
     let mut string_ms: Option<[f64; 2]> = None;
-    let mut info_pre: Vec<(&str, f64)> = vec![];
+    let mut info_pre: Vec<(&'static str, f64)> = vec![];
     if g(pr, "crestFixed", 0.0) > 0.0 {
         let mut za = zn[NTH / 2] - p(pr, "tisNose") - g(pr, "lacusBack", LACUS_BEHIND_CREST);
         for i in 0..NTH { cols.zc[i] = cols.zc0[i] + (za - cols.zc0[i]) * cols.nasal[i]; }
@@ -536,6 +615,7 @@ pub fn armature(inp: &Input) -> Armature {
             let za_p = (da * da - rho_a * rho_a).max(0.0).sqrt();
             info_pre.push(("punctum_tangent_mm", t)); info_pre.push(("punctum_corner_from_centre_mm", da)); info_pre.push(("punctum_corner_ahead_mm", za_p)); info_pre.push(("crest_corner_ahead_mm", za));
             if da > rho_a { za = za_p; for i in 0..NTH { cols.zc[i] = cols.zc0[i] + (za - cols.zc0[i]) * cols.nasal[i]; } }
+            if g(pr, "seatCone", 0.0) > 0.0 && da > rho_a { cone_seat(&mut cols, ie, rho_a, za_p, da, t, r, g(pr, "seatCone", 0.0), &mut info_pre); }
         }
         cols.za = za;
         if g(pr, "seatString", 0.0) > 0.0 {
