@@ -71,6 +71,8 @@ def main():
     surf = SF.Surface(SF.load_head(head))
     F = SF.build(surf)
     Gm = dict(np.load(os.path.join(gdir, 'groom.npz')))
+    pj = os.path.join(gdir, 'part.json')          # a part line (part_stroke.py): children split by its side
+    RD.PART = json.load(open(pj)) if os.path.exists(pj) and '--no-part' not in a else None
     paths, share = RD.grow_children(F, Gm, nstr)
     keep = []
     for p in paths:
@@ -81,6 +83,9 @@ def main():
     # darker, the "ID map" of card hair (80.lv / CGMA: big clumps first, then subclumps)
     from scipy.spatial import cKDTree
     near = cKDTree(Gm['roots']).query(np.array([p[0] for p in keep]))[1]
+    if RD.PART is not None:
+        import part_stroke as PST
+        near = PST.nearest_sided(RD.PART, Gm['roots'] * SF.HH_MM, PST.guide_sides(RD.PART, Gm), np.array([p[0] for p in keep]) * SF.HH_MM)
     lk = Gm['lock'].astype(int) * 1000 + Gm['clump'].astype(int) if 'lock' in Gm and 'clump' in Gm else near * 0
     hsh = lambda v: ((v.astype(np.int64) * 2654435761 + 12345) >> 7) % 251
     ids = np.stack([hsh(lk[near]), hsh(near)], 1).astype('u1')

@@ -101,6 +101,14 @@ def main():
             e3 = float(np.abs(xs[0] - xs[1]).max())                     # (tail_lock_rods works in mm)
             print('iterations %d: tail_lock_rods %.2e mm' % (iters, e3))
             worst = max(worst, e3)
+        # warm start (w0): 3 iterations from a 5-iteration settle, both backends from the same bends
+        TL.ITERS = 5
+        w0 = TL.solve(roots, frames, lengths, nh, rad, head=head, force=force, backend='python')['w']
+        TL.ITERS = 3
+        xs = [TL.solve(roots, frames, lengths, nh, rad, head=head, force=force, backend=b, w0=w0)['x'] for b in ('python', 'rust')]
+        e4 = float(np.abs(xs[0] - xs[1]).max())
+        print('warm start, 3 iterations: tail_lock_rods %.2e mm' % e4)
+        worst = max(worst, e4)
     finally:
         TL.ITERS = keep
     ok = worst < TOL_MM

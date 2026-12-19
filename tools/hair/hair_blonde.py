@@ -323,8 +323,9 @@ def strand_info(cnt, pos, dye, ao, inner=None):
                 inner=inner, n=len(cnt))
 
 
-def recipe(info, T, seed=7):
-    """The colour and porosity of every point, and the report."""
+def recipe(info, T, seed=7, lv_add=None):
+    """The colour and porosity of every point, and the report. lv_add (optional, per point): levels added to each point's lift
+    before the drop off the scalp, for placement painted along a strand (thick_waves/blonde.py's wave-crest paint)."""
     g = np.random.default_rng(seed); n = info['n']; sid, s, t = info['sid'], info['arc'], info['t']
     fr, un, pc = info['frame'], info['under'], info['piece']
     lv_mid = np.where(fr, LV_FRAME, np.where(pc, LV_PIECE, np.where(un, LV_UNDER, LV_MID))) + FOIL_SPREAD * (2 * g.random(n) - 1)
@@ -332,6 +333,8 @@ def recipe(info, T, seed=7):
     inn = info.get('inner', np.zeros(n, bool)); base = inn & (g.random(n) >= INNER_SLICE)
     lv_mid = np.where(base, 3.0, lv_mid)
     lv = lv_mid[sid] + (LV_END - LV_MID) * SF.sm(END_FROM, 1.0, t) * ~base[sid]
+    if lv_add is not None:
+        lv = np.clip(lv + lv_add * ~base[sid], 3.0, 10.0)
     lv = 3 + (np.minimum(lv, 10.0) - 3) * SF.sm(DROP_MM, 2 * DROP_MM, s)          # (the foil's drop off the scalp)
     x = np.interp(lv, T.lv, T.x_of_lv)
     # 3. shadow root: full to 25 mm, melted to 51 mm (front, sides) to 76 mm (back); the face frame left out

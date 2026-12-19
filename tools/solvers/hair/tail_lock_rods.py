@@ -89,7 +89,7 @@ def _build(x0, R0, W, l):
 
 
 def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL_R_MM, CURL_PITCH_MM), log=None, squeeze=1.0, squeeze_mm=45.0,
-          rest=None, force=None, backend=None):
+          rest=None, force=None, backend=None, w0=None, diam_scale=None):
     """roots (n, 3) mm; frames (n, 3, 3) columns d1, d2, t at the tie; lengths (n,) mm; n_hairs (n,); radius (n,) mm,
     a lock's radius at the tie; head: f(points mm, radii mm) -> (depth inside mm, outward normal) or None, or a body
     field to sample in place of a function: dict(sdf=hang_rods' field dict (body_field), mm_per_unit=219.0,
@@ -101,7 +101,14 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     force: optional f(X (n, M+1, 3) mm, iteration) -> extra force (n, M+1, 3) N, added each iteration after the head's
     push (a field the caller builds, such as a fill of the hair the locks stand for).
     backend: 'python' (this loop, the reference) or 'rust' (rods_rs, hair_rods.lock_solve); None: hang_rods' switch,
-    HAIR_RODS_BACKEND (auto: Rust when built)."""
+    HAIR_RODS_BACKEND (auto: Rust when built).
+    diam_scale: optional (n,) hair diameter of each lock over the standard: bending stiffness scales as d^4 and weight
+    as d^2 (round fibre), so the bending length as d^(2/3) (hair diameter varies 5-17% (SD) within one head:
+    Cottington et al., J Soc Cosmet Chem 28, 1977).
+    w0: optional warm start, the joints' bends (n, M, 3) of an earlier settle of the same locks (out['w']): the solve
+    starts there instead of from straight rods out of the roots. A cold start of many locks jams them in the order
+    they fall onto each other (thick-waves thread 2026-12-19: hair stood 36 mm off the head against 12 mm with contact
+    off); a settle without contact, then contact from there, leaves them in combed order."""
     rng = np.random.default_rng(seed)
     n = len(roots)
     head_field = head if isinstance(head, dict) else None
@@ -111,6 +118,8 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     l = lengths / M
     s = (np.arange(M)[None, :] + 0.5) * l[:, None]
     EI, w = n_hairs * EI_HAIR, n_hairs * W_HAIR
+    if diam_scale is not None:
+        EI, w = EI * np.asarray(diam_scale) ** 4, w * np.asarray(diam_scale) ** 2
     Rh, c = curl[0], curl[1] / (2 * np.pi)
     k0 = Rh / (Rh * Rh + c * c) * (0.85 + 0.3 * rng.random(n))
     tau0 = c / (Rh * Rh + c * c) * (0.9 + 0.2 * rng.random(n))
@@ -133,7 +142,7 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     # it, locks crowded at a tight tie start inside each other and the contact throws the outer ones clear)
     sn = np.c_[np.zeros(n), np.cumsum(np.repeat(l[:, None], M, 1), 1)] / squeeze_mm
     sn = np.clip(sn, 0, 1); rad = rad * (squeeze + (1 - squeeze) * sn * sn * (3 - 2 * sn))
-    W = np.zeros((n, M, 3))
+    W = np.zeros((n, M, 3)) if w0 is None else np.array(w0, float).reshape(n, M, 3)
     # each joint's own step: its elastic stiffness over that plus the stiffness the load below it adds (the weight's
     # and the contacts' levers), so the heavy top of a lock moves slowly and the light tip freely
     below = (lengths[:, None] - s + 0.5 * l[:, None])
@@ -172,7 +181,8 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
             np.ascontiguousarray(EI, float), np.ascontiguousarray(w, float), np.ascontiguousarray(K0, float),
             np.ascontiguousarray(rad, float), np.ascontiguousarray(alpha[..., 0], float), int(ITERS), int(RAMP),
             float(STEP_MAX), float(CONTACT_K), float(GJ_OVER_EI), [float(v) for v in G_DIR],
-            extra if ((head is not None and not native) or force is not None) else None, hf)
+            extra if ((head is not None and not native) or force is not None) else None, hf,
+            None if w0 is None else np.ascontiguousarray(W, float))
     for it in (range(ITERS) if bk == 'python' else ()):                # (the reference loop)
         lam = min(1.0, (it + 1) / RAMP)
         F = np.zeros((n, M + 1, 3))
@@ -237,4 +247,4 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
                rank_swaps_outer={str(k): v for k, v in swaps.items()}, outer_locks=int(outer.sum()),
                width_mm_at_0_33_66_100=[round(x, 1) for x in width],
                bending_length_mm=round(float(np.median((EI / w) ** (1 / 3))), 1), hairs_per_lock_median=float(np.median(n_hairs)))
-    return dict(x=X, R=Rs, s=np.c_[np.zeros(n), np.cumsum(np.repeat(l[:, None], M, 1), 1)], rad=rad, report=rep)
+    return dict(x=X, R=Rs, w=W, s=np.c_[np.zeros(n), np.cumsum(np.repeat(l[:, None], M, 1), 1)], rad=rad, report=rep)

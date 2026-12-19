@@ -62,6 +62,11 @@ def unit(v):
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 
+PART = None     # a part line (part_stroke.py's part.json): set it and children take their side from it, not from their
+                # nearest guide, and blend only guides on their own side (a nearest-guide side drew the part as the
+                # boundary of the left and right guides' cells: a sawtooth)
+
+
 def grow_children(F, Gm, n, seed=5):
     """Children: roots spread by the scalp's density; each path the root-space blend of its three nearest guides,
     gathered toward its nearest guide along the length (clumping), its length its nearest guide's within a 10% cut
@@ -94,6 +99,13 @@ def grow_children(F, Gm, n, seed=5):
         if 'clump' in Gm and Gm['clump'].max() > 0:      # the wave locks: a child blended across two waves' phases
             gl = gl * 1000 + Gm['clump'].astype(int)    # would hang half as wavy, so it blends within its own
         cl = gl[cKDTree(R).query(root)[1]]
+    if PART is not None:
+        import part_stroke as PLN
+        gside = PLN.guide_sides(PART, Gm)                       # a guide: the side it falls to
+        # a child's lock (and wave clump) is its nearest guide's on its own side of the part
+        gl2 = gl * 3 + (gside + 1)
+        cl2 = gl2[PLN.nearest_sided(PART, R * SF.HH_MM, gside, root * SF.HH_MM)]
+        gl, cl = gl2, cl2
     d = np.zeros((n, 3)); nb = np.zeros((n, 3), int)
     for g in np.unique(gl):
         gi = np.where(gl == g)[0]; ci = np.where(cl == g)[0]
@@ -328,6 +340,14 @@ COLOUR_SHADOW = False              # light that reaches a point through other ha
                                    # crossing is the fibre's albedo, Chiang et al. 2016). As a power per channel of the
                                    # grey shadow: s_c = s ** (ln a_c / ln Y(a)), the same luminance, the hair's hue. Off by
                                    # default (the approved brunette renders); blonde_render.py turns it on
+TRT_GAIN = 6.0                     # the TRT lobe's energy against Marschner's (1 - F0)^2 F0 exp(-4 sigma): a caustic boost, DRAFT
+COLOUR_SHADOW_K = 1.0              # the share of the shadow's darkening that is tinted by the hair (1: all of it, as written above).
+                                   # The Cycles bake of an 8-layer mat of 2000 traced fibres (curly-roots/blonde/swatch, Chiang
+                                   # 2016 fibres, full multiple scattering) keeps its hue as it darkens: fitted on its responses,
+                                   # the share is 0.1 at the shadow root and 0 on the lifted lengths (thick_waves/fit_tint.py).
+                                   # The rest is light that comes back by short paths (Zinke 2008's backscatter) and occlusion,
+                                   # which darken without tinting. Full tint turned the blonde's root red-brown (John
+                                   # 2026-12-19). Kept at 1 by default so other threads' approved renders stay as they are
 PART_SHADE = 0.45                  # the part's skin is in the shadow of the hair either side of it, not lit clay
 
 
@@ -363,7 +383,7 @@ def shade(P, T, along, view, mode, shadow, sky=None, child=None):
         sig = dye[0]
     A_R = F0
     A_TT = (1 - F0) ** 2 * np.exp(-2 * sig)
-    A_TRT = (1 - F0) ** 2 * F0 * np.exp(-4 * sig) * 6       # (the TRT glints' energy: caustic boost, DRAFT)
+    A_TRT = (1 - F0) ** 2 * F0 * np.exp(-4 * sig) * TRT_GAIN   # (the TRT glints' energy: caustic boost, DRAFT)
     spec = (M_R * N_R * A_R)[:, None] * np.ones(3) + (M_TT * N_TT)[:, None] * A_TT + (M_TRT * N_TRT)[:, None] * A_TRT
     fill = dye[1] if dye is not None else (np.array(FILL_SRGB) / 255.0) ** 2.2 * 1.0           # multiple scattering through the hair mass: the creator's
                                                                # tone, lifted so the lit side reaches it (DRAFT)
@@ -377,6 +397,7 @@ def shade(P, T, along, view, mode, shadow, sky=None, child=None):
         alb = np.clip(F0 / 2 + (1 - F0) ** 2 * np.exp(-2 * sg), 1e-4, 0.999)
         Ya = np.clip(alb @ np.array([0.2126, 0.7152, 0.0722]), 1e-4, 0.999)
         gam = np.log(alb) / np.log(Ya)[:, None]
+        gam = 1 + COLOUR_SHADOW_K * (gam - 1)
         ms = np.maximum(ms, 1e-6)[:, None] ** gam
     else:
         ms = ms[:, None]
