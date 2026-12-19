@@ -33,6 +33,7 @@ struct Scene {
     crad: Vec<f64>,
     seg_a: Vec<u32>,
     seg_strand: Vec<u32>,
+    cstart: Vec<u32>,
     tb: Bvh,
     sb: Bvh,
     sun_dir: V3,
@@ -112,7 +113,7 @@ impl Scene {
         let l = &js["light"];
         let h = &js["hair"];
         Scene {
-            tv, tf, tc, cp, csig, crad, seg_a, seg_strand, tb, sb,
+            tv, tf, tc, cp, csig, crad, seg_a, seg_strand, cstart: cs.clone(), tb, sb,
             sun_dir: jv(&l["sun_dir"]).norm(),
             sun_rad: jv(&l["sun_radiance"]),
             sun_cos: (l["sun_half_deg"].as_f64().unwrap()).to_radians().cos(),
@@ -236,7 +237,10 @@ impl Scene {
         self.intersect(o, d, skip, 1e9, true).is_some()
     }
 
-    fn radiance(&self, mut o: V3, mut d: V3, rng: &mut Rng, max_depth: usize) -> V3 {
+    /// the path's radiance, and when the camera ray hits a fibre: (strand, position along it 0..1, the radiance
+    /// before the first bounce: the direct sun at the primary hit) so the bounced remainder can be denoised along strands
+    fn radiance(&self, mut o: V3, mut d: V3, rng: &mut Rng, max_depth: usize) -> (V3, Option<(u32, f32, V3)>) {
+        let mut rec: Option<(u32, f32, V3)> = None;
         let mut l = v3(0.0, 0.0, 0.0);
         let mut beta = v3(1.0, 1.0, 1.0);
         let mut skip: Option<u32> = None;
@@ -292,6 +296,13 @@ impl Scene {
                     if !self.occluded(axis, wl, Some(i)) {
                         l += beta.mul(hr.f(wol, loc(wl))).mul(self.sun_rad) * omega;
                     }
+                    if depth == 0 {
+                        let st = self.seg_strand[i as usize];
+                        let a0 = self.cstart[st as usize];
+                        let n = (self.cstart[st as usize + 1] - a0) as f64;
+                        let sp = ((ia as f64 - a0 as f64) + tpar) / (n - 1.0).max(1.0);
+                        rec = Some((st, sp as f32, l));
+                    }
                     let (wil, f, pdf) = hr.sample(wol, [rng.f(), rng.f(), rng.f(), rng.f()]);
                     if !(pdf > 0.0) || !pdf.is_finite() {
                         break;
@@ -314,7 +325,7 @@ impl Scene {
                 break;
             }
         }
-        l
+        (l, rec)
     }
 }
 
@@ -374,35 +385,70 @@ fn main() {
     let depth = js["max_depth"].as_u64().unwrap() as usize;
     let seed = js["seed"].as_u64().unwrap_or(1);
     let t0 = std::time::Instant::now();
-    let rows: Vec<Vec<f32>> = (0..h)
+    let records = js["records"].as_bool().unwrap_or(false);
+    let rows: Vec<(Vec<f32>, Vec<f32>, Vec<u8>)> = (0..h)
         .into_par_iter()
         .map(|j| {
             let mut row = vec![0f32; 3 * w];
+            let mut drow = vec![0f32; 3 * w];
+            let mut recs: Vec<u8> = Vec::new();
             for i in 0..w {
                 let mut rng = Rng::new(seed.wrapping_mul(0x9E3779B97F4A7C15) ^ ((j * w + i) as u64), (j * w + i) as u64);
                 let mut acc = v3(0.0, 0.0, 0.0);
+                let mut dacc = v3(0.0, 0.0, 0.0);
                 for _ in 0..spp {
                     let sx = bx[0] + (bx[1] - bx[0]) * ((i as f64 + rng.f()) / w as f64);
                     let sz = bx[3] - (bx[3] - bx[2]) * ((j as f64 + rng.f()) / h as f64);
                     let o = right * sx + up * sz - fwd * 2000.0;
-                    acc += sc.radiance(o, fwd, &mut rng, depth);
+                    let (lr, rec) = sc.radiance(o, fwd, &mut rng, depth);
+                    acc += lr;
+                    match rec {
+                        Some((st, sp, l0)) if records => {
+                            dacc += l0;
+                            let ind = lr - l0;
+                            let px = (j * w + i) as u32;
+                            for v in [px.to_le_bytes(), st.to_le_bytes(), sp.to_le_bytes(), (ind.x as f32).to_le_bytes(),
+                                      (ind.y as f32).to_le_bytes(), (ind.z as f32).to_le_bytes()] {
+                                recs.extend_from_slice(&v);
+                            }
+                        }
+                        _ => dacc += lr,
+                    }
                 }
                 acc = acc / spp as f64;
+                dacc = dacc / spp as f64;
+                drow[3 * i] = dacc.x as f32;
+                drow[3 * i + 1] = dacc.y as f32;
+                drow[3 * i + 2] = dacc.z as f32;
                 row[3 * i] = acc.x as f32;
                 row[3 * i + 1] = acc.y as f32;
                 row[3 * i + 2] = acc.z as f32;
             }
-            row
+            (row, drow, recs)
         })
         .collect();
     let secs = t0.elapsed().as_secs_f64();
     let mut bytes = Vec::with_capacity(w * h * 12);
     for r in &rows {
-        for v in r {
+        for v in &r.0 {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
     }
     std::fs::write(format!("{}.rgb.f32", out), bytes).unwrap();
+    if records {
+        let mut db = Vec::with_capacity(w * h * 12);
+        for r in &rows {
+            for v in &r.1 {
+                db.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        std::fs::write(format!("{}.direct.f32", out), db).unwrap();
+        let mut f = std::fs::File::create(format!("{}.rec", out)).unwrap();
+        use std::io::Write;
+        for r in &rows {
+            f.write_all(&r.2).unwrap();
+        }
+    }
     std::fs::write(format!("{}.json", out), format!("{{\"w\": {}, \"h\": {}, \"spp\": {}, \"seconds\": {:.2}}}", w, h, spp, secs)).unwrap();
     eprintln!("rendered {}x{} at {} spp in {:.1} s", w, h, spp, secs);
 }

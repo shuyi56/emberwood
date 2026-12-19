@@ -110,7 +110,7 @@ def build_scene(head, gdir, colour, cache, children, nodes):
     if COLOUR == 'chiang':
         SIG = colour_sigma(C['fill'].astype(float))
     total = float(Gm['total'])
-    pts, sig, start, rad = [], [], [0], []
+    pts, sig, start, rad, guide = [], [], [0], [], []
     for i in range(len(paths)):
         r = resample(paths[i], nodes)
         if r is None:
@@ -118,7 +118,7 @@ def build_scene(head, gdir, colour, cache, children, nodes):
         P, along = r
         k = np.clip(np.round(along * (nN - 1) / max(paths.shape[1] - 1, 1)).astype(int), 0, nN - 1)
         pts.append(P * SF.HH_MM); sig.append(SIG[near[i], k])
-        start.append(start[-1] + nodes)
+        start.append(start[-1] + nodes); guide.append(near[i])
         rad.append(HAIR_R_MM * float(share[i]) * total if np.ndim(share) else HAIR_R_MM * share * total / len(paths))
     pts = np.concatenate(pts).astype(np.float32); sig = np.concatenate(sig).astype(np.float32)
     # head and body triangles, mm
@@ -132,7 +132,8 @@ def build_scene(head, gdir, colour, cache, children, nodes):
     tri = np.concatenate([bf[:, [0, 1, 2]], bf[:, [0, 2, 3]]]) + off
     V.append(np.asarray(bv, float)); Fs.append(tri)
     V = (np.concatenate(V) * SF.HH_MM).astype(np.float32); Fs = np.concatenate(Fs).astype(np.uint32)
-    return dict(pts=pts, sig=sig, start=np.array(start, np.uint32), rad=np.array(rad, np.float32), tv=V, tf=Fs)
+    return dict(pts=pts, sig=sig, start=np.array(start, np.uint32), rad=np.array(rad, np.float32), tv=V, tf=Fs,
+                guide=np.array(guide, np.uint32))
 
 
 def write(d, sdir, az, size, spp, depth, seed=1):
@@ -144,6 +145,7 @@ def write(d, sdir, az, size, spp, depth, seed=1):
         np.tile(np.array(CLAY, np.float32), (len(d['tv']), 1)).tofile(os.path.join(sdir, names['tri_c']))
         d['pts'].tofile(os.path.join(sdir, names['crv_p'])); d['sig'].tofile(os.path.join(sdir, names['crv_sig']))
         d['start'].tofile(os.path.join(sdir, names['crv_start'])); d['rad'].tofile(os.path.join(sdir, names['crv_r']))
+        d['guide'].tofile(os.path.join(sdir, 'crv_guide.u32'))   # each strand's nearest guide (the strand-space denoiser)
     a = math.radians(az)
     L = np.array([LIGHT0[0] * math.cos(a) - LIGHT0[1] * math.sin(a), LIGHT0[0] * math.sin(a) + LIGHT0[1] * math.cos(a), LIGHT0[2]])
     om = 2 * math.pi * (1 - math.cos(math.radians(SUN_HALF_DEG)))
