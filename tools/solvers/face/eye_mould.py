@@ -140,7 +140,7 @@ def stages(a):
             pl = (rw >= nS + nM) & (rw <= Kr); sv = rw < nS
             one_sided(Pq, K, KT, c, r + bm + soft['film'], 30.0, pl)      # (the plate rests on the eyeball across the tear film)
             one_sided(Pq, K, KT, c, r + bm - soft['tuck'] - 0.02, 30.0, sv)      # (the sheet dips under the ball's surface no further than its tuck)
-            cr = soft['car']; qc = Pq - np.array(cr['c']); qs = np.stack([qc @ np.array(cr['e']) / cr['ax'][0], qc @ np.array(cr['v']) / cr['ax'][1], qc[:, 2] / cr['ax'][2]], 1); sn = np.maximum(np.linalg.norm(qs, axis=1), 1e-9)
+            cr = soft.get('car') or dict(c=[0, 0, -1e6], e=[1, 0, 0], v=[0, 1, 0], ax=[1e-3, 1e-3, 1e-3]); qc = Pq - np.array(cr['c']); qs = np.stack([qc @ np.array(cr['e']) / cr['ax'][0], qc @ np.array(cr['v']) / cr['ax'][1], qc[:, 2] / cr['ax'][2]], 1); sn = np.maximum(np.linalg.norm(qs, axis=1), 1e-9)
             lo = sv & (sn < 1.0) & (rw >= 2); K[lo] += 30.0; KT[lo] += 30.0 * (np.array(cr['c']) + qc / sn[:, None])[lo]      # (the caruncle: a mass in the lacus the sheet lies over)
             ks = np.where(pl, PLATE_K * a['tip'][cl] + PLATE_K0, 0.0) + np.where(sv, SHEET_K, 0.0); K += ks; KT += ks[:, None] * G[np.clip(rw, 0, nR - 1), cl]      # (drawn to where each was laid)
         one_sided(Pq, K, KT, Mrim[cl], Trim[cl], 10.0)      # (the tissue over the bony rim)

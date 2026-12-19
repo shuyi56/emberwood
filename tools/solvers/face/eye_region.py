@@ -370,7 +370,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
             car = dict(c=(c + uc * e_ + 0.5 * (wu_ + wl_) * v_ + zc[ie] * ez).tolist(), e=e_.tolist(), v=v_.tolist(), ax=[float(ax_a), float(ax_b), float(ax_h)], span=span, gap=float(wu_ - wl_))
             print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (span, wu_ - wl_, 2 * ax_a, 2 * ax_b, ax_h))
             G0 = np.concatenate([sleeve(G0[0], swell=False), G0], 0); KrM = Kr + SLEEVE_ROWS
-            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=car, tuck=SLEEVE_TUCK)
+            soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=(None if pr.get('carBody', 0) > 0 else car), tuck=SLEEVE_TUCK)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
         G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
@@ -482,13 +482,54 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # windings: the generated faces must face out of the head like the skin's
     m = trimesh.Trimesh(allv, allf, process=False); gen = np.arange(len(keep), len(allf)); fn = m.face_normals[gen]; fc = m.triangles_center[gen] - c
     if (fn * fc).sum(1).mean() < 0: allf[gen] = allf[gen][:, ::-1]
+    corner_part = None
+    if pr.get('carBody', 0) > 0 and sleeve_on and pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0:
+        # EXPERIMENTAL. The inner corner as its own parts, not one taut skin (John 2026-12-18, with a photo: "there is a
+        # hole that joins the socket"). Duane's Foundations vol. 1 ch. 29 (oculist.net/downaton502/prof/ebook/duanes/pages/
+        # v7/v7c029.html): the caruncle is "a small, flesh-like body" lying in the lacus lacrimalis "to the medial side
+        # of the plica semilunaris", a cut-off piece of the lower lid's margin; the plica is a fold of conjunctiva, more
+        # or less vertical, its concavity facing laterally, and "because the lateral border is free, a cul-de-sac of
+        # approximately 2 mm in depth is formed when the globe is adducted" (practically nonexistent in abduction);
+        # medially "the forniceal structures are replaced by the caruncle and the plica semilunaris".
+        # So: the lids' skin is only the lacus's floor (no mass under it). The caruncle is a body standing on that
+        # floor, a meniscus off each lid. The plica is a band of thickness PLICA_STAND on the eyeball's flank, from the
+        # hollow out to a free rounded edge PLICA_W on. Between the two the floor shows: the cleft. They are the eye
+        # mesh's own caruncle grid (the page's orbitCaruncle, 29 x 17 points, u from the nose to the plica's edge), so
+        # they take the eye's wet finish and its flesh tint.
+        nu_, nv_ = 28, 16; ie = int(np.argmin(angdist(C['th'], C['a_en']))); e_ = np.array(car['e']); v_ = np.array(car['v']); cc = np.array(car['c']); ax_a, ax_b, ax_h = car['ax']; uc = float((cc - c) @ e_)
+        TH = float(pr.get('plicaSpan', 26.0)); Tp = PLICA_STAND; dth = (np.arange(nv_ + 1) / nv_ - 0.5) * 2 * TH; kcol = ie + dth / (360.0 / NTH)
+        zcj = np.interp(kcol, np.arange(-NTH, 2 * NTH), np.tile(zc, 3)); thj = np.radians(C['th'][ie] + dth); erj = np.cos(thj)[:, None] * np.array([side, 0, 0.]) + np.sin(thj)[:, None] * np.array([0, 1., 0])
+        Rf = LACUS_ROUND; ph1 = np.arccos(np.clip((zcj + Rf) / (r + Rf), -1, 1)); sb = r * ph1; sf = sb + Rf * ph1; rhoc = (r + Rf) * np.sin(ph1); gj = np.exp(-(dth / PLICA_HALF) ** 2)
+        s_n = sf + (uc + ax_a + 0.4 - rhoc); s_l = np.maximum(sf + (uc - ax_a - rhoc), sb + 0.2); s_e = sb - PLICA_W; NC = 16; pts = np.zeros((nu_ + 1, nv_ + 1, 3))
+        Sh_ = G[:SLEEVE_ROWS].reshape(-1, 3); dS_ = np.hypot((Sh_ - cc) @ e_, (Sh_ - cc) @ v_); zs0 = float(np.median(Sh_[dS_ < max(0.6 * min(ax_a, ax_b), 0.8), 2]))      # (the skin's floor under the caruncle: it hangs between the lids' wet rows, about 1 mm over the lacus's plane)
+        for i in range(nu_ + 1):
+            if i <= NC: s_ = s_n + (s_l - s_n) * i / NC; hx = None
+            elif i <= nu_ - 3: s_ = s_l + (s_e + Tp - s_l) * (i - NC) / (nu_ - 3 - NC); hx = None
+            elif i == nu_ - 2: s_ = s_e + 0.3 * Tp; hx = 0.95 * Tp
+            elif i == nu_ - 1: s_ = s_e + 0.0 * Tp; hx = 0.5 * Tp
+            else: s_ = s_e - 0.05; hx = -0.15
+            ball, fil = s_ < sb, (s_ >= sb) & (s_ < sf); ph = np.where(ball, s_ / r, np.where(fil, ph1 - (s_ - sb) / Rf, 0.0)); sn_, cs_ = np.sin(ph), np.cos(ph)
+            rho = np.where(ball, r * sn_, np.where(fil, rhoc - Rf * sn_, rhoc + s_ - sf)); z_ = np.where(ball, r * cs_, np.where(fil, zcj + Rf - Rf * cs_, zcj))
+            bmp = bump(np.degrees(np.arctan2(rho, z_))) * ball
+            tp = -0.15 + (Tp + 0.15) * sm(sb + 0.5 * (sf - sb), sb + 0.1 * (sf - sb), s_) * gj if hx is None else -0.15 + (hx + 0.15) * gj
+            Pq = c + (rho + (tp + bmp) * sn_)[:, None] * erj + (z_ + (tp + bmp) * cs_)[:, None] * ez
+            q_ = 1 - (((Pq - cc) @ e_) / ax_a) ** 2 - (((Pq - cc) @ v_) / ax_b) ** 2; pass      # (the caruncle's body is stood on the floor by apply-solved-head.py, from info.corner_parts: face_solve lifts the lacus's floor about 1.3 mm after this stage, measured, and a body placed here was buried to its top)
+            pts[i] = Pq
+        for e in d['eyes']:
+            ev = np.array(e['v'], float).reshape(-1, 3)
+            if np.sign(ev[:, 0].mean()) != side: continue
+            n0 = len(ev) - (nu_ + 1) * (nv_ + 1); old = ev[n0:].reshape(nu_ + 1, nv_ + 1, 3); nrm = lambda g_: np.cross(g_[1:, :-1] - g_[:-1, :-1], g_[:-1, 1:] - g_[:-1, :-1]).sum((0, 1))
+            if np.sign(nrm(old)[2]) != np.sign(nrm(pts)[2]): pts = pts[:, ::-1]      # (the grid's faces keep the winding they had)
+            ev[n0:] = pts.reshape(-1, 3) / LS.K; e['v'] = ev.ravel().tolist()
+        corner_part = dict(side=int(side), c=cc.tolist(), e=e_.tolist(), v=v_.tolist(), ax=[float(ax_a), float(ax_b), float(ax_h)], n=int((nu_ + 1) * (nv_ + 1)), sink=0.15)
+        print('corner parts: caruncle %.2f x %.2f, stands %.2f; plica %.2f thick, free edge %.2f mm onto the ball; cleft %.2f mm wide; floor %.2f mm over the lacus plane' % (2 * ax_a, 2 * ax_b, ax_h, Tp, PLICA_W, float((s_l - sb)[nv_ // 2]), zs0 - cc[2]))
     tag = None
     if sleeve_on and pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0:
         # the conjunctiva's points tagged for the page (the chain keeps the points' order): conj 1 on the sheet's rows and
         # half at the wet row (the mucocutaneous junction, the line of Marx, is the wet line: Knop 2011), car 1 on the
         # caruncle's mass, fading over a quarter of its size
         nS_ = SLEEVE_ROWS; Gs = G[:nS_ + 1]; cj = np.ones((nS_ + 1, NTH)); cj[nS_] = 0.5
-        qc = Gs - np.array(car['c']); sn_ = np.sqrt((qc @ np.array(car['e']) / car['ax'][0]) ** 2 + (qc @ np.array(car['v']) / car['ax'][1]) ** 2 + (qc[..., 2] / car['ax'][2]) ** 2); cr_ = sm(1.3, 1.0, sn_) * cj
+        qc = Gs - np.array(car['c']); sn_ = np.sqrt((qc @ np.array(car['e']) / car['ax'][0]) ** 2 + (qc @ np.array(car['v']) / car['ax'][1]) ** 2 + (qc[..., 2] / car['ax'][2]) ** 2); cr_ = sm(1.3, 1.0, sn_) * cj * (0.0 if pr.get('carBody', 0) > 0 else 1.0)
         tag = dict(i0=int(len(V)), n=int((nS_ + 1) * NTH), conj=np.round(cj, 3).ravel().tolist(), car=np.round(cr_, 3).ravel().tolist())
     # the lid margin's own lines for the page's lashes and liner (the chain keeps the points' order): the wet row, the
     # margin's front lip where the lashes leave it (the 6th margin row: the cilia stand on the rounded anterior border,
@@ -498,7 +539,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
     if pr.get('stage', 2) >= 2 or pr.get('mould', 0) > 0:
         w0_ = SLEEVE_ROWS if sleeve_on else 0
         lid_tag = dict(i0=int(len(V)), nth=int(NTH), wet=int(w0_), lash=int(w0_ + 5), en=int(np.argmin(angdist(C['th'], C['a_en']))), ex=int(np.argmin(angdist(C['th'], C['a_ex']))), side=int(side))
-    info = dict(shell=shell, lid_tag=(list((d.get('info') or {}).get('lid_tag') or []) + ([lid_tag] if lid_tag else [])), conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
+    info = dict(corner_parts=(list((d.get('info') or {}).get('corner_parts') or []) + ([corner_part] if corner_part else [])), shell=shell, lid_tag=(list((d.get('info') or {}).get('lid_tag') or []) + ([lid_tag] if lid_tag else [])), conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])
     return allv, allf, info, d
 
