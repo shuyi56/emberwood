@@ -78,11 +78,32 @@ def main():
     nb.tofile(os.path.join(sdir, 'crv_nbr.u32'))
     js['files']['crv_nbr'] = 'crv_nbr.u32'
     json.dump(js, open(os.path.join(sdir, 'scene.json'), 'w'), indent=1)
+    # groups for the low-mode denoiser: each guide's strands, split where the lock straddles a cut (its strands' exit
+    # directions span more than CUT_DEG: two sides of the part), and every whorl-core strand on its own
+    gpath = os.path.join(sdir, 'crv_guide.u32')
+    guide = np.fromfile(gpath, np.uint32).astype(np.int64) if os.path.exists(gpath) else np.zeros(n, np.int64)
+    group = guide * 2
+    split = 0
+    for gi in np.unique(guide):
+        idx = np.where(guide == gi)[0]
+        if len(idx) < 2:
+            continue
+        c = V[idx] @ V[idx].T
+        if c.min() < np.cos(np.radians(CUT_DEG)):
+            a_, b_ = np.unravel_index(np.argmin(c), c.shape)
+            side = (V[idx] @ V[idx[a_]]) < (V[idx] @ V[idx[b_]])
+            group[idx[side]] = gi * 2 + 1
+            split += 1
+    mx = group.max() + 1
+    group[core] = mx + np.arange(core.sum())
+    _, group = np.unique(group, return_inverse=True)
+    group.astype(np.uint32).tofile(os.path.join(sdir, 'crv_group.u32'))
+    cut_e_ = (cut.any(1) | core).astype(np.uint8); cut_e_.tofile(os.path.join(sdir, 'crv_cut.u8'))
     W = sp.coo_matrix((np.ones((~cut).sum()), (np.repeat(np.arange(n), K)[(~cut).ravel()], j[~cut])), shape=(n, n))
     nc, lab = connected_components(W, directed=False)
     sizes = np.bincount(lab)
     cut_e = cut.any(1)
-    rep = dict(strands=n, cut_strands=int(cut_e.sum()), whorl_core_strands=int(core.sum()), no_neighbour=int((nb == 0xFFFFFFFF).sum()),
+    rep = dict(guides_split_at_part=int(split), groups=int(group.max() + 1), strands=n, cut_strands=int(cut_e.sum()), whorl_core_strands=int(core.sum()), no_neighbour=int((nb == 0xFFFFFFFF).sum()),
                charts=int(nc), largest_charts=sorted(sizes.tolist())[::-1][:4],
                source_share_on_cut=round(float(np.abs(rho[cut_e]).sum() / np.abs(rho).sum()), 3),
                cut_area_share=round(float(cut_e.mean()), 3),

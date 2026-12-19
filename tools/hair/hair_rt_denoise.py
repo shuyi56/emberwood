@@ -131,6 +131,8 @@ def main():
     ap.add_argument('--view', default='back'); ap.add_argument('--size', type=int, default=200)
     ap.add_argument('--spp', type=int, default=64); ap.add_argument('--ref-spp', type=int, default=1024)
     ap.add_argument('--modes', type=int, default=12); ap.add_argument('--exposure', type=float, default=0.9)
+    ap.add_argument('--box', default=None)
+    ap.add_argument('--charts', action='store_true', help='group by hair_rt_charts.py groups, not by guide')
     ap.add_argument('--gradient-spp', type=int, default=0, help='also the gradient-domain (Hodge-cut) denoiser at this spp')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -138,8 +140,15 @@ def main():
     import importlib.util as iu
     sp = iu.spec_from_file_location('hrs', os.path.join(HERE, 'hair_rt_scene.py')); S = iu.module_from_spec(sp); sp.loader.exec_module(S)
     js = S.write(None, a.sdir, S.VIEWS[a.view], a.size, a.spp, 32)
+    if a.box:                                       # a close-up, in head heights (x0, x1, z0, z1)
+        bx = [float(v) for v in a.box.split(',')]
+        js['camera']['box'] = [v * 219.0 for v in bx]
+        js['camera']['h'] = int(a.size * (bx[3] - bx[2]) / (bx[1] - bx[0]))
     w, h = js['camera']['w'], js['camera']['h']
     guide = np.fromfile(os.path.join(a.sdir, 'crv_guide.u32'), np.uint32)
+    gpath = os.path.join(a.sdir, 'crv_group.u32')
+    if a.charts and os.path.exists(gpath):          # Hodge charts: locks split at the part, whorl-core strands alone
+        guide = np.fromfile(gpath, np.uint32)
     rep = {}
     ref = os.path.join(a.out, 'ref.rgb.f32')
     if a.ref_spp == 0:                  # no check: render, denoise, write the image
