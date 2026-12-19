@@ -31,6 +31,7 @@ def b64(a):
 
 def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topology_shapes.json'):
     S = json.load(open(solved))
+    LACRIMAL = float(((S.get('info') or {}).get('params') or {}).get('lacrimal', 0) or 0) > 0      # (the head was built with the margin's lacrimal part: eye_region lacrimal=1)
     V = np.array(S['nt']['v'], np.float32).reshape(-1, 3); Fi = np.array(S['nt']['f'], np.uint32)
     # the solve kept the new topology's points in order (its first n points are the page's own, moved) and added the
     # eye's re-cut rings after them. The page's own points keep the page's own binding, so each layer (the lip red, the
@@ -119,7 +120,10 @@ function solvedEyes() {""")
     s = s.replace(c1, """  function trimWall(path) { var tw = Math.tan(WALL_DEG * Math.PI / 180), steep = function (a, b) { return Math.abs(b.w[1] - a.w[1]) > tw * Math.abs(b.w[0] - a.w[0]); };
     while (path.length > 4 && steep(path[0], path[1])) path.shift(); while (path.length > 4 && steep(path[path.length - 2], path[path.length - 1])) path.pop(); }
   trimWall(up); trimWall(lo);
-""" + c1)
+""" + ("""  function trimLacrimal(path) { var m = pts[iM].w, dd = function (a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], (a[2] || 0) - (b[2] || 0)); }, head = dd(path[0].w, m) < dd(path[path.length - 1].w, m), acc = Math.min(dd(path[0].w, m), dd(path[path.length - 1].w, m));
+    while (path.length > 4 && acc < LAC_LEN) { var n = path.length; acc += head ? dd(path[0].w, path[1].w) : dd(path[n - 1].w, path[n - 2].w); if (head) path.shift(); else path.pop(); } }
+  var LAC_LEN = 5.0 * MM; trimLacrimal(up); trimLacrimal(lo);      /* @@SOLVED_HEAD@@ the margin's lacrimal part, from the medial angle to the papilla (about 5 mm), bears no lashes: they run from the lateral angle to the papilla (eye_region lacrimal=1) */
+""" if LACRIMAL else "") + c1)
     # a lash's root is set back from the lash line into the margin (its rows); on the solved lids the ball lies closer
     # under the margin, so that set-back put 104 roots up to 0.62 mm inside the ball. The root keeps the clearance the
     # page already gives every other point of a lash (the ball's radius + 0.15 mm).
