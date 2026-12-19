@@ -138,25 +138,26 @@ Stages cached in `OUT/cache` (the repattern's cut, the nets, each solve; keyed o
 without comments). Cold: about 6 minutes (`--quick`: 1.5); warm: seconds. Writes `bench.json`,
 `bodice-contours.png` (sections, profiles, strain and bend maps, seams, settling), `bodice-clay.png`, `roll-strip.png`.
 
-**First results (2026-12-19, habit bodice repattern from PR #153, half bodice mirrored, wool).**
+**Results (2026-12-19, habit bodice repattern from PR #153 with its slivers collapsed in the cut, commit aec2700d; half
+bodice mirrored, wool).**
 
 | Solve | Step x walks | Run | Time | Off the full solve (RMS / worst) | Seams |
 | --- | --- | --- | --- | --- | --- |
-| full (reference) | 1/9600 s x 4 | to rest (0.64 s) | 69 s | 0 | all closed within 0.34 mm |
-| quick, from the net embedding | 1/9600 s x 4 | 0.15 s | 16.5 s | 0.22 / 0.85 mm | all closed within 0.34 mm, no flags |
-| woven model on the ARAP rest | 1/9600 s x 4 | not at rest at 1.0 s | 108 s | 5.4 / 25 mm | |
-| today's `fabric.py`, same steps | 1/9600 s x 4 | 0.15 s | 29 s | 26 / 38 mm | open 9 to 38 mm |
+| full (reference) | 1/9600 s x 4 | to rest (0.66 s) | 72 s | 0 | all closed within 0.36 mm |
+| quick, from the net embedding | 1/9600 s x 4 | 0.15 s | 16.4 s | 0.29 / 1.31 mm | all closed within 0.35 mm, no flags |
+| woven model on the ARAP rest | 1/9600 s x 4 | not at rest at 1.0 s | 96 s | 5.5 / 19 mm | |
+| today's `fabric.py`, same steps | 1/9600 s x 4 | 0.15 s | 28 s | 26 / 38 mm | open 6 to 38 mm |
 
-At rest the wool's threads hold within 0.23 % (warp) and 0.31 % (weft) at p95; the shear falls from the net's 13 deg
+At rest the wool's threads hold within 0.24 % (warp) and 0.29 % (weft) at p95; the shear falls from the net's 13 deg
 to 2.9 deg at p95, none past the lock. The front / back shoulder seam carries 5.9 % of ease (front edge 11.54 cm,
 back 10.89) and takes it evenly: -3.8 % and +1.9 %, spread 1.4 % along the seam, no cone at either end.
 
 **Step sweep (findings).** Step size and walks set how stiff the wool is, not the material: 1/2400 s x 1 walk lands
-13.9 mm off (threads stretched 3.6 %), 1/4800 x 1 9.0 mm, 1/9600 x 1 5.5 mm, 1/4800 x 4 4.9 mm. Smaller steps beat more
-walks for the same cost (Macklin et al. 2019). Run length does nothing once the step is too coarse (1/4800 x 1: 9.001 mm
+13.4 mm off (threads stretched 3.6 %), 1/4800 x 1 8.4 mm, 1/9600 x 1 4.9 mm, 1/4800 x 4 4.1 mm. Smaller steps beat more
+walks for the same cost (Macklin et al. 2019). Run length does nothing once the step is too coarse (on the first cut, 1/4800 x 1: 9.001 mm
 after 0.25 s and after 0.5 s): a soft solve lets the bodice slide down the corset, and the body's friction holds it
 there, so a stiff polish afterwards does not recover it (0.1 s more at 1/9600 x 4: still 8.3 mm). At the full step the
-run length is what the embedding buys: 0.05 s 3.6 mm, 0.1 s 1.1 mm, 0.15 s 0.22 mm, 0.25 s 0.08 mm.
+run length is what the embedding buys: 0.05 s 3.7 mm, 0.1 s 1.0 mm, 0.15 s 0.29 mm, 0.25 s 0.09 mm.
 
 **Spectral check.** The move from the embedding to rest (5 to 11 mm RMS by piece) does not compress: the first 16
 modes of each piece leave 16 to 39 % of it, 32 modes 11 to 21 %. A modal solve cannot stand in for this one, unlike the
@@ -169,13 +170,13 @@ keeps the side but still makes 6 waves. Signed hinges with the rest curl make on
 column, for both seeds tried.
 
 **Layers.** The front in three layers (silk lining on the shell, cotton interlining, wool face), each its own net,
-joined at the piece's rim: slip on the layer beneath p95 0.38 mm (lining to interlining), 0.55 (interlining to face),
-0.89 (lining to face). The fishnet march found 2.6 and 1.8 mm; it lays the layers apart and joins them nowhere, so the
+joined at the piece's rim: slip on the layer beneath p95 0.62 mm (lining to interlining), 0.79 (interlining to face),
+1.44 (lining to face). The fishnet march found 2.6 and 1.8 mm; it lays the layers apart and joins them nowhere, so the
 gap points at the rim join, not at the floor (checked after the fact, as the reference-form rule says). The floor holds
-everywhere but 1, 6 and 1 points (to -0.5, -1.0, -1.4 mm), near the centre front and the hem.
+everywhere but 1, 6 and 1 points (to -0.5, -1.0, -1.5 mm), near the centre front and the hem.
 
 **Trouble looks like.** A triangle thrown 1,000 % in the first steps: a sliver in the cut (quality under 0.05; the
-bench drops them, `clean_cut`). Threads stretched several percent and the piece slid down the body: the step is too
+cut now collapses them, and the bench's `clean_cut` drops any that remain: none on the current cut). Threads stretched several percent and the piece slid down the body: the step is too
 coarse for the material (see the sweep), not a material fault. A seam open by millimetres: check `seam_filter`'s gap
 and that its two edges' points are in order (`seams`). Layers through each other at the rim: vertex normals at a raw
 edge are one-sided; the rim ties carry the layers there.

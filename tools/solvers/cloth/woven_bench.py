@@ -33,7 +33,8 @@ evenness, sawtooth and end concentration; clusters of locked shear or compressed
 --quick: the bodice's quick and old solves (the reference read from its cache, solved if it is not there), the roll
 strip; no sweep, no ARAP or long fabric.py solve, no layers. bench.json lists the seconds of every stage.
 
-The cut's sliver triangles are dropped first (clean_cut): repattern.fair_cuts leaves 124 of them on the habit's cut.
+Sliver triangles are dropped first (clean_cut), a guard: repattern now collapses them in the cut (aec2700d; it
+left 124 before), so the current cut drops none.
 """
 import json
 import math
