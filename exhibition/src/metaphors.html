@@ -1,0 +1,106 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#141218;font-family:Inter,system-ui,sans-serif}
+svg{display:block}
+text{fill:#b9b0b6;font-size:22px}
+.t{fill:#ece4e6;font-size:26px;font-family:Georgia,serif}
+.s{fill:#8a8289;font-size:18px}
+</style></head><body><svg id="a" width="1600" height="640" viewBox="0 0 1600 640"></svg><svg id="b" width="1600" height="640" viewBox="0 0 1600 640"></svg>
+<script>
+const NS='http://www.w3.org/2000/svg',INK='#ece4e6',V='#a99bff',G='#e2b866',DIM='#4a4450';
+function el(svg,tag,at,txt){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;svg.appendChild(e);return e}
+const P=pts=>pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+const arc=(cx,cy,r,a0,a1,n=60)=>Array.from({length:n+1},(_,i)=>{const a=a0+(a1-a0)*i/n;return [cx+r*Math.cos(a),cy-r*Math.sin(a)]});
+// ---------- A: architecture. Civic Arena, plan, closed and open; then the lid in section ----------
+const A=document.getElementById('a');
+function plan(cx,cy,R,open){
+  el(A,'circle',{cx,cy,r:R,fill:'none',stroke:DIM,'stroke-dasharray':'5 7'});
+  // 8 leaves of 45 deg. fixed leaves: sectors centred at 90 deg (top), i.e. 45..135
+  const leaf=(a0,a1,fill,stroke,w)=>{const p=[[cx,cy],...arc(cx,cy,R,a0,a1,30)];el(A,'path',{d:P(p)+'Z',fill,stroke,'stroke-width':w,'stroke-linejoin':'round'})};
+  for(let i=0;i<6;i++){ // moving leaves: closed they fill 135..405; open, three stack under each fixed leaf
+    const a0c=(135+45*i)*Math.PI/180; let a0=a0c;
+    if(open){a0=(i<3?45+ (i)*3: 90-(i-3)*3)*Math.PI/180;}  // tucked under 45..135, fanned slightly so they read
+    leaf(a0,a0+Math.PI/4,open?'rgba(169,155,255,.10)':'rgba(169,155,255,.16)',V,1.6);
+  }
+  leaf(Math.PI/4,3*Math.PI/4,'rgba(236,228,230,.22)',INK,2.4);
+  el(A,'circle',{cx,cy,r:6,fill:G});
+}
+plan(250,300,180,false);plan(700,300,180,true);
+// arrows of rotation on the open plan
+const ra=arc(700,300,205,-0.2,-1.4,30);el(A,'path',{d:P(ra),fill:'none',stroke:G,'stroke-width':2,'marker-end':'url(#ah)'});
+const defs=el(A,'defs',{});const m=document.createElementNS(NS,'marker');Object.entries({id:'ah',markerWidth:10,markerHeight:10,refX:5,refY:5,orient:'auto'}).forEach(([k,v])=>m.setAttribute(k,v));
+const mp=document.createElementNS(NS,'path');mp.setAttribute('d','M0 0L10 5L0 10Z');mp.setAttribute('fill',G);m.appendChild(mp);defs.appendChild(m);
+el(A,'text',{x:250,y:540,'text-anchor':'middle'},'closed: eight leaves');
+el(A,'text',{x:700,y:540,'text-anchor':'middle'},'open: six turn on the pin');
+el(A,'text',{x:250,y:572,'text-anchor':'middle',class:'s'},'plan, from above');
+el(A,'text',{x:700,y:572,'text-anchor':'middle',class:'s'},'and come to rest under the two fixed');
+// the lid in section: ball, the plate turning about the ball's centre and tucking under the fold
+const cx=1240,cy=300,R=170;
+el(A,'circle',{cx,cy,r:R,fill:'none',stroke:DIM,'stroke-dasharray':'5 7'});
+el(A,'circle',{cx,cy,r:6,fill:G});
+const deg=Math.PI/180;
+// fixed: the fold above the crease, a leaf just outside the ball from 62 to 88 deg
+el(A,'path',{d:P(arc(cx,cy,R+16,58*deg,92*deg,30)),fill:'none',stroke:INK,'stroke-width':7,'stroke-linecap':'round'});
+// the plate shut (dim) and open (tucked under the fold)
+el(A,'path',{d:P(arc(cx,cy,R+5,-28*deg,12*deg,30)),fill:'none',stroke:V,'stroke-width':6,'stroke-opacity':.35,'stroke-linecap':'round'});
+el(A,'path',{d:P(arc(cx,cy,R+5,32*deg,72*deg,30)),fill:'none',stroke:V,'stroke-width':6,'stroke-linecap':'round'});
+el(A,'path',{d:P(arc(cx,cy,R+44,-8*deg,44*deg,30)),fill:'none',stroke:G,'stroke-width':2,'marker-end':'url(#ah)'});
+el(A,'line',{x1:cx,y1:cy,x2:cx+(R+5)*Math.cos(32*deg),y2:cy-(R+5)*Math.sin(32*deg),stroke:DIM});
+el(A,'line',{x1:cx,y1:cy,x2:cx+(R+5)*Math.cos(-28*deg),y2:cy-(R+5)*Math.sin(-28*deg),stroke:DIM});
+el(A,'text',{x:cx+R+30,y:cy-R+10,class:'s'},'fold');
+el(A,'text',{x:cx+R+56,y:cy+60,class:'s'},'plate');
+el(A,'text',{x:cx,y:540,'text-anchor':'middle'},'the lid: the plate turns about');
+el(A,'text',{x:cx,y:572,'text-anchor':'middle',class:'s'},'the ball’s centre and opens under the fold');
+el(A,'text',{x:40,y:56,class:'t'},'A dome whose leaves turn on one pin, and a lid that does the same');
+el(A,'text',{x:40,y:88,class:'s'},'Civic Arena, Pittsburgh, 1961: six of eight steel leaves rotate about a pin at the top and nest under the two fixed ones');
+// ---------- B: tailoring. The action-back pleat in section, and the lid's fold in section ----------
+const B=document.getElementById('b');
+const line=(d,c,w,o=1)=>el(B,'path',{d,fill:'none',stroke:c,'stroke-width':w,'stroke-linecap':'round','stroke-linejoin':'round','stroke-opacity':o});
+// a knife pleat in section: the outer layer runs to the fold edge p, turns under back to p-r, turns again and runs on beneath
+function pleat(x0,x1,y,p,r,dir){ // dir +1: fold edge faces right
+  const g=9;
+  return `M${x0} ${y} L${p} ${y} Q${p+dir*g} ${y+g/2} ${p} ${y+g} L${p-dir*r} ${y+g} Q${p-dir*(r+g)} ${y+1.5*g} ${p-dir*r} ${y+2*g} L${p+dir*14} ${y+2*g} Q${p+dir*26} ${y+2*g} ${p+dir*32} ${y} L${x1} ${y}`;
+}
+function back(cx,reach){
+  const y=270,half=reach?225:170,r=55;
+  // the body's back across the blades, wider when the arms reach (the blades slide apart)
+  line(P(arc(cx,y+420,Math.hypot(half,420)+8,Math.PI/2+Math.atan2(half,420),Math.PI/2-Math.atan2(half,420),40)),DIM,2,1).setAttribute('stroke-dasharray','5 7');
+  if(!reach){ // right half drawn as the mirror of the left
+    line(pleat(cx,cx-half,y,cx-half+70,r,-1),INK,4.5); line(pleat(cx,cx+half,y,cx+half-70,r,1),INK,4.5);
+    for(const s of [-1,1]){const p=cx+s*(half-70);el(B,'path',{d:`M${p} ${y-14} L${p-s*r} ${y-14}`,stroke:G,'stroke-width':2,'marker-end':'url(#ah2)','marker-start':'url(#ah2s)'});}
+    el(B,'text',{x:cx,y:y-26,'text-anchor':'middle',class:'s'},'return');
+  } else line(`M${cx-half} ${y+2} L${cx+half} ${y+2}`,INK,4.5);
+  el(B,'circle',{cx,cy:y+2,r:4,fill:DIM});
+}
+const d2=el(B,'defs',{});
+for(const [id,o] of [['ah2','auto'],['ah2s','auto-start-reverse']]){const m=document.createElementNS(NS,'marker');Object.entries({id,markerWidth:8,markerHeight:8,refX:4,refY:4,orient:o}).forEach(([k,v])=>m.setAttribute(k,v));const q=document.createElementNS(NS,'path');q.setAttribute('d','M0 0L8 4L0 8Z');q.setAttribute('fill',G);m.appendChild(q);d2.appendChild(m);}
+back(240,false);back(700,true);
+el(B,'text',{x:240,y:380,'text-anchor':'middle',class:'s'},'cut across the back, at the shoulder blades');
+el(B,'text',{x:700,y:380,'text-anchor':'middle',class:'s'},'the blades slide apart; the back is wider');
+el(B,'text',{x:240,y:540,'text-anchor':'middle'},'arms down: each pleat folded');
+el(B,'text',{x:700,y:540,'text-anchor':'middle'},'arms forward: they pay out');
+el(B,'text',{x:240,y:572,'text-anchor':'middle',class:'s'},'cloth held in reserve, stayed by elastic');
+el(B,'text',{x:700,y:572,'text-anchor':'middle',class:'s'},'the width comes from the fold, not a stretch');
+// the upper lid in vertical section, eye looking right: brow skin, the fold, the crease, the plate on the ball
+function lid(cx,shut){
+  const cy=345,R=150,deg=Math.PI/180,bx=cx-70;
+  line(P(arc(bx,cy,R,-75*deg,80*deg,50)),DIM,2).setAttribute('stroke-dasharray','5 7');
+  const on=a=>[bx+(R+5)*Math.cos(a*deg),cy-(R+5)*Math.sin(a*deg)];
+  const brow=[bx+R*0.30,cy-R*1.42];
+  const top=shut?0:50, mar=shut?-44:6;                         // the plate turns 50 deg about the ball's centre
+  const plate=arc(bx,cy,R+5,top*deg,mar*deg,30), c=on(top);
+  if(!shut){ const e=[c[0]+52,c[1]+44];                          // the fold's edge hangs past the crease
+    line(`M${brow[0]} ${brow[1]} C${brow[0]+40} ${brow[1]+50} ${e[0]+24} ${e[1]-70} ${e[0]} ${e[1]} Q${e[0]-8} ${e[1]+12} ${e[0]-24} ${e[1]} Q${c[0]+14} ${c[1]+14} ${c[0]} ${c[1]}`,INK,4.5);
+    el(B,'text',{x:e[0]+18,y:e[1]+8,class:'s'},'fold');
+    el(B,'text',{x:c[0]-12,y:c[1]+4,'text-anchor':'end',class:'s'},'crease');
+  } else line(`M${brow[0]} ${brow[1]} C${brow[0]+20} ${brow[1]+70} ${c[0]+18} ${c[1]-70} ${c[0]} ${c[1]}`,INK,4.5);
+  line(P(plate),V,6);
+  el(B,'circle',{cx:plate[plate.length-1][0],cy:plate[plate.length-1][1],r:5,fill:G});
+}
+lid(1110,false);lid(1450,true);
+el(B,'text',{x:1080,y:540,'text-anchor':'middle'},'open: 9.9 mm of lid skin');
+el(B,'text',{x:1420,y:540,'text-anchor':'middle'},'shut: 19.3 mm needed');
+el(B,'text',{x:1080,y:572,'text-anchor':'middle',class:'s'},'the rest is held in the fold');
+el(B,'text',{x:1420,y:572,'text-anchor':'middle',class:'s'},'the fold pays it out');
+el(B,'text',{x:40,y:56,class:'t'},'A jacket’s action pleat, and the fold of the upper lid');
+el(B,'text',{x:40,y:88,class:'s'},'Both hold cloth or skin in reserve for one movement, so the movement costs no stretch. Section cuts, not to scale.');
+</script></body></html>

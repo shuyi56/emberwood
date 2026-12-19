@@ -157,6 +157,14 @@ export const ROOMS2 = [
       'By letting the soft strip shorten. The puncta meet at half closure, and the strip closes over the caruncle drawn toward the nose.',
       [['The lacrimal part of the orbicularis draws the lids’ inner ends toward the nose, Gray’s', 'S'], ['Puncta meet at half closure, Doane', 'S'], ['The strip shortens 40%', 'I']]],
   ]],
+  ['A roof on a pin, a pleat in a coat', 'a pin and a pleat', [
+    ['m01-dome-leaves', 'Leaves that turn on one pin', 'Pittsburgh’s Civic Arena, 1961: a steel dome of eight leaves. Six of them rotate about a pin at the top, rolling on curved rails, and come to rest under the two that stay fixed.',
+      'The plates move the same way. A shell on a sphere moves without strain only by turning about an axis through the centre, and the lid’s plate opens by tucking under the fixed fold above it, as the leaves tuck under the fixed pair.',
+      [['Six of eight leaves rotate about a pin at the top, Material Intelligence', 'S'], ['Dome 415 ft across and 109 ft high, open in about 2½ minutes, Wikipedia and SAH Archipedia', 'S'], ['Its sphere’s radius, from span and rise: about 252 ft, 77 m', 'I'], ['That is about 6,350 times the eyeball’s 12.1 mm', 'I']]],
+    ['m02-action-pleat', 'The action pleat', 'A hunting jacket has a pleat over each shoulder blade. Arms down, the cloth is folded away; reach forward and the pleat pays out, so the back gets wider without the cloth stretching.',
+      'The skin moves the same way. From the top of the plate to the fixed skin above is 9.9 mm open and 19.3 mm shut; the fold above the crease holds the difference and pays it out, which is why the lid needed slack and not stretch.',
+      [['Action-back pleats run from shoulder or yoke over the blade to the waist, Threads', 'S'], ['A bodice block carries about 15 cm of ease at the upper bust so the arms can move forward, dresspatternmaking.com', 'S'], ['Lid skin needed: 9.9 mm open, 19.3 mm shut', 'M'], ['The fold as a pleat', 'I']]],
+  ]],
   ['The blink now, with its seams', 'not yet: its seams', [
     ['k09-now-half', 'The blink now', 'The whole face blinking with the muscle-driven lids, the fold rolling on its slack and the inner strip closing onto its partner. This is the latest state of the build.',
       'Mostly. The plates turn, the muscles drive them and the skin rolls on its slack. What is left are the small bumps on the crease’s inner half.',
@@ -171,5 +179,5 @@ export const ACTS = [
   {name: 'Act 1', theme: 'Form', q: 'How do you model a <em>caruncle?</em>', poster: 'img/poster-eye.jpg', rooms: ROOMS, alt: 'The finished eye in raking light, with contour lines every 0.75 mm',
     lede: 'The small pink body in the inner corner touches everything around it. Every draft in these rooms is a partial answer.'},
   {name: 'Act 2', theme: 'Dynamics', q: 'How do you model a <em>blink?</em>', poster: 'img/k-blink-front.gif', rooms: ROOMS2, alt: 'The Warden’s face blinking, front view',
-    lede: 'A blink is a stiff plate, a soft strip, two muscles and a sheet of skin moving together. Each room adds one of them.'},
+    lede: 'A blink is a stiff plate, a soft strip, two muscles and a sheet of skin moving together. Each room adds one of them, and a dome and a coat show how each part moves.'},
 ];
