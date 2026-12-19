@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
 CLAY, IRIS, PUPIL, BALL = (0.80, 0.76, 0.72), (0.62, 0.62, 0.62), (0.30, 0.30, 0.30), (0.88, 0.88, 0.88)
@@ -124,6 +125,9 @@ def solve_skin(sc, B, frames, out, roll=False):
     if lt.get('pocket'):      # (the eye built with its fold, eye_region pocket=1: only the pretarsal skin, up to the crease, is held to the plate; the fold's underside and roll lie near the plate but are the fold's own skin, free to unroll)
         g = sc['gi'][idx] - lt['i0']; n_ = lt['nth']; gr, gc = g // n_, g % n_; p0, pn = lt['pocket']; inside = (g >= 0) & (gr < p0 + pn)
         fold = inside & (gr >= p0) & (gr > np.array(lt['crease'])[np.clip(gc, 0, n_ - 1)]); pin &= ~fold
+        if PIN_ROWS:      # (the pretarsal skin held by the eye build's own rows, from the wet line to the crease, across the full width: picked by distance to the plate with its ends cut off, the held panel's outline tore through the skin as the plate turned, a lip and holes at its top corners, rejection 790)
+            tars = inside & (gr >= lt['wet']) & (gr <= np.array(lt['crease'])[np.clip(gc, 0, n_ - 1)]); pin = (pin & ~inside) | (pin & inside & (gr < lt['wet'])) | tars
+            print('skin: %d points held by the eye build\'s rows (wet line to crease)' % int(tars.sum()))
         print('skin: %d points of the fold freed from the plate' % int(fold.sum()))
     rolled = None
     if roll and lt.get('pocket'):      # (--roll: the fold moved as a rolling loop, lid_fold.py, and held there; the skin around it is solved as before)
