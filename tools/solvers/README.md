@@ -759,6 +759,21 @@ part shortens 31 %, the work of Horner's muscle. A pure slide (lam 0) moves the 
 `horner=1` shortens the lower soft part by the same share (one muscle round both canaliculi): the lower lid then
 slides 2.0 mm toward the nose, as Doane saw, but its outer end gives 2.2 mm, so the short lower plate must flex there.
 
+### The elastic blink, in Rust: `face/blink_rs` (EXPERIMENTAL)
+
+    cargo build --release --manifest-path tools/solvers/face/blink_rs/Cargo.toml
+    tools/solvers/face/blink_rs/target/release/blink_elastic TURN.json OUT.json [steps=8] [drop=1.0] [quick=1] [cache=DIR]
+    python3 tools/gauges/face/blink_strain.py OUT.json OUT.png
+
+The lids' tarsal plates as spring shells (stretch, shear and bending struts; E 1.73 MPa, Flinders; 1 mm thick) sliding
+on the ball, the outer end on the lateral canthal tendon (a spring), the inner end on a tension-only soft band, the
+upper margin's middle drawn down to the lower's and the margins sealed at shut, each lower station on the upper margin
+straight across it. TURN.json is `blink_turn.py`'s poses: its open pose is the rest shape. Writes poses in the same
+shape, so `blink_strain.py` gauges them. Stages: one per pose, cached; quick=1 solves open, half and shut. Rust takes
+7 s for 9 poses (the Python reference, `face/blink_elastic.py`, 40 s); the two agree to 0.0001 mm. Finding: no strain
+until 88 % shut, then 35 % of the upper plate and 22 % of the lower over 3 % at the seal (stretch up to 21 %, past the
+tarsus's 15.8 % extensibility), because one point drives the closure and the outer half is still 1.7 mm open at 88 %.
+
 ### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
 
     python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]
