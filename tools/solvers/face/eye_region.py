@@ -130,6 +130,8 @@ def angdist(a, b):
 
 
 INNER_ANGLE = 60.0         # degrees: the lids meet at about 60 degrees medially (Entokey, Anatomy of the eyelids)
+CANTHAL_FOLD = 1.0          # mm (derived, foldGorge): the fold's overhang where it reaches the medial canthus. The upper lid's fold runs on to the canthus as a tarsalis-type canthal fold, skin over orbicularis over skin, graded by how much of the caruncle it covers, mild under a third (EyeWiki, Epicanthal folds); the caruncle is about 3 mm across (Nature Eye 2009): a third of it
+SOOC = 0.57                 # mm, the skin-orbicularis complex at the crease (ultrasound, PMID 26914446): the least radius of the fold's roll where it runs to the canthus, a fold of that skin and muscle turned on itself
 PUNCTUM_AT = 6.25          # mm from the medial canthus: the upper punctum at 6, the lower at 6.5 (eyeplastics.com, lacrimal anatomy)
 FOLD_TAPER = 12.0         # mm (derived, EXPERIMENTAL): with foldPunct the fold's nasal taper runs from nothing at the upper punctum to full over this length along the outline. The crease "should not extend beyond the upper lid punctum" and its ends taper with no acute angles (Triple Arc Lift, plasticsurgerykey); the lid is "flatter medially and fuller laterally" (PMC11185332); ends steeper than 30 degrees leave dog-ears (StatPearls NBK537078). A smoothstep's steepest slope is 1.5 x its mean, so a fold of half-depth about 4 mm needs 1.5 x 4 / tan 30 = 10.4 mm or more: 12, which runs the taper over the lid's medial half
 MENISCUS_REACH = 0.305     # mm: the gap a tear meniscus bridges, 0.27 to 0.34 (Wang et al. 2008)
@@ -361,10 +363,11 @@ def build(geo, side, pr, mesh='nt', cache=None):
         wq = np.maximum(np.clip(rf / max(pr['foldThick'], 1e-6), 0.0, 1.0), POCKET_MIN); top = a0 + pr.get('creaseUp', CREASE_UP); pk = np.maximum(top - A1, 0.0) * wq
         if C.get('gorge') is not None:      # (foldGorge, the pocket itself: from the punctum to the corner it drops no more than the dart rule allows, PUNCTUM_AT tan 30 / 1.5 = 2.4 mm, from its own depth at the punctum, and the roll keeps its size (wq) with it. Tailoring: the under collar's roll line must meet the forepart's exactly at the gorge, "the most crucial point", with the collar given 1/4 to 1/2 in of fullness so it rolls (historical-tailoring.com masterclass, Nov 2019). Surgery: a nasally tapered crease runs on toward the canthus and the epicanthal fold (PMC4536062). A floor on the fold's standoff instead was undone by the lid's own weight toward the corner and moved the pocket 0.4 mm)
             s_g, jp_, inner_ = C['gorge']; drop_ = PUNCTUM_AT * np.tan(np.radians(30.0)) / 1.5
-            pfl = np.maximum(pk[jp_] - drop_ * (1 - sm(0.0, PUNCTUM_AT, s_g)), 0.0); pk = np.where(inner_, np.maximum(pk, pfl), pk)
+            pfl = np.maximum(pk[jp_] - drop_ * (1 - sm(0.0, PUNCTUM_AT, s_g)), CANTHAL_FOLD * sm(0.0, 1.5 * CANTHAL_FOLD / np.tan(np.radians(30.0)), s_g)); pk = np.where(inner_, np.maximum(pk, pfl), pk)      # (the canthal fold: CANTHAL_FOLD at least, out to the canthus, where it ends over the dart rule's 1.5 x 1.0 / tan 30 = 2.6 mm)
             wq = np.where(inner_, np.maximum(wq, np.clip(pk / np.maximum(top - A1, 1e-6), 0.0, 1.0)), wq)
             print('fold gorge: pocket %.2f mm at the punctum, %.2f at the corner' % (float(pk[jp_]), float(pk[int(np.argmin(s_g))])))
-        rp = np.minimum(1.0, 0.5 * pr['foldThick'] * wq); gp = POCKET_GAP * np.minimum(1.0, 4 * wq)      # (the roll as the fold's edge, about 1 mm in radius as before; all of it shrinks with the fold toward the corners and is a speck on the lower lid)
+        rp = np.minimum(1.0, 0.5 * pr['foldThick'] * wq); gp = POCKET_GAP * np.minimum(1.0, 4 * wq)
+        if C.get('gorge') is not None: rp = np.where(C['gorge'][2], np.maximum(rp, np.minimum(SOOC, 0.5 * pk)), rp); gp = np.where(C['gorge'][2], np.maximum(gp, POCKET_GAP * np.minimum(1.0, pk / max(CANTHAL_FOLD, 1e-6))), gp)      # (the canthal fold is skin and muscle turned on itself: its roll no smaller than the skin-orbicularis complex, where its pocket has room)      # (the roll as the fold's edge, about 1 mm in radius as before; all of it shrinks with the fold toward the corners and is a speck on the lower lid)
         seg = []; u = np.linspace(0, 1, 40)[:, None]
         seg.append((A1 + pk * u, tL + 0 * u * rho0))      # (the pretarsal skin on up to the crease)
         q = np.linspace(0, np.pi, 8)[:, None]; seg.append((A1 + pk + 0.5 * gp * np.sin(q), tL + 0.5 * gp * (1 - np.cos(q))))      # (the turn at the crease)
@@ -372,7 +375,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         q = np.linspace(0, POCKET_ROLL, 24)[:, None]; seg.append((A1 + rp - rp * np.sin(q), tL + gp + rp - rp * np.cos(q)))      # (the roll: its lowest point at the show line; it ends heading out and up, toward the brow, where the moulded sheet takes over as the fold's front. Laid on up the ball parallel to the plate, the front ran back under the rim, away from the brow)
         Ad = np.concatenate([np.broadcast_to(s_[0], (len(s_[0]), NTH)) for s_ in seg], 0); Hd = np.concatenate([np.broadcast_to(s_[1], (len(s_[1]), NTH)) for s_ in seg], 0)
         sd = np.r_[np.zeros((1, NTH)), np.cumsum(np.hypot(np.diff(Ad, axis=0), np.diff(Hd, axis=0)), 0)]; bq = sm(POCKET_MIN, POCKET_FLAT, np.clip(rf / max(pr['foldThick'], 1e-6), 0.0, 1.0))
-        if C.get('gorge') is not None: bq = np.where(C['gorge'][2], np.maximum(bq, sm(POCKET_MIN, POCKET_FLAT, wq)), bq)      # (the gorge's pocket is not flattened onto the plate)
+        if C.get('gorge') is not None: bq = np.where(C['gorge'][2], np.maximum(bq, sm(0.0, SOOC, pk)), bq)      # (the gorge's pocket is not flattened onto the plate)
         pocket = np.zeros((len(rows) + POCKET_ROWS, NTH), bool); pk_r0 = len(rows); a_hi = np.full(NTH, -1e9); pk_crease = np.zeros(NTH, int)
         for k in range(1, POCKET_ROWS + 1):      # (the pocket's rows by arc length; all of them held where laid in the moulding: a pocket's rows packed into a speck on the lower lid and left free kinked the sheet there)
             t_ = sd[-1] * k / POCKET_ROWS; a_ = np.array([np.interp(t_[j], sd[:, j], Ad[:, j]) for j in range(NTH)]); h_ = np.array([np.interp(t_[j], sd[:, j], Hd[:, j]) for j in range(NTH)])
