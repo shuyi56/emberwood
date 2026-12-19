@@ -38,13 +38,23 @@ lets the pipeline drop or merge. Numbers are from the quick 3/4 render at 75 % c
    dynamics. A radial pairing for the fold on itself picked the wrong partners, because the fold folds along the lid,
    not outward (102 edges). *Rule:* every contact is a projection in the PD step; the polish only smooths.
    *Remove:* `PENCIL_CONTACT` and the polish-only contact once the PD self-contact works.
-8. **Speed comes from structure and from rendering less.** The secant predictor (101 s to 40 s for the skin), the
+8. **Contact is structure, not a search.** Once the front and underside touch, the fold is one layered piece of known
+   thickness: the front is an offset of the underside, the outer layer is longer by the turn of cloth, and the roll
+   cannot bend tighter than about half the thickness. Basting each front point to the underside point mirrored about
+   the roll (`FOLD_BASTE`, 358 struts, only where the open eye has the layers within 2.5 mm) took the points of the
+   front behind its underside at 75 % from 45 to 1, with no contact search. Basting the whole front (out to 21.6 mm)
+   tied the far rows and raised 75 % edges past 20 % to 140. *Remove:* `FOLD_SELF`, lid_skin `selfgap=`, pd `SelfC`.
+9. **The holes are not crossings.** With the crossings gone the holes stay, and under 50 of 7,007 fold triangles are
+   inverted. About 1,200 fold points lie within 0.02 mm of the lid skin: the render cannot separate them, and the lid
+   in the fold's shadow shows through dark. The fold's three layers have collapsed onto the lid. *Next:* the front's
+   floor over the lid is the fold's thickness, not the 0.2 mm skin gap.
+10. **Speed comes from structure and from rendering less.** The secant predictor (101 s to 40 s for the skin), the
    levator ties (fewer free directions), and `--quick` (the 3/4 view at 75 % and shut only) bring a round from 2 m 47 s
    to 1 m 29 s.
 
 ## Knobs that are off and can be deleted
 
-`PAD_STITCH` (and lid_skin `padstitch=`), `FAT_CANVAS`, `ROLL_ELASTICA`, `ROLL_TAPE`, `FOLD_SELF = 1`, `CREASE_BAND`,
+`PAD_STITCH` (and lid_skin `padstitch=`), `FAT_CANVAS`, `ROLL_ELASTICA`, `ROLL_TAPE`, `FOLD_SELF` (both modes, and pd `SelfC`), `CREASE_BAND`,
 `CREASE_RIDES = 1`, `foldPunct`, `FOLD_FIT_FROM`. Each failed with a logged rejection (809, 811, 812, 815, 816, 819,
 820). Deleting them removes about a fifth of `solve_skin_pencil`'s branches.
 
@@ -53,5 +63,5 @@ lets the pipeline drop or merge. Numbers are from the quick 3/4 render at 75 % c
 1. Eye build: one fold whose pocket depth follows the lid's travel and runs on to the canthus (`foldTravel` + `foldGorge`).
 2. Pattern: fold rows cut to their unrolled length, fitted once to shut.
 3. Structure: the tarsal plate (stiff), the crease tied to it (levator), skin at its in vivo tension.
-4. Solve: projective dynamics with every contact as a projection, the secant predictor between poses, a short polish.
+4. Solve: projective dynamics, the fold basted into one layered piece, every remaining contact a projection, the secant predictor between poses, a short polish.
 5. Check: `--quick`, then the full turnaround only for review.
