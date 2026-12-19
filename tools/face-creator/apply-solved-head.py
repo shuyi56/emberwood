@@ -31,6 +31,7 @@ def b64(a):
 
 CONJ_TINT, CAR_TINT = [0.98, 0.32, 0.22], [0.63, 0.39, 0.31]      # PROVISIONAL, linear, lining over lit lid skin, measured on John's photo of 2026-12-18 (medians of 10 px patches): caruncle (186, 112, 81) and lower-lid skin (229, 172, 140) in the light; the plica (136, 50, 33) lies in shade, corrected by the white beside it in the same shade (86, 60, 45) against the lit white (146, 119, 89). Were [0.95, 0.80, 0.82] and [0.82, 0.52, 0.54], which left the caruncle the lid's grey (149 against 152)
 LID_EDGE_TINT = 0.35      # PROVISIONAL: the lining's share in the lid edge's back rows away from the corner
+MARGIN_SHEEN = (0.45, 0.45, 0.45, 0.45, 0.25, 0.0)      # PROVISIONAL: the wet-finish weight on the lid margin's six rows, back edge to front edge. The margin carries the meibomian glands' openings and their oil (Knop 2011, PMC3077527), so it is smoother than lid skin and takes a soft highlight that stops at its front edge; the weights are by eye, no measured gloss was found
 WET_ROUGH = 0.03      # the lining is under the same tear film as the eyeball: the page's eye material's roughness
 OCC_RAD, OCC_DIRS, OCC_FLOOR = 4.0, 96, 0.2      # PROVISIONAL: rays shorter than this many mm shade a point (the lacus is about 4 x 5 mm); directions over the sphere; the darkest a point goes
 
@@ -123,6 +124,10 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
             sl0 = slice(t_['i0'] + t_['wet'] * t_['nth'], t_['i0'] + (t_['wet'] + 1) * t_['nth']); sl1 = slice(t_['i0'] + (t_['wet'] + 1) * t_['nth'], t_['i0'] + (t_['wet'] + 2) * t_['nth'])
             cj[sl0] = np.maximum(cj[sl0], LID_EDGE_TINT); cj[sl1] = np.maximum(cj[sl1], 0.5 * LID_EDGE_TINT)      # (kept light: at full weight the upper edge showed as red stripes over the iris; John 2026-12-18 on the pale band there: "in a good way it feels real")
         J['conj'] = b64(cj); J['car'] = b64(cr)
+        shn = np.zeros(len(V), np.float32)
+        for t_ in lids:
+            for k_, w_ in enumerate(MARGIN_SHEEN): shn[t_['i0'] + (t_['wet'] + k_) * t_['nth']:t_['i0'] + (t_['wet'] + k_ + 1) * t_['nth']] = w_
+        J['sheen'] = b64(shn)
         if '--dump-tags' in sys.argv: np.savez(out + '.tags.npz', conj=cj, car=cr)      # (for the traced reference: tools/face-creator/eye_truth.py)
     if lids: J['lid'] = lids      # (the lid margins' own rows, tagged by eye_region: the wet row, the lash row and the corners' columns)
     occ = np.array(S['nt']['occ'], np.float32) if 'occ' in S['nt'] else None      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
@@ -157,7 +162,7 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
 (function () { var dec = function (b, T) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
   NT.f = dec(SOLVED.f, Uint32Array); NT.w = dec(SOLVED.w, Float32Array); NT.v0 = dec(SOLVED.v0, Float32Array); NT.shapes = []; NT.sk = null;
   ntMesh.geometry = new THREE.BufferGeometry(); ntMesh.geometry.setIndex(new THREE.BufferAttribute(dec(SOLVED.index, Uint32Array), 1));
-  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); if (SOLVED.ao) NT.ao = dec(SOLVED.ao, Float32Array); if (SOLVED.conj) { NT.conj = dec(SOLVED.conj, Float32Array); NT.car = dec(SOLVED.car, Float32Array); } window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
+  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); if (SOLVED.ao) NT.ao = dec(SOLVED.ao, Float32Array); if (SOLVED.conj) { NT.conj = dec(SOLVED.conj, Float32Array); NT.car = dec(SOLVED.car, Float32Array); } if (SOLVED.sheen) NT.sheen = dec(SOLVED.sheen, Float32Array); window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
 function solvedEyes() {      // the eyeballs where the solve set them (same vertex order; matched by side). The bake holds them in the world frame (dump-geo applies each mesh's matrixWorld), so they are taken back into the mesh's own frame
   var Mi = new THREE.Matrix4(), v = new THREE.Vector3();
   eyeMeshes.forEach(function (m) { var g = m.geometry, pa = g.attributes.position; if (!pa || pa.count !== SOLVED.ne || g.userData.solved) return; var sx = 0; for (var j = 0; j < pa.count; j++) sx += pa.getX(j);
@@ -274,7 +279,7 @@ function solvedEyes() {""")
     s = s.replace(w0, "sh.vertexShader = 'attribute float sssMask;\\nattribute float aWet;\\nvarying float vWet;\\nvarying float vSss;\\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\\n  vSss = sssMask; vWet = aWet;');      /* @@SOLVED_HEAD@@ wet lining */\n  sh.fragmentShader = 'varying float vWet;\\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\\n  roughnessFactor = mix( roughnessFactor, %s, clamp( vWet, 0.0, 1.0 ) );');" % WET_ROUGH)
     w1 = "  window.__solvedStrands = { grown: true,"
     assert s.count(w1) == 1, 'wet attr anchor'
-    s = s.replace(w1, "  if (NT.conj) { ng.setAttribute('aWet', new THREE.BufferAttribute(Float32Array.from(NT.conj, function (v, q) { return Math.max(v > 0.5 ? v : 0, NT.car[q]); }), 1)); NT.keep.aWet = 1; }      // (wet where the lining is: the sheet's own rows, not the lid's wet row)\n" + w1)
+    s = s.replace(w1, "  if (NT.conj) { ng.setAttribute('aWet', new THREE.BufferAttribute(Float32Array.from(NT.conj, function (v, q) { return Math.max(v > 0.5 ? v : 0, NT.car[q], NT.sheen ? NT.sheen[q] : 0); }), 1)); NT.keep.aWet = 1; }      // (wet where the lining is: the sheet's own rows, not the lid's wet row)\n" + w1)
     s = s.replace('<title>', '<title>Solved Warden: ', 1)
     open(out, 'w').write(s); print('wrote', out)
 
