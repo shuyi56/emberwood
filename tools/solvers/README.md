@@ -790,6 +790,18 @@ one before. Result (Warden T1): open 2 % / 0 % of the plates over 3 %, shut 18 %
 largest stretch anywhere 10 % (the tarsus extends 15.8 %); the lids stay on the ball within 0.002 mm, the outer
 corner moves at most 0.37 mm, the seal closes to 0.004 mm. The lower margin sits at zero tension, not positive.
 
+### The lid's skin in a blink, in Rust: `face/blink_rs` `lid_skin` (EXPERIMENTAL)
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json [--lashes LASHES.npz] --skin [--full]
+
+The face's mesh round the eye as an elastic membrane (shear modulus 2.32 kPa, Weickenmeier et al. 2015, so E 7 kPa;
+0.5 mm thick): skin within 3 mm of a tarsal plate is held to it, skin 9 mm past the plates or 21 mm from the ball's
+centre is held still, the rest is solved per pose (L-BFGS, cached), never nearer the ball than in the open eye. About
+15 s a pose, 8,000 points. Finding on the Warden: from the top of the upper plate to the fixed skin above is 9.9 mm open
+and 19.3 mm shut, so the skin must stretch to twice its length (up to 397 % on single edges): her lid has no spare
+skin. A real upper lid keeps that skin folded above a crease 8 to 11 mm over the margin; hers has its crease at 3 mm and
+a taut sheet from there to the brow. The fix is in the Face Creator's lid, not in the solver (rejection 786).
+
 ### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
 
     python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]

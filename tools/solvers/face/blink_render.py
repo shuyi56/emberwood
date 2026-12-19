@@ -110,6 +110,23 @@ class FaceBind:
         return dirn / np.linalg.norm(dirn, axis=1, keepdims=True) * rad + s.c
 
 
+def solve_skin(sc, B, frames, out):
+    """--skin: the skin solved (Rust, blink_rs/lid_skin) instead of tied. Skin over a plate (within 3 mm of it, not past
+    its far row or its ends) is held to the plate; skin more than 9 mm from the plates, or 21 mm from the ball's centre,
+    is held still (the orbital rim); the rest is free. Returns (indices, positions per pose)."""
+    import subprocess
+    V = sc['V']; c = sc['c']; idx = np.flatnonzero(np.linalg.norm(V - c, axis=1) < 24.0); t = B.tie(V[idx]); j = t['j'][:, 0]
+    d = np.linalg.norm((V[idx] - c) - B.P0[j], axis=1); nv, ns2 = B.G0.shape[:2]; row, st = j // ns2, j % ns2 % (ns2 // 2)
+    pin = (d < 3.0) & (row < nv - 1) & (st > 0) & (st < ns2 // 2 - 1); fix = ~pin & ((d > 9.0) | (np.linalg.norm(V[idx] - c, axis=1) > 21.0))
+    re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
+    tp = B.tie(V[idx][pin]); poses = [dict(pinned=B.move(tp, f, full=True).tolist()) for f in frames]
+    js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), c=c.tolist(), r=float(frames[0]['r']), poses=poses), open(js, 'w'))
+    exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
+    if not os.path.exists(exe): subprocess.run(['cargo', 'build', '--release', '--manifest-path', os.path.join(os.path.dirname(exe), '..', '..', 'Cargo.toml')], check=True)
+    o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin')], check=True)
+    return idx, np.array(json.load(open(o))['V'])
+
+
 def main_face(a):
     """POSES.json OUTDIR --face GEO.json [--lashes LASHES.npz] [--full]: the blink on the Warden's own face"""
     from PIL import Image
@@ -118,12 +135,16 @@ def main_face(a):
     sc = scene(geo, -1); B = FaceBind(sc, frames[0]); near = np.linalg.norm(sc['V'] - sc['c'], axis=1) < 22.0; tV = B.tie(sc['V'][near])
     L = np.load(a[a.index('--lashes') + 1])['lashes'] if '--lashes' in a else np.zeros((0, 12, 3)); tL = B.tie(L.reshape(-1, 3)) if len(L) else None
     views = [('front', 0.0), ('three', 30.0)] if '--full' in a else [('front', 0.0)]; code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:10]
+    skinV = solve_skin(sc, B, frames, out) if '--skin' in a else None
     for v, deg in views:
         ims = []
         for f in frames:
-            k = hashlib.sha1(json.dumps([f['lids']['upper']['grid'], f['lids']['lower']['grid'], v, geo, a, code]).encode()).hexdigest()[:14]; p = os.path.join(out, 'cache', 'face_' + k + '.png')
+            k = hashlib.sha1(json.dumps([f['lids']['upper']['grid'], f['lids']['lower']['grid'], v, geo, a, code, None if skinV is None else float(skinV[1].sum())]).encode()).hexdigest()[:14]; p = os.path.join(out, 'cache', 'face_' + k + '.png')
             if not os.path.exists(p):
-                s2 = dict(sc); V = sc['V'].copy(); V[near] = B.move(tV, f); s2['V'] = V
+                s2 = dict(sc); V = sc['V'].copy()
+                if skinV is not None: V[skinV[0]] = skinV[1][frames.index(f)]
+                else: V[near] = B.move(tV, f)
+                s2['V'] = V
                 Lm = B.move(tL, f, full=True).reshape(L.shape) if tL is not None else L
                 Image.fromarray(clay(s2, list(Lm), 0.035, v, deg)).save(p)
             im = Image.open(p).convert('RGB'); im.save(os.path.join(out, 'face_%s_%03d.png' % (v, round(100 * f['b'])))); ims.append(im)

@@ -18,7 +18,8 @@ const L_LCT: f64 = 7.0; // mm, its length (INFERRED)
 const MUSCLE: f64 = 0.05; // the orbicularis pull per margin station, as a share of the plate's stretch stiffness (INFERRED)
 const SRC: &str = include_str!("main.rs");
 
-type V3 = [f64; 3];
+mod lbfgs;
+use lbfgs::{lbfgs, V3};
 fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
 fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn norm(a: V3) -> f64 { dot(a, a).sqrt() }
@@ -32,7 +33,7 @@ impl Lid {
         let p0: Vec<V3> = g.iter().flatten().cloned().collect();
         let id = |j: usize, i: usize| j * ns + i;
         let mut s = vec![]; let mut b = vec![];
-        let mut push = |v: &mut Vec<Strut>, a: usize, c: usize| { let l = norm(sub(p0[a], p0[c])); v.push((a, c, l, l)) };
+        let push = |v: &mut Vec<Strut>, a: usize, c: usize| { let l = norm(sub(p0[a], p0[c])); v.push((a, c, l, l)) };
         for j in 0..nv { for i in 0..ns - 1 { push(&mut s, id(j, i), id(j, i + 1)); } }
         for j in 0..nv - 1 { for i in 0..ns { push(&mut s, id(j, i), id(j + 1, i)); } }
         for j in 0..nv - 1 { for i in 0..ns - 1 { push(&mut s, id(j, i), id(j + 1, i + 1)); } }
@@ -154,39 +155,6 @@ impl<'a> RestProblem<'a> {
         let mut gc = vec![[0.0; 3]; n]; e += self.shut.constraints(s, &mut gc); for k in 0..n { for c in 0..3 { gs[k][c] += gc[k][c]; } }
         e
     }
-}
-
-/// L-BFGS with a backtracking Armijo line search; stops on the gradient (gtol) or a flat energy (ftol), as L-BFGS-B
-fn lbfgs<F: Fn(&[V3], &mut [V3]) -> f64>(fg: F, x: &mut Vec<V3>, m: usize, maxit: usize) -> (f64, usize) {
-    let n = x.len() * 3; let flat = |v: &[V3]| -> Vec<f64> { v.iter().flat_map(|q| q.iter().cloned()).collect() };
-    let mut g = vec![[0.0; 3]; x.len()]; let mut f = fg(x, &mut g); let mut gf = flat(&g); let mut xf = flat(x);
-    let (mut sh, mut yh, mut rh): (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<f64>) = (vec![], vec![], vec![]);
-    let mut it = 0;
-    while it < maxit {
-        if gf.iter().fold(0.0f64, |a, v| a.max(v.abs())) < 1e-9 { break; }
-        let mut q = gf.clone(); let k = sh.len(); let mut al = vec![0.0; k];
-        for i in (0..k).rev() { al[i] = rh[i] * sh[i].iter().zip(&q).map(|(a, b)| a * b).sum::<f64>(); for j in 0..n { q[j] -= al[i] * yh[i][j]; } }
-        let gam = if k > 0 { sh[k - 1].iter().zip(&yh[k - 1]).map(|(a, b)| a * b).sum::<f64>() / yh[k - 1].iter().map(|a| a * a).sum::<f64>() } else { 1e-3 / gf.iter().map(|a| a * a).sum::<f64>().sqrt().max(1e-12) };
-        for v in q.iter_mut() { *v *= gam; }
-        for i in 0..k { let be = rh[i] * yh[i].iter().zip(&q).map(|(a, b)| a * b).sum::<f64>(); for j in 0..n { q[j] += sh[i][j] * (al[i] - be); } }
-        let mut dg: f64 = -q.iter().zip(&gf).map(|(a, b)| a * b).sum::<f64>();
-        if dg >= 0.0 { sh.clear(); yh.clear(); rh.clear(); q = gf.iter().map(|v| v * 1e-3).collect(); dg = -q.iter().zip(&gf).map(|(a, b)| a * b).sum::<f64>(); }
-        let mut step = 1.0; let mut xn = vec![0.0; n]; let mut gn = vec![[0.0; 3]; x.len()]; let mut fnew;
-        loop {
-            for j in 0..n { xn[j] = xf[j] - step * q[j]; }
-            let xv: Vec<V3> = xn.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(); fnew = fg(&xv, &mut gn);
-            if fnew <= f + 1e-4 * step * dg || step < 1e-20 { break; }
-            step *= 0.5;
-        }
-        let gnf = flat(&gn); let s: Vec<f64> = (0..n).map(|j| xn[j] - xf[j]).collect(); let y: Vec<f64> = (0..n).map(|j| gnf[j] - gf[j]).collect();
-        let sy: f64 = s.iter().zip(&y).map(|(a, b)| a * b).sum();
-        if sy > 1e-16 { if sh.len() == m { sh.remove(0); yh.remove(0); rh.remove(0); } sh.push(s); yh.push(y); rh.push(1.0 / sy); }
-        let flat_e = (f - fnew).abs() <= 1e-14 * f.abs().max(fnew.abs()).max(1.0);
-        xf = xn; gf = gnf; f = fnew; it += 1;
-        if flat_e { break; }
-    }
-    *x = xf.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
-    (f, it)
 }
 
 fn fnv(h: u64, bytes: &[u8]) -> u64 { let mut h = h; for b in bytes { h ^= *b as u64; h = h.wrapping_mul(0x100000001b3); } h }
