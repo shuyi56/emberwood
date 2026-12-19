@@ -759,6 +759,18 @@ part shortens 31 %, the work of Horner's muscle. A pure slide (lam 0) moves the 
 `horner=1` shortens the lower soft part by the same share (one muscle round both canaliculi): the lower lid then
 slides 2.0 mm toward the nose, as Doane saw, but its outer end gives 2.2 mm, so the short lower plate must flex there.
 
+### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
+
+    python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]
+
+A root field on the lid margin's front edge (no lashes medial of the punctum, a ramp past it and to the outer corner,
+lashes in depth across the anterior lamella), each lash a circular-arc rod leaving the margin straight out of the eye,
+lifted away from the opening and curled, fanned toward the temple, with per-lash variation, lifted further where it
+would come within 0.3 mm of the eye. Counts and lengths are measured (upper 140, 8 mm at the middle; lower 78, 5.5 mm);
+lift, curl, fan and the ramps are GUESSED (Na et al. 2006 found lift and curl larger in Caucasian women but give no
+value). Stages cached (scene, grow, one clay render per view); quick mode draws the front and the 3/4 (8 s, then
+instant). Writes lashes.npz and lashes.json with every setting's tag. Gauge: `gauges/face/lash_gauge.py`.
+
 ## Faces: the traced eye
 
 ### The eye as optics, ray traced: `face/eye_trace.py`

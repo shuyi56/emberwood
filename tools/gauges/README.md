@@ -835,3 +835,12 @@ puncta; it draws five poses coloured by strain and three charts. **Fail** when a
 On build T1: closing by redrawing the edges puts 99 % of the upper plate over 3 % (p95 stretch 1.43, p5 squash 0.46):
 an edge is not a material. The rigid turn reads 0 % by construction and moves the strain into the soft part.
 
+### Lashes: `face/lash_gauge.py`
+
+    python3 tools/gauges/face/lash_gauge.py OUTDIR/lashes.npz [--json OUT.json]
+
+Per lid: count against 90 to 160 upper and 75 to 80 lower (PMC6147748), length at the middle third and at the ends
+(upper 7 to 8 mm, lower 5 to 6, longest at the middle), lashes medial of the punctum (must be none), the nearest any
+lash comes to the eye (at least 0.3 mm), the mean lift and curl-up angle (Na et al. 2006's definition) and how many
+lashes were lifted to clear the eye.
+
