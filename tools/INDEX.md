@@ -19,6 +19,8 @@ tools/
   INDEX.md                  this file
   solvers/
     folds/                  authored folds baked into the local fabric solver (folds.py)
+    cloth/                  the bodice repattern and its woven nets (PR #153); the woven local solver (woven.py,
+                            Rust core woven_rs/, bench woven_bench.py)
     footwear/heel/          the heel's height and shape by gradient descent, and its stylized body
     hair/                   a ponytail's locks as hanging elastic rods (tail_lock_rods.py)
     tests/                  the solvers' regression tests (numpy and scipy, no Blender)
@@ -65,6 +67,7 @@ Find your kind of project, then take everything in its row in order. "Every proj
 
 | Project | Solvers | Gauges | Then read |
 | --- | --- | --- | --- |
+| **Woven sewn piece from a net cut** (bodice, lapel roll, lined pieces) | woven local solver `solvers/cloth/woven.py` (net rest, grain and shear lock, seams by share, signed roll hinges, layer floors; EXPERIMENTAL) on a cut from `solvers/cloth/repattern.py` and `codesign_net.py` | `woven_bench.py`'s contour sheet, seam filter and clusters after every solve; `test_woven.py` after any change to the core | `tools/solvers/README.md#woven-local-solver-clothwovenpy-rust-core-clothwoven_rs-bench-clothwoven_benchpy-experimental` |
 | **Soft garment** (cloak, cape, petticoat, skirt, sheet) | local fabric solver `blender/shared/fabric.py` (game twin `src/world/fabric-core.js`, PR #83); `folds` for any authored fold | `fit/ease.py` before drafting; `contours`; `fit/layer_gaps.py` per pose; flow check `rq_flow.py` (PR #66/#85); `colorcheck` | `docs/clothing-solvers/solver-issues.md` |
 | **Structured garment for a final render** (chemise, bodice) | Blender cloth, as `blender/chemise/solver.py` and `blender/petticoat/cloth.py` drive it; cloth hand set on the swatch bench (`blender/chemise/swatch.py`, PR #91) | `contours`; `blender/base/stress.py` and `spots.py` (PR #91); `layer_gaps`; draft topology `drafttopo.py` (PR #87) before sewing | `solver-issues.md` S3 (armpit creases) |
 | **Tailoring** (lapels, collars, rolls, pressed hems) | `folds` (pressed and rolled creases to a measured angle, with the fold cache) | `tailoring/collar_basecheck.py` first (the base before any fold is tuned); `contours/collar_contours.py`; join continuity G0/G1/G2 (PR #86) | `docs/clothing-solvers/lapel-and-collar-retrospective.md` |
@@ -113,6 +116,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | Root patterns and guide compression (growth as charges: whorls, cowlicks and saddles with index sum +1; parts as curves; settles hung with hang_rods; guides by QR on a part- and whorl-aware graph, filled by a band-limited fit; hang only the guides; Hodge split and two Poisson solves of the growth field) | solver, gauge | hair | numpy, scipy, matplotlib | this branch: `tools/hair/root_patterns/study.py`, `hodge_fit.py`; write-up `docs/hair/root-patterns-and-guide-compression.md` |
 | Hair from a reference photo (combed lines lifted onto one outer surface, falls as a flow field, bangs as one S sheet, locks in the falls; render beside the photo) | solver | hair | numpy, scipy, pillow | PR #99: `tools/hair/photo_waves.py`, `tools/hair/photo_render.py` |
 | Solver regression tests | test | cloth | numpy, scipy | main: `solvers/tests/` |
+| Woven local solver (the local solver started from the net embedding: woven triangles with warp, weft, shear and a lock; signed roll hinges; seams eased by share of length; layer floors), its numpy reference and its bench (half bodice, roll strip, three layers) | solver, gauge | cloth | Rust (pyo3), numpy, scipy, matplotlib | this branch: `solvers/cloth/woven.py`, `woven_rs/`, `woven_ref.py`, `woven_bench.py`; test `solvers/tests/test_woven.py` |
 | Local fabric solver (Python) | solver | cloth | numpy (scipy for MeshBody) | main (stays): `blender/shared/fabric.py`; PR #85 edits it, moves after it lands |
 | Local fabric solver (game) | solver | cloth, hair | node, browser | PR #83: `src/world/fabric-core.js`, `fabric-stiff.js` |
 | Blender cloth drivers | solver | cloth | Blender | main (stays, per garment): `blender/chemise/solver.py`, `blender/petticoat/cloth.py`; PR #91 `blender/skirt/settle.py` |
