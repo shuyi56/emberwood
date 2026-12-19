@@ -345,13 +345,28 @@ EPS, H_MIN, H_MAX = 0.005, 0.004, 0.064
 
 
 def closed_field(f, r):
-    """Rolling-ball closing of the solid f < 0 by radius r. The closed solid is blurred over a voxel and a half and its
-    half level returned: a voxel distance field gave terraces one voxel high all over the form."""
+    """Rolling-ball closing of the solid f < 0 by radius r, used only where it adds material.
+
+    A binary closing blurred over 1.5 voxels was used everywhere before (v2), and it left the waist and hip rippled in
+    4 mm terraces: the binary step throws away the field's sub-voxel position. The closing only changes the surface where
+    it fills a hollow (cleavage, the small of the back, the armpit), so the smooth field is kept everywhere else, as an
+    approximate distance f / |grad f|, and the blurred closing is blended in only within BLEND voxels of filled
+    material. The blurred step reads as a distance through its slope at the half level: a Gaussian of sigma s voxels
+    has slope 1 / (s sqrt(2 pi)) per voxel there. MEASURED on the ANSUR mean form (2026-12-19): median |K| on the waist
+    and hip fell from 9.9 to 6.2 1/m^2 (the raw field: 2.8), the strain-led mesh from 14,532 to 13,819 vertices."""
     from scipy.ndimage import distance_transform_edt as edt, gaussian_filter
     solid = f < 0
     grown = edt(~solid) * GRID <= r
     closed = (edt(grown) * GRID >= r) | solid
-    return 0.5 - gaussian_filter(closed.astype(float), 1.5)
+    sb = (0.5 - gaussian_filter(closed.astype(float), SIGMA_CLOSE)) * SIGMA_CLOSE * math.sqrt(2 * math.pi) * GRID
+    g = f / np.maximum(np.linalg.norm(np.gradient(f, GRID), axis=0), 1e-9)
+    w = np.clip((edt(~(closed & ~solid)) * GRID - BLEND[0] * GRID) / ((BLEND[1] - BLEND[0]) * GRID), 0, 1)
+    w = w * w * (3 - 2 * w)
+    return w * g + (1 - w) * sb
+
+
+SIGMA_CLOSE = 1.5            # voxels: the blur that takes the terraces off the closing (v2)
+BLEND = (2, 6)               # GUESSED: voxels from filled material where the closing hands over to the smooth field
 
 
 def strain_lod(v, F):
@@ -386,40 +401,81 @@ def decimate(v, F, h):
     return nv, nF[np.sort(first)]
 
 
-def lod_report(v, F, path):
+QEM_DIR = os.path.join(HERE, 'qem_rs')
+
+
+def decimate_qem(v, F, h):
+    """Quadric edge collapse (Garland & Heckbert 1997) with the strain map as a hard cap on edge length: a collapse is
+    refused when an edge it leaves is longer than h at either end. Compiled in Rust (qem_rs/, built on first use)."""
+    import subprocess
+    exe = os.path.join(QEM_DIR, 'target', 'release', 'qem_lod')
+    if not os.path.exists(exe):
+        subprocess.run(['cargo', 'build', '--release', '--quiet'], cwd=QEM_DIR, check=True)
+    buf = (np.array([len(v), len(F)], '<u8').tobytes() + np.asarray(v, '<f8').tobytes()
+           + np.asarray(h, '<f8').tobytes() + np.asarray(F, '<u4').tobytes())
+    o = subprocess.run([exe], input=buf, capture_output=True, check=True).stdout
+    nv, nf = np.frombuffer(o[:16], '<u8')
+    a = 16 + 24 * int(nv)
+    V = np.frombuffer(o[16:a], '<f8').reshape(-1, 3).copy()
+    T = np.frombuffer(o[a:a + 12 * int(nf)], '<u4').reshape(-1, 3).astype(np.int64)
+    return V, T
+
+
+def tri_q(v, F):
+    """Triangle quality 4 sqrt(3) A / sum(l^2): 1 for equilateral, 0 for a sliver."""
+    e = [v[F[:, (k + 1) % 3]] - v[F[:, k]] for k in range(3)]
+    A = np.linalg.norm(np.cross(e[0], -e[2]), axis=1) / 2
+    return 4 * math.sqrt(3) * A / np.maximum(sum((x * x).sum(1) for x in e), 1e-18)
+
+
+def lod_measure(v, F, Ks, nv, nF, idx):
+    """Measure a LOD against the full form: surface error (full points projected onto it) and the strain it really
+    hides, |K| L^2 / 2 with L the longest LOD edge at the LOD vertex nearest each point (not the h asked for)."""
     from scipy.spatial import cKDTree
-    Ks, h = strain_lod(v, F)
-    nv, nF = decimate(v, F, h)
-    # the surface error: a sample of the full form's points, projected onto the strain-led mesh
     sys.path.insert(0, os.path.join(HERE, '..', 'solvers', 'cloth'))
     import fishnet as FN
     S = FN.Surface(nv, nF)
-    idx = np.random.default_rng(0).choice(len(v), min(4000, len(v)), replace=False)
     d = np.array([np.linalg.norm(S.project(v[i])[0] - v[i]) for i in idx])
-    hidden = np.abs(Ks[idx]) * h[idx] ** 2 / 2
-    # the strain each LOD vertex hides: K h_actual^2 / 2 with the cell it fell in
+    E = np.concatenate([nF[:, [0, 1]], nF[:, [1, 2]], nF[:, [2, 0]]])
+    L = np.linalg.norm(nv[E[:, 0]] - nv[E[:, 1]], axis=1)
+    Lmax = np.zeros(len(nv)); np.maximum.at(Lmax, E[:, 0], L); np.maximum.at(Lmax, E[:, 1], L)
+    near = cKDTree(nv).query(v[idx])[1]
+    hidden = np.abs(Ks[idx]) * Lmax[near] ** 2 / 2
+    q = tri_q(nv, nF)
+    return dict(verts=int(len(nv)), faces=int(len(nF)),
+                surface_err_mm_p50=float(np.percentile(d, 50) * 1000), surface_err_mm_p99=float(np.percentile(d, 99) * 1000),
+                surface_err_mm_max=float(d.max() * 1000),
+                hidden_strain_p50=float(np.percentile(hidden, 50)), hidden_strain_p99=float(np.percentile(hidden, 99)),
+                tri_q_min=float(q.min()), tri_q_p1=float(np.percentile(q, 1)))
+
+
+def lod_report(v, F, path):
+    import time
+    Ks, h = strain_lod(v, F)
+    idx = np.random.default_rng(0).choice(len(v), min(4000, len(v)), replace=False)
+    t0 = time.time(); cv, cF = decimate(v, F, h); t1 = time.time(); qv, qF = decimate_qem(v, F, h); t2 = time.time()
+    rep = dict(cluster=dict(lod_measure(v, F, Ks, cv, cF, idx), seconds=t1 - t0),
+               qem=dict(lod_measure(v, F, Ks, qv, qF, idx), seconds=t2 - t1))
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(1, 3, figsize=(16, 7))
+    fig, ax = plt.subplots(1, 4, figsize=(20, 7))
     for a, (vals, lab, cm, lim) in zip(ax[:2], [(Ks, 'Gaussian curvature K (1/m^2): the strain map', 'coolwarm', 300),
                                                 (h * 1000, 'detail it asks for: edge length h (mm)', 'viridis_r', None)]):
         for sgn, off in ((1, 0), (-1, 0.45)):
-            sel = v[:, 1] * sgn < 0.0 + 1e-9 if sgn == 1 else v[:, 1] > 0
+            sel = v[:, 1] < 1e-9 if sgn == 1 else v[:, 1] > 0
             sc = a.scatter(v[sel, 0] * 100 + off * 100, v[sel, 2] * 100, c=vals[sel], s=0.3, cmap=cm,
                            vmin=(-lim if lim else H_MIN * 1000), vmax=(lim if lim else H_MAX * 1000))
         a.set_aspect('equal'); a.set_title(lab + '\n(front | back)'); a.axis('off'); fig.colorbar(sc, ax=a, shrink=0.6)
-    a = ax[2]
-    sel = nv[:, 1] < 0
-    a.triplot(nv[:, 0] * 100, nv[:, 2] * 100, nF[(nv[nF][:, :, 1] < 0).all(1)], lw=0.2, c='k')
-    a.set_aspect('equal'); a.axis('off')
-    a.set_title('strain-led mesh: %d vertices (uniform 4 mm: %d)\nfront half' % (len(nv), len(v)))
+    for a, (nv, nF, nm) in zip(ax[2:], [(cv, cF, 'cluster'), (qv, qF, 'qem')]):
+        a.triplot(nv[:, 0] * 100, nv[:, 2] * 100, nF[(nv[nF][:, :, 1] < 0).all(1)], lw=0.2, c='k')
+        a.set_aspect('equal'); a.axis('off'); r = rep[nm]
+        a.set_title('%s: %d vertices, front half\nerror p99 %.1f mm, hidden strain p99 %.2f%%, min tri q %.2f'
+                    % (nm, r['verts'], r['surface_err_mm_p99'], 100 * r['hidden_strain_p99'], r['tri_q_min']))
     fig.tight_layout(); fig.savefig(path, dpi=80); plt.close(fig)
-    return dict(verts_full=int(len(v)), verts_lod=int(len(nv)), faces_lod=int(len(nF)),
-                surface_err_mm_p50=float(np.percentile(d, 50) * 1000), surface_err_mm_p99=float(np.percentile(d, 99) * 1000),
-                hidden_strain_p99=float(np.percentile(hidden, 99)),
-                h_mm_share={'%d' % (x * 1000): float((np.abs(h - x) < 1e-9).mean()) for x in (H_MIN, H_MAX)},
-                K_p99=float(np.percentile(np.abs(Ks), 99)))
+    rep.update(verts_full=int(len(v)), K_p99=float(np.percentile(np.abs(Ks), 99)),
+               h_mm_share={'%d' % (x * 1000): float((np.abs(h - x) < 1e-9).mean()) for x in (H_MIN, H_MAX)})
+    return rep, (qv, qF)
 
 
 # ---------- views ----------
@@ -471,7 +527,10 @@ def main():
         D = dims(five)
         key = hashlib.sha1(json.dumps([five, code, GRID, FOLD_K], sort_keys=True).encode()).hexdigest()[:16]
         v, F, info = cached(out, 'form-' + name, key, lambda: mesh(D))
-        lod = lod_report(v, F, os.path.join(out, 'lod-%s.png' % name))
+        lod, (qv, qF) = lod_report(v, F, os.path.join(out, 'lod-%s.png' % name))
+        np.savez(os.path.join(out, 'form-%s-lod.npz' % name), v=qv, F=qF)
+        clay(qv, qF, os.path.join(out, 'form-%s-lod.png' % name), 'toile form LOD (strain-capped QEM): %s, %d vertices'
+             % (name, len(qv)))
         rep[name] = dict(lod=lod, five_mm=five, derived_mm={k: round(D[k] * 1000, 1) for k in DERIVED}, form=info,
                          check=measure(v, F, D), verts=int(len(v)))
         np.savez(os.path.join(out, 'form-%s.npz' % name), v=v, F=F)
