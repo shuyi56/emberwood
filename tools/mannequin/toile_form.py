@@ -149,6 +149,8 @@ def mesh(D):
     sys.path.insert(0, os.path.join(HERE, '..', 'solvers', 'cloth'))
     import ideal_shoulder as IS
     f, (xs, ys, zs), info = field(D)
+    f = closed_field(f, BRIDGE_R)                              # filled where a toile bridges
+    info['bridge_r_mm'] = BRIDGE_R * 1000
     v, F, _, _ = marching_cubes(f, 0.0, spacing=(GRID,) * 3)
     v += np.array([xs[0], ys[0], zs[0]]); F = F.astype(np.int64)
     v = IS.taubin(v, F, iters=10)
@@ -220,6 +222,97 @@ def body_five():
                 buttockcircumference=hip * 1000, biacromialbreadth=2 * half_sh * 1000)
 
 
+# ---------- what cloth bridges, and the strain map that sets the detail ----------
+# Peirce's bending length c = (B / w)^(1/3) (Peirce 1930, the cantilever test): the habit's wool, B 6.15 uN m (warp,
+# Kocic 2008 FAST) and 138 g/m2, gives c = 1.66 cm. A toile pulled over the form spans a hollow narrower than its
+# bridging radius instead of following it down; the form is closed (rolling-ball closing) with BRIDGE_R = 2 c
+# (INFERRED: the factor 2 for the pull of the fitted toile). This is what dress forms do by hand: cleavage, the small
+# of the back and the armpit are filled.
+WOOL_B, WOOL_W = 6.15e-6, 0.138 * 9.81
+BRIDGE_R = 2 * (WOOL_B / WOOL_W) ** (1 / 3)
+# The detail a region needs: a patch of size h on a surface of Gaussian curvature K forces K h^2 / 2 of strain into flat
+# cloth (Gauss-Bonnet, as in ideal_shoulder.py). The mesh may hide strain up to EPS (INFERRED: a quarter of the wool's
+# smallest set, 2%), so h = sqrt(2 EPS / |K|), kept between H_MIN and H_MAX.
+EPS, H_MIN, H_MAX = 0.005, 0.004, 0.064
+
+
+def closed_field(f, r):
+    """Rolling-ball closing of the solid f < 0 by radius r, as a signed distance on the same grid."""
+    from scipy.ndimage import distance_transform_edt as edt
+    solid = f < 0
+    grown = edt(~solid) * GRID <= r
+    closed = edt(grown) * GRID >= r
+    return np.where(closed, -edt(closed) * GRID, edt(~closed) * GRID) + 0.5 * GRID * np.where(closed, 1, -1)
+
+
+def strain_lod(v, F):
+    sys.path.insert(0, os.path.join(HERE, '..', 'solvers', 'cloth'))
+    import codesign_spectral as CS
+    Kd = CS.angle_defect(v, F); _, m = CS.cotan_laplacian(v, F)
+    K = Kd / np.maximum(m, 1e-12)
+    # smooth K over about 1 cm (the per-vertex defect of a 4 mm marching-cubes mesh is noisy)
+    import scipy.sparse as sp
+    E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    A = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(len(v), len(v))).tocsr()
+    A = ((A + A.T) > 0).astype(float); W = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
+    Ks = K.copy()
+    for _ in range(6):
+        Ks = W @ Ks
+    h = np.clip(np.sqrt(2 * EPS / np.maximum(np.abs(Ks), 1e-9)), H_MIN, H_MAX)
+    return Ks, h
+
+
+def decimate(v, F, h):
+    """Vertex clustering with the cell size each vertex's h asks for (levels of 2x): fine where the strain is, coarse
+    where the form is flat or developable."""
+    levels = H_MIN * 2 ** np.arange(0, int(round(math.log2(H_MAX / H_MIN))) + 1)
+    L = np.clip(np.searchsorted(levels, h, side='right') - 1, 0, len(levels) - 1)
+    keys = np.c_[L, np.floor(v / levels[L][:, None]).astype(np.int64)]
+    _, cid, cnt = np.unique(keys, axis=0, return_inverse=True, return_counts=True)
+    cid = cid.ravel()
+    nv = np.zeros((cid.max() + 1, 3)); np.add.at(nv, cid, v); nv /= np.bincount(cid)[:, None]
+    nF = cid[F]
+    nF = nF[(nF[:, 0] != nF[:, 1]) & (nF[:, 1] != nF[:, 2]) & (nF[:, 0] != nF[:, 2])]
+    _, first = np.unique(np.sort(nF, axis=1), axis=0, return_index=True)
+    return nv, nF[np.sort(first)]
+
+
+def lod_report(v, F, path):
+    from scipy.spatial import cKDTree
+    Ks, h = strain_lod(v, F)
+    nv, nF = decimate(v, F, h)
+    # the surface error: a sample of the full form's points, projected onto the strain-led mesh
+    sys.path.insert(0, os.path.join(HERE, '..', 'solvers', 'cloth'))
+    import fishnet as FN
+    S = FN.Surface(nv, nF)
+    idx = np.random.default_rng(0).choice(len(v), min(4000, len(v)), replace=False)
+    d = np.array([np.linalg.norm(S.project(v[i])[0] - v[i]) for i in idx])
+    hidden = np.abs(Ks[idx]) * h[idx] ** 2 / 2
+    # the strain each LOD vertex hides: K h_actual^2 / 2 with the cell it fell in
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(1, 3, figsize=(16, 7))
+    for a, (vals, lab, cm, lim) in zip(ax[:2], [(Ks, 'Gaussian curvature K (1/m^2): the strain map', 'coolwarm', 300),
+                                                (h * 1000, 'detail it asks for: edge length h (mm)', 'viridis_r', None)]):
+        for sgn, off in ((1, 0), (-1, 0.45)):
+            sel = v[:, 1] * sgn < 0.0 + 1e-9 if sgn == 1 else v[:, 1] > 0
+            sc = a.scatter(v[sel, 0] * 100 + off * 100, v[sel, 2] * 100, c=vals[sel], s=0.3, cmap=cm,
+                           vmin=(-lim if lim else H_MIN * 1000), vmax=(lim if lim else H_MAX * 1000))
+        a.set_aspect('equal'); a.set_title(lab + '\n(front | back)'); a.axis('off'); fig.colorbar(sc, ax=a, shrink=0.6)
+    a = ax[2]
+    sel = nv[:, 1] < 0
+    a.triplot(nv[:, 0] * 100, nv[:, 2] * 100, nF[(nv[nF][:, :, 1] < 0).all(1)], lw=0.2, c='k')
+    a.set_aspect('equal'); a.axis('off')
+    a.set_title('strain-led mesh: %d vertices (uniform 4 mm: %d)\nfront half' % (len(nv), len(v)))
+    fig.tight_layout(); fig.savefig(path, dpi=80); plt.close(fig)
+    return dict(verts_full=int(len(v)), verts_lod=int(len(nv)), faces_lod=int(len(nF)),
+                surface_err_mm_p50=float(np.percentile(d, 50) * 1000), surface_err_mm_p99=float(np.percentile(d, 99) * 1000),
+                hidden_strain_p99=float(np.percentile(hidden, 99)),
+                h_mm_share={'%d' % (x * 1000): float((np.abs(h - x) < 1e-9).mean()) for x in (H_MIN, H_MAX)},
+                K_p99=float(np.percentile(np.abs(Ks), 99)))
+
+
 # ---------- views ----------
 
 def clay(v, F, path, title):
@@ -269,7 +362,8 @@ def main():
         D = dims(five)
         key = hashlib.sha1(json.dumps([five, code, GRID, FOLD_K], sort_keys=True).encode()).hexdigest()[:16]
         v, F, info = cached(out, 'form-' + name, key, lambda: mesh(D))
-        rep[name] = dict(five_mm=five, derived_mm={k: round(D[k] * 1000, 1) for k in DERIVED}, form=info,
+        lod = lod_report(v, F, os.path.join(out, 'lod-%s.png' % name))
+        rep[name] = dict(lod=lod, five_mm=five, derived_mm={k: round(D[k] * 1000, 1) for k in DERIVED}, form=info,
                          check=measure(v, F, D), verts=int(len(v)))
         np.savez(os.path.join(out, 'form-%s.npz' % name), v=v, F=F)
         clay(v, F, os.path.join(out, 'form-%s.png' % name), 'toile form: %s  (stature %.0f, bust %.0f, waist %.0f, '
