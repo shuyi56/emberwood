@@ -1,0 +1,168 @@
+"""Thick waves from a barrel set, brushed out: a test of the diagnosis in hair-rebuild/thick-waves/diagnosis.md
+(John 2026-12-18, back-view reference: long hair, big soft S waves about a hand wide, stacked in phase down the back).
+
+The diagnosis: the curl is set, not grown. Straight hair is wound round a curling iron, so its rest shape below the
+point where the iron starts becomes a helix of the barrel's radius (keratin's glass transition: Kaplan, J Cosmet Sci
+62(2) 2011). Gravity then opens it (Miller, Lazarus, Audoly, Reis, PRL 112 068103, 2014: a hanging curved rod keeps
+its helix only over its last 1.5 EI k0^2 / w). Every section is wound from the same height, so the waves start level
+and stay in step across the back.
+
+Cases (all on the standard profile's head and roots, natural root lift, 550 mm one length):
+  set_D32, set_D38, set_D44   barrel sets of 1.25, 1.5 and 1.75 in (Paul Mitchell, curling irons 101; Tymo)
+  natural_R21                 the counter-test: the same curl radius as the 1.5 in set, grown from the root with
+                              each lock its own hand and phase (Thibaut 2005; the curly study's ringlet model)
+
+Each guide is one lock, a Kirchhoff rod (tools/solvers/hair/tail_lock_rods.py, Rust), as in curly_roots/curly_study.py,
+whose stages (scalp, roots, walk, guides) this reuses. The body field reaches down to the lower back here, because the
+hair is long.
+
+    python3 tools/hair/thick_waves/barrel_set.py HEAD.json.gz OUT [--cache DIR] [--K 128] [--cases a,b]
+
+Gauges (gauges.py): the back guides' lateral wave seen from behind, measured the way the photo was measured
+(measure.py in hair-rebuild/thick-waves): wavelength, half amplitude by height band, onset, phase coherence across
+neighbours. The contour sheet (sheet.py): back and side profiles and section cuts.
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '../curly_roots'))
+import curly_study as CS  # noqa: E402
+SF, SC, HR, TR, RP = CS.SF, CS.SC, CS.HR, CS.TR, CS.RP
+MM = SF.MM
+HH_MM = 1 / MM
+
+LENGTH_MM = 550.0          # STYLE: one length to the mid back (the photo shows 3 waves below the set start, ends cut off)
+SHOULDER_Z = -0.40         # MEASURED: the mannequin's shoulder (warden-photo-waves body_at_z)
+SET_ABOVE_SHOULDER_MM = 125.0   # MEASURED (photo): the waves start this far above the shoulder line, level across the back
+SET_EASE_TURNS = 1.0       # EXPERIMENTAL: the set grows in over one turn (the photo's first wave is the lowest)
+END_FREE_MM = 25.0         # DRAFT: the last inch left off the iron (stylists, as warden-photo-waves; ends are cropped in the photo)
+SECTION_MM = 25.0          # SOURCED: a 1 in section (Dyson, flat-iron waves: "Take a 1-inch section")
+LOCK_THICK_MM = 4.0        # EXPERIMENTAL: a 1 in section wound flat on the barrel is about this thick
+PHASE_JITTER = 0.25        # MEASURED target: crests across the back within +/-45 deg (+/-0.125 turn): uniform +/-0.125 turn
+CASES = {
+    'set_D32': dict(kind='set', D=32.0),
+    'set_D38': dict(kind='set', D=38.0),
+    'set_D44': dict(kind='set', D=44.0),
+    'natural_R21': dict(kind='natural', D=38.0),
+    'brushed_D38': dict(kind='brushed', D=38.0),
+}
+# brushed_D38 (EXPERIMENTAL, round 1b): the brush lays each wound turn flat in the hair sheet, so a turn of the helix
+# becomes one S of a planar wave with the same arc (pi D, DERIVED: brushing does not change the fibre's length) and the
+# same peak curvature (no loss of set assumed), bending across the sheet (the lock's d1), in step by height because
+# every section was wound from the same height and the brush passes them together.
+
+
+def set_helix(D):
+    """The wound lock: centreline radius D/2 + half the lock's thickness, pitch one section width (a spiral wrap)."""
+    R = D / 2 + LOCK_THICK_MM / 2
+    c = SECTION_MM / (2 * math.pi)
+    return R, R / (R * R + c * c), c / (R * R + c * c)
+
+
+def stage_sdf(head):
+    import loose_hang as LH
+    import mannequin as MQ
+    surf = SF.Surface(SF.load_head(head))
+    body = MQ.body_table()
+    return HR.body_field(lambda Q: (surf.depth(Q) > 0) | LH.body_inside(body, Q), (-0.85, -0.85, -2.2),
+                         (0.85, 0.9, 1.2), 4.0 * MM)
+
+
+def hang_case(R, sel, sdf, name, hairs_each, keys):
+    cfg = CASES[name]
+    Rc, kap, tau = set_helix(cfg['D'])
+    P = R['P'][sel] / MM
+    n = len(sel)
+    fr = CS.root_frames(dict(P=R['P'][sel], N=R['N'][sel], exit=R['exit'][sel]), None)
+    turn = 2 * math.pi * math.sqrt(Rc ** 2 + (SECTION_MM / 2 / math.pi) ** 2)
+    TR.SEG_MM = min(4.0, turn / CS.SEGS_PER_TURN)
+    TR.ITERS, TR.RAMP = CS.ITERS, CS.RAMP
+    Ls = np.full(n, LENGTH_MM)
+    if cfg['kind'] == 'set':
+        # sections round the head, each SECTION_MM of arc at the head's widest; the iron's direction alternates by
+        # section (Dyson: "Alternate curl direction for each section"); every section wound from the same height
+        th = np.arctan2(P[:, 0], -(P[:, 1] - SF.CENTRE[1] / MM))
+        sec = np.floor(th * 75.0 / SECTION_MM).astype(int)
+        hand = np.where(sec % 2 == 0, 1.0, -1.0)
+        phase = 2 * np.pi * PHASE_JITTER * (SC.unit_hash(keys, 22) - 0.5)
+        z_on = (SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)        # mm
+
+        def rest(s):
+            z = P[:, 2:3] - s                                           # the depth the hair reaches, hanging (mm)
+            grow = SF.sm(z_on, z_on - SET_EASE_TURNS * turn, z) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
+            return kap * grow, hand * tau, phase
+    elif cfg['kind'] == 'brushed':
+        phase0 = 2 * np.pi * PHASE_JITTER * (SC.unit_hash(keys, 22) - 0.5)
+        phase0 = phase0 + np.where(fr[:, 0, 0] < 0, np.pi, 0.0)     # (d1 to the same side for all: in step as seen from behind)
+        z_on = (SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
+
+        def rest(s):
+            z = P[:, 2:3] - s
+            grow = SF.sm(z_on, z_on - SET_EASE_TURNS * turn, z) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
+            wave = np.sin(2 * np.pi * (z_on - z) / turn + phase0[:, None])
+            return kap * grow * wave, np.zeros(n), np.zeros(n)
+    else:
+        hand = np.where(SC.unit_hash(keys, 21) < 0.5, -1.0, 1.0)
+        phase = 2 * np.pi * SC.unit_hash(keys, 22)
+
+        def rest(s):
+            grow = np.clip(s / CS.CURL_FROM_MM, 0, 1)
+            return kap * grow * grow * (3 - 2 * grow), hand * tau, phase
+    rad = np.full(n, math.sqrt(hairs_each * HR.HAIR_AREA_MM2 / (math.pi * CS.PACKING)))
+    t0 = time.time()
+    out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=CS.head_fn(sdf), rest=rest,
+                   log=lambda m: print('   ', m, file=sys.stderr))
+    rep = dict(out['report'], seconds=round(time.time() - t0, 1), seg_mm=round(TR.SEG_MM, 2), R_mm=Rc,
+               kappa=kap, tau=tau, turn_mm=turn, lock_radius_mm=float(rad[0]),
+               miller_helix_mm=round(1.5 * TR.EI_HAIR / TR.W_HAIR * kap * kap, 0))
+    return out['x'] * MM, rep
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('head'); ap.add_argument('out')
+    ap.add_argument('--cache', default=None)
+    ap.add_argument('--K', type=int, default=128)
+    ap.add_argument('--cases', default=','.join(CASES))
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    cache = a.cache or os.path.join(a.out, 'cache')
+    t0 = time.time()
+    hk = SC.arr_key(SF.load_head(a.head))
+    F = SC.cached(cache, 'scalp', (hk, SC.file_key(SF.__file__)), lambda: RP.stage_scalp(a.head))
+    R = SC.cached(cache, 'roots', (SC.arr_key(F['P'], F['density']), SC.fn_key(RP.stage_roots), RP.GUIDE_MM),
+                  lambda: RP.stage_roots(F))
+    sdf = SC.cached(cache, 'sdf_long', (hk, SC.fn_key(stage_sdf)), lambda: stage_sdf(a.head))
+    pat = RP.PATTERNS['straight']
+    code = [SC.fn_key(f) for f in (RP.growth, RP.comb, RP.chart, RP.frame, RP.to3d, RP.part_x, RP._noise, RP.stage_walk)]
+    Xd = SC.cached(cache, 'walk_straight', (SC.arr_key(R['P']), repr(pat), code), lambda: RP.stage_walk(a.head, R, pat))
+    K = a.K
+    sel, _ = SC.cached(cache, 'guides', (SC.arr_key(Xd), K, SC.fn_key(CS.pick_guides), SC.fn_key(RP.graph)),
+                       lambda: CS.pick_guides(R, Xd, K))
+    keys = SC.point_keys(R['P'])
+    hpg = RP.HAIRS / len(R['P'])
+    tr_key = SC.file_key(TR.__file__)
+    res = {}
+    for name in a.cases.split(','):
+        key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
+               SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS)
+        X, rep = SC.cached(cache, 'hang_%s_K%d' % (name, K), key,
+                           lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel]), keep=3)
+        res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
+        np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
+                            lock_radius=rep['lock_radius_mm'])
+        print(name, json.dumps(res[name]['rep'], default=str), file=sys.stderr)
+    json.dump(dict(cases=res, stages=SC.report(), seconds=round(time.time() - t0, 1), K=K, roots=len(R['P'])),
+              open(os.path.join(a.out, 'solve.json'), 'w'), indent=1, default=str)
+
+
+if __name__ == '__main__':
+    main()
