@@ -282,6 +282,47 @@ pub fn fat_pad(theta: f64, pr: &Pr) -> f64 {
 pub struct Cols {
     pub th: Vec<f64>, pub rho0: Vec<f64>, pub wu: Vec<f64>, pub tip: Vec<f64>, pub nasal: Vec<f64>, pub show: Vec<f64>,
     pub rf: Vec<f64>, pub hol: Vec<f64>, pub rim: Vec<f64>, pub zc: Vec<f64>, pub a_en: f64, pub a_ex: f64,
+    pub zc0: Vec<f64>, pub za: f64,      // (the seat's plane before the nasal blend, and the corner's anchor depth: eye_region's zc0 and zA)
+}
+
+pub const STRING_ROUND: f64 = 2.0; // mm (E): the round of the string seat's V at the canthus itself
+pub const STRING_RELEASE: f64 = 0.15; // per mm (E): how fast the seat sinks under the ball past the band's tangent point
+
+/// eye_region.string_seat (seatString=1, EXPERIMENTAL): the inner corner's seat as a taut band from the canthal anchor
+/// (z_a) tangent to each row's own height on the ball, `a[i]` mm along the ball from the wet line. Returns (zc, slopes)
+pub fn string_seat(th: &[f64], rho0: &[f64], a_en: f64, r: f64, z_a: f64, zc0: &[f64], a: &[f64]) -> (Vec<f64>, [f64; 2]) {
+    let n = th.len();
+    let ie = argmin(&th.iter().map(|&t| angd(t, a_en)).collect::<Vec<_>>());
+    let wp: Vec<[f64; 2]> = (0..n).map(|i| { let t = rad(th[i]); [rho0[i] * t.cos(), rho0[i] * t.sin()] }).collect();
+    let seg: Vec<f64> = (0..n).map(|i| { let j = (i + 1) % n; (wp[j][0] - wp[i][0]).hypot(wp[j][1] - wp[i][1]) }).collect();
+    let mut fw = vec![0.0; n];
+    let mut acc = 0.0;
+    for k in 0..n { acc += seg[(k + ie) % n]; fw[k] = acc; }
+    let tot = fw[n - 1];
+    let mut arc = vec![0.0; n];
+    for k in 0..n - 1 { arc[(ie + 1 + k) % n] = fw[k]; }
+    let side: Vec<bool> = arc.iter().map(|&v| v <= tot - v).collect();
+    let u: Vec<f64> = arc.iter().map(|&v| v.min(tot - v)).collect();
+    let zb: Vec<f64> = (0..n).map(|i| r * clip((r * (rho0[i] / r).min(1.0).asin() + a[i]) / r, 0.0, PI).cos()).collect();
+    let ok: Vec<bool> = (0..n).map(|i| rho0[i] < r && u[i] > 0.5 && u[i] < 0.25 * tot).collect();
+    let mut zc = zc0.to_vec();
+    let mut ms = [0.0; 2];
+    for (si, sd) in [true, false].into_iter().enumerate() {
+        let mut jt = usize::MAX;
+        let mut m = f64::NEG_INFINITY;
+        for i in 0..n { if ok[i] && side[i] == sd { let q = (zb[i] - z_a) / u[i].max(1e-6); if q > m { m = q; jt = i; } } }
+        if jt == usize::MAX { continue; }
+        let ut = u[jt];
+        ms[si] = m;
+        for i in 0..n {
+            if side[i] != sd { continue; }
+            let line = z_a + m * (u[i].hypot(STRING_ROUND) - STRING_ROUND);
+            let rel = zb[i] - STRING_RELEASE * (u[i] - ut).powi(2);
+            let v = if u[i] <= ut { line } else { line.min(rel) };
+            zc[i] = zc[i].max(v);
+        }
+    }
+    (zc, ms)
 }
 
 pub fn columns(pr: &Pr, r: f64, cornea: f64) -> Cols {
@@ -314,11 +355,19 @@ pub fn columns(pr: &Pr, r: f64, cornea: f64) -> Cols {
         c.show.push((p(pr, "lidShowLo") + (p(pr, "lidShowUp") - p(pr, "lidShowLo")) * wu) * { let st = g(pr, "showTip", 0.1); st + (1.0 - st) * tip });
         c.rf.push((p(pr, "foldThick") * wu * sm(0.0, 15.0, d_ex) * sm(10.0, 45.0, d_en)).max(1e-3));
         c.hol.push((p(pr, "hollowLo") + (p(pr, "hollowUp") - p(pr, "hollowLo")) * wu) * (0.4 + 0.6 * tip));
-        c.zc.push(-r + (lacus + r) * nasal);
+        // (seatBlend, EXPERIMENTAL: the plane starts where the lid's band ends on the ball, not at the ball's back)
+        let zc0 = if g(pr, "seatBlend", 0.0) > 0.0 {
+            let s_far = r * (rho0[i] / r).min(1.0).asin() + c.show[i] + 2.0 * MARGIN;
+            (r + LACUS_ROUND) * (s_far / r).min(0.5 * PI).cos() - LACUS_ROUND
+        } else { -r };
+        c.zc0.push(zc0);
+        c.zc.push(zc0 + (lacus - zc0) * nasal);
         c.wu.push(wu);
         c.tip.push(tip);
         c.nasal.push(nasal);
     }
+    if g(pr, "seatString", 0.0) > 0.0 { c.zc = string_seat(&th, &rho0, a_en, r, lacus, &c.zc0, &vec![0.0; NTH]).0; }
+    c.za = lacus;
     c.th = th;
     c.rho0 = rho0;
     c.rim = rim;
@@ -470,9 +519,16 @@ pub fn armature(inp: &Input) -> Armature {
     let o: Vec<V3> = (0..NTH).map(|i| add(c, mul(er[i], rho_e[i]))).collect();
     let zn = zface(&h1, &o, 200.0, c[2]);
     let nose_bone_back = cornea - (zn[NTH / 2] - p(pr, "tisNose"));
+    let mut string_ms: Option<[f64; 2]> = None;
     if g(pr, "crestFixed", 0.0) > 0.0 {
-        let base = zn[NTH / 2] - p(pr, "tisNose") - g(pr, "lacusBack", LACUS_BEHIND_CREST) + r;
-        for i in 0..NTH { cols.zc[i] = -r + base * cols.nasal[i]; }
+        let za = zn[NTH / 2] - p(pr, "tisNose") - g(pr, "lacusBack", LACUS_BEHIND_CREST);
+        for i in 0..NTH { cols.zc[i] = cols.zc0[i] + (za - cols.zc0[i]) * cols.nasal[i]; }
+        cols.za = za;
+        if g(pr, "seatString", 0.0) > 0.0 {
+            let (zs, ms) = string_seat(&cols.th, &cols.rho0, cols.a_en, r, za, &cols.zc0, &vec![0.0; NTH]);
+            cols.zc = zs;
+            string_ms = Some(ms);
+        }
     }
     let mut dz: Vec<f64> = (0..NTH).map(|i| zt0[i] - zn[i]).collect();
     dz = ring_gauss(&dz, 6, 3.0);
@@ -515,6 +571,7 @@ pub fn armature(inp: &Input) -> Armature {
         q[2] += per(&dz, tv) * wo;
     }
     let mut info = BTreeMap::new();
+    if let Some(ms) = string_ms { info.insert("string_seat_slope_0".into(), ms[0]); info.insert("string_seat_slope_1".into(), ms[1]); }
     info.insert("rim_move_ear".into(), dz[0]);
     info.insert("rim_move_up".into(), dz[NTH / 4]);
     info.insert("rim_move_nose".into(), dz[NTH / 2]);
@@ -549,17 +606,18 @@ pub fn armature(inp: &Input) -> Armature {
         let tot = fw[NTH - 1];
         for a in arc.iter_mut() { *a = a.min(tot - *a); }
         let rm = 0.5 * m;
+        let lb = g(pr, "lacBlend", 0.75);
         let rnd: Vec<(f64, f64)> = [-60.0f64, -30.0, 0.0, 30.0, 60.0, 90.0].iter().map(|&q| { let q = rad(q); (rm * (1.0 - q.cos()), rm + rm * q.sin()) }).collect();
         for (kq, (row, &(ar, hr))) in rows.iter_mut().zip(rnd.iter()).enumerate() {
             for i in 0..NTH {
-                let lac = sm(LAC_LEN + 0.75, LAC_LEN - 0.75, arc[i]);
-                let pap = PAPILLA_H * (-((arc[i] - LAC_LEN) / PAPILLA_R).powi(2)).exp();
+                let lac = sm(LAC_LEN + lb, LAC_LEN - lb, arc[i]);
+                let pap = g(pr, "papillaH", PAPILLA_H) * (-((arc[i] - LAC_LEN) / PAPILLA_R).powi(2)).exp();
                 row.0[i] = row.0[i] * (1.0 - lac) + ar * lac;
                 row.1[i] = (row.1[i] * (1.0 - lac) + hr * lac).max(FILM) + pap * (-(kq as f64 / 2.0).powi(2)).exp();
             }
         }
         for i in 0..NTH {
-            let lac = sm(LAC_LEN + 0.75, LAC_LEN - 0.75, arc[i]);
+            let lac = sm(LAC_LEN + lb, LAC_LEN - lb, arc[i]);
             a0[i] = lip * (1.0 - lac) + rm * lac;
             a1[i] = a1[i].max(a0[i] + 0.2);
         }
@@ -570,9 +628,12 @@ pub fn armature(inp: &Input) -> Armature {
         rows.push((a, h));
     }
     let mut g0: Vec<V3> = Vec::with_capacity(rows.len() * NTH);
+    let string = g(pr, "seatString", 0.0) > 0.0;
     for (a, h) in &rows {
+        // (with the string seat every row is a band of its own, with its own tangent to the ball)
+        let zrow = if string { string_seat(&cols.th, &cols.rho0, cols.a_en, r, cols.za, &cols.zc0, &a.iter().map(|&v| v.max(0.0)).collect::<Vec<_>>()).0 } else { cols.zc.clone() };
         for i in 0..NTH {
-            let (ro, z, nr, nz) = surf(a[i], cols.rho0[i], cols.zc[i], r);
+            let (ro, z, nr, nz) = surf(a[i], cols.rho0[i], zrow[i], r);
             let onball = (ro.hypot(z) - r).abs() < 1e-6;
             let h2 = h[i] + if onball { bump.at_col(er[i], ro, z) } else { 0.0 };
             g0.push(add(add(c, mul(er[i], ro + h2 * nr)), mul(EZ, z + h2 * nz)));
@@ -610,7 +671,9 @@ pub fn armature(inp: &Input) -> Armature {
         zface(&hin, &o, 200.0, c[2])
     }).collect();
     let zlacus: Vec<f64> = cols.zc.iter().map(|&z| c[2] + z).collect();
-    let zfloor: Vec<f64> = cols.zc.iter().map(|&z| c[2] + z + tl).collect();
+    // (the skin's floor is the corner's own seat and no higher: with the string seat the lids' line rises away from the corner)
+    let zce = cols.zc[argmin(&cols.th.iter().map(|&t| angd(t, cols.a_en)).collect::<Vec<_>>())];
+    let zfloor: Vec<f64> = cols.zc.iter().map(|&z| c[2] + z.min(zce) + tl).collect();
     Armature { v, cols, rho_e, wb, zr, mrim, trim, er, g0, kr: kr_m, car, zlacus, zfloor, tl, cornea, bump_cb: bump.cb, bump_cba: bump.cba, axc: bump.ax, zraw, zin, rgr, info }
 }
 
@@ -1076,7 +1139,7 @@ impl Armature {
     fn from_bag(b: &Bag) -> Option<Armature> {
         let gv = |n: &str| b.get(n).cloned();
         let cn = gv("corners")?;
-        let cols = Cols { th: gv("th")?, rho0: gv("rho0")?, wu: gv("wu")?, tip: gv("tip")?, nasal: gv("nasal")?, show: gv("show")?, rf: gv("rf")?, hol: gv("hol")?, rim: gv("rim")?, zc: gv("zc")?, a_en: cn[0], a_ex: cn[1] };
+        let cols = Cols { th: gv("th")?, rho0: gv("rho0")?, wu: gv("wu")?, tip: gv("tip")?, nasal: gv("nasal")?, show: gv("show")?, rf: gv("rf")?, hol: gv("hol")?, rim: gv("rim")?, zc: gv("zc")?, a_en: cn[0], a_ex: cn[1], ..Default::default() };
         let car = gv("car").map(|v| Caruncle { c: [v[0], v[1], v[2]], e: [v[3], v[4], v[5]], v: [v[6], v[7], v[8]], ax: [v[9], v[10], v[11]], span: v[12], gap: v[13] });
         let (ik, iv) = b.iter().find(|(k, _)| k.starts_with("info:"))?;
         let info = ik[5..].split(',').filter(|s| !s.is_empty()).map(String::from).zip(iv.iter().copied()).collect();
