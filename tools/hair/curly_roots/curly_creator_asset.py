@@ -67,9 +67,20 @@ def main():
               hairs_per_strand=round(hps, 2), ao=b64(np.round(np.clip(dsh, 0, 1) * 255), 'u1'), ids=b64(ids, 'u1'),
               light=b64(np.round(np.clip(occ, 0, 1) * 255), 'u1'), light_order='key,rim,fill,ambient',
               out=b64(np.round(outv * 127), 'i1'), iso=b64(np.round(np.clip(iso, 0, 1) * 255), 'u1'),
-              tier=b64(np.zeros(len(keep), 'u1'), 'u1'), nocover=b64(np.ones(len(keep), 'u1'), 'u1'))
+              tier=b64(np.zeros(len(keep), 'u1'), 'u1'))
+    if '--cover' not in a:              # Blender-like: no coverage layer (--cover keeps the page's fill under the strands)
+        st['nocover'] = b64(np.ones(len(keep), 'u1'), 'u1')
     look = {k: v for k, v in (src.get('look') or {}).items() if k not in ('dye', 'shell_hair', 'cap_streak', 'cap_band')}
     look.update(cast_shadow=True, depth_dark=True)
+    # The render's ropes (John 2026-12-19 on the first page: "fix the ropy locks", "its a render problem"). The wavy
+    # asset's look tones whole locks and clumps strongly (lock_tone 0.3, clump_tone 0.12, strand_tone 0.18) and draws
+    # each strand as a full-width ribbon, so every rod's lock reads as a separate cord. The low ponytail measured the
+    # same fault against its Blender render (lock-scale contrast 4.5x Blender's) and settled on lock 0.12, clump 0.06,
+    # strand 0.1 with true-width (subpixel) hairs (pony_creator_asset.py defaults; docs/hair/low-ponytail.md). The
+    # accepted look here is a Blender clay render with no tone per lock at all, so those calibrated values are used.
+    look.update(lock_tone=0.12, clump_tone=0.06, strand_tone=0.1, subpixel=True)
+    if '--look' in a:
+        look.update(json.loads(a[a.index('--look') + 1]))
     rep = dict(lods=[], guides=int(len(R0)), cap=src['cap'], strands=st, look=look,
                source=dict(children=os.path.abspath(cpath), fibres=os.path.abspath(fpath), cap_and_look=os.path.abspath(spath)))
     json.dump(rep, open(out, 'w'))
