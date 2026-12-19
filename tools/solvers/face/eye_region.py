@@ -96,6 +96,7 @@ CAR_STAND = 1.5            # mm, the caruncle stands this far out of the lacus (
 CAR_SHARE = 0.6            # the caruncle takes this share of the lacus's length from the corner (3 mm broad beside a plica of 2: Nature Eye 2009; PMC3566239)
 CAR_HALF = 12.0            # degrees round the ring either side of the inner corner: 5 mm high (Nature Eye 2009, doi 10.1038/eye.2008.316) at the corner's 12 mm radius is 2 x 12 degrees
 PLICA_FOLD, PLICA_W, PLICA_HALF = 0.15, 2.0, 15.0      # mm high, mm wide on the ball (2 to 4 mm, PMC3566239), degrees either side of the corner (E: it runs from the upper to the lower fornix)
+PLICA_STAND, PLICA_POCKET = 0.4, 2.0      # EXPERIMENTAL (plicaEdge=1): the fold's free edge stands this far off the ball (no measured thickness read); the pocket under it, mm (about 2 mm, Wolff)
 LAC_LEN = 5.0              # mm, the margin's lacrimal part: from the medial angle to the papilla (about 5 mm; the medial 1/6 of a 30 mm margin)
 PAPILLA_H, PAPILLA_R = 0.25, 0.5      # mm (E): the papilla's height and radius; the punctum on it is 0.41 to 0.50 mm across (AS-OCT, 147 eyes, PMC4454766), no height was found
 SAC_FROM, SAC_TO, SAC_OFF = 80.0, 125.0, 0.1      # degrees off the eye's axis, mm off the ball (E): the fornix starts past the corners' wet points (about 72 degrees) so it never shows inside the opening
@@ -333,8 +334,22 @@ def build(geo, side, pr, mesh='nt', cache=None):
         for f_ in np.linspace(0, 1, SLEEVE_ROWS + 1)[1:]:
             L = f_ * Lend; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r)
             h_ = FILM * (1 - sm(0.0, MENISCUS, L)) - SLEEVE_TUCK * sm(MENISCUS, Lend, L)      # (the tear meniscus: from the margin's back edge down onto the ball, then just under it)
+            wq = 0.0
+            if pr.get('plicaEdge', 0) > 0:
+                # EXPERIMENTAL. The plica is a fold with a free crescent edge and a pocket under it, about 2 mm deep
+                # (Wolff's Anatomy of the Eye and Orbit, as quoted in en.wikipedia.org/wiki/Plica_semilunaris_of_conjunctiva);
+                # the eyeball passes behind the edge (John 2026-12-18, with a photo: "there is a hole that joins the
+                # socket"). The sheet was laid from the caruncle straight onto the ball and tucked into it, one skin with
+                # the white. Here its last rows at the inner corner are the fold: up to a crest PLICA_STAND off the ball,
+                # round the free edge, and back under itself PLICA_POCKET toward the corner on the ball
+                wq = sm(0.0, 0.3, pw); Lc = MENISCUS + off + PLICA_W * pw; st = PLICA_STAND * pw; kk = int(round(f_ * SLEEVE_ROWS))
+                if kk <= SLEEVE_ROWS - 3: Ln = Lc * kk / (SLEEVE_ROWS - 3); hx = FILM * (1 - sm(0.0, MENISCUS, Ln)) + st * sm(Lc - np.maximum(PLICA_POCKET * pw, 1e-3), Lc, Ln)
+                elif kk == SLEEVE_ROWS - 2: Ln = Lc + 0.5 * st; hx = 0.5 * st
+                elif kk == SLEEVE_ROWS - 1: Ln = Lc + 0.0 * st; hx = 0.02 + 0 * st
+                else: Ln = Lc - PLICA_POCKET * pw; hx = -SLEEVE_TUCK + 0 * st
+                L = L * (1 - wq) + Ln * wq; ro_, z_, nr_, nz_ = surf(-L, rho0, zc, r); h_ = h_ * (1 - wq) + hx * wq
             t_ = np.clip(L / np.maximum(off, 1e-6), 0, 1) * (off > 0.3); h_ = h_ + swell * CAR_STAND * cw * np.sin(np.pi * t_) ** 0.7 * (off > 0.3)      # (the caruncle: the lacus's floor swelling between the lids' wet rows and the ball)
-            q_ = L - off - 0.5 * PLICA_W; h_ = h_ + PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
+            q_ = L - off - 0.5 * PLICA_W; h_ = h_ + (1 - wq) * PLICA_FOLD * pw * np.exp(-(q_ / np.where(q_ < 0, 0.6, 0.35)) ** 2)      # (the plica: a fold of the sheet on the ball, its steep side toward the cornea)
             bmp = bump(np.degrees(np.arctan2(ro_, z_))) * (np.abs(np.hypot(ro_, z_) - r) < 1e-6)
             Pq = c + (ro_ + (h_ + bmp) * nr_)[:, None] * er + (z_ + (h_ + bmp) * nz_)[:, None] * ez + dW * (1 - sm(0.0, 1.0, L))[:, None]
             rows_.append(Pq)
