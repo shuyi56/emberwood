@@ -786,3 +786,15 @@ Places the nasolabial fold (nose-wing crease top to the modiolus), the modiolus 
 measures each: crease along it, step across it (cheek side forward of the lip side), and the angle at the modiolus.
 `python3 tools/gauges/face/perioral_lines.py OUT.png GEO.json [GEO2 ...]`. Known limit: the relief is read on the front
 depth map, so near the jaw's steep side the step reads high and the crease is hidden.
+
+### Ringlet field: `hair/ringlet_field.py`
+
+**What it reads.** The local helix each lock traces below the jaw: radius k/(k^2+t^2), pitch 2*pi*t/(k^2+t^2) and
+handedness (the sign of the torsion t), from curvature k and torsion t smoothed over 12 mm (do Carmo 1.5; the fibre
+helix of Bertails et al. 2006, "Super-helices"). A steady torsion of one sign is a ringlet; torsion that flips each
+half-wave is a 3D wave with perversions (McMillen and Goriely 2002, "Tendril perversion in intrinsically curved rods").
+
+**Run.** `python3 tools/gauges/hair/ringlet_field.py GROOM.npz OUT.png [--locks 1,2] [--json OUT.json]`, seconds.
+
+**Checked.** On a built helix (frame_finish --ringlets, radius 12.7 mm less the shake, pitch 103 mm) it reads radius
+12.1 mm and pitch 102.2 mm, steady handedness 1.0.

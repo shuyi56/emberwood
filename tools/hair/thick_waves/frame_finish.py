@@ -36,6 +36,7 @@ RAMP_MM = 40.0                         # DRAFT: the ribbon gathers over 40 mm be
 RIBBON = 0.85                          # DRAFT: share of the offset pulled in (1 = every lock on the centreline)
 CURL_MM = 52.0                         # half the wave's length (blonde.LAMBDA_MM 103): the last half-wave
 CURL_DEG = 110.0                       # DRAFT: how far the end turns in (a smooth bend, not a full ringlet)
+OWN_CURL = False                       # --own-curl: each end follows its own bend (set in main)
 DECLUMP_SCALE = 1.8                    # DRAFT: a negative --ribbon spreads the offsets by this much (brushed out)
 POINT_MM = 35.0                        # DRAFT: the point cut's depth at the ribbon's edges
 
@@ -102,6 +103,14 @@ def finish(X, sel, ribbon=RIBBON, curl_deg=CURL_DEG, point_mm=POINT_MM):
         d = np.diff(G[i], axis=0)
         down = d[-1] / np.linalg.norm(d[-1])
         axis = np.cross(down, inward)
+        if OWN_CURL:
+            # the end keeps turning the way the strand already bends there (the end is wound first and tightest on
+            # the iron, so it carries on its own curve, not a shared turn): the binormal of its last wave
+            k0 = int(np.searchsorted(s, s0)) - 1
+            lo = max(k0 - int(CURL_MM * MM / np.mean(np.linalg.norm(d, axis=1))), 1)
+            b = np.cross(d[lo:k0 - 1], d[lo + 1:k0]).sum(0) if k0 - 1 > lo else np.zeros(3)
+            if np.linalg.norm(b) > 1e-12:
+                axis = b
         sm = 0.5 * (s[1:] + s[:-1])
         a = np.radians(curl_deg) * np.clip((sm - s0) / (CURL_MM * MM), 0, 1) ** 1.5
         for k in np.where(a > 0)[0]:
@@ -188,6 +197,57 @@ def ringlets(X, sel, seed=3, r_mm=RING_R_MM, pitch_mm=RING_PITCH_MM):
     return X, rep
 
 
+# End hold (John 2026-12-19, the declumped frame lock: "small break at the end there"). The declump spreads every offset
+# by DECLUMP_SCALE, also where the settled ends had already fanned (p90 20 -> 30 mm), so below about 200 mm under the jaw
+# a few strands left the lock (max 63 mm off its centre at -220 against p90 35). The ends of a set section stay
+# together: they are wound first and set tightest (Sam Villa, spiral and barrel curls). So below END_HOLD_FROM_MM each
+# strand's offset from its lock's centre is softly capped at the lock's own p90 spread in the body above; strands inside
+# the cap do not move.
+END_HOLD_PCT = 90          # DRAFT: the cap, the body's spread percentile (95 with SOFT 0 made a straight edge: b3)
+END_HOLD_FROM_MM = 180.0    # DRAFT: under the jaw, where the measured spread starts to grow (b_declump, -190 -> -220)
+END_HOLD_SOFT = 0.3         # DRAFT: share of the excess over the cap that is kept (0 flattened the wave at the cap: b3)
+
+
+def end_hold(X, sel):
+    X = X.copy()
+    F = X[sel]
+    n, m, _ = F.shape
+    j0 = np.array([int(np.argmax(f[:, 2] < JAW_Z)) for f in F])
+    T = m - j0.min()
+    C = np.full((T, 3), np.nan)
+    for t in range(T):
+        pts = [F[i, j0[i] + t] for i in range(n) if j0[i] + t < m]
+        if len(pts) >= 3:
+            C[t] = np.mean(pts, 0)
+    zc = JAW_Z - END_HOLD_FROM_MM * MM
+    body = [np.linalg.norm((F[i, j0[i] + t] - C[t])[:2]) for i in range(n) for t in range(T)
+            if j0[i] + t < m and JAW_Z - 40 * MM > F[i, j0[i] + t, 2] > zc]
+    cap = np.percentile(body, END_HOLD_PCT)
+    G = F.copy(); moved = 0
+    for i in range(n):
+        hit = False
+        for t in range(m - j0[i]):
+            j = j0[i] + t
+            if F[i, j, 2] > zc or np.isnan(C[t, 0]):
+                continue
+            o = F[i, j] - C[t]; r = np.linalg.norm(o[:2])
+            ramp = min(1.0, (zc - F[i, j, 2]) / (40 * MM))
+            if r > cap:
+                rr = cap + END_HOLD_SOFT * (r - cap)
+                o[:2] *= 1 - ramp * (1 - rr / r); hit = True
+            G[i, j] = C[t] + o
+        if hit:
+            moved += 1
+            d = np.diff(G[i], axis=0)
+            L0 = np.linalg.norm(np.diff(F[i], axis=0), axis=1)
+            d = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12) * L0[:, None]
+            G[i] = G[i, 0] + np.concatenate([[np.zeros(3)], np.cumsum(d, 0)])
+        else:
+            G[i] = F[i]
+    X[sel] = G
+    return X, dict(cap_mm=round(float(cap / MM), 1), strands_moved=int(moved), of=int(n))
+
+
 def ribbon_width(X, sel, z):
     """p10-p90 spread (mm) of the locks across the ribbon at height z."""
     out = []
@@ -209,9 +269,13 @@ def main():
     ap.add_argument('--curl', type=float, default=CURL_DEG)
     ap.add_argument('--point', type=float, default=POINT_MM)
     ap.add_argument('--ringlets', action='store_true')
+    ap.add_argument('--own-curl', action='store_true')
+    ap.add_argument('--end-hold', action='store_true')
     ap.add_argument('--ring-r', type=float, default=RING_R_MM)
     ap.add_argument('--pitch', type=float, default=RING_PITCH_MM)
     a = ap.parse_args()
+    global OWN_CURL
+    OWN_CURL = a.own_curl
     d = dict(np.load(a.settle))
     lock = np.load(a.groom)['lock']
     X = d['X']
@@ -223,6 +287,8 @@ def main():
             X, r = ringlets(X, sel, r_mm=a.ring_r, pitch_mm=a.pitch)
         else:
             X, r = finish(X, sel, a.ribbon, a.curl, a.point)
+        if a.end_hold:
+            X, r['end_hold'] = end_hold(X, sel)
         r['ribbon_p90_mm_at_100_300_500_below_jaw'] = [before, [ribbon_width(X, sel, JAW_Z - h * MM) for h in (100, 300, 500)]]
         rep[k] = r
     d['X'] = X
