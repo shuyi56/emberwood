@@ -78,6 +78,8 @@ enum V2Kind {
     Fibre { k: u32, tp: f64, h: f64, p: V3, wl: V3, vis: bool, wi2: V3, pdf2: f64, l3: V3 },
 }
 
+static V2STAT: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+
 enum Hit {
     Tri(u32, f64, f64),
     Seg(u32),
@@ -336,6 +338,10 @@ impl Scene {
             },
         };
         let v2 = Vertex2 { wi: d, pdf1: pdf, r, kind };
+        if std::env::var_os("HAIR_RT_V2STAT").is_some() {
+            let code = match v2.kind { V2Kind::Dead => 0.0, V2Kind::Sky(_) => -1.0, V2Kind::Tri { .. } => -2.0, V2Kind::Fibre { .. } => r };
+            V2STAT.lock().unwrap().push(code as f32);
+        }
         let ind = (f / pdf).mul(self.v2_out(&v2.kind, -d));
         let ind = if ind.x.is_finite() && ind.y.is_finite() && ind.z.is_finite() { ind } else { zero };
         (direct, ind, v2)
@@ -367,8 +373,9 @@ impl Scene {
     /// the reconnection shift: the bounced light at fibre i, tpar (same h, wo) carried by a path that leaves toward
     /// the base path's second vertex and then follows the base path unchanged. Returns None where the shift fails
     /// (the vertex is hidden, behind a surface, or the Jacobian is extreme): that pair is then left out of the solve.
-    fn shift_reconnect(&self, i: u32, tpar: f64, h: f64, wo: V3, v2: &Vertex2) -> Option<V3> {
+    fn shift_reconnect(&self, i: u32, tpar: f64, h: f64, wo: V3, off: V3, v2: &Vertex2) -> Option<V3> {
         let (axis, x, y, z, hr) = self.fibre(i, tpar, h, wo);
+        let axis = axis + off;
         let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
         let wol = loc(wo);
         let zero = v3(0.0, 0.0, 0.0);
@@ -572,6 +579,8 @@ fn main() {
     let seed = js["seed"].as_u64().unwrap_or(1);
     let t0 = std::time::Instant::now();
     let grad = js["gradient"].as_bool().unwrap_or(false);
+    // the shift step in mm for the small-shift gradient (0: shift a whole edge)
+    let delta = js["shift_mm"].as_f64().unwrap_or(0.0);
     let records = js["records"].as_bool().unwrap_or(false) || grad;
     let rows: Vec<(Vec<f32>, Vec<f32>, Vec<u8>)> = (0..h)
         .into_par_iter()
@@ -608,14 +617,44 @@ fn main() {
                                     // shift along the strand by one node, and to the neighbour strand across the lock
                                     // (same s): both reconnect to the base path's second vertex
                                     let ds = 1.0 / (n - 1.0);
-                                    let (s2, t2) = sc.at(st, (sp + ds).min(1.0));
-                                    let a1 = if sp + ds <= 1.0 { sc.shift_reconnect(s2, t2, hh, wo, &v2) } else { None };
                                     let nb = if sc.nbr.is_empty() { u32::MAX } else { sc.nbr[st as usize] };
-                                    let a2 = if nb != u32::MAX {
-                                        let (s3, t3) = sc.at(nb, sp);
-                                        sc.shift_reconnect(s3, t3, hh, wo, &v2)
+                                    let zero = v3(0.0, 0.0, 0.0);
+                                    let (a1, a2) = if delta > 0.0 {
+                                        // small-shift derivative: move the point delta (well under the first bounce),
+                                        // reconnect, and scale the difference to the edge length (node spacing along,
+                                        // the distance to the neighbour strand across)
+                                        let (p0, ..) = sc.fibre(si, tpar, hh, wo);
+                                        let (sn, tn) = sc.at(st, (sp + ds).min(1.0));
+                                        let along = sc.fibre(sn, tn, hh, wo).0 - p0;
+                                        let a1 = if sp + ds <= 1.0 && along.len() > 1e-9 {
+                                            let k = along.len() / delta;
+                                            sc.shift_reconnect(si, tpar, hh, wo, along.norm() * delta, &v2).map(|v| il + (v - il) * k)
+                                        } else {
+                                            None
+                                        };
+                                        let a2 = if nb != u32::MAX {
+                                            let (s3, t3) = sc.at(nb, sp);
+                                            let across = sc.fibre(s3, t3, hh, wo).0 - p0;
+                                            if across.len() > 1e-9 {
+                                                let k = across.len() / delta;
+                                                sc.shift_reconnect(si, tpar, hh, wo, across.norm() * delta, &v2).map(|v| il + (v - il) * k)
+                                            } else {
+                                                None
+                                            }
+                                        } else {
+                                            None
+                                        };
+                                        (a1, a2)
                                     } else {
-                                        None
+                                        let (s2, t2) = sc.at(st, (sp + ds).min(1.0));
+                                        let a1 = if sp + ds <= 1.0 { sc.shift_reconnect(s2, t2, hh, wo, zero, &v2) } else { None };
+                                        let a2 = if nb != u32::MAX {
+                                            let (s3, t3) = sc.at(nb, sp);
+                                            sc.shift_reconnect(s3, t3, hh, wo, zero, &v2)
+                                        } else {
+                                            None
+                                        };
+                                        (a1, a2)
                                     };
                                     let i1 = a1.unwrap_or(il);
                                     let i2 = a2.unwrap_or(il);
@@ -694,4 +733,9 @@ fn main() {
     }
     std::fs::write(format!("{}.json", out), format!("{{\"w\": {}, \"h\": {}, \"spp\": {}, \"seconds\": {:.2}}}", w, h, spp, secs)).unwrap();
     eprintln!("rendered {}x{} at {} spp in {:.1} s", w, h, spp, secs);
+    if std::env::var_os("HAIR_RT_V2STAT").is_some() {
+        let v = V2STAT.lock().unwrap();
+        let b: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        std::fs::write(format!("{}.v2stat.f32", out), b).unwrap();
+    }
 }

@@ -47,7 +47,7 @@ def lab(rgb):
     return np.stack([116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)], -1)
 
 
-def denoise(out, tag, w, h, spp, guide, modes):
+def denoise(out, tag, w, h, spp, guide, modes, grad=None):
     rec = np.fromfile(os.path.join(out, tag + '.rec'), dtype=np.dtype([('px', '<u4'), ('st', '<u4'), ('s', '<f4'), ('c', '<f4', 3)]))
     direct = np.fromfile(os.path.join(out, tag + '.direct.f32'), np.float32).reshape(-1, 3).astype(float)
     t = time.time()
@@ -66,6 +66,18 @@ def denoise(out, tag, w, h, spp, guide, modes):
                 A[:, k, l] = v; A[:, l, k] = v
             for c in range(3):
                 B[:, k, c] = np.bincount(g, weights=a * Phi[:, k] * I[:, c], minlength=G)
+        if grad is not None:                    # reconnection-shift differences as extra rows (EXPERIMENTAL)
+            gst, gPhi, gI, gw = grad
+            ga = gain[gst] * gw
+            gg = guide[gst].astype(np.int64)
+            for k in range(modes):
+                for l in range(k, modes):
+                    v = np.bincount(gg, weights=ga * gain[gst] * gPhi[:, k] * gPhi[:, l], minlength=G)
+                    A[:, k, l] += v
+                    if l != k:
+                        A[:, l, k] += v
+                for c in range(3):
+                    B[:, k, c] += np.bincount(gg, weights=ga * gPhi[:, k] * gI[:, c], minlength=G)
         A += 1e-6 * np.eye(modes)[None] * np.maximum(A.trace(axis1=1, axis2=2), 1e-9)[:, None, None]
         coef = np.linalg.solve(A, B)                                           # (G, K, 3)
         Gs = np.einsum('nk,nkc->nc', Phi, coef[g])                            # the guide's curve at each sample
@@ -133,6 +145,8 @@ def main():
     ap.add_argument('--modes', type=int, default=12); ap.add_argument('--exposure', type=float, default=0.9)
     ap.add_argument('--box', default=None)
     ap.add_argument('--charts', action='store_true', help='group by hair_rt_charts.py groups, not by guide')
+    ap.add_argument('--shift-mm', type=float, default=0.0,
+                    help='EXPERIMENTAL small-shift step in mm (0: shift a whole edge); the difference is scaled to the edge')
     ap.add_argument('--gradient-spp', type=int, default=0, help='also the gradient-domain (Hodge-cut) denoiser at this spp')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -170,10 +184,26 @@ def main():
     if a.gradient_spp:
         nbr = np.fromfile(os.path.join(a.sdir, 'crv_nbr.u32'), np.uint32)
         jg = dict(js); jg['files'] = dict(js['files'], crv_nbr='crv_nbr.u32')
-        rep['gradient_seconds'] = round(render(a.sdir, a.out, jg, dict(tag='grad', spp=a.gradient_spp, seed=7, gradient=True)), 1)
+        rep['gradient_seconds'] = round(render(a.sdir, a.out, jg, dict(tag='grad', spp=a.gradient_spp, seed=7, gradient=True, shift_mm=a.shift_mm)), 1)
         Gd, rep['poisson_seconds'], rep['gradient_records'] = poisson_strands(a.out, 'grad', w, h, a.gradient_spp, len(guide), nbr)
         rep['poisson_seconds'] = round(rep['poisson_seconds'], 1)
         imgs.append(('gradient', Gd))
+        # the same differences as along-strand rows in the low-mode fit, weighted by their measured variance
+        dt = np.dtype([('px', '<u4'), ('st', '<u4'), ('s', '<f4'), ('ok', '<u4'), ('b', '<f4', 3), ('ds', '<f4', 3), ('dc', '<f4', 3)])
+        gr = np.fromfile(os.path.join(a.out, 'grad.rec'), dtype=dt)
+        m = ((gr['ok'] & 1) > 0) & np.isfinite(gr['ds']).all(1)
+        gst = gr['st'][m].astype(np.int64); s1 = gr['s'][m].astype(float)
+        cs0 = np.fromfile(os.path.join(a.sdir, js['files']['crv_start']), np.uint32).astype(float)
+        s2 = np.minimum(s1 + 1.0 / (cs0[gst + 1] - cs0[gst] - 1.0), 1.0)
+        K = np.arange(a.modes)
+        gPhi = np.cos(np.pi * np.outer(s2, K)) - np.cos(np.pi * np.outer(s1, K))
+        gI = gr['ds'][m].astype(float)
+        wv = float(gr['b'][m].astype(float).var() / max(gI.var(), 1e-12)) * a.gradient_spp / a.spp
+        rep['gradient_row_weight'] = round(wv, 3)
+        t = time.time()
+        DG, _, _ = denoise(a.out, 'noisy', w, h, a.spp, guide, a.modes, grad=(gst, gPhi, gI, np.full(len(gst), wv)))
+        rep['lowmode_plus_gradient_seconds'] = round(time.time() - t, 1)
+        imgs.append(('lowmode+gradient', DG))
     # regions: hair pixels (where the reference differs from the background) split by height thirds of the hair
     bg = np.median(R[:5, :5].reshape(-1, 3), 0)
     hair = np.abs(R - bg).sum(2) > 0.02
