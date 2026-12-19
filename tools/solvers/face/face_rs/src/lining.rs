@@ -34,10 +34,12 @@ pub const LINING_ABD: f64 = 9.5; // degrees (EXPERIMENTAL): the abduction at whi
 pub const SELF_GAP: f64 = 0.2; // mm: the least distance between the fold's two leaves. The bulbar conjunctiva with Tenon's layer is 0.19 to 0.57 mm (OCT, 48 people, Howlett, Vahdani and Rossiter 2014, J Curr Glaucoma Pract 8:63); the low end, as the plica has no Tenon's under it (E)
 pub const LINING_RMIN: f64 = 0.3; // mm, the tear meniscus's radius: no concave crease sharper (Wang, Palakuru and Aquavella 2008: height 0.27 to 0.34 mm)
 pub const LINING_ITERS: usize = 1500;
+pub const TUCK_FADE: f64 = 0.15; // mm (E): the height off the ball by which the drawn sheet is its own again (the margin's FILM)
 pub const GAUGE_DS: f64 = 0.05; // mm: the arc step the crease radius is read at, six to a 0.3 mm radius
 pub const LINING_TOL: f64 = 2e-6; // mm per iteration
 // the constraints' weights (E: only their ratios matter; contacts and the radius far above stretch, bending light)
 pub const W_STRETCH: f64 = 1.0;
+pub const W_SHEAR: f64 = 0.0; // (EXPERIMENTAL, off: tried at W_STRETCH / 3, the folds across columns stayed and the solve stopped settling)
 // bending against stretch from thin-plate theory (Timoshenko and Woinowsky-Krieger, Theory of Plates and Shells, ch. 1):
 // per edge of length h along a column, stretch costs (E t / 2h) dl^2 and bending (D / 2h^3) |lap|^2 with
 // D = E t^3 / 12(1 - nu^2), so w_bend / w_stretch = t^2 / (12 (1 - nu^2) h^2). t = SELF_GAP (the sheet's thickness, Howlett
@@ -326,6 +328,24 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut kind: Vec<u8> = vec![];      // 0 stretch col, 1 stretch row, 2 bend col, 3 rmin col, 4 bend row, 5 contact, 6 tie to the ball
     for k in 0..nl - 1 { for i in 0..nt { cons.push(Con { p: vec![id(k, i), id(k + 1, i)], a: vec![-1.0, 1.0], w: W_STRETCH }); kind.push(0); } }
     for k in 1..nl - 1 { for i in 0..nt { cons.push(Con { p: vec![id(k, i), id(k, i + 1)], a: vec![-1.0, 1.0], w: W_STRETCH }); kind.push(1); } }
+    // shear: both diagonals of every quad (the sheet's in-plane shear stiffness; without it a column slid a row's length
+    // along its neighbour, 0.05 mm, and the thin quads between them flipped: 170 degree "folds" across the columns at the
+    // corner, measured). An isotropic sheet's shear modulus is E / 2(1 + nu), a third of E at nu = 0.5 (Fung 1993), so
+    // the diagonals take W_SHEAR = W_STRETCH / 3 (the lattice-to-continuum factor is not derived: EXPERIMENTAL)
+    let w_shear = g(pr, "liningShear", W_SHEAR);
+    let mut diag: Vec<(usize, f64)> = vec![];      // (the constraint's column edge, its rest length squared less that edge's)
+    if w_shear > 0.0 {
+        let xx = if rot_rest { &xr } else { &x0 };
+        for k in 0..nl - 1 { for i in 0..nt {
+            for (p0, p1) in [(id(k, i), id(k + 1, i + 1)), (id(k, i + 1), id(k + 1, i))] {
+                let d0 = norm(sub(xx[p1], xx[p0]));
+                let qc = id(k, i);
+                diag.push((qc, d0 * d0 - rest_col[qc] * rest_col[qc]));
+                cons.push(Con { p: vec![p0, p1], a: vec![-1.0, 1.0], w: w_shear }); kind.push(9);
+            }
+        } }
+    }
+    let diag_at: Vec<usize> = { let mut v = vec![usize::MAX; kind.len()]; let mut j = 0; for (ci, &kd) in kind.iter().enumerate() { if kd == 9 { v[ci] = j; j += 1; } } v };
     for k in 1..nl - 1 { for i in 0..nt {
         cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: wb[i] }); kind.push(2);
         cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: W_RMIN }); kind.push(3);
@@ -548,6 +568,14 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let rest = if kind[ci] == 0 { rest_col[cn.p[0]] + fr * extra_col[cn.p[0]] } else { rest_row[cn.p[0]] };
                     mul(d, rest / l)
                 }
+                9 => {
+                    // (the diagonal's rest: the laid diagonal with its column part lengthened by the slack as it ramps in)
+                    let (qc, base) = diag[diag_at[ci]];
+                    let rc = rest_col[qc] + fr * extra_col[qc];
+                    let rest = (base + rc * rc).max(1e-12).sqrt();
+                    let d = sub(pt(1), pt(0));
+                    mul(d, rest / norm(d).max(1e-12))
+                }
                 2 | 4 => [0.0; 3],
                 6 => x0[cn.p[0]],
                 8 => {
@@ -768,5 +796,25 @@ pub fn solve(inp: &LiningInput) -> Lining {
     info.insert("lining_least_concave_radius_mm".into(), worst_r);
     info.insert("lining_fold_height_mm".into(), sections.iter().map(|s| s["fold_height_mm"]).fold(0.0, f64::max));
     info.insert("lining_pocket_mm".into(), sections.iter().map(|s| s["pocket_mm"]).fold(0.0, f64::max));
-    Lining { g: x, laid: x0, nl, info, sections }
+    // where the solved sheet lies on the ball it is the bulbar conjunctiva, which the eyeball's own surface already draws:
+    // there it is taken under that surface by the sheet's tuck, fading out as it lifts off (by TUCK_FADE it is the
+    // sheet's own). Left on the ball's surface, the two coincide and the lining's red showed through the white as speckle for
+    // about 4 mm beyond the corner (z-fighting, the face thread's render 2026-12-19). Drawing only: the solve and the
+    // sections above are on the sheet as solved. The seated points (caruncle, lacus floor) are not on the ball.
+    let tuck = g(pr, "liningTuck", crate::eye::k::SLEEVE_TUCK);
+    let mut out = x.clone();
+    let mut tucked = 0usize;
+    if tuck > 0.0 {
+        for q in 0..n {
+            if seated[q] || q < nt { continue; }
+            let d = sub(x[q], c);
+            let nd = norm(d).max(1e-12);
+            let h = nd - r - inp.bump.at_v(d);
+            // (down to the tuck and no further: at the attachment the sheet is laid that far under already)
+            let w = (1.0 - sm(0.02, TUCK_FADE, h)) * (h + tuck).max(0.0);
+            if w > 0.0 { out[q] = add(x[q], mul(d, -w / nd)); tucked += 1; }
+        }
+    }
+    info.insert("lining_tucked".into(), tucked as f64);
+    Lining { g: out, laid: x0, nl, info, sections }
 }
