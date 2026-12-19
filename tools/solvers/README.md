@@ -771,6 +771,17 @@ lift, curl, fan and the ramps are GUESSED (Na et al. 2006 found lift and curl la
 value). Stages cached (scene, grow, one clay render per view); quick mode draws the front and the 3/4 (8 s, then
 instant). Writes lashes.npz and lashes.json with every setting's tag. Gauge: `gauges/face/lash_gauge.py`.
 
+`curled=1` grows the lash artists' curled set as a function of the eye's shape (`eye_map`): roundness (fissure height
+over width), set (intercanthal distance over width) and tilt move the longest lash (INFERRED shifts from the guides'
+words), the guides' length map (0.60, 0.80, 1, 0.84, 0.76 of the peak at the inner corner, inner iris edge, peak, outer
+iris edge, outer corner) sets each length, and each curl is solved so the tip points `tipAim` degrees up, in the J to L
+range (15 to 90 degrees). Every lash, natural or curled, then takes the nearest pose (less curl, or the lift moved) that
+clears the eyeball by `clear` and the skin's real surface (signed distance to its triangles, past `rootZone` from the
+root) by `skinClear`. The scene keeps only points that a face uses: the geo file also holds 5,821 faceless points, a
+sheet 3 to 9 mm in front of the lash line, that once read as skin. On the Warden's T1 eye the skin above a 3 mm crease
+runs forward to a brow 10 mm ahead and is the ceiling: 88 of 140 natural upper lashes went through it before the
+surface test, 0 after; grow takes about 40 s.
+
 ## Faces: the traced eye
 
 ### The eye as optics, ray traced: `face/eye_trace.py`

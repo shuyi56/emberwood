@@ -29,6 +29,7 @@ The method is the hair foundations' (a root field on the scalp, rods grown from 
   - thickness: 0.035 mm radius (61 um across, Caucasian, Wikipedia, Eyelash), tapering to a point.
 """
 import hashlib
+import inspect
 import json
 import os
 import sys
@@ -38,10 +39,10 @@ import numpy as np
 
 KP = 219 / 8.6
 P = dict(countUp=140, countLo=78, lenUp=8.0, lenLo=5.5, endShare=0.5, liftUp=20.0, liftLo=12.0, curlUp=45.0, curlLo=25.0, fanUp=22.0, fanLo=15.0,
-         jitterLen=0.12, jitterAng=5.0, rampIn=3.0, rampOut=2.5, punctumUp=6.0, punctumLo=6.5, clear=0.3, radius=0.035, seed=7, side=-1)
+         jitterLen=0.12, jitterAng=5.0, rampIn=3.0, rampOut=2.5, punctumUp=6.0, punctumLo=6.5, clear=0.3, radius=0.035, seed=7, side=-1, curled=0, tipAim=80.0, skinClear=0.5, rootZone=3.0)
 TAGS = dict(countUp='measured (90 to 160)', countLo='measured (75 to 80)', lenUp='measured (7 to 8 mm; a third of the eye width gives 8.5)', lenLo='measured (5 to 6 mm)',
             endShare='guessed', liftUp='guessed', liftLo='guessed', curlUp='guessed', curlLo='guessed', fanUp='guessed', fanLo='guessed', jitterLen='guessed', jitterAng='guessed',
-            rampIn='guessed', rampOut='guessed', punctumUp='measured (6 mm, eyeplastics.com)', punctumLo='measured (6.5 mm)', clear='guessed', radius='measured (61 um across)')
+            rampIn='guessed', rampOut='guessed', punctumUp='measured (6 mm, eyeplastics.com)', punctumLo='measured (6.5 mm)', clear='guessed', radius='measured (61 um across)', curled='switch: 1 grows the curled lash set by eye_map()', tipAim='inferred (a straight lash curled through a C, 60 deg, from its natural lift of about 20)', skinClear='guessed', rootZone='guessed')
 LIGHT = np.array([-9.8, 11.9, 18.4]); LIGHT = LIGHT / np.linalg.norm(LIGHT)      # (the page's key light)
 VIEWS = dict(front=0.0, three=30.0)      # (degrees turned about the vertical: 30 shows the eye from the temple side)
 FULL_VIEWS = dict(front=0.0, three=30.0, side=70.0, below=0.0)
@@ -74,14 +75,59 @@ def scene(geo, side):
     E = [(np.array(e['v'], float).reshape(-1, 3) * KP, np.array(e['f']).reshape(-1, 3)) for e in S['eyes']]; ev, ef = [e for e in E if np.sign(e[0][:, 0].mean()) == side][0]
     bk = ev[ev[:, 2] < np.median(ev[:, 2])]; x = np.linalg.lstsq(np.c_[2 * bk, np.ones(len(bk))], (bk ** 2).sum(1), rcond=None)[0]; c = x[:3]
     t = [t for t in find(S, 'lid_tag') if t['side'] == side][0]; n = t['nth']; rows = np.stack([V[t['i0'] + k * n:t['i0'] + (k + 1) * n] for k in range(t['lash'] + 4)])
-    near = np.linalg.norm(V - c, axis=1) < 34; keep = near[F].all(1); idx = np.flatnonzero(near); re = -np.ones(len(V), int); re[idx] = np.arange(len(idx))
+    used = np.zeros(len(V), bool); used[F.ravel()] = True      # (the geo file also holds 5,821 points no face uses, a sheet of them 3 to 9 mm in front of the lash line: not skin. Counted as skin, they held 85 of 140 curled lashes to a J curl)
+    near = (np.linalg.norm(V - c, axis=1) < 34) & used; keep = near[F].all(1); idx = np.flatnonzero(near); re = -np.ones(len(V), int); re[idx] = np.arange(len(idx))
     return dict(V=V[idx], F=re[F[keep]], ev=ev, ef=ef, c=c, rows=rows, tag=np.array([t['wet'], t['lash'], t['en'], t['ex'], n]))
+
+
+def eye_map(sc, p):
+    """EXPERIMENTAL, curled=1: the lash artists' map as a function of this eye's own shape. Their rules (lashaffair.com
+    and senselashes.com mapping guides; senselashes.com curl guide): the lid is read from landmarks, inner corner, inner
+    iris edge, pupil, outer iris edge, outer corner; for an almond eye the lengths run inner 7-8, inner iris 10, centre
+    11-14, outer iris 10-11, outer corner 9-10 mm, so the natural lashes are scaled to that profile (0.60, 0.80, 1, 0.84,
+    0.76 of the peak); the longest lash sits at the centre of an almond eye, further out for a round eye ("slightly past
+    centre"), a close-set eye ("build toward the outer") and a downturned one (at the droop, about two thirds across,
+    then 1 to 2 mm shorter); curl is what lifts the tips: downward lashes need more, upward ones less, a deep-set or
+    hooded eye less (the lashes must clear the lid), with the families J 15-30, B 45-55, C 60, D 65-80, L 90 degrees.
+    Here each of those becomes a measure of the eye: roundness is the fissure's height over its width (almond about a
+    third: Gao 11.6 / 29.7 = 0.39), set is the intercanthal distance over the fissure's width (about 1), tilt is the
+    outer corner above the inner (degrees), and each lash's curl is solved: the turn that brings its tip to tipAim
+    degrees above the eye's forward axis, clamped to the families' 15 to 90. Every lash, natural or curled, then takes the
+    nearest pose (less curl, or its lift moved) that clears the eyeball by clear mm and the skin's real surface by
+    skinClear mm: on this face the skin above a 3 mm crease runs forward to a brow 10 mm ahead, so it sets the ceiling. The peak's shift per unit of each measure is INFERRED from the guides' words, not
+    measured."""
+    rows = sc['rows']; wet, lash, en, ex, n = (int(x) for x in sc['tag']); c = sc['c']; W = rows[wet]
+    A, E = W[en], W[ex]; width = float(np.linalg.norm(A - E)); height = float(W[:, 1].max() - W[:, 1].min()); rnd = height / width
+    icd = 2 * abs(float(A[0])); setr = icd / width; tilt = float(np.degrees(np.arctan2(E[1] - A[1], abs(E[0] - A[0]))))
+    shift = 0.6 * (rnd - 0.39) + 0.25 * (1 - setr) + 0.01 * max(-tilt, 0.0) * 3      # (INFERRED: rounder, closer set and downturned all move the peak outward)
+    peak = float(np.clip(0.5 + shift, 0.45, 0.72)); iris = 5.85
+    return dict(width=width, height=height, roundness=rnd, set=setr, tilt=tilt, peak=peak, A=A, E=E, iris_in=float(c[0] - np.sign(A[0] - c[0]) * -iris), iris_out=float(c[0] + np.sign(A[0] - c[0]) * -iris), pupil=float(c[0]))
+
+
+def map_len(x, m, Lpeak):
+    """the guides' length profile along the lid, landmarks at their x on this eye, the peak moved to m['peak']"""
+    A, E = m['A'][0], m['E'][0]; u = (x - A) / (E - A)      # (0 at the inner corner, 1 at the outer)
+    ui, uo = (m['iris_in'] - A) / (E - A), (m['iris_out'] - A) / (E - A); pk = m['peak']
+    knots = np.array([0.0, min(ui, pk - 0.05), pk, max(uo, pk + 0.05), 1.0]); vals = np.array([0.60, 0.80, 1.0, 0.84, 0.76])
+    if m['tilt'] < -2: vals[-1] -= 0.12      # (downturned: drop 1 to 2 mm past the droop)
+    return Lpeak * np.interp(u, knots, vals)
 
 
 def grow(sc, p):
     rng = np.random.default_rng(int(p['seed'])); rows = sc['rows']; wet, lash, en, ex, n = (int(x) for x in sc['tag']); c = sc['c']; ev = sc['ev']
     from scipy.spatial import cKDTree
+    import trimesh
     eball = cKDTree(ev); L_all, meta = [], []
+    skin = trimesh.Trimesh(sc['V'], sc['F'], process=False); sq = trimesh.proximity.ProximityQuery(skin)
+
+    def skin_gap(q, r0):      # (signed distance of the lash past rootZone from the skin's real surface, its triangles, not its vertices: the lid above the crease has triangles 5 mm across. Negative is through the skin)
+        far = np.linalg.norm(q - r0, axis=1) > p['rootZone']
+        if not far.any(): return 9.0
+        cp, dist, tid = sq.on_surface(q[far]); sgn = np.sign(((q[far] - cp) * skin.face_normals[tid]).sum(1) * orient)
+        return float((dist * np.where(sgn == 0, 1, sgn)).min())
+    r_ = rows[lash, int(np.argmax(rows[wet][:, 1]))]; probe = r_ + 2.0 * np.array([0, 0, 1.0]); cp_, _, t_ = sq.on_surface(probe[None]); orient = np.sign(((probe - cp_[0]) * skin.face_normals[t_[0]]).sum())      # (outside is in front of the lash line)
+    em = eye_map(sc, p) if p['curled'] else None
+    axis = np.array([0, 0, 1.0])      # (the eye's forward axis: the head's, the painted gaze aside)
     for lid, cols in (('upper', [(en - k) % n for k in range((en - ex) % n + 1)]), ('lower', [(en + k) % n for k in range((ex - en) % n + 1)])):
         up = lid == 'upper'; W = rows[wet, cols]
         if (W[len(W) // 2, 1] > W[0, 1]) != up: cols = cols[::-1] if False else [(en + (k if up else -k)) % n for k in range(len(cols))]; W = rows[wet, cols]      # (the columns run over the top from the outer corner; flip if this lid is the other one)
@@ -97,17 +143,32 @@ def grow(sc, p):
         tng = np.cross(fwd, upd); tng /= np.linalg.norm(tng, axis=1)[:, None]; tow = np.sign(((col(rows[wet]) - rows[wet, cols[-1]]) * -tng).sum(1) + 1e-9)      # (tng signed to point toward the outer corner)
         tng = tng * -tow[:, None]; u = (su - pu) / max(tot - pu, 1e-6); sh = np.clip(np.sin(np.pi * np.clip(u, 0, 1)), 0, 1)
         Lm = p['lenUp' if up else 'lenLo'] * (p['endShare'] + (1 - p['endShare']) * sh) * (1 + p['jitterLen'] * rng.standard_normal(N))
+        if p['curled'] and up: Lm = map_len(root[:, 0], em, p['lenUp']) * (1 + 0.5 * p['jitterLen'] * rng.standard_normal(N))      # (an artist's map is even: half the natural scatter)
         lift = p['liftUp' if up else 'liftLo'] + p['jitterAng'] * rng.standard_normal(N); curl = p['curlUp' if up else 'curlLo'] + p['jitterAng'] * rng.standard_normal(N)
         fan = p['fanUp' if up else 'fanLo'] * (u - 0.35) + p['jitterAng'] * rng.standard_normal(N)
+        def arc(i, la_, cu_):
+            fa = np.radians(fan[i]); la_ = np.radians(la_); d0 = np.cos(la_) * fwd[i] + np.sin(la_) * upd[i]; d0 = np.cos(fa) * d0 + np.sin(fa) * tng[i]; d0 /= np.linalg.norm(d0)
+            b = upd[i] - (upd[i] @ d0) * d0; b /= np.linalg.norm(b); k = np.radians(max(cu_, 0.5)) / Lm[i]; ss = np.linspace(0, Lm[i], 12)
+            return root[i] + (np.sin(k * ss) / k)[:, None] * d0 + ((1 - np.cos(k * ss)) / k)[:, None] * b
+        tipel = lambda q_: np.degrees(np.arctan2(q_[-1, 1] - q_[-2, 1], (q_[-1] - q_[-2]) @ axis))      # (the tip's elevation above the forward axis, in profile)
         for i in range(N):
-            for tries in range(30):
-                la, fa = np.radians(lift[i] + 2 * tries), np.radians(fan[i]); d0 = np.cos(la) * fwd[i] + np.sin(la) * upd[i]; d0 = np.cos(fa) * d0 + np.sin(fa) * tng[i]; d0 /= np.linalg.norm(d0)
-                b = upd[i] - (upd[i] @ d0) * d0; b /= np.linalg.norm(b); k = np.radians(curl[i]) / Lm[i]; ss = np.linspace(0, Lm[i], 12)
-                pts = root[i] + (np.sin(k * ss) / k)[:, None] * d0 + ((1 - np.cos(k * ss)) / k)[:, None] * b
-                dd, _ = eball.query(pts[1:]); inside = np.linalg.norm(pts[1:] - c, axis=1) < np.linalg.norm(ev[_] - c, axis=1)
-                if dd.min() >= p['clear'] and not inside.any(): break
-            L_all.append(pts); meta.append([0 if up else 1, su[i], dep[i], Lm[i], lift[i] + 2 * tries, curl[i], fan[i], tries, float(dd.min())])
-    return dict(lashes=np.array(L_all), meta=np.array(meta))
+            cu0 = curl[i]
+            if p['curled'] and up:      # (the curl each lash needs: from its own elevation above the forward axis to tipAim, in the J to L range)
+                cands = np.arange(15.0, 90.5, 1.0); cu0 = float(cands[int(np.argmin([abs(tipel(arc(i, lift[i], x_)) - p['tipAim']) for x_ in cands]))]) + 0.5 * p['jitterAng'] * rng.standard_normal()
+            # (then the nearest pose that clears both the eyeball and the skin: less curl, or the lift moved, each degree of lift costing twice a degree of curl. A lash that meets the brow's skin is pushed down by it, not through it)
+            best, tried = None, sorted(((abs(dl) + 0.5 * dc, dl, dc) for dl in range(-30, 61, 2) for dc in range(0, int(max(cu0 - 15.0, 0)) + 1, 3)))
+            for cost, dl, dc in tried:
+                q = arc(i, lift[i] + dl, cu0 - dc); dd, j_ = eball.query(q[1:]); inside = np.linalg.norm(q[1:] - c, axis=1) < np.linalg.norm(ev[j_] - c, axis=1)
+                sk = skin_gap(q, root[i])
+                score = min(dd.min() - p['clear'], sk - p['skinClear']) if not inside.any() else -9.0
+                if best is None or score > best[0]: best = (score, dl, dc, q, dd.min(), sk)
+                if score >= 0: break
+            score, dl, dc, pts, ddm, sk = best if score < 0 else (score, dl, dc, q, dd.min(), sk)
+            curl[i] = cu0 - dc
+            L_all.append(pts); meta.append([0 if up else 1, su[i], dep[i], Lm[i], lift[i] + dl, curl[i], fan[i], dl, float(ddm), float(dc > 0 or dl < 0), float(sk)])
+    out = dict(lashes=np.array(L_all), meta=np.array(meta))
+    if em: out['eye_map'] = np.array(json.dumps({k_: (v.tolist() if isinstance(v, np.ndarray) else v) for k_, v in em.items()}))
+    return out
 
 
 def tubes(L, radius, sides=6):
@@ -158,10 +219,11 @@ def clay(sc, L, radius, view, deg):
 def main(a):
     full = '--full' in a; a = [x for x in a if x != '--full']; geo, out = a[0], a[1]; p = dict(P); os.makedirs(out, exist_ok=True); cache = os.path.join(out, 'cache'); T = {}
     for kv in a[2:]: k, v = kv.split('='); p[k] = type(P[k])(float(v)) if isinstance(P[k], (int, float)) else v
-    code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:8]; k1 = h(os.path.getmtime(geo), os.path.getsize(geo), geo, p['side'])
+    code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:8]; k1 = h(os.path.getmtime(geo), os.path.getsize(geo), geo, p['side'], inspect.getsource(scene))      # (the scene's own code in its key: an edit to scene() reruns it, an edit elsewhere does not)
     sc, hit, T['scene'] = cached(cache, 'scene', k1, lambda: scene(geo, int(p['side']))); k2 = h(k1, sorted(p.items()), code)
     g, hit2, T['grow'] = cached(cache, 'grow', k2, lambda: grow(sc, p)); L = g['lashes']
     np.savez_compressed(os.path.join(out, 'lashes.npz'), lashes=L, meta=g['meta'], c=sc['c'], ev=sc['ev'])
+    if 'eye_map' in g: print('eye map:', str(g['eye_map']))
     json.dump(dict(params=p, tags=TAGS, meta_columns=['lid (0 upper)', 'mm from the inner corner', 'row depth 0 to 1', 'length', 'lift deg', 'curl deg', 'fan deg', 'clearance lifts', 'clearance mm']), open(os.path.join(out, 'lashes.json'), 'w'), indent=1)
     from PIL import Image
     for v, deg in (FULL_VIEWS if full else VIEWS).items():
