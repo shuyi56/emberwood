@@ -1,0 +1,27 @@
+<!DOCTYPE html><html><body style="margin:0;background:#000"><canvas id="c"></canvas>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(async()=>{const T=THREE,q=new URLSearchParams(location.search),W=+q.get('w')||2000,H=+q.get('h')||1400,Q=(k,d)=>q.get(k)===null?d:+q.get(k),MASK=!!q.get('mask');
+const r=new T.WebGLRenderer({canvas:document.getElementById('c'),antialias:true,preserveDrawingBuffer:true});r.setSize(W,H);r.outputEncoding=T.sRGBEncoding;if(!MASK){r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=Q('ex',1.0)}r.physicallyCorrectLights=true;r.shadowMap.enabled=!MASK;r.shadowMap.type=T.PCFSoftShadowMap;
+const scene=new T.Scene();scene.background=new T.Color(MASK?0x000000:0x0a090c);
+const info=await(await fetch('geo2/eye-parts.json')).json();const unb=s=>{const t=atob(s),u=new Uint8Array(t.length);for(let i=0;i<t.length;i++)u[i]=t.charCodeAt(i);return u.buffer};
+const lines=sh=>{sh.vertexShader='varying vec3 vP;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvP=position;');
+ sh.fragmentShader='varying vec3 vP;\n'+sh.fragmentShader.replace('#include <dithering_fragment>',`#include <dithering_fragment>
+ float f=vP.z/0.75; float d=abs(fract(f-0.5)-0.5)/fwidth(f); float l=1.0-smoothstep(0.0,1.1,d);
+ float rho=length(vec2(vP.x-1.5,1.2*vP.y))/20.5; float fd=smoothstep(0.76,0.42,rho);
+ gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.0,0.86,0.66),l*LK); gl_FragColor.rgb=mix(gl_FragColor.rgb,mix(vec3(0.039,0.035,0.047),gl_FragColor.rgb,fd),FK);`)};
+const mk=(n,col,o={},lk=1,fk=1)=>{const {nv,nf}=info.parts[n],b=unb(info.bin[n]),g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(b,0,nv*3),3));g.setIndex(new T.BufferAttribute(new Uint32Array(b,nv*12,nf*3),1));g.computeVertexNormals();
+ if(MASK){const x=new T.Mesh(g,new T.MeshBasicMaterial({color:0,side:T.DoubleSide}));scene.add(x);return x}
+ const m=new T.MeshPhysicalMaterial({color:col,roughness:.6,side:T.DoubleSide,...o});m.defines={LK:(lk*Q('lk',.4)).toFixed(3),FK:fk.toFixed(1)};m.extensions={derivatives:true};m.onBeforeCompile=lines;m.customProgramCacheKey=()=>n;const x=new T.Mesh(g,m);x.castShadow=x.receiveShadow=true;scene.add(x);return x};
+const skin=0xa66a55,wet={clearcoat:1,clearcoatRoughness:.08,roughness:.3},em=Q('em',.25),soft=x=>{x.castShadow=false;x.receiveShadow=false};
+mk('skin_around',skin);mk('upper_lid_plate',skin);mk('lower_lid_plate',skin);mk('upper_lid_edge',0xa8685a,{roughness:.45,clearcoat:.4});mk('lower_lid_edge',0xa8685a,{roughness:.45,clearcoat:.4});
+soft(mk('lining',0xc07468,{...wet,emissive:0xc07468,emissiveIntensity:em},.3));soft(mk('plica_approx',0xc87a6c,{...wet,emissive:0xc87a6c,emissiveIntensity:em,polygonOffset:true,polygonOffsetFactor:-1},.3));soft(mk('caruncle',0xc46a58,{...wet,emissive:0xc46a58,emissiveIntensity:em},.3));
+if(!MASK)mk('eyeball',0xeee6df,wet,0,0);
+if(MASK){ // the cornea as a cap of the Gullstrand sphere (radius 7.8 mm, apex at apexZ), white, so the lids cut it as they cut the eye
+ const g=new T.SphereGeometry(7.8,128,64,0,Math.PI*2,0,Math.asin(6.3/7.8));g.rotateX(Math.PI/2);const m=new T.Mesh(g,new T.MeshBasicMaterial({color:0xffffff,side:T.DoubleSide}));m.position.z=info.apexZ-7.8;scene.add(m)}
+const L=(c,i,p,sh)=>{const l=new T.DirectionalLight(c,i);l.position.set(...p);if(sh){l.castShadow=true;l.shadow.mapSize.set(4096,4096);const s=l.shadow.camera;s.left=s.bottom=-30;s.right=s.top=30;s.near=1;s.far=300;l.shadow.bias=-0.0006;l.shadow.normalBias=0.05;l.shadow.radius=3}scene.add(l);return l};
+L(0xfff1e2,Q('k',4.2),[-80,34,Q('kz',26)],true);L(0xdfe8ff,Q('f',1.0),[60,-20,40]);L(0xffffff,1.2,[40,60,-10]);scene.add(new T.AmbientLight(0xfff0e8,Q('a',.4)));
+const D=Q('d',120),cam=new T.PerspectiveCamera(Q('fov',22),W/H,D*.45,D*1.8),az=Q('az',0)*Math.PI/180,el=Q('el',0)*Math.PI/180,tx=Q('tx',2),ty=Q('ty',0);
+cam.position.set(tx+D*Math.sin(az)*Math.cos(el),ty+D*Math.sin(el),4+D*Math.cos(az)*Math.cos(el));cam.lookAt(tx,ty,4);
+await new Promise(r=>setTimeout(r,200));r.render(scene,cam);window.done=true})();
+</script></body></html>
