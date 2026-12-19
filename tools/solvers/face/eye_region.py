@@ -123,6 +123,7 @@ def angdist(a, b):
     return np.abs((a - b + 180) % 360 - 180)
 
 
+INNER_ANGLE = 60.0         # degrees: the lids meet at about 60 degrees medially (Entokey, Anatomy of the eyelids)
 PUNCTUM_AT = 6.25          # mm from the medial canthus: the upper punctum at 6, the lower at 6.5 (eyeplastics.com, lacrimal anatomy)
 MENISCUS_REACH = 0.305     # mm: the gap a tear meniscus bridges, 0.27 to 0.34 (Wang et al. 2008)
 STRING_ROUND = 2.0      # mm (E): the round of the string seat's V at the canthus itself
@@ -159,6 +160,8 @@ def columns(pr, r, cornea):
         ke = np.arange(-20, 21); we = np.exp(-0.5 * (ke * (360.0 / NTH) / pr['enRound']) ** 2); rs = sum(w_ * np.roll(rho0, k_) for k_, w_ in zip(ke, we)) / we.sum(); dn = angdist(th, a_en); wn = np.exp(-(dn / 30.0) ** 2)
         je = int(np.argmin(dn)); rho0 = rho0 + (rs - rho0) * wn + (rho0[je] - rs[je]) * np.exp(-(dn / (2.5 * pr['enRound'])) ** 2)
 
+    if pr.get('enTip', 0) > 0:      # (EXPERIMENTAL: the corner is the outline's own tip. Rounding the corner (enRound) moved the tip one column up the upper lid from where the table puts it, so everything measured "from the canthus" started 0.5 mm down the lower lid: the upper punctum's gap read 1.07 mm and the lower's 0.27 off one and the same seat)
+        nr_ = np.flatnonzero(angdist(th, a_en) <= 8.0); a_en = float(th[nr_[int(np.argmax(rho0[nr_]))]])
     up = np.sin(np.radians(th)); wu = sm(-0.35, 0.35, up); d_en, d_ex = angdist(th, a_en), angdist(th, a_ex)
     tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(pr.get('nasalOut', 60), pr.get('nasalIn', 25), d_en)      # (1 at the inner corner. E: 60 to 25 degrees round the ring; with the corner hung from the crest (crestFixed) the lids left the ball 18 degrees above the corner and stood 3.6 mm off it there, a lump: try nasalOut=45 nasalIn=12, the tendon's own width, eye_mould.TENDON_DEG 10)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (pr.get('showTip', 0.1) + (1 - pr.get('showTip', 0.1)) * tip)      # (the tarsal plates end at the corners, where the canthal tendons take over. showTip, EXPERIMENTAL: the share of the lid's band left at the corner. At 0.1 the lower lid's band is 0.4 mm there, narrower than its own lip, so the lid-cheek crease closed onto the lid edge 4 mm short of the corner and the band John drew round it (2026-12-18) was not built; 0.6 leaves 2.4 mm, the medial canthal tendon's superficial band's width (Medial palpebral ligament, Wikipedia), the band that carries both lids on to the corner)
@@ -246,6 +249,34 @@ def build(geo, side, pr, mesh='nt', cache=None):
             ie_ = int(np.argmin(angdist(C['th'], C['a_en']))); rhoA = float(C['rho0'][ie_]); t_ = PUNCTUM_AT + float(np.sqrt((r + MENISCUS_REACH) ** 2 - r * r)); dA = float(np.hypot(r, t_)); zA_ = float(np.sqrt(max(dA * dA - rhoA * rhoA, 0.0)))
             print('corner depth from the puncta: tangent length %.2f mm, corner %.2f mm from the eye centre (%.2f from its axis), so %.2f mm ahead of the centre; the crest rule gave %.2f (%.2f mm behind the crest now)' % (t_, dA, rhoA, zA_, C['zA'], C['zA'] + pr.get('lacusBack', LACUS_BEHIND_CREST) - zA_))
             if dA > rhoA: C['zA'] = zA_; C['zc'] = C['zc0'] + (zA_ - C['zc0']) * C['nasal']
+            if pr.get('seatCone', 0) > 0 and dA > rhoA:      # (EXPERIMENTAL: the lid edges near the corner laid on the tangent cone. All the lines from the corner that touch the ball make a cone about the line to the eye's centre, of half angle asin(r / |A - centre|), 50.9 degrees here. The lower lid was already on it (51.2 degrees, its gaps within 0.02 mm of a tangent line's); the upper left the corner at 60.6, outside the cone, and curved back to the ball: 1.07 mm off at its punctum where a tangent line is 0.37. Each lid's outline, from the corner to its touch point, becomes the cone's line that heads for where the design's lid is at the tangent distance, and blends into the design's outline beyond)
+                thr = np.radians(C['th']); Ax = np.array([rhoA * np.cos(thr[ie_]), rhoA * np.sin(thr[ie_]), zA_]); ch = -Ax / dA; al = np.arcsin(min((r + LS.FILM) / dA, 1.0))
+                n1 = np.array([0, 0, 1.0]) - ch[2] * ch; n1 /= np.linalg.norm(n1); n2 = np.cross(ch, n1); ps = np.radians(np.arange(0, 360, 0.25)); gen = np.cos(al) * ch + np.sin(al) * (np.cos(ps)[:, None] * n1 + np.sin(ps)[:, None] * n2)
+                XY = C['rho0'][:, None] * np.c_[np.cos(thr), np.sin(thr)]; sg = np.linalg.norm(np.roll(XY, -1, 0) - XY, axis=1); new = C['rho0'].copy(); heads = []
+                hds = {}
+                for sn_ in (1, -1):
+                    acc = 0.0
+                    for k_ in range(1, 60):
+                        acc += sg[(ie_ + sn_ * k_ - (1 if sn_ > 0 else 0)) % NTH]
+                        if acc >= t_: h_ = XY[(ie_ + sn_ * k_) % NTH] - Ax[:2]; hds[sn_] = h_ / np.linalg.norm(h_); break
+                gh = gen[:, :2] / np.maximum(np.linalg.norm(gen[:, :2], axis=1), 1e-9)[:, None]; fw = gen[:, 2] >= 0; pick = {}
+                if pr['seatCone'] >= 2:      # (the two lines INNER_ANGLE apart, as measured, about the design's own bisector: "the upper and lower lids meet at about 60 degrees" (Entokey, Anatomy of the eyelids))
+                    bis = hds[1] + hds[-1]; bis /= np.linalg.norm(bis); ib = int(np.argmax(gh @ bis - 1e3 * ~fw)); dl = 0.5 * np.degrees(np.arccos(np.clip((np.cos(np.radians(INNER_ANGLE)) - np.cos(al) ** 2) / np.sin(al) ** 2, -1, 1)))
+                    for sg_ in (1, -1):
+                        q_ = gen[int(round(ib + sg_ * dl / 0.25)) % len(gen)]; sn_ = 1 if (q_[:2] / np.linalg.norm(q_[:2])) @ hds[1] > (q_[:2] / np.linalg.norm(q_[:2])) @ hds[-1] else -1; pick[sn_] = q_
+                for sn_ in (1, -1):
+                    acc = 0.0; us = {}
+                    for k_ in range(1, 60):
+                        acc += sg[(ie_ + sn_ * k_ - (1 if sn_ > 0 else 0)) % NTH]; us[k_] = acc
+                    kt = min(us, key=lambda k_: abs(us[k_] - t_)); hd = XY[(ie_ + sn_ * kt) % NTH] - Ax[:2]; hd /= np.linalg.norm(hd)
+                    sc = gh @ hd - 1e3 * (gen[:, 2] < 0); q = pick.get(sn_, gen[int(np.argmax(sc))]); heads.append(float(np.degrees(np.arccos(np.clip((q[:2] / np.linalg.norm(q[:2])) @ hd, -1, 1)))))
+                    ss = np.linspace(0, 1.3 * t_, 400); L_ = Ax[None] + ss[:, None] * q[None]; thl = np.degrees(np.arctan2(L_[:, 1], L_[:, 0])); rl = np.hypot(L_[:, 0], L_[:, 1])
+                    for k_ in range(1, kt + 12):
+                        j_ = (ie_ + sn_ * k_) % NTH; dth = (thl - C['th'][j_] + 180) % 360 - 180; i_ = int(np.argmin(np.abs(dth)))
+                        if abs(dth[i_]) > 1.0: continue
+                        w_ = float(sm(1.15 * t_, 0.75 * t_, us.get(k_, 1e9))); new[j_] = C['rho0'][j_] + (rl[i_] - C['rho0'][j_]) * w_
+                print('cone seat: half angle %.1f deg; the two lids\' lines miss the design\'s heading by %.1f and %.1f deg; outline moved by up to %.2f mm' % (np.degrees(al), heads[0], heads[1], float(np.abs(new - C['rho0']).max())))
+                C['rho0'] = new
         if pr.get('seatString', 0) > 0: C['zc'], ms_ = string_seat(C['th'], C['rho0'], C['a_en'], r, C['zA'], C['zc0']); print('string seat: slopes %.2f, %.2f mm per mm (the two lids)' % tuple(ms_))
     dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     # above the eye the rim's skin follows the brow, not the bony margin (John 2026-12-14: "the skin surrounding the
