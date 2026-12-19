@@ -111,6 +111,14 @@ PATTERNS = {
                       part=('line', 0.0, 0.0, 1.0)),
     'cowlick':   dict(crit=[(*WHORL['c'], 1, WHORL['spin'], WHORL['r']), (-22.0, -88.0, 1, -60.0, 12.0),
                             (-20.0, -62.0, -1, 0.0, 1.0)], part=('line', 0.0, 0.0, 1.0)),
+    # the curtain whorl (John 2026-12-18: "Looks like another whorl is required", on the bare spot where the part
+    # meets the curtain section's apex): a second parietal whorl at the spot's measured centre (chart (0, -14) mm,
+    # curly_roots/curtain.py bare-cell centroids), turning against the crown whorl (mixed rotation is the common
+    # double-whorl pair: 71% of pairs, PMC7362971), with a saddle midway as 'double' has (two +1 whorls need a -1
+    # between them, Poincare-Hopf). Radius 18 mm as 'double' (EXPERIMENTAL).
+    'curtain_whorl': dict(crit=[(*WHORL['c'], 1, WHORL['spin'], WHORL['r']), (0.0, -14.0, 1, 90.0, 18.0),
+                                (-7.5, 15.5, -1, 0.0, 1.0)], part=('line', 0.0, 0.0, 1.0),
+                          comb_whorls=[(0.0, -14.0, 18.0)]),
     'uneven':    dict(crit=[(*WHORL['c'], 1, WHORL['spin'], WHORL['r'])], part=('line', 0.0, 0.0, 1.0),
                       noise=dict(ang_deg=18.0, corr_mm=12.0, dens=0.25, exit_deg=6.0, seed=3)),
 }
@@ -178,6 +186,11 @@ def comb(P, N, pat, g):
     back = np.tile([0, 1.0, 0], (len(P), 1)); back -= (back * N).sum(1, keepdims=True) * N
     bk = SF.unit(0.6 * SF.unit(back + 1e-9) + down)
     c = SF.unit(c * inzone[:, None] + SF.unit(0.5 * g + bk) * (1 - inzone)[:, None])
+    # a whorl inside the part's zone (pattern key 'comb_whorls': (x, y, r) mm): within r the hair lies the way it grows
+    # round the whorl instead of being combed off the part, so the whorl's spiral covers the scalp at its centre
+    for cx, cy, r in pat.get('comb_whorls', ()):
+        ww = np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / r ** 2)[:, None]
+        c = SF.unit(c * (1 - ww) + g * ww + 1e-9)
     return c, side * (inzone > 0.5)
 
 
