@@ -184,9 +184,13 @@ def sections(R):
         frame = (np.abs(th) > FRAME_RAD[0]) & (P[:, 1] < SF.AXIS[1] / MM)
     else:
         frame = (np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
+    pushed = np.zeros(len(P), bool)
     if FRONT['back'] in ('left', 'right'):           # (the character's left is +x)
-        frame &= ~((P[:, 0] > 0) if FRONT['back'] == 'left' else (P[:, 0] < 0))
-    top = ~frame & (P[:, 1] < SF.CENTRE[1] / MM)
+        pushed = frame & ((P[:, 0] > 0) if FRONT['back'] == 'left' else (P[:, 0] < 0))
+        frame &= ~pushed
+    # the pushed side's front section is combed back behind the ear with the back (round 19a: left in the top band, laid
+    # flat from the hairline, 23 of its locks still fell in front of the shoulder as a thin straight strip)
+    top = ~frame & ~pushed & (P[:, 1] < SF.CENTRE[1] / MM)
     return np.where(frame, 1, np.where(top, 2, 0))
 
 
