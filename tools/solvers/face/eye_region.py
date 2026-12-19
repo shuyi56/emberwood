@@ -475,7 +475,15 @@ def build(geo, side, pr, mesh='nt', cache=None):
         nS_ = SLEEVE_ROWS; Gs = G[:nS_ + 1]; cj = np.ones((nS_ + 1, NTH)); cj[nS_] = 0.5
         qc = Gs - np.array(car['c']); sn_ = np.sqrt((qc @ np.array(car['e']) / car['ax'][0]) ** 2 + (qc @ np.array(car['v']) / car['ax'][1]) ** 2 + (qc[..., 2] / car['ax'][2]) ** 2); cr_ = sm(1.3, 1.0, sn_) * cj
         tag = dict(i0=int(len(V)), n=int((nS_ + 1) * NTH), conj=np.round(cj, 3).ravel().tolist(), car=np.round(cr_, 3).ravel().tolist())
-    info = dict(shell=shell, conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
+    # the lid margin's own lines for the page's lashes and liner (the chain keeps the points' order): the wet row, the
+    # margin's front lip where the lashes leave it (the 6th margin row: the cilia stand on the rounded anterior border,
+    # StatPearls NBK537278), and the columns of the two corners. The page found these lines by search and, on the
+    # coupled lids, took a row half way up the margin for the wet line and no margin at all for the upper lid
+    lid_tag = None
+    if pr.get('stage', 2) >= 2 or pr.get('mould', 0) > 0:
+        w0_ = SLEEVE_ROWS if sleeve_on else 0
+        lid_tag = dict(i0=int(len(V)), nth=int(NTH), wet=int(w0_), lash=int(w0_ + 5), en=int(np.argmin(angdist(C['th'], C['a_en']))), ex=int(np.argmin(angdist(C['th'], C['a_ex']))), side=int(side))
+    info = dict(shell=shell, lid_tag=(list((d.get('info') or {}).get('lid_tag') or []) + ([lid_tag] if lid_tag else [])), conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])
     return allv, allf, info, d
 

@@ -54,6 +54,8 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
         cj = np.zeros(len(V), np.float32); cr = np.zeros(len(V), np.float32)
         for t in tags: cj[t['i0']:t['i0'] + t['n']] = t['conj']; cr[t['i0']:t['i0'] + t['n']] = t['car']
         J['conj'] = b64(cj); J['car'] = b64(cr)
+    lids = (S.get('info') or {}).get('lid_tag') or []
+    if lids: J['lid'] = lids      # (the lid margins' own rows, tagged by eye_region: the wet row, the lash row and the corners' columns)
     if 'occ' in S['nt']:      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
         J['occ'] = b64(np.array(S['nt']['occ'], np.float32))
     s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
@@ -91,7 +93,13 @@ function solvedEyes() {      // the eyeballs where the solve set them (same vert
   var EF = strandEyeFits(), MM0 = BLENDER_HEAD.scale, src = ng.attributes.position.array, pos = new Float32Array(src), hid = 0, used = new Uint8Array(src.length / 3), ix = ng.index.array;
   for (var u = 0; u < ix.length; u++) used[ix[u]] = 1;
   for (u = 0; u < used.length; u++) if (!used[u]) { pos[u * 3 + 1] = -1e3; hid++; }
-  for (var i = 0; i < pos.length / 3; i++) EF.forEach(function (E) { var d = [pos[i * 3] - E.c[0], pos[i * 3 + 1] - E.c[1], pos[i * 3 + 2] - E.c[2]], r = Math.hypot(d[0], d[1], d[2]);
+  // (where eye_region tagged its rows the hairs go by the tags, not by the gap: the conjunctiva's sheet is hidden by
+  // its tag, and the margin's rows, wet line to lash line, are never hidden. The gap is measured from the eye mesh's
+  // mean point in 2 deg bins, good to about 0.2 mm at the limbus, where the lower lid's wet row (0.15 mm off the
+  // ball) read as inside it: 56 of the lower lid's 76 columns were hidden and its lashes grew from 20)
+  var prot = new Uint8Array(pos.length / 3); (SOLVED.lid || []).forEach(function (t) { for (var q = (t.i0 + t.wet * t.nth); q < t.i0 + (t.lash + 1) * t.nth; q++) prot[q] = 1; });
+  if (NT.conj && SOLVED.lid) for (u = 0; u < prot.length; u++) if (NT.conj[u] >= 1 && pos[u * 3 + 1] > -100) { pos[u * 3 + 1] = -1e3; hid++; }
+  for (var i = 0; i < pos.length / 3; i++) if (!prot[i]) EF.forEach(function (E) { var d = [pos[i * 3] - E.c[0], pos[i * 3 + 1] - E.c[1], pos[i * 3 + 2] - E.c[2]], r = Math.hypot(d[0], d[1], d[2]);
     if (r > 1e-9 && r < 20 * MM0 && r < E.radius([d[0] / r, d[1] / r, d[2] / r]) + 0.08 * MM0) { pos[i * 3 + 1] = -1e3; hid++; } });      // (was 0.5 mm inside the ball. With the conjunctiva's sheet solved in (eye_region sleeve=1) the lid runs on from its wet row onto the ball, within 0.06 mm of it; the wet row itself stands 0.15 mm off (lid_seat.FILM), so 0.08 mm keeps the wet row and hides the sheet)
   var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); ['normal', 'uv'].forEach(function (k) { g.setAttribute(k, ng.attributes[k]); });
   // (the skin finder fits a plane to the points round a spot with a 0.88 mm Gaussian; the solved upper lid's lateral
@@ -99,7 +107,7 @@ function solvedEyes() {      // the eyeballs where the solve set them (same vert
   // lash line 2 mm out into the air there. The lashes use a kernel well inside the margin's width (the margin is
   // about 2 mm, Wolff's Anatomy of the Eye and Orbit): 0.3 mm, PROVISIONAL. The brows keep the page's own.)
   var S = strandSurface(g), SL = strandSurface(g, 0.012), L = [];
-  growLashStrands(g, SL, EF, L); growBrowStrands(S, L);
+  LID_TAG = SOLVED.lid || null; growLashStrands(g, SL, EF, L); LID_TAG = null; growBrowStrands(S, L);
   list.length = 0; L.forEach(function (h) { list.push(h); });
   NT.keep = NT.keep || {}; ['aMarg', 'aLiner'].forEach(function (k) { ng.setAttribute(k, g.attributes[k]); NT.keep[k] = 1; });      // (the liner and the lower margin's texture measured on the solved lids too: the sync no longer copies the old head's)
   window.__solvedStrands = { grown: true, hidden: hid, lids: window.__lidLines }; }
@@ -111,20 +119,35 @@ function solvedEyes() {""")
     assert s.count(o) == 1, 'sync colour anchor'
     s = s.replace(o, o + "    if (k === 'color' && NT.occ) for (var i = 0; i < n; i++) { dst[i * 3] *= NT.occ[i]; dst[i * 3 + 1] *= NT.occ[i]; dst[i * 3 + 2] *= NT.occ[i]; }      // (cavities the solve added shade themselves)\n"
                   + "    if (k === 'color' && NT.conj) for (var i = 0; i < n; i++) { var wc = NT.conj[i], wk = NT.car[i]; if (!wc && !wk) continue; for (var c = 0; c < 3; c++) { var m = 1 + (CONJ_TINT[c] - 1) * wc; m = m + (CAR_TINT[c] - m) * wk; dst[i * 3 + c] *= m; } }      // (the conjunctiva and the caruncle: the skin's colour times a tint, apply-solved-head.py)\n")
-    s = s.replace("function solvedEyes() {", "var CONJ_TINT = %s, CAR_TINT = %s;      /* @@SOLVED_HEAD@@ tints over the skin's colour: conjunctiva [0.74, 0.50, 0.46] and caruncle [0.62, 0.30, 0.28] (eye_face.CORNER) over the skin's mean; PROVISIONAL until the swatch check */\nfunction solvedEyes() {" % (json.dumps(CONJ_TINT), json.dumps(CAR_TINT)), 1)
+    s = s.replace("function solvedEyes() {", "var LID_TAG = null; var CONJ_TINT = %s, CAR_TINT = %s;      /* @@SOLVED_HEAD@@ tints over the skin's colour: conjunctiva [0.74, 0.50, 0.46] and caruncle [0.62, 0.30, 0.28] (eye_face.CORNER) over the skin's mean; PROVISIONAL until the swatch check */\nfunction solvedEyes() {" % (json.dumps(CONJ_TINT), json.dumps(CAR_TINT)), 1)
     # the solved lids meet at the corners along a short upright wall (the re-cut rings), where the page's corner pick,
     # the single most medial and most lateral wet point, lands at the wall's top or bottom by chance: the lower lash
     # line then climbed the wall and its lashes grew into the eye (31% of lash points under the skin, 117 in the ball).
     # Here each corner is the middle of the wall (the wet points within CORNER_BAND of the extreme), and each lid's
     # path stops where the wet line turns steeper than WALL_DEG: the canthal wall is no lid margin, and lashes grow
     # only on the margin (Aumond and Bitton 2018). Both numbers PROVISIONAL, set from the measured solved corners.
+    # the wet line and the lash line are the solve's own rows where eye_region tagged them (info.lid_tag). The page's
+    # search takes, bin by bin, the lid point nearest the eye's axis within 0.9 mm of the ball, then walks out until the
+    # skin faces forward. Measured on the coupled lids (sleeve=1): the "wet line" it found stood 0.5 mm off the ball,
+    # half way up the margin, and the walk stopped at once on the upper lid (margin 0.1 mm against the 2 mm built), so
+    # the upper lashes grew out of the middle of the margin; on the lower lid it found 0.5 mm of margin, on both heads.
+    # With the tag each column gives its wet point, its lash point (the margin's front lip) and the rows between.
+    t0 = "  pts.sort(function (a, b) { return a.ph - b.ph; });"
+    assert s.count(t0) == 1, 'pts anchor'
+    s = s.replace(t0, """  var TG = null; if (LID_TAG) LID_TAG.forEach(function (t) { var j0 = (t.i0 + t.wet * t.nth) * 3, cx = 0; for (var j = 0; j < t.nth; j++) cx += pa[j0 + j * 3] - E.c[0]; if (Math.abs(cx / t.nth) < 8 * MM) TG = t; });      /* @@SOLVED_HEAD@@ the solve's own margin rows (eye_region lid_tag) */
+  if (TG) { pts = []; for (var tj = 0; tj < TG.nth; tj++) { var wk = [], wl = 0, bad = false;
+      for (var rw = TG.wet; rw <= TG.lash; rw++) { var to = (TG.i0 + rw * TG.nth + tj) * 3, tp = [pa[to], pa[to + 1], pa[to + 2]]; if (tp[1] < -100) bad = true; if (wk.length) wl += Math.hypot(tp[0] - wk[wk.length - 1][0], tp[1] - wk[wk.length - 1][1], tp[2] - wk[wk.length - 1][2]); wk.push(tp); }
+      if (bad) continue; var tw = wk[0], tq = wk[wk.length - 1], td = [tw[0] - E.c[0], tw[1] - E.c[1], tw[2] - E.c[2]], tr = Math.hypot(td[0], td[1], td[2]), tn = [td[0] / tr, td[1] / tr, td[2] / tr];
+      pts.push({ ph: Math.atan2(tn[1], tn[0] * sx), th: Math.acos(tn[2]), w: tw, dn: tn, width: wl, lash: tq, out: sNorm([tq[0] - tw[0], tq[1] - tw[1], tq[2] - tw[2]]), walk: wk, col: tj }); } }
+""" + t0)
     c0 = "var iL = 0, iM = 0; pts.forEach(function (p, j) { if (p.w[0] * sx > pts[iL].w[0] * sx) iL = j; if (p.w[0] * sx < pts[iM].w[0] * sx) iM = j; });"
     assert s.count(c0) == 1, 'corner anchor'
     s = s.replace(c0, """var CORNER_BAND = 0.6 * MM, WALL_DEG = 55;      /* @@SOLVED_HEAD@@ corners at the wall's middle (apply-solved-head.py) */
   function cornerAt(sg) { var ex = -1e9; pts.forEach(function (p) { ex = Math.max(ex, sg * p.w[0] * sx); });
     var band = []; pts.forEach(function (p, j) { if (sg * p.w[0] * sx > ex - CORNER_BAND) band.push(j); });
     band.sort(function (a, b) { return pts[a].w[1] - pts[b].w[1]; }); return band[band.length >> 1]; }
-  var iL = cornerAt(1), iM = cornerAt(-1);""")
+  var iL = cornerAt(1), iM = cornerAt(-1);
+  if (TG) pts.forEach(function (p, j) { if (p.col === TG.ex) iL = j; if (p.col === TG.en) iM = j; });      // (the solve's own corners)""")
     c1 = "  smooth(up); smooth(lo);"
     assert s.count(c1) == 1, 'smooth anchor'
     s = s.replace(c1, """  function trimWall(path) { var tw = Math.tan(WALL_DEG * Math.PI / 180), steep = function (a, b) { return Math.abs(b.w[1] - a.w[1]) > tw * Math.abs(b.w[0] - a.w[0]); };
