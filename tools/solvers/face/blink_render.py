@@ -183,9 +183,11 @@ def solve_skin_pencil(sc, frames, out):
             if wcol[j] <= 0 or -float(np.min((col - Pc) @ u_)) < LP.ROLL_DEPTH: continue
             rolled[j] = []
             for q, M1 in enumerate(Ms):
-                X, es[q, j], sh = LP.roll(col, u_, j, W0_, M1, c, r, wcol[j]); rolled[j].append(X); short[j] = max(short[j], sh)
-        rr_ = ing & np.isin(gc, list(rolled)) & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < R1); pin |= rr_; fix &= ~rr_
-        print('pencil roll: the fold rolled in %d columns; skin passed round the crease at shut %.2f mm median, %.2f most; the pocket runs short in %d columns by up to %.2f mm' % (len(rolled), float(np.median(es[-1, list(rolled)])), float(es[-1].max()), int((short > 0).sum()), float(short.max())))
+                X, es[q, j], sh, fr_ = LP.roll(col, u_, j, W0_, M1, c, r, wcol[j]); X = X.copy(); X[fr_] = np.nan; rolled[j].append(X); short[j] = max(short[j], sh)
+        loose = {j: np.isnan(np.array(v)).any(axis=(0, 2)) for j, v in rolled.items()}      # (the front's foot where the underside ran short, in any pose: left to the skin solve)
+        rr_ = ing & np.isin(gc, list(rolled)) & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < R1)
+        rr_ &= np.array([not (c_ in loose and cr[c_] < r_ < R1 and loose[c_][r_ - cr[c_]]) for r_, c_ in zip(gr, gc)]); pin |= rr_; fix &= ~rr_
+        print('pencil roll: the fold rolled in %d columns; skin passed round its edge at shut %.2f mm median, %.2f most; the pocket runs short in %d columns by up to %.2f mm' % (len(rolled), float(np.median(es[-1, list(rolled)])), float(es[-1].max()), int((short > 0).sum()), float(short.max())))
     poses = []
     for k, M1 in enumerate(Ms):
         T = V[idx][pin].copy(); m = isup[gc[pin]] & (gr[pin] <= cr[np.clip(gc[pin], 0, n_ - 1)])

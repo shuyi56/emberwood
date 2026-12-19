@@ -92,38 +92,60 @@ def blink(G, wet, en, ex, c, r, bs):
     return P, up, out
 
 
+
 ROLL_DEPTH = 2.5      # mm (E): a column's fold is rolled only where its pocket (the crease down to the roll's lowest point) is at least this deep; toward the corners the pocket flattens onto the plate and the skin solve takes it
 
 
-def roll(col, u, j, W0, M1, c, r, w=1.0):
+def _turn(X, c, ax, t):
+    q = X - c; ct, st = np.cos(t), np.sin(t); return c + q * ct + np.cross(ax, q) * st + np.outer(q @ ax, ax) * (1 - ct)
+
+
+def roll(col, u, j, W0, M1, c, r, w=1.0, loop_end=None):
     """The fold of one column of the upper lid in a pose, as a rolling diaphragm on the pencil's motion.
 
     col (m, 3): the open eye's curve of the column from its crease row on (the crease, the turn, the fold's underside
-    back down, the roll at the show line, the front). u: the lid's upward direction on the ball at the crease. j, W0, M1,
-    c, r, w: the band's carry (carry_points) and its fade at the corners.
-    Facts: skin, orbicularis and tarsus are one unit up to the crease (PMC4536062), so the pretarsal skin and the crease
-    ride with the band; the fold's underside, its roll and front are held by the septum, the fat and the brow and do
-    not move; skin keeps its length (Bergou 2006). So the crease is a rolling loop between a moving layer and a still
-    one ("a rolling action rather than a sliding one", Machine Design): the skin just past the loop passes round it onto
-    the moving layer, which grows on the ball beyond the carried crease, and the loop goes down at half the band's
-    speed. e, the skin passed round, is found where the grown layer's end meets the still underside's point at the same
-    arc length (one bisection). Returns (curve, e, short): short is the skin the band asked for past the pocket (mm)."""
-    c = np.asarray(c, float); Pc = col[0]; rc = np.linalg.norm(Pc - c); qh = (Pc - c) / rc
-    sig = np.r_[0, np.cumsum(np.linalg.norm(np.diff(col, axis=0), axis=1))]; kb = int(np.argmin((col - Pc) @ u)); Lav = sig[kb]
-    jj = np.array([j])
-    def grown(x):
-        x = np.atleast_1d(x); X = c + rc * (np.cos(x / rc)[:, None] * qh + np.sin(x / rc)[:, None] * u)
-        return X + w * (carry_points(X, np.repeat(jj, len(x)), W0, M1, c, r) - X)
-    U = lambda x: np.array([np.interp(x, sig, col[:, k]) for k in range(3)])
-    f = lambda e: float((grown(e)[0] - U(e)) @ u)
+    back down, the roll at the show line up to loop_end, then the front). u: the lid's upward direction on the ball at
+    the crease. j, W0, M1, c, r, w: the band's carry (carry_points) and its fade at the corners.
+    Facts: skin, orbicularis and tarsus are one unit up to the crease, and the levator's fibres reach the skin there
+    (PMC4536062), so the crease is bound: it rides with the band, and so does the fold's underside hanging from it. The
+    front of the fold is held at the brow (at least 20 mm of skin is left between the margin and the brow skin in a
+    blepharoplasty, EyeWiki). Skin keeps its length (Bergou 2006). So the rolling loop is the fold's edge, the roll at
+    the show line, between the moving underside and the still front ("a rolling action rather than a sliding one",
+    Machine Design): it goes down at half the crease's speed, the underside shortens by e and the front grows by e at its
+    foot. e is found where the carried underside's new end meets the loop's start, the loop moved down by e (one
+    bisection). The crease stays at the tarsus's top, creaseUp above the margin, as it is marked on the lid (8 to 10 mm,
+    AAO). An earlier version rolled the loop at the crease, the fold held still: the crease groove rose to 15.6 mm above
+    the shut margin mid-lid and 9.5 at the corners, a triangle (rejection 793).
+    Returns (curve, e, short, free): short is the skin the motion asked for past what the underside holds (mm); free
+    marks the front's foot where it ran short, left to the skin solve so the stretch spreads toward the brow."""
+    c = np.asarray(c, float); Pc = col[0]
+    sig = np.r_[0, np.cumsum(np.linalg.norm(np.diff(col, axis=0), axis=1))]; h = (col - Pc) @ u; kb = int(np.argmin(h))
+    rad = np.linalg.norm(col - c, axis=1); mid_ = [i for i in range(1, kb) if h[i] > 0.5 * h[kb]]; rp = float(np.clip(rad[kb] - (np.median(rad[mid_]) if mid_ else rad[0]), 0.2, 1.5))      # (the roll's radius: how far its lowest point stands off the underside)
+    kA = max([i for i in range(kb + 1) if h[i] >= h[kb] + rp] or [0])      # (the loop's start: where the underside, running down, begins to turn round the roll)
+    kE = len(col) - 1 if loop_end is None else int(loop_end); sA, sE = sig[kA], sig[kE]
+    T = lambda X: X + w * (carry_points(X, np.full(len(X), j), W0, M1, c, r) - X)
+    U = lambda x: np.stack([np.interp(x, sig, col[:, k]) for k in range(3)], -1)
+    qk = (col[kb] - c) / np.linalg.norm(col[kb] - c); ax = np.cross(qk, u); ax = ax / np.linalg.norm(ax); rk = np.linalg.norm(col[kb] - c)
+    S = lambda X, e: _turn(X, c, ax, -e / rk)      # (the loop moved e down the lid)
+    f = lambda e: float((T(U(np.array([sA - e])))[0] - S(col[kA][None], e)[0]) @ u)
+    sh_ = None
     if f(0.0) >= 0: e = 0.0      # (the crease not going down: nothing rolls)
-    elif f(Lav) < 0: e = Lav
+    elif f(sA) < 0:      # (the underside used up: the roll hangs from the crease and goes down with it; the front's foot stretches over the gap and is left to the skin solve)
+        e = sA; g = lambda s_: float((T(col[:1])[0] - S(col[kA][None], s_)[0]) @ u); lo_, hi_ = sA, sA + 30.0
+        for _ in range(40):
+            mid = 0.5 * (lo_ + hi_); lo_, hi_ = (mid, hi_) if g(mid) < 0 else (lo_, mid)
+        sh_ = 0.5 * (lo_ + hi_)
     else:
-        lo_, hi_ = 0.0, Lav
+        lo_, hi_ = 0.0, sA
         for _ in range(40):
             mid = 0.5 * (lo_ + hi_); lo_, hi_ = (mid, hi_) if f(mid) < 0 else (lo_, mid)
         e = 0.5 * (lo_ + hi_)
-    out = col.copy(); m = sig <= e
-    if m.any(): out[m] = grown(sig[m])
-    short = max(-f(Lav), 0.0) if e >= Lav else 0.0
-    return out, e, short
+    m_ = e if sh_ is None else sh_      # (how far the loop goes down)
+    out = col.copy(); a = sig <= sA - e; out[a] = T(U(sig[a]))      # (the underside left, carried with the crease)
+    lp = (sig > sA - e) & (sig <= sE - e); out[lp] = S(U(sig[lp] + e), m_)      # (the loop: its own shape, moved down, the skin passing through it)
+    nf = (sig > sE - e) & (sig <= sE)      # (the front's new foot: from the moved loop's end up to the front's old start)
+    if nf.any():
+        A_, B_ = S(col[kE][None], m_)[0], col[kE]; t = ((sig[nf] - (sE - e)) / max(e, 1e-9))[:, None]; out[nf] = A_ + t * (B_ - A_)
+    short = (sh_ - sA) if sh_ is not None else 0.0
+    free = nf if sh_ is not None else np.zeros(len(col), bool)
+    return out, e, short, free

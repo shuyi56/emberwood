@@ -854,6 +854,16 @@ gone: the lid is one smooth dome with the crease as a groove round its top (reje
 groove meets the medial corner, the inner-corner lining, and the share of free edges over 50 % rose from 1.0 to 2.0 %
 (at the corners, where rolled columns meet the solved ones).
 
+Round 2 (rejection 793, John: "why is it a triangle"): with the loop at the crease the groove rose to 15.6 mm above the
+shut lashes mid-lid and 9.5 at the corners. The crease is bound to the levator (PMC4536062) and is marked 8 to 10 mm
+above the lashes (AAO), so `roll` now rolls the fold's edge instead: the underside rides with the crease, the front is
+held at the brow (EyeWiki: at least 20 mm of skin between margin and brow), the loop goes down at half the crease's
+speed. The crease then stays at its open height above the lashes in every column, but the underside runs short in 19
+columns by up to 2.3 mm, and the render tears: a sawtooth along the groove and the fold standing up to 3 mm off the lid
+in the side cut. Cause: each column is placed alone, the underside in the band's turning frame and the loop moved down
+the lid in the world's frame; at shut the lid has turned 67 degrees, so the two frames disagree and neighbouring
+columns disagree where e changes fast. Stopped here (the stopping rule: this round is worse in the render).
+
 ### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
 
     python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
