@@ -29,6 +29,9 @@ def b64(a):
     return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
 
 
+CONJ_TINT, CAR_TINT = [0.95, 0.80, 0.82], [0.82, 0.52, 0.54]
+
+
 def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topology_shapes.json'):
     S = json.load(open(solved))
     LACRIMAL = float(((S.get('info') or {}).get('params') or {}).get('lacrimal', 0) or 0) > 0      # (the head was built with the margin's lacrimal part: eye_region lacrimal=1)
@@ -46,6 +49,11 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
     eyes = [np.array(e['v'], np.float32).reshape(-1, 3) for e in S['eyes']]
     eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
     J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
+    tags = (S.get('info') or {}).get('conj_tag') or []
+    if tags:      # (the conjunctiva's sheet and the caruncle, tagged by eye_region: a tint per point)
+        cj = np.zeros(len(V), np.float32); cr = np.zeros(len(V), np.float32)
+        for t in tags: cj[t['i0']:t['i0'] + t['n']] = t['conj']; cr[t['i0']:t['i0'] + t['n']] = t['car']
+        J['conj'] = b64(cj); J['car'] = b64(cr)
     if 'occ' in S['nt']:      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
         J['occ'] = b64(np.array(S['nt']['occ'], np.float32))
     s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
@@ -56,7 +64,7 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
 (function () { var dec = function (b, T) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
   NT.f = dec(SOLVED.f, Uint32Array); NT.w = dec(SOLVED.w, Float32Array); NT.v0 = dec(SOLVED.v0, Float32Array); NT.shapes = []; NT.sk = null;
   ntMesh.geometry = new THREE.BufferGeometry(); ntMesh.geometry.setIndex(new THREE.BufferAttribute(dec(SOLVED.index, Uint32Array), 1));
-  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
+  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); if (SOLVED.conj) { NT.conj = dec(SOLVED.conj, Float32Array); NT.car = dec(SOLVED.car, Float32Array); } window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
 function solvedEyes() {      // the eyeballs where the solve set them (same vertex order; matched by side). The bake holds them in the world frame (dump-geo applies each mesh's matrixWorld), so they are taken back into the mesh's own frame
   var Mi = new THREE.Matrix4(), v = new THREE.Vector3();
   eyeMeshes.forEach(function (m) { var g = m.geometry, pa = g.attributes.position; if (!pa || pa.count !== SOLVED.ne || g.userData.solved) return; var sx = 0; for (var j = 0; j < pa.count; j++) sx += pa.getX(j);
@@ -101,7 +109,9 @@ function solvedEyes() {""")
     s = s.replace(o, "if (k === 'normal' || k === 'position' || NT.ver[k] === a.version || (NT.keep && NT.keep[k])) return;")
     o = "      for (var c = 0; c < sz; c++) dst[o + c] = w0 * src[p0 + c] + w1 * src[p1 + c] + w2 * src[p2 + c]; }\n"
     assert s.count(o) == 1, 'sync colour anchor'
-    s = s.replace(o, o + "    if (k === 'color' && NT.occ) for (var i = 0; i < n; i++) { dst[i * 3] *= NT.occ[i]; dst[i * 3 + 1] *= NT.occ[i]; dst[i * 3 + 2] *= NT.occ[i]; }      // (cavities the solve added shade themselves)\n")
+    s = s.replace(o, o + "    if (k === 'color' && NT.occ) for (var i = 0; i < n; i++) { dst[i * 3] *= NT.occ[i]; dst[i * 3 + 1] *= NT.occ[i]; dst[i * 3 + 2] *= NT.occ[i]; }      // (cavities the solve added shade themselves)\n"
+                  + "    if (k === 'color' && NT.conj) for (var i = 0; i < n; i++) { var wc = NT.conj[i], wk = NT.car[i]; if (!wc && !wk) continue; for (var c = 0; c < 3; c++) { var m = 1 + (CONJ_TINT[c] - 1) * wc; m = m + (CAR_TINT[c] - m) * wk; dst[i * 3 + c] *= m; } }      // (the conjunctiva and the caruncle: the skin's colour times a tint, apply-solved-head.py)\n")
+    s = s.replace("function solvedEyes() {", "var CONJ_TINT = %s, CAR_TINT = %s;      /* @@SOLVED_HEAD@@ tints over the skin's colour: conjunctiva [0.74, 0.50, 0.46] and caruncle [0.62, 0.30, 0.28] (eye_face.CORNER) over the skin's mean; PROVISIONAL until the swatch check */\nfunction solvedEyes() {" % (json.dumps(CONJ_TINT), json.dumps(CAR_TINT)), 1)
     # the solved lids meet at the corners along a short upright wall (the re-cut rings), where the page's corner pick,
     # the single most medial and most lateral wet point, lands at the wall's top or bottom by chance: the lower lash
     # line then climbed the wall and its lashes grew into the eye (31% of lash points under the skin, 117 in the ball).

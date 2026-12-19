@@ -467,7 +467,15 @@ def build(geo, side, pr, mesh='nt', cache=None):
     # windings: the generated faces must face out of the head like the skin's
     m = trimesh.Trimesh(allv, allf, process=False); gen = np.arange(len(keep), len(allf)); fn = m.face_normals[gen]; fc = m.triangles_center[gen] - c
     if (fn * fc).sum(1).mean() < 0: allf[gen] = allf[gen][:, ::-1]
-    info = dict(shell=shell, nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
+    tag = None
+    if sleeve_on and pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0:
+        # the conjunctiva's points tagged for the page (the chain keeps the points' order): conj 1 on the sheet's rows and
+        # half at the wet row (the mucocutaneous junction, the line of Marx, is the wet line: Knop 2011), car 1 on the
+        # caruncle's mass, fading over a quarter of its size
+        nS_ = SLEEVE_ROWS; Gs = G[:nS_ + 1]; cj = np.ones((nS_ + 1, NTH)); cj[nS_] = 0.5
+        qc = Gs - np.array(car['c']); sn_ = np.sqrt((qc @ np.array(car['e']) / car['ax'][0]) ** 2 + (qc @ np.array(car['v']) / car['ax'][1]) ** 2 + (qc[..., 2] / car['ax'][2]) ** 2); cr_ = sm(1.3, 1.0, sn_) * cj
+        tag = dict(i0=int(len(V)), n=int((nS_ + 1) * NTH), conj=np.round(cj, 3).ravel().tolist(), car=np.round(cr_, 3).ravel().tolist())
+    info = dict(shell=shell, conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])
     return allv, allf, info, d
 
