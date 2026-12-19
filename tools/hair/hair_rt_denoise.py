@@ -147,6 +147,8 @@ def main():
     ap.add_argument('--charts', action='store_true', help='group by hair_rt_charts.py groups, not by guide')
     ap.add_argument('--shift-mm', type=float, default=0.0,
                     help='EXPERIMENTAL small-shift step in mm (0: shift a whole edge); the difference is scaled to the edge')
+    ap.add_argument('--hybrid', action='store_true', help='EXPERIMENTAL hybrid shift: copy random numbers, reconnect at the first long edge')
+    ap.add_argument('--reconnect-k', type=float, default=1.0, help='reconnect at the first base edge longer than k times the shift')
     ap.add_argument('--gradient-spp', type=int, default=0, help='also the gradient-domain (Hodge-cut) denoiser at this spp')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -184,7 +186,7 @@ def main():
     if a.gradient_spp:
         nbr = np.fromfile(os.path.join(a.sdir, 'crv_nbr.u32'), np.uint32)
         jg = dict(js); jg['files'] = dict(js['files'], crv_nbr='crv_nbr.u32')
-        rep['gradient_seconds'] = round(render(a.sdir, a.out, jg, dict(tag='grad', spp=a.gradient_spp, seed=7, gradient=True, shift_mm=a.shift_mm)), 1)
+        rep['gradient_seconds'] = round(render(a.sdir, a.out, jg, dict(tag='grad', spp=a.gradient_spp, seed=7, gradient=True, shift_mm=a.shift_mm, hybrid=a.hybrid, reconnect_k=a.reconnect_k)), 1)
         Gd, rep['poisson_seconds'], rep['gradient_records'] = poisson_strands(a.out, 'grad', w, h, a.gradient_spp, len(guide), nbr)
         rep['poisson_seconds'] = round(rep['poisson_seconds'], 1)
         imgs.append(('gradient', Gd))

@@ -581,13 +581,17 @@ fn main() {
     let grad = js["gradient"].as_bool().unwrap_or(false);
     // the shift step in mm for the small-shift gradient (0: shift a whole edge)
     let delta = js["shift_mm"].as_f64().unwrap_or(0.0);
+    // the hybrid shift (Lin et al. 2022): reconnect at the first base edge longer than reconnect_k times the shift
+    let hybrid = js["hybrid"].as_bool().unwrap_or(false);
+    let reconnect_k = js["reconnect_k"].as_f64().unwrap_or(1.0);
     let records = js["records"].as_bool().unwrap_or(false) || grad;
-    let rows: Vec<(Vec<f32>, Vec<f32>, Vec<u8>)> = (0..h)
+    let rows: Vec<(Vec<f32>, Vec<f32>, Vec<u8>, [u64; 13])> = (0..h)
         .into_par_iter()
         .map(|j| {
             let mut row = vec![0f32; 3 * w];
             let mut drow = vec![0f32; 3 * w];
             let mut recs: Vec<u8> = Vec::new();
+            let mut mstat = [0u64; 13];
             for i in 0..w {
                 let mut rng = Rng::new(seed.wrapping_mul(0x9E3779B97F4A7C15) ^ ((j * w + i) as u64), (j * w + i) as u64);
                 let mut acc = v3(0.0, 0.0, 0.0);
@@ -611,6 +615,54 @@ fn main() {
                                     let a0 = sc.cstart[st as usize];
                                     let n = (sc.cstart[st as usize + 1] - a0) as f64;
                                     let sp = ((ia as f64 - a0 as f64) + tpar) / (n - 1.0);
+                                    if hybrid {
+                                        // the base path, recorded whole; its partners copy its random numbers and
+                                        // reconnect at its first edge longer than the shift
+                                        let (p0, fx, fy, fz, hr) = sc.fibre(si, tpar, hh, wo);
+                                        let loc = |v: V3| v3(v.dot(fx), v.dot(fy), v.dot(fz));
+                                        let omega = 2.0 * PI * (1.0 - sc.sun_cos);
+                                        let wl = cone_dir(sc.sun_dir, sc.sun_cos, &mut rng);
+                                        let dl = if !sc.occluded(p0, wl, Some(si)) { hr.f(loc(wo), loc(wl)).mul(sc.sun_rad) * omega } else { v3(0.0, 0.0, 0.0) };
+                                        let rng0 = rng.clone();
+                                        let (wil, f1, pdf1) = hr.sample(loc(wo), [rng.f(), rng.f(), rng.f(), rng.f()]);
+                                        let (path, lo) = if pdf1 > 0.0 && pdf1.is_finite() {
+                                            let d1 = (fx * wil.x + fy * wil.y + fz * wil.z).norm();
+                                            let pth = sc.walk(p0, d1, Some(si), 1, &mut rng, depth, f1 / pdf1, None, None);
+                                            let lo = sc.louts(&pth);
+                                            (pth, lo)
+                                        } else {
+                                            (Vec::new(), vec![v3(0.0, 0.0, 0.0)])
+                                        };
+                                        let il = if path.is_empty() { v3(0.0, 0.0, 0.0) } else { (f1 / pdf1).mul(lo[0]) };
+                                        let il = if il.x.is_finite() && il.y.is_finite() && il.z.is_finite() { il } else { v3(0.0, 0.0, 0.0) };
+                                        acc += dl + il;
+                                        dacc += dl;
+                                        let ds = 1.0 / (n - 1.0);
+                                        let nb = if sc.nbr.is_empty() { u32::MAX } else { sc.nbr[st as usize] };
+                                        let zero = v3(0.0, 0.0, 0.0);
+                                        let mut shift = |s2: u32, t2: f64| -> Option<V3> {
+                                            let lmin = (sc.fibre(s2, t2, hh, wo).0 - p0).len() * reconnect_k;
+                                            let r = sc.shift_hybrid(s2, t2, zero, hh, wo, p0, pdf1, &path, &lo, &rng0, depth, lmin);
+                                            let mm = match r { Ok((_, m)) => m.min(7), Err(e) => 8 + e };  // 7: full replay (or vertex 7+)
+                                            mstat[mm] += 1;
+                                            r.ok().map(|v| v.0)
+                                        };
+                                        let a1 = if sp + ds <= 1.0 { let (s2, t2) = sc.at(st, sp + ds); shift(s2, t2) } else { None };
+                                        let a2 = if nb != u32::MAX { let (s3, t3) = sc.at(nb, sp); shift(s3, t3) } else { None };
+                                        let i1 = a1.unwrap_or(il);
+                                        let i2 = a2.unwrap_or(il);
+                                        let px = (j * w + i) as u32;
+                                        let ok: u32 = if a1.is_some() { 1 } else { 0 } | if a2.is_some() { 2 } else { 0 };
+                                        for v in [px.to_le_bytes(), st.to_le_bytes(), (sp as f32).to_le_bytes(), ok.to_le_bytes()] {
+                                            recs.extend_from_slice(&v);
+                                        }
+                                        for v in [il, i1 - il, i2 - il] {
+                                            for c in [v.x, v.y, v.z] {
+                                                recs.extend_from_slice(&(c as f32).to_le_bytes());
+                                            }
+                                        }
+                                        continue;
+                                    }
                                     let (dl, il, v2) = sc.shade_fibre(si, tpar, hh, wo, &mut rng, depth);
                                     acc += dl + il;
                                     dacc += dl;
@@ -706,10 +758,19 @@ fn main() {
                 row[3 * i + 1] = acc.y as f32;
                 row[3 * i + 2] = acc.z as f32;
             }
-            (row, drow, recs)
+            (row, drow, recs, mstat)
         })
         .collect();
     let secs = t0.elapsed().as_secs_f64();
+    if hybrid {
+        let mut ms = [0u64; 13];
+        for r in &rows {
+            for k in 0..13 {
+                ms[k] += r.3[k];
+            }
+        }
+        eprintln!("hybrid shifts ok by reconnection vertex 0..6, full replay; failed: replay diverged, first edge hidden, prefix diverged, joint hidden, other: {:?}", ms);
+    }
     let mut bytes = Vec::with_capacity(w * h * 12);
     for r in &rows {
         for v in &r.0 {
@@ -737,5 +798,298 @@ fn main() {
         let v = V2STAT.lock().unwrap();
         let b: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
         std::fs::write(format!("{}.v2stat.f32", out), b).unwrap();
+    }
+}
+
+/// one vertex of a recorded path (the hybrid shift: Lin et al. 2022, "Generalized resampled importance sampling",
+/// sec. 7: copy the random numbers until a long enough edge, then reconnect)
+#[derive(Clone)]
+enum VK {
+    Sky(V3),
+    Tri { k: u32, n: V3, alb: V3 },
+    Fib { k: u32, tp: f64, h: f64 },
+}
+#[derive(Clone)]
+struct Vx {
+    kind: VK,
+    p: V3,
+    din: V3,
+    wl: V3,
+    vis: bool,
+    wi: Option<(V3, f64)>,
+    rr: f64,
+}
+
+impl VK {
+    fn same(&self, o: &VK) -> bool {
+        matches!((self, o), (VK::Sky(_), VK::Sky(_)) | (VK::Tri { .. }, VK::Tri { .. }) | (VK::Fib { .. }, VK::Fib { .. }))
+    }
+}
+
+impl Scene {
+    /// trace a path from o along d, recording every vertex. With `base`, Russian roulette copies the base path's
+    /// decisions (so the copied random numbers stay in step) and the walk stops after vertex `stop`.
+    #[allow(clippy::too_many_arguments)]
+    fn walk(&self, mut o: V3, mut d: V3, mut skip: Option<u32>, depth0: usize, rng: &mut Rng, max_depth: usize, mut beta: V3,
+            stop: Option<usize>, base: Option<&[Vx]>) -> Vec<Vx> {
+        let mut out: Vec<Vx> = Vec::new();
+        for (idx, depth) in (depth0..max_depth).enumerate() {
+            let vx = match self.intersect(o, d, skip, 1e9, false) {
+                None => {
+                    out.push(Vx { kind: VK::Sky(self.sky(d)), p: o, din: d, wl: d, vis: false, wi: None, rr: 1.0 });
+                    break;
+                }
+                Some((t, Hit::Tri(k, u, v))) => {
+                    let tri = self.tf[k as usize];
+                    let (a, b, c) = (self.tv[tri[0] as usize], self.tv[tri[1] as usize], self.tv[tri[2] as usize]);
+                    let mut n = (b - a).cross(c - a).norm();
+                    if n.dot(d) > 0.0 {
+                        n = -n;
+                    }
+                    let alb = self.tc[tri[0] as usize] * (1.0 - u - v) + self.tc[tri[1] as usize] * u + self.tc[tri[2] as usize] * v;
+                    let p = o + d * t + n * 1e-3;
+                    let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
+                    let vis = n.dot(wl) > 0.0 && !self.occluded(p, wl, None);
+                    let d2 = cosine_dir(n, rng);
+                    let pdf = n.dot(d2).max(1e-9) / PI;
+                    beta = beta.mul(alb);
+                    skip = None;
+                    Vx { kind: VK::Tri { k, n, alb }, p, din: d, wl, vis, wi: Some((d2, pdf)), rr: 1.0 }
+                }
+                Some((_, Hit::Seg(k))) => {
+                    let (_, q, tp) = match self.seg_geom(k, o, d) {
+                        Some(g) => g,
+                        None => break,
+                    };
+                    let (axis, x, y, z, _) = self.fibre(k, tp, 0.0, -d);
+                    let r = self.crad[self.seg_strand[k as usize] as usize];
+                    let h = (q.dot(y) / r).clamp(-0.999, 0.999);
+                    let hr = self.fibre(k, tp, h, -d).4;
+                    let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
+                    let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
+                    let vis = !self.occluded(axis, wl, Some(k));
+                    let (wil, f, pdf) = hr.sample(loc(-d), [rng.f(), rng.f(), rng.f(), rng.f()]);
+                    skip = Some(k);
+                    if !(pdf > 0.0) || !pdf.is_finite() {
+                        out.push(Vx { kind: VK::Fib { k, tp, h }, p: axis, din: d, wl, vis, wi: None, rr: 1.0 });
+                        break;
+                    }
+                    let dn = (x * wil.x + y * wil.y + z * wil.z).norm();
+                    beta = beta.mul(f) / pdf;
+                    Vx { kind: VK::Fib { k, tp, h }, p: axis, din: d, wl, vis, wi: Some((dn, pdf)), rr: 1.0 }
+                }
+            };
+            let (p, dn) = (vx.p, vx.wi.map(|w| w.0));
+            out.push(vx);
+            if stop == Some(idx) {
+                break;
+            }
+            if depth >= 4 {
+                let m = beta.x.max(beta.y).max(beta.z);
+                let pc = m.clamp(0.05, 0.95);
+                let u = rng.f();
+                let rr = match base {
+                    Some(b) => b.get(idx).map(|v| v.rr).unwrap_or(0.0),
+                    None => if u > pc { 0.0 } else { 1.0 / pc },
+                };
+                out.last_mut().unwrap().rr = rr;
+                if rr == 0.0 {
+                    break;
+                }
+                beta = beta * rr;
+            }
+            match dn {
+                Some(dn) => {
+                    o = p;
+                    d = dn;
+                }
+                None => break,
+            }
+            if !(beta.x.is_finite() && beta.y.is_finite() && beta.z.is_finite()) {
+                break;
+            }
+        }
+        out
+    }
+
+    fn vx_f(&self, v: &Vx, wo: V3, wi: V3) -> V3 {
+        match &v.kind {
+            VK::Sky(_) => v3(0.0, 0.0, 0.0),
+            VK::Tri { n, alb, .. } => {
+                if n.dot(wo) <= 0.0 {
+                    return v3(0.0, 0.0, 0.0);
+                }
+                *alb * (n.dot(wi).max(0.0) / PI)
+            }
+            VK::Fib { k, tp, h } => {
+                let (_, x, y, z, hr) = self.fibre(*k, *tp, *h, wo);
+                let loc = |u: V3| v3(u.dot(x), u.dot(y), u.dot(z));
+                hr.f(loc(wo), loc(wi))
+            }
+        }
+    }
+
+    /// the light vertex v sends toward wo: its sun term, and lnext arriving along its sampled direction
+    fn vx_out(&self, v: &Vx, wo: V3, lnext: V3) -> V3 {
+        if let VK::Sky(l) = v.kind {
+            return l;
+        }
+        let omega = 2.0 * PI * (1.0 - self.sun_cos);
+        let mut o = v3(0.0, 0.0, 0.0);
+        if v.vis {
+            o += self.vx_f(v, wo, v.wl).mul(self.sun_rad) * omega;
+        }
+        if let Some((w, p)) = v.wi {
+            if v.rr > 0.0 {
+                o += (self.vx_f(v, wo, w) / p * v.rr).mul(lnext);
+            }
+        }
+        o
+    }
+
+    /// light leaving each recorded vertex back along its incoming edge, from the end of the path
+    fn louts(&self, path: &[Vx]) -> Vec<V3> {
+        let mut l = vec![v3(0.0, 0.0, 0.0); path.len() + 1];
+        for j in (0..path.len()).rev() {
+            l[j] = self.vx_out(&path[j], -path[j].din, l[j + 1]);
+        }
+        l
+    }
+
+    /// the measure a ray arriving along w over distance r meets vertex v with (area for a surface, length for a fibre,
+    /// solid angle for the sky)
+    fn vx_g(&self, v: &Vx, w: V3, r: f64) -> f64 {
+        match &v.kind {
+            VK::Sky(_) => 1.0,
+            VK::Tri { n, .. } => n.dot(w).abs() / (r * r),
+            VK::Fib { k, .. } => {
+                let ia = self.seg_a[*k as usize] as usize;
+                let t = (self.cp[ia + 1] - self.cp[ia]).norm();
+                w.cross(t).len().max(1e-6) / (r * r)
+            }
+        }
+    }
+
+    /// from point p (skipping fibre segment `skip`), can vertex v be reached, and along which direction and distance
+    fn vx_reach(&self, p: V3, skip: Option<u32>, v: &Vx) -> Option<(V3, f64)> {
+        match &v.kind {
+            VK::Sky(_) => {
+                if self.occluded(p, v.din, skip) { None } else { Some((v.din, 0.0)) }
+            }
+            VK::Tri { k, n, .. } => {
+                let e = v.p - p;
+                let r = e.len();
+                let d = e / r;
+                if n.dot(d) >= 0.0 {
+                    return None;
+                }
+                match self.intersect(p, d, skip, 1e9, false) {
+                    Some((_, Hit::Tri(k2, _, _))) if k2 == *k => Some((d, r)),
+                    _ => None,
+                }
+            }
+            VK::Fib { k, .. } => {
+                let e = v.p - p;
+                let r = e.len();
+                let d = e / r;
+                let st = self.seg_strand[*k as usize];
+                match self.intersect(p, d, skip, 1e9, false) {
+                    Some((_, Hit::Seg(k2))) if self.seg_strand[k2 as usize] == st && (k2 as i64 - *k as i64).abs() <= 1 => Some((d, r)),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// the hybrid shift of a base sample at fibre point x1 (sampled direction d1 with pdf1, recorded path, its louts)
+    /// to fibre i, tpar (plus off) with the same h and wo: copy the random numbers (rng0, positioned where the base
+    /// drew its first direction) until the first base edge longer than lmin, then reconnect to that vertex.
+    /// Returns the shifted bounced light, or None where the shift fails.
+    #[allow(clippy::too_many_arguments)]
+    fn shift_hybrid(&self, i: u32, tpar: f64, off: V3, h: f64, wo: V3, x1: V3, pdf1: f64, path: &[Vx], lo: &[V3],
+                    rng0: &Rng, max_depth: usize, lmin: f64) -> Result<(V3, usize), usize> {
+        if path.is_empty() {
+            return Ok((v3(0.0, 0.0, 0.0), 0));
+        }
+        let (axis, x, y, z, hr) = self.fibre(i, tpar, h, wo);
+        let axis = axis + off;
+        let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
+        let wol = loc(wo);
+        // the reconnection vertex: the first one reached by a long edge (the sky counts as infinitely far)
+        let mut m = None;
+        let mut prev = x1;
+        for (j, v) in path.iter().enumerate() {
+            let long = matches!(v.kind, VK::Sky(_)) || (v.p - prev).len() > lmin;
+            if long {
+                m = Some(j);
+                break;
+            }
+            prev = v.p;
+        }
+        let fin = |v: V3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        let m = match m {
+            Some(m) => m,
+            None => {
+                // no long edge: copy the random numbers along the whole path (pure random replay)
+                let mut rng = rng0.clone();
+                let (wil, f1, p1) = hr.sample(wol, [rng.f(), rng.f(), rng.f(), rng.f()]);
+                if !(p1 > 0.0) || !p1.is_finite() {
+                    return Err(0);
+                }
+                let d1 = (x * wil.x + y * wil.y + z * wil.z).norm();
+                let sv = self.walk(axis, d1, Some(i), 1, &mut rng, max_depth, f1 / p1, None, Some(path));
+                if sv.len() != path.len() || sv.iter().zip(path).any(|(a, b)| !a.kind.same(&b.kind)) {
+                    return Err(0);
+                }
+                let val = (f1 / p1).mul(self.louts(&sv)[0]);
+                return if fin(val) { Ok((val, 7)) } else { Err(4) };
+            }
+        };
+        let elen = |j: usize| if j == 0 { (path[0].p - x1).len() } else { (path[j].p - path[j - 1].p).len() };
+        if m == 0 {
+            let (c, r) = self.vx_reach(axis, Some(i), &path[0]).ok_or(1usize)?;
+            let jac = self.vx_g(&path[0], c, r) / self.vx_g(&path[0], path[0].din, elen(0));
+            if !(0.1..=10.0).contains(&jac) {
+                return Err(4);
+            }
+            let val = (hr.f(wol, loc(c)) / pdf1).mul(self.vx_out(&path[0], -c, lo[1])) * jac;
+            return if fin(val) { Ok((val, 0)) } else { Err(4) };
+        }
+        // copy the random numbers from x1' through vertex m-1
+        let mut rng = rng0.clone();
+        let (wil, f1, p1) = hr.sample(wol, [rng.f(), rng.f(), rng.f(), rng.f()]);
+        if !(p1 > 0.0) || !p1.is_finite() {
+            return Err(2);
+        }
+        let d1 = (x * wil.x + y * wil.y + z * wil.z).norm();
+        let sv = self.walk(axis, d1, Some(i), 1, &mut rng, max_depth, f1 / p1, Some(m - 1), Some(path));
+        if sv.len() != m || sv.iter().zip(path).any(|(a, b)| !a.kind.same(&b.kind)) {
+            return Err(2);
+        }
+        let last = &sv[m - 1];
+        let skip = match last.kind {
+            VK::Fib { k, .. } => Some(k),
+            _ => None,
+        };
+        let (c, r) = self.vx_reach(last.p, skip, &path[m]).ok_or(3usize)?;
+        let jac = self.vx_g(&path[m], c, r) / self.vx_g(&path[m], path[m].din, elen(m));
+        if !(0.1..=10.0).contains(&jac) {
+            return Err(4);
+        }
+        let vm = self.vx_out(&path[m], -c, lo[m + 1]) * jac;
+        // the joint vertex: its own sun term, and the reconnected edge weighted by the base's pdf for its direction
+        let bp = path[m - 1].wi.map(|w| w.1).unwrap_or(0.0);
+        if bp <= 0.0 {
+            return Err(4);
+        }
+        let omega = 2.0 * PI * (1.0 - self.sun_cos);
+        let wo_l = -last.din;
+        let mut l = if last.vis { self.vx_f(last, wo_l, last.wl).mul(self.sun_rad) * omega } else { v3(0.0, 0.0, 0.0) };
+        l += (self.vx_f(last, wo_l, c) / bp * path[m - 1].rr).mul(vm);
+        for j in (0..m - 1).rev() {
+            l = self.vx_out(&sv[j], -sv[j].din, l);
+        }
+        let val = (f1 / p1).mul(l);
+        if fin(val) { Ok((val, m)) } else { Err(4) }
     }
 }
