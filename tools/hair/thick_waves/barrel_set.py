@@ -52,7 +52,17 @@ CASES = {
     'set_D44': dict(kind='set', D=44.0),
     'natural_R21': dict(kind='natural', D=38.0),
     'brushed_D38': dict(kind='brushed', D=38.0),
+    'aimed_D38': dict(kind='aimed', D=38.0),
+    'aimed_D32': dict(kind='aimed', D=32.0),
+    'straight': dict(kind='straight', D=38.0),
 }
+# aimed_D38 (round 4, John 2026-12-19 "yes"): brushed_D38 aimed where the set starts. brushed_D38 set the wave's
+# direction in the root frame, but the set starts about 200 mm down the hair, and over the skull the hair's frame turns
+# by a different amount in every lock (wave_plane.py: planes spread evenly over 0-180 deg; 40x the twist stiffness
+# changed nothing, so it is not twist). Here a straight hang (rest 0) gives each lock's path; its root frame is carried
+# down that path without twist (Bishop frame: a rod with no rest twist and no twist load settles in it) to the arc where
+# the hair passes the set height, and the wave is aimed there across the sheet, toward +x as seen from behind (the
+# brush pulls every section the same way at once). The set start and phase are taken at that arc, not at P_z - s.
 # brushed_D38 (EXPERIMENTAL, round 1b): the brush lays each wound turn flat in the hair sheet, so a turn of the helix
 # becomes one S of a planar wave with the same arc (pi D, DERIVED: brushing does not change the fibre's length) and the
 # same peak curvature (no loss of set assumed), bending across the sheet (the lock's d1), in step by height because
@@ -75,7 +85,36 @@ def stage_sdf(head):
                          (0.85, 0.9, 1.2), 4.0 * MM)
 
 
-def hang_case(R, sel, sdf, name, hairs_each, keys):
+def bishop_aim(X0, fr, z_on, seg):
+    """Per lock: the arc (mm) where the straight hang passes z_on (mm) and the angle, in the root frame carried down
+    without twist, of the direction across the sheet (+x projected off the tangent) there."""
+    n, N, _ = X0.shape
+    s_on, phi = np.zeros(n), np.zeros(n)
+    for i in range(n):
+        x = X0[i]
+        t = np.diff(x, axis=0); t /= np.linalg.norm(t, axis=1, keepdims=True)
+        below = np.where(x[:, 2] < z_on)[0]
+        k = int(below[0]) if len(below) else N - 1
+        k = max(1, min(k, N - 2))
+        d1 = fr[i, :, 0].copy()
+        tp = fr[i, :, 2]
+        for j in range(k):                                  # parallel transport: rotate d1 with the tangent
+            tn = t[j]
+            ax = np.cross(tp, tn); sa = np.linalg.norm(ax); ca = float(np.dot(tp, tn))
+            if sa > 1e-12:
+                ax /= sa; ang = math.atan2(sa, ca)
+                d1 = d1 * math.cos(ang) + np.cross(ax, d1) * math.sin(ang) + ax * np.dot(ax, d1) * (1 - math.cos(ang))
+            tp = tn
+        d1 -= np.dot(d1, tp) * tp; d1 /= np.linalg.norm(d1)
+        d2 = np.cross(tp, d1)
+        b = np.array([1.0, 0.0, 0.0]) - tp[0] * tp; b /= np.linalg.norm(b)
+        s_on[i] = k * seg
+        # (the solver's rest K0 is the curvature vector, t x dt/ds, a quarter turn on from the way the hair bends)
+        phi[i] = math.atan2(np.dot(b, d2), np.dot(b, d1)) + math.pi / 2
+    return s_on, phi
+
+
+def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None):
     cfg = CASES[name]
     Rc, kap, tau = set_helix(cfg['D'])
     P = R['P'][sel] / MM
@@ -108,6 +147,19 @@ def hang_case(R, sel, sdf, name, hairs_each, keys):
             grow = SF.sm(z_on, z_on - SET_EASE_TURNS * turn, z) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
             wave = np.sin(2 * np.pi * (z_on - z) / turn + phase0[:, None])
             return kap * grow * wave, np.zeros(n), np.zeros(n)
+    elif cfg['kind'] == 'straight':
+        def rest(s):
+            return np.zeros_like(s), np.zeros(n), np.zeros(n)
+    elif cfg['kind'] == 'aimed':
+        z_on = (SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
+        s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1))
+        jit = 2 * np.pi * PHASE_JITTER * (SC.unit_hash(keys, 22) - 0.5)
+
+        def rest(s):
+            u = s - s_on[:, None]
+            grow = SF.sm(0.0, SET_EASE_TURNS * turn, u) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
+            wave = np.sin(2 * np.pi * u / turn + jit[:, None])
+            return kap * grow * wave, np.zeros(n), phi
     else:
         hand = np.where(SC.unit_hash(keys, 21) < 0.5, -1.0, 1.0)
         phase = 2 * np.pi * SC.unit_hash(keys, 22)
@@ -176,12 +228,18 @@ def main():
     hpg = RP.HAIRS / len(R['P'])
     tr_key = SC.file_key(TR.__file__)
     res = {}
+    X0 = None
     for name in a.cases.split(','):
+        if CASES[name]['kind'] == 'aimed' and X0 is None:
+            k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
+                  TR.GJ_OVER_EI)
+            X0, _ = SC.cached(cache, 'hang_straight_K%d' % K, k0,
+                              lambda: hang_case(R, sel, sdf, 'straight', hpg * len(R['P']) / K, keys[sel]), keep=2)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI)
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim))
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g' % (name, K, TR.GJ_OVER_EI), key,
-                           lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel]), keep=3)
+                           lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
                             lock_radius=rep['lock_radius_mm'])
