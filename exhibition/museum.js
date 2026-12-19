@@ -119,7 +119,7 @@ ROOMS.forEach(([title, list], r) => {
   const sign = flat(1, 1, 0xffffff, {transparent: true, map: text(1024, 560, (c, w) => {
     c.fillStyle = '#d9b26a'; c.font = '600 34px system-ui,sans-serif'; c.fillText(('ROOM ' + (r + 1)).split('').join('\u200a\u200a'), 6, 60);
     c.fillStyle = '#eee6df'; c.font = '400 104px ' + SERIF; wrap(c, title, w - 20).forEach((l, i) => c.fillText(l, 0, 180 + i * 112));
-    c.fillStyle = '#8d858c'; c.font = '400 104px ' + SERIF; const ls = wrap(c, title, w - 20); c.font = '400 36px system-ui,sans-serif'; c.fillText(list.length > 1 ? list.length + ' drafts hang here. Swipe to fan them out.' : 'One piece hangs here. Tap it.', 6, 150 + ls.length * 112);
+    c.fillStyle = '#8d858c'; c.font = '400 104px ' + SERIF; const ls = wrap(c, title, w - 20); c.font = '400 36px system-ui,sans-serif'; c.fillText(list.length > 1 ? list.length + ' drafts. Swipe up to fan, sideways to step through.' : 'One piece hangs here. Tap it.', 6, 150 + ls.length * 112);
   })});
   g.add(sign);
   const glow = flat(7, 7, 0xffffff, {map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false}); g.add(glow);
@@ -201,14 +201,16 @@ addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(room + 1); els
 // picking: the nearest draft under the pointer, in this room only
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const hit = ev => { const b = canvas.getBoundingClientRect(); ptr.set((ev.clientX - b.left) / b.width * 2 - 1, -(ev.clientY - b.top) / b.height * 2 + 1); ray.setFromCamera(ptr, cam); const h = ray.intersectObjects(picks, false).find(h => h.object.userData.e.r === room); return h ? h.object.userData.e : null; };
-// a sideways swipe fans the room's stack out; the same swipe again gathers it
+// two gestures, two motions: an upward swipe fans the room's stack out (downward gathers it), a sideways swipe brings the next draft into focus
 let down = null;
-canvas.addEventListener('pointerdown', ev => { down = {x: ev.clientX, y: ev.clientY, fan, drag: false}; canvas.setPointerCapture(ev.pointerId); });
-canvas.addEventListener('pointermove', ev => { if (!down || room < 0 || focus || rooms[room].ex.length < 2) return; const dx = Math.abs(ev.clientX - down.x);
-  if (!down.drag && dx > 12 && dx > Math.abs(ev.clientY - down.y)) down.drag = true;
-  if (down.drag) { const t = Math.min(1, dx / Math.min(W * 0.3, 260)); fan = down.fan < 0.5 ? t : 1 - t; layout(); } });
-const lift = ev => { const d = down; down = null; if (!d) return; if (d.drag) { fan = (d.fan < 0.5 ? fan > 0.35 : fan > 0.65) ? 1 : 0; layout(); return; }
-  if (ev.type === 'pointercancel' || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 12 || room < 0) return; const e = hit(ev); if (e && e !== focus) open(e); else close(); };
+canvas.addEventListener('pointerdown', ev => { down = {x: ev.clientX, y: ev.clientY, fan, axis: ''}; canvas.setPointerCapture(ev.pointerId); });
+canvas.addEventListener('pointermove', ev => { if (!down || room < 0) return; const dx = ev.clientX - down.x, dy = ev.clientY - down.y;
+  if (!down.axis && Math.hypot(dx, dy) > 12) down.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+  if (down.axis === 'y' && !focus && rooms[room].ex.length > 1) { fan = Math.max(0, Math.min(1, down.fan - dy / Math.min(H * 0.25, 240))); layout(); } });
+const lift = ev => { const d = down; down = null; if (!d || room < 0) return; const dx = ev.clientX - d.x, dy = ev.clientY - d.y, R = rooms[room];
+  if (d.axis === 'y') { if (focus) { if (dy > 40) close(); } else { fan = (d.fan < 0.5 ? fan > 0.3 : fan > 0.7) ? 1 : 0; layout(); } return; }
+  if (d.axis === 'x') { if (Math.abs(dx) > 40 && ev.type !== 'pointercancel') { const n = R.ex.length, cur = focus ? R.ex.indexOf(focus) : (dx < 0 ? -1 : n); open(R.ex[((cur + (dx < 0 ? 1 : -1)) % n + n) % n]); } return; }
+  if (ev.type === 'pointercancel') return; const e = hit(ev); if (e && e !== focus) open(e); else close(); };
 canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 canvas.addEventListener('pointermove', ev => { if (ev.pointerType === 'mouse') { parTo = {x: ev.clientX / W * 2 - 1, y: -(ev.clientY / H * 2 - 1)}; canvas.style.cursor = room >= 0 && hit(ev) ? 'pointer' : ''; wake(); } });
 addEventListener('resize', resize);
