@@ -126,3 +126,18 @@ The same checks as commands:
   output, so it is left for John.
 - The two hangs, `pony_hang`'s first hang and its merge hang, run in sequence. A Rust chain and a Python chain
   therefore differ by the compounded rounding of both: within 0.8 mm at the cuts.
+
+
+## Telemetry and the hashed contact grid (thick-waves thread, 2026-12-19)
+
+`HAIR_RODS_LOG_EVERY=N` makes `lock_solve` print, every N iterations, the time so far, an ETA, the residual and
+imbalance, and the time spent in contact, head, extra (the Python callback), step and build.
+
+The first run on 1,061 locks of 550 mm (147,479 nodes) found the contact grid at 98% of the time, 3.7 s an iteration
+(3 h for 3,000). The dense grid's cells are twice the lock radius (1.5 mm), so a fall half a metre wide and a metre tall
+was 350 million cells, cleared and counted every iteration. When the dense grid has more than 4 cells per node, the grid
+is now hashed into the next power of two of 4 x nodes (1,048,576 buckets). Every candidate is still tested by distance,
+and a bucket that two neighbouring cells share is visited once. Result against the dense grid after 40 iterations:
+0.0 mm. Small problems keep the dense grid, so `test_rods_rust.py` still passes pass for pass. Passing the body as a
+field (`head=dict(sdf=...)`) instead of a Python function saved a further 55 ms an iteration. The full 3,000-iteration
+solve went from about 3 h (projected) to 175 s.

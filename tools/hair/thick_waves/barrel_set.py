@@ -117,7 +117,9 @@ def hang_case(R, sel, sdf, name, hairs_each, keys):
             return kap * grow * grow * (3 - 2 * grow), hand * tau, phase
     rad = np.full(n, math.sqrt(hairs_each * HR.HAIR_AREA_MM2 / (math.pi * CS.PACKING)))
     t0 = time.time()
-    out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=CS.head_fn(sdf), rest=rest,
+    # the body field sampled natively in Rust (same contact as curly_study.head_fn; a Python head cost 55 ms an iteration
+    # on 1,061 locks: thick-waves telemetry)
+    out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=dict(sdf=sdf, mm_per_unit=1 / MM, clear_mm=CS.CLEAR_MM), rest=rest,
                    log=lambda m: print('   ', m, file=sys.stderr))
     rep = dict(out['report'], seconds=round(time.time() - t0, 1), seg_mm=round(TR.SEG_MM, 2), R_mm=Rc,
                kappa=kap, tau=tau, turn_mm=turn, lock_radius_mm=float(rad[0]),
@@ -131,7 +133,11 @@ def main():
     ap.add_argument('--cache', default=None)
     ap.add_argument('--K', type=int, default=128)
     ap.add_argument('--cases', default=','.join(CASES))
+    ap.add_argument('--iters', type=int, default=CS.ITERS, help='rod iterations (a short run for telemetry)')
+    ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
+    CS.ITERS = a.iters
+    CS.RAMP = min(CS.RAMP, max(1, a.iters // 3))
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
     t0 = time.time()
@@ -146,6 +152,8 @@ def main():
     K = a.K
     sel, _ = SC.cached(cache, 'guides', (SC.arr_key(Xd), K, SC.fn_key(CS.pick_guides), SC.fn_key(RP.graph)),
                        lambda: CS.pick_guides(R, Xd, K))
+    if a.full:
+        sel, K = np.arange(len(R['P'])), len(R['P'])
     keys = SC.point_keys(R['P'])
     hpg = RP.HAIRS / len(R['P'])
     tr_key = SC.file_key(TR.__file__)

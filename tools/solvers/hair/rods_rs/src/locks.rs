@@ -116,7 +116,7 @@ fn build(pb: &LockProblem, w: &[f64], x: &mut [f64], rs: &mut [f64]) {
 
 /// Contact pushes: for every node, the sum over nodes of other locks nearer than the two radii of
 /// CONTACT_K overlap / max(dist, 1e-6) (x_a - x_b).
-fn contact(pb: &LockProblem, x: &[f64], k_c: f64, f: &mut [f64]) {
+fn contact(pb: &LockProblem, x: &[f64], k_c: f64, f: &mut [f64]) -> usize {
     let nn = pb.n * (pb.m + 1);
     let rmax = pb.rad.iter().cloned().fold(0.0, f64::max);
     let cs = (2.0 * rmax).max(1e-9);
@@ -136,9 +136,21 @@ fn contact(pb: &LockProblem, x: &[f64], k_c: f64, f: &mut [f64]) {
         }
         q
     };
-    let flat = |q: [usize; 3]| (q[0] * dims[1] + q[1]) * dims[2] + q[2];
+    // A dense grid when it is small; past 4 cells a node, a hashed one (a long fall of thin locks spans hundreds of
+    // millions of 1.5 mm cells, and zeroing that table every iteration was 98% of the solve: thick-waves telemetry,
+    // 2026-12-19). Hashing only shares buckets, and every candidate is still tested by distance.
+    let ndense = dims[0] * dims[1] * dims[2];
+    let hashed = ndense > 4 * nn;
+    let ncell = if hashed { (4 * nn).next_power_of_two() } else { ndense };
+    let flat = |q: [usize; 3]| -> usize {
+        if hashed {
+            let h = (q[0] as u64).wrapping_mul(73856093) ^ (q[1] as u64).wrapping_mul(19349663) ^ (q[2] as u64).wrapping_mul(83492791);
+            (h as usize) & (ncell - 1)
+        } else {
+            (q[0] * dims[1] + q[1]) * dims[2] + q[2]
+        }
+    };
     // counting sort of the nodes by cell
-    let ncell = dims[0] * dims[1] * dims[2];
     let mut start = vec![0usize; ncell + 1];
     let cells: Vec<usize> = (0..nn).map(|p| flat(cell_of(p))).collect();
     for &c in &cells {
@@ -158,10 +170,20 @@ fn contact(pb: &LockProblem, x: &[f64], k_c: f64, f: &mut [f64]) {
         let q = cell_of(p);
         let lock = p / mp1;
         let mut acc = [0f64; 3];
+        let mut seen = [usize::MAX; 27];
+        let mut ns = 0usize;
         for a in q[0].saturating_sub(1)..(q[0] + 2).min(dims[0]) {
             for b in q[1].saturating_sub(1)..(q[1] + 2).min(dims[1]) {
                 for c in q[2].saturating_sub(1)..(q[2] + 2).min(dims[2]) {
                     let ci = flat([a, b, c]);
+                    if hashed {
+                        // (two neighbour cells may share a bucket: visit it once)
+                        if seen[..ns].contains(&ci) {
+                            continue;
+                        }
+                        seen[ns] = ci;
+                        ns += 1;
+                    }
                     for &o in &order[start[ci]..start[ci + 1]] {
                         if o / mp1 == lock {
                             continue;
@@ -187,6 +209,7 @@ fn contact(pb: &LockProblem, x: &[f64], k_c: f64, f: &mut [f64]) {
     f.par_chunks_mut(3).enumerate().for_each(|(p, o)| gather(p, o));
     #[cfg(not(feature = "parallel"))]
     f.chunks_mut(3).enumerate().for_each(|(p, o)| gather(p, o));
+    ncell
 }
 
 /// The iteration. `extra(x [n, m+1, 3] flat, it) -> forces [n, m+1, 3] flat` (or None) is called once per iteration.
@@ -205,7 +228,17 @@ pub fn lock_solve(
     let mut f = vec![0f64; x.len()];
     let mut res = 0.0;
     let mut eq = 0.0;
+    // telemetry (HAIR_RODS_LOG_EVERY=N): every N iterations, the time spent in each part so far, residual, imbalance
+    let log_every: usize = std::env::var("HAIR_RODS_LOG_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let t_start = std::time::Instant::now();
+    let mut tm = [0f64; 5]; // contact, head, extra, step, build
+    let mut ncell_last = 0usize;
+    if log_every > 0 {
+        eprintln!("[lock_solve] locks {} segments {} nodes {} iters {} ramp {} head {}", n, m, n * mp1, p.iters, p.ramp,
+                  if pb.head.is_some() { "native" } else { "none/python" });
+    }
     for it in 0..p.iters {
+        let t0 = std::time::Instant::now();
         let lam = ((it + 1) as f64 / p.ramp as f64).min(1.0);
         for i in 0..n {
             let g = lam * (pb.w[i] * pb.l[i]);
@@ -215,7 +248,9 @@ pub fn lock_solve(
                 }
             }
         }
-        contact(pb, &x, p.contact_k, &mut f);
+        ncell_last = contact(pb, &x, p.contact_k, &mut f);
+        let t1 = std::time::Instant::now();
+        tm[0] += (t1 - t0).as_secs_f64();
         if let Some((fd, mpu, clear, hk)) = pb.head {
             let push = |q: usize, o: &mut [f64]| {
                 let pt = [x[q * 3] / mpu, x[q * 3 + 1] / mpu, x[q * 3 + 2] / mpu];
@@ -232,11 +267,15 @@ pub fn lock_solve(
             #[cfg(not(feature = "parallel"))]
             f.chunks_mut(3).enumerate().for_each(|(q, o)| push(q, o));
         }
+        let t2 = std::time::Instant::now();
+        tm[1] += (t2 - t1).as_secs_f64();
         if let Some(e) = extra(&x, it) {
             for (a, b) in f.iter_mut().zip(e.iter()) {
                 *a += b;
             }
         }
+        let t3 = std::time::Instant::now();
+        tm[2] += (t3 - t2).as_secs_f64();
         let cool = if it < p.ramp {
             1.0
         } else {
@@ -293,9 +332,18 @@ pub fn lock_solve(
         #[cfg(not(feature = "parallel"))]
         let e = w.chunks_mut(m * 3).enumerate().map(|(i, wl)| step(i, wl)).fold(0.0, f64::max);
         eq = e;
+        let t4 = std::time::Instant::now();
+        tm[3] += (t4 - t3).as_secs_f64();
         build(pb, &w, &mut xn, &mut rs);
         res = x.iter().zip(xn.iter()).fold(0.0f64, |a, (p, q)| a.max((p - q).abs()));
         std::mem::swap(&mut x, &mut xn);
+        tm[4] += t4.elapsed().as_secs_f64();
+        if log_every > 0 && ((it + 1) % log_every == 0 || it + 1 == p.iters) {
+            let el = t_start.elapsed().as_secs_f64();
+            let eta = el / (it + 1) as f64 * (p.iters - it - 1) as f64;
+            eprintln!("[lock_solve] it {}/{} {:.1}s (eta {:.0}s) residual {:.4} imbalance {:.4} | contact {:.1}s ({} cells) head {:.1}s extra {:.1}s step {:.1}s build {:.1}s",
+                      it + 1, p.iters, el, eta, res, eq, tm[0], ncell_last, tm[1], tm[2], tm[3], tm[4]);
+        }
     }
     LockOut { x, r: rs, w, residual: res, imbalance: eq }
 }
