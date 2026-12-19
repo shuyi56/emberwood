@@ -25,6 +25,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('out'); ap.add_argument('settles', nargs='+')
     ap.add_argument('--size', type=int, default=300)
+    ap.add_argument('--views', default='180,135,90', help='azimuths, 0 = front')
+    ap.add_argument('--box', default=None, help='frame x0,x1,z0,z1 in HH (a close-up)')
     a = ap.parse_args()
     from PIL import Image, ImageDraw
     RD.HEAD_CLOUD = SF.load_head(a.head)
@@ -36,8 +38,9 @@ def main():
         X = np.load(f)['X']
         hpc = TOTAL_HAIRS / len(X)
         row = []
-        for az in VIEWS:
-            cv = RD.Canvas(a.size, az, BOX)
+        box = tuple(float(v) for v in a.box.split(',')) if a.box else BOX
+        for az in [int(v) for v in a.views.split(',')]:
+            cv = RD.Canvas(a.size, az, box)
             if az not in bgs:
                 bgs[az] = RD.clay_backdrop(cv, surf, body, 'clay')
             bg, zb = bgs[az]

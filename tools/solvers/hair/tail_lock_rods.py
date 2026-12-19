@@ -89,7 +89,7 @@ def _build(x0, R0, W, l):
 
 
 def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL_R_MM, CURL_PITCH_MM), log=None, squeeze=1.0, squeeze_mm=45.0,
-          rest=None, force=None, backend=None, w0=None):
+          rest=None, force=None, backend=None, w0=None, diam_scale=None):
     """roots (n, 3) mm; frames (n, 3, 3) columns d1, d2, t at the tie; lengths (n,) mm; n_hairs (n,); radius (n,) mm,
     a lock's radius at the tie; head: f(points mm, radii mm) -> (depth inside mm, outward normal) or None, or a body
     field to sample in place of a function: dict(sdf=hang_rods' field dict (body_field), mm_per_unit=219.0,
@@ -102,6 +102,9 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     push (a field the caller builds, such as a fill of the hair the locks stand for).
     backend: 'python' (this loop, the reference) or 'rust' (rods_rs, hair_rods.lock_solve); None: hang_rods' switch,
     HAIR_RODS_BACKEND (auto: Rust when built).
+    diam_scale: optional (n,) hair diameter of each lock over the standard: bending stiffness scales as d^4 and weight
+    as d^2 (round fibre), so the bending length as d^(2/3) (hair diameter varies 5-17% (SD) within one head:
+    Cottington et al., J Soc Cosmet Chem 28, 1977).
     w0: optional warm start, the joints' bends (n, M, 3) of an earlier settle of the same locks (out['w']): the solve
     starts there instead of from straight rods out of the roots. A cold start of many locks jams them in the order
     they fall onto each other (thick-waves thread 2026-12-19: hair stood 36 mm off the head against 12 mm with contact
@@ -115,6 +118,8 @@ def solve(roots, frames, lengths, n_hairs, radius, head=None, seed=0, curl=(CURL
     l = lengths / M
     s = (np.arange(M)[None, :] + 0.5) * l[:, None]
     EI, w = n_hairs * EI_HAIR, n_hairs * W_HAIR
+    if diam_scale is not None:
+        EI, w = EI * np.asarray(diam_scale) ** 4, w * np.asarray(diam_scale) ** 2
     Rh, c = curl[0], curl[1] / (2 * np.pi)
     k0 = Rh / (Rh * Rh + c * c) * (0.85 + 0.3 * rng.random(n))
     tau0 = c / (Rh * Rh + c * c) * (0.9 + 0.2 * rng.random(n))

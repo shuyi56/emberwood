@@ -82,6 +82,21 @@ TOP_BIAS = 1.5              # DRAFT (2.5 in round 6 drove the band up over the h
 # 20 to 45 mm held as a set, Iben et al. 2019).
 TOP_SET_MM = 40.0           # SOURCED range 20-45 mm (standard_profile); 40 DRAFT
 TOP_EXIT_DEG = 10.0         # DRAFT: laid flat by the brush
+# Round 9 (John 2026-12-19: "add noise, break up the waves ... think about how real hair varies, read about it in
+# dermatology"). Per lock (keyed on its root), each from how real hair and a real set vary:
+#   diam  hair diameter, SD 11% (Cottington, Kissinger, Tolgyesi, J Soc Cosmet Chem 28, 1977: within one woman's head
+#         the SD is 5-17% of the mean, max/min 1.2-2.1). Stiffness goes as d^4 and weight as d^2, so a thicker lock keeps
+#         its set further up (Miller et al. 2014: s_LH ~ EI/w ~ d^2). SOURCED
+#   lam   wavelength spread +/-11% uniform (MEASURED: the photo's wavelength IQR 182-229 px about 204)
+#   amp   set strength +/-25% (EXPERIMENTAL: a hand-wound set varies in hold time and tension; Kaplan 2011: the longer
+#         it is held while it cools, the less it relaxes)
+#   along curvature varies along one hair: 2 to 60 separate curves per hair, irregularity max/min (Lasisi et al. 2016,
+#         values not printed), so a smooth modulation of +/-25% over about one wavelength (EXPERIMENTAL)
+#   len   length +/-6%, the thinner locks shorter (Hayashi et al. 2004, "Normal head-hair length is correlated with its
+#         diameter": sign SOURCED, size EXPERIMENTAL)
+#   phase the photo's in-step 0.73-0.85 (MEASURED target; tuned on the filled hair)
+NOISE = dict(diam=0.11, lam=0.11, amp=0.25, along=0.25, len=0.06, phase=0.25)
+NOISY = False                # --noise
 STAGED = True               # round 8 (John 2026-12-19 "yes"): settle without contact, then contact from there (w0)
 STAGE2_ITERS = 1500         # TOOL: contact's iterations from the combed settle (residual checked in the report)
 SKULL_R_MM = 85.0           # DERIVED: head breadth 146 mm and length 190 mm (ANSUR II female means), radius about 85
@@ -212,6 +227,13 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
     TR.SEG_MM = min(4.0, turn / CS.SEGS_PER_TURN)
     TR.ITERS, TR.RAMP = CS.ITERS, CS.RAMP
     Ls = np.full(n, LENGTH_MM)
+    ds = None
+    if NOISY and cfg['kind'] == 'aimed':
+        # (diameter from a normal by Box-Muller on the root's hash; length shorter for thinner locks)
+        u1, u2 = np.clip(SC.unit_hash(keys, 64), 1e-6, 1), SC.unit_hash(keys, 65)
+        zn = np.clip(np.sqrt(-2 * np.log(u1)) * np.cos(2 * np.pi * u2), -2.5, 2.5)
+        ds = 1 + NOISE['diam'] * zn
+        Ls = LENGTH_MM * (1 + NOISE['len'] * np.clip(zn / 1.5, -1, 1))
     if cfg['kind'] == 'set':
         # sections round the head, each SECTION_MM of arc at the head's widest; the iron's direction alternates by
         # section (Dyson: "Alternate curl direction for each section"); every section wound from the same height
@@ -245,14 +267,28 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
         z_on = np.where(g == 1, FRAME_SET_Z * HH_MM, SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
         away = np.where(g == 1, np.sign(P[:, 0]) + (P[:, 0] == 0), 1.0)      # framing: away from the face
         s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away)
-        jit = 2 * np.pi * PHASE_JITTER * (SC.unit_hash(keys, 22) - 0.5)
+        jit = 2 * np.pi * (NOISE['phase'] if NOISY else PHASE_JITTER) * (SC.unit_hash(keys, 22) - 0.5)
         psi, kf = flat_set(fr, R['N'][sel], g)
+        lam = np.full(n, turn)
+        ka = np.full(n, kap)
+        if NOISY:
+            lam = turn * (1 + NOISE['lam'] * (2 * SC.unit_hash(keys, 61) - 1))
+            ka = kap * (1 + NOISE['amp'] * (2 * SC.unit_hash(keys, 62) - 1))
+            wa = [SC.unit_hash(keys, 63 + j) for j in range(3)]
+
+        def along(s):
+            if not NOISY:
+                return 1.0
+            o = 0.0
+            for j, (f, a) in enumerate(((1.0, 1.0), (1.7, 0.5), (2.9, 0.25))):
+                o = o + a * np.sin(2 * np.pi * f * s / lam[:, None] + 2 * np.pi * wa[j][:, None])
+            return 1 + NOISE['along'] * np.clip(o / 0.8, -1.5, 1.5)
 
         def rest(s):
             u = s - s_on[:, None]
             grow = SF.sm(0.0, SET_EASE_TURNS * turn, u) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
-            wave = np.sin(2 * np.pi * u / turn + jit[:, None])
-            kk, lead = with_flat(kap * grow * wave, phi, s, psi, kf)
+            wave = np.sin(2 * np.pi * u / lam[:, None] + jit[:, None])
+            kk, lead = with_flat(ka[:, None] * grow * wave * along(s), phi, s, psi, kf)
             return kk, np.zeros(n), phi, lead
     else:
         hand = np.where(SC.unit_hash(keys, 21) < 0.5, -1.0, 1.0)
@@ -273,13 +309,14 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
         ck, it0, rp0 = TR.CONTACT_K, TR.ITERS, TR.RAMP
         try:
             TR.CONTACT_K = 0.0
-            o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg)
+            o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, diam_scale=ds)
             TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, STAGE2_ITERS, 1
-            out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, w0=o1['w'])
+            out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, w0=o1['w'],
+                           diam_scale=ds)
         finally:
             TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, it0, rp0
     else:
-        out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg)
+        out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, diam_scale=ds)
     rep = dict(out['report'], seconds=round(time.time() - t0, 1), seg_mm=round(TR.SEG_MM, 2), R_mm=Rc,
                kappa=kap, tau=tau, turn_mm=turn, lock_radius_mm=float(rad[0]),
                miller_helix_mm=round(1.5 * TR.EI_HAIR / TR.W_HAIR * kap * kap, 0))
@@ -317,9 +354,15 @@ def main():
                     "study) and/or clump (each root takes its nearest guide's shape at its own root), comma-separated")
     ap.add_argument('--gj', type=float, default=None, help='EXPERIMENTAL: a lock\'s twist to bend stiffness ratio (tune)')
     ap.add_argument('--packing', type=float, default=None, help='hair share of a lock\'s volume (curly_study PACKING 0.165)')
+    ap.add_argument('--noise', action='store_true', help='per-lock variation (NOISE)')
+    ap.add_argument('--phase', type=float, default=None, help='phase spread in turns (tune)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
     CS.ITERS = a.iters
+    global NOISY
+    NOISY = a.noise
+    if a.phase is not None:
+        NOISE['phase'] = a.phase
     if a.packing is not None:
         CS.PACKING = a.packing
     if a.gj is not None:
@@ -359,10 +402,10 @@ def main():
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None) + \
               ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
-        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g' % (name, K, TR.GJ_OVER_EI, CS.PACKING), key,
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, '_noise' if NOISY else ''), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],

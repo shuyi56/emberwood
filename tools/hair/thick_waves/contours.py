@@ -14,7 +14,7 @@ CUTS = (100, 0, -100, -200)          # mm above the shoulder line
 
 def main():
     out, files = sys.argv[1], sys.argv[2:]
-    fig, axs = plt.subplots(len(files), len(CUTS) + 1, figsize=(2.6 * (len(CUTS) + 1), 2.8 * len(files)))
+    fig, axs = plt.subplots(len(files), len(CUTS) + 1, figsize=(2.6 * (len(CUTS) + 1), 2.8 * len(files)), squeeze=False)
     for r, f in enumerate(files):
         X = np.load(f)['X'] * HH
         z = X[..., 2] - SH * HH
