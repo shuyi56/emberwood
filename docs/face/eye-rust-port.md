@@ -243,3 +243,9 @@ Sections: /mnt/project-files/eye-rust-port/lining-converged-sections.png.
   over 30, once the sheet on the ball is drawn under the white. A shear stiffness on the quads' diagonals
   (`liningShear`, W_STRETCH / 3 from G = E / 2(1 + nu)) was tried: the folds stayed and the solve stopped settling, so it
   is off.
+- seatPunctum (the face thread's 6666415) is mirrored; Rust matches Python to 9.8e-11 mm. With it the lining stopped
+  settling (last step 0.017 mm, eight points at the corner column). Switching constraints off one at a time found the
+  crease-radius limit: a valley sharper than rmin was shrunk to the limit, while a turning that leant just the other way
+  was left alone, so a node crossing that line jumped. It now takes the nearer of the two allowed turnings (shrunk to
+  the limit, or with its valley part removed), the nearest-point projection onto the allowed set that projective
+  dynamics assumes. All three seats settle: last step 2e-6 to 4e-6 mm at 594 to 1499 steps.

@@ -625,7 +625,15 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let h = if rmin_cur { 0.5 * (norm(sub(pt(1), pt(0))) + norm(sub(pt(2), pt(1)))) } else { hcol[i] };
                     let lim = h * h / rmin;
                     let m = norm(lap);
-                    if concave && m > lim { mul(lap, lim / m) } else { lap }
+                    // (the nearest allowed turning: the set is a valley no sharper than rmin, or no valley at all. Shrunk to the
+                    // limit alone, a turning that leant just into the valley side jumped from lap to the limit and back as it
+                    // crossed, and the corner's column never settled with seatPunctum, measured; the nearer of the two is taken)
+                    if concave && m > lim {
+                        let nn = mul(nrm, 1.0 / norm(nrm).max(1e-12));
+                        let flat = sub(lap, mul(nn, dot(lap, nn)));
+                        let ring = mul(lap, lim / m);
+                        if norm(sub(lap, flat)) < norm(sub(lap, ring)) { flat } else { ring }
+                    } else { lap }
                 }
                 _ => {
                     let q = cn.p[0];
