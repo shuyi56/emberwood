@@ -134,7 +134,7 @@ def columns(pr, r, cornea):
 
     up = np.sin(np.radians(th)); wu = sm(-0.35, 0.35, up); d_en, d_ex = angdist(th, a_en), angdist(th, a_ex)
     tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(pr.get('nasalOut', 60), pr.get('nasalIn', 25), d_en)      # (1 at the inner corner. E: 60 to 25 degrees round the ring; with the corner hung from the crest (crestFixed) the lids left the ball 18 degrees above the corner and stood 3.6 mm off it there, a lump: try nasalOut=45 nasalIn=12, the tendon's own width, eye_mould.TENDON_DEG 10)
-    show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.1 + 0.9 * tip)      # (the tarsal plates end at the corners, where the canthal tendons take over)
+    show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (pr.get('showTip', 0.1) + (1 - pr.get('showTip', 0.1)) * tip)      # (the tarsal plates end at the corners, where the canthal tendons take over. showTip, EXPERIMENTAL: the share of the lid's band left at the corner. At 0.1 the lower lid's band is 0.4 mm there, narrower than its own lip, so the lid-cheek crease closed onto the lid edge 4 mm short of the corner and the band John drew round it (2026-12-18) was not built; 0.6 leaves 2.4 mm, the medial canthal tendon's superficial band's width (Medial palpebral ligament, Wikipedia), the band that carries both lids on to the corner)
     rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * sm(10, 45, d_en), 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)

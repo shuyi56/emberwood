@@ -120,6 +120,7 @@ def weights(V, F, cs, pr, cache):
         box = (np.abs(X - c[0]) < 2.0 * LID_A) & (np.abs(Y - c[1]) < 2.0 * LID_B); hole = box & (np.nan_to_num(Z, nan=-999) < c[2] - 1.0) & (np.abs(Y - c[1]) < LID_B)
         out_ = np.sign(c[0]) * (X[hole] - c[0]); hm, hl = -out_.min(), out_.max(); dist = distance_transform_edt(~hole) * st      # (the opening's half widths, toward the nose and toward the ear)
         med = np.sign(c[0]) * (X - c[0]) < 0; tars = np.where(Y > c[1], pr['tarsUp'], pr['tarsDown']) * np.sqrt(np.clip(1 - ((X - c[0]) / np.where(med, hm, hl + 1.0)) ** 2, np.where(med, 0.0, 0.06), 1))      # (medially the plates end at the lacrimal lake: nothing past the opening's inner end is held)
+        if pr.get('canthHold', 0) > 0: tars = np.where(med, np.maximum(tars, pr['canthHold']), tars)      # (EXPERIMENTAL: the lids do not end where the tarsal plates do. Their lacrimal part runs on to the canthus, carried by the medial canthal tendon, whose superficial band is about 2.4 mm wide (Medial palpebral ligament, Wikipedia, citing a morphometric study) and splits to both lids. With no hold there the 10 mm blend smoothed the lower lid's inner 4 mm away: at 30 and 60 degrees below the corner the eye build stood 2 to 4 mm proud and the solve returned it to the rest head, the band John drew round the corner, 2026-12-18)
         lidg = np.maximum(lidg, box * (1 - _s(tars, tars + pr['lidFade'], dist)))
     zf = RGI((ys, xs), np.nan_to_num(Z, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')(V[:, [1, 0]]); front = np.abs(V[:, 2] - zf) < 2.0
     lid = RGI((ys, xs), lidg, bounds_error=False, fill_value=0.0)(V[:, [1, 0]]) * front
@@ -226,7 +227,7 @@ def hidden(V, F, cs, cache):
 
 def main(a):
     rest, eyes, goals, out = a[:4]
-    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0, constraints=1.0, ligaments=1.0, cornea=CORNEA, goalCut=GOAL_CUT); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
+    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0, canthHold=0.0, constraints=1.0, ligaments=1.0, cornea=CORNEA, goalCut=GOAL_CUT); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
     cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'); os.makedirs(cache, exist_ok=True); T = {}
     Vr, Fr, _, _ = FF.load(rest); Ve, F, used, cs = FF.load(eyes); Vg, Fg, _, _ = FF.load(goals); n = len(Vr)
     assert len(Vg) == len(Ve) and (Fg == F).all(), 'the goals head must share the eye build\'s mesh'
