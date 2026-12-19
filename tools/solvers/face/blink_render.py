@@ -217,9 +217,9 @@ def solve_skin_pencil(sc, frames, out):
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND], check=True)
     W0 = G[lt['wet']]
-    def lash(X, k):      # (points riding with the margin's nearest upper column; the lower lid's stay)
+    def lash(X, k, per=1):      # (each lash riding whole with the margin column nearest its root, `per` points a lash; the lower lid's stay. Each point by its own nearest column, a lash near the inner corner took two columns' frames and kinked)
         from scipy.spatial import cKDTree
-        j = cKDTree(W0).query(X)[1]; Y = X.copy(); m = isup[j]; Y[m] = carry_w(X[m], j[m], Ms[k]); return Y
+        j = np.repeat(cKDTree(W0).query(X[::per])[1], per); Y = X.copy(); m = isup[j]; Y[m] = carry_w(X[m], j[m], Ms[k]); return Y
     return (idx, np.array(json.load(open(o))['V'])), lash
 
 
@@ -243,7 +243,7 @@ def main_face(a):
                 if skinV is not None: V[skinV[0]] = skinV[1][frames.index(f)]
                 else: V[near] = B.move(tV, f)
                 s2['V'] = V
-                Lm = (lashmove(L.reshape(-1, 3), frames.index(f)).reshape(L.shape) if lashmove else B.move(tL, f, full=True).reshape(L.shape)) if tL is not None else L
+                Lm = (lashmove(L.reshape(-1, 3), frames.index(f), L.shape[1]).reshape(L.shape) if lashmove else B.move(tL, f, full=True).reshape(L.shape)) if tL is not None else L
                 Image.fromarray(clay(s2, list(Lm), 0.035, v, deg)).save(p)
             im = Image.open(p).convert('RGB'); im.save(os.path.join(out, 'face_%s_%03d.png' % (v, round(100 * f['b'])))); ims.append(im)
         sm = [i.resize((i.width // 2, i.height // 2)) for i in ims]; seq = sm + sm[-2:0:-1]

@@ -20,6 +20,10 @@ LATERAL_HOLD = 3.0      # mm from the lateral canthus over which the turn fades 
 MEDIAL_HOLD = 6.25      # mm from the medial canthus: the lacrimal part of the margin, which has no tarsus and lies off the ball in the lacus, out to the punctum (6 to 6.5 mm, eyeplastics.com); its points stand far off the lid's plane (to 15.6 mm from the ball's centre) and a full turn threw them 12 times their spacing
 
 
+LACRIMAL_RULE = 1      # 1: the lacrimal part of the upper margin (out to MEDIAL_HOLD from the medial canthus) is laid evenly between the canthus and the punctum, closing onto its lower partner, instead of turning with the pencil: it has no tarsus and lies off the ball (to 15.6 mm from its centre), and the pencil threw its points about unevenly (+41 % and -55 % between neighbours at shut) and back into the head, a wall of skin at the inner corner. The margin's nasal slide ends here as shortening: the lacrimal orbicularis "draws the eyelids and the ends of the lacrimal canals medialward" and presses them on the ball (Gray's, via Wikipedia), and the pretarsal orbicularis squeezes and closes the puncta and canaliculi (AAO)
+PUNCTA_MEET = 0.5      # closure at which the upper and lower puncta meet: the lid margins come together from the puncta medially at about half closure (Doane 1980, via ScienceDirect's "Blinking" overview) (INFERRED: "about half")
+
+
 class Pencil:
     def __init__(self, c, r, lateral, medial):
         self.c, self.r = np.asarray(c, float), float(r)
@@ -86,14 +90,23 @@ def blink(G, wet, en, ex, c, r, bs):
     aU = np.median(al[up[5:-5]]); aL = np.median(al[lo[5:-5]])
     W = G[wet, up]; sa = np.r_[0, np.cumsum(np.linalg.norm(np.diff(W, axis=0), axis=1))]
     fl = np.clip((sa - 0.5) / (LATERAL_HOLD - 0.5), 0, 1); fm = np.clip((sa[-1] - sa - 0.5) / (MEDIAL_HOLD - 0.5), 0, 1); wt = (fl * fl * (3 - 2 * fl)) * (fm * fm * (3 - 2 * fm))
+    lo_m = np.r_[np.arange(en, ex + 1)] if ex > en else np.r_[np.arange(en, n), np.arange(0, ex + 1)]      # (the lower margin's columns from the medial canthus out)
+    sl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(G[wet, lo_m], axis=0), axis=1))]; dmed = sa[-1] - sa
+    tgt = np.stack([np.interp(dmed, sl, G[wet, lo_m, k]) for k in range(3)], 1)      # (each upper point's partner on the lower margin, as far from the medial canthus)
+    lac = (dmed < MEDIAL_HOLD) & bool(LACRIMAL_RULE); kp = int(np.argmin(np.where(dmed >= MEDIAL_HOLD, dmed, np.inf)))      # (the lacrimal part, and the punctum: the first point past it)
+    f_ = np.clip(dmed / MEDIAL_HOLD, 0, 1); Lw = np.stack([np.interp(f_ * MEDIAL_HOLD, sl, G[wet, lo_m, k]) for k in range(3)], 1); Lp = np.array([np.interp(MEDIAL_HOLD, sl, G[wet, lo_m, k]) for k in range(3)])
     out = []
     for b in bs:
-        a2 = al.copy(); a2[up] += (aL - aU) * b * wt; out.append(P.point(a2, s, rho))
+        a2 = al.copy(); a2[up] += (aL - aU) * b * wt; Q = P.point(a2, s, rho)
+        if lac.any():      # (the lacrimal part laid evenly from the canthus to the punctum, onto its lower partner as the lids close: shortened by the punctum's nasal slide, as the lacrimal orbicularis draws the lids' lacrimal ends toward the nose and presses them on the ball)
+            t = min(1.0, b / PUNCTA_MEET); T = (1 - t) * W + t * Lw; Tp = (1 - t) * W[kp] + t * Lp
+            Qu = Q[up]; Qu[lac] = T[lac] + f_[lac, None] * (Qu[kp] - Tp)[None]; Q[up] = Qu
+        out.append(Q)
     return P, up, out
 
 
 
-ROLL_DEPTH = 2.5      # mm (E): a column's fold is rolled only where its pocket (the crease down to the roll's lowest point) is at least this deep; toward the corners the pocket flattens onto the plate and the skin solve takes it
+ROLL_DEPTH = 0.5      # mm (E): a column's fold is rolled only where its pocket (the crease down to the roll's lowest point) is at least this deep. At 2.5, with the roll held, the corners were left to the solve; now the roll is only the solve's start, and at 2.5 the inner corner's shallow fold (1 to 2.5 mm) stayed folded and ragged at shut
 
 
 def _turn(X, c, ax, t):

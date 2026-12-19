@@ -878,6 +878,18 @@ Stein and Hedgepeth 1961). With it, at shut: the holes and wrinkles are gone, th
 height above the lashes, free skin p90 stretch 0.6 %. Left: the inner corner (the band rides the margin's frame and
 swings up to 4 mm there) and 1.4 mm of fold still through the lid in places.
 
+The inner corner. The 4 mm swing was a projection: the margin there moves down and back, as it should. Two real faults:
+each lash took its points' own nearest columns and kinked (now carried whole by its root's column), and the lacrimal
+part of the upper margin (canthus to punctum, `MEDIAL_HOLD`, no tarsus, off the ball) was thrown about by the turn,
++41 % and -55 % between neighbours, and back into the head, a wall of skin at the corner. `LACRIMAL_RULE = 1` lays it
+evenly from the canthus to the punctum, onto its lower partner by `PUNCTA_MEET` (0.5, Doane: the lids meet from the
+puncta medially at about half closure), and takes the margin's nasal slide (34.2 to 31.7 mm) there as shortening, 40 %
+at shut: the lacrimal orbicularis draws the lids' lacrimal ends toward the nose and presses them on the ball (Gray's),
+the pretarsal orbicularis squeezes the puncta and canaliculi shut (AAO) (the amount INFERRED, not measured). The wall
+softened; free edges over 50 % at shut 0.97 to 0.70 %. Left: small bumps along the crease's inner half, where the fold
+still passes up to 1.4 mm through the lid (contact off), and the band's rows by the crease shorten 10 to 11 % mid-lid,
+past the 9 % slack.
+
 ### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
 
     python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
