@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+LASH_ON_PLATE, LASH_FIT_PTS = 1, 24      # the lashes carried by the solved plate round each root (a rigid fit to its 24 nearest plate points, E), not by the prescribed margin path
 CANAL_SHORTEN = 1      # (EXPERIMENTAL: cleaned the corner knot, edges over 20 % 52 to 34, but the lash row there now squashes up to 68 % and the tent above the corner stayed) the medial end of the band's move spread evenly over the lacrimal part of the lid, canthus to punctum (see solve_skin_pencil)
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
@@ -318,7 +319,18 @@ def solve_skin_pencil(sc, frames, out):
     def lash(X, k, per=1):      # (each lash riding whole with the margin column nearest its root, `per` points a lash; the lower lid's stay. Each point by its own nearest column, a lash near the inner corner took two columns' frames and kinked)
         from scipy.spatial import cKDTree
         j = np.repeat(cKDTree(W0).query(X[::per])[1], per); Y = X.copy(); m = isup[j]; Y[m] = carry_w(X[m], j[m], Ms[k]); return Y
-    return (idx, np.array(json.load(open(o))['V'])), lash
+    VS = np.array(json.load(open(o))['V'])
+    if LASH_ON_PLATE:      # (each lash a rigid rod set in the tarsal plate: its follicle sits in the lid's front lamella just in front of the tarsus, so the plate's solved motion carries it. Per lash the rotation and shift that best map the plate's rest points round its root onto their solved places, a least-squares rigid fit in closed form (Kabsch 1976, one 3 x 3 SVD a lash), replace the prescribed margin path, which the free plate no longer follows)
+        from scipy.spatial import cKDTree
+        V0_ = V[idx]; pl_ = np.flatnonzero(band & (gr >= lt['wet']) & (gr <= lt['lash'] + 6) & isup[np.clip(gc, 0, n_ - 1)]); tr_ = cKDTree(V0_[pl_])
+        def lash(X, k, per=1):
+            Y = X.copy(); R0 = X[::per]; j = np.repeat(cKDTree(W0).query(R0)[1], per); m = isup[j]
+            nb = tr_.query(R0, k=LASH_FIT_PTS)[1]
+            for q in np.flatnonzero(isup[j[::per]]):
+                A = V0_[pl_[nb[q]]]; B_ = VS[k][pl_[nb[q]]]; ca, cb = A.mean(0), B_.mean(0); U, _, Wt = np.linalg.svd((A - ca).T @ (B_ - cb)); d_ = np.sign(np.linalg.det(Wt.T @ U.T))
+                Rm = Wt.T @ np.diag([1, 1, d_]) @ U.T; sl = slice(q * per, (q + 1) * per); Y[sl] = (X[sl] - ca) @ Rm.T + cb
+            return Y
+    return (idx, VS), lash
 
 
 def main_face(a):
