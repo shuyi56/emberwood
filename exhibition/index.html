@@ -105,6 +105,7 @@ html,body{overflow-x:clip}
 #ws-svg{aspect-ratio:34/25}.ws-check{display:flex!important;gap:8px;align-items:center}.ws-check input{width:auto!important;margin:0!important}.ws-ctl input:disabled{opacity:.4}
 .ws-note{font-size:13px;color:var(--mute);line-height:1.55;margin-top:14px}
 @media(max-width:820px){.ws{grid-template-columns:1fr}}
+#dr-stage{position:relative;height:min(78svh,760px);margin-top:30px;outline:none}#dr-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:pan-y}#dr-label{position:absolute;left:0;top:0;width:min(360px,44%);background:rgba(20,17,23,.86);border:1px solid var(--line);padding:16px 18px;pointer-events:none}#dr-label h3{font-size:clamp(24px,2.2vw,32px);margin:2px 0 6px}#dr-label p{font-size:15px;line-height:1.5;color:#d9d2cc;margin:0}.dr-ctl{position:absolute;left:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px}.dr-ctl .hero-go{background:var(--acc);border-color:var(--acc);color:#141117;font-weight:600;padding:0 22px;min-width:190px}@media(max-width:820px){#dr-stage{height:auto;display:flex;flex-direction:column}#dr-canvas{position:relative;height:56svh}#dr-label{position:relative;width:auto;margin-top:12px}.dr-ctl{position:relative;margin-top:12px}}
 .arch-svg{width:100%;height:auto;display:block;overflow:visible}.arch-svg .ghost{fill:none;stroke:#ffffff26;stroke-dasharray:3 4}.arch-svg .rib{fill:none;stroke:#cfc7cc;stroke-width:.8}.arch-svg .rib.k{stroke:#a99bff;stroke-width:1.4}.arch-svg .edge{fill:none;stroke:#eee8e2;stroke-width:1.6}.arch-svg .dim{opacity:.4}.arch-svg .ctr{fill:#a99bff}.arch-svg .plate{fill:none;stroke:#eee8e2;stroke-width:3;stroke-linecap:round}.arch-svg .turned{fill:none;stroke:#a99bff;stroke-width:3;stroke-linecap:round;stroke-dasharray:1 5}.arch-svg .spoke{stroke:#a99bff88;stroke-width:.8}.arch-svg .cap{fill:#a49ca6;font:12px "Instrument Sans",sans-serif;text-anchor:middle}.arch{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:34px;margin-top:30px}.arch figure{margin:0;background:var(--wall2);border:1px solid var(--line);padding:18px 14px 12px}.arch figcaption{margin-top:10px;color:var(--mute);font-size:14px}.arch figcaption b{font-family:"Instrument Serif",serif;font-weight:400;font-size:22px;color:var(--ink);margin-right:10px}.analogy-note{border-left:2px solid var(--acc);padding:4px 0 4px 16px;color:var(--mute);font-size:15px;max-width:62ch;margin-top:22px}
 .bk{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:28px;margin-top:30px}
 .bk-plates{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.bk-plates .lab{max-width:none}.bk figure{margin:0}.bk canvas{width:100%;height:auto;display:block;background:var(--wall2);border:1px solid var(--line)}
@@ -397,6 +398,18 @@ Its dot sat in the right place: 0.57 iris radii out at 10:35, where a traced lig
 </div>
 </section>
 
+<section class="room" id="drafts" data-room="One room · Every draft in depth">
+<div class="wrap">
+<div class="rno reveal">One room</div><h2 class="reveal" style="max-width:18ch">Every draft, layered in one space</h2>
+<p class="wall wide reveal">The galleries hung the drafts one after another. Here they stand in one room as layers in depth. The finished eye hangs at the front as the headliner; behind it every draft that led there, in the order they were made: the eye's lane on the left, from the painted ball to the lashes, and the hair's on the right, from the measured reference to the colour table. Press the button to walk from one layer to the next; drag to look along the stack.</p>
+<div id="dr-stage" tabindex="0" aria-label="Every draft as a layer in a 3D room. Left and right arrow keys step through them.">
+<canvas id="dr-canvas"></canvas>
+<aside id="dr-label" aria-live="polite"></aside>
+<div class="dr-ctl"><button id="dr-prev" aria-label="Previous draft">←</button><button id="dr-next" class="hero-go">Walk back through the drafts</button><button id="dr-eye">The eye</button><button id="dr-hair">The hair</button></div>
+</div>
+</div>
+</section>
+
 <section class="hall" id="hall" data-room="The hall · The eye">
 <div class="wrap">
 <div class="rno reveal">The hall</div>
@@ -562,6 +575,7 @@ btn.addEventListener('click',()=>{if(raf)return stop();btn.setAttribute('aria-pr
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
 <script src="steps.js"></script>
 <script src="hero.js"></script>
+<script src="drafts.js"></script>
 <script type="module">
 import { eye } from './eye_generative.mjs';
 const $ = id => document.getElementById(id), svg = $('ws-svg');
