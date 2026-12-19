@@ -99,6 +99,13 @@ def cotan(V, F):
     return L.tocsc(), np.maximum(A, 1e-6)
 
 
+def cotan_rs(V, F):
+    """cotan() in Rust (face_rs.cotan): the same L and M to rounding"""
+    import scipy.sparse as sp
+    ip, ix, dv, M = fast.FR().cotan(np.ascontiguousarray(V, float), np.ascontiguousarray(F, np.int64)); n = len(V)
+    return sp.csr_matrix((dv, ix, ip), shape=(n, n)).tocsc(), M
+
+
 def weights(V, F, cs, pr, cache):
     """per point: lid (the eye build's share: 1 on the lids) and hol (the rest head's share in the hollow beside the bridge).
     The lids are held as far from the eye opening as their tarsal plates reach, about 10 mm above it and 5 mm below,
@@ -227,7 +234,7 @@ def main(a):
     k = _key(Ve, F); f = os.path.join(cache, 'lap-%s.npz' % k)      # stage 2: the Laplacian on the rest-shaped mesh
     import scipy.sparse as sp
     if os.path.exists(f): z = np.load(f, allow_pickle=True); L = sp.csc_matrix((z['d'], z['i'], z['p']), shape=tuple(z['s'])); M = z['m']
-    else: L, M = cotan(R, F); np.savez(f, d=L.data, i=L.indices, p=L.indptr, s=np.array(L.shape), m=M)
+    else: L, M = (cotan_rs(R, F) if fast.backend() == 'rust' else cotan(R, F)); np.savez(f, d=L.data, i=L.indices, p=L.indptr, s=np.array(L.shape), m=M)
     T['laplacian'] = round(time.time() - t0, 1); t0 = time.time()
     pr.setdefault('canthus', canthus(Ve, F, cs, cache)); pr['canthusNorm'] = CANTHUS_NORM
     lid, hol = weights(Ve, F, cs, pr, cache); lid[hidden(Ve, F, cs, cache)] = 1.0      # stage 3: targets and the one solve
@@ -243,8 +250,14 @@ def main(a):
     else: sU = np.zeros(len(R)); pads = np.zeros((0, len(R))); kt = np.zeros(len(R)); zt = np.zeros(len(R)); curves = []
     Hz = H[:, 2]; dH = np.where(Hz > -1e8, Hz - R[:, 2], 0.0); gv = (pads * M * dH).sum(1)
      # (each pad keeps the rest head's volume over the bone: the bone does not move, so the volume's change is the depth's change times the area)
-    k = _key(R, F, t, w, lam, sU, pads, kt, zt, gv, pr['goalCut'], _code()); f = os.path.join(cache, 'solve-%s.npz' % k); act_info = {}
-    if os.path.exists(f): z_ = np.load(f); d = z_['d']; mu = z_['mu']; act_info = dict(cached=True)
+    k = _key(R, F, t, w, lam, sU, pads, kt, zt, gv, pr['goalCut'], _code()) + ('-rs' if fast.backend() == 'rust' else ''); f = os.path.join(cache, 'solve-%s.npz' % k); act_info = {}
+    if not os.path.exists(f) and fast.backend() == 'rust':      # (the same solve in Rust: face_rs/src/solve.rs, docs/face/eye-rust-port.md)
+        Lr = L.tocsr(); Lr.sort_indices()
+        d, mu, hist, nact = fast.FR().face_solve(Lr.indptr.astype(np.int64), Lr.indices.astype(np.int64), Lr.data, M, used.astype(bool), lid.astype(float), w.astype(float), np.ascontiguousarray(t), np.ascontiguousarray(R),
+                                                 sU.astype(float), np.ascontiguousarray(pads.reshape(-1, len(R)), float), kt.astype(float), zt.astype(float), gv.astype(float), float(lam), float(pr['goalCut']))
+        act_info = dict(active_set_rounds=len(hist), changes=list(hist), ties_active=int(nact), backend='rust'); np.savez(f, d=d, mu=mu)
+    if act_info: pass
+    elif os.path.exists(f): z_ = np.load(f); d = z_['d']; mu = z_['mu']; act_info = dict(cached=True)
     else:
         u = np.nonzero(used)[0]; Lu = L[u][:, u]; Mu = M[u]; fx = lid[u] > 0.999; fr = ~fx      # (the lids' core is fixed outright: its own move is not smooth, a soft weight let the lid shell slip)
         Bi = lam * Lu.T @ sp.diags(1 / Mu) @ Lu

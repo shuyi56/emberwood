@@ -170,6 +170,157 @@ fn gauss_mean<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, val: PyReadon
     Ok(py.detach(|| crate::gauss_mean(&vv, &va, &pp, &pt, &ix, reach)).into_pyarray(py))
 }
 
+fn pr_of(d: &Bound<'_, pyo3::types::PyDict>) -> PyResult<crate::eye::Pr> {
+    let mut pr = crate::eye::Pr::new();
+    for (k, v) in d.iter() {
+        let k: String = k.extract()?;
+        if let Ok(x) = v.extract::<f64>() { pr.insert(k, x); }      // (strings and the like key nothing, as in Python)
+    }
+    Ok(pr)
+}
+fn arr2<'py>(py: Python<'py>, v: Vec<f64>, cols: usize) -> Bound<'py, PyAny> {
+    let n = v.len() / cols;
+    numpy::ndarray::Array2::from_shape_vec((n, cols), v).unwrap().into_pyarray(py).into_any()
+}
+fn tris(fa: &numpy::ndarray::ArrayView2<'_, i64>, nv: usize) -> PyResult<Vec<[usize; 3]>> {
+    let mut ff = Vec::with_capacity(fa.shape()[0]);
+    for r in fa.rows() {
+        if r.iter().any(|&i| i < 0 || i as usize >= nv) { return Err(PyValueError::new_err("a face index is out of range")); }
+        ff.push([r[0] as usize, r[1] as usize, r[2] as usize]);
+    }
+    Ok(ff)
+}
+
+/// eye_region.build's mould path in Rust (src/eye.rs): the head V (n,3) and faces F, the eyeball E (moved and turned),
+/// its centre c and radius r, the side, the parameters, and the cache folder (or None). Returns a dict.
+#[pyfunction]
+#[pyo3(signature = (v, f, e, c, r, side, pr, cache=None))]
+fn eye_build<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, f: PyReadonlyArray2<'py, i64>, e: PyReadonlyArray2<'py, f64>,
+                  c: PyReadonlyArray1<'py, f64>, r: f64, side: f64, pr: &Bound<'py, pyo3::types::PyDict>, cache: Option<String>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    use pyo3::types::PyDict;
+    let (vv, ee) = (v3(&v.as_array()), v3(&e.as_array()));
+    let ff = tris(&f.as_array(), vv.len())?;
+    let ca = c.as_array();
+    let cc = [ca[0], ca[1], ca[2]];
+    let prm = pr_of(pr)?;
+    let cdir = cache.map(std::path::PathBuf::from);
+    let b = py.detach(|| {
+        let inp = crate::eye::Input { v: &vv, f: &ff, e: &ee, c: cc, r, side, pr: &prm };
+        crate::eye::build(&inp, cdir.as_deref())
+    });
+    let d = PyDict::new(py);
+    let fl = |x: &[[f64; 3]]| x.iter().flat_map(|q| q.iter().copied()).collect::<Vec<f64>>();
+    d.set_item("V", arr2(py, fl(&b.arm.v), 3))?;
+    d.set_item("G", numpy::ndarray::Array3::from_shape_vec((b.nr, crate::eye::k::NTH, 3), fl(&b.g)).unwrap().into_pyarray(py))?;
+    d.set_item("nR", b.nr)?;
+    d.set_item("Kr", b.arm.kr)?;
+    let a = &b.arm;
+    let cd = PyDict::new(py);
+    for (n, x) in [("th", &a.cols.th), ("rho0", &a.cols.rho0), ("wu", &a.cols.wu), ("tip", &a.cols.tip), ("nasal", &a.cols.nasal), ("show", &a.cols.show), ("rf", &a.cols.rf), ("hol", &a.cols.hol), ("rim", &a.cols.rim), ("zc", &a.cols.zc)] {
+        cd.set_item(n, x.clone().into_pyarray(py))?;
+    }
+    cd.set_item("a_en", a.cols.a_en)?; cd.set_item("a_ex", a.cols.a_ex)?;
+    d.set_item("C", cd)?;
+    for (n, x) in [("rhoE", &a.rho_e), ("Wb", &a.wb), ("zR", &a.zr), ("Trim", &a.trim), ("zlacus", &a.zlacus), ("zfloor", &a.zfloor)] { d.set_item(n, x.clone().into_pyarray(py))?; }
+    d.set_item("Mrim", arr2(py, fl(&a.mrim), 3))?;
+    d.set_item("G0", arr2(py, fl(&a.g0), 3))?;
+    d.set_item("cornea", a.cornea)?;
+    if let Some(cr) = &a.car {
+        let k = PyDict::new(py);
+        k.set_item("c", cr.c.to_vec())?; k.set_item("e", cr.e.to_vec())?; k.set_item("v", cr.v.to_vec())?; k.set_item("ax", cr.ax.to_vec())?;
+        k.set_item("span", cr.span)?; k.set_item("gap", cr.gap)?;
+        d.set_item("car", k)?;
+    } else { d.set_item("car", py.None())?; }
+    let info = PyDict::new(py);
+    for (k, x) in a.info.iter().chain(b.info.iter()) { info.set_item(k, *x)?; }
+    d.set_item("info", info)?;
+    let t = PyDict::new(py);
+    for (k, x) in &b.timings { t.set_item(k, *x)?; }
+    d.set_item("seconds", t)?;
+    let ca_ = PyDict::new(py);
+    for (k, x) in &b.cached { ca_.set_item(k, *x)?; }
+    d.set_item("cached", ca_)?;
+    Ok(d)
+}
+
+/// eye_region's pure curves, for the checks: outline(pr) -> (angles, rho); columns(pr, r, cornea) -> dict;
+/// surf(a, rho0, zc, r) per element -> (rho, z, nr, nz)
+#[pyfunction]
+fn eye_outline<'py>(py: Python<'py>, pr: &Bound<'py, pyo3::types::PyDict>) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
+    let (a, r) = crate::eye::outline(&pr_of(pr)?);
+    Ok((a.into_pyarray(py), r.into_pyarray(py)))
+}
+#[pyfunction]
+fn eye_columns<'py>(py: Python<'py>, pr: &Bound<'py, pyo3::types::PyDict>, r: f64, cornea: f64) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let c = crate::eye::columns(&pr_of(pr)?, r, cornea);
+    let d = pyo3::types::PyDict::new(py);
+    for (n, x) in [("th", c.th), ("rho0", c.rho0), ("wu", c.wu), ("tip", c.tip), ("nasal", c.nasal), ("show", c.show), ("rf", c.rf), ("hol", c.hol), ("rim", c.rim), ("zc", c.zc)] { d.set_item(n, x.into_pyarray(py))?; }
+    d.set_item("a_en", c.a_en)?; d.set_item("a_ex", c.a_ex)?;
+    Ok(d)
+}
+#[pyfunction]
+fn eye_surf<'py>(py: Python<'py>, a: PyReadonlyArray1<'py, f64>, rho0: PyReadonlyArray1<'py, f64>, zc: PyReadonlyArray1<'py, f64>, r: f64) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (a, b, z) = (a.as_array(), rho0.as_array(), zc.as_array());
+    let mut out = vec![];
+    for i in 0..a.len() { let q = crate::eye::surf(a[i], b[i], z[i], r); out.extend_from_slice(&[q.0, q.1, q.2, q.3]); }
+    Ok(numpy::ndarray::Array2::from_shape_vec((a.len(), 4), out).unwrap().into_pyarray(py))
+}
+/// the constants the Rust port uses, by their Python names (the test compares them with the Python modules)
+#[pyfunction]
+fn eye_constants<'py>(py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    use crate::eye::k::*;
+    let d = pyo3::types::PyDict::new(py);
+    for (n, x) in [("NTH", NTH as f64), ("MARGIN", MARGIN), ("FILM", FILM), ("KEEP_IN_RANGE", KEEP_IN_RANGE), ("RIM_UP_FOLLOW", RIM_UP_FOLLOW), ("FACE_BLEND", FACE_BLEND),
+                   ("BLEND_SIDE", BLEND_SIDE), ("NOSE_KEEP", NOSE_KEEP), ("BLEND", BLEND), ("LACUS_ROUND", LACUS_ROUND), ("LACUS_BEHIND_CREST", LACUS_BEHIND_CREST), ("LIG_K", LIG_K),
+                   ("LIG_MID", LIG_MID), ("BEND_LEN", BEND_LEN), ("BROW_AHEAD", BROW_AHEAD), ("CORNER_ROUND", CORNER_ROUND), ("MENISCUS", MENISCUS), ("SLEEVE_LAP", SLEEVE_LAP),
+                   ("SLEEVE_TUCK", SLEEVE_TUCK), ("SLEEVE_ROWS", SLEEVE_ROWS as f64), ("CAR_STAND", CAR_STAND), ("CAR_SHARE", CAR_SHARE), ("CAR_HALF", CAR_HALF), ("PLICA_FOLD", PLICA_FOLD),
+                   ("PLICA_W", PLICA_W), ("PLICA_HALF", PLICA_HALF), ("LAC_LEN", LAC_LEN), ("PAPILLA_H", PAPILLA_H), ("PAPILLA_R", PAPILLA_R), ("RIDGE_FLOOR", RIDGE_FLOOR),
+                   ("CARVE_DEPTH", CARVE_DEPTH), ("CARVE_ROWS", CARVE_ROWS), ("TENDON_DEG", TENDON_DEG), ("IRIS_R", IRIS_R), ("LIG_NOSE", LIG_NOSE), ("LIG_ROWS", LIG_ROWS),
+                   ("PLATE_K", PLATE_K), ("PLATE_K0", PLATE_K0), ("SHEET_K", SHEET_K), ("ROW_STEP", ROW_STEP)] {
+        d.set_item(n, x)?;
+    }
+    let eh = pyo3::types::PyDict::new(py);
+    for (n, a, lo, hi) in crate::eye::EH_PARAMS.iter() { eh.set_item(*n, (*a, *lo, *hi))?; }
+    d.set_item("EH_PARAMS", eh)?;
+    Ok(d)
+}
+
+/// face_solve.cotan: (indptr, indices, data) of L in CSR, and the mass M
+#[pyfunction]
+fn cotan<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, f: PyReadonlyArray2<'py, i64>)
+    -> PyResult<(Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
+    let vv = v3(&v.as_array());
+    let ff = tris(&f.as_array(), vv.len())?;
+    let (l, m) = py.detach(|| crate::solve::cotan(&vv, &ff));
+    let mut ip = vec![0i64]; let mut ix = vec![]; let mut dv = vec![];
+    for row in &l { for &(j, x) in row { ix.push(j as i64); dv.push(x); } ip.push(ix.len() as i64); }
+    Ok((ip.into_pyarray(py), ix.into_pyarray(py), dv.into_pyarray(py), m.into_pyarray(py)))
+}
+
+/// face_solve.main's solve: L given in CSR (indptr, indices, data; symmetric). Returns (d (n,3), mu, changes, ties_active)
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn face_solve<'py>(py: Python<'py>, indptr: PyReadonlyArray1<'py, i64>, indices: PyReadonlyArray1<'py, i64>, data: PyReadonlyArray1<'py, f64>,
+                   m: PyReadonlyArray1<'py, f64>, used: PyReadonlyArray1<'py, bool>, lid: PyReadonlyArray1<'py, f64>, w: PyReadonlyArray1<'py, f64>,
+                   t: PyReadonlyArray2<'py, f64>, r: PyReadonlyArray2<'py, f64>, su: PyReadonlyArray1<'py, f64>, pads: PyReadonlyArray2<'py, f64>,
+                   kt: PyReadonlyArray1<'py, f64>, zt: PyReadonlyArray1<'py, f64>, gv: PyReadonlyArray1<'py, f64>, lam: f64, goal_cut: f64)
+    -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyArray1<f64>>, Vec<usize>, usize)> {
+    let v1 = |a: PyReadonlyArray1<'py, f64>| a.as_array().to_vec();
+    let (ip, ix, dv) = (indptr.as_array().to_vec(), indices.as_array().to_vec(), data.as_array().to_vec());
+    let n = ip.len() - 1;
+    let l: Vec<Vec<(usize, f64)>> = (0..n).map(|i| (ip[i] as usize..ip[i + 1] as usize).map(|k| (ix[k] as usize, dv[k])).collect()).collect();
+    let (mm, uu, ld, ww, ss, kk, zz, gg) = (v1(m), used.as_array().to_vec(), v1(lid), v1(w), v1(su), v1(kt), v1(zt), v1(gv));
+    let (tt, rr) = (v3(&t.as_array()), v3(&r.as_array()));
+    let pa = pads.as_array();
+    let pp: Vec<Vec<f64>> = pa.rows().into_iter().map(|q| q.to_vec()).collect();
+    if [mm.len(), uu.len(), ld.len(), ww.len(), ss.len(), kk.len(), zz.len(), tt.len(), rr.len()].iter().any(|&x| x != n) || pp.iter().any(|q| q.len() != n) || gg.len() != pp.len() {
+        return Err(PyValueError::new_err("face_solve: arrays of different lengths"));
+    }
+    let o = py.detach(|| crate::solve::face_solve(&l, &mm, &uu, &ld, &ww, &tt, &rr, &ss, &pp, &kk, &zz, &gg, lam, goal_cut));
+    let fl: Vec<f64> = o.d.iter().flat_map(|q| q.iter().copied()).collect();
+    Ok((arr2(py, fl, 3), o.mu.into_pyarray(py), o.changes, o.ties_active))
+}
+
 #[pymodule]
 fn face_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySpd>()?;
@@ -177,5 +328,7 @@ fn face_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rays_parallel, m)?)?;
     m.add_function(wrap_pyfunction!(mls_quadric, m)?)?;
     m.add_function(wrap_pyfunction!(gauss_mean, m)?)?;
+    for f in [wrap_pyfunction!(eye_build, m)?, wrap_pyfunction!(eye_outline, m)?, wrap_pyfunction!(eye_columns, m)?, wrap_pyfunction!(eye_surf, m)?,
+              wrap_pyfunction!(eye_constants, m)?, wrap_pyfunction!(cotan, m)?, wrap_pyfunction!(face_solve, m)?] { m.add_function(f)?; }
     Ok(())
 }

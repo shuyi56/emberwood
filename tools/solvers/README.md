@@ -584,7 +584,8 @@ order (a hollow carved first, the lids solved into it), which left a carved ring
 **Run.** `python3 tools/solvers/face/eye_mould.py GEO.json OUTDIR [key=value ...] [--quick]`: both eyes in one run,
 then `mould_gauge.py` and the clay views. About 42 s cold (each eye 16 s, gauge 5 s, clay 5 s); the moulding and the
 carve are cached in `OUTDIR/cache` per eye, so a change to the carve (`carveDepth`, `carveRows`) re-runs only the
-carve. `stage=3` writes the moulding without the carve.
+carve. `stage=3` writes the moulding without the carve. In Rust (`face_rs.eye_build`, used when face_rs is installed; `FACE_BACKEND=python` for the reference) both eyes
+take 6.2 s cold and 1.2 s cached, each stage (armature, mould, carve) cached as `cache/rs_*.bin`: `docs/face/eye-rust-port.md`.
 
 **Sources.** Novedge, ZBrush orbital and brow plane construction (eyeballs first, then rim, brow, cheekbone and nose
 wall built up, lids for thickness, creases sparingly; "a continuous cavity rather than a line carved around the eye");

@@ -26,6 +26,8 @@ _FR = None
 if BACKEND != 'python':
     try:
         import face_rs as _FR
+        if not hasattr(_FR, 'Spd'):      # (run from tools/solvers/face, the crate's source folder face_rs/ imports as an empty namespace package when the wheel is not installed)
+            _FR = None; raise ImportError('face_rs is not installed (only its source folder was found): see face_rs/README.md')
     except ImportError:
         if BACKEND == 'rust':
             raise

@@ -17,6 +17,8 @@ use faer::sparse::linalg::solvers::{Llt, SymbolicLlt};
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Side};
 
+pub mod eye;
+pub mod solve;
 #[cfg(feature = "python")]
 mod python;
 #[cfg(target_arch = "wasm32")]

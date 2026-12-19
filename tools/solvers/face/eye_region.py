@@ -169,6 +169,16 @@ def build(geo, side, pr, mesh='nt', cache=None):
     for e in d['eyes']:      # (the eyeball written out is the moved and turned one)
         ev = np.array(e['v'], float).reshape(-1, 3)
         if np.sign(ev[:, 0].mean()) == side: ev[:, 2] += pr.get('eyeAhead', EYE_AHEAD) / LS.K; ev = (ev - c / LS.K) @ Rg.T + c / LS.K; e['v'] = ev.ravel().tolist()
+    if pr.get('mould', 0) > 0 and _fast.backend() == 'rust':      # (the mould path in Rust, same parameters and constants: face_rs/src/eye.rs, docs/face/eye-rust-port.md)
+        R = _fast.FR().eye_build(np.ascontiguousarray(V), np.ascontiguousarray(F, np.int64), np.ascontiguousarray(E), np.ascontiguousarray(c, float), float(r), float(side),
+                                 {k_: float(v_) for k_, v_ in pr.items() if isinstance(v_, (int, float))}, cache)
+        C = R['C']; V = R['V']; th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.]); I = R['info']
+        shell = dict(masses=dict(fat_pad_max=I['fat_pad_max'], rows_crease_to_rim=int(I['rows_crease_to_rim']), rim_row=int(I['rim_row'])), backend='rust', seconds=R['seconds'], cached=R['cached'],
+                     mould={k_[6:]: I[k_] for k_ in I if k_.startswith('mould_')}, carve={k_[6:]: I[k_] for k_ in I if k_.startswith('carve_')})
+        if R['car'] is not None: print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (R['car']['span'], R['car']['gap'], 2 * R['car']['ax'][0], 2 * R['car']['ax'][1], R['car']['ax'][2]))
+        ex = dict(shell=shell, nose_bone_back=I['nose_bone_back'], lift=I['brow_lifted'], rim_move={q_: I['rim_move_' + q_] for q_ in ('ear', 'up', 'nose', 'down')}, lean=np.radians(I['brow_lean_deg']),
+                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'])
+        return _finish(V, F, d, side, pr, c, r, er, ez, C, R['rhoE'] + R['Wb'], R['G'], R['nR'], R['car'], None, trimesh.Trimesh(V, F, process=False), ex)
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
     apex = E[:, 2].max(); h0 = trimesh.Trimesh(V, F, process=False); yy = np.arange(8.0, 24.0, 0.5); o = np.c_[np.full(len(yy), c[0]), c[1] + yy, np.full(len(yy), c[2] + 200.0)]
@@ -394,9 +404,17 @@ def build(geo, side, pr, mesh='nt', cache=None):
             return K, KT
         G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr, tension=tens, iters=240 if drape else 60, damp=0.35 if drape else 0.7); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
     if pr.get('stage', 2) < 2 and not pr.get('mould', 0): G = HA; nR = len(G)      # (stage=1 writes the hollow alone, under closed-lid skin, to look at)
+    return _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, locals().get('car'), sleeve, head,
+                   dict(shell=shell, nose_bone_back=nose_bone_back, lift=lift, rim_move=rim_move, lean=lean, rb=rb, brow_now=brow_now, back=back))
+
+
+def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, ex):
+    """the build's tail, shared by the Python and the Rust paths: the uncoupled sheet, the faces, the fornix, the lacus,
+    the cut and the stitch, the conjunctiva's tag and the info"""
+    th, rho0 = np.radians(C['th']), C['rho0']; shell, nose_bone_back, lift, rim_move, lean, rb, brow_now, back = (ex[k_] for k_ in ('shell', 'nose_bone_back', 'lift', 'rim_move', 'lean', 'rb', 'brow_now', 'back'))
     sleeve_on = pr.get('sleeve', 0) > 0      # (EXPERIMENTAL, off by default until accepted: pass sleeve=1)
     sleeve_on = sleeve_on and pr.get('stage', 2) >= 2
-    if sleeve_on and not (pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0): G = np.concatenate([sleeve(G[0]), G], 0); nR = len(G)      # (uncoupled: laid on after the solve)
+    if sleeve_on and sleeve is not None and not (pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0): G = np.concatenate([sleeve(G[0]), G], 0); nR = len(G)      # (uncoupled: laid on after the solve)
     pv = G.reshape(-1, 3); idx = lambda i, j: i * NTH + (j % NTH); pf = []
     for i in range(nR - 1):
         for j in range(NTH): pf += [(idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)), (idx(i, j), idx(i + 1, j + 1), idx(i, j + 1))]

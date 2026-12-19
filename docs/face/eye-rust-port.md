@@ -1,0 +1,103 @@
+# The eye build and the face solve in Rust
+
+John (2026-12-18): "add the current eye reparameterization and resolver to rust". Ported from the face thread's branch
+(`claude/project-thread-vydjwc`) at commit 7117302, "Conjunctiva and caruncle tagged by the solve": the conjunctiva's
+sheet, the lid margins and the inner corner solved as one shell (`sleeve=1`, coupled), the corner hung from the
+lacrimal crest (`crestFixed`), the margin's lacrimal part (`lacrimal`), the rounded medial angle (`enRound`).
+
+## What is in Rust
+
+`tools/solvers/face/face_rs/src/eye.rs` is eye_region.build's mould path (`mould=1`, the one eye_mould.py runs) from
+the head to the solved grid, with the same parameters, the same constants and the same order of operations:
+
+- the parameterization: lid_seat.outline (the opening's cubic lids), eye_hollow's curves (rim_rho, rim_back,
+  rim_tissue, brow_up, fat_pad), eye_region.columns (corner rounding, enRound, the nasal zone), surf (eyeball, lacus
+  round, lacus plane), the cornea's bump off the eyeball's mesh;
+- the armature: the brow's move and lift, the bony rim's lean solve, the rim's skin kept in Kim 2017's range, the face
+  outside brought along, the crest-hung corner, the lid's rows (margin, lip, lacrimal part and papilla, plate), the
+  conjunctiva's sheet (meniscus, caruncle swell, plica) and the caruncle's mass sized from the lid gap;
+- the resolver: eye_mould.stages' masses (eyeball and cornea, tear film, the sheet's tuck, the caruncle, the rim's
+  tissue, the brow's fat pad, the face outside the rim, the inner corner's seat, the old ridge, the ligaments and the
+  nose side's attachment, the plate and sheet drawn to where they were laid) and lid_shell.relax_soft (bending plus
+  tension plus the springs, damped, faer's Cholesky with the pattern analysed once), the moulding and then the carve.
+
+The mesh's own work stays in Python: loading, the eyeball's sphere fit (scipy), the gaze turn, and eye_region's tail
+(the cut, the stitch, the fornix, the conjunctiva's tag), now the function `eye_region._finish` that both paths call.
+The older order (`mould=0`: the hollow, then the lids into it) is not ported; it runs in Python as before.
+
+`tools/solvers/face/face_rs/src/solve.rs` is face_solve's cotangent Laplacian and its one solve (x and y, then z with
+the ligaments' active set and the pads' volumes held by multipliers). face_solve.py computes the targets and weights
+as before and hands them over.
+
+`FACE_BACKEND=python` keeps the Python reference for everything; auto (the default) uses Rust when face_rs is installed.
+fast.py now treats the crate's source folder, which Python imports as an empty package when run from
+tools/solvers/face without the wheel, as not installed (the face thread had to run with FACE_BACKEND=python for that).
+
+Constants: every one is declared once in `eye.rs`'s `k` module with its source as eye_region.py, eye_mould.py,
+lid_seat.py and eye_hollow.py give it, and `tools/solvers/tests/test_eye_rs.py` fails if any differs from the Python
+value (61 compared). No model value was changed.
+
+## Stages and cache
+
+Each stage is cached in the output's `cache/` folder as `rs_<stage>_<key>.bin`, the key a hash of the stage's own
+inputs (the head, the eyeball, the side, the parameters it reads, the upstream key and the crate's source):
+
+| stage | cold s (one eye) | loaded s | re-runs when |
+|---|---|---|---|
+| armature (rays, curves, rows, sheet, caruncle) | 0.07 to 0.09 | 0.001 | the head, the eye or any parameter but carveDepth and carveRows |
+| mould (300 iterations) | 1.7 to 1.9 | 0.0001 | the armature |
+| carve (120 iterations) | 0.7 | | the mould, carveDepth, carveRows |
+
+Both eyes, the Warden, the current settings: 6.2 s cold, 1.24 s with every stage loaded (JSON and the stitch). A
+change to carveDepth re-runs only the first eye's carve (1.4 s); the second eye is built on the first eye's output, so
+its head changed and it runs whole (3.3 s). Python's own mould key holds every numeric parameter, carveDepth
+included, so there a carve change re-runs the moulding too.
+
+## Check (`face_rs/check_eye.py`, numbers in /mnt/project-files/eye-rust-port/check_eye.json)
+
+The Warden from `face-creator.html` (dump-geo.cjs), `sleeve=1 crestFixed=1 eyeAhead=0 nasalIn=12 nasalOut=45
+lacrimal=1 enRound=6`. Python is FACE_BACKEND=python (scipy, trimesh). 4 cores.
+
+| | Rust against Python, max / p99 mm |
+|---|---|
+| the curves on 40 random settings inside the sourced bounds (outline, columns, surf) | 6e-14 |
+| the armature on the Warden (G0, rim, zR, caruncle) | 3e-14 |
+| one eye's moulding, padFull=0, after 1 / 20 / 300 iterations | 2.1e-11 / 6.2e-11 / 8.5e-11 |
+| both eyes end to end, padFull=0 (the head written out) | 1.0e-10 / 7.2e-11 |
+| both eyes end to end, the pad as set | 0.088 / 2.9e-4 |
+| face_solve (same goals; same active set rounds 445, 149, 72, 52, 20, 8, 1, 0; same pad pressures) | 4.6e-12 / 5.9e-13 |
+| cotan on a test sphere | 1.3e-15 |
+
+The 0.088 mm with the pad on is Python's own, not the port's. The brow's fat pad is a contact tested with
+`tq < 1`, where tq is the point's place along the line from the crease to the rim's skin, and the rim's row starts
+exactly on that line's end: tq is |ch|^2 / |ch|^2 there, 1 to the last bit. On the Warden 25 of the 84 padded
+columns count the rim's row as inside; moving the rim's depth by 1e-14 mm flips 24 of them in Python alone. Already
+after one iteration the two differ by 0.011 mm there, and the contact loop does not settle in its 300 iterations (last
+move 0.0047 to 0.0059 mm against its 0.004 tolerance), so the difference grows to about 0.09 mm, as it does between
+Rust and Rust with the head moved 1e-12 mm (0.05 mm). With padFull=0 nothing sits on such an edge and the two agree to
+1e-10 mm through all 300 iterations and the carve. A fix (the pad's test as `tq <= 1`, or the pad's line ending just
+past the rim's row) would change the model, so it is left to the face thread.
+
+One more finding from the random settings: at 7 of 40 in-range settings the opening's outline table folds back near
+the inner corner (its angles stop rising), and numpy's interp then picks a segment by its search order. The port does
+the same (numpy's search with its carried guess), so it agrees there too; the fold itself is the outline's.
+
+## Timings (the same run)
+
+| | Python s | earlier face_rs (Cholesky, rays) s | Rust s |
+|---|---|---|---|
+| both eyes (eye_mould without gauge and clay) | 47.2 | 11.2 | 6.2 (1.24 cached) |
+| one eye's moulding, 300 iterations | 15.0 | 3.2 | 1.8 |
+| face_solve | 23.5 | 3.4 | 3.3 |
+
+face_solve gains nothing more from the port: with the earlier face_rs its time was already the Cholesky's and the
+heightmaps' (2.2 s against 2.3 s for the solve stage).
+
+## Build
+
+    cd tools/solvers/face/face_rs && maturin build --release && pip install target/wheels/face_rs-*.whl
+    python3 tools/solvers/tests/test_eye_rs.py
+    python3 tools/solvers/face/face_rs/check_eye.py GEO.json WORKDIR sleeve=1 crestFixed=1 ...      # about 4 minutes
+
+The WASM build was not run here (no wasm32 target installed); eye.rs uses nothing the WASM build lacks but the cache
+files.
