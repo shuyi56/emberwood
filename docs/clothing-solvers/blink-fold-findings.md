@@ -44,10 +44,12 @@ lets the pipeline drop or merge. Numbers are from the quick 3/4 render at 75 % c
    the roll (`FOLD_BASTE`, 358 struts, only where the open eye has the layers within 2.5 mm) took the points of the
    front behind its underside at 75 % from 45 to 1, with no contact search. Basting the whole front (out to 21.6 mm)
    tied the far rows and raised 75 % edges past 20 % to 140. *Remove:* `FOLD_SELF`, lid_skin `selfgap=`, pd `SelfC`.
-9. **The holes are not crossings.** With the crossings gone the holes stay, and under 50 of 7,007 fold triangles are
-   inverted. About 1,200 fold points lie within 0.02 mm of the lid skin: the render cannot separate them, and the lid
-   in the fold's shadow shows through dark. The fold's three layers have collapsed onto the lid. *Next:* the front's
-   floor over the lid is the fold's thickness, not the 0.2 mm skin gap.
+9. **The holes are not crossings, and not z-fighting.** With the crossings gone the holes stay; under 50 of 7,007 fold
+   triangles are inverted against their neighbours. Giving the front the fold's thickness over the lid (`FRONT_THICK`:
+   0.2 + 2 x 0.57 mm; upper lid skin 0.57 mm, PMC12693017) cut 75 % edges past 20 % from 19 to 16 and shut from 23 to
+   15, but left the holes. The clay renderer shades a face at 0.32 of its colour when its normal faces away from the
+   light, and the holes are that colour: they are skin seen from its back (the underside, or a strip turned over), not
+   gaps or depth fights. *Next:* a face-id render to find which rows show their back.
 10. **Speed comes from structure and from rendering less.** The secant predictor (101 s to 40 s for the skin), the
    levator ties (fewer free directions), and `--quick` (the 3/4 view at 75 % and shut only) bring a round from 2 m 47 s
    to 1 m 29 s.

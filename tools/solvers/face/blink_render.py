@@ -41,6 +41,7 @@ CREASE_BAND = 0      # --pencil: rows past the crease held with the tarsus (the 
 FAT_RIDES = 2      # --pencil: 2 the fat as an incompressible pocket between the orbital rim (held) and the septum's fusion with the levator (carried with the tarsus, 3.7 mm above it: PMC4536062), thinning as it lengthens (INFERRED from incompressibility; the fat moves with the aponeurosis: it is found migrated up into the orbit when the aponeurosis recedes, EyeRounds, levator advancement in a deep superior sulcus). With 1 it rode down at full thickness and, once the fold unrolled, domed the skin over it 10 to 16 % at the crease's inner end and set a slanted ridge across the lid; 1 carries the fat under the fold's front down with the lid (the septum fuses with the levator); 0 holds it where the open eye has it
 DEEP_LAYER = 2      # --pencil: 2 as 1 with the lid skin's floor riding on the solved lid (lid_skin layer_*); 1 gives the fold's skin the tissue under it as a floor (deep_floor in solve_skin_pencil)
 FAT_BASE = 1.0      # mm over the ball under the fat at shut: the levator aponeurosis, Mueller's muscle and conjunctiva (INFERRED: Mueller's muscle is about 0.5 mm thick, the aponeurosis a sheet)
+FRONT_THICK, SKIN_UPPER = 1, 0.57      # (the fold's front kept GAP_SKIN + 2 x SKIN_UPPER off the lid: see deep_floor)
 GAP_SKIN = 0.2      # mm, the fold's underside off the lid skin it lies on (eye_region's POCKET_GAP, E)
 SOOC = 0.57      # mm, the skin-orbicularis complex at the crease (ultrasound, double eyelids, 0.57 +- 0.08: PMID 26914446)
 DEEP_REACH = 0.5      # mm, how far across the ball a point looks for the layer under it (E: about an edge)
@@ -277,6 +278,7 @@ def solve_skin_pencil(sc, frames, out):
         foot_f = np.array([ploc.get((int(cr[c_] + kb_[c_]), int(c_)), q) for q, c_ in enumerate(gc[fi_])]); top_f = np.array([ploc.get((R1 - 1, int(c_)), q) for q, c_ in enumerate(gc[fi_])])
         L0_f = np.linalg.norm(Vi[fi_][foot_f] - Vi[fi_][top_f], axis=1)      # (each column's pocket length, open: fusion to rim)
         isfront = front[fold_free]; pidx = {int(i_): q for q, i_ in enumerate(np.flatnonzero(band))}
+        if FRONT_THICK: gap_ = np.where(isfront & (d0 * r < DEEP_REACH), np.minimum(GAP_SKIN + 2 * SKIN_UPPER, rfo - rb0 - 0.01), gap_)      # (the fold's front over the lid lies the fold's thickness off it, not the skin gap: under it are the underside's skin and its own, 2 x 0.57 mm (upper lid skin 573.5 um, high-frequency ultrasound, PMC12693017; the skin-orbicularis complex 0.57 mm at the crease, PMID 26914446). At the 0.2 mm skin gap about 1,200 fold points lay within 0.02 mm of the lid, which a depth buffer cannot separate (z-fighting), and the shadowed lid showed through as holes)
         def deep_floor(k, T):
             Xb = np.array([T[pidx[int(i_)]] for i_ in bi]); ub = (Xb - c) / np.linalg.norm(Xb - c, axis=1)[:, None]; rb = np.linalg.norm(Xb - c, axis=1)
             gpos = {int(i_): np.array(x_) for i_, x_ in zip(poses_guess[k][0], poses_guess[k][1])} if poses_guess[k] else {}
