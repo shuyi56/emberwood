@@ -119,10 +119,17 @@ PATTERNS = {
     'curtain_whorl': dict(crit=[(*WHORL['c'], 1, WHORL['spin'], WHORL['r']), (0.0, -14.0, 1, 90.0, 18.0),
                                 (-7.5, 15.5, -1, 0.0, 1.0)], part=('line', 0.0, 0.0, 1.0),
                           comb_whorls=[(0.0, -14.0, 18.0)]),
+    # a middle part swept to the sides (thick waves round 21, John 2026-12-19 "keep working" on giving the field its part):
+    # in 'straight' the comb hands from "away from the part" to "down" within PART_REACH_MM, and on the frontal scalp down
+    # runs over the forehead, so 52 hairline locks fell across the face once the roots followed the field. A stylist
+    # combs each side of a middle part away from it as far as the temple; front_sweep holds the away direction over the
+    # frontal scalp (|angle round the head| under FRONT_SWEEP_RAD[0], handing to down by [1]).
+    'middle_sweep': dict(crit=[(*WHORL['c'], 1, WHORL['spin'], WHORL['r'])], part=('line', 0.0, 0.0, 1.0), front_sweep=True),
     'uneven':    dict(crit=[(*WHORL['c'], 1, WHORL['spin'], WHORL['r'])], part=('line', 0.0, 0.0, 1.0),
                       noise=dict(ang_deg=18.0, corr_mm=12.0, dens=0.25, exit_deg=6.0, seed=3)),
 }
 PART_FRONT_Y, PART_END_Y = -130.0, 20.0     # chart mm: the part from the front hairline to just before the crown
+FRONT_SWEEP_RAD = (0.9, 1.3)                # DRAFT: the frontal scalp to the temple (52 to 75 deg round the head)
 PART_REACH_MM = 45.0                        # DRAFT: the comb pushes away from the part this far, then hands to the fall
 
 
@@ -180,6 +187,8 @@ def comb(P, N, pat, g):
     down = np.tile([0, 0, -1.0], (len(P), 1)); down -= (down * N).sum(1, keepdims=True) * N
     down = SF.unit(down + 1e-9)
     w = np.exp(-(np.abs(x - xp) / PART_REACH_MM) ** 2)
+    if pat.get('front_sweep'):
+        w = np.maximum(w, 1 - SF.sm(*FRONT_SWEEP_RAD, np.abs(SF.theta(P))))
     inzone = 1 - SF.sm(PART_END_Y - 5, PART_END_Y + 25, y)
     c = SF.unit(away * (w * inzone)[:, None] + down * (1 - w * inzone)[:, None] + 1e-9)
     # behind the crown: brushed back and down (standard_profile BACK_PUSH), with the growth's own swirl near the whorl
