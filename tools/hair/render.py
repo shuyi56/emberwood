@@ -62,7 +62,7 @@ def unit(v):
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 
-PART = None     # a part line (part_line.py's part.json): set it and children take their side from it, not from their
+PART = None     # a part line (part_stroke.py's part.json): set it and children take their side from it, not from their
                 # nearest guide, and blend only guides on their own side (a nearest-guide side drew the part as the
                 # boundary of the left and right guides' cells: a sawtooth)
 
@@ -100,7 +100,7 @@ def grow_children(F, Gm, n, seed=5):
             gl = gl * 1000 + Gm['clump'].astype(int)    # would hang half as wavy, so it blends within its own
         cl = gl[cKDTree(R).query(root)[1]]
     if PART is not None:
-        import part_line as PLN
+        import part_stroke as PLN
         gside = PLN.guide_sides(PART, Gm)                       # a guide: the side it falls to
         # a child's lock (and wave clump) is its nearest guide's on its own side of the part
         gl2 = gl * 3 + (gside + 1)

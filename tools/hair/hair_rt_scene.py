@@ -118,14 +118,14 @@ def build_scene(head, gdir, colour, cache, children, nodes):
     RD.HEAD_CLOUD = SF.load_head(head); surf = SF.Surface(RD.HEAD_CLOUD); F = SF.build(surf); RD.SCALP_F = F
     n = children or int(round(float(Gm['total'])))
     gk = SC.arr_key(Gm['roots'], Gm['X'][:, ::8])
-    pj = os.path.join(gdir, 'part.json')             # the part line (part_line.py): children split by its side
+    pj = os.path.join(gdir, 'part.json')             # the part line (part_stroke.py): children split by its side
     RD.PART = json.load(open(pj)) if os.path.exists(pj) else None
     if RD.PART is not None:
-        gk = (gk, RD.PART['coef_mm'], RD.PART['y_end_mm'], SC.src_key(open(os.path.join(HERE, 'part_line.py')).read()))
+        gk = (gk, RD.PART['coef_mm'], RD.PART['y_end_mm'], SC.src_key(open(os.path.join(HERE, 'part_stroke.py')).read()))
     paths, share = SC.cached(cache, 'children', (gk, n, SC.src_key(open(RD.__file__).read())),
                              lambda: RD.grow_children(F, Gm, n), keep=3)
     if RD.PART is not None:          # colour and the denoise group: the nearest guide on the strand's own side
-        import part_line as PLN
+        import part_stroke as PLN
         near = PLN.nearest_sided(RD.PART, Gm['roots'] * SF.HH_MM, PLN.guide_sides(RD.PART, Gm), paths[:, 0] * SF.HH_MM)
     else:
         near = cKDTree(Gm['roots']).query(paths[:, 0])[1]
@@ -200,7 +200,7 @@ def light_denoise(sdir, out, tag, w, h, spp, k=512, pos_mm=40.0):
     X = LG.features(F, st, jn, pos_mm)
     pj = os.path.join(sdir, 'part.json')
     if os.path.exists(pj):           # never average light across the part: its side as a far-apart feature
-        import part_line as PLN
+        import part_stroke as PLN
         sd = PLN.side(json.load(open(pj)), F['pos'][st, 0])
         X = np.column_stack([X, 1e3 * sd]).astype(np.float32)
     pred = LG.knn_mean(X, I, k)
@@ -242,7 +242,7 @@ def main():
     Gm = np.load(os.path.join(a.gdir, 'groom.npz')); C = np.load(a.colour)
     pj = os.path.join(a.gdir, 'part.json')
     skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), open(pj).read() if os.path.exists(pj) else None,
-            SC.src_key(open(RD.__file__).read()), SC.src_key(open(os.path.join(HERE, 'part_line.py')).read()), SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
+            SC.src_key(open(RD.__file__).read()), SC.src_key(open(os.path.join(HERE, 'part_stroke.py')).read()), SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
             SC.src_key(open(__file__).read().split('def write')[0]))
     sid = hashlib.sha1(json.dumps(skey, default=str).encode()).hexdigest()[:12]
     sdir = os.path.join(cache, 'hair_rt_scene_' + sid)

@@ -282,16 +282,16 @@ the proper part line", then "unify the rasterization and guide picking with our 
 - **Cause of a zigzag part.** The children took their side from their nearest guide, so the part was the boundary of
   the left and right guides' cells, a sawtooth at the guide spacing (thick waves: 7.1% of the strands within 12 mm
   of the part on the wrong side, the boundary wandering 1.6 mm on average and 3.6 mm at worst).
-- **The part line** (`tools/hair/part_line.py`): the flow's separation line (where the early lateral direction flips,
+- **The part line** (`tools/hair/part_stroke.py`): the flow's separation line (where the early lateral direction flips,
   the source ridge of the Hodge split) fitted as one near-straight stroke, as a stylist draws it with a tail comb from
   the nose line at the hairline back toward the crown (makeup.com, stylist Stenson), ending where the lateral flow
   fades into the whorl. Thick waves: 0.3 to 0.7 mm right of the face midline, from the front hairline to 43 mm past
   the top of the head. Saved as `part.json` beside the groom.
-- **One structure.** `part_line.side` and `nearest_sided` decide everything that is interpolated: the children's lock
+- **One structure.** `part_stroke.side` and `nearest_sided` decide everything that is interpolated: the children's lock
   and clump (`render.grow_children` with `render.PART`), each strand's colour and low-mode denoise group
   (`hair_rt_scene`), and the light-state groups (the side as a far-apart feature). Thick waves: wrong-side strands
   7.1% to 0, boundary wander 1.6 to 0.3 mm (the roots' own spacing), denoise groups across the part 3.4% to 0.
-- **Guide picking** (`part_line.pick_guides`): pivoted QR on the modes of the part-cut graph. Tested on the straight,
+- **Guide picking** (`part_stroke.pick_guides`): pivoted QR on the modes of the part-cut graph. Tested on the straight,
   zigzag, side and S-curve patterns against full settles, mean over the four:
 
 | Guides + fill | 64 guides p95 | 128 guides p95 |
