@@ -750,7 +750,14 @@ that corner. The solver turns the upper plate until the edges meet at the middle
 inner part must do: its taut length against the tangent length, the bend where it joins the plate, the gaps at the
 puncta, and how badly the two rigid edges fit when shut. Read the poses with `gauges/face/blink_strain.py`.
 On build T1's eye: the plates stay unstrained, the upper soft part goes slack by up to 31 % (9.83 to 6.79 mm), the
-join bends 72 degrees and the shut edges misfit by 1.4 mm. The lower lid's rise (1 mm) is GUESSED.
+join bends 72 degrees and the shut edges misfit by 1.4 mm.
+`--slide [lams=...] [horner=1] [drop=1.0]` frees each plate to turn all three ways: the edge's middle is driven
+(the lower drops 1 mm as the upper reaches it, Doane 1980), and the rest costs lam * (outer end's travel)^2 + (soft
+part's change)^2. Both corners are still in a blink (lid speed zero at each canthus, Fatt and Weissman 1992), so lam
+is large: the upper lid then comes down 9.9 mm and 1.1 mm toward the nose (down and medial, Evinger 1984) and its soft
+part shortens 31 %, the work of Horner's muscle. A pure slide (lam 0) moves the outer corner 7.5 mm and fails.
+`horner=1` shortens the lower soft part by the same share (one muscle round both canaliculi): the lower lid then
+slides 2.0 mm toward the nose, as Doane saw, but its outer end gives 2.2 mm, so the short lower plate must flex there.
 
 ## Faces: the traced eye
 
