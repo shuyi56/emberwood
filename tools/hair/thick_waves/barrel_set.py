@@ -176,6 +176,62 @@ def hairline_dist(R):
 # Who What Wear; the wave starts in line with the cheekbones, turned out). --front ear[,back=left|right]
 FRONT = dict(split='hairline', back=None)   # 'hairline': the 26 mm framing strip (rounds 5-18); 'ear': everything in front
                                             # of the ear-to-ear line (the head's axis, SF.AXIS y) outside the part's edge
+# Round 19c (John 2026-12-19 "yes": add the ear as a support). Hair pushed back is tucked behind the ear and held there by it;
+# turning the comb at the root alone let the temple's forward-pointing follicles drop it forward (19a) or spring it off the
+# head (19b). Each pushed lock is held at a waypoint over the back of the ear's top (TUCK_TH past the ear's angle, the
+# ear's top height EAR_TOP from scalp_field, TUCK_OUT_MM off the scalp) by a capped spring at the node whose arc is the
+# root-to-waypoint distance times TUCK_SLACK; below it the lock hangs free.
+TUCK_TH = 0.15              # rad past the ear's angle round the head (the hairline goes over the ear at the ear's angle,
+                            # and 0.25 behind it is the ear's back root: scalp_field.make_hairline)
+TUCK_OUT_MM = 8.0           # DRAFT: off the scalp, over the ear's helix (the ear stands 15-20 mm off the head; the tuck
+                            # sits in the fold behind it)
+TUCK_SLACK = 1.12           # DRAFT: the lock's arc to the waypoint over the straight distance (it follows the skull)
+TUCK_K = 2e-3               # N/mm, DRAFT: 2 mm off the waypoint carries about twice a lock's weight below it
+TUCK_CAP = 8e-3             # N: a 72-hair, 650 mm lock weighs about 2.3e-3 N (70 um, 1.32 g/cm3: Robbins); the ear holds
+                            # a few times that
+
+
+def pushed_mask(R):
+    """The pushed-back side's front-of-ear roots (FRONT back=left|right), else none."""
+    P = R['P'] / MM
+    if FRONT['split'] != 'ear' or FRONT['back'] not in ('left', 'right'):
+        return np.zeros(len(P), bool)
+    th, _ = hairline_dist(R)
+    side = (P[:, 0] > 0) if FRONT['back'] == 'left' else (P[:, 0] < 0)
+    return (np.abs(th) > FRAME_RAD[0]) & (P[:, 1] < SF.AXIS[1] / MM) & side
+
+
+class Tuck:
+    """Capped springs that hold each pushed lock over the back of the ear (the force callback of tail_lock_rods.solve)."""
+    def __init__(self, roots_mm, pushed, seg_mm, R_all_mm):
+        self.idx = np.where(pushed)[0]
+        sgn = np.sign(roots_mm[self.idx, 0])
+        ax = np.array(SF.AXIS) / MM
+        # the scalp point behind the ear's top: the root nearest (angle, height), pushed out from the head's axis
+        th_all = np.arctan2(R_all_mm[:, 0] - ax[0], -(R_all_mm[:, 1] - ax[1]))
+        self.W = np.zeros((len(self.idx), 3))
+        for k, sg in enumerate(sgn):
+            want = sg * (np.pi / 2 + TUCK_TH)
+            d = np.hypot((th_all - want) * 80.0, R_all_mm[:, 2] - SF.EAR_TOP / MM)
+            q = R_all_mm[np.argmin(d)].copy()
+            r = np.array([q[0] - ax[0], q[1] - ax[1], 0.0]); r /= np.linalg.norm(r)
+            self.W[k] = q + TUCK_OUT_MM * r
+        dist = np.linalg.norm(self.W - roots_mm[self.idx], axis=1)
+        self.node = np.round(TUCK_SLACK * dist / seg_mm[self.idx]).astype(int)
+        self.err = []
+
+    def __call__(self, X, it):
+        F = np.zeros_like(X)
+        nd = np.clip(self.node, 1, X.shape[1] - 1)
+        d = self.W - X[self.idx, nd]
+        f = TUCK_K * d
+        m = np.linalg.norm(f, axis=1, keepdims=True)
+        F[self.idx, nd] = f * np.minimum(1.0, TUCK_CAP / np.maximum(m, 1e-30))
+        if it % 500 == 0:
+            self.err.append(round(float(np.median(np.linalg.norm(d, axis=1))), 1))
+        return F
+
+
 def sections(R):
     """1 for the framing section (forward), 2 for the top band, 0 for the back."""
     P = R['P'] / MM
@@ -431,7 +487,10 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
         ck, it0, rp0 = TR.CONTACT_K, TR.ITERS, TR.RAMP
         try:
             TR.CONTACT_K = 0.0
-            o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, diam_scale=ds)
+            M = int(np.ceil(Ls.max() / TR.SEG_MM))
+            pm = pushed_mask(R)[sel]
+            tuck = Tuck(P, pm, Ls / M, R['P'] / MM) if pm.any() else None
+            o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, diam_scale=ds, force=tuck)
             TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, STAGE2_ITERS, 1
             coh = None
             if COHESION:
@@ -441,8 +500,11 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
                 M = int(np.ceil(Ls.max() / TR.SEG_MM))
                 side = np.where(g == 0, 0, np.sign(P[:, 0]) + (P[:, 0] == 0))
                 coh = LC.Cohesion(P, side, Ls / M, np.full(n, float(hairs_each)), ramp=1, match=COH_MATCH)
+            both = coh if tuck is None else (tuck if coh is None else (lambda X, it: coh(X, it) + tuck(X, it)))
             out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, w0=o1['w'],
-                           diam_scale=ds, force=coh)
+                           diam_scale=ds, force=both)
+            if tuck is not None:
+                out['report'] = dict(out['report'], tuck_locks=len(tuck.idx), tuck_err_mm=tuck.err)
             if coh is not None:
                 out['report'] = dict(out['report'], cohesion_at_cap=coh.stats)
         finally:
@@ -550,7 +612,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
@@ -558,7 +620,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + ('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back']))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
