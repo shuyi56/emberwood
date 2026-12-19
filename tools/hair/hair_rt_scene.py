@@ -50,6 +50,39 @@ CLAY = (0.42, 0.42, 0.42)
 LIGHT0 = (-0.12, -0.65, 0.75)
 FULL = (-1.0, 1.0, -1.85, 1.2)
 VIEWS = dict(front=0, side=90, back=180, three=135)
+# Colour for path tracing (John 2026-12-19, after the first path-traced draft: "Yes" to fixing the orange roots with the
+# measured brown). blonde.py's sigma_a was fitted through render.py's single-scatter albedo, so under path tracing the
+# lengths came out near white (swatch L* 90) and the root band (0.039, 0.085, 0.135) a light orange (L* 57, a* 12).
+# --colour-map chiang maps blonde.py's intended colour (fill) to sigma_a with Chiang et al. 2016's eq. 9, the mapping made
+# for multiple scattering (the colour parametrisation of Cycles). --natural measured puts the measured dark brown
+# (blonde.NATURAL_TONE, L* 15.15: Braz J Pharm Sci 2018) where the recipe has the natural: each node's share of
+# natural is read from the recipe's own fill, (L*_len - L*_node) / (L*_len - L*_natural), and blended in log colour.
+NATURAL_HEX = '#28261e'
+COLOUR, NATURAL = 'recipe', 'creator'
+
+
+def srgb_lin(h):
+    c = np.array([int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)])
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def colour_sigma(fill):
+    """sigma_a per strand node from the recipe's fill colour (Chiang 2016 eq. 9), the natural made the measured one."""
+    def lstar(c):
+        Y = c @ np.array([0.2126, 0.7152, 0.0722])
+        return np.where(Y > 216 / 24389, 116 * np.cbrt(Y) - 16, 24389 / 27 * Y)
+    f = np.clip(fill, 1e-4, 1)
+    if NATURAL == 'measured':
+        nat = srgb_lin(NATURAL_HEX)
+        L = lstar(f)
+        Llen = np.nanmedian(L[:, 20:], 1, keepdims=True)
+        w = np.clip((Llen - L) / np.maximum(Llen - L[:, :1], 1e-3), 0, 1)[..., None]
+        flen = np.exp(np.nanmedian(np.log(f[:, 20:]), 1, keepdims=True))
+        g = np.exp((1 - w) * np.log(flen) + w * np.log(nat))
+        f = np.where(w > 0.02, g, f)
+    bn = BETA_N
+    d = 5.969 - 0.215 * bn + 2.532 * bn ** 2 - 10.73 * bn ** 3 + 5.574 * bn ** 4 + 0.245 * bn ** 5
+    return (np.log(f) / d) ** 2
 
 
 def resample(P, n):
@@ -74,6 +107,8 @@ def build_scene(head, gdir, colour, cache, children, nodes):
                              lambda: RD.grow_children(F, Gm, n), keep=3)
     near = cKDTree(Gm['roots']).query(paths[:, 0])[1]
     SIG = C['sigma'].astype(float); nN = SIG.shape[1]
+    if COLOUR == 'chiang':
+        SIG = colour_sigma(C['fill'].astype(float))
     total = float(Gm['total'])
     pts, sig, start, rad = [], [], [0], []
     for i in range(len(paths)):
@@ -137,7 +172,11 @@ def main():
     ap.add_argument('--spp', type=int, default=16); ap.add_argument('--children', type=int, default=0)
     ap.add_argument('--nodes', type=int, default=64); ap.add_argument('--depth', type=int, default=32)
     ap.add_argument('--exposure', type=float, default=1.7); ap.add_argument('--cache', default=None)
+    ap.add_argument('--colour-map', default='recipe', choices=['recipe', 'chiang'])
+    ap.add_argument('--natural', default='creator', choices=['creator', 'measured'])
     a = ap.parse_args()
+    global COLOUR, NATURAL
+    COLOUR, NATURAL = a.colour_map, a.natural
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'stages')
     import importlib.util as iu
     sp = iu.spec_from_file_location('hbr', os.path.join(HERE, 'blonde_render.py')); m = iu.module_from_spec(sp); sp.loader.exec_module(m)
@@ -146,7 +185,7 @@ def main():
     exe = os.path.join(RT, 'target/release/hair_rt')
     t = time.time()
     Gm = np.load(os.path.join(a.gdir, 'groom.npz')); C = np.load(a.colour)
-    skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), SC.arr_key(C['sigma'][:, ::4]), a.children, a.nodes, HAIR_R_MM,
+    skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
             SC.src_key(open(__file__).read().split('def write')[0]))
     sid = hashlib.sha1(json.dumps(skey, default=str).encode()).hexdigest()[:12]
     sdir = os.path.join(cache, 'hair_rt_scene_' + sid)
