@@ -343,6 +343,45 @@ def fair_cuts(X, T, cut_edge, rounds=20):
     return X
 
 
+Q_MIN = 0.05      # a triangle's quality 4 sqrt3 A / sum l^2 below this after fairing is a sliver (an equilateral is 1)
+
+
+def tri_quality(X, T):
+    e = [np.linalg.norm(X[T[:, (k + 1) % 3]] - X[T[:, k]], axis=1) for k in range(3)]
+    A = 0.5 * np.linalg.norm(np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]), axis=1)
+    return 4 * math.sqrt(3) * A / np.maximum(e[0] ** 2 + e[1] ** 2 + e[2] ** 2, 1e-30)
+
+
+def collapse_slivers(X, T, rounds=10):
+    """Fairing slides each stair-step corner onto the faired line, and the triangle that held the corner is left flat
+    (124 of 10,080 below quality 0.05, down to 0.002; 90 of their lone points on seams and darts, thrown about 1,000%
+    in a solve's first step: woven local solver thread, PR 154). Each sliver's shortest edge is collapsed: its point
+    that is not on the middle line (x = 0) is merged into the other, and the triangles that close up are dropped.
+    Returns T with merged indices and the mask of the triangles kept (rows of the input T)."""
+    T = T.copy()
+    keep = np.ones(len(T), bool)
+    for _ in range(rounds):
+        q = tri_quality(X, T)
+        bad = np.where(keep & (q < Q_MIN))[0]
+        if not len(bad):
+            break
+        rep = np.arange(len(X))
+        used = set()
+        for f in bad:
+            tri = T[f]
+            L = [np.linalg.norm(X[tri[(k + 1) % 3]] - X[tri[k]]) for k in range(3)]
+            k = int(np.argmin(L)); a, b = tri[k], tri[(k + 1) % 3]
+            if a in used or b in used:
+                continue
+            if abs(X[a, 0]) < 0.002 and abs(X[b, 0]) < 0.002:
+                continue
+            src, dst = (a, b) if abs(X[a, 0]) >= 0.002 else (b, a)
+            rep[src] = dst; used.update((a, b))
+        T = rep[T]
+        keep &= (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
+    return T, keep
+
+
 def cut_and_flatten(S, iters):
     X, T = S['X'], S['T']
     piece, keep, side, darts, th_ap = labels(S)
@@ -359,6 +398,8 @@ def cut_and_flatten(S, iters):
             return darts[k][2] < z < darts[k][1]
         return False
     X = fair_cuts(X, T, cut_edge)
+    T, ok = collapse_slivers(X, T)
+    T, piece, side = T[ok], piece[ok], side[ok]
     T2, src = split_vertices(T, cut_edge)
     X2 = X[src]
     out = {}
@@ -624,7 +665,7 @@ def main():
                        lambda: build_shell(V, F, m, ease, fabrics))
     times['shell'] = (round(t, 1), 'cached' if hit else 'built')
     iters = 25 if quick else 80
-    C, t, hit = cached(out, 'cut', _key(S['X'], S['T'], CUT, iters, _code(labels, split_vertices, fair_cuts, cut_and_flatten)),
+    C, t, hit = cached(out, 'cut', _key(S['X'], S['T'], CUT, iters, _code(labels, split_vertices, fair_cuts, collapse_slivers, cut_and_flatten)),
                        lambda: cut_and_flatten(S, iters))
     times['cut and flatten'] = (round(t, 1), 'cached' if hit else 'built')
     t0 = time.time()
