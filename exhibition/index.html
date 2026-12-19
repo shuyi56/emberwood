@@ -11,13 +11,16 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
 #stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 button{font:inherit;color:inherit;cursor:pointer}
 /* the poster */
-#poster{position:fixed;inset:0;z-index:20;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);background:var(--bg);transition:opacity .7s ease,visibility .7s}
+#poster{position:fixed;inset:0;z-index:20;background:#0a090c;transition:opacity .7s ease,visibility .7s;overflow:hidden}
 #poster.gone{opacity:0;visibility:hidden;pointer-events:none}
-#poster .eye{background:#000 url(img/fin-eye.jpg) center/contain no-repeat;min-height:0}
-#poster .txt{padding:clamp(24px,5vw,72px);display:flex;flex-direction:column;justify-content:center;gap:clamp(14px,2.4vh,26px);border-left:1px solid var(--line)}
-#poster .kick{font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:var(--acc)}
-#poster h1{font:400 clamp(40px,6.4vw,92px)/.98 var(--serif);margin:0;letter-spacing:-.01em;text-wrap:balance}
-#poster p{font-size:clamp(17px,1.5vw,20px);line-height:1.5;color:var(--dim);max-width:36ch;margin:0}
+#poster .eye{position:absolute;inset:0;background:url(img/poster-eye.jpg) no-repeat;background-size:auto 108%;background-position:left 22vw top 46%}
+#poster .eye::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0a090c 0,rgba(10,9,12,.86) 24%,rgba(10,9,12,0) 52%),linear-gradient(0deg,rgba(10,9,12,.7) 0,rgba(10,9,12,0) 30%)}
+#poster .txt{position:absolute;left:clamp(24px,5.5vw,84px);bottom:clamp(28px,8vh,84px);width:min(46vw,640px);display:flex;flex-direction:column;gap:clamp(14px,2.4vh,26px)}
+#poster .kick{font-size:13px;letter-spacing:.26em;text-transform:uppercase;color:var(--acc);display:flex;align-items:center;gap:14px}
+#poster .kick::before{content:"";width:44px;height:1px;background:var(--acc)}
+#poster h1{font:400 clamp(46px,7.2vw,112px)/.94 var(--serif);margin:0;letter-spacing:-.015em}
+#poster h1 em{font-style:italic;color:#e9b3a4}
+#poster p{font-size:clamp(17px,1.5vw,20px);line-height:1.5;color:#c9c1c6;max-width:34ch;margin:0}
 .go{text-decoration:none;align-self:flex-start;padding:16px 28px;border-radius:999px;border:1px solid var(--acc);background:var(--acc);color:#17120a;font-weight:650;font-size:17px}
 .go:hover{filter:brightness(1.08)}
 #poster small{color:var(--dim);font-size:13px}
@@ -59,8 +62,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 #fail{position:fixed;inset:0;z-index:30;display:none;place-items:center;text-align:center;padding:30px;background:var(--bg)}
 #fail a{color:var(--acc)}
 @media (max-aspect-ratio:1/1){
- #poster{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
- #poster .txt{border-left:0;border-top:1px solid var(--line)}
+ #poster .eye{background-size:auto 74%;background-position:58% top}
+ #poster .eye::after{background:linear-gradient(0deg,#0a090c 0,#0a090c 30%,rgba(10,9,12,0) 56%)}
+ #poster .txt{width:auto;right:24px}
+ #poster h1{font-size:clamp(44px,10.5vw,96px)}
  .arrow{top:auto;bottom:max(64px,calc(env(safe-area-inset-bottom) + 64px));margin:0}
  #card{left:12px;right:12px;top:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:none;width:auto;max-height:52vh}
  #cat{bottom:150px}
@@ -73,11 +78,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 <canvas id="stage" aria-label="The museum: rooms of drafts hung in depth"></canvas>
 
 <section id="poster" aria-label="Exhibition poster">
-  <div class="eye" role="img" aria-label="The finished eye, build T1"></div>
+  <div class="eye" role="img" aria-label="The finished eye in raking light, with contour lines every 0.75 mm and the inner corner in colour"></div>
   <div class="txt">
     <div class="kick">An exhibition in nine rooms</div>
-    <h1>How do you model a caruncle?</h1>
-    <p>The small pink body in the inner corner of the eye touches everything around it. Every draft in these rooms is a partial answer.</p>
+    <h1>How do you model a <em>caruncle?</em></h1>
+    <p>The small pink body in the inner corner touches everything around it. Every draft in these rooms is a partial answer.</p>
     <button class="go" id="enter" type="button">Enter the museum &rarr;</button>
     <small>Walk with the arrows. Tap a draft for its story.</small>
   </div>
