@@ -71,6 +71,12 @@ FRAME_RAD = (0.25, 1.45)    # SOURCED (warden-photo-waves framing section_rad 1.
 FRAME_DEPTH_MM = 26.0       # SOURCED: warden-photo-waves framing depth 0.12 HH
 FRAME_SET_Z = 0.25          # DRAFT: the cheekbone, HH (warden-photo-waves face_keep_z ends at 0.2 by the cheekbone)
 COMB_BIAS = 0.8             # DRAFT: how far the comb turns each section's roots toward its fall (front or back)
+# TOP band (round 6, John 2026-12-19 "fix that and also how this part is styled"): the roots between the framing
+# section and the ear-to-ear line (in front of the head's centre, y < CENTRE y). With the back's comb they left the head
+# sideways and a lock dropped over the arm. A stylist takes this band with the back, combed straight back from the part
+# and laid flat over the crown (the photo: a smooth, flat top with no lift), so it is combed back harder and less down.
+TOP_BIAS = 2.5              # DRAFT
+TOP_WANT = (0.0, 1.0, -0.15)  # DRAFT: back along the head, barely down
 
 
 def sections(R):
@@ -88,7 +94,9 @@ def sections(R):
     front_edge = np.where(edge & (np.abs(th) < 1.6))[0]
     from scipy.spatial import cKDTree
     dist, _ = cKDTree(P[front_edge]).query(P)
-    return ((np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)).astype(int)
+    frame = (np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
+    top = ~frame & (P[:, 1] < SF.CENTRE[1] / MM)
+    return np.where(frame, 1, np.where(top, 2, 0))
 
 
 def route(fr, Pm, N, group, exit_deg):
@@ -96,10 +104,11 @@ def route(fr, Pm, N, group, exit_deg):
     root still leaves the skin at its follicle's angle."""
     t, d1 = fr[:, :, 2], fr[:, :, 0]
     h = t - (t * N).sum(1, keepdims=True) * N; h /= np.linalg.norm(h, axis=1, keepdims=True)
-    want = np.where(group[:, None] == 1, np.array([0.0, -1.0, -0.6]), np.array([0.0, 1.0, -0.6]))
+    want = np.where(group[:, None] == 1, np.array([0.0, -1.0, -0.6]),
+                    np.where(group[:, None] == 2, np.array(TOP_WANT), np.array([0.0, 1.0, -0.6])))
     want = want - (want * N).sum(1, keepdims=True) * N
     want /= np.maximum(np.linalg.norm(want, axis=1, keepdims=True), 1e-9)
-    h2 = h + COMB_BIAS * want; h2 /= np.linalg.norm(h2, axis=1, keepdims=True)
+    h2 = h + np.where(group == 2, TOP_BIAS, COMB_BIAS)[:, None] * want; h2 /= np.linalg.norm(h2, axis=1, keepdims=True)
     a = np.radians(exit_deg)[:, None]
     t2 = np.cos(a) * h2 + np.sin(a) * N; t2 /= np.linalg.norm(t2, axis=1, keepdims=True)
     d1 = np.cross(t2, h2); d1 /= np.linalg.norm(d1, axis=1, keepdims=True)
@@ -296,7 +305,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS)
+                  TR.GJ_OVER_EI) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT)
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d' % (sname, K), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=2)
@@ -304,7 +313,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim)) + \
-              ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z)
+              ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT)
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g' % (name, K, TR.GJ_OVER_EI), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)

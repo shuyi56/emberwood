@@ -17,8 +17,9 @@ sys.path.insert(0, HERE)
 import barrel_set as BS  # noqa: E402
 
 HH = 219.0
-COL = {0: '#3b6fb6', 1: '#e07b39'}
-NAME = {0: 'back (combed back, split behind the ear)', 1: 'framing (part to temple, 26 mm deep)'}
+COL = {0: '#3b6fb6', 1: '#e07b39', 2: '#4aa36c'}
+NAME = {0: 'back (combed back, split behind the ear)', 1: 'framing (part to temple, 26 mm deep)',
+        2: 'top band (to the ear-to-ear line, combed flat back)'}
 
 
 def gap_locks(X):
@@ -46,7 +47,7 @@ def main():
     # top view of the roots by section, with each root's routed comb direction (from its first 12 mm of hair)
     ax = fig.add_subplot(1, 4, 1)
     dirn = X[:, 3] - X[:, 0]
-    for k in (0, 1):
+    for k in (0, 1, 2):
         m = g == k
         ax.quiver(P[m, 0], -P[m, 1], dirn[m, 0], -dirn[m, 1], color=COL[k], scale=260, width=0.004, label=NAME[k])
     ax.set_aspect('equal'); ax.set_title('roots and comb, top view (face at the top)', fontsize=9)
