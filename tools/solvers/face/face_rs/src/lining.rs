@@ -1,0 +1,297 @@
+//! The inner corner's lining, solved from rules and not shaped (EXPERIMENTAL, `lining=1`, with sleeve=1). John
+//! 2026-12-18: "stop shaping by hand find what constraints matter", "give it to the rust solver".
+//!
+//! One closed sheet per ring column, from the lid's wet row (fixed: the mucocutaneous junction, the line of Marx,
+//! Knop et al. 2011) inward over the lacus and the caruncle, onto the eyeball, to an attachment row on the ball where
+//! the sheet joins the ball's own white (fixed). Nothing in it is placed: the rules below find it.
+//!
+//! 1. Slack. The conjunctiva at the inner corner is the reserve the eye turns on: in abduction the ball carries the
+//!    attachment row away from the corner by r times the angle, and the plica "permits greater rotation of the globe"
+//!    (Duane's Foundations, vol. 2 ch. 2, Dartt 2006). So each column's rest length is its laid path plus
+//!    r * radians(liningAbd + gazeAdd) * max(-cos theta, 0): the arc the attachment row travels about the vertical
+//!    axis, felt along the column. liningAbd (the abduction at which the sheet is just taut) has no measured value:
+//!    EXPERIMENTAL, default LINING_ABD. gazeAdd turns the eye for the check (adduction +, abduction -). Duane's
+//!    Foundations vol. 1 ch. 29: a cul-de-sac about 2 mm deep in adduction, practically none in abduction.
+//!    The slack is shared evenly along the column's run on the ball; where it folds is the solve's.
+//! 2. Contacts, one-sided: the eyeball (r plus the cornea's bump), the caruncle's mass (eye_region's ellipsoid, sized
+//!    from the lid gap), the lacus's floor, and the sheet itself (two leaves of a fold stay SELF_GAP apart).
+//! 3. Anchors: the wet row and the attachment row; the caruncle and the crest-hung corner seat do not move.
+//! 4. Tears: no concave crease sharper than LINING_RMIN (the tear meniscus, 0.27 to 0.34 mm: Wang, Palakuru and
+//!    Aquavella 2008), and a light bending stiffness so the joins are smooth.
+//! 5. Rows: LINING_ROWS from the wet row to the attachment, about 0.15 mm apart at the corner, so a fold resolves.
+//!
+//! Method: projective dynamics (Bouaziz, Martin, Liu, Kavan and Pauly 2014, "Projective Dynamics: Fusing Constraint
+//! Projections for Fast Simulation"), quasi-static: every constraint is a weighted squared distance to its projection,
+//! the local step projects each one, the global step solves one fixed sparse system (factored once, faer's Cholesky).
+//! Contacts are always present and project to the point itself when they are not violated, so the matrix never changes.
+use crate::eye::{angd, sm, surf, Bump, Caruncle, Cols, Pr, V3, g};
+use crate::Spd;
+use std::collections::BTreeMap;
+
+pub const SOURCE: &str = include_str!("lining.rs");
+pub const LINING_ROWS: usize = 64; // rows from the wet row to the attachment, both ends included
+pub const LINING_ABD: f64 = 9.5; // degrees (EXPERIMENTAL): the abduction at which the sheet is just taut. r 12 mm gives 2.0 mm of slack at the corner, half the 4 mm a 2 mm deep two-leaved pocket takes (Duane vol. 1 ch. 29), as primary gaze lies between adduction and abduction
+pub const SELF_GAP: f64 = 0.2; // mm: the least distance between the fold's two leaves. The bulbar conjunctiva with Tenon's layer is 0.19 to 0.57 mm (OCT, 48 people, Howlett, Vahdani and Rossiter 2014, J Curr Glaucoma Pract 8:63); the low end, as the plica has no Tenon's under it (E)
+pub const LINING_RMIN: f64 = 0.3; // mm, the tear meniscus's radius: no concave crease sharper (Wang, Palakuru and Aquavella 2008: height 0.27 to 0.34 mm)
+pub const LINING_ITERS: usize = 3000;
+pub const LINING_TOL: f64 = 2e-6; // mm per iteration
+// the constraints' weights (E: only their ratios matter; contacts and the radius far above stretch, bending light)
+pub const W_STRETCH: f64 = 1.0;
+pub const W_BEND: f64 = 0.02;
+pub const W_RMIN: f64 = 20.0;
+pub const W_CONTACT: f64 = 50.0;
+
+pub struct LiningInput<'a> {
+    pub wet: &'a [V3], pub cols: &'a Cols, pub er: &'a [V3], pub c: V3, pub r: f64, pub bump: &'a Bump, pub car: Option<&'a Caruncle>,
+    pub zlacus: &'a [f64], pub pr: &'a Pr,
+}
+
+pub struct Lining { pub g: Vec<V3>, pub laid: Vec<V3>, pub nl: usize, pub info: BTreeMap<String, f64>, pub sections: Vec<BTreeMap<String, f64>> }
+
+fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+fn add(a: V3, b: V3) -> V3 { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+fn mul(a: V3, s: f64) -> V3 { [a[0] * s, a[1] * s, a[2] * s] }
+fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn norm(a: V3) -> f64 { dot(a, a).sqrt() }
+const EZ: V3 = [0.0, 0.0, 1.0];
+
+/// the laid sheet (rows from the wet row in), the run each column has, and where each laid point stands off the ball
+pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    use crate::eye::k::*;
+    let (c, r, cols) = (inp.c, inp.r, inp.cols);
+    let nt = NTH;
+    let rf = LACUS_ROUND;
+    let mut off = vec![0.0; nt];
+    for i in 0..nt {
+        let (zc, rho0) = (cols.zc[i], cols.rho0[i]);
+        let ph1 = ((zc + rf) / (r + rf)).clamp(-1.0, 1.0).acos();
+        let sb = r * ph1;
+        let rhoc = (r + rf) * ph1.sin();
+        let p0 = (rho0 / r).min(1.0).asin();
+        let onb = p0 < ph1 && rho0 < r;
+        let onf = !onb && rho0 < rhoc;
+        let s0 = if onb { r * p0 } else if onf { r * ph1 + rf * (ph1 - ((rhoc - rho0) / rf).clamp(-1.0, 1.0).asin()) } else { r * ph1 + rf * ph1 + rho0 - rhoc };
+        off[i] = (s0 - sb).max(0.0);
+    }
+    let offs = crate::eye::ring_smooth(&off, 6.0);
+    let mut lend = vec![0.0; nt];
+    let mut dw = vec![[0.0; 3]; nt];
+    for i in 0..nt {
+        let d_en = angd(cols.th[i], cols.a_en);
+        let pl = (-(d_en / PLICA_HALF).powi(2)).exp();
+        let pw = (pl * sm(0.3, 1.5, off[i])).max(pl * sm(0.0, 0.5, offs[i]));
+        lend[i] = MENISCUS + SLEEVE_LAP + off[i] + PLICA_W * pw;      // (the attachment row where the old sheet joined the ball's white)
+        let (ro0, z0, n0r, n0z) = surf(0.0, cols.rho0[i], cols.zc[i], r);
+        let f0 = FILM + if (ro0.hypot(z0) - r).abs() < 1e-6 { inp.bump.at((ro0.atan2(z0)).to_degrees()) } else { 0.0 };
+        dw[i] = sub(inp.wet[i], add(add(c, mul(inp.er[i], ro0 + f0 * n0r)), mul(EZ, z0 + f0 * n0z)));
+    }
+    let mut pts = Vec::with_capacity(nl * nt);
+    let mut hl = Vec::with_capacity(nl * nt);
+    for k in 0..nl {
+        let u = k as f64 / (nl - 1) as f64;
+        for i in 0..nt {
+            let l = u * lend[i];
+            let (ro, z, nr, nz) = surf(-l, cols.rho0[i], cols.zc[i], r);
+            let h = FILM * (1.0 - sm(0.0, MENISCUS, l)) - SLEEVE_TUCK * sm(lend[i] - 0.6, lend[i], l);      // (off the ball across the tear film at the margin, on it after the meniscus, under it at the attachment: the ball's white takes over)
+            let bmp = if (ro.hypot(z) - r).abs() < 1e-6 { inp.bump.at(ro.atan2(z).to_degrees()) } else { 0.0 };
+            let p = add(add(add(c, mul(inp.er[i], ro + (h + bmp) * nr)), mul(EZ, z + (h + bmp) * nz)), mul(dw[i], 1.0 - sm(0.0, 1.0, l)));
+            pts.push(if k == 0 { inp.wet[i] } else { p });
+            hl.push(h.min(0.0));
+        }
+    }
+    (pts, lend, off, hl)
+}
+
+pub fn solve(inp: &LiningInput) -> Lining {
+    use crate::eye::k::NTH;
+    let nt = NTH;
+    let pr = inp.pr;
+    let nl = g(pr, "liningRows", LINING_ROWS as f64) as usize;
+    let (x0, lend, off, hl) = laid(inp, nl);
+    let (c, r) = (inp.c, inp.r);
+    let id = |k: usize, i: usize| k * nt + (i % nt);
+    let n = nl * nt;
+    let fixed: Vec<bool> = (0..n).map(|q| q / nt == 0 || q / nt == nl - 1).collect();
+    // rest lengths: along the column the laid edge plus the slack shared over the column's run on the ball; across, as laid
+    let abd = g(pr, "liningAbd", LINING_ABD) + g(pr, "gazeAdd", 0.0);
+    let mut rest_col = vec![0.0; (nl - 1) * nt];
+    let mut slack = vec![0.0; nt];
+    for i in 0..nt {
+        let th = inp.cols.th[i].to_radians();
+        slack[i] = r * abd.to_radians() * (-th.cos()).max(0.0);
+        let on: Vec<bool> = (0..nl - 1).map(|k| (k as f64 + 0.5) / (nl - 1) as f64 * lend[i] > off[i] + crate::eye::k::MENISCUS).collect();
+        let lon: f64 = (0..nl - 1).filter(|&k| on[k]).map(|k| norm(sub(x0[id(k + 1, i)], x0[id(k, i)]))).sum();
+        for k in 0..nl - 1 {
+            let e = norm(sub(x0[id(k + 1, i)], x0[id(k, i)]));
+            rest_col[k * nt + i] = if on[k] && lon > 1e-9 { (e * (1.0 + slack[i] / lon)).max(0.5 * e) } else { e };
+        }
+    }
+    let rest_row: Vec<f64> = (0..n).map(|q| { let (k, i) = (q / nt, q % nt); norm(sub(x0[id(k, i + 1)], x0[id(k, i)])) }).collect();
+    let hcol: Vec<f64> = (0..nt).map(|i| lend[i] / (nl - 1) as f64).collect();
+    // the constraints, each a small stencil: (points, coefficients); weights below
+    struct Con { p: Vec<usize>, a: Vec<f64>, w: f64 }
+    let mut cons: Vec<Con> = vec![];
+    let mut kind: Vec<u8> = vec![];      // 0 stretch col, 1 stretch row, 2 bend col, 3 rmin col, 4 bend row, 5 contact
+    for k in 0..nl - 1 { for i in 0..nt { cons.push(Con { p: vec![id(k, i), id(k + 1, i)], a: vec![-1.0, 1.0], w: W_STRETCH }); kind.push(0); } }
+    for k in 1..nl - 1 { for i in 0..nt { cons.push(Con { p: vec![id(k, i), id(k, i + 1)], a: vec![-1.0, 1.0], w: W_STRETCH }); kind.push(1); } }
+    for k in 1..nl - 1 { for i in 0..nt {
+        cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: W_BEND }); kind.push(2);
+        cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: W_RMIN }); kind.push(3);
+        cons.push(Con { p: vec![id(k, i + nt - 1), id(k, i), id(k, i + 1)], a: vec![1.0, -2.0, 1.0], w: W_BEND }); kind.push(4);
+    } }
+    for q in 0..n { if !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_CONTACT }); kind.push(5); } }
+    // the global matrix over the free points: sum w A'A
+    let mut fpos = vec![usize::MAX; n];
+    let free: Vec<usize> = (0..n).filter(|&q| !fixed[q]).collect();
+    for (a, &q) in free.iter().enumerate() { fpos[q] = a; }
+    let nf = free.len();
+    let mut trip: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for cn in &cons {
+        for (ia, &pa) in cn.p.iter().enumerate() {
+            if fixed[pa] { continue; }
+            for (ib, &pb) in cn.p.iter().enumerate() {
+                if fixed[pb] { continue; }
+                *trip.entry((fpos[pb], fpos[pa])).or_insert(0.0) += cn.w * cn.a[ia] * cn.a[ib];
+            }
+        }
+    }
+    let mut col_ptr = vec![0usize; nf + 1];
+    let mut row_idx = vec![];
+    let mut vals = vec![];
+    for ((cc, rr), v) in trip { col_ptr[cc + 1] += 1; row_idx.push(rr); vals.push(v); }
+    for j in 0..nf { col_ptr[j + 1] += col_ptr[j]; }
+    let mut spd = Spd::analyse(nf, col_ptr, row_idx).expect("lining pattern");
+    spd.factor(&vals).expect("lining system");
+    let mut x = x0.clone();
+    let rmin = g(pr, "liningRmin", LINING_RMIN);
+    let gap = g(pr, "liningGap", SELF_GAP);
+    let car = inp.car;
+    let mut rhs = vec![0.0; 3 * nf];
+    let mut it_done = 0;
+    let mut last = 0.0;
+    let iters = g(pr, "liningIters", LINING_ITERS as f64) as usize;
+    let mut proj: Vec<V3> = vec![[0.0; 3]; cons.len()];
+    for it in 0..iters {
+        // local step
+        for (ci, cn) in cons.iter().enumerate() {
+            let pt = |j: usize| x[cn.p[j]];
+            proj[ci] = match kind[ci] {
+                0 | 1 => {
+                    let d = sub(pt(1), pt(0));
+                    let l = norm(d).max(1e-12);
+                    let rest = if kind[ci] == 0 { rest_col[cn.p[0]] } else { rest_row[cn.p[0]] };
+                    mul(d, rest / l)
+                }
+                2 | 4 => [0.0; 3],
+                3 => {
+                    let lap = add(sub(pt(0), mul(pt(1), 2.0)), pt(2));
+                    let nrm = sub(pt(1), c);
+                    let concave = dot(lap, nrm) > 0.0;      // (a valley seen from outside the ball)
+                    let i = cn.p[1] % nt;
+                    let lim = hcol[i] * hcol[i] / rmin;
+                    let m = norm(lap);
+                    if concave && m > lim { mul(lap, lim / m) } else { lap }
+                }
+                _ => {
+                    let q = cn.p[0];
+                    let mut p = x[q];
+                    // the eyeball, under the sheet's laid standoff (0 on the ball, the tuck at the attachment)
+                    let d = sub(p, c);
+                    let nd = norm(d);
+                    let bm = inp.bump.at((d[2] / nd).clamp(-1.0, 1.0).acos().to_degrees());
+                    let need = r + bm + hl[q];
+                    if nd < need { p = add(c, mul(d, need / nd)); }
+                    // the caruncle's mass
+                    if let Some(cr) = car {
+                        let qc = sub(p, cr.c);
+                        let s = [dot(qc, cr.e) / cr.ax[0], dot(qc, cr.v) / cr.ax[1], qc[2] / cr.ax[2]];
+                        let sn = norm(s);
+                        if sn < 1.0 && sn > 1e-9 { p = add(cr.c, mul(qc, 1.0 / sn)); }
+                    }
+                    // the lacus's floor
+                    let zl = inp.zlacus[q % nt];
+                    if p[2] < zl { p[2] = zl; }
+                    // the sheet itself: away from the nearest point of another leaf (same or next columns, rows apart)
+                    let (k0, i0) = (q / nt, q % nt);
+                    let mut best = (gap, usize::MAX);
+                    for di in [nt - 1, 0, 1] {
+                        let ii = (i0 + di) % nt;
+                        for kk in 0..nl { if (kk as i64 - k0 as i64).abs() > 3 { let dd = norm(sub(p, x[id(kk, ii)])); if dd < best.0 { best = (dd, id(kk, ii)); } } }
+                    }
+                    if best.1 != usize::MAX {
+                        let o = x[best.1];
+                        let d = sub(p, o);
+                        let l = norm(d).max(1e-9);
+                        p = add(o, mul(d, gap / l));
+                    }
+                    p
+                }
+            };
+        }
+        // global step
+        rhs.iter_mut().for_each(|v| *v = 0.0);
+        for (ci, cn) in cons.iter().enumerate() {
+            // A'p minus the fixed points' part of A'A x
+            let mut fx = [0.0; 3];
+            for (j, &pj) in cn.p.iter().enumerate() { if fixed[pj] { for e in 0..3 { fx[e] += cn.a[j] * x[pj][e]; } } }
+            for (j, &pj) in cn.p.iter().enumerate() {
+                if fixed[pj] { continue; }
+                let f = fpos[pj];
+                for e in 0..3 { rhs[e * nf + f] += cn.w * cn.a[j] * (proj[ci][e] - fx[e]); }
+            }
+        }
+        spd.solve(&mut rhs, 3).unwrap();
+        let mut mv: f64 = 0.0;
+        for (a, &q) in free.iter().enumerate() {
+            let nx = [rhs[a], rhs[nf + a], rhs[2 * nf + a]];
+            mv = mv.max(norm(sub(nx, x[q])));
+            x[q] = nx;
+        }
+        it_done = it + 1;
+        last = mv;
+        if mv < LINING_TOL { break; }
+    }
+    // the sections: per column near the corner, how the sheet stands off the ball, folds back and bends
+    let mut sections = vec![];
+    let mut worst_r: f64 = f64::INFINITY;
+    for i in 0..nt {
+        if angd(inp.cols.th[i], inp.cols.a_en) > 20.0 { continue; }
+        let mut s = BTreeMap::new();
+        let mut hmax: f64 = 0.0;
+        let mut back: f64 = 0.0;
+        let mut amin = f64::INFINITY;
+        let mut rmn = f64::INFINITY;
+        for k in 0..nl {
+            let p = x[id(k, i)];
+            let d = sub(p, c);
+            let nd = norm(d);
+            let psi = (d[2] / nd).clamp(-1.0, 1.0).acos();
+            let bm = inp.bump.at(psi.to_degrees());
+            if k as f64 / (nl - 1) as f64 * lend[i] > off[i] { hmax = hmax.max(nd - r - bm); }
+            let a = r * psi;      // (arc from the eye's axis: it falls from the corner toward the pupil, and rises again where the sheet folds back)
+            amin = amin.min(a);
+            back = back.max(a - amin);
+            if k > 0 && k < nl - 1 {
+                let lap = add(sub(x[id(k - 1, i)], mul(p, 2.0)), x[id(k + 1, i)]);
+                let h = 0.5 * (norm(sub(p, x[id(k - 1, i)])) + norm(sub(x[id(k + 1, i)], p)));
+                if dot(lap, sub(p, c)) > 0.0 && norm(lap) > 1e-12 { rmn = rmn.min(h * h / norm(lap)); }
+            }
+        }
+        worst_r = worst_r.min(rmn);
+        s.insert("theta".into(), inp.cols.th[i]);
+        s.insert("slack_mm".into(), slack[i]);
+        s.insert("fold_height_mm".into(), hmax);
+        s.insert("pocket_mm".into(), back);
+        s.insert("least_concave_radius_mm".into(), rmn);
+        sections.push(s);
+    }
+    let mut info = BTreeMap::new();
+    info.insert("lining_iterations".into(), it_done as f64);
+    info.insert("lining_last_move".into(), last);
+    info.insert("lining_rows".into(), nl as f64);
+    info.insert("lining_slack_corner_mm".into(), slack.iter().copied().fold(0.0, f64::max));
+    info.insert("lining_least_concave_radius_mm".into(), worst_r);
+    info.insert("lining_fold_height_mm".into(), sections.iter().map(|s| s["fold_height_mm"]).fold(0.0, f64::max));
+    info.insert("lining_pocket_mm".into(), sections.iter().map(|s| s["pocket_mm"]).fold(0.0, f64::max));
+    Lining { g: x, laid: x0, nl, info, sections }
+}

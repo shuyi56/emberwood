@@ -175,10 +175,11 @@ def build(geo, side, pr, mesh='nt', cache=None):
                                  {k_: float(v_) for k_, v_ in pr.items() if isinstance(v_, (int, float))}, cache)
         C = R['C']; V = R['V']; th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.]); I = R['info']
         shell = dict(masses=dict(fat_pad_max=I['fat_pad_max'], rows_crease_to_rim=int(I['rows_crease_to_rim']), rim_row=int(I['rim_row'])), backend='rust', seconds=R['seconds'], cached=R['cached'],
-                     mould={k_[6:]: I[k_] for k_ in I if k_.startswith('mould_')}, carve={k_[6:]: I[k_] for k_ in I if k_.startswith('carve_')})
+                     mould={k_[6:]: I[k_] for k_ in I if k_.startswith('mould_')}, carve={k_[6:]: I[k_] for k_ in I if k_.startswith('carve_')},
+                     lining=({k_[7:]: I[k_] for k_ in I if k_.startswith('lining_')} | dict(sections=R['sections'])) if R['sheet_rows'] else None)
         if R['car'] is not None: print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (R['car']['span'], R['car']['gap'], 2 * R['car']['ax'][0], 2 * R['car']['ax'][1], R['car']['ax'][2]))
         ex = dict(shell=shell, nose_bone_back=I['nose_bone_back'], lift=I['brow_lifted'], rim_move={q_: I['rim_move_' + q_] for q_ in ('ear', 'up', 'nose', 'down')}, lean=np.radians(I['brow_lean_deg']),
-                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'])
+                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0))
         return _finish(V, F, d, side, pr, c, r, er, ez, C, R['rhoE'] + R['Wb'], R['G'], R['nR'], R['car'], None, trimesh.Trimesh(V, F, process=False), ex)
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
@@ -420,13 +421,14 @@ def build(geo, side, pr, mesh='nt', cache=None):
         G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr, tension=tens, iters=240 if drape else 60, damp=0.35 if drape else 0.7); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
     if pr.get('stage', 2) < 2 and not pr.get('mould', 0): G = HA; nR = len(G)      # (stage=1 writes the hollow alone, under closed-lid skin, to look at)
     return _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, locals().get('car'), sleeve, head,
-                   dict(shell=shell, nose_bone_back=nose_bone_back, lift=lift, rim_move=rim_move, lean=lean, rb=rb, brow_now=brow_now, back=back))
+                   dict(shell=shell, nose_bone_back=nose_bone_back, lift=lift, rim_move=rim_move, lean=lean, rb=rb, brow_now=brow_now, back=back, bump=bump, zc=zc))
 
 
 def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, ex):
     """the build's tail, shared by the Python and the Rust paths: the uncoupled sheet, the faces, the fornix, the lacus,
     the cut and the stitch, the conjunctiva's tag and the info"""
     th, rho0 = np.radians(C['th']), C['rho0']; shell, nose_bone_back, lift, rim_move, lean, rb, brow_now, back = (ex[k_] for k_ in ('shell', 'nose_bone_back', 'lift', 'rim_move', 'lean', 'rb', 'brow_now', 'back'))
+    bump, zc = ex['bump'], np.asarray(C['zc'])      # (the cornea's height off the sphere; the corner's plane, crest-hung when crestFixed)
     sleeve_on = pr.get('sleeve', 0) > 0      # (EXPERIMENTAL, off by default until accepted: pass sleeve=1)
     sleeve_on = sleeve_on and pr.get('stage', 2) >= 2
     if sleeve_on and sleeve is not None and not (pr.get('mould', 0) > 0 and pr.get('couple', 1) > 0): G = np.concatenate([sleeve(G[0]), G], 0); nR = len(G)      # (uncoupled: laid on after the solve)
@@ -546,7 +548,7 @@ def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, 
         # the conjunctiva's points tagged for the page (the chain keeps the points' order): conj 1 on the sheet's rows and
         # half at the wet row (the mucocutaneous junction, the line of Marx, is the wet line: Knop 2011), car 1 on the
         # caruncle's mass, fading over a quarter of its size
-        nS_ = SLEEVE_ROWS; Gs = G[:nS_ + 1]; cj = np.ones((nS_ + 1, NTH)); cj[nS_] = 0.5
+        nS_ = ex.get('sheet_rows') or SLEEVE_ROWS; Gs = G[:nS_ + 1]; cj = np.ones((nS_ + 1, NTH)); cj[nS_] = 0.5
         qc = Gs - np.array(car['c']); sn_ = np.sqrt((qc @ np.array(car['e']) / car['ax'][0]) ** 2 + (qc @ np.array(car['v']) / car['ax'][1]) ** 2 + (qc[..., 2] / car['ax'][2]) ** 2); cr_ = sm(1.3, 1.0, sn_) * cj * (0.0 if pr.get('carBody', 0) > 0 else 1.0)
         tag = dict(i0=int(len(V)), n=int((nS_ + 1) * NTH), conj=np.round(cj, 3).ravel().tolist(), car=np.round(cr_, 3).ravel().tolist())
     # the lid margin's own lines for the page's lashes and liner (the chain keeps the points' order): the wet row, the
@@ -555,7 +557,7 @@ def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, 
     # coupled lids, took a row half way up the margin for the wet line and no margin at all for the upper lid
     lid_tag = None
     if pr.get('stage', 2) >= 2 or pr.get('mould', 0) > 0:
-        w0_ = SLEEVE_ROWS if sleeve_on else 0
+        w0_ = (ex.get('sheet_rows') or SLEEVE_ROWS) if sleeve_on else 0
         lid_tag = dict(i0=int(len(V)), nth=int(NTH), wet=int(w0_), lash=int(w0_ + 5), en=int(np.argmin(angdist(C['th'], C['a_en']))), ex=int(np.argmin(angdist(C['th'], C['a_ex']))), side=int(side))
     info = dict(corner_parts=(list((d.get('info') or {}).get('corner_parts') or []) + ([corner_part] if corner_part else [])), shell=shell, lid_tag=(list((d.get('info') or {}).get('lid_tag') or []) + ([lid_tag] if lid_tag else [])), conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])

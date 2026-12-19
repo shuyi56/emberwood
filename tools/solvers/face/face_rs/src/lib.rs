@@ -19,6 +19,7 @@ use faer::{Conj, MatMut, Side};
 
 pub mod eye;
 pub mod solve;
+pub mod lining;
 #[cfg(feature = "python")]
 mod python;
 #[cfg(target_arch = "wasm32")]

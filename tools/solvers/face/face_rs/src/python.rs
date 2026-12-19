@@ -225,6 +225,7 @@ fn eye_build<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, f: PyReadonlyA
     d.set_item("Mrim", arr2(py, fl(&a.mrim), 3))?;
     d.set_item("G0", arr2(py, fl(&a.g0), 3))?;
     d.set_item("cornea", a.cornea)?;
+    d.set_item("bump_cb", a.bump_cb.clone().into_pyarray(py))?;
     if let Some(cr) = &a.car {
         let k = PyDict::new(py);
         k.set_item("c", cr.c.to_vec())?; k.set_item("e", cr.e.to_vec())?; k.set_item("v", cr.v.to_vec())?; k.set_item("ax", cr.ax.to_vec())?;
@@ -234,6 +235,10 @@ fn eye_build<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, f: PyReadonlyA
     let info = PyDict::new(py);
     for (k, x) in a.info.iter().chain(b.info.iter()) { info.set_item(k, *x)?; }
     d.set_item("info", info)?;
+    let secs = pyo3::types::PyList::empty(py);
+    for s in &b.sections { let q = PyDict::new(py); for (k, x) in s { q.set_item(k, *x)?; } secs.append(q)?; }
+    d.set_item("sections", secs)?;
+    d.set_item("sheet_rows", b.sheet_rows)?;
     let t = PyDict::new(py);
     for (k, x) in &b.timings { t.set_item(k, *x)?; }
     d.set_item("seconds", t)?;

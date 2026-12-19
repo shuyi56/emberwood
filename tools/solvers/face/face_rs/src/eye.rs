@@ -170,7 +170,7 @@ fn ring_gauss(a: &[f64], h: i64, s: f64) -> Vec<f64> {
 }
 /// eye_region.ring_smooth
 pub fn ring_smooth(a: &[f64], sig: f64) -> Vec<f64> { ring_gauss(a, 9, sig) }
-fn angd(a: f64, b: f64) -> f64 { (pmod(a - b + 180.0, 360.0) - 180.0).abs() }
+pub fn angd(a: f64, b: f64) -> f64 { (pmod(a - b + 180.0, 360.0) - 180.0).abs() }
 
 fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
     let st = (b - a) / (n - 1) as f64;
@@ -350,6 +350,7 @@ pub fn surf(a: f64, rho0: f64, zc: f64, r: f64) -> (f64, f64, f64, f64) {
 /// the cornea's height over the sphere by angle from the eye's axis, read off the eyeball's mesh (eye_region's bump)
 pub struct Bump { pb: Vec<f64>, cb: Vec<f64> }
 impl Bump {
+    pub fn from_cb(cb: &[f64]) -> Bump { Bump { pb: (0..cb.len()).map(|i| i as f64).collect(), cb: cb.to_vec() } }
     pub fn new(e: &[V3], c: V3, r: f64) -> Bump {
         let pb: Vec<f64> = (0..46).map(|i| i as f64).collect();
         let mut cb = vec![r; 46];
@@ -562,9 +563,11 @@ pub fn armature(inp: &Input) -> Armature {
     let mrim: Vec<V3> = (0..NTH).map(|i| add(add(c, mul(er[i], rho_e[i])), mul(EZ, cornea - rim_back(th[i], pr)))).collect();
     let trim: Vec<f64> = th.iter().map(|&t| rim_tissue(t, pr)).collect();
     let sleeve_p = g(pr, "sleeve", 0.0) > 0.0;
-    let couple = sleeve_p && g(pr, "couple", 1.0) > 0.0;
+    let lining = sleeve_p && g(pr, "lining", 0.0) > 0.0;
+    let couple = sleeve_p && g(pr, "couple", 1.0) > 0.0 && !lining;
     let mut car = None;
     let mut kr_m = kr;
+    if lining { car = Some(caruncle(&g0[..NTH], &cols, &er, c, r)); }
     if couple {
         car = Some(caruncle(&g0[..NTH], &cols, &er, c, r));
         let sl = sleeve(&g0[..NTH], &cols, &er, c, r, &bump, false, g(pr, "plicaEdge", 0.0) > 0.0);
@@ -803,7 +806,7 @@ pub struct Mould<'a> {
     bump: Bump,
     kc: Vec<V3>, ch: Vec<V3>, lch: Vec<f64>, cp: Vec<V3>, rp: Vec<f64>, pad: Vec<f64>,
     zf: Vec<Vec<f64>>, nb: Vec<f64>, lig: Vec<f64>, ridge: Vec<f64>, zold: Vec<Vec<f64>>, rgr: Vec<f64>, rim0: Vec<V3>,
-    lig_k: f64, lig_nose: f64,
+    lig_k: f64, lig_nose: f64, car_body: bool,
     carve: Vec<(usize, Vec<V3>)>,
 }
 
@@ -835,7 +838,7 @@ impl<'a> Springs for Mould<'a> {
                 let sv = row < self.ns;
                 if pl { one(k, kt, q, c, self.r + bm + FILM, K_CONTACT); }      // (the plate on the eyeball across the tear film)
                 if sv { one(k, kt, q, c, self.r + bm - SLEEVE_TUCK - 0.02, K_CONTACT); }      // (the sheet no further under the ball than its tuck)
-                if let Some(cr) = car {
+                if let Some(cr) = car.filter(|_| !self.car_body) {
                     let qc = sub(x, cr.c);
                     let qs = [dot3(qc, cr.e) / cr.ax[0], dot3(qc, cr.v) / cr.ax[1], qc[2] / cr.ax[2]];
                     let sn = norm(qs).max(1e-9);
@@ -951,7 +954,7 @@ pub fn mould_setup<'a>(a: &'a Armature, c: V3, r: f64, pr: &Pr) -> (Mould<'a>, V
     let nr = gg.len() / NTH;
     let mut fixed = vec![false; nr * NTH];
     for i in 0..nr { if i <= kr || i >= nr - 2 { for j in 0..NTH { fixed[i * NTH + j] = true; } } }
-    let soft = a.car.is_some();
+    let soft = a.car.is_some() && !(g(pr, "sleeve", 0.0) > 0.0 && g(pr, "lining", 0.0) > 0.0);
     let (ns, nm) = if soft { (SLEEVE_ROWS, 6) } else { (0, 0) };
     if soft {
         for i in 2..ns { for j in 0..NTH { fixed[i * NTH + j] = false; } }
@@ -961,7 +964,7 @@ pub fn mould_setup<'a>(a: &'a Armature, c: V3, r: f64, pr: &Pr) -> (Mould<'a>, V
     let bump = Bump { pb: (0..46).map(|i| i as f64).collect(), cb: a.bump_cb.clone() };
     let m = Mould {
         a, c, r, tl: a.tl, kr, nr, ni, soft, ns, nm, g: gg, bump, kc, ch, lch, cp, rp, pad, zf, nb, lig, ridge, zold, rgr: a.rgr.clone(), rim0,
-        lig_k: g(pr, "ligK", LIG_K), lig_nose: g(pr, "ligNose", LIG_NOSE), carve: vec![],
+        lig_k: g(pr, "ligK", LIG_K), lig_nose: g(pr, "ligNose", LIG_NOSE), car_body: g(pr, "carBody", 0.0) > 0.0, carve: vec![],
     };
     (m, fixed, tens)
 }
@@ -1071,7 +1074,7 @@ fn pr_key(h: &mut Hasher, pr: &Pr, skip: &[&str]) {
     for (k, v) in pr { if !skip.contains(&k.as_str()) { h.str(k).f64s(&[*v]); } }
 }
 
-pub struct Built { pub arm: Armature, pub g: Vec<V3>, pub nr: usize, pub info: BTreeMap<String, f64>, pub timings: BTreeMap<String, f64>, pub cached: BTreeMap<String, bool> }
+pub struct Built { pub arm: Armature, pub g: Vec<V3>, pub nr: usize, pub info: BTreeMap<String, f64>, pub timings: BTreeMap<String, f64>, pub cached: BTreeMap<String, bool>, pub sections: Vec<BTreeMap<String, f64>>, pub sheet_rows: usize }
 
 /// eye_region.build's mould path from the head to the solved grid: armature, moulding, carving, each cached in `cache`
 pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
@@ -1081,7 +1084,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     let mut cached = BTreeMap::new();
     let mut ha = Hasher::new();
     ha.str(SOURCE).f64s(&flat(inp.v)).f64s(&inp.f.iter().flat_map(|t| t.iter().map(|&i| i as f64)).collect::<Vec<_>>()).f64s(&flat(inp.e)).f64s(&inp.c).f64s(&[inp.r, inp.side]);
-    pr_key(&mut ha, pr, &["carveDepth", "carveRows", "stage"]);
+    pr_key(&mut ha, pr, &["carveDepth", "carveRows", "stage", "liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters"]);
     let ka = ha.hex();
     let file = |stage: &str, key: &str| cache.map(|d| d.join(format!("rs_{stage}_{key}.bin")));
     let t0 = Instant::now();
@@ -1141,14 +1144,55 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     info.insert("rim_row".into(), m.ni as f64);
     let mut gout = if g(pr, "stage", 4.0) < 4.0 { gm } else { gc };
     let mut nr_out = nr;
+    let mut sections = vec![];
+    let mut sheet_rows = 0usize;
+    if g(pr, "sleeve", 0.0) > 0.0 && g(pr, "lining", 0.0) > 0.0 && g(pr, "stage", 2.0) >= 2.0 {
+        // the inner corner's lining, solved from its rules on the moulded lids' wet row (lining.rs), cached on its own
+        let t0 = Instant::now();
+        let mut hl = Hasher::new();
+        hl.str(&kcv).str("lining").str(crate::lining::SOURCE).f64s(&gout[..NTH].iter().flat_map(|q| q.iter().copied()).collect::<Vec<_>>());
+        for kq in ["liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters"] { hl.str(kq).f64s(&[g(pr, kq, f64::NAN)]); }
+        let kl = hl.hex();
+        let bump = Bump::from_cb(&arm.bump_cb);
+        let (rows, nl) = match file("lining", &kl).and_then(|f| bag_read(&f)) {
+            Some(b) => {
+                cached.insert("lining".into(), true);
+                info.extend(b.iter().filter(|(k, _)| k.starts_with("lining_")).map(|(k, v)| (k.clone(), v[0])));
+                let names: Vec<String> = b.keys().filter(|k| k.starts_with("sec:")).cloned().collect();
+                for nm in names { let keys: Vec<&str> = nm[4..].split(',').collect(); for row in b[&nm].chunks(keys.len()) { sections.push(keys.iter().map(|k| k.to_string()).zip(row.iter().copied()).collect()); } }
+                (unflat(&b["g"]), b["nl"][0] as usize)
+            }
+            None => {
+                let li = crate::lining::solve(&crate::lining::LiningInput { wet: &gout[..NTH], cols: &arm.cols, er: &arm.er, c: inp.c, r: inp.r, bump: &bump, car: arm.car.as_ref(), zlacus: &arm.zlacus, pr });
+                cached.insert("lining".into(), false);
+                let mut b = Bag::new();
+                b.insert("g".into(), flat(&li.g)); b.insert("nl".into(), vec![li.nl as f64]);
+                for (k, v) in &li.info { b.insert(k.clone(), vec![*v]); info.insert(k.clone(), *v); }
+                if let Some(s0) = li.sections.first() {
+                    let keys: Vec<String> = s0.keys().cloned().collect();
+                    b.insert(format!("sec:{}", keys.join(",")), li.sections.iter().flat_map(|s| keys.iter().map(|k| s[k]).collect::<Vec<_>>()).collect());
+                }
+                sections = li.sections;
+                if let Some(f) = file("lining", &kl) { let _ = bag_write(&f, &b); }
+                (li.g, li.nl)
+            }
+        };
+        let mut gg: Vec<V3> = vec![];
+        for k in (1..nl).rev() { gg.extend_from_slice(&rows[k * NTH..(k + 1) * NTH]); }      // (innermost first; the wet row is the lid's own row 0)
+        gg.extend_from_slice(&gout);
+        gout = gg;
+        nr_out += nl - 1;
+        sheet_rows = nl - 1;
+        timings.insert("lining".into(), t0.elapsed().as_secs_f64());
+    }
     // the uncoupled sheet (sleeve=1, couple=0) is laid on after the solve
     let sleeve_on = g(pr, "sleeve", 0.0) > 0.0 && g(pr, "stage", 2.0) >= 2.0;
-    if sleeve_on && arm.car.is_none() {
+    if sleeve_on && arm.car.is_none() && sheet_rows == 0 {
         let bump = Bump { pb: (0..46).map(|i| i as f64).collect(), cb: arm.bump_cb.clone() };
         let mut s = sleeve(&gout[..NTH], &arm.cols, &arm.er, inp.c, inp.r, &bump, true, g(pr, "plicaEdge", 0.0) > 0.0);
         s.extend_from_slice(&gout);
         gout = s;
         nr_out += SLEEVE_ROWS;
     }
-    Built { arm, g: gout, nr: nr_out, info, timings, cached }
+    Built { arm, g: gout, nr: nr_out, info, timings, cached, sections, sheet_rows }
 }
