@@ -47,6 +47,7 @@ def main():
     ease, fabrics = RP.spec_ease()
     rep = {'poses': {}, 'times_s': {}}
     real_landmarks = RP.landmarks
+    pins = None    # the roll's ends, tied to skin vertices at rest and carried into each pose
     for pose in POSES:
         P = np.load(os.path.join(pdir, 'posed-%s.npz' % pose))['body_v']
         kP = RP._key(P, F)
@@ -67,14 +68,15 @@ def main():
         _, f = tree.query(net['P'][ok])
         front = keep[f] & (piece[f] == 0)
         a = np.abs(sh[ok][front])
-        lap = LN.analyse(S, P, F, out, arm_poses={pose: (0.0, 0.0)}, tag=pose)
+        lap = LN.analyse(S, P, F, out, arm_poses={pose: (0.0, 0.0)}, tag=pose, pins=pins)
+        pins = lap['pins']
         rows = lap['_poses'][pose]
         rep['poses'][pose] = dict(
             z_waist=float(m['z_waist']), waist_girth_cm=float(np.interp(m['z_waist'], m['zs'], m['girth']) * 100),
             front_shear_p50=float(np.percentile(a, 50)), front_shear_p95=float(np.percentile(a, 95)),
             front_past_lock=float((a > FN.LOCK_DEG).mean()), front_crossings=int(len(a)),
             roll_cm=lap['roll_cm'],
-            lapel_rows=[dict(d_cm=round(r['d_cm'], 2), ease_pct=round(r['ease_pct'], 1), off_edge=round(r['off_edge_share'], 2))
+            lapel_rows=[dict(d_cm=round(r['d_cm'], 2), ease_pct=round(r['ease_pct'], 1), span_cm=[round(x, 2) for x in r['roll_span_cm']])
                         for r in rows])
         rep['times_s'][pose] = (round(time.time() - t0, 1), 'cached' if (h1 and h2 and h3) else 'built')
     json.dump(rep, open(os.path.join(out, 'chain.json'), 'w'), indent=1)

@@ -65,44 +65,145 @@ def geodesic(surf, a, b, n=40, iters=200):
     return P
 
 
-def rows_for(land, R, ref, sroll, Lroll, W):
+# the lapel's width along the roll (STYLE, a notch lapel): widening from the break to the notch at NOTCH_AT of the roll,
+# then cut back by the gorge line to GORGE_END of the full width where it meets the roll's top
+# The lapel's outline, as the Blender build cuts it (blender/collar/foldfront.py, RECIPES['joined_lapel'], the lapel
+# worn with the notch collar): points (t, d), t down the roll from its top T (0) to the break B (1), d the width as a
+# share of the roll's length. The top edge leaves the roll at t 0.04, the point sits at t 0.24 and 0.42 out, the outer
+# edge runs straight in to the break. (MEASURED from the habit photo, LAPEL_RECIPE.md; the earlier notch guess,
+# notch at 0.75 from the break and a 25% gorge left at the top, ran the lapel up into the collar's place.)
+OUTLINE = np.array([[0.04, 0.0], [0.24, 0.42], [1.0, 0.0]])
+
+
+def width(u, Lroll):
+    """The lapel's width at u (0 at the break B, 1 at the roll's top T)."""
+    t = 1 - np.asarray(u, float)
+    return np.where(t < OUTLINE[0, 0], 0.0, np.interp(t, OUTLINE[:, 0], OUTLINE[:, 1])) * Lroll
+
+
+def heat_rows(P, Fs, R, side_ref, Lroll, W, fracs=(0.1, 0.25, 0.4, 0.55, 0.7, 0.85)):
+    """The lapel's landing rows as level sets of the geodesic distance from the roll line on the landing surface (the
+    heat method, Crane, Weischedel & Wardetzky 2013, ACM TOG 32(5):152: diffuse for t = h^2, normalise the gradient,
+    solve a Poisson equation). A row at distance d is the set the turned lapel's row at d lands on: the cloth turns
+    about the roll and lies on the surface, so its row at d lands where the surface is d from the roll. The roll
+    parameter is carried off the roll by diffusing it with the same heat kernel (value-weighted heat / heat), so each
+    piece of a row knows where along the roll it belongs and the lapel's outline can clip it. This replaces walk(),
+    whose stepped projections hopped between sheets of the surface (rows with 3.5 cm jumps and 90-120 degree kinks)."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import splu
+    from scipy.spatial import cKDTree
+    import codesign_spectral as CS
+    # keep only the piece of the landing that is joined to the roll: a posed arm cut by the region's box leaves
+    # loose islands, where the Poisson solve has no anchor and its distance is arbitrary (arms-fwd rows came out
+    # 4-20 times the cut before this)
+    from scipy.sparse.csgraph import connected_components
+    # and only the skin within reach: twice the lapel's widest row of the roll (a forward arm otherwise brings the
+    # forearm 40 cm in front of the chest into the solve, where the distance has no meaning for the lapel)
+    near = cKDTree(R).query(P)[0] < 2 * W
+    Fs = Fs[near[Fs].all(1)]
+    E = np.concatenate([Fs[:, [0, 1]], Fs[:, [1, 2]], Fs[:, [2, 0]]])
+    G = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(len(P), len(P)))
+    _, lab = connected_components(G, directed=False)
+    _, v0 = cKDTree(P).query(R[len(R) // 2])
+    keep = lab == lab[v0]
+    Fs = Fs[keep[Fs].all(1)]
+    used = np.unique(Fs); remap = -np.ones(len(P), np.int64); remap[used] = np.arange(len(used))
+    P, Fs = P[used], remap[Fs]
+    L, m = CS.cotan_laplacian(P, Fs)
+    e = np.linalg.norm(P[Fs[:, 0]] - P[Fs[:, 1]], axis=1)
+    t = float(np.mean(e)) ** 2
+    # the roll, resampled at 1 mm, its sources the nearest landing vertices
+    sr = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R, axis=0), axis=1))])
+    sq = np.linspace(0, sr[-1], max(int(sr[-1] / 0.001), 2))
+    Rq = np.stack([np.interp(sq, sr, R[:, k]) for k in range(3)], 1)
+    _, src = cKDTree(P).query(Rq)
+    u0 = np.zeros(len(P)); u0[src] = 1.0
+    A = splu((sp.diags(m) + t * L).tocsc())
+    u = A.solve(u0)
+    # each vertex's foot on the roll: its nearest point of the roll (1 mm samples). (The heat-diffused roll parameter
+    # was tried first: its kernel averages neighbouring feet and stretched the rows' spans, 3-10 points of ease error
+    # on the sphere test.)
+    _, kfoot = cKDTree(Rq).query(P)
+    s_ext = sq[kfoot]
+    # normalised gradient per face, its divergence, the Poisson solve
+    X0, X1, X2 = P[Fs[:, 0]], P[Fs[:, 1]], P[Fs[:, 2]]
+    N = np.cross(X1 - X0, X2 - X0); A2 = np.linalg.norm(N, axis=1); N /= A2[:, None]
+    g = np.zeros((len(Fs), 3))
+    for k in range(3):
+        ei = P[Fs[:, (k + 2) % 3]] - P[Fs[:, (k + 1) % 3]]
+        g += u[Fs[:, k]][:, None] * np.cross(N, ei)
+    g /= A2[:, None]
+    Xf = -g / np.maximum(np.linalg.norm(g, axis=1), 1e-300)[:, None]
+    div = np.zeros(len(P))
+    for k in range(3):
+        i, j, l = Fs[:, k], Fs[:, (k + 1) % 3], Fs[:, (k + 2) % 3]
+        e1, e2 = P[j] - P[i], P[l] - P[i]
+        cot2 = np.einsum('ij,ij->i', P[i] - P[l], P[j] - P[l]) / np.maximum(np.linalg.norm(np.cross(P[i] - P[l], P[j] - P[l]), axis=1), 1e-16)
+        cot1 = np.einsum('ij,ij->i', P[i] - P[j], P[l] - P[j]) / np.maximum(np.linalg.norm(np.cross(P[i] - P[j], P[l] - P[j]), axis=1), 1e-16)
+        np.add.at(div, i, 0.5 * (cot2 * np.einsum('ij,ij->i', e1, Xf) + cot1 * np.einsum('ij,ij->i', e2, Xf)))
+    Lr = (L + 1e-9 * sp.eye(len(P))).tocsc()
+    phi = splu(Lr).solve(div)
+    phi -= phi[src].mean()
+    phi = np.abs(phi) if np.median(phi) > 0 else np.abs(-phi)
+    # the landing side: the normal x the roll's tangent, oriented to side_ref at the top and carried continuously
+    tg = np.gradient(Rq, axis=0); tg /= np.linalg.norm(tg, axis=1)[:, None]
+    _, vi = cKDTree(P).query(Rq); nq = RP.vertex_normals(P, Fs)[vi]
+    sd = np.cross(nq, tg); sd /= np.linalg.norm(sd, axis=1)[:, None]
+    sd[-1] *= np.sign(sd[-1] @ (side_ref - Rq[-1])) or 1
+    for k in range(len(sd) - 2, -1, -1):
+        sd[k] *= np.sign(sd[k] @ sd[k + 1]) or 1
+    kq = kfoot
+    side = ((P - Rq[kq]) * sd[kq]).sum(1) > 0
     rows = []
-    for frac in (0.1, 0.25, 0.4, 0.55, 0.7, 0.85):
+    for frac in fracs:
         dd = frac * W
-        on = sroll / Lroll >= dd / W
-        if on.sum() < 3:
+        on = width(1 - sq / sr[-1], Lroll) >= dd
+        if on.sum() < 2:
             continue
-        Rs = R[on]
-        hit = np.zeros(len(Rs), bool)
-        C = walk(land, Rs, ref, dd, hit=hit)
-        Lland = float(np.linalg.norm(np.diff(C, axis=0), axis=1).sum())
-        Lcut = float(np.linalg.norm(np.diff(Rs, axis=0), axis=1).sum())
-        rows.append(dict(d_cm=dd * 100, cut_cm=Lcut * 100, landing_cm=Lland * 100, ease_pct=(Lland / Lcut - 1) * 100,
-                         off_edge_share=float(hit.mean()), C=C))
-    return rows
-
-
-def walk(surf, R, side_ref, d, steps=20, hit=None):
-    out = []
-    for k in range(len(R)):
-        q, f = surf.project(R[k]); n = surf.n[f]
-        tg = R[min(k + 1, len(R) - 1)] - R[max(k - 1, 0)]; tg -= (tg @ n) * n; tg /= np.linalg.norm(tg)
-        sd = np.cross(n, tg); sd *= np.sign(sd @ (side_ref - q)) or 1
-        x = q
-        for _ in range(steps):
-            x, f = surf.project(x + sd * d / steps)
-            if hit is not None and surf.border[surf.T[f]].any() and surf.off_edge(f, x):
-                hit[k] = True
-            n2 = surf.n[f]; t2 = tg - (tg @ n2) * n2; s2 = np.cross(n2, t2); s2 /= np.linalg.norm(s2)
-            sd = s2 * np.sign(s2 @ sd)
-        out.append(x)
-    return np.array(out)
+        lo, hi = sq[on].min(), sq[on].max()
+        segs = []
+        for f in np.where(side[Fs].all(1))[0]:
+            tri = Fs[f]; ph = phi[tri] - dd
+            if (ph > 0).all() or (ph < 0).all():
+                continue
+            pts, sp_ = [], []
+            for k in range(3):
+                i, j = tri[k], tri[(k + 1) % 3]
+                if (ph[k] > 0) != (ph[(k + 1) % 3] > 0):
+                    w = ph[k] / (ph[k] - ph[(k + 1) % 3])
+                    pts.append(P[i] + w * (P[j] - P[i])); sp_.append(s_ext[i] + w * (s_ext[j] - s_ext[i]))
+            if len(pts) != 2:
+                continue
+            # clip the segment to the lapel's span at this d (s varies linearly along it)
+            s0, s1 = sp_
+            if abs(s1 - s0) < 1e-12:
+                if lo <= s0 <= hi:
+                    segs.append((pts[0], pts[1], s0))
+                continue
+            w0, w1 = np.clip(((lo - s0) / (s1 - s0), (hi - s0) / (s1 - s0)), 0, 1) if s1 > s0 else \
+                np.clip(((hi - s0) / (s1 - s0), (lo - s0) / (s1 - s0)), 0, 1)
+            if w1 > w0:
+                a_, b_ = pts[0] + w0 * (pts[1] - pts[0]), pts[0] + w1 * (pts[1] - pts[0])
+                segs.append((a_, b_, s0 + 0.5 * (w0 + w1) * (s1 - s0)))
+        if not segs:
+            continue
+        Lland = float(sum(np.linalg.norm(a_ - b_) for a_, b_, _ in segs))
+        sm = np.array([c for _, _, c in segs])
+        Lcut = float(np.linalg.norm(np.diff(Rq[on], axis=0), axis=1).sum())
+        C = np.array([0.5 * (a_ + b_) for a_, b_, _ in segs])[np.argsort(sm)]
+        rows.append(dict(d_cm=dd * 100, cut_cm=Lcut * 100, landing_cm=Lland * 100, ease_pct=(Lland / max(Lcut, 1e-9) - 1) * 100,
+                         roll_span_cm=[float(sm.min() * 100), float(sm.max() * 100)], segments=len(segs), C=C))
+    return rows, dict(phi_err_on_roll_mm=float(np.abs(phi[src]).max() * 1000), t=t)
 
 
 # the sleeve the lapel's outer rows land on (John: "the lapel roll is a function of both sleeves and body"). The arm's
 # skin, offset by the fitted sleeve's radial ease and the layers under it (riding_habit.json derived.layers.sleeves,
 # bicep: ease over beneath 4.28 cm -> 0.68 cm radial, thickness below 0.26 cm), plus half the sleeve wool (0.56 mm).
 SLEEVE_OFF = 0.0068 + 0.0026 + 0.00056
+# the neck and the shoulders' tops above the bodice's neckline: where the collar's stand and fall lie, and so where the
+# lapel's top rows land past the bodice's edge. The skin offset by the chemise, the collar's stand and its layers
+# (INFERRED: 5 mm in all).
+NECK_OFF = 0.005
 POSES = {'arm hanging': (0, 0), 'arm forward 30': (30, 0), 'arm out 30': (0, 30)}    # flexion, abduction (deg)
 
 
@@ -130,6 +231,76 @@ def arm_surface(V, F, Xshell, flex, abd):
     return P[used], remap[faces]
 
 
+def neck_surface(V, F, Xshell, cy):
+    from scipy.spatial import cKDTree
+    N = RP.vertex_normals(V, F)
+    top = float(Xshell[:, 2].max())
+    sel = (V[:, 2] > top - 0.06) & (V[:, 2] < top + 0.06) & (np.abs(V[:, 0]) < 0.2) & (V[:, 1] < cy + 0.07)
+    dsh, _ = cKDTree(Xshell).query(V)
+    use = sel & (dsh > 0.006)
+    faces = F[use[F].all(1)]
+    used = np.unique(faces)
+    remap = -np.ones(len(V), np.int64); remap[used] = np.arange(len(used))
+    return (V + NECK_OFF * N)[used], remap[faces]
+
+
+def landing_surface(V, F, Xshell, Tshell, cy, flex=0.0, abd=0.0):
+    """One connected landing surface: the body's skin over the chest, shoulders, neck and her right upper arm, pushed
+    out by an offset field h. Where the bodice covers the skin, h is the measured skin-to-shell gap (front chest median
+    8.9 mm, top 9.7 mm) plus the interlining and one and a half face layers (the lapel lies on the bodice's face). On the
+    arm h is SLEEVE_OFF, on the neck above the neckline NECK_OFF; between them h is filled harmonically over the skin, so
+    the bodice's edge has no step and no gap (the old landing, shell + separate neck and arm patches, had a 6-7 mm step
+    and a seam there: 8-17% of the rows ran off it). The arm is turned as in arm_surface."""
+    from scipy.spatial import cKDTree
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+    N = RP.vertex_normals(V, F)
+    top = float(Xshell[:, 2].max())
+    region = (V[:, 2] > top - 0.30) & (V[:, 2] < top + 0.07) & (V[:, 1] < cy + 0.06) & (V[:, 0] > -0.30) & (V[:, 0] < 0.20)
+    faces = F[region[F].all(1)]
+    used = np.unique(faces)
+    remap = -np.ones(len(V), np.int64); remap[used] = np.arange(len(used))
+    Fs = remap[faces]; P = V[used]; Ns = N[used]; n = len(P)
+    # the measured gap, where the skin lies under the shell (the shell's nearest point is not on its outline)
+    sh = FN.Surface(Xshell, Tshell)
+    h = np.full(n, np.nan)
+    dsh, fi = cKDTree(sh.c).query(P)
+    for i in np.where(dsh < 0.025)[0]:
+        q, f = sh.project(P[i])
+        if sh.border[sh.T[f]].any() and sh.off_edge(f, q):
+            continue
+        g = (q - P[i]) @ Ns[i]
+        if 0 < g < 0.025:
+            h[i] = g + T_INTER + 1.5 * T_FACE
+    arm = (P[:, 0] < -0.165) & (P[:, 2] < -0.09)
+    h[arm & np.isnan(h)] = SLEEVE_OFF
+    neck = (P[:, 2] > top + 0.02) & np.isnan(h)
+    h[neck] = NECK_OFF
+    known = ~np.isnan(h)
+    # harmonic fill (uniform graph Laplacian over the skin's edges)
+    E = np.concatenate([Fs[:, [0, 1]], Fs[:, [1, 2]], Fs[:, [2, 0]]])
+    A = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)).tocsr()
+    A = ((A + A.T) > 0).astype(float)
+    L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
+    u = np.where(~known)[0]; k = np.where(known)[0]
+    if len(u):
+        h[u] = spsolve(L[u][:, u].tocsc(), -L[u][:, k] @ h[k])
+    Pl = P + h[:, None] * Ns
+    # the arm's pose: the same rigid turn about the joint as arm_surface, blended over 3 cm below it
+    if flex or abd:
+        shv = V[(V[:, 0] < -0.17) & (V[:, 2] > -0.16)]
+        c = np.array([shv[:, 0].max() - 0.01, np.median(shv[:, 1]), shv[:, 2].max() - 0.035])
+        a, b = math.radians(flex), math.radians(abd)
+        Rx = np.array([[1, 0, 0], [0, math.cos(a), math.sin(a)], [0, -math.sin(a), math.cos(a)]])
+        Ry = np.array([[math.cos(b), 0, -math.sin(b)], [0, 1, 0], [math.sin(b), 0, math.cos(b)]])
+        turn = arm & (P[:, 2] < c[2])
+        w = np.clip((c[2] - P[:, 2]) / 0.03, 0, 1)[:, None]
+        Pt = (Pl - c) @ (Ry @ Rx).T + c
+        Pl = np.where(turn[:, None], w * Pt + (1 - w) * Pl, Pl)
+    return Pl, Fs, dict(h_mm=np.percentile(h * 1000, [5, 50, 95]).round(2).tolist(), known_share=float(known.mean()),
+                        verts=int(n))
+
+
 def main():
     rp_out, out = sys.argv[1], sys.argv[2]
     os.makedirs(out, exist_ok=True)
@@ -144,12 +315,11 @@ def main():
     print(json.dumps(rep, indent=1))
 
 
-def analyse(S, V, F, out, arm_poses=None, tag=''):
+def analyse(S, V, F, out, arm_poses=None, tag='', pins=None):
     arm_poses = POSES if arm_poses is None else arm_poses
     Xh = S['X'].copy(); Xh[np.abs(Xh[:, 0]) < 1e-3, 0] = 0.0
     Xm, Tm = FN.mirrored(Xh, S['T'])
     face = FN.Surface(FP.offset(Xm, Tm, T_INTER + T_FACE / 2), Tm)
-    Xland = FP.offset(Xm, Tm, T_INTER + T_FACE + T_FACE / 2)                   # where the turned lapel lies
     cy, zw = float(S['cy']), float(S['z_waist'])
     half_sh = abs(float(S['shoulder'][0]))
     front = Xh[(Xh[:, 1] < cy) & (np.abs(Xh[:, 0]) < 1e-3)]
@@ -165,20 +335,26 @@ def analyse(S, V, F, out, arm_poses=None, tag=''):
     B0 = np.array([T[0] + dx, cy - 0.2, zB])                              # across toward (and past) centre front
     B, _ = face.project(B0 + np.array([0, 0.15, 0]))
     B, _ = face.project(np.array([T[0] + dx, B[1], zB]))
-    Tf, _ = face.project(T)
+    # T and B pinned to the skin: at rest they are placed by the photo's ratios on the bodice, then each is tied to its
+    # nearest skin vertex. In a pose (the body's vertices carried by pose_local) the same vertices give T and B, so the
+    # roll moves with her chest and neck instead of with the rebuilt shell's top edge (which jumped between poses).
+    from scipy.spatial import cKDTree
+    if pins is None:
+        _, iT = cKDTree(V).query(T); _, iB = cKDTree(V).query(B)
+        pins = (int(iT), int(iB))
+    Tf, _ = face.project(V[pins[0]]); B, _ = face.project(V[pins[1]])
+    T = Tf
     R = geodesic(face, B, Tf)
     sroll = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R, axis=0), axis=1))])
     Lroll = float(sroll[-1])
-    W = RATIO['top_edge'] * Lroll
+    W = OUTLINE[:, 1].max() * Lroll
     ref = np.array(S['shoulder'], float); ref[2] -= 0.08                    # the landing side: toward the shoulder, below it
-    poses = {}
+    poses, land_info, heat = {}, {}, {}
     for pose, (fl, ab) in arm_poses.items():
-        Pa, Ta = arm_surface(V, F, Xh, fl, ab)
-        land = FN.Surface(np.vstack([Xland, Pa]), np.vstack([Tm, Ta + len(Xland)]))
-        poses[pose] = rows_for(land, R, ref, sroll, Lroll, RATIO['top_edge'] * Lroll)
-    land0 = FN.Surface(Xland, Tm)
-    rows = rows_for(land0, R, ref, sroll, Lroll, RATIO['top_edge'] * Lroll)
-    W = RATIO['top_edge'] * Lroll
+        Pl, Fl, land_info[pose] = landing_surface(V, F, Xm, Tm, cy, fl, ab)
+        poses[pose], heat[pose] = heat_rows(Pl, Fl, R, ref, Lroll, W)
+    Pl, Fl, land_info['rest'] = landing_surface(V, F, Xm, Tm, cy)
+    rows, heat['rest'] = heat_rows(Pl, Fl, R, ref, Lroll, W)
     rep_poses = poses
     tape = [t / Lroll * 100 for t in TAPE]
     turn = math.pi * (T_FACE + T_INTER) * 1000
@@ -187,7 +363,8 @@ def analyse(S, V, F, out, arm_poses=None, tag=''):
                rows_bodice_only=[{k: v for k, v in r.items() if k != 'C'} for r in rows],
                rows_with_sleeve={p: [{k: v for k, v in r.items() if k != 'C'} for r in rr] for p, rr in rep_poses.items()},
                tape_shortening_pct=tape, wool_set_pct=[s * 100 for s in SET],
-               turn_of_cloth_upper_lapel_mm=turn,
+               turn_of_cloth_upper_lapel_mm=turn, landing=land_info, heat=heat, pins=list(pins),
+               rows_method='geodesic level sets, heat method (sphere test: within 1 point of ease to d 4 cm, 4.6 points at 5 cm; the first row, d under the 5 mm source error, is unreliable)',
                flags='placement STYLE (habit photo ratios); tape sourced; set and turn INFERRED')
     rep['_R'] = R
     rep['_rows'] = rows
