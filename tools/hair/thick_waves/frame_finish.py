@@ -1,0 +1,158 @@
+"""Finish the two frame locks of a settled thick-waves groom by hand, the way a stylist does after the set: no solve.
+
+    python3 tools/hair/thick_waves/frame_finish.py SETTLE.npz GROOM.npz OUT.npz [--ribbon R] [--curl DEG] [--point MM]
+
+John 2026-12-19 (round 23 draft, the circled frame lock): "Left picture side is telling you the form it wants how do
+you finish it" ... "You don't need a full settle play around with the hair". The finish, from the face-frame wave
+guides (Hair Gang, "How to do a salon quality face frame wave at home"; Who What Wear, "loose waves" steps): the front
+section is wound away from the face, finger-broken into one ribbon (not brushed apart), its last turn left as one
+smooth bend, and the ends point-cut so they taper instead of fanning.
+
+Every operator here acts below the jaw (JAW_Z), so the roots and the first 25 mm are untouched (the hair rule,
+CLAUDE.md), and each lock keeps its own arc length except where the point cut shortens it.
+
+1. Ribbon: each frame lock is drawn toward its side's centreline, node by node counted from where it passes the jaw,
+   and its offset from the centreline is scaled into a section half-width of RIBBON_HALF_MM (a 1 in section,
+   blonde.SECTION_MM 25: the width the barrel set winds). The blend ramps in over RAMP_MM below the jaw.
+2. Closed end: the last CURL_MM of the ribbon's centreline turns in toward the body by CURL_DEG, growing as
+   (s / CURL_MM)^1.5, the way a barrel-set end leaves the iron still turning; the locks follow the centreline's turn.
+3. Point cut: the locks farthest from the ribbon's middle are shortened by up to POINT_MM, so the tips taper to a
+   soft point (the cut is a resample over the shorter arc, the node count is kept).
+"""
+import argparse
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+import scalp_field as SF  # noqa: E402
+
+MM = SF.MM if hasattr(SF, 'MM') else 1 / 219.0
+JAW_Z = SF.EAR_CANAL[0] - 95.0 * MM    # the jaw line: the rest wall's lower end in barrel_set (REST_DROP_MM)
+RIBBON_HALF_MM = 12.5                  # a 1 in section (blonde.SECTION_MM)
+RAMP_MM = 40.0                         # DRAFT: the ribbon gathers over 40 mm below the jaw (finger-breaking)
+RIBBON = 0.85                          # DRAFT: share of the offset pulled in (1 = every lock on the centreline)
+CURL_MM = 52.0                         # half the wave's length (blonde.LAMBDA_MM 103): the last half-wave
+CURL_DEG = 110.0                       # DRAFT: how far the end turns in (a smooth bend, not a full ringlet)
+DECLUMP_SCALE = 1.8                    # DRAFT: a negative --ribbon spreads the offsets by this much (brushed out)
+POINT_MM = 35.0                        # DRAFT: the point cut's depth at the ribbon's edges
+
+
+def arclen(P):
+    return np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+
+
+def resample(P, L):
+    """P resampled over its first L of arc into the same number of nodes."""
+    s = arclen(P)
+    t = np.linspace(0.0, min(L, s[-1]), len(P))
+    return np.stack([np.interp(t, s, P[:, k]) for k in range(3)], 1)
+
+
+def rot(axis, a):
+    axis = axis / np.linalg.norm(axis)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
+
+
+def finish(X, sel, ribbon=RIBBON, curl_deg=CURL_DEG, point_mm=POINT_MM):
+    X = X.copy()
+    F = X[sel]
+    n, m, _ = F.shape
+    seg = np.median(np.linalg.norm(np.diff(F, axis=1), axis=2))
+    j0 = np.array([int(np.argmax(f[:, 2] < JAW_Z)) for f in F])
+    # 1. ribbon: centreline by node count from the jaw
+    T = m - j0.min()
+    C = np.full((T, 3), np.nan)
+    for t in range(T):
+        pts = [F[i, j0[i] + t] for i in range(n) if j0[i] + t < m]
+        if len(pts) >= max(3, n // 4):
+            C[t] = np.mean(pts, 0)
+    good = ~np.isnan(C[:, 0])
+    Tg = int(np.argmin(good)) if not good.all() else T
+    C = C[:Tg]
+    off = np.full((n, 3), 0.0)
+    spread = np.percentile([np.linalg.norm(F[i, j0[i]] - C[0]) for i in range(n)], 90)
+    scale = min(1.0, RIBBON_HALF_MM * MM / max(spread, 1e-9))
+    if ribbon < 0:                     # declump: spread the locks away from the centreline instead
+        ribbon, scale = -ribbon, DECLUMP_SCALE
+    G = F.copy()
+    for i in range(n):
+        for t in range(min(Tg, m - j0[i])):
+            j = j0[i] + t
+            w = ribbon * min(1.0, t * seg / (RAMP_MM * MM))
+            tgt = C[t] + (F[i, j] - C[t]) * scale
+            G[i, j] = (1 - w) * F[i, j] + w * tgt
+        # keep the arc length: rebuild from the root with the original segment lengths
+        d = np.diff(G[i], axis=0)
+        L0 = np.linalg.norm(np.diff(F[i], axis=0), axis=1)
+        d = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12) * L0[:, None]
+        G[i] = G[i, 0] + np.concatenate([[np.zeros(3)], np.cumsum(d, 0)])
+        off[i] = G[i, j0[i]] - C[0]
+    # 2. closed end: turn the last CURL_MM in toward the body (in the plane of the hang and the body's centre)
+    side = np.sign(np.median(F[:, 0, 0]))
+    inward = np.array([-side, 0.0, 0.0])
+    for i in range(n):
+        s = arclen(G[i])
+        s0 = s[-1] - CURL_MM * MM
+        if s0 <= s[j0[i]]:
+            continue
+        d = np.diff(G[i], axis=0)
+        down = d[-1] / np.linalg.norm(d[-1])
+        axis = np.cross(down, inward)
+        sm = 0.5 * (s[1:] + s[:-1])
+        a = np.radians(curl_deg) * np.clip((sm - s0) / (CURL_MM * MM), 0, 1) ** 1.5
+        for k in np.where(a > 0)[0]:
+            d[k] = rot(axis, a[k]) @ d[k]
+        G[i] = G[i, 0] + np.concatenate([[np.zeros(3)], np.cumsum(d, 0)])
+    # 3. point cut: shorten the edge locks, the middle stays longest
+    r = np.linalg.norm(off, axis=1)
+    rn = r / max(r.max(), 1e-9)
+    for i in range(n):
+        L = arclen(G[i])[-1] - point_mm * MM * rn[i] ** 1.5
+        G[i] = resample(G[i], L)
+    X[sel] = G
+    return X, dict(locks=int(n), spread_mm=round(float(spread / MM), 1), scale=round(float(scale), 3),
+                   cut_mm_max=round(float(point_mm * rn.max() ** 1.5), 1))
+
+
+def ribbon_width(X, sel, z):
+    """p10-p90 spread (mm) of the locks across the ribbon at height z."""
+    out = []
+    for f in X[sel]:
+        k = np.where(f[:, 2] < z)[0]
+        if len(k):
+            out.append(f[k[0], :2])
+    out = np.array(out)
+    if len(out) < 3:
+        return None
+    c = np.median(out, 0)
+    return round(float(np.percentile(np.linalg.norm(out - c, axis=1), 90) / MM), 1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('settle'); ap.add_argument('groom'); ap.add_argument('out')
+    ap.add_argument('--ribbon', type=float, default=RIBBON)
+    ap.add_argument('--curl', type=float, default=CURL_DEG)
+    ap.add_argument('--point', type=float, default=POINT_MM)
+    a = ap.parse_args()
+    d = dict(np.load(a.settle))
+    lock = np.load(a.groom)['lock']
+    X = d['X']
+    rep = {}
+    for k in (1, 2):
+        sel = lock == k
+        before = [ribbon_width(X, sel, JAW_Z - h * MM) for h in (100, 300, 500)]
+        X, r = finish(X, sel, a.ribbon, a.curl, a.point)
+        r['ribbon_p90_mm_at_100_300_500_below_jaw'] = [before, [ribbon_width(X, sel, JAW_Z - h * MM) for h in (100, 300, 500)]]
+        rep[k] = r
+    d['X'] = X
+    np.savez(a.out, **d)
+    print(rep)
+
+
+if __name__ == '__main__':
+    main()
