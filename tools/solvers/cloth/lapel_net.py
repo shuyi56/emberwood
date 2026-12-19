@@ -81,14 +81,9 @@ def width(u, Lroll):
     return np.where(t < OUTLINE[0, 0], 0.0, np.interp(t, OUTLINE[:, 0], OUTLINE[:, 1])) * Lroll
 
 
-def heat_rows(P, Fs, R, side_ref, Lroll, W, fracs=(0.1, 0.25, 0.4, 0.55, 0.7, 0.85)):
-    """The lapel's landing rows as level sets of the geodesic distance from the roll line on the landing surface (the
-    heat method, Crane, Weischedel & Wardetzky 2013, ACM TOG 32(5):152: diffuse for t = h^2, normalise the gradient,
-    solve a Poisson equation). A row at distance d is the set the turned lapel's row at d lands on: the cloth turns
-    about the roll and lies on the surface, so its row at d lands where the surface is d from the roll. The roll
-    parameter is carried off the roll by diffusing it with the same heat kernel (value-weighted heat / heat), so each
-    piece of a row knows where along the roll it belongs and the lapel's outline can clip it. This replaces walk(),
-    whose stepped projections hopped between sheets of the surface (rows with 3.5 cm jumps and 90-120 degree kinks)."""
+def geodesic_field(P, Fs, R, side_ref, reach):
+    """The heat-method distance from the roll R on the landing (P, Fs), each vertex's foot on the roll, and its side.
+    Returns the kept landing (P, Fs), phi, s_ext (foot's arc length), side, the 1 mm roll samples (sq, Rq), info."""
     import scipy.sparse as sp
     from scipy.sparse.linalg import splu
     from scipy.spatial import cKDTree
@@ -99,7 +94,7 @@ def heat_rows(P, Fs, R, side_ref, Lroll, W, fracs=(0.1, 0.25, 0.4, 0.55, 0.7, 0.
     from scipy.sparse.csgraph import connected_components
     # and only the skin within reach: twice the lapel's widest row of the roll (a forward arm otherwise brings the
     # forearm 40 cm in front of the chest into the solve, where the distance has no meaning for the lapel)
-    near = cKDTree(R).query(P)[0] < 2 * W
+    near = cKDTree(R).query(P)[0] < reach
     Fs = Fs[near[Fs].all(1)]
     E = np.concatenate([Fs[:, [0, 1]], Fs[:, [1, 2]], Fs[:, [2, 0]]])
     G = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(len(P), len(P)))
@@ -154,6 +149,18 @@ def heat_rows(P, Fs, R, side_ref, Lroll, W, fracs=(0.1, 0.25, 0.4, 0.55, 0.7, 0.
         sd[k] *= np.sign(sd[k] @ sd[k + 1]) or 1
     kq = kfoot
     side = ((P - Rq[kq]) * sd[kq]).sum(1) > 0
+    return P, Fs, phi, s_ext, side, sq, Rq, sr, src, t
+
+
+def heat_rows(P, Fs, R, side_ref, Lroll, W, fracs=(0.1, 0.25, 0.4, 0.55, 0.7, 0.85)):
+    """The lapel's landing rows as level sets of the geodesic distance from the roll line on the landing surface (the
+    heat method, Crane, Weischedel & Wardetzky 2013, ACM TOG 32(5):152: diffuse for t = h^2, normalise the gradient,
+    solve a Poisson equation). A row at distance d is the set the turned lapel's row at d lands on: the cloth turns
+    about the roll and lies on the surface, so its row at d lands where the surface is d from the roll. The roll
+    parameter is carried off the roll by diffusing it with the same heat kernel (value-weighted heat / heat), so each
+    piece of a row knows where along the roll it belongs and the lapel's outline can clip it. This replaces walk(),
+    whose stepped projections hopped between sheets of the surface (rows with 3.5 cm jumps and 90-120 degree kinks)."""
+    P, Fs, phi, s_ext, side, sq, Rq, sr, src, t = geodesic_field(P, Fs, R, side_ref, 2 * W)
     rows = []
     for frac in fracs:
         dd = frac * W
@@ -244,7 +251,7 @@ def neck_surface(V, F, Xshell, cy):
     return (V + NECK_OFF * N)[used], remap[faces]
 
 
-def landing_surface(V, F, Xshell, Tshell, cy, flex=0.0, abd=0.0):
+def landing_surface(V, F, Xshell, Tshell, cy, flex=0.0, abd=0.0, back_neck=False):
     """One connected landing surface: the body's skin over the chest, shoulders, neck and her right upper arm, pushed
     out by an offset field h. Where the bodice covers the skin, h is the measured skin-to-shell gap (front chest median
     8.9 mm, top 9.7 mm) plus the interlining and one and a half face layers (the lapel lies on the bodice's face). On the
@@ -257,6 +264,8 @@ def landing_surface(V, F, Xshell, Tshell, cy, flex=0.0, abd=0.0):
     N = RP.vertex_normals(V, F)
     top = float(Xshell[:, 2].max())
     region = (V[:, 2] > top - 0.30) & (V[:, 2] < top + 0.07) & (V[:, 1] < cy + 0.06) & (V[:, 0] > -0.30) & (V[:, 0] < 0.20)
+    if back_neck:     # the collar's way round the back of the neck and over the shoulders' tops
+        region |= (V[:, 2] > top - 0.06) & (V[:, 2] < top + 0.07) & (np.abs(V[:, 0]) < 0.20)
     faces = F[region[F].all(1)]
     used = np.unique(faces)
     remap = -np.ones(len(V), np.int64); remap[used] = np.arange(len(used))
