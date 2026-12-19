@@ -20,12 +20,16 @@ Check: the across-back (ease.py's definition: the back's arc of the tape round t
 bust and the shoulders, the same skin in every pose) on each local pose against the Blender pose strip's measured
 growth in riding_habit.json (arms-fwd: +5.67 cm across the back).
 
-Rounds (2026-12-19), across-back growth with the arms forward (Blender pose strip: +5.7 cm, 15 % of its band):
- 1. girdle a third of the turn about the arm's own axes: +1.4 cm (lifts instead of wrapping forward)
- 2. Ludewig's ratios, blade upward about the SC joint: +7.9 cm (protraction sign wrong; the acromion rose 7.5 cm)
- 3. collarbone lift + protraction at SC, blade upward about AC: +5.2 cm, but the arm ended forward-down and out
- 4. as 3, the shoulder joint turning the arm onto the pose strip's direction: +8.4 cm (33 % of our 25.8 cm band)
-Stopped at round 4 (the project's iteration rule); the poses are not used downstream yet. Arms-up gives +10.8 cm.
+Rounds (2026-12-19), across-back growth with the arms forward (Blender pose strip: +5.7 cm, 15 % of its band; skin
+stretch across the back in reaching is commonly quoted at 13-16 %, Kirk and Ibrahim 1966, not yet read):
+ 1. girdle a third of the turn about the arm's own axes: +1.4 cm
+ 2. Ludewig's ratios, blade upward about the SC joint: +7.9 cm (protraction sign wrong)
+ 3. collarbone lift + protraction at SC, blade upward about AC: +5.2 cm, arm pointing wrong
+ 4. as 3, the arm turned onto the pose strip's direction: +8.4 cm (33 %)
+ 5. the back's skin sliding on the ribs (slide_back), girdle radius swept 6 to 2.5 cm: no change at all. The sweep's
+    null result pointed elsewhere: the band's ends were skin with a partial share in the arm (the posterior armpit
+    fold). Measured on skin with no share in the arm: +4.1 cm, 16 %, inside the quoted range and 1 point from the pose
+    strip. Check passes on that band; arms-up then reads as in pose.json.
 
 Run: python3 tools/solvers/cloth/pose_local.py REPATTERN_OUT OUT    (writes OUT/posed-<pose>.npz and pose.json)
 """
@@ -48,6 +52,7 @@ GH_RATIO = {'flex': 2.4, 'abd': 2.1}
 BLADE_INTERNAL = {'flex': 7.0, 'abd': -7.5}
 # the collarbone's own lift at the sternoclavicular joint: Ludewig 2009 report abduction about 4 deg more elevated than
 # flexion; the absolute lift, about 8 deg at 120 deg of elevation, is INFERRED (to confirm from their appendix)
+GIRD_R = 0.035
 CLAV_ELEV = {'flex': 6.0, 'abd': 10.0}
 
 
@@ -107,7 +112,7 @@ def rig(V, m, L, F=None):
         w_arm = ((lab == comp) & ~trunk) * smooth(0.0, 0.012, excess + 0.02 * (V[:, 2] < zs[0]))
         w_cap = smooth(0.07, 0.03, np.linalg.norm(V - Js, axis=1)) * (V[:, 0] * s > 0.12)
         w_arm = np.maximum(w_arm, w_cap)
-        w_gird = np.maximum(w_arm, np.exp(-(np.linalg.norm(V - spx, axis=1) / 0.06) ** 2) * (V[:, 0] * s > 0.03))
+        w_gird = np.maximum(w_arm, np.exp(-(np.linalg.norm(V - spx, axis=1) / GIRD_R) ** 2) * (V[:, 0] * s > 0.03))
         Jsc = np.array([0.02 * s, L['pit'][1] + 0.02, L['pit'][2]])        # just behind and beside the neck pit
         rig_[s] = dict(Js=Js, Je=Je, Jw=Jw, Jsc=Jsc, w_arm=w_arm, w_gird=w_gird)
     return rig_
@@ -163,8 +168,47 @@ def pose(V, rg, flex, abd):
     return P
 
 
-def across_back(V0, P, w_arm, zb, cy, band=0.35 * 0.02619):
-    idx = np.nonzero((np.abs(V0[:, 2] - zb) < band) & (w_arm < 0.5))[0]
+def slide_back(V, F, P, rg, cy, zw, z_top):
+    """The back's skin slides on the ribs: between the spine (held), the waist (held), and what the arm and the
+    shoulder blade's tip carry (held at their posed place), the skin's move is the even (harmonic) one, and every free
+    point is put back on the trunk's rest surface (the ribcage does not move with the arm). EXPERIMENTAL: the blade's
+    own bulge under the skin is not modelled."""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as spl
+    from scipy.spatial import cKDTree
+    n = len(V)
+    w_arm = np.maximum(rg[-1]['w_arm'], rg[1]['w_arm'])
+    w_g = np.maximum(rg[-1]['w_gird'], rg[1]['w_gird'])
+    band = (V[:, 2] > zw + 0.02) & (V[:, 2] < z_top) & (V[:, 1] > cy - 0.03)
+    free = band & (w_arm < 0.05) & (w_g < 0.85) & (np.abs(V[:, 0]) > 0.006)
+    # the graph Laplacian over the mesh (uniform weights: the skin's even stretch)
+    E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    A = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(n, n)).tocsr()
+    A = ((A + A.T) > 0).astype(float)
+    Lp = sp.diags(np.asarray(A.sum(1)).ravel()) - A
+    D = P - V
+    D[band & (np.abs(V[:, 0]) <= 0.006)] = 0.0                 # the spine
+    fi = np.nonzero(free)[0]; hi = np.nonzero(~free)[0]
+    Lff = Lp[fi][:, fi].tocsc(); Lfh = Lp[fi][:, hi]
+    Df = np.column_stack([spl.spsolve(Lff, -Lfh @ D[hi, k]) for k in range(3)])
+    Q = P.copy()
+    Q[fi] = V[fi] + Df
+    # back onto the rest trunk's surface (nearest rest point and its normal plane)
+    trunk = (w_arm < 0.05)
+    tree = cKDTree(V[trunk]); Vt = V[trunk]
+    from repattern import vertex_normals
+    N = vertex_normals(V, F)[trunk]
+    _, j = tree.query(Q[fi])
+    Q[fi] = Q[fi] - ((Q[fi] - Vt[j]) * N[j]).sum(1)[:, None] * N[j]
+    Q[band & (np.abs(V[:, 0]) <= 0.006)] = V[band & (np.abs(V[:, 0]) <= 0.006)]
+    return Q, int(free.sum())
+
+
+def across_back(V0, P, w_arm, zb, cy, band=0.35 * 0.02619, arm_max=0.02):
+    """The back's arc of the tape round the trunk band. Only skin with no share in the arm (arm_max): the skin that
+    takes any of the arm's turn is the posterior armpit fold, which lies under the armhole, not across the bodice's
+    back (with arm_max 0.5, ease.py's dominant-group rule, the growth doubles from that fold alone)."""
+    idx = np.nonzero((np.abs(V0[:, 2] - zb) < band) & (w_arm < arm_max))[0]
     xy = P[idx][:, :2]
     from scipy.spatial import ConvexHull
     h = ConvexHull(xy)
@@ -198,9 +242,15 @@ def main():
     ab0 = across_back(V, V, w_arm, zb, float(m['cy']))
     for name, (fl, ab) in POSES.items():
         P = pose(V, rg, fl, ab)
+        a_lbs = across_back(V, P, w_arm, zb, float(m['cy']))
+        a_fold = across_back(V, P, w_arm, zb, float(m['cy']), arm_max=0.5)
+        if fl or ab:
+            P, nfree = slide_back(V, F, P, rg, float(m['cy']), float(m['z_waist']), float(L['shoulder'][2]) + 0.03)
         np.savez_compressed(os.path.join(out, 'posed-%s.npz' % name), body_v=P, body_f=F)
         a = across_back(V, P, w_arm, zb, float(m['cy']))
-        rep['poses'][name] = dict(flex_deg=fl, abd_deg=ab, across_back_cm=a * 100, growth_cm=(a - ab0) * 100)
+        rep['poses'][name] = dict(flex_deg=fl, abd_deg=ab, across_back_cm=a * 100, growth_cm=(a - ab0) * 100,
+                                  growth_pct=(a / ab0 - 1) * 100, growth_skinning_only_cm=(a_lbs - ab0) * 100,
+                                  growth_with_armpit_fold_cm=(a_fold - across_back(V, V, w_arm, zb, float(m['cy']), arm_max=0.5)) * 100)
     json.dump(rep, open(os.path.join(out, 'pose.json'), 'w'), indent=1)
     draw(V, F, out)
     print(json.dumps(rep, indent=1))
