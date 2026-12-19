@@ -28,6 +28,8 @@ const PRESET = {
     await p.waitForFunction(() => document.getElementById('busy').hidden, null, { timeout: 600000 });
   }
   await p.evaluate(s => { __fc.P.hairStyle = s; const h = document.getElementById('sel-hair'); if (h) h.value = s; __fc.update(); }, style);
+  // HAIR_TONE=#rrggbb: the groom's own colour (e.g. a blonde's lengths) instead of the face preset's
+  if (process.env.HAIR_TONE) await p.evaluate(t => { __fc.P.hairTone = t; __fc.update(); }, process.env.HAIR_TONE);
   await p.waitForFunction(() => document.getElementById('busy').hidden && window.__hairFidelity, null, { timeout: 600000 });
   await p.evaluate(m => window.__hairFidelity.set(m), mode);
   // OIT=0: the one-pass strand LoD path instead of the coverage renderer (OIT is too slow in the headless software renderer for a big groom)
