@@ -13,9 +13,10 @@ Caruso and Reinhard 2003, "An ocularist's approach to human iris synthesis", IEE
   Schwalbe      the same Gabor noise, finer and shorter, inside the collarette (radial folds from margin to collarette)
   collarette    a ridge about 1.5 mm out from the pupil margin whose radius swings in and out by a periodic fBm of the
                 angle (a sum of octaves at 1/f amplitudes with random phases: no seam): the zigzag ring
-  crypts        Worley cellular noise (Worley 1996, "A cellular texture basis function", SIGGRAPH): F1, the distance to
-                the nearest feature point, in a metric stretched along the radius; a crypt is where F1 is small, so the
-                pits are lens shaped. Feature points are thrown either side of the collarette and at the iris base
+  crypts        diamond-to-lens pits (Edwards et al. 2016: "diamond-shaped lacunae"): small ones centred on the
+                collarette, a few large ones running from it into over half the ciliary zone (Edwards' grade 3), small
+                ones at the root. The collarette bulges out over each large crypt's mouth, and the trabeculae are read
+                on coordinates pulled toward each crypt's centre line, so they part round it (2026-12-18 rebuild)
   furrows       circular contraction folds in the outer ciliary zone: concentric cosines whose phase wanders by a
                 periodic fBm, broken into arcs by a second fBm
   ruff          the dark pupillary ruff at the margin, its outer edge scalloped by a high-frequency periodic fBm
@@ -34,25 +35,54 @@ import numpy as np
 P = dict(
     size=1536, half=6.2,      # texture pixels across and the half-width it covers, mm (the iris is 5.85 mm in radius)
     pupil=2.0, limbus=5.85,   # pupil radius (skull_build PUPIL_R) and the limbus (corneal diameter 11.7 mm)
-    collarette=1.5,           # out from the pupil margin (Wikipedia, Iris (anatomy))
-    collar_wobble=0.28, collar_w=0.22,          # PROVISIONAL: the zigzag's swing and the ridge's half-width, mm
+    collarette=1.5,           # out from the pupil margin: "approximately 1.5 mm", its trabeculae at 1.6 (Remington, Clinical
+                              # anatomy of the visual system, ch. Uveal tract, via entokey.com "Anatomy of the uveal tract")
+    collar_wobble=0.28, collar_w=0.3,           # the ridge is 0.6 mm thick (Remington), so a 0.3 mm half-width;
+                                                # PROVISIONAL: the zigzag's own swing, mm
+    collar_light=0.10,                          # PROVISIONAL: how much lighter the collarette's ridge reads
+    lobe_push=0.45,                             # PROVISIONAL: how far a large crypt drags the collarette out with it, mm
     fibre_octaves=4, fibre_lac=1.87, fibre_gain=0.8,   # PROVISIONAL: the stroma strands as fBm of Gabor noise (octave 0 the coarsest)
     fibre_wave=0.5, fibre_len=2.4, fibre_wid=0.55, fibre_density=8.0,   # PROVISIONAL: Gabor wavelength, envelope length
                                                 # along and across the radius (mm), impulses per mm2 (slit-lamp photos
                                                 # show strands 0.1 to 0.2 mm wide; no published norm found)
     fold_wave=0.12, fold_len=0.7, fold_wid=0.18,  # PROVISIONAL: Schwalbe's radial folds, finer
-    crypt_n=34, crypt_len=0.95, crypt_wid=0.42, crypt_band=1.0,   # PROVISIONAL: number, size along and across the
-                                                # radius (mm), and how far either side of the collarette they lie
+    crypt_n=34, crypt_len=0.95, crypt_wid=0.42, crypt_band=0.55,  # PROVISIONAL: number of small crypts, size along and
+                                                # across the radius (mm), and how far either side of the collarette they
+                                                # lie (Edwards 2016: "small crypts centred on the collarette")
+    crypt_large=3, crypt_large_reach=0.6,       # Edwards et al. 2016 (R Soc Open Sci 3:150424, iris surface grading):
+                                                # a large crypt runs from the collarette into over half the ciliary zone;
+                                                # grade 3 (one or more large crypts) is the commonest European grade
+                                                # with crypts (31 %); 3 crypts and a reach of 0.6 of the zone are PROVISIONAL
+    crypt_base=8,                               # PROVISIONAL: small crypts at the root (Remington: crypts lie both sides
+                                                # of the collarette and in the periphery)
     furrow_wave=0.38, furrow_from=0.62, furrow_to=0.92,          # PROVISIONAL: spacing (mm) and the zone (0 margin, 1 root)
     pupil_shape=0.06,                           # PROVISIONAL: the outline's low-order swing, mm (3 % of the radius; Wyatt's amplitudes not read)
     ruff_w=0.16, ruff_scallop=0.07,             # PROVISIONAL: the ruff's width and its scallop, mm
     fleck_n=6, fleck_r=0.09,                    # PROVISIONAL: a few pigment spots
     limbus_wobble=0.12, zone_warp=0.035,        # PROVISIONAL: how far the limbal ring's radius wanders (mm) and the zones' warp (of s)
-    crypt_dark=0.0, furrow_dark=0.0, fleck_dark=0.0,   # John 2026-12-12 "474 patterns were better": 474 had no crypts, furrows or flecks; off
+    crypt_dark=0.45, furrow_dark=0.22, fleck_dark=0.0,   # John 2026-12-18 "fix the textures" (the sunburst): crypts and furrows
+                                                # back on. A crypt has no anterior border layer, so the darker deep stroma
+                                                # shows (Remington); the darkness is PROVISIONAL. Furrows: Edwards 2016
+                                                # grades them by arc, and they rarely run past one quadrant
+    inner_veil=0.0,                             # (an even pale veil over the pupillary zone; off since John 2026-12-18,
+                                                # "inner section should feel darker")
+    ring_dark=0.6, ring_tint=[96, 62, 120],    # the peripupillary pigmented ring (Larsson et al. 2011, Hum Mol Genet 20,
+                                                # PMC3155193: "the amount of melanin that surrounds the pupil", rated absent,
+                                                # uneven over 18-348 deg, or even over 348 deg; 91 % of green and hazel eyes
+                                                # have one; Liu et al. 2010 PLoS Genet: an inner brown ring round the pupil).
+                                                # It fills the pupillary zone out to the collarette, where the ABL is
+                                                # thickest (Remington). PROVISIONAL: its darkness and its tint (sRGB, a
+                                                # deeper violet for the Warden)
+    ring_cover=0.8,                             # PROVISIONAL: how much of the circle the ring covers (1 = even)
     fibre_amp=0.12,                             # stroma strand contrast: render 474 measured 2.7 to 5 % round the iris, 476 6 to 10 %
-    white_amt=0.75, white_out=0.3,              # PROVISIONAL: how white a crest turns inside the fine field, and outside it (as a share)
+    white_amt=0.55, white_in=0.0,               # PROVISIONAL: how white a trabecula's crest turns in the ciliary zone, and the
+                                                # share of that in the pupillary zone. Radial collagen trabeculae show in
+                                                # light irises in the ciliary zone and branch round the crypts; the
+                                                # pupillary zone is covered by the thick border layer (Remington)
+    fold_amp=0.35,                              # PROVISIONAL: Schwalbe's fine folds' contrast against the strands' (they are
+                                                # "very fine", Wikipedia, and mostly on the back surface, Remington)
     white_tone=[228, 218, 242],                 # PROVISIONAL: the trabeculae's pale lavender-white (sRGB)
-    warp=0.12, crypt_warp=0.16,                 # PROVISIONAL: domain-warp amplitudes, mm
+    warp=0.18, crypt_warp=0.16,                 # PROVISIONAL: domain-warp amplitudes, mm (strands 0.12 -> 0.18 2026-12-18: wavier, less ray-like)
     seed=11,
 )
 PALETTE = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]]   # the Warden's violet, root to pupil (sRGB)
@@ -148,30 +178,53 @@ def build(p=None, palette=None):
     Xw = X + p['warp'] * value_fbm(n, p['half'], rng, cell=1.2); Zw = Z + p['warp'] * value_fbm(n, p['half'], rng, cell=1.2)
     Xc = X + p['crypt_warp'] * value_fbm(n, p['half'], rng, cell=0.5); Zc = Z + p['crypt_warp'] * value_fbm(n, p['half'], rng, cell=0.5)
     patchy = 0.6 + 0.4 * value_fbm(n, p['half'], rng, cell=2.0, octaves=2)      # some areas smoother, some more fibrous
-    # collarette: the zigzag ring
-    rc = pu + p['collarette'] + p['collar_wobble'] * periodic_fbm(th, rng, octaves=4, base=5)
+    # the crypts are placed first: the collarette bends out where a large crypt opens from it, and the trabeculae part
+    # round every crypt (Remington: "thicker branching trabeculae encircle" the crypts), so both read the crypts
+    rc0 = pu + p['collarette'] + p['collar_wobble'] * periodic_fbm(th, rng, octaves=4, base=5)      # the zigzag ring
+    crypts = []      # (centre radius, angle, half-length along the radius, half-width, large)
+    for k in range(p['crypt_large']):      # Edwards 2016: from the collarette into over half the ciliary zone
+        t = rng.uniform(0, 2 * np.pi); L = p['crypt_large_reach'] * (li - pu - p['collarette']) * rng.uniform(0.85, 1.15)
+        crypts.append((pu + p['collarette'] + 0.5 * L - 0.15, t, 0.5 * L, p['crypt_wid'] * rng.uniform(0.8, 1.1), True))
+    while len(crypts) < p['crypt_large'] + p['crypt_n']:      # small crypts centred on the collarette
+        t = rng.uniform(0, 2 * np.pi); sz = rng.uniform(0.5, 1.2)
+        crypts.append((pu + p['collarette'] + rng.uniform(-p['crypt_band'], p['crypt_band']), t, 0.5 * p['crypt_len'] * sz, 0.5 * p['crypt_wid'] * sz, False))
+    for k in range(p['crypt_base']):      # small crypts at the root
+        sz = rng.uniform(0.35, 0.7)
+        crypts.append((rng.uniform(li - 0.85, li - 0.45), rng.uniform(0, 2 * np.pi), 0.5 * p['crypt_len'] * sz, 0.5 * p['crypt_wid'] * sz, False))
+    # the collarette's lobes: it bulges out over each large crypt's mouth
+    lobe = np.zeros_like(th)
+    for (cr, t, a_, b_, big) in crypts:
+        if big: dth = np.angle(np.exp(1j * (th - t))); lobe = np.maximum(lobe, np.exp(-(dth * (pu + p['collarette']) / (2.2 * b_)) ** 2))
+    rc = rc0 + p['lobe_push'] * lobe
     dcol = r - rc; collar = np.exp(-(dcol / p['collar_w']) ** 2); inner = 1 - sstep(-0.15, 0.15, dcol)
+    # flow round the crypts: the strands are read at points pulled toward each crypt's centre line, so a strand that
+    # would run through a crypt bows round its edge instead
+    Xf, Zf = Xw.copy(), Zw.copy()
+    for (cr, t, a_, b_, big) in crypts:
+        cx, cz = cr * math.cos(t), cr * math.sin(t); ur, uz = math.cos(t), math.sin(t)
+        dx = Xw - cx; dz = Zw - cz; pr = dx * ur + dz * uz; pt = -dx * uz + dz * ur
+        g = np.exp(-(pr / (1.2 * a_)) ** 2) * np.exp(-(np.maximum(np.abs(pt) - b_, 0) / (1.5 * b_)) ** 2)
+        sh = 1.1 * b_ * np.sign(pt) * np.minimum(np.abs(pt) / b_, 1.0) * g      # (tangential: the strand moves sideways)
+        Xf -= sh * -uz; Zf -= sh * ur
     # trabeculae and Schwalbe's folds
     oct_patch = [0.5 + 0.5 * (1 + value_fbm(n, p['half'], rng, cell=1.6 / p['fibre_lac'] ** k, octaves=3)) for k in range(p['fibre_octaves'])]
-    fib = gabor_fbm(Xw, Zw, rng, p['fibre_density'], p['fibre_wave'], p['fibre_len'], p['fibre_wid'], (pu + 0.3, li + 0.2),
+    fib = gabor_fbm(Xf, Zf, rng, p['fibre_density'], p['fibre_wave'], p['fibre_len'], p['fibre_wid'], (pu + 0.3, li + 0.2),
                     p['fibre_octaves'], p['fibre_lac'], p['fibre_gain'], oct_patch)
     fold = gabor(Xw, Zw, rng, p['fibre_density'] * 1.6, p['fold_wave'], p['fold_len'], p['fold_wid'], (pu, pu + p['collarette'] + 0.6))
-    strands = (fib * (1 - inner) + fold * inner) * patchy
-    # the white fibrous section (John 2026-12-12: "model the fibrous white section properly"; the strand diagram "looks
-    # correct, why did you draw the band"): no band is painted. The anterior border layer's pale trabeculae are the
-    # strands' own crests, whitened, most strongly in the inner field of fine folds, so the section's edge is wherever the
-    # fine strands give way to the coarse ones (the collarette's zigzag), not a drawn ring
+    strands = (fib * (1 - inner) + p['fold_amp'] * fold * inner) * patchy
+    # the pale trabeculae (John 2026-12-18, the sunburst: every crest was whitened, most of all in the fine folds at the
+    # pupil, so straight white rays ran out from the pupil). Now only the ciliary zone's strands whiten: there the
+    # collagen trabeculae show, while the pupillary zone lies under the thick border layer (Remington)
     crest = np.clip(strands, 0, None) / 2.0
-    white = np.clip(crest * (p['white_out'] + (1 - p['white_out']) * inner), 0, 1) ** 1.1
-    # crypts: Worley F1 around the collarette and at the base
-    pts = []
-    while len(pts) < p['crypt_n']:
-        t = rng.uniform(0, 2 * np.pi); base = rng.random() < 0.3
-        rad = rng.uniform(li - 0.9, li - 0.35) if base else pu + p['collarette'] + rng.uniform(-p['crypt_band'], p['crypt_band'])
-        if rad > pu + 0.5: pts.append((rad * math.cos(t), rad * math.sin(t)))
-    f1, idx = worley_f1(Xc, Zc, pts, p['crypt_len'] / 2, p['crypt_wid'] / 2)
-    size = rng.uniform(0.55, 1.35, len(pts)); f1 = f1 / np.where(idx >= 0, size[np.maximum(idx, 0)], 1.0)      # each crypt its own size
-    crypt = 1 - sstep(0.6, 1.0, f1); crypt *= (r > pu + 0.35) & (r < li - 0.1)
+    white = np.clip(crest * (p['white_in'] + (1 - p['white_in']) * (1 - inner)) * sstep(0.0, 0.35, dcol + 0.1 * (1 - inner)), 0, 1) ** 1.1
+    # crypts: diamond-shaped (Edwards 2016: "diamond-shaped lacunae"), an L1.4 distance in each crypt's own frame
+    white = white * (0.35 + 0.65 * (1 - sstep(0.55, 0.95, u)))      # the border layer thickens again at the root (Remington)
+    crypt = np.zeros_like(r)
+    for (cr, t, a_, b_, big) in crypts:
+        cx, cz = cr * math.cos(t), cr * math.sin(t); ur, uz = math.cos(t), math.sin(t)
+        dx = Xc - cx; dz = Zc - cz; d = ((np.abs(dx * ur + dz * uz) / a_) ** 1.4 + (np.abs(-dx * uz + dz * ur) / b_) ** 1.4) ** (1 / 1.4)      # (between a diamond and a lens)
+        crypt = np.maximum(crypt, 1 - sstep(0.55, 1.0, d))
+    crypt *= (r > pu + 0.35) & (r < li - 0.1)
     crypt = crypt * (1 - 0.35 * np.clip(fib, 0, 2) / 2)      # strands cross the deeper crypts
     # circular contraction furrows, broken into arcs
     ph = 2 * np.pi * (r / p['furrow_wave']) + 2.5 * periodic_fbm(th, rng, octaves=4, base=3)
@@ -201,16 +254,27 @@ def build(p=None, palette=None):
     zs = np.clip(zs + p['zone_warp'] * value_fbm(n, p['half'], rng, cell=0.9, octaves=3), 0, 1)
     k = np.array([0.0, sc, 0.55, 0.8, 0.93, 1.0]); cols = np.array([pal[3], pal[3] * 0.85 + pal[4] * 0.15, pal[2] * 0.5 + pal[3] * 0.5, pal[2], pal[1], pal[0] * 0.5])      # (no pale band: a smooth fall from pupil to root)
     c = np.stack([np.interp(zs, k, cols[:, j]) for j in range(3)], -1)
+    c = c * (1 + p['collar_light'] * collar[..., None])                                          # the ridge, the iris's thickest part, catches the light
     c = c * (1 + p['fibre_amp'] * np.clip(strands, -2, 2)[..., None])                         # stroma strands: lighter ridges, darker valleys
     W = srgb_to_lin(np.array(p['white_tone']) / 255.0)
     a = np.clip(p['white_amt'] * white, 0, 0.9)[..., None]; c = c * (1 - a) + W[None, None] * a      # the white fibres
+    v = (p['inner_veil'] * inner)[..., None]; c = c * (1 - v) + W[None, None] * v                 # the pupillary zone's even pale veil
+    cover = sstep(-0.25, 0.25, periodic_fbm(th, rng, octaves=3, base=2) + 2 * p['ring_cover'] - 1)      # an uneven ring: gaps round the circle
+    # the ring's pigment lies along the pupillary zone's radial folds (Schwalbe's), densest at the pupil and ragged out to
+    # the collarette's zigzag (Liu et al. 2010: "an inner brown ring around the pupil"), not an even fill (John
+    # 2026-12-18, "wrong shading for the radial part"). PROVISIONAL: the streak contrast and the fall to 0.6 at the collarette
+    rad = np.clip(1 - (r - pu) / np.maximum(rc - pu, 0.3), 0, 1)
+    ring2 = inner * cover * (0.6 + 0.4 * rad) * np.clip(0.55 + 0.45 * fold / 1.5, 0.1, 1.0)
+    ring = ring2[..., None]
+    RT = srgb_to_lin(np.array(p['ring_tint']) / 255.0)
+    c = c * (1 - p['ring_dark'] * ring) + RT[None, None] * (p['ring_dark'] * 0.35) * ring          # darker and toward the ring's own pigment
     c = c * (1 - p['furrow_dark'] * furrow[..., None]) + pal[0][None, None] * p['furrow_dark'] * furrow[..., None]
     c = c * (1 - p['crypt_dark'] * crypt[..., None]) + (pal[0] * 0.3)[None, None] * p['crypt_dark'] * crypt[..., None]
     c = c * (1 - p['fleck_dark'] * fleck[..., None]) + np.array([0.09, 0.05, 0.03])[None, None] * p['fleck_dark'] * fleck[..., None]
     c = c * (1 - ruff[..., None]) + np.array([0.04, 0.025, 0.02])[None, None] * ruff[..., None]
     c = np.where((r < pe)[..., None], 0.004, c)
     height = 0.5 + 0.1 * np.clip(strands, -2, 2) + 0.25 * white - 0.45 * crypt * (p['crypt_dark'] > 0) - 0.15 * furrow * (p['furrow_dark'] > 0) + 0.1 * ruff
-    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, pupil_edge=pe, zones=zs, rc=rc, rl=rl, layers=dict(strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
+    return dict(albedo=np.clip(c, 0, 1), height=np.clip(height, 0, 1), white=white, pupil_edge=pe, zones=zs, rc=rc, rl=rl, layers=dict(ring=ring2, strands=strands, collar=collar, crypt=crypt, furrow=furrow, ruff=ruff, fleck=fleck), half=p['half'])
 
 
 def cached(cache, p=None, palette=None):

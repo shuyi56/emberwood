@@ -6832,7 +6832,7 @@ var FACES = {
     // (her brows: slim and set low, rising to a sharp high arch before a long tail; a shade lighter than her hair, as brows on dark hair are matched (L'Oreal Paris, brow colour by hair colour: one to two shades lighter), not near black)
     browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 1.35 }
 };
-IRIS_RAMPS.warden = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]];      // (violet)
+IRIS_RAMPS.warden = [[55, 64, 47], [70, 101, 81], [97, 127, 92], [131, 131, 86], [166, 135, 80]];      // (green-hazel: limbal ring, crypts, base, between, amber collarette; was violet)
 IRIS_RAMPS.rogue = [[34, 26, 20], [62, 44, 30], [92, 66, 40], [124, 94, 54], [156, 128, 74]];
 IRIS_RAMPS.knight = [[30, 20, 14], [58, 40, 26], [88, 64, 44], [118, 88, 62], [150, 118, 86]];      // (warm brown, the sprite's [96, 70, 50])
 /* (Knight: the game's male sprite head, sprites.js FIGHTER and HEAD_SHAPE.male: broader and longer in the lower face than

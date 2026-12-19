@@ -682,6 +682,71 @@ normal in the image plane; the band is the curvature minus its Gaussian mean (si
 **Numbers (Warden, 2026-12-12)**: before the fairing, band median 0.0106, p99 0.143; after (K 1000), 0.0063 and 0.113; broad
 0.0273 to 0.0268; the skin moves 0.86 mm at most.
 **Run**: `python3 tools/gauges/face/plane_breaks.py /tmp/wf/gf13/guide_face.npz out.png` (about 30 s).
+
+### Brow on the bone: `face/brow_shots.cjs`, `face/brow_bone.py`
+
+**Purpose.** `brow_shots.cjs` shoots one brow close (front, 3/4, side, from below) with the scalp hair hidden and
+writes the brow's hairs (points, length, height above the skin), the brow frame's grid carried onto the skin and the
+head's dump. `brow_bone.py` sets that head on the measured skull (the guide head of `guide_face.py`, one similarity),
+traces the orbital margin radially, cuts sections every millimetre along the brow through bone, skin and hairs, and
+measures the brow's anchors: the lower edge over the margin, whether the brow straddles the skin's crest, the turn of
+the skin's facing across the brow band, the peak against the limbus-to-canthus band, the tail against the head.
+
+**Run.**
+
+```bash
+node tools/gauges/face/brow_shots.cjs face-creator.html out Warden
+BROW_FRAME=old/current-frame.json node tools/gauges/face/brow_shots.cjs face-creator.html new Warden   # same camera
+python3 tools/gauges/face/brow_bone.py out current SKULL_DIR GUIDE_DIR FLOW_JSON out/bone
+```
+
+**Trouble looks like.** `crest_in_brow` false over the ridge (x 15 to 42): the brow sits wholly on one plane and reads
+flat. A lower edge more than about 4 mm over the margin, a peak outside the limbus-to-canthus band, a tail below the
+head. Hair heights all equal, or over about 0.5 mm (a canopy).
+
+**Use it when.** Any change to the brows, the brow ridge, the head under the faces or the eyes' seat.
+
+**Grounded in.** Kashkouli et al. 2017 (PMC5587258); De Greef et al. 2006; Rufer et al. 2005; PMC8719974; PMC5561712;
+PMC9870835. First use and numbers: `docs/faces/brow-study.md`.
+
+### Brow rim cuts: `face/brow_rim_cuts.py`
+
+**Purpose.** Sagittal cuts through the head at six brow stations (medial canthus to tail). Each cut marks the brow's
+hair band, a target line, the most forward point of the ridge, and where the skin turns 30, 45 and 60 degrees down
+into the socket. It shows whether the ridge's turn runs inside the brow (the plane break) or under it.
+
+```
+python3 tools/gauges/face/brow_rim_cuts.py OUT/current-brow_geo.json probe/geo.json field_lines.json cuts.png
+```
+
+**Trouble looks like.** The 30-degree turn lies more than about 1 mm under the brow's lower edge medially, or more
+than about 3 mm under it at the apex: the brow sits on the front plane only and never crosses the break.
+
+**Use it when.** Any change to the brow's height or the sculpt of the ridge.
+
+**Grounded in.** PMC5587258 (a woman's brow 0.5–1 mm over the rim medially, about 3 mm at the apex). The 30-degree
+turn as the mark of the rim is an assumption. First use: `docs/faces/brow-solver-params.md`.
+
+### Eyeshadow ramp: `face/eyeshadow_dump.cjs`, `face/eyeshadow_ramp.py`
+
+**Purpose.** Dumps the painted face around one eye (bare and with each make-up variant) with the lid wash's own frame
+per pixel, and measures the wash per column: the lash line, crease and brow-bone turn from the normals, TPS, BFS, the
+strength, its reach and feather, steps, lid against crease and outer against inner, and colour (ΔLab, chroma, hue).
+
+**Run.**
+
+```bash
+node tools/gauges/face/eyeshadow_dump.cjs face-creator.html out Warden '{"warden":{}}'
+python3 tools/gauges/face/eyeshadow_ramp.py out out/ramp
+```
+
+**Trouble looks like.** A plateau with a cliff (reach 50 to 10 % inside 0.15 BFS), the lid as dark as the crease,
+max_step over 0.05 (marbling), chroma falling under the wash (an alpha mix greys the skin).
+
+**Use it when.** Any change to eyeshadow, liner wash or the lid's paint.
+
+**Grounded in.** Evans et al. 2021 (TPS, BFS); Temptalia, e.l.f. and Charlotte Tilbury placement guides; Kubelka-Munk
+(Pang et al. 2025). Numbers: `docs/faces/brow-study.md`.
 ### Lid stand-off and lid section cuts: `face/lid_standoff.py`
 
 How far the lid edge stands off the eyeball round the whole ring (36 meridians from the eye's centre), and six section
@@ -756,3 +821,26 @@ Places the nasolabial fold (nose-wing crease top to the modiolus), the modiolus 
 measures each: crease along it, step across it (cheek side forward of the lip side), and the angle at the modiolus.
 `python3 tools/gauges/face/perioral_lines.py OUT.png GEO.json [GEO2 ...]`. Known limit: the relief is read on the front
 depth map, so near the jaw's steep side the step reads high and the crease is hidden.
+
+### Blink strain: `face/blink_strain.py`
+
+    python3 tools/gauges/face/blink_strain.py POSES.json OUT.png [--json OUT.json]
+
+Poses come from `solvers/face/eye_generative.mjs --blink` or `solvers/face/blink_turn.py`: each lid's stiff plate as a
+grid of its own material points, the same points in every pose. Per pose and lid it reads each triangle's two
+principal stretches against the open eye (the first fundamental form compared, as `contours.py` and `rq_flow.py` do),
+the shear between the grid's directions, the share of the plate over 3 %, the edge's length, the soft part's length
+from the inner corner, the best strain-free turn about the ball's centre with what it leaves over, and the gaps at the
+puncta; it draws five poses coloured by strain and three charts. **Fail** when any of the plate is over 3 %.
+On build T1: closing by redrawing the edges puts 99 % of the upper plate over 3 % (p95 stretch 1.43, p5 squash 0.46):
+an edge is not a material. The rigid turn reads 0 % by construction and moves the strain into the soft part.
+
+### Lashes: `face/lash_gauge.py`
+
+    python3 tools/gauges/face/lash_gauge.py OUTDIR/lashes.npz [--json OUT.json]
+
+Per lid: count against 90 to 160 upper and 75 to 80 lower (PMC6147748), length at the middle third and at the ends
+(upper 7 to 8 mm, lower 5 to 6, longest at the middle), lashes medial of the punctum (must be none), the nearest any
+lash comes to the eye (at least 0.3 mm), the mean lift and curl-up angle (Na et al. 2006's definition) and how many
+lashes were lifted to clear the eye.
+

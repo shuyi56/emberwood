@@ -44,6 +44,8 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'gauges', 'face'))
 import face_flows as FF
 import plane_breaks as PB
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402      (face_rs when installed; fast.dump writes JSON with the C encoder)
 
 SCALE = 5.0      # (mm: the wavelength the smoothness halves. EXPERIMENTAL: shorter than the narrowest goal the anatomy sets
                  #  (the fold's septum, 4 mm either side: perioral_fat; the modiolus ~1 cm thick: plasticsurgerykey), longer
@@ -97,6 +99,13 @@ def cotan(V, F):
     return L.tocsc(), np.maximum(A, 1e-6)
 
 
+def cotan_rs(V, F):
+    """cotan() in Rust (face_rs.cotan): the same L and M to rounding"""
+    import scipy.sparse as sp
+    ip, ix, dv, M = fast.FR().cotan(np.ascontiguousarray(V, float), np.ascontiguousarray(F, np.int64)); n = len(V)
+    return sp.csr_matrix((dv, ix, ip), shape=(n, n)).tocsc(), M
+
+
 def weights(V, F, cs, pr, cache):
     """per point: lid (the eye build's share: 1 on the lids) and hol (the rest head's share in the hollow beside the bridge).
     The lids are held as far from the eye opening as their tarsal plates reach, about 10 mm above it and 5 mm below,
@@ -111,6 +120,7 @@ def weights(V, F, cs, pr, cache):
         box = (np.abs(X - c[0]) < 2.0 * LID_A) & (np.abs(Y - c[1]) < 2.0 * LID_B); hole = box & (np.nan_to_num(Z, nan=-999) < c[2] - 1.0) & (np.abs(Y - c[1]) < LID_B)
         out_ = np.sign(c[0]) * (X[hole] - c[0]); hm, hl = -out_.min(), out_.max(); dist = distance_transform_edt(~hole) * st      # (the opening's half widths, toward the nose and toward the ear)
         med = np.sign(c[0]) * (X - c[0]) < 0; tars = np.where(Y > c[1], pr['tarsUp'], pr['tarsDown']) * np.sqrt(np.clip(1 - ((X - c[0]) / np.where(med, hm, hl + 1.0)) ** 2, np.where(med, 0.0, 0.06), 1))      # (medially the plates end at the lacrimal lake: nothing past the opening's inner end is held)
+        if pr.get('canthHold', 0) > 0: tars = np.where(med, (tars ** 4 + pr['canthHold'] ** 4) ** 0.25, tars)      # (a smooth maximum: a hard one left a corner in the hold where the plate's taper met the band)      # (EXPERIMENTAL: the lids do not end where the tarsal plates do. Their lacrimal part runs on to the canthus, carried by the medial canthal tendon, whose superficial band is about 2.4 mm wide (Medial palpebral ligament, Wikipedia, citing a morphometric study) and splits to both lids. With no hold there the 10 mm blend smoothed the lower lid's inner 4 mm away: at 30 and 60 degrees below the corner the eye build stood 2 to 4 mm proud and the solve returned it to the rest head, the band John drew round the corner, 2026-12-18)
         lidg = np.maximum(lidg, box * (1 - _s(tars, tars + pr['lidFade'], dist)))
     zf = RGI((ys, xs), np.nan_to_num(Z, nan=-1e9), bounds_error=False, fill_value=-1e9, method='nearest')(V[:, [1, 0]]); front = np.abs(V[:, 2] - zf) < 2.0
     lid = RGI((ys, xs), lidg, bounds_error=False, fill_value=0.0)(V[:, [1, 0]]) * front
@@ -217,7 +227,7 @@ def hidden(V, F, cs, cache):
 
 def main(a):
     rest, eyes, goals, out = a[:4]
-    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0, constraints=1.0, ligaments=1.0, cornea=CORNEA, goalCut=GOAL_CUT); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
+    pr = dict(midface=0.0, midR=MID_R, midDown=MID_DOWN, tarsUp=TARS_UP, tarsDown=TARS_DOWN, scale=SCALE, hold=HOLD, lidA=LID_A, lidB=LID_B, lidFade=LID_FADE, hollow=0.0, canthHold=0.0, constraints=1.0, ligaments=1.0, cornea=CORNEA, goalCut=GOAL_CUT); pr.update({k: float(v) for k, v in (s.split('=') for s in a[4:])})
     cache = os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'); os.makedirs(cache, exist_ok=True); T = {}
     Vr, Fr, _, _ = FF.load(rest); Ve, F, used, cs = FF.load(eyes); Vg, Fg, _, _ = FF.load(goals); n = len(Vr)
     assert len(Vg) == len(Ve) and (Fg == F).all(), 'the goals head must share the eye build\'s mesh'
@@ -225,10 +235,23 @@ def main(a):
     k = _key(Ve, F); f = os.path.join(cache, 'lap-%s.npz' % k)      # stage 2: the Laplacian on the rest-shaped mesh
     import scipy.sparse as sp
     if os.path.exists(f): z = np.load(f, allow_pickle=True); L = sp.csc_matrix((z['d'], z['i'], z['p']), shape=tuple(z['s'])); M = z['m']
-    else: L, M = cotan(R, F); np.savez(f, d=L.data, i=L.indices, p=L.indptr, s=np.array(L.shape), m=M)
+    else: L, M = (cotan_rs(R, F) if fast.backend() == 'rust' else cotan(R, F)); np.savez(f, d=L.data, i=L.indices, p=L.indptr, s=np.array(L.shape), m=M)
     T['laplacian'] = round(time.time() - t0, 1); t0 = time.time()
     pr.setdefault('canthus', canthus(Ve, F, cs, cache)); pr['canthusNorm'] = CANTHUS_NORM
     lid, hol = weights(Ve, F, cs, pr, cache); lid[hidden(Ve, F, cs, cache)] = 1.0      # stage 3: targets and the one solve
+    if pr.get('tagHold', 0) > 0:      # (EXPERIMENTAL: the eye build's own lid edge, band and lining are held by their tags, not found again in a height map. The height map's eye opening ends where the lining begins, about 5 mm short of the canthus, so the hold stopped there and the solve moved the inner corner's lid edge by up to 3.9 mm, the corner's floor with it: the kink it put back on the lower lid (19 to 46 degrees) and the lining's creases. John 2026-12-18: find the root cause)
+        def _find(o, k_):
+            if isinstance(o, dict):
+                if k_ in o: return o[k_]
+                o = list(o.values())
+            if isinstance(o, list):
+                for v_ in o:
+                    r_ = _find(v_, k_)
+                    if r_ is not None: return r_
+        E_ = json.load(open(eyes)) if not eyes.endswith('.gz') else fast.load(eyes); nb_ = 0
+        for t_ in (_find(E_, 'conj_tag') or []): lid[t_['i0']:t_['i0'] + t_['n']] = 1.0; nb_ += t_['n']
+        for t_ in (_find(E_, 'lid_tag') or []): m_ = (t_['lash'] + 1 + int(pr['tagHold'])) * t_['nth']; lid[t_['i0']:t_['i0'] + m_] = 1.0; nb_ += m_
+        print('tag hold: %d points held by the eye build\'s tags' % nb_)
     from scipy.interpolate import RegularGridInterpolator as RGI
     xs, ys, Zr = FF.heightmap(Vr, Fr, cs, step=0.5, cache=cache); H = Ve.copy(); H[:, 2] = RGI((ys, xs), np.nan_to_num(Zr, nan=-1e9), bounds_error=False, fill_value=-1e9)(Ve[:, [1, 0]])      # (the hollow's target: the rest head's depth seen from the front, at the same place; on a steep wall the rest surface nearest a point is not under it)
     h = pr['hollow'] * hol[:, None] * (H[:, 2] > -1e8)[:, None]; X = Vg * (1 - h) + H * h
@@ -241,13 +264,18 @@ def main(a):
     else: sU = np.zeros(len(R)); pads = np.zeros((0, len(R))); kt = np.zeros(len(R)); zt = np.zeros(len(R)); curves = []
     Hz = H[:, 2]; dH = np.where(Hz > -1e8, Hz - R[:, 2], 0.0); gv = (pads * M * dH).sum(1)
      # (each pad keeps the rest head's volume over the bone: the bone does not move, so the volume's change is the depth's change times the area)
-    k = _key(R, F, t, w, lam, sU, pads, kt, zt, gv, pr['goalCut'], _code()); f = os.path.join(cache, 'solve-%s.npz' % k); act_info = {}
-    if os.path.exists(f): z_ = np.load(f); d = z_['d']; mu = z_['mu']; act_info = dict(cached=True)
+    k = _key(R, F, t, w, lam, sU, pads, kt, zt, gv, pr['goalCut'], _code()) + ('-rs' if fast.backend() == 'rust' else ''); f = os.path.join(cache, 'solve-%s.npz' % k); act_info = {}
+    if not os.path.exists(f) and fast.backend() == 'rust':      # (the same solve in Rust: face_rs/src/solve.rs, docs/face/eye-rust-port.md)
+        Lr = L.tocsr(); Lr.sort_indices()
+        d, mu, hist, nact = fast.FR().face_solve(Lr.indptr.astype(np.int64), Lr.indices.astype(np.int64), Lr.data, M, used.astype(bool), lid.astype(float), w.astype(float), np.ascontiguousarray(t), np.ascontiguousarray(R),
+                                                 sU.astype(float), np.ascontiguousarray(pads.reshape(-1, len(R)), float), kt.astype(float), zt.astype(float), gv.astype(float), float(lam), float(pr['goalCut']))
+        act_info = dict(active_set_rounds=len(hist), changes=list(hist), ties_active=int(nact), backend='rust'); np.savez(f, d=d, mu=mu)
+    if act_info: pass
+    elif os.path.exists(f): z_ = np.load(f); d = z_['d']; mu = z_['mu']; act_info = dict(cached=True)
     else:
-        from scipy.sparse.linalg import splu
         u = np.nonzero(used)[0]; Lu = L[u][:, u]; Mu = M[u]; fx = lid[u] > 0.999; fr = ~fx      # (the lids' core is fixed outright: its own move is not smooth, a soft weight let the lid shell slip)
         Bi = lam * Lu.T @ sp.diags(1 / Mu) @ Lu
-        A = (sp.diags(Mu * w[u]) + Bi).tocsc(); Aff = A[fr][:, fr].tocsc(); Afc = A[fr][:, fx]; lu = splu(Aff)
+        A = (sp.diags(Mu * w[u]) + Bi).tocsc(); Aff = A[fr][:, fr].tocsc(); Afc = A[fr][:, fx]; lu = fast.spd(Aff)
         d = t.copy(); tu = t[u]
         for c in range(2): d[u[fr], c] = lu.solve(Mu[fr] * w[u][fr] * tu[fr, c] - Afc @ tu[fx, c])
         # depth: the goals fade out inside the region, the skin is smoothed on its surface there, the ligaments tie it, the pads keep their volume
@@ -256,7 +284,7 @@ def main(a):
         C = pads[:, u] * Mu[None, :]; ktu = kt[u] * Mu; ztu = zt[u] - Rz
         act = (ktu > 0) & (Rz + tu[:, 2] > zt[u]); hist = []
         for it in range(8):      # (tension only: a tie acts where the skin would lie further out than its tether)
-            Az = (sp.diags(Mu * wz + ktu * act) + Bi).tocsc(); Aff = Az[fr][:, fr].tocsc(); Afc = Az[fr][:, fx]; lz = splu(Aff)
+            Az = (sp.diags(Mu * wz + ktu * act) + Bi).tocsc(); Aff = Az[fr][:, fr].tocsc(); Afc = Az[fr][:, fx]; lz = fast.spd(Aff)
             rhs = (bz + ktu * act * ztu)[fr] - Afc @ tu[fx, 2]; d0 = lz.solve(rhs)
             if len(C):
                 Cf = C[:, fr]; Y = lz.solve(Cf.T.copy()); Sm = Cf @ Y; gg = gv - C[:, fx] @ tu[fx, 2]
@@ -275,7 +303,7 @@ def main(a):
                 lid_held_max_mm=round(float(np.linalg.norm(V2 - Ve, axis=1)[used & (lid > 0.99)].max()), 3), seconds=T,
                 pad_pressure=[round(float(v), 4) for v in mu], pad_volume_mm3=[round(float(v), 1) for v in gv], ties=act_info)
     if curves: np.savez(os.path.splitext(out)[0] + '.ties.npz', **{'P%d' % i: c_['P'] for i, c_ in enumerate(curves)}, th=curves[0]['th'], sU=sU, pads=pads, kt=kt)
-    D.setdefault('info', {})['face_solve'] = info; json.dump(D, open(out, 'w')); print(json.dumps(info))
+    D.setdefault('info', {})['face_solve'] = info; fast.dump(D, out); print(json.dumps(info))
 
 
 if __name__ == '__main__':

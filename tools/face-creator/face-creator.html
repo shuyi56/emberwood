@@ -2752,6 +2752,105 @@ function bakeLips() {
   for (var q = 0; q < L.w * L.h; q++) {
     var X = L.X[q], w = FACE_WARP(L.Z[q]); lipAt(X, w, fam);
     var hh = lerp(L.base[q], 0.12 - 1.15 * LIP.groove * lerp(1, LIP_LAYERS.BASE_FURROW, P.lipLayers == null ? 1 : P.lipLayers), LIP.lip) + 0.28 * LIP.edge;
+    var o = ((L.y0 + Math.floor(q / L.w)) * L.W + L.x0 + (q % L.w)) * 4, val = clamp(160 + hh * BUMP_RATIO * 120, 0, 255);
+    d[o] = d[o + 1] = d[o + 2] = val;
+  }
+  L.c2.putImageData(L.im, 0, 0, L.x0, L.y0, L.w, L.h);
+}
+/* the lids' own skin (John 2026-12-18, "work on eyelid texturing now").
+   Eyelid skin is the thinnest of the body and has no fat under it (StatPearls NBK482304); over the tarsus it is
+   bound down and taut, above and below it loose. Its pores are the fewest and finest of the face (Kim et al. 2018,
+   already in poreRegion). What it has instead are fine lines that follow the lid margin, and at the outer corner the
+   start of crow's feet: in 184 adults of 18 to 24 (Dynamic periocular wrinkle patterns, PMC12042157) the lower lid's
+   commonest pattern in women is one line from the inner to the outer corner (25.3%), and their commonest crow's feet
+   are miniature: short curved waves from the outer corner (31.9%). At rest these are faint, so:
+   - the strip within 3 mm of each margin is smoothed (the taut pretarsal skin);
+   - the lower lid carries fine grooves parallel to its margin, from 1.5 mm below it, strongest at 3 to 5 mm, gone by
+     9 mm, broken into lengths; spacing 0.8 mm (PROVISIONAL: the skin's primary lines, no lid figure found);
+   - the upper lid carries fainter ones above the fold (preseptal, 7 to 14 mm over the margin);
+   - short radial waves leave the outer corner, 3 to 11 mm out, about 2 mm apart at 6 mm (PROVISIONAL).
+   The relief is laid over the eyes' box of the bump in the eye's own frame, the same as the wash */
+/* The lids' lines keep their depth whatever the face's "Pores and creases" slider says (the Warden has it at 0, so
+   her bump was off): the bump's scale is 0.9 x max(texture, LID_K), the rest of the relief is scaled by
+   texture / max(texture, LID_K) (bumpRescale), and the lids' lines by LID_K / max(texture, LID_K) */
+var LID_K = 1, BUMP_RATIO = 1, LID_RATIO = 1, BUMP_BASE = null;
+function bumpRescale(ratio) {
+  var L = BUMPLID; if (!L) return;
+  var d = L.im.data, B = BUMP_BASE || (BUMP_BASE = new Uint8ClampedArray(d));
+  if (ratio === 1) d.set(B); else for (var i = 0; i < d.length; i += 4) { var v = 160 + (B[i] - 160) * ratio; d[i] = d[i + 1] = d[i + 2] = v; }
+  L.c2.putImageData(L.im, 0, 0);
+}
+var BUMPLID = null, LIDSKIN = { SP: 0.8, LOW: 0.22, UP: 0.11, CROW: 0.1, TAUT: 0.6, TINT: 1.5, CREASE: 0.35, CR_AT: 2.4, CR_SD: 0.255, CR_DARK: 0.15 / 0.7 };      /* (CR_DARK: the photo's 15%, over the face paint's 0.7 share of the skin's colour, SL_EPIDERMIS_OPACITY) */      /* (TINT: the crease tint at a full groove, as a share of the pores' poreTint at texture 1: 0.9, 0.85, 0.83) */
+function lidCrease(u, below) {
+  return Math.exp(-Math.pow((below - LIDSKIN.CR_AT) / LIDSKIN.CR_SD, 2) / 2) * sm(-0.8, -0.45, u) * sm(1.15, 0.9, u) * (0.75 + 0.25 * noise2(u * 5, 0.5, 517));
+}
+function lidRelief(u, dz, mmU) {
+  var uc = clamp(u, -1, 1), above = (dz - lidTop(uc)) / mmU, below = (-lidBot(uc) - dz) / mmU, h = 0;
+  function groove(ph) { var f = ph - Math.floor(ph); return Math.exp(-Math.pow((f - 0.5) / 0.14, 2)); }
+  // the lower lid's crease: one line from the inner to the outer corner (the commonest pattern in young women, 25.3%,
+  // PMC12042157). Measured on John's close-up lash photo (12.7 px/mm from the 30 mm eye): 2.4 mm under the lash line,
+  // 0.6 mm wide at half depth, 15% darker than the skin beside it
+  if (below > 0) h -= LIDSKIN.CREASE * lidCrease(u, below);
+  // the lower lid's fine lines, following its margin
+  if (below > 0) {
+    var env = sm(1.0, 2.5, below) * (1 - sm(5, 9, below)) * sm(-0.75, -0.3, u) * sm(1.3, 1.0, u);
+    if (env > 0) {
+      var ph = below / LIDSKIN.SP + 0.6 * fbm2(u * 6, below * 0.3, 501, 2), line = Math.floor(ph);
+      h -= LIDSKIN.LOW * env * groove(ph) * sm(-0.1, 0.35, noise2(u * 9 + line * 3.1, line * 1.7, 503));
+    }
+  }
+  // the upper lid's, above the fold
+  if (above > 0) {
+    var envU = sm(7, 9, above) * (1 - sm(11, 14, above)) * sm(-0.6, -0.2, u) * sm(1.2, 0.9, u);
+    if (envU > 0) {
+      var phU = above / LIDSKIN.SP + 0.6 * fbm2(u * 6, above * 0.3, 507, 2), lineU = Math.floor(phU);
+      h -= LIDSKIN.UP * envU * groove(phU) * sm(-0.1, 0.35, noise2(u * 9 + lineU * 3.1, lineU * 1.7, 509));
+    }
+  }
+  // miniature crow's feet: short curved waves out of the outer corner
+  var cx = (u - 1) * RX / mmU, cy = dz / mmU, r = Math.hypot(cx, cy);
+  if (cx > -1 && r > 2 && r < 12) {
+    var ang = Math.atan2(cy, cx) + 0.035 * r, envC = sm(2.5, 4, r) * (1 - sm(8, 11, r)) * (1 - sm(0.9, 1.3, Math.abs(Math.atan2(cy, cx))));
+    var phC = ang / 0.33 + 0.4 * fbm2(r * 0.4, 0.5, 511, 2), lineC = Math.floor(phC);
+    h -= LIDSKIN.CROW * envC * groove(phC) * sm(-0.2, 0.3, noise2(lineC * 2.3, r * 0.3, 513));
+  }
+  var taut = (above > -0.5 ? sm(3, 1, above) : 0) + (below > -0.5 ? sm(3, 1, below) : 0);
+  return [h, LIDSKIN.TAUT * clamp(taut, 0, 1) * sm(-1.25, -0.95, u) * sm(1.25, 0.95, u)];
+}
+/* the lids' own colour: eyelid minus mid-cheek, measured with a chromameter (CR-400) in periorbital dyschromia
+   (PMC8460477): the constitutional kind is darker by dL* 3.75, and the vascular and shadow kinds redder by da* 4.89
+   and 3.30. Thin skin over the orbicularis shows its blood. We take dL* -3.75 and da* +4.1 (the mean of the two),
+   whole on the lid from the margin up to under the brow and on the lower lid down to the lid-cheek junction, faded
+   at the corners */
+function lidToneW(u, dz, mmU) {
+  var uc = clamp(u, -1, 1), above = (dz - lidTop(uc)) / mmU, below = (-lidBot(uc) - dz) / mmU;
+  var wU = sm(-0.5, 1.0, above) * (1 - sm(9, 16, above)), wL = sm(-0.5, 1.0, below) * (1 - sm(5, 11, below));
+  if (Math.abs(u) < 1 && above < 0 && below < 0) return 0;      // (the opening itself)
+  return Math.max(0.9 * wU, wL) * sm(-1.4, -0.95, u) * sm(1.55, 1.1, u);
+}
+var LID_TONE = { dL: -3.75, da: 4.1 };
+function lidToneShift(c, w) {
+  function lin(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  function gam(v) { v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; return clamp(v * 255, 0, 255); }
+  function f(t) { return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; }
+  function fi(t) { return t > 0.206893 ? t * t * t : (t - 16 / 116) / 7.787; }
+  var r = lin(c[0]), g = lin(c[1]), b = lin(c[2]);
+  var X = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b, Z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  var L = 116 * f(Y) - 16 + LID_TONE.dL * w, A = 500 * (f(X) - f(Y)) + LID_TONE.da * w, B = 200 * (f(Y) - f(Z));
+  var fy = (L + 16) / 116, X2 = fi(fy + A / 500) * 0.95047, Y2 = fi(fy), Z2 = fi(fy - B / 200) * 1.08883;
+  return [gam(3.2406 * X2 - 1.5372 * Y2 - 0.4986 * Z2), gam(-0.9689 * X2 + 1.8758 * Y2 + 0.0415 * Z2), gam(0.0557 * X2 - 0.2040 * Y2 + 1.0570 * Z2)];
+}
+function bakeLids(eyes) {
+  var L = BUMPLID; if (!L || !eyes) return;
+  var d = L.im.data;
+  for (var q = 0; q < L.w * L.h; q++) {
+    var xm = L.X[q] * HH, zm = L.Z[q] * HH, hh = L.base[q] * BUMP_RATIO;
+    for (var e = 0; e < eyes.length; e++) {
+      var E = eyes[e], u = (xm - E.ox) * E.s / (RX * E.k);
+      if (u < -1.6 || u > 2.2) continue;
+      var dz = (zm - E.oz) / E.k - u * RX * P.tilt, lr = lidRelief(u, dz, HH / 219 / E.k);
+      hh = lerp(hh, 0.12 * BUMP_RATIO, lr[1]) + lr[0] * LID_RATIO;
+    }
     var o = ((L.y0 + Math.floor(q / L.w)) * L.W + L.x0 + (q % L.w)) * 4, val = clamp(160 + hh * 120, 0, 255);
     d[o] = d[o + 1] = d[o + 2] = val;
   }
@@ -2777,10 +2876,12 @@ function poreRegion(X, Z, fw) {
 }
 function buildBumpTile() {
   var kept = PC.get('bump');      // (kept from the last visit: the startup cache)
+  if (kept && !kept.EB) kept = null;      // (kept from before the lids' box: bake again)
   if (kept) {
     var kc = document.createElement('canvas'); kc.width = kept.im.width; kc.height = kept.im.height;
     var kx = kc.getContext('2d'); kx.putImageData(kept.im, 0, 0);
     var KB = Object.assign({}, kept.LB); KB.im = kept.im; KB.c2 = kx; KB.W = kept.im.width; BUMPLIP = KB;
+    var KE = Object.assign({}, kept.EB); KE.im = kept.im; KE.c2 = kx; KE.W = kept.im.width; BUMPLID = KE;
     return { canvas: kc, repeat: [1 / (PORE_U1 - PORE_U0), 1], offset: [-PORE_U0 / (PORE_U1 - PORE_U0), 0] };
   }
   // 1. the crease net, a tileable patch (as before, now without pits)
@@ -2848,6 +2949,11 @@ function buildBumpTile() {
   var jm = Math.round((0.25 + 0.13) / 1.13 * GV) * (GU + 1), im0 = GU, im1 = 0;
   for (var ii = 0; ii <= GU; ii++) if (Math.abs(gX[jm + ii]) < 0.16 && gF[jm + ii] > 0.5) { im0 = Math.min(im0, ii); im1 = Math.max(im1, ii); }
   var LB = { x0: Math.floor(im0 / GU * W), x1: Math.ceil((im1 + 1) / GU * W), y0: Math.floor((1 - (0.36 + 0.13) / 1.13) * H), y1: Math.ceil((1 - (0.14 + 0.13) / 1.13) * H) };
+  // the eyes' box (|X| < 0.32, Z 0.40..0.72): its skin relief is kept, so the lids' own lines can be laid over it (bakeLids)
+  var je = Math.round((0.56 + 0.13) / 1.13 * GV) * (GU + 1), ie0 = GU, ie1 = 0;
+  for (var ie = 0; ie <= GU; ie++) if (Math.abs(gX[je + ie]) < 0.32 && gF[je + ie] > 0.3) { ie0 = Math.min(ie0, ie); ie1 = Math.max(ie1, ie); }
+  var EB = { x0: Math.floor(ie0 / GU * W), x1: Math.ceil((ie1 + 1) / GU * W), y0: Math.floor((1 - (0.72 + 0.13) / 1.13) * H), y1: Math.ceil((1 - (0.40 + 0.13) / 1.13) * H) };
+  EB.w = EB.x1 - EB.x0; EB.h = EB.y1 - EB.y0; EB.base = new Float32Array(EB.w * EB.h); EB.X = new Float32Array(EB.w * EB.h); EB.Z = new Float32Array(EB.w * EB.h);
   LB.w = LB.x1 - LB.x0; LB.h = LB.y1 - LB.y0; LB.base = new Float32Array(LB.w * LB.h); LB.X = new Float32Array(LB.w * LB.h); LB.Z = new Float32Array(LB.w * LB.h);
   for (var py = 0; py < H; py++) {
     var v = 1 - (py + 0.5) / H, gj = v * GV, j0 = Math.min(GV - 1, Math.floor(gj)), ty = gj - j0;
@@ -2873,14 +2979,17 @@ function buildBumpTile() {
       var h = netAt(uu * HH / SPAN, v * 1.13 * HH / SPAN) - pit * 1.45;
       var val = clamp(160 + h * 120, 0, 255), o = (py * W + px) * 4;
       d[o] = d[o + 1] = d[o + 2] = val; d[o + 3] = 255;
+      if (py >= EB.y0 && py < EB.y1 && px >= EB.x0 && px < EB.x1) {
+        var eq = (py - EB.y0) * EB.w + (px - EB.x0); EB.base[eq] = h; EB.X[eq] = at(gX, k00, tx, ty); EB.Z[eq] = v * 1.13 - 0.13;
+      }
       if (py >= LB.y0 && py < LB.y1 && px >= LB.x0 && px < LB.x1) {
         var lq = (py - LB.y0) * LB.w + (px - LB.x0); LB.base[lq] = h; LB.X[lq] = at(gX, k00, tx, ty); LB.Z[lq] = v * 1.13 - 0.13;
       }
     }
   }
   c2.putImageData(im, 0, 0);
-  PC.put('bump', { im: im, LB: Object.assign({}, LB) });
-  LB.im = im; LB.c2 = c2; LB.W = W; BUMPLIP = LB;
+  PC.put('bump', { im: im, LB: Object.assign({}, LB), EB: Object.assign({}, EB) });
+  LB.im = im; LB.c2 = c2; LB.W = W; BUMPLIP = LB; EB.im = im; EB.c2 = c2; EB.W = W; BUMPLID = EB;
   return { canvas: cv, repeat: [1 / (PORE_U1 - PORE_U0), 1], offset: [-PORE_U0 / (PORE_U1 - PORE_U0), 0] };
 }
 /* ---- the eyeshadow wash, per pixel round one eye (eyeshadow_image), and the rosier lid margin ---- */
@@ -3051,14 +3160,44 @@ function lipFamily() {
 }
 
 /* ---- the brows (brow_image): Poisson-disk roots, hairs that follow the brow's growth, a powder under them ---- */
-/* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.84288,0.8719,0.90047,0.9279,0.95374,0.97761,0.9992,1.01825,1.03457,1.04802,1.05868,1.06755,1.07469,1.08,1.08339,1.08479,1.08414,1.08141,1.07656,1.06959,1.06051,1.04934,1.03614,1.02095,1.00385,0.98492,0.96424,0.94192,0.91806,0.89274,0.86602,0.83793,0.80835,0.77672,0.73748] };      // (the brows on the sculpt's brow ridge: retopo.py brow_table, 0.75 mm over the rim at the head, 3 mm at the apex)
+var browRootU = null;      // (apply-brow-field.py: the root of the hair being grown: its follicle sets its direction)
+var BROW_FIELD = { f: [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0],      // (apply-brow-field.py: the rest field, degrees against the spine: one smoothing spline through the photo's stations)
+  up: [69, 50, 34, 21, 10, 3, -3, -6, -7, -6, -3, 0, 3, 5, 6, 4, -1, -11, -25, -46, -60], lo: [69, 46, 27, 13, 4, -2, -5, -5, -4, 0, 3, 8, 11, 14, 16, 16, 13, 7, -2, -16, -34], corr: [-4, -8, -11, -10, -4, 3, 8, 9, 8, 5, 3, 1, 0, 1, 2, 2, 1, -2, -8, -14, -19] };      // (round 5: smooth, the rows never swap in the body, at most 11 degrees of turn per mm; the tip's upper rows held at -60; round 6: corr is one smooth curve for both rows, 0.8 of round 5's mean error, for the turn the ridge adds)
+function browFieldAt(T, f) { var K = BROW_FIELD.f; for (var i = 1; i < K.length; i++) if (f <= K[i]) { var t = (f - K[i - 1]) / (K[i] - K[i - 1]); return T[i - 1] + (T[i] - T[i - 1]) * t; } return T[T.length - 1]; }
+var BROW_REAL = { head: 5.0 / 2.1 * 1.13, body: 8.0 / 2.7, tail: 6.5 / 3.0 * 0.83, exitDeg: 12, count: 0.65, row: 2.7 / 8.0 };      // (apply-brow-bone.py: real hair lengths, and the angle the hairs leave the skin)
+function browRealLen(ub) { var k = lerp(BROW_REAL.head, BROW_REAL.body, sm(-0.6, -0.15, ub)); return lerp(k, BROW_REAL.tail, sm(0.7, 1.0, ub / P.browLen)); }
+/* sculpt study (apply-sculpt-study.py) */ var BROWT = { ub0: -0.6, ub1: 1.1, zc: [0.74096,0.76193,0.77920,0.79587,0.81594,0.83965,0.86251,0.87994,0.89120,0.89860,0.90415,0.90876,0.91222,0.91479,0.91604,0.91491,0.91113,0.90625,0.90227,0.89943,0.89583,0.88974,0.88100,0.87066,0.86026,0.85088,0.84239,0.83392,0.82449,0.81311,0.79948,0.78462,0.76959,0.75280,0.72566] };      // (the brows on the orbital bone: brow_place.py on our measured skull, apply-brow-bone.py; Kashkouli 2017 (PMC5587258): head 0.75 mm over the rim, apex 3 mm at x 42, tail end 1.5 mm over the head)
+/* the brow's taper (John 2026-12-18, "soften the taper, too much taper"). Measured on his photo, the brow's width
+   against its widest: body 0.88 to 1.0 through f 0.25 to 0.6, tail 0.68, 0.64, 0.59 over the last 15%. Ours ran to a
+   point: 0.51, 0.47, 0.34 (2.2 mm at the tail), because the radius fell as (1 - t)^0.65 to almost nothing. A floor of
+   half the head's radius keeps the tail at about 0.6 of the widest, as in the photo */
+var BROW_TAIL = 0.5;
 function browCentre(u) {
   var Kb = RX / 1.1, us0 = -0.6, us1 = 1.1 * P.browLen, ub = clamp(u * Kb, us0, us1), t = (ub - us0) / (us1 - us0);
   var sxb = P.sex || 0, zc = 1.0 + 0.24 * P.browArch * (1 - 0.6 * sxb) * Math.sin(Math.PI * Math.pow(t, 1.6)) - 0.08 * t + P.browHeight - 0.06 * sxb;      // (sex: his brows sit lower on the ridge, flatter, heavier)
-  var rise = Math.sin(0.5 * Math.PI * Math.min(1, t / 0.28)), r = (0.016 + 0.17 * Math.pow(1 - t, 0.65) * (0.62 + 0.38 * rise)) * P.browThick * (1 + 0.35 * sxb);
+  var rise = Math.sin(0.5 * Math.PI * Math.min(1, t / 0.28)), r = (0.016 + 0.17 * (BROW_TAIL + (1 - BROW_TAIL) * Math.pow(1 - t, 0.65)) * (0.62 + 0.38 * rise)) * P.browThick * (1 + 0.35 * sxb);
   /* sculpt study (apply-sculpt-study.py) */ if (P.sculpt) { var bq = clamp((ub - BROWT.ub0) / (BROWT.ub1 - BROWT.ub0), 0, 1) * (BROWT.zc.length - 1), bi = Math.min(BROWT.zc.length - 2, Math.floor(bq)); zc = lerp(BROWT.zc[bi], BROWT.zc[bi + 1], bq - bi) + P.browHeight; }
   return [zc - EYE_LIFT - u * RX * P.tilt, r];
 }
+/* the brow head anchored to the nose (John 2026-12-18, "why see your brows not grazing the sides of the nose", with a photo).
+   Measured on his photo against the inner eye corners' distance (ICD): the brow heads stand 0.59 ICD apart, inside the
+   inner corners, grazing the nose's side walls, and the head's lower edge sits 0.35 ICD over the pupils, dipping toward
+   the nose. Ours stood 0.84 and 0.45 apart and over (25.8 and 13.7 mm at our 30.7 mm ICD): the page placed the brow from
+   the eye alone, at a fixed share of its width, and nothing tied it to the nose. The head is moved in 3.9 mm and down
+   3.0 mm, fading out by the body (ub 0.3), as one smooth warp of the brow's plane, so the hairs, the powder and the
+   field move together */
+var BROW_SHIFT = { dx: 5.2 * HH / 219, dz: 3.0 * HH / 219 };      /* (round 1 at dx 3.9 moved the head in 2.5 mm on the solved face: the old head's frame maps onto the new skin narrower there; 6.1 = 3.9 x 3.9 / 2.5 gave 0.53 ICD, past the photo; 5.2 by interpolation gave 0.54: the head stops about 8 mm off the midline whatever the shift, where the old head's frame meets the nose; left there, 1.5 mm inside the photo) */
+function browW(u) { return 1 - sm(-0.6, 0.3, u * RX / 1.1); }
+function browUnwarp(uPost) { var u = uPost; for (var i = 0; i < 6; i++) u = uPost + BROW_SHIFT.dx * browW(u) / RX; return u; }
+/* the head grows into the body (John 2026-12-18, "not smooth brows reads as two forms", "these read as seams";
+   rejection 760). Measured: length, opacity, density, angle and the roots' lower edge all switched in the same 6 mm,
+   12 to 18 mm from the midline, with a hard 0.8 length step at ub -0.35, so the join drew a line. Real brows change
+   gradually from the vertical, light, short head (0.6 to 0.8 cm, 10 to 15% of the brow) into the body, whose hairs
+   criss-cross over it (Eyebrow anatomy for restoration, PMC8719974). Each change now runs over the head and the first
+   quarter of the body (ub -0.7 to -0.1, about 8 to 24 mm from the midline), with staggered ends (density -0.28,
+   powder -0.25, opacity -0.2, length -0.15, angle -0.08) so no two finish at one place. The field's head angles
+   are held, not changed: the first 0.3 of the field is eased (2t^2 - t^3, slope 1 where it rejoins) */
+var BROW_EASE = 0.3;
 function paintBrows(eyes) {
   /* strands (apply-strands.py) */ BROW_HAIRS = []; STRANDS.gen++;
   var c2 = browLayer.getContext('2d'); c2.clearTabs = 0; c2.clearRect(0, 0, TW, TH);
@@ -3066,27 +3205,27 @@ function paintBrows(eyes) {
   var TIP = hex(P.browColor), ROOT = scale3(TIP, [40 / 116, 24 / 66, 17 / 36]), SHEEN = TIP.map(function (v, i) { return Math.min(255, v * [156 / 116, 104 / 66, 68 / 36][i]); }), POWDER = scale3(TIP, [104 / 116, 62 / 66, 38 / 36]);
   eyes.forEach(function (E) {
     var s = E.s;
-    function px(u, dz) { var xm = E.x + s * u * RX, zm = E.ez + dz + u * RX * P.tilt; return [texX(xm), texY(zm)]; }
+    function px(u, dz) { var xm = E.x + s * (u * RX - BROW_SHIFT.dx * browW(u)), zm = E.ez + dz - BROW_SHIFT.dz * browW(u) + u * RX * P.tilt; return [texX(xm), texY(zm)]; }
     // powder: the brow's shape, soft at the top and the head, smoked with warped fBm
-    var xa = texX(E.x + s * (UIN - 0.15) * RX), xb = texX(E.x + s * (UOUT + 0.15) * RX), x0 = Math.floor(Math.min(xa, xb)), x1 = Math.ceil(Math.max(xa, xb));
+    var xa = texX(E.x + s * (UIN - 0.45) * RX), xb = texX(E.x + s * (UOUT + 0.15) * RX), x0 = Math.floor(Math.min(xa, xb)), x1 = Math.ceil(Math.max(xa, xb));
     var ztop = texY(E.ez + 2.2), zbot = texY(E.ez + 0.4), y0 = Math.max(0, Math.floor(ztop)), y1 = Math.min(TH, Math.ceil(zbot));
     var im = c2.getImageData(x0, y0, x1 - x0, y1 - y0), d = im.data, Wd = x1 - x0;
     for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
-      var xm = (xx + 0.5) / PXU - HH / 2, zm = (TPX - (yy + 0.5)) / PXU, u = (xm - E.x) * s / RX, dz = zm - E.ez - u * RX * P.tilt;
+      var xm = (xx + 0.5) / PXU - HH / 2, zm = (TPX - (yy + 0.5)) / PXU, u = browUnwarp((xm - E.x) * s / RX), dz = zm + BROW_SHIFT.dz * browW(u) - E.ez - u * RX * P.tilt;
       var cr = browCentre(u), sd = (dz - cr[0]) / Math.max(cr[1], 1e-3), ub = u * Kb;
       var shape = sm(-1.15, -0.8, sd) * sm(1.2, 0.6, sd) * sm(-0.68, -0.35, ub) * sm(1.1 * P.browLen + 0.05, 1.1 * P.browLen - 0.25, ub);
       if (shape <= 0) continue;
-      var powder = shape * (0.5 + 0.15 * warpedFbm(u * 3, dz * 3, 111, 2)) * sm(-0.85, -0.55, ub - 0.12 * Math.pow(Math.max(0, sd), 2)) * (0.6 + 0.4 * sm(-0.75, -0.3, ub));
+      var powder = shape * (0.5 + 0.15 * warpedFbm(u * 3, dz * 3, 111, 2)) * sm(-0.85, -0.55, ub - 0.12 * Math.pow(Math.max(0, sd), 2)) * (0.6 + 0.4 * sm(-0.7, -0.25, ub));
       var o = ((yy - y0) * Wd + (xx - x0)) * 4;
       d[o] = POWDER[0]; d[o + 1] = POWDER[1]; d[o + 2] = POWDER[2]; d[o + 3] = clamp(powder * 255 * 0.9 * (P.strands ? STRANDS.POWDER : 1), 0, 255);
     }
     c2.putImageData(im, x0, y0);
     // the hairs
-    var r = rng(17 + (s > 0 ? 1 : 0)), dmin = 0.022 / Math.sqrt(P.browDensity), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;
-    while (tries < 60000 && roots.length < 1400 * P.browDensity) {
+    var r = rng(17 + (s > 0 ? 1 : 0)), dmin = 0.022 / Math.sqrt(P.browDensity * BROW_REAL.count), cell = dmin / Math.SQRT2, grid = {}, roots = [], tries = 0;
+    while (tries < 60000 && roots.length < 1400 * P.browDensity * BROW_REAL.count) {
       tries++;
       var u = UIN - 0.05 + (UOUT - UIN + 0.05) * r(), cr = browCentre(u), dz = cr[0] + (r() * 2 - 1) * cr[1] * 1.05, ub = u * Kb, side0 = (dz - cr[0]) / Math.max(cr[1], 1e-3);
-      var keep = (0.3 + 0.7 * sm(-0.72, -0.3, ub)) * sm(-0.74, -0.55, ub - 0.12 * Math.pow(Math.max(0, side0), 2));
+      var keep = (0.3 + 0.7 * sm(-0.68, -0.28, ub)) * sm(-0.74, -0.55, ub - 0.12 * Math.pow(Math.max(0, side0), 2));
       keep *= 1 - 0.5 * sm(0.75 * P.browLen, 1.08 * P.browLen, ub);
       if (r() > keep) continue;
       var gi = Math.floor(u / cell), gj = Math.floor(dz / cell), ok = true;
@@ -3097,21 +3236,22 @@ function paintBrows(eyes) {
     function slope(u) { var e = 0.02; return (browCentre(u + e)[0] - browCentre(u - e)[0]) / (2 * e); }
     function flow(u, dz) {
       var cr = browCentre(u), ub = u * Kb, tang = Math.atan(slope(u)), side = (dz - (cr[0] + 0.15 * cr[1])) / Math.max(cr[1], 1e-3);
-      var body = tang + 0.419 * sm(0.2, -0.9, side) - 0.279 * sm(-0.1, 0.9, side), head = (62 - 12 * sm(-0.7, -0.35, ub)) * Math.PI / 180;
-      var w = sm(-0.3, -0.55, ub), tail = sm(0.7, 1.0, ub / P.browLen), a = body * (1 - w) + head * w;
-      return a * (1 - tail) + tang * tail;
+      var f = Math.min(1, Math.max(0, ((browRootU === null ? u : browRootU) * Kb + 0.6) / (1.1 * P.browLen + 0.6)));
+      if (f < BROW_EASE) { var te = f / BROW_EASE; f = BROW_EASE * te * te * (2 - te); }      /* the head holds upright, then turns (C1 at BROW_EASE) */
+      var up = browFieldAt(BROW_FIELD.up, f), lo = browFieldAt(BROW_FIELD.lo, f), tu = sm(-0.9, 0.9, side);      /* the photo's field (apply-brow-field.py) */
+      return tang + (lo * (1 - tu) + up * tu + browFieldAt(BROW_FIELD.corr, f)) * Math.PI / 180;
     }
     c2.lineCap = 'round';
     roots.forEach(function (rt) {
       var u0 = rt[0], z0 = rt[1], cr = browCentre(u0), ub = u0 * Kb, side = (z0 - cr[0]) / Math.max(cr[1], 1e-3);
       var lenN = fbm2(u0 * 4, z0 * 4, 71, 3), angN = fbm2(u0 * 3, z0 * 3 + 7, 81, 3), tone = 0.5 + 0.5 * noise2(u0 * 11, z0 * 11, 91);
-      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (ub < -0.35 ? 0.8 : 1);
+      var length = (0.11 + 0.05 * sm(-0.6, 0.3, ub) - 0.05 * sm(0.65, 1.08, ub / P.browLen)) * (1 + 0.3 * lenN) * (0.85 + 0.3 * r()) * (0.8 + 0.2 * sm(-0.6, -0.15, ub)) * browRealLen(ub);      /* real lengths (apply-brow-bone.py) */
       var wid = 0.0078 * (1 - 0.35 * sm(0.65, 1.08, ub / P.browLen)) * RX * PXU * 1.25;
-      var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.75, -0.35, ub));
-      var steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5);
-      var REC = [[E.x + s * u * RX, E.ez + z + u * RX * P.tilt, 0, 0, 0, 0]];      /* strands (apply-strands.py) */
+      var val = (0.7 + 0.3 * sm(0.8, -0.4, side)) * (0.55 + 0.45 * sm(-0.65, -0.2, ub));
+      var ROW = z0 - cr[0], steps = 8, u = u0, z = z0, p = px(u, z), jit = 0.18 * angN + 0.08 * (r() - 0.5); browRootU = u0;      /* the zone's angle from the root (apply-brow-field.py) */
+      var REC = [[E.x + s * (u * RX - BROW_SHIFT.dx * browW(u)), E.ez + z - BROW_SHIFT.dz * browW(u) + u * RX * P.tilt, 0, 0, 0, 0]];      /* strands (apply-strands.py) */
       for (var k = 0; k < steps; k++) {
-        var t = (k + 1) / steps, a = flow(u, z) + jit, e = 0.01;
+        var t = (k + 1) / steps, a = flow(u, browCentre(u)[0] + ROW) + jit, e = 0.01;      /* the root's row (apply-brow-bone.py) */
         var pu = (noise2(u * 6, (z + e) * 6, 101) - noise2(u * 6, (z - e) * 6, 101)) / (2 * e), pz = -(noise2((u + e) * 6, z * 6, 101) - noise2((u - e) * 6, z * 6, 101)) / (2 * e);
         var du = Math.cos(a) + 0.01 * pu * t, dv = Math.sin(a) + 0.01 * pz * t, nn = Math.hypot(du, dv) || 1;
         u += du / nn * length / steps; z += dv / nn * length / steps;
@@ -3121,7 +3261,7 @@ function paintBrows(eyes) {
         c2.strokeStyle = 'rgba(' + (c[0] * dk | 0) + ',' + (c[1] * dk | 0) + ',' + (c[2] * dk | 0) + ',' + (val * (1 - 0.45 * t)).toFixed(3) + ')';
         c2.lineWidth = Math.max(0.55, wid * (1 - 0.75 * t));
         if (!P.strands) { c2.beginPath(); c2.moveTo(p[0], p[1]); c2.lineTo(qq[0], qq[1]); c2.stroke(); }
-        REC.push([E.x + s * u * RX, E.ez + z + u * RX * P.tilt, c[0] * dk, c[1] * dk, c[2] * dk, val * (1 - 0.45 * t)]); p = qq;
+        REC.push([E.x + s * (u * RX - BROW_SHIFT.dx * browW(u)), E.ez + z - BROW_SHIFT.dz * browW(u) + u * RX * P.tilt, c[0] * dk, c[1] * dk, c[2] * dk, val * (1 - 0.45 * t)]); p = qq;
       }
       if (P.strands) BROW_HAIRS.push(REC);
     });
@@ -3359,8 +3499,13 @@ function paintFace(eyes, geoVersion) {
     for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
       var xm = (xx + 0.5) / PXU - HH / 2, zm = (TPX - (yy + 0.5)) / PXU, u = (xm - E.ox) * E.s / (RX * E.k), dz = (zm - E.oz) / E.k - u * RX * P.tilt;
       WASH_NY = BN && P.shadowForm > 0 ? blushNormalAt(BN, xx, yy, bnV, BN.nf)[1] : null;      // (@@BLUSH_NORMAL@@)
+      var o = (yy * TW + xx) * 4, lw0 = lidToneW(u, dz, HH / 219 / E.k);
+      if (lw0 > 0) { var lt = lidToneShift([d[o], d[o + 1], d[o + 2]], lw0); d[o] = lt[0]; d[o + 1] = lt[1]; d[o + 2] = lt[2]; }
+      var lr0 = lidRelief(u, dz, HH / 219 / E.k)[0];      // (the lids' lines in the colour too: this skin shows fine relief as a tint in its creases, not as shading)
+      var uc0 = clamp(u, -1, 1), bl0 = (-lidBot(uc0) - dz) / (HH / 219 / E.k), crs = bl0 > 0 ? lidCrease(u, bl0) : 0;
+      if (lr0 < 0) { var gk = clamp((-lr0 - LIDSKIN.CREASE * crs) / LIDSKIN.LOW, 0, 1) * LIDSKIN.TINT; d[o] *= 1 - 0.10 * gk; d[o + 1] *= 1 - 0.15 * gk; d[o + 2] *= 1 - 0.17 * gk; }
+      if (crs > 0) { var kc = clamp(crs * LIDSKIN.CR_DARK, 0, 0.5); d[o] *= 1 - 0.85 * kc; d[o + 1] *= 1 - 1.05 * kc; d[o + 2] *= 1 - 1.05 * kc; }      /* (a crease is warmer than its shade: Jimenez 2015) */
       washAt(u, dz, shadowBase, shadowDark, shadowLow);
-      var o = (yy * TW + xx) * 4;
       if (WASH.m > 0) { var mc = WASH.up ? [150, 96, 84] : [200, 140, 126]; mc = scale3(mc, rt); d[o] += (mc[0] - d[o]) * WASH.m; d[o + 1] += (mc[1] - d[o + 1]) * WASH.m; d[o + 2] += (mc[2] - d[o + 2]) * WASH.m; }
       var a = WASH.a; if (a > 0) { d[o] += (WASH.c[0] - d[o]) * a; d[o + 1] += (WASH.c[1] - d[o + 1]) * a; d[o + 2] += (WASH.c[2] - d[o + 2]) * a; }
       if (WASH.sh > 0) {      // (the margin's inner face, turning away into shade; deeper under the upper lid)
@@ -3999,6 +4144,7 @@ function sAdd(a, b, k) { return [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] *
 function growLashStrands(geo, S, EF, out) {
   if (!EF.length) return;
   var MM = BLENDER_HEAD.scale, pa = geo.attributes.position.array, r = rng(P.seed * 613 + 17), stats = [];
+  window.__menisci = [];      // (the tear meniscus along each lid margin: built below, drawn by buildStrands)
   var marg = new Float32Array(pa.length);
   var lin = new Float32Array(pa.length / 3 * 4), na = geo.attributes.normal ? geo.attributes.normal.array : null, lt = hex(P.linerTone || '#140d0e'), ltl = [strandLin(lt)[0], strandLin(lt)[1], strandLin(lt)[2]];      // (the liner on the lid's own skin: apply-strands.py)      // (the margin's own coordinates for the skin shader: across 0..1, along in mm, lower lid 1)
   EF.forEach(function (E) {
@@ -4007,6 +4153,23 @@ function growLashStrands(geo, S, EF, out) {
       var top = pair[0], path = pair[1]; if (path.length < 4) return;
       var sAcc = [0]; for (var q = 1; q < path.length; q++) { var a0 = path[q - 1].lash, a1 = path[q].lash; sAcc.push(sAcc[q - 1] + Math.hypot(a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2])); }
       var SL = sAcc[sAcc.length - 1]; if (SL <= 0) return;
+      // (the tear meniscus: the water held between the lid margin and the ball, a concave fillet along the whole wet line.
+      // Height up the margin and depth onto the ball from the measured lower meniscus, 0.22 to 0.32 mm high and 0.19 to
+      // 0.22 mm deep (Uchida 2007, Fukuda 2013, Bandlitz 2014, table in PMC6583345; docs/face/eye-catchlight-study.md);
+      // the upper one smaller (EXPERIMENTAL: 0.2 and 0.15, no measured value found). The profile is the patent's
+      // construction (US 20140210815): a line on the lid, a line on the ball, a fillet curving into the corner between)
+      (function () {
+        var hM = (top ? 0.2 : 0.27) * MM, dM = (top ? 0.15 : 0.2) * MM, K = 6, rows = [];
+        path.forEach(function (p, j) {
+          var Cb = sAdd(E.c, p.dn, E.radius(p.dn)), fw = sNorm(sAdd([0, 0, 1], p.dn, -p.dn[2])), A = sAdd(p.w, p.out, hM);
+          var Bp = sAdd(Cb, fw, dM), bd = sNorm([Bp[0] - E.c[0], Bp[1] - E.c[1], Bp[2] - E.c[2]]); Bp = sAdd(E.c, bd, E.radius(bd) + 0.01 * MM);
+          var fade = Math.min(1, Math.min(j, path.length - 1 - j) / 6), row = [];
+          for (var k = 0; k <= K; k++) { var t = k / K, a0 = (1 - t) * (1 - t), a1 = 2 * t * (1 - t), a2 = t * t;
+            var C2 = sAdd(Cb, p.dn, 0.01 * MM); row.push([a0 * A[0] + a1 * C2[0] + a2 * Bp[0], a0 * A[1] + a1 * C2[1] + a2 * Bp[1], a0 * A[2] + a1 * C2[2] + a2 * Bp[2]].map(function (x, c) { return x + (Cb[c] - x) * (1 - fade); })); }
+          rows.push(row);
+        });
+        window.__menisci.push({ rows: rows, top: top });
+      })();
       var ws = path.map(function (p) { return p.width / MM; }).sort(function (a, b) { return a - b; });
       stats.push({ side: sx, top: top, bins: path.length, length_mm: +(SL / MM).toFixed(1), margin_mm_median: +ws[ws.length >> 1].toFixed(2), margin_mm_max: +ws[ws.length - 1].toFixed(2) });
       function at(s) { var j = 1; while (j < sAcc.length - 1 && sAcc[j] < s) j++; var f = Math.max(0, Math.min(1, (s - sAcc[j - 1]) / Math.max(1e-9, sAcc[j] - sAcc[j - 1]))), a = path[j - 1], b = path[j];
@@ -4046,9 +4209,18 @@ function growLashStrands(geo, S, EF, out) {
           marg[i * 3] = Math.max(0, Math.min(1, 1 - bf)); marg[i * 3 + 1] = sAcc[bj] / MM; marg[i * 3 + 2] = 1;      // (across: 0 at the lash line, 1 at the wet line)
         }
       }
-      var N = top ? P.lashUp : P.lashLow, peak = (top ? 7.5 : 5.5) * P.lashLen * MM, endF = top ? 0.6 : 0.5, sd = P.seed * 31 + (top ? 0 : 7) + (sx > 0 ? 3 : 0);
+      var N = top ? P.lashUp : P.lashLow, peak = (top ? 7.5 * P.lashLen : 5.5 * Math.pow(P.lashLen, 0.35)) * MM, endF = top ? 0.6 : 0.35,      /* (lengths: upper typically 7 to 8 mm, lower 5 to 6 mm (the Japanese eyelash study via en.wikipedia.org/wiki/Eyelash; 8 to 12 and 6 to 8 in L'Oreal Recherche 2009). John 2026-12-18 "the bottom lids are thinner and shorter": the length slider was scaling the lower lashes as much as the upper (Warden 1.2 gave 6.6 mm, over the lower range); the lower lashes now follow it only weakly (5.9 mm at 1.2) and fall off further toward the corners (endF 0.35, EXPERIMENTAL: no measured lengthwise profile found) */ sd = P.seed * 31 + (top ? 0 : 7) + (sx > 0 ? 3 : 0);
       for (var n = 0; n < N; n++) {
-        var a = 0.14 + 0.86 * r(), aa = (a - 0.14) / 0.86, row = 0.3 * Math.pow(r(), 1.5), A = at(a * SL);
+        var a, aa;
+        for (var tries = 0; tries < 40; tries++) {      /* (density along the lid, John 2026-12-18 "Top also needs differential density not uniform across the lid": a lash's place drawn
+          against a weight, so the row is sparse at the inner corner, full through the middle and outer part, and broken into
+          clumps and gaps (the upper lid's 90 to 160 lashes stand in 5 to 6 rows, the lower's 75 to 80 in 3 to 4: StatPearls
+          NBK537278, PMC6147748). No measured profile along the lid was found: the weights are EXPERIMENTAL) */
+          a = 0.14 + 0.86 * r(); aa = (a - 0.14) / 0.86;
+          var wd = (top ? 0.3 + 0.7 * sm(0.0, 0.4, aa) - 0.15 * sm(0.9, 1.0, aa) : 0.05 + 0.95 * sm(0.1, 0.75, aa)) * (0.55 + 0.45 * sm(0.3, 0.7, noise2(aa * 14, 0.5, sd + 77)));
+          if (r() < wd) break;
+        }
+        var row = 0.3 * Math.pow(r(), 1.5), A = at(a * SL);
         var pr0 = S.project(sAdd(A.lash, A.out, -row * Math.min(A.width, 2 * MM))), p0 = pr0 ? pr0.q : A.lash;
         var nb0 = A.out;      // (the lash leaves along the margin's own direction, out of its front lip)
         var up = [0, top ? 1 : -1, 0], o = sNorm(sAdd(up, nb0, -sDot(up, nb0)));
@@ -4058,7 +4230,7 @@ function growLashStrands(geo, S, EF, out) {
         var sweep = 0.45 * P.lashLean * outer + 0.08 * clump + 0.05 * (r() - 0.5);
         d0 = sNorm(strandRot(d0, sNorm(sCross(d0, lp)), sweep));
         o = sNorm(sAdd(o, d0, -sDot(o, d0)));
-        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.35 + 0.9 * P.lashCurl : 0.12) * (0.7 + 0.6 * r());
+        var ax = sNorm(sCross(d0, o)), curl = (top ? 0.89 + 0.9 * P.lashCurl : 0.8) * (0.7 + 0.6 * r());      /* (lower 46 deg, was 26: John 2026-12-18 "More curve ... for the bottom" with a photo, where the lower lashes leave the lid downward and bend about 40 to 50 deg out and away from the eye by the tip, read on a grid over the photo) */      // (the turn from root to tip. John 2026-12-18 "More curl on both": upper 60 deg at the default curl 0.18, a C curl, the lash trade's natural curled lash, CC being 65 and D 70 (curacoro.com, eyelash extension curl); was 29. Lower 26 deg, PROVISIONAL: lower lashes curve away from the eye (Procianoy, in Aumond and Bitton 2018), no measured angle found; was 7)
         var len = peak * (endF + (1 - endF) * Math.pow(Math.sin(Math.PI * Math.min(1, aa / 1.1 + 0.05)), 0.8)) * (1 + 0.15 * fbm1(aa * 3 + 5, sd + 21, 3)) * (0.85 + 0.3 * r());
         var K = 10, pts = [p0], p = p0;
         for (var k = 1; k <= K; k++) {
@@ -4069,7 +4241,7 @@ function growLashStrands(geo, S, EF, out) {
           if (k > 2) { var pr = S.project(p); if (pr && pr.d < 0.1 * MM && pr.d > -1.0 * MM) p = sAdd(p, pr.n, 0.1 * MM - pr.d); }
           pts.push(p);
         }
-        var th0 = 0.0375 * MM * P.lashThick * (top ? 1 : 0.85);
+        var th0 = 0.0305 * MM * P.lashThick * (top ? 1 : 0.7);      /* (a lash's diameter: 61 um in Caucasian women, 72 in Asian women (Na et al. 2006, Br J Dermatol 155:1170, via en.wikipedia.org/wiki/Eyelash); root radius 0.0305 mm, was 0.0375 (75 um). The lower lashes finer: 0.7, John 2026-12-18 "thinner"; no measured upper-to-lower ratio found, EXPERIMENTAL) */
         out.push({ pts: pts, rad: (function (t0) { return function (t) { return t0 * (1 + 0.6 * t) * (1 - Math.pow(t, 2.5)) + 0.0025 * MM; }; })(th0), col: [strandLin([24, 17, 15]), strandLin([70, 52, 44])], alpha: 1, kind: 0 });
       }
     });
@@ -4086,15 +4258,16 @@ function growBrowStrands(S, out) {
     if (H.length < 2) return;
     var pr = S.fromUV(H[0][0] / HH + 0.5, (H[0][1] / HH + 0.13) / 1.13); if (!pr) return;
     var q = pr.q, nrm = pr.n, pts = [], cols = [], K = H.length - 1;
+    var AE = BROW_REAL.exitDeg * Math.PI / 180, LH = 0; for (var k1 = 1; k1 <= K; k1++) LH += Math.hypot(H[k1][0] - H[k1 - 1][0], H[k1][1] - H[k1 - 1][1]); var LR = LH / (2 * AE);
     for (var k = 0; k <= K; k++) {
       var t = k / K;
       if (k > 0) {
         var Vf = [H[k][0] - H[k - 1][0], H[k][1] - H[k - 1][1], 0], L = Math.hypot(Vf[0], Vf[1]);
-        var T = sAdd(Vf, nrm, -sDot(Vf, nrm)), lt = Math.hypot(T[0], T[1], T[2]);
+        var nzr = Math.max(nrm[2], 0.2), T = [Vf[0], Vf[1], -(nrm[0] * Vf[0] + nrm[1] * Vf[1]) / nzr], lt = Math.hypot(T[0], T[1], T[2]);      /* brow on the ridge (apply-brow-ridge.py) */
         if (lt > 1e-9) q = sAdd(q, T, L / lt);
         var p2 = S.project(q); if (p2) { q = p2.q; nrm = p2.n; }
       }
-      var lift = 0.06 * MM + 0.25 * MM * Math.sin(Math.PI * Math.pow(t, 0.7)) * (1 - 0.3 * t);
+      var lift = 0.06 * MM + LR * (Math.cos(AE * (1 - 2 * t)) - Math.cos(AE));      /* a flush arc (apply-brow-bone.py) */
       pts.push(sAdd(q, nrm, lift));
       var c = H[Math.max(1, k)]; cols.push(strandLin([c[2], c[3], c[4]]).concat([c[5]]));
     }
@@ -4177,6 +4350,17 @@ function buildStrands() {
     STRAND_U.uGround.value.set(hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b).multiplyScalar(hemi.intensity);
   };
   scene.add(m); STRANDS.mesh = m; STRANDS.count = list.length;
+  if (STRANDS.tear) { scene.remove(STRANDS.tear); STRANDS.tear.geometry.dispose(); STRANDS.tear = null; }
+  if (window.__menisci && window.__menisci.length) {      // (the tear menisci: clear water, a mirror with a little sheen, n 1.336)
+    var tp = [], ti = [];
+    window.__menisci.forEach(function (M) { var R = M.rows, K = R[0].length, b0 = tp.length / 3;
+      R.forEach(function (row) { row.forEach(function (q) { tp.push(q[0], q[1], q[2]); }); });
+      for (var j = 0; j < R.length - 1; j++) { var q0 = R[j][0], q1 = R[j + 1][0], q2 = R[j][K - 1], q3 = R[j + 1][K - 1]; if (Math.hypot(q0[0] - q1[0], q0[1] - q1[1], q0[2] - q1[2]) > 0.8 * BLENDER_HEAD.scale || Math.hypot(q2[0] - q3[0], q2[1] - q3[1], q2[2] - q3[2]) > 0.8 * BLENDER_HEAD.scale) continue;      /* (no quad across a jump in the wet line: at the corners the bins skip) */
+      for (var k = 0; k < K - 1; k++) { var i0 = b0 + j * K + k; ti.push(i0, i0 + K, i0 + 1, i0 + 1, i0 + K, i0 + K + 1); } } });
+    var tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.setIndex(ti); tg.computeVertexNormals();
+    var tm = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, ior: 1.336, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+    var tmesh = new THREE.Mesh(tg, tm); tmesh.renderOrder = 4; scene.add(tmesh); STRANDS.tear = tmesh;
+  }
   window.__strandPts = list.map(function (h) { return { k: h.kind, p: h.pts }; });
   window.__strands = { n: list.length, lash: list.filter(function (h) { return !h.kind; }).length, brow: list.filter(function (h) { return h.kind; }).length };
 }
@@ -8185,9 +8369,16 @@ function update() {
   }
   var lbk = keyFor(['mouthWidth', 'smile', 'lipUpper', 'lipLower'], state.geoVersion);
   if (bumpTex && BUMPLIP && state.lipBumpKey !== lbk) { bakeLips(); bumpTex.needsUpdate = true; state.lipBumpKey = lbk; }
+  var ebk = state.geoVersion + '|' + JSON.stringify((state.eyes || []).map(function (E) { return [E.ox, E.oz, E.k, E.s]; })) + '|' + P.tilt;
+  var bR = P.texture / Math.max(P.texture, LID_K, 1e-6);
+  if (bumpTex && BUMPLID && state.bumpRatio !== bR) {      // (the rest of the relief scaled to the slider; the lips and lids laid on again)
+    BUMP_RATIO = bR; LID_RATIO = LID_K / Math.max(P.texture, LID_K); bumpRescale(bR); state.bumpRatio = bR;
+    if (BUMPLIP) bakeLips(); state.lipBumpKey = lbk; state.lidBumpKey = null; bumpTex.needsUpdate = true;
+  }
+  if (bumpTex && BUMPLID && state.lidBumpKey !== ebk) { bakeLids(state.eyes); bumpTex.needsUpdate = true; state.lidBumpKey = ebk; }
   // materials
   var fairM = skinFair(hex(P.skinTone)), pk = Math.min(1, P.texture);
-  if (bumpTex) skinMat.bumpScale = 0.9 * P.texture * (1 - 0.3 * fairM);
+  if (bumpTex) skinMat.bumpScale = 0.9 * Math.max(P.texture, LID_K) * (1 - 0.3 * fairM);
   poreTint.value.set(1 - pk * lerp(0.1, 0.07, fairM), 1 - pk * lerp(0.15, 0.17, fairM), 1 - pk * lerp(0.17, 0.17, fairM));
   // fair skin is light, not luminous: its albedo stays well short of white, and the sheen standing in for the glow
   // under the skin is kept lower there so the face does not radiate
@@ -8312,12 +8503,12 @@ var FACES = {
     // (her skin: fair and cool, almost no freckles, a matte finish)
     skinTone: '#efcfb9', freckles: 0, blotch: 0, oil: 0, flushAmt: 1.6, noseFlush: 0.3, coolUnder: 0.6, sss: 3.4, blush: 0.4, blushTone: '#e08a84',
     // (her make-up: a light plum wash of shadow, lined and winged, wine lips, a little contour; her brows a shade lighter than her hair)
-    shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 0,
+    shadow: '#6a4a70', shadowStrength: 0.75, shadowInner: 0, smoke: 0.8, lower: 0.35, liner: 0, wing: 0, lashLen: 1.2, lashUp: 140, lashLow: 45,
     lipstick: '#6e2438', lipstickAmt: 0.85, contour: 0.4, highlight: 0.3,
     // (her brows: slim and set low, rising to a sharp high arch before a long tail; a shade lighter than her hair, as brows on dark hair are matched (L'Oreal Paris, brow colour by hair colour: one to two shades lighter), not near black)
-    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 1.35 }
+    browColor: '#4a3428', browThick: 0.8, browArch: 1.5, browHeight: -0.04, browLen: 1.1, browDensity: 2.0 }      // (density 1.35 -> 2.0: John 2026-12-18 "More hair for brows". Over the 200-300 hairs a real brow holds (hair-transplant-clinics.co.uk), set for the read at the page's scale)
 };
-IRIS_RAMPS.warden = [[30, 20, 48], [58, 40, 96], [92, 66, 146], [132, 102, 188], [176, 150, 214]];      // (violet)
+IRIS_RAMPS.warden = [[55, 64, 47], [70, 101, 81], [97, 127, 92], [131, 131, 86], [166, 135, 80]];      // (green-hazel: limbal ring, crypts, base, between, amber collarette; was violet)
 IRIS_RAMPS.rogue = [[34, 26, 20], [62, 44, 30], [92, 66, 40], [124, 94, 54], [156, 128, 74]];
 IRIS_RAMPS.knight = [[30, 20, 14], [58, 40, 26], [88, 64, 44], [118, 88, 62], [150, 118, 86]];      // (warm brown, the sprite's [96, 70, 50])
 /* (Knight: the game's male sprite head, sprites.js FIGHTER and HEAD_SHAPE.male: broader and longer in the lower face than

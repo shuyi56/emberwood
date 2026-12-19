@@ -22,6 +22,8 @@ import os, sys, json
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', '..', 'gauges', 'face'))
 import face_flows as FF, perioral_lines as PL
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fast  # noqa: E402      (face_rs when installed; fast.dump writes JSON with the C encoder)
 
 # (EXPERIMENTAL: tangent 0.35 of the fold's height runs along the wing's crease before bending; grooveTop 1.0 mm where the fold leaves it; gutter 0.75 of the crease above the wing's top filled)
 CHIN = 0.5      # (EXPERIMENTAL: the chin line's share of the fold's pad and crease)
@@ -64,7 +66,7 @@ def main(a):
     # (above the wing's top the crease must stop: the side of the nose meets the cheek without a gutter)
     ey = cs[:, 1].mean(); up = _s(A[1] - 4.0, A[1] + 3.0, Pv[:, 1]) * (1 - _s(ey - 14.0, ey - 8.0, Pv[:, 1])) * np.exp(-0.5 * ((Pv[:, 0] - A[0]) / 4.0) ** 2)
     dz += -pr['gutter'] * np.minimum(Rv, 0.0) * up * front
-    V2 = V.copy(); V2[:, 2] += dz; d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['perioral_fat'] = dict(pr, lines={k: v for k, v in P.items()}); json.dump(d, open(out, 'w'))
+    V2 = V.copy(); V2[:, 2] += dz; d['nt']['v'] = (V2 / FF.K).ravel().tolist(); d.setdefault('info', {})['perioral_fat'] = dict(pr, lines={k: v for k, v in P.items()}); fast.dump(d, out)
     print(json.dumps(dict(lines=P, most_out=round(float(dz.max()), 2), most_in=round(float(dz.min()), 2))))
 
 

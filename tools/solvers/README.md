@@ -469,6 +469,26 @@ natural curvature under gravity); Bergou et al. 2008, Discrete Elastic Rods (the
 1.3 g/cm3, 70 um (Robbins ch. 9). DRAFT: GJ/EI 0.7, the curl (radius 12 mm, pitch 100 mm, off the reference photo),
 contact stiffness, lock packing 0.1.
 
+### Brow place: `face/brow_place.py`
+
+**Purpose.** Solves the Face Creator's brow table (`BROWT`, the brow's middle line along it) on the head under the
+faces: the brow's lower edge 0.75 mm over the orbital margin at the head, rising on a quarter sine to the apex (2/3 of
+the way from the lateral limbus to the lateral canthus), falling on a quarter cosine to a tail end 1.5 mm over the head.
+Each node moves by its measured miss, carried from skull millimetres into the page's own frame through the brow
+frame's grid on the skin. `tools/face-creator/apply-brow-bone.py` puts the table (and the real-length, flush hairs) into
+the page; it is the last step of `build_page.sh`.
+
+**Run.** After `brow_bone.py` (gauges README):
+
+```bash
+python3 tools/solvers/face/brow_place.py out/bone.json out/current-brow_geo.json face-creator.html tools/face-creator/blender-head/brow_bone.json
+python3 tools/face-creator/apply-brow-bone.py tools/face-creator/face-creator.html
+```
+
+Re-run when the head under the faces changes: the table is a measurement of one head. Converges in two passes (the
+second corrects the first's measured miss); stop there.
+
+**Grounded in.** Kashkouli et al. 2017 (PMC5587258). Numbers and conflicts: `docs/faces/brow-study.md`.
 ## Faces
 
 ### Lid seat: `face/lid_seat.py`, `tools/face-creator/apply-lid-seat.py` (EXPERIMENTAL preview)
@@ -564,7 +584,8 @@ order (a hollow carved first, the lids solved into it), which left a carved ring
 **Run.** `python3 tools/solvers/face/eye_mould.py GEO.json OUTDIR [key=value ...] [--quick]`: both eyes in one run,
 then `mould_gauge.py` and the clay views. About 42 s cold (each eye 16 s, gauge 5 s, clay 5 s); the moulding and the
 carve are cached in `OUTDIR/cache` per eye, so a change to the carve (`carveDepth`, `carveRows`) re-runs only the
-carve. `stage=3` writes the moulding without the carve.
+carve. `stage=3` writes the moulding without the carve. In Rust (`face_rs.eye_build`, used when face_rs is installed; `FACE_BACKEND=python` for the reference) both eyes
+take 6.2 s cold and 1.2 s cached, each stage (armature, mould, carve) cached as `cache/rs_*.bin`: `docs/face/eye-rust-port.md`.
 
 **Sources.** Novedge, ZBrush orbital and brow plane construction (eyeballs first, then rim, brow, cheekbone and nose
 wall built up, lids for thickness, creases sparingly; "a continuous cavity rather than a line carved around the eye");
@@ -605,6 +626,16 @@ back off the old face's facets (0.5 mm of ripple from column to column); pin it 
 
 **Stages and cache.** Hollow first (about 3.2 s, cached beside OUT in `cache/`, 0 s when loaded), then the lids
 solved into it (about 1.4 s). `stage=1` writes the hollow alone.
+
+**The fold's pocket (`pocket=1`, EXPERIMENTAL, Python path only).** Without it the upper lid's skin stops at the visible
+show line, so a blink has no skin to unroll (the skin solve stretched 94 % at the 90th percentile at shut). With it the
+pretarsal skin runs on up the plate to the crease (`creaseUp` 9.5 mm above the margin: Putterman 9 to 11, Wolfort and
+Kashkouli 2017 8 to 10), turns back down as the fold's underside, rolls round the fold's edge at the show line
+(`lidShowUp`) and heads for the brow, where the moulded sheet takes over: 14.4 mm of hidden skin at mid-lid, scaled by the
+fold's taper and flattened onto the plate where it runs out (`POCKET_MIN`, `POCKET_FLAT`). Its rows are held where laid in
+the moulding, the crease carve is off, and `info.lid_tag` gains `pocket` (first row, count) and `crease` (row per
+column), which `blink_render.py --skin` uses to free the fold's skin from the plate. Her measurements (`eye_measured`)
+and the open eye's look are unchanged; `eye_seams` counts the crease turn and the roll as seams, by design.
 
 **Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
 paint and lashes are bound to the old points.
@@ -674,3 +705,351 @@ Sets the cheek's and jowl's fat pads forward of the lip and chin along the lines
 crease at each septum and the lip side eased to its smooth form (the skin there is tied to the muscle). Positions are
 anatomical; pad, septum width and groove depth are not sourced (a 1.5 mm septum read as an incision, 6 mm vanished).
 `python3 tools/solvers/face/perioral_fat.py GEO OUT [pad=1.0] [septum=4] [groove=0.35] [width=14]`.
+
+---
+
+### Eye fit: `face/eye_fit.py` (fit; EXPERIMENTAL weights)
+
+The lid settings that reproduce a given eye curve: a traced curve (mm), a solved face's opening (`geo`), or a front photo
+(`photo`, the iris as the 11.7 mm scale, optional canthi read off a gridded zoom). The model is `lid_seat.outline()`,
+the one `eye_mould.py` builds the eye from, so the answer is an `eye_mould` key=value line for the full face resolve.
+
+- Method: bounded least squares (3 sd about the measured means in `lid_seat.FREE`) of the symmetric curve distance,
+  robust past 0.5 mm, with a weak pull to the means (PRIOR 0.05 mm per sd) and the canthi held at CORNER_W.
+- Checks: recovers each of five synthetic shapes within 0.25 mm under 0.15 mm noise; the Warden's solved opening at
+  0.29 mm rms; John's frontal photo at 0.7 mm rms with the canthi held.
+- Layer 2 (`--free --brow`): the eye fits with its limits opened to 6 sd, then the brow follows it. The platform show
+  comes from the photo's fold, the brow fat span is kept from the face the eye goes on, and the brow moves by the eye's
+  change in MRD1 + platform show, its peak carried with the outer corner (Vaca 2021). On John's frontal photo the brow
+  rises 0.6 mm and lands on the photo's own brow line.
+- Run: `python3 tools/solvers/face/eye_fit.py photo IMG OUT --iris CX,CY,R --side left --corners IX,IY,OX,OY --free --brow`.
+
+### Eye shape warp: `face/eye_shape.py` (EXPERIMENTAL, preview only)
+
+Moves a solved face's lids from their outline to a new one (both `lid_seat.outline()`), with the tarsal plates held and
+a 10 mm fade. A preview only: a real shape change needs the full resolve (eye_mould onward), because the ridge and the
+rings round the eye depend on the lids (John, 2026-12-18).
+
+### The inner corner as a generative model: `face/eye_generative.mjs` (EXPERIMENTAL)
+
+A pure function for the browser and for node: parameters in, the eye's pieces and contact lines out, in mm about the
+eyeball's centre. No solver and no stages (a call is under a millisecond, so nothing is cached).
+
+    import { eye, DEFAULTS, toOBJ } from './eye_generative.mjs'
+    node tools/solvers/face/eye_generative.mjs [key=value ...] [--obj OUTDIR]
+
+- **What it holds**: the relations checked on the solved head (build T1): a lid tied at the corner is a tangent line
+  to the ball, of length sqrt(D^2 - r^2); all such lines make a cone of half angle asin(r / D); the corner's distance
+  can be derived from the puncta (6 and 6.5 mm) and a meniscus's reach (0.305 mm) with `derive=true`; the lacus is the
+  puncta's distance along the corner's axis.
+- **Returns**: the corner (point, D, tangent length, cone), each lid's line from the corner over its touch point and
+  apex to the outer corner with its gap to the ball, the puncta with their gaps, the lid edges, tear menisci and
+  caruncle as meshes, and the numbers.
+- **Checked against T1**: gaps at the puncta 0.59 and 0.45 mm (T1 0.61 and 0.40), tangent length 9.83, cone 50.9.
+- **Not derived**: past the touch point the lid line is the design's opening drawn as a curve on the ball. The corner
+  is a sharp V, so the caruncle's height (1.4 mm) is the V's room, not the rounded corner's 3.2 of the build.
+
+### A blink as a turn of the lid plates: `face/blink_turn.py` (EXPERIMENTAL)
+
+    node tools/solvers/face/eye_generative.mjs --blink 8 FRAMES.json      # blink by redrawing the edges (the model's own poses)
+    python3 tools/solvers/face/blink_turn.py FRAMES.json POSES.json [steps=8] [lowerRise=1.0]
+
+One stage, under a second, nothing cached. A plate on a ball moves without strain only by turning about the ball's
+centre; pinned at the outer corner, each lid's plate has one freedom, a turn about the line from the centre through
+that corner. The solver turns the upper plate until the edges meet at the middle and writes, per pose, what the soft
+inner part must do: its taut length against the tangent length, the bend where it joins the plate, the gaps at the
+puncta, and how badly the two rigid edges fit when shut. Read the poses with `gauges/face/blink_strain.py`.
+On build T1's eye: the plates stay unstrained, the upper soft part goes slack by up to 31 % (9.83 to 6.79 mm), the
+join bends 72 degrees and the shut edges misfit by 1.4 mm.
+`--slide [lams=...] [horner=1] [drop=1.0]` frees each plate to turn all three ways: the edge's middle is driven
+(the lower drops 1 mm as the upper reaches it, Doane 1980), and the rest costs lam * (outer end's travel)^2 + (soft
+part's change)^2. Both corners are still in a blink (lid speed zero at each canthus, Fatt and Weissman 1992), so lam
+is large: the upper lid then comes down 9.9 mm and 1.1 mm toward the nose (down and medial, Evinger 1984) and its soft
+part shortens 31 %, the work of Horner's muscle. A pure slide (lam 0) moves the outer corner 7.5 mm and fails.
+`horner=1` shortens the lower soft part by the same share (one muscle round both canaliculi): the lower lid then
+slides 2.0 mm toward the nose, as Doane saw, but its outer end gives 2.2 mm, so the short lower plate must flex there.
+
+### The elastic blink, in Rust: `face/blink_rs` (EXPERIMENTAL)
+
+    cargo build --release --manifest-path tools/solvers/face/blink_rs/Cargo.toml
+    tools/solvers/face/blink_rs/target/release/blink_elastic TURN.json OUT.json [steps=8] [drop=1.0] [quick=1] [cache=DIR]
+    python3 tools/gauges/face/blink_strain.py OUT.json OUT.png
+
+The lids' tarsal plates as spring shells (stretch, shear and bending struts; E 1.73 MPa, Flinders; 1 mm thick) sliding
+on the ball, the outer end on the lateral canthal tendon (a spring), the inner end on a tension-only soft band, the
+upper margin's middle drawn down to the lower's and the margins sealed at shut, each lower station on the upper margin
+straight across it. TURN.json is `blink_turn.py`'s poses: its open pose is the rest shape. Writes poses in the same
+shape, so `blink_strain.py` gauges them. Stages: one per pose, cached; quick=1 solves open, half and shut. Rust takes
+7 s for 9 poses (the Python reference, `face/blink_elastic.py`, 40 s); the two agree to 0.0001 mm. Finding: no strain
+until 88 % shut, then 35 % of the upper plate and 22 % of the lower over 3 % at the seal (stretch up to 21 %, past the
+tarsus's 15.8 % extensibility), because one point drives the closure and the outer half is still 1.7 mm open at 88 %.
+
+`rest=1 [wopen=1]` first solves the plates' unloaded shape: the open eye is held by the levator (a third nerve palsy
+drops the lid fully, StatPearls), so it is a loaded pose, not the rest. Unknowns: the rest shape R on the ball and the
+shut pose S; minimised: the plates' energy in the measured open eye against R (weight wopen) plus in S against R, with
+the shut constraints on S and each margin segment's rest length no longer than in either pose (a healthy lid is held to
+the globe by horizontal tension: pinch test under 6 mm, snap-back under 2 s, EyeWiki). Writes OUT.json.rest.json and
+runs the blink against it; gauge with `blink_strain.py ... --rest OUT.json.rest.json`. Found: plate share over 3 %,
+upper / lower, is 12.5 / 13.3 % in the open eye and 9.5 / 12.7 % at shut (against the open eye as rest: 0 and 35 / 22 %).
+With rest=1 the blink is driven by the muscles: at the open pose the levator holds the front of the tarsus's lower
+part and its top border, and the lower lid's retractors its bottom border ("inferiorly on the anterior surface of the
+upper tarsal plate", Mueller's muscle on its top, StatPearls); they let go once the blink starts (Evinger 1991). The
+orbicularis pulls each upper margin station softly toward the lower lid's line, the outer end leading by `lead` (0.2,
+INFERRED; lids close lateral to medial, Doane 1980), and the middle's height sets the pace. Each pose starts from the
+one before. Result (Warden T1): open 2 % / 0 % of the plates over 3 %, shut 18 % / 2 %, at most 34 % mid-blink; the
+largest stretch anywhere 10 % (the tarsus extends 15.8 %); the lids stay on the ball within 0.002 mm, the outer
+corner moves at most 0.37 mm, the seal closes to 0.004 mm. The lower margin sits at zero tension, not positive.
+
+### The lid's skin in a blink, in Rust: `face/blink_rs` `lid_skin` (EXPERIMENTAL)
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json [--lashes LASHES.npz] --skin [--full]
+
+The face's mesh round the eye as an elastic membrane (shear modulus 2.32 kPa, Weickenmeier et al. 2015, so E 7 kPa;
+0.5 mm thick): skin within 3 mm of a tarsal plate is held to it, skin 9 mm past the plates or 21 mm from the ball's
+centre is held still, the rest is solved per pose (L-BFGS, cached), never nearer the ball than in the open eye. About
+15 s a pose, 8,000 points. Finding on the Warden: from the top of the upper plate to the fixed skin above is 9.9 mm open
+and 19.3 mm shut, so the skin must stretch to twice its length (up to 397 % on single edges): her lid has no spare
+skin. A real upper lid keeps that skin folded above a crease 8 to 11 mm over the margin; hers has its crease at 3 mm and
+a taut sheet from there to the brow. The fix is in the Face Creator's lid, not in the solver (rejection 786).
+
+With the folded lid (`eye_region.py pocket=1`, 2026-12-19) only the pretarsal skin up to the crease is held to the plate
+and the fold's underside and roll are free: at shut the 90th percentile stretch of the free skin fell from 94 % to 11 %
+(edges over 50 %: 14.6 % to 0.6 %; the remaining peaks of 300 % sit on single edges where the pin boundary is jagged).
+About 32 s a pose with 13,500 points. Still wrong (rejection 787): the fold's edge stays rolled while the lid shuts,
+because the bending is a strut across each pair of triangles at about 0.13 of the membrane's stiffness, which holds a 1 mm
+curl like a hoop. `bend=hinge` (EXPERIMENTAL) puts in the discrete-shell bending of real 0.5 mm skin (Grinspun 2003,
+D = E h^3 / 12; gradient from Bridson 2003, checked against finite differences) with a 0.1 mm step cap, but its L-BFGS
+stalls after about 100 steps from the second pose, so it is off by default.
+
+### The lids as circles through both corners: `face/lid_pencil.py` (EXPERIMENTAL)
+
+Each lid's wet line on the Warden lies close to one plane through both canthi (upper within 1.26 mm, lower within
+1.05 mm, the lower's plane 0.26 mm from the ball's centre: nearly a great circle). Every circle on the ball through
+both corners belongs to the planes turning about the chord between them, so a blink is that plane turning (67.5 degrees
+on her, from the open upper lid's plane to the lower lid's): fastest mid-lid, still at the corners (Doane 1980). The
+margin keeps its length by sliding toward the nose, the lateral end held (the upper lid moves "downward and
+medially", same source). `Pencil` gives (alpha, s, rho) coordinates and back (round trip 3e-14 mm); `carry` moves the
+lid band (wet line to crease) with the margin at constant width. Measured at shut: across the rows 0 %, along them +1 %
+at the margin and -12 % (median) at the crease, inside the tarsus's 15.8 % extensibility (Flinders). Keeping every
+row's length instead shears the band (across rows 7 % median, 79 % p90), so the band keeps its width.
+
+`blink_render.py POSES.json OUT --face GEO.json --pencil [--lashes NPZ] [--full]` drives the blink from it: the face's own
+band (fornix to crease, every column) held to the pencil's motion, the turn fading in over 3 mm at the lateral corner
+and over the 6.25 mm lacrimal part at the medial (`LATERAL_HOLD`, `MEDIAL_HOLD`; without them the lacrimal margin, off
+the ball, swung 12 times its spacing), the lashes carried with the margin, the fold and the skin round it solved by
+`lid_skin`. POSES.json gives only the closures and the ball. At shut on the Warden: the lids meet within 0.28 mm
+(median), the margin stretches 1 % (median), the free skin 2.9 % at the 90th percentile (11 % glued to blink_elastic's
+plates, 94 % before the fold). Left: the fold's top edge still stands as a lip over the turned band, and the hidden
+lining tears at the inner corner (rows 0 and 1, columns 90 to 94).
+
+The fold on the pencil (`lid_pencil.roll`, `PENCIL_ROLL = 1`, on by default with `--pencil`): each column's skin past
+the crease is a rolling diaphragm between the moving band and the still fold (underside, roll and front held by the
+septum and the brow). The skin just past the crease passes round it onto the band, which grows on the ball beyond the
+carried crease; the amount e is found where the grown band's end meets the still underside at the same arc length
+(one bisection a column, about half the crease's travel, the rolling diaphragm's rule). Measured first on the Warden:
+the crease travels up to 10.8 mm at shut, the pocket is 5.7 to 7.7 mm deep across the lid, so it holds in 94 of 95
+columns. Rolled in 86 columns (pocket at least `ROLL_DEPTH` 2.5 mm deep): e 4.55 mm median, 6.12 most, short nowhere.
+At shut the free skin's stretch is 0.2 % at the 90th percentile (2.0 % with the fold left to the solve), and the lip is
+gone: the lid is one smooth dome with the crease as a groove round its top (rejection 792). Left: a notch where the
+groove meets the medial corner, the inner-corner lining, and the share of free edges over 50 % rose from 1.0 to 2.0 %
+(at the corners, where rolled columns meet the solved ones).
+
+Round 2 (rejection 793, John: "why is it a triangle"): with the loop at the crease the groove rose to 15.6 mm above the
+shut lashes mid-lid and 9.5 at the corners. The crease is bound to the levator (PMC4536062) and is marked 8 to 10 mm
+above the lashes (AAO), so `roll` now rolls the fold's edge instead: the underside rides with the crease, the front is
+held at the brow (EyeWiki: at least 20 mm of skin between margin and brow), the loop goes down at half the crease's
+speed. The crease then stays at its open height above the lashes in every column, but the underside runs short in 19
+columns by up to 2.3 mm, and the render tears: a sawtooth along the groove and the fold standing up to 3 mm off the lid
+in the side cut. Cause: each column is placed alone, the underside in the band's turning frame and the loop moved down
+the lid in the world's frame; at shut the lid has turned 67 degrees, so the two frames disagree and neighbouring
+columns disagree where e changes fast. Stopped here (the stopping rule: this round is worse in the render).
+
+Round 3 on: the rolled fold is only the skin solve's starting shape (`PENCIL_ROLL = 2`, lid_skin's per-pose `guess_i`,
+`guess_x`). The crease then sits level, but ragged with holes: the solve has no skin-on-skin contact and the fold
+passed up to 1.6 mm through the lid. Contact (`contact`, `contact_on`, GAP 0.2 mm, stiffened over 8 rounds) stopped
+that (0.18 mm at most) but brought vertical wrinkles and an 11 min solve (`PENCIL_CONTACT`, off by default). The
+wrinkles and John's tent fold are one thing: at shut the rows by the crease shorten up to 9.4 % along the lid (each row
+is a parallel of the lash line; open the lash line is an arched small circle, shut it lies nearly on a great circle, and
+the parallels of a great circle are shorter), and a skin with its open shape as rest must buckle to shorten. Real skin
+is pre-stretched in the body: cut out it shrinks 9 % along its tension lines and 5 % across (Ridge and Wright, via
+Destrade et al.), and on the lid the lines run along it. `SKIN_SLACK = 1` gives lid_skin each grid point's direction
+along the lid (`lid_dir`), and a strut may shorten by 9 % along it, 5 % across, for nothing (tension field theory,
+Stein and Hedgepeth 1961). With it, at shut: the holes and wrinkles are gone, the crease is a soft roll at its open
+height above the lashes, free skin p90 stretch 0.6 %. Left: the inner corner (the band rides the margin's frame and
+swings up to 4 mm there) and 1.4 mm of fold still through the lid in places.
+
+The inner corner. The 4 mm swing was a projection: the margin there moves down and back, as it should. Two real faults:
+each lash took its points' own nearest columns and kinked (now carried whole by its root's column), and the lacrimal
+part of the upper margin (canthus to punctum, `MEDIAL_HOLD`, no tarsus, off the ball) was thrown about by the turn,
++41 % and -55 % between neighbours, and back into the head, a wall of skin at the corner. `LACRIMAL_RULE = 1` lays it
+evenly from the canthus to the punctum, onto its lower partner by `PUNCTA_MEET` (0.5, Doane: the lids meet from the
+puncta medially at about half closure), and takes the margin's nasal slide (34.2 to 31.7 mm) there as shortening, 40 %
+at shut: the lacrimal orbicularis draws the lids' lacrimal ends toward the nose and presses them on the ball (Gray's),
+the pretarsal orbicularis squeezes the puncta and canaliculi shut (AAO) (the amount INFERRED, not measured). The wall
+softened; free edges over 50 % at shut 0.97 to 0.70 %. Left: small bumps along the crease's inner half, where the fold
+still passes up to 1.4 mm through the lid (contact off), and the band's rows by the crease shorten 10 to 11 % mid-lid,
+past the 9 % slack.
+
+### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
+
+The fold of a face built with `eye_region.py pocket=1` moved in closed form, per slice of the lid: the pretarsal skin
+rides the plate (PMC4536062: skin, orbicularis and tarsus lift as one unit up to the crease), skin keeps its length
+(Bergou 2006), the fold rolls without slipping like a rolling diaphragm (the loop keeps its shape and moves at about half
+the crease's speed), and the skin above it stays put. Every point keeps its arc length from the crease. About 10 ms a
+pose for 180 slices, exact at the open pose, nothing to cache; the fold's points are then held there and the skin
+round them solved by `lid_skin`. Not usable yet (rejection 789): the blink's plates are not a rigid turn, so slices roll
+by different amounts and tear the ring between them. `lid_skin` also takes `bend=hinge` (discrete shells, stalls),
+`bend=quad` (Bergou's quadratic bending with a flat rest: unrolls the fold even in the open eye) and `sub=N`.
+
+### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
+
+    python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]
+
+A root field on the lid margin's front edge (no lashes medial of the punctum, a ramp past it and to the outer corner,
+lashes in depth across the anterior lamella), each lash a circular-arc rod leaving the margin straight out of the eye,
+lifted away from the opening and curled, fanned toward the temple, with per-lash variation, lifted further where it
+would come within 0.3 mm of the eye. Counts and lengths are measured (upper 140, 8 mm at the middle; lower 78, 5.5 mm);
+lift, curl, fan and the ramps are GUESSED (Na et al. 2006 found lift and curl larger in Caucasian women but give no
+value). Stages cached (scene, grow, one clay render per view); quick mode draws the front and the 3/4 (8 s, then
+instant). Writes lashes.npz and lashes.json with every setting's tag. Gauge: `gauges/face/lash_gauge.py`.
+
+`curled=1` grows the lash artists' curled set as a function of the eye's shape (`eye_map`): roundness (fissure height
+over width), set (intercanthal distance over width) and tilt move the longest lash (INFERRED shifts from the guides'
+words), the guides' length map (0.60, 0.80, 1, 0.84, 0.76 of the peak at the inner corner, inner iris edge, peak, outer
+iris edge, outer corner) sets each length, and each curl is solved so the tip points `tipAim` degrees up, in the J to L
+range (15 to 90 degrees). Every lash, natural or curled, then takes the nearest pose (less curl, or the lift moved) that
+clears the eyeball by `clear` and the skin's real surface (signed distance to its triangles, past `rootZone` from the
+root) by `skinClear`. The scene keeps only points that a face uses: the geo file also holds 5,821 faceless points, a
+sheet 3 to 9 mm in front of the lash line, that once read as skin. On the Warden's T1 eye the skin above a 3 mm crease
+runs forward to a brow 10 mm ahead and is the ceiling: 88 of 140 natural upper lashes went through it before the
+surface test, 0 after; grow takes about 40 s.
+
+## Faces: the traced eye
+
+### The eye as optics, ray traced: `face/eye_trace.py`
+
+**What it is for.** Finding what a real catchlight is before any change to the creator's eye: the bare eyeball traced as
+optics (tear film, clear cornea, aqueous, recessed iris, soft limbus, the key's light refracted onto the iris), beside
+the creator's opaque painted shell under the same light and exposure.
+
+**In and out.** No input files: the eye's numbers are in `EYE` (each with its source), the creator's shell in
+`CURRENT`, the lights in `LIGHTS`. Out: `catchlight-compare.png` (front, three-quarter, side; two lights),
+`catchlight-closeup.png`, `iris-caustic.png`, `cornea-section.png` (the contour sheet, with rays), `eye_trace.json`.
+
+**Run.** `python3 tools/solvers/face/eye_trace.py OUT [--cache DIR] [--quick] [--lids]`. Stages cached on their own
+inputs: the iris texture (22 s), the caustic per light (6 s), each view (3 to 8 s). First run 84 s, a second run 1 s.
+`--quick` draws the front view only. `--lids` adds the eye in its lids (below): the caustic behind the lids 30 s per
+light, each lid view 30 to 47 s, 2 min 47 s in all the first time.
+
+**Trouble looks like.** `paraxial.back_focus_traced_mm` off the thick-lens value; the catchlight's centre off
+`mirror_centre_mm` by more than a pixel or two; `share_of_entering_flux_on_iris_plane` under 0.9.
+
+**Use it when.** Any change to the eye's highlight, cornea, limbus, iris depth or tear film.
+
+**Grounded in.** Nishino and Nayar 2006 (cornea as a mirror, its ellipsoid); Escudero-Sanz and Navarro 1999 (radii,
+thickness, indices); Berard et al. 2014 (the limbus, measured indices). Full table: `docs/face/eye-catchlight-study.md`.
+
+### Eyelids on the ball: `face/eye_lids.py`
+
+**What it is for.** The lids for the traced eye, solved in 3D. The bed is the ball (with its cornea) and, past it, the
+tight surface from the ball to each corner (the cone of the corner's tangents, so the bed is convex). Each margin is
+the bed cut by a plane through the two corners, its tilt solved so the margin passes MRD1 over (MRD2 under) the pupil:
+the upper an upward arc, the lower a downward one, both wrapping back round the ball. The lid is a solid standing off
+the bed along the ball's normal (margin 2 mm, rounded lip, crease at 8 mm).
+
+**In and out.** `Lids(EYE, geometry(EYE))`; `march(o, d, tmax)` for rays, `solid(p)`, `margin_points(top)`. As a
+script: `python3 tools/solvers/face/eye_lids.py OUT` writes `lids.json` (the gauges) and `lid-sections.png` (front,
+from above, a vertical cut through the pupil, a level cut along the corner line). Under a second.
+
+**Trouble looks like.** `upper_bends_down_share` or `lower_bends_up_share` under 0.95 (a wrong-way bend: the bed has a
+valley, as the first two beds did); a plateau in the from-above panel; a margin wall that is not square to the ball.
+
+**Use it when.** Anything about the lids in the traced eye: shadow on the ball, lids in the catchlight, the corners.
+
+**Grounded in.** Norms in `docs/faces/eye-shape.md` section 2 (fissure, MRD1, MRD2, corner tilt, margin, crease); the
+outer corner's depth from `docs/face/eye-socket-seating.md`. PROVISIONAL numbers are marked in `LID`.
+
+### The iris's shading as an eclipse: `face/iris_eclipse.py`
+
+**What it is for.** The shadow of the upper lid and lashes on the iris, solved as an eclipse: a light of finite size
+(a disc with limb darkening) and the occluders make a 3D field of umbra, penumbra and antumbra, and the iris's shading
+is that field sampled on the iris through the cornea. V(p) is the share of the light's disc a point sees. Solved with no
+noise: the disc is cut into K stratified directions, and each direction's regular beam of rays is traced through the
+lids (`eye_lids.py`), 2250 lash segments (`build_lashes`, exact capsule tests binned in the beam's plane) and the
+cornea (`eye_trace.py`) to the iris. The cornea's focusing (E) is kept apart from the shadow (V = lit / all).
+
+**In and out.** No input files: lights in `SOURCES`, lashes in `LASH`, each number with its source. Out:
+`eclipse-field-cuts.png` (the field in 3D, sagittal cuts, the contour sheet), `eclipse-iris-maps.png` (V on the iris,
+lid alone and with lashes), `eclipse-profiles.png` (V up the pupil column against the creator's ramp and the reference
+photo), `eclipse-sky.png` (the light's disc as three iris points see it: the eclipse itself), `eclipse-views.png`
+(clay, the traced eye lit by the field, with the creator's ramp as the before), `iris_eclipse.json` (the fits).
+
+**Run.** `python3 tools/solvers/face/iris_eclipse.py OUT [--cache DIR] [--quick]`. Stages: lashes (0 s), the beams per
+light (point 3 s, sun 50 s, lamp 127 s, softbox 262 s), the fits (2 s), each view (16 to 22 s). First run 11 min 17 s,
+a second run (sheets only) about 4 min (the sky sheet is not cached). `--quick` runs the softbox and the sun.
+
+**Trouble looks like.** The point light's V not a step at the lid's edge (a beam or bin fault); `rms` of a column's fit
+over 0.07; the 3D cuts' shadow not starting at the lid's tip; speckle in V (the beams' lattice against the bins: the
+sheets pool 3 x 3 bins).
+
+**Use it when.** Anything about the light on the iris under the lids: the lid's shadow band, lash shadows, how the
+band changes with the light's size; and before giving the creator's iris a lid shadow.
+
+**Grounded in.** Meeus 1989 (eclipse geometry); Fernando 2005, Percentage-Closer Soft Shadows (the same similar
+triangles); the linear limb-darkening law (Wikipedia, Limb darkening); lashes: Na et al. 2006, Patel et al.
+(StatPearls), Thibaut et al. 2009, Amador et al. 2015. Study: `docs/face/iris-eclipse-study.md`.
+
+### Iris generator: `face/iris_gen.py`
+
+**What it is for.** Making a lit iris from a few numbers, without the eye built: the albedo of `blender/face/iris_tex.py`
+(seeded noise) times (the cornea's gain x the eclipse V x the lash band + the room's fill). Closed form for a light of a
+few degrees (the lid's solved shadow line, the penumbra's half-width a x W(x), the eclipse law F_u, the lash band's
+mean transmittance and streaks); table form for any size (the solved V blended over the log of the light's size).
+
+**In and out.** `--beams DIR` builds `iris_v_table.npz` once from `iris_eclipse.py`'s cache (V per light, the lid
+alone, the cornea's gain, the shadow line every 0.25 mm, the streaks' direction from the sun's solve); after that
+`--table FILE` is enough. `--params FILE.json` overrides `PARAMS` (`"tex": {"seed": 3}` for another iris). Out:
+`iris-gen.png` (solved, generated, difference per light; the painted ramp; 10 degrees from table and closed form),
+`iris_gen.json` (rms against the solve), `iris-gen-lamp.npz` (albedo, V, E for a shader). 16 s.
+
+**Trouble looks like.** `closed_rms` over 0.1 for a compact light (the sun's 0.12 is the streaks' random places: its
+mean V agrees to 0.005); the closed and table forms apart by more than 0.1 at a size between solves.
+
+**Grounded in.** `docs/face/iris-eclipse-study.md`, sections 5 and 9.
+
+### Crypts as small eclipses: `face/crypt_eclipse.py` (EXPERIMENTAL depths)
+
+**What it is for.** Testing whether a crypt's walls eclipsing the key (a horizon-map shadow on the iris texture's crypt
+layer, Max 1988) are worth adding to the iris. Answer from the first run: no (see the study, section 7).
+
+**Run.** `python3 tools/solvers/face/crypt_eclipse.py OUT --cache DIR` with `iris_eclipse.py`'s cache. 4 to 5 min.
+
+
+### iris_colour (face)
+`tools/solvers/face/iris_colour.py`: the iris's albedo from separate pigment populations (eumelanin patches, pheomelanin ring and flecks, bare stroma) over the layered ILIT model, built on iris_tex's layers. Presets blue, grey, green, hazel, amber, brown, dark. `iris_eclipse.py --colour hazel` renders it in the eye. Sources and numbers: docs/face/iris-eclipse-study.md sections 10 to 14.
+### The traced eye in the creator's face: `face/eye_face.py`
+
+**What it is for.** The Face Creator's own skin round one eye as a signed distance grid in the eye's frame (mm, the
+eyeball's centre at the origin, the nose on +x), with `eye_lids.Lids`'s calls, so `eye_trace.py --face GEO.json` stands
+the traced eye in the real face. `Face.gauges` measures the creator's opening from the eyeball's centre (width, heights,
+corner tilt, how far the lid edge stands off the eye). `Corner` (`--corner`) sets the inner corner's contents into the head's own pocket (floor across the slit beside the
+eyeball, caruncle sized to the pocket, the plica's edge), adding material only. `Loft` (EXPERIMENTAL, `--loft`, built on
+the plain Warden and not to be used on the accepted head) rebuilds the lid edge through measured landmarks and draws the
+creator's skin in to meet it. Trace the accepted head (the one the latest face retrospective names, for example
+`/mnt/project-files/eye-seating/bake/mould_geo_final.json`), not the page's plain dump.
+
+**Run.** `node tools/face-creator/dump-geo.cjs tools/face-creator/face-creator.html DIR Warden`, then
+`python3 tools/solvers/face/eye_face.py DIR/geo.json OUT [--loft]` (gauges and section cuts) or
+`python3 tools/solvers/face/eye_trace.py OUT --face DIR/geo.json [--loft] [--quick]`. Needs scipy. Stages cached: frame,
+grid (33 s at 0.15 mm), opening (90 s), loft maps (15 s), loft grid (18 s); a view 7 to 11 s.
+
+**Trouble looks like.** Shards or fins by the brow and nose wall: the loft cut or moved skin along rays from the centre
+where the face overhangs them (see docs/face/eye-catchlight-study.md, round 3). A red wedge inside the eyeball in the
+section sheet is the head's inside behind the lids' free edge, not a fault.
+
+**Grounded in.** PMC10371930 (opening width and heights, women); Ericson, Real-Time Collision Detection 5.1.5 (point to
+triangle); Messiha 2017 (puncta); Valencia 2019 (caruncle); Wikipedia, Tarsal plate (10 and 5 mm). PROVISIONAL: the
+corner angles, hold and blend widths, the bed's reach.
+

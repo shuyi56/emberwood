@@ -54,6 +54,7 @@ TENDON_DEG = 10.0      # degrees round the ring either side of the inner corner 
 IRIS_R = 5.85      # mm, the painted iris's radius (eye_region: 133.5 px = 5.85 mm): the tear trough ligament ends at the medial pupil line
 LIG_NOSE = 10.0      # stiffness of the nose side's attachment (E: the same as the other contacts; no stiffness is measured)
 LIG_ROWS = 1.5       # rows (about 1.2 mm) over which a ligament's hold spreads either side of the rim (E)
+PLATE_K, PLATE_K0, SHEET_K = 8.0, 0.3, 1.0      # (E) how stiffly the lid plate (at mid-lid; times eye_region's tip, 0 at the corners) and the conjunctiva's sheet are drawn to where they were laid, against 10 for a ligament and 30 for a contact. No stiffness is measured
 ROW_STEP = 0.8        # mm, the moulding's row spacing between the crease and the rim (the face's rows outside are about 1 mm)
 
 
@@ -115,7 +116,21 @@ def stages(a):
     free0 = [Kc + ch * ((i + 1) / (NF + 1)) for i in range(NF)]
     G = np.concatenate([G0, np.stack(free0, 0), RIM0[None], np.stack(outer, 0)], 0); nR = len(G)
     fixed = np.zeros((nR, NTH), bool); fixed[:Kr + 1] = True; fixed[nR - 2:] = True
+    soft = a.get('soft'); nS = nM = 0
+    if soft:
+        # COUPLED (John 2026-12-18: "the shell you used was not coupled"): the lid plate and the conjunctiva's sheet are the
+        # same skin as the rest and are solved with it. Held: the sheet's two innermost rows (under the ball's surface)
+        # and the margin's rows (the wet line to the lash line, the tarsal plate's stiff edge). Free: the sheet between
+        # them and the plate from the lash line to the crease, each drawn to where it was laid (the plate stiffly at
+        # mid-lid, where the tarsus is, and hardly at the corners, where the canthal tendons take over) and resting on
+        # the eyeball and the lacus as contacts
+        nS, nM = soft['n_sleeve'], soft['n_margin']; fixed[2:nS] = False; fixed[nS + nM:Kr + 1] = False
+    pk_ = a.get('pocket')
+    if pk_ is not None: fixed[:len(pk_)] |= pk_      # (eye_region pocket=1: the fold's laid skin, from the plate's top through the pocket to the fold's front, held where it was laid)
     tens = (0.6 / pr.get('bendLen', a['BEND_LEN'])) ** 2
+    rest = None
+    if soft and pr.get('sheetRest', 0) > 0:      # (EXPERIMENTAL: the lining keeps the length it was laid with, lid_shell.relax_soft rest; the plica's slack, about 2 mm (Duane's Foundations v1 ch29), is in that length)
+        rest = np.zeros((G.shape[0] - 1, G.shape[1])); rest[:nS] = np.linalg.norm(G[1:nS + 1] - G[:nS], axis=2)
 
     def one_sided(Pq, K, KT, centre, need, k, mask=None):
         d_ = Pq - centre; n_ = np.maximum(np.linalg.norm(d_, axis=1), 1e-9); lo = n_ < need + 0.02
@@ -124,7 +139,15 @@ def stages(a):
 
     def masses(Pq, rw, cl):
         K = np.zeros(len(Pq)); KT = np.zeros((len(Pq), 3)); d_ = Pq - c; n_ = np.linalg.norm(d_, axis=1)
-        one_sided(Pq, K, KT, c, r + tL + a['bump'](np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))), 30.0)      # (the eyeball and cornea under the lid's thickness)
+        bm = a['bump_v'](d_) if a.get('bump_v') else a['bump'](np.degrees(np.arccos(np.clip(d_[:, 2] / n_, -1, 1)))); skin = rw > Kr if soft else None      # (the cornea's bulge by direction: eye_region)
+        one_sided(Pq, K, KT, c, r + tL + bm, 30.0, skin)      # (the eyeball and cornea under the lid's thickness)
+        if soft:
+            pl = (rw >= nS + nM) & (rw <= Kr); sv = rw < nS
+            one_sided(Pq, K, KT, c, r + bm + soft['film'], 30.0, pl)      # (the plate rests on the eyeball across the tear film)
+            one_sided(Pq, K, KT, c, r + bm - soft['tuck'] - 0.02, 30.0, sv)      # (the sheet dips under the ball's surface no further than its tuck)
+            cr = soft.get('car') or dict(c=[0, 0, -1e6], e=[1, 0, 0], v=[0, 1, 0], ax=[1e-3, 1e-3, 1e-3]); qc = Pq - np.array(cr['c']); qs = np.stack([qc @ np.array(cr['e']) / cr['ax'][0], qc @ np.array(cr['v']) / cr['ax'][1], qc[:, 2] / cr['ax'][2]], 1); sn = np.maximum(np.linalg.norm(qs, axis=1), 1e-9)
+            lo = sv & (sn < 1.0) & (rw >= 2); K[lo] += 30.0; KT[lo] += 30.0 * (np.array(cr['c']) + qc / sn[:, None])[lo]      # (the caruncle: a mass in the lacus the sheet lies over)
+            ks = np.where(pl, PLATE_K * a['tip'][cl] + PLATE_K0, 0.0) + np.where(sv, SHEET_K, 0.0); K += ks; KT += ks[:, None] * G[np.clip(rw, 0, nR - 1), cl]      # (drawn to where each was laid)
         one_sided(Pq, K, KT, Mrim[cl], Trim[cl], 10.0)      # (the tissue over the bony rim)
         tq = ((Pq - Kc[cl]) * ch[cl]).sum(1) / Lch[cl] ** 2
         one_sided(Pq, K, KT, Cp[cl], Rp[cl], 10.0, (pad[cl] > 0.05) & (tq > 0) & (tq < 1))      # (the fat under the brow, from the crease to the rim)
@@ -132,7 +155,8 @@ def stages(a):
         zf = ZF[k0, cl] * (1 - (kq - k0)) + ZF[np.minimum(k0 + 1, NB), cl] * (kq - k0)
         lo = out & (Pq[:, 2] < zf + 0.02); T_ = Pq.copy(); T_[:, 2] = zf; kf = np.where(lo, 10.0, 10.0 * nb[cl] * out)      # (the face outside the rim: brow ridge, nose wall, cheek, temple; on the nose's wall it holds both ways, graded by nb: a switch at one column left an edge at each end of the tied side)
         K += kf; KT += kf[:, None] * T_
-        lo = Pq[:, 2] < zfloor[cl] + 0.02; T_ = Pq.copy(); T_[:, 2] = zfloor[cl]; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
+        zfl = np.where(rw < nS, soft['zlacus'][cl], zfloor[cl]) if soft else zfloor[cl]
+        lo = Pq[:, 2] < zfl + 0.02; T_ = Pq.copy(); T_[:, 2] = zfl; K[lo] += 30.0; KT[lo] += 30.0 * T_[lo]      # (the inner corner's seat)
         sh = (rw > Kr) & (rw < NI) & (ridge[cl] > 0)
         if sh.any():
             rq = np.hypot(d_[:, 0], d_[:, 1]); qi = np.clip(rq / rgr[-1] * (len(rgr) - 1), 0, len(rgr) - 1 - 1e-6); q0 = qi.astype(int)
@@ -147,12 +171,12 @@ def stages(a):
         T_ = Pq.copy(); T_[:, 2] = RIM0[cl, 2]
         K += kn; KT += kn[:, None] * T_      # (the nose side's attachment: the skin over the anterior lacrimal crest held at bone plus tissue, see nb)
         return K, KT
-    base = [a['key'], pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
+    base = [a['key'], bool(soft), nS, nM, (soft or {}).get('car'), pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
     # MOULDING
-    kM = _key('mould', base, G0, pad, ridge, zold)
-    GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=Kr, tension=tens, iters=300, damp=0.35))
+    kM = _key('mould', base, G0, pad, ridge, zold, pk_ if pk_ is not None else 0)
+    GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=None if soft else Kr, tension=tens, rest=rest, iters=300, damp=0.35))
     # CARVING: the crease's rows pulled into the moulded surface (toward the eyeball's centre) and the sheet re-settled
-    depth, rows = pr.get('carveDepth', CARVE_DEPTH), int(pr.get('carveRows', CARVE_ROWS)); tgt = {}
+    depth, rows = pr.get('carveDepth', 0.0 if pk_ is not None else CARVE_DEPTH), int(pr.get('carveRows', CARVE_ROWS)); tgt = {}      # (with the pocket the crease is the pocket's own turn, hidden under the fold: no groove is cut above it)
     for j in range(1, rows + 1):
         q = GM[Kr + j]; d_ = q - c; tgt[Kr + j] = q - d_ / np.linalg.norm(d_, axis=1)[:, None] * (depth * (1 - (j - 1) / rows))
 
@@ -162,7 +186,10 @@ def stages(a):
             m = rw == j_; k = 10.0 * a['tip'][cl] * m; K += k; KT += k[:, None] * T[cl]
         return K, KT
     kC = _key('carve', kM, depth, rows)
-    GC, iC = _cached(a['cache'], 'carve', kC, lambda: lid_shell.relax_soft(GM, fixed, carved, hinge=Kr, tension=tens, iters=120, damp=0.35))
+    GC, iC = _cached(a['cache'], 'carve', kC, lambda: lid_shell.relax_soft(GM, fixed, carved, hinge=None if soft else Kr, tension=tens, rest=rest, iters=120, damp=0.35))
+    if soft:
+        je_ = int(np.argmin(np.where(a['C']['th'] == a['C']['th'], np.abs(((a['C']['th'] - a['C']['a_en'] + 180) % 360) - 180), 0))); ln_ = lambda Q_: float(np.linalg.norm(np.diff(Q_[:nS + 1, je_], axis=0), axis=1).sum())
+        print('lining at the inner corner: laid %.2f mm, after moulding %.2f, after carving %.2f, straight %.2f; tension %.3f' % (ln_(G), ln_(GM), ln_(GC), float(np.linalg.norm(GC[nS, je_] - GC[0, je_])), tens))
     info = dict(masses=dict(fat_pad_max=float(pad.max()), rows_crease_to_rim=NF, rim_row=NI), mould=iM, carve=iC)
     return (GM if pr.get('stage', 4) < 4 else GC), nR, info
 
