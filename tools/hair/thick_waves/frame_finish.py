@@ -118,6 +118,76 @@ def finish(X, sel, ribbon=RIBBON, curl_deg=CURL_DEG, point_mm=POINT_MM):
                    cut_mm_max=round(float(point_mm * rn.max() ** 1.5), 1))
 
 
+# Soft ringlets (John 2026-12-19 "The answer is soft ringlets" ... "Them softly"). A spiral curl is a section twisted
+# base to ends and wrapped round a 1 in iron, all in the same direction, outward to curl away from the face, then shaken
+# out with the fingers to loosen it (Sam Villa, "6 different ways to curl your hair": spiral curls). So each frame lock
+# side is split into 1 in sections (blonde.SECTION_MM), each section's locks follow one helix round the section's own
+# hanging axis, and the finger shake loosens it with a per-lock spread of radius and phase.
+RING_SECTION_MM = 25.0      # a 1 in section
+RING_R_MM = 12.7            # the 1 in iron's radius (the curl's inner radius as wound)
+RING_PITCH_MM = 103.0       # DRAFT: one turn per wave length of the back (blonde.LAMBDA_MM), so the frame keeps the rhythm
+RING_RAMP_MM = 40.0         # the spiral opens over 40 mm below the jaw (the twist starts at the base, the iron below it)
+RING_SHAKE = (0.25, 0.5)    # DRAFT: finger shake, the radius spread (share) and phase spread (rad) per lock
+RING_KEEP = 0.35            # DRAFT: share of each lock's offset in the section kept (the section's own width)
+
+
+def smooth_axis(C, win):
+    k = max(1, int(win))
+    pad = np.concatenate([np.repeat(C[:1], k, 0), C, np.repeat(C[-1:], k, 0)])
+    ker = np.ones(2 * k + 1) / (2 * k + 1)
+    return np.stack([np.convolve(pad[:, d], ker, 'valid') for d in range(3)], 1)
+
+
+def ringlets(X, sel, seed=3, r_mm=RING_R_MM, pitch_mm=RING_PITCH_MM):
+    rng = np.random.default_rng(seed)
+    X = X.copy()
+    F = X[sel]
+    n, m, _ = F.shape
+    seg = np.median(np.linalg.norm(np.diff(F, axis=1), axis=2))
+    j0 = np.array([int(np.argmax(f[:, 2] < JAW_Z)) for f in F])
+    Pj = np.array([F[i, j0[i]] for i in range(n)])
+    side = np.sign(np.median(F[:, 0, 0]))
+    # 1 in sections: split along the jaw-line spread (its main axis) into equal bands
+    c = Pj.mean(0); u, sv, vt = np.linalg.svd(Pj - c, full_matrices=False)
+    q = (Pj - c) @ vt[0]
+    k = max(1, int(round((q.max() - q.min()) / (RING_SECTION_MM * MM))))
+    edges = np.quantile(q, np.linspace(0, 1, k + 1))
+    lab = np.clip(np.searchsorted(edges, q, side='right') - 1, 0, k - 1)
+    out_dir = np.array([side, 0.0, 0.0]); fwd = np.array([0.0, -1.0, 0.0])
+    G = F.copy()
+    rep = dict(sections=int(k))
+    for c_ in range(k):
+        ids = np.where(lab == c_)[0]
+        T = m - j0[ids].min()
+        A = np.full((T, 3), np.nan)
+        for t in range(T):
+            pts = [F[i, j0[i] + t] for i in ids if j0[i] + t < m]
+            if pts:
+                A[t] = np.mean(pts, 0)
+        A = A[~np.isnan(A[:, 0])]
+        A = smooth_axis(A, pitch_mm * MM / seg)                    # the hanging axis: the S taken out over one pitch
+        ext = A[-1] + np.outer(np.arange(1, 3 * m), [0, 0, -seg])  # the spiral shortens the hang: room below
+        A = np.concatenate([A, ext])
+        sa = arclen(A)
+        ph0 = rng.uniform(0, 2 * np.pi)
+        for i in ids:
+            o = F[i, j0[i]] - A[0]
+            R = r_mm * MM * (1 + RING_SHAKE[0] * rng.uniform(-1, 1))
+            ph = ph0 + RING_SHAKE[1] * rng.uniform(-1, 1)
+            w = np.clip(sa / (RING_RAMP_MM * MM), 0, 1)
+            w = w * w * (3 - 2 * w)
+            phi = ph + side * 2 * np.pi * sa / (pitch_mm * MM)         # wound outward, mirrored per side
+            hel = R * (np.cos(phi)[:, None] * out_dir + np.sin(phi)[:, None] * fwd)
+            path = A + ((1 - w) + w * RING_KEEP)[:, None] * o + w[:, None] * hel
+            L = arclen(F[i, j0[i]:])[-1]
+            tail = resample(path, L)
+            # keep the node count below the jaw: resample the path onto the lock's own nodes
+            G[i, j0[i]:] = resample(np.concatenate([tail]), L)[np.linspace(0, len(tail) - 1, m - j0[i]).astype(int)]
+    X[sel] = G
+    rep['tip_rise_mm'] = round(float(np.median(G[:, -1, 2] - F[:, -1, 2]) / MM), 1)
+    return X, rep
+
+
 def ribbon_width(X, sel, z):
     """p10-p90 spread (mm) of the locks across the ribbon at height z."""
     out = []
@@ -138,6 +208,9 @@ def main():
     ap.add_argument('--ribbon', type=float, default=RIBBON)
     ap.add_argument('--curl', type=float, default=CURL_DEG)
     ap.add_argument('--point', type=float, default=POINT_MM)
+    ap.add_argument('--ringlets', action='store_true')
+    ap.add_argument('--ring-r', type=float, default=RING_R_MM)
+    ap.add_argument('--pitch', type=float, default=RING_PITCH_MM)
     a = ap.parse_args()
     d = dict(np.load(a.settle))
     lock = np.load(a.groom)['lock']
@@ -146,7 +219,10 @@ def main():
     for k in (1, 2):
         sel = lock == k
         before = [ribbon_width(X, sel, JAW_Z - h * MM) for h in (100, 300, 500)]
-        X, r = finish(X, sel, a.ribbon, a.curl, a.point)
+        if a.ringlets:
+            X, r = ringlets(X, sel, r_mm=a.ring_r, pitch_mm=a.pitch)
+        else:
+            X, r = finish(X, sel, a.ribbon, a.curl, a.point)
         r['ribbon_p90_mm_at_100_300_500_below_jaw'] = [before, [ribbon_width(X, sel, JAW_Z - h * MM) for h in (100, 300, 500)]]
         rep[k] = r
     d['X'] = X
