@@ -64,6 +64,20 @@ fn jv(v: &Value) -> V3 {
     v3(v[0].as_f64().unwrap(), v[1].as_f64().unwrap(), v[2].as_f64().unwrap())
 }
 
+/// the base path's second vertex, kept so the gradient-domain partners can reconnect to it
+struct Vertex2 {
+    wi: V3,
+    pdf1: f64,
+    r: f64,
+    kind: V2Kind,
+}
+enum V2Kind {
+    Dead,
+    Sky(V3),
+    Tri { k: u32, p: V3, n: V3, rest: V3 },
+    Fibre { k: u32, tp: f64, h: f64, p: V3, wl: V3, vis: bool, wi2: V3, pdf2: f64, l3: V3 },
+}
+
 enum Hit {
     Tri(u32, f64, f64),
     Seg(u32),
@@ -248,18 +262,22 @@ impl Scene {
         ((a0 + k) as u32 - st, u - k)
     }
 
-    /// light leaving fibre segment i at tpar, offset h, toward wo: (the sun directly, the rest bounced). The shifted
-    /// partners of the gradient-domain denoiser call this at another (strand, s) with the same h, wo and random numbers.
-    fn shade_fibre(&self, i: u32, tpar: f64, h: f64, wo: V3, rng: &mut Rng, max_depth: usize) -> (V3, V3) {
+    /// the fibre frame and BSDF at segment i, tpar, offset h, seen from wo: (axis point, x, y, z, Hair)
+    fn fibre(&self, i: u32, tpar: f64, h: f64, wo: V3) -> (V3, V3, V3, V3, Hair) {
         let ia = self.seg_a[i as usize] as usize;
         let (pa, pb) = (self.cp[ia], self.cp[ia + 1]);
         let x = (pb - pa).norm();
         let z = (wo - x * wo.dot(x)).norm();
         let y = z.cross(x);
         let sig = self.csig[ia] * (1.0 - tpar) + self.csig[ia + 1] * tpar;
-        let hr = Hair::new(h, self.eta, sig, self.beta_m, self.beta_n, self.alpha);
+        (pa + (pb - pa) * tpar, x, y, z, Hair::new(h, self.eta, sig, self.beta_m, self.beta_n, self.alpha))
+    }
+
+    /// light leaving fibre segment i at tpar, offset h, toward wo: (the sun directly, the rest bounced, and the base
+    /// path's second vertex, which the gradient-domain partners reconnect to: Kettunen et al. 2015, sec. 4.2)
+    fn shade_fibre(&self, i: u32, tpar: f64, h: f64, wo: V3, rng: &mut Rng, max_depth: usize) -> (V3, V3, Vertex2) {
+        let (axis, x, y, z, hr) = self.fibre(i, tpar, h, wo);
         let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
-        let axis = pa + (pb - pa) * tpar;
         let wol = loc(wo);
         let omega = 2.0 * PI * (1.0 - self.sun_cos);
         let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
@@ -267,15 +285,138 @@ impl Scene {
         if !self.occluded(axis, wl, Some(i)) {
             direct = hr.f(wol, loc(wl)).mul(self.sun_rad) * omega;
         }
+        let zero = v3(0.0, 0.0, 0.0);
+        let none = Vertex2 { wi: zero, pdf1: 0.0, r: 0.0, kind: V2Kind::Dead };
         let (wil, f, pdf) = hr.sample(wol, [rng.f(), rng.f(), rng.f(), rng.f()]);
         if !(pdf > 0.0) || !pdf.is_finite() {
-            return (direct, v3(0.0, 0.0, 0.0));
+            return (direct, zero, none);
         }
-        let beta = f / pdf;
         let d = (x * wil.x + y * wil.y + z * wil.z).norm();
-        let (li, _) = self.path(axis, d, Some(i), 1, rng, max_depth);
-        let ind = beta.mul(li);
-        if ind.x.is_finite() && ind.y.is_finite() && ind.z.is_finite() { (direct, ind) } else { (direct, v3(0.0, 0.0, 0.0)) }
+        let (kind, r) = match self.intersect(axis, d, Some(i), 1e9, false) {
+            None => (V2Kind::Sky(self.sky(d)), 0.0),
+            Some((t, Hit::Tri(k, u, v))) => {
+                let tri = self.tf[k as usize];
+                let (a, b, c) = (self.tv[tri[0] as usize], self.tv[tri[1] as usize], self.tv[tri[2] as usize]);
+                let mut n = (b - a).cross(c - a).norm();
+                if n.dot(d) > 0.0 {
+                    n = -n;
+                }
+                let alb = self.tc[tri[0] as usize] * (1.0 - u - v) + self.tc[tri[1] as usize] * u + self.tc[tri[2] as usize] * v;
+                let p = axis + d * t + n * 1e-3;
+                let wl2 = cone_dir(self.sun_dir, self.sun_cos, rng);
+                let c2 = n.dot(wl2);
+                let mut rest = zero;
+                if c2 > 0.0 && !self.occluded(p, wl2, None) {
+                    rest += alb.mul(self.sun_rad) * (c2 / PI * omega);
+                }
+                let d2 = cosine_dir(n, rng);
+                let (l3, _) = self.path(p, d2, None, 2, rng, max_depth);
+                rest += alb.mul(l3);
+                (V2Kind::Tri { k, p, n, rest }, t)
+            }
+            Some((_, Hit::Seg(k))) => match self.seg_geom(k, axis, d) {
+                None => (V2Kind::Dead, 0.0),
+                Some((_, q, tp2)) => {
+                    let (ax2, x2, y2, z2, _) = self.fibre(k, tp2, 0.0, -d);
+                    let r2 = self.crad[self.seg_strand[k as usize] as usize];
+                    let h2 = (q.dot(y2) / r2).clamp(-0.999, 0.999);
+                    let hr2 = self.fibre(k, tp2, h2, -d).4;
+                    let loc2 = |v: V3| v3(v.dot(x2), v.dot(y2), v.dot(z2));
+                    let wl2 = cone_dir(self.sun_dir, self.sun_cos, rng);
+                    let vis = !self.occluded(ax2, wl2, Some(k));
+                    let (wil2, _f2, pdf2) = hr2.sample(loc2(-d), [rng.f(), rng.f(), rng.f(), rng.f()]);
+                    if !(pdf2 > 0.0) || !pdf2.is_finite() {
+                        (V2Kind::Fibre { k, tp: tp2, h: h2, p: ax2, wl: wl2, vis, wi2: zero, pdf2: 0.0, l3: zero }, (ax2 - axis).len())
+                    } else {
+                        let wi2 = (x2 * wil2.x + y2 * wil2.y + z2 * wil2.z).norm();
+                        let (l3, _) = self.path(ax2, wi2, Some(k), 2, rng, max_depth);
+                        (V2Kind::Fibre { k, tp: tp2, h: h2, p: ax2, wl: wl2, vis, wi2, pdf2, l3 }, (ax2 - axis).len())
+                    }
+                }
+            },
+        };
+        let v2 = Vertex2 { wi: d, pdf1: pdf, r, kind };
+        let ind = (f / pdf).mul(self.v2_out(&v2.kind, -d));
+        let ind = if ind.x.is_finite() && ind.y.is_finite() && ind.z.is_finite() { ind } else { zero };
+        (direct, ind, v2)
+    }
+
+    /// the light the second vertex sends toward wo2 (its sun term, plus the base path's own continuation)
+    fn v2_out(&self, kind: &V2Kind, wo2: V3) -> V3 {
+        let zero = v3(0.0, 0.0, 0.0);
+        match kind {
+            V2Kind::Dead => zero,
+            V2Kind::Sky(l) => *l,
+            V2Kind::Tri { rest, .. } => *rest,
+            V2Kind::Fibre { k, tp, h, wl, vis, wi2, pdf2, l3, .. } => {
+                let (_, x, y, z, hr) = self.fibre(*k, *tp, *h, wo2);
+                let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
+                let omega = 2.0 * PI * (1.0 - self.sun_cos);
+                let mut o = zero;
+                if *vis {
+                    o += hr.f(loc(wo2), loc(*wl)).mul(self.sun_rad) * omega;
+                }
+                if *pdf2 > 0.0 {
+                    o += (hr.f(loc(wo2), loc(*wi2)) / *pdf2).mul(*l3);
+                }
+                o
+            }
+        }
+    }
+
+    /// the reconnection shift: the bounced light at fibre i, tpar (same h, wo) carried by a path that leaves toward
+    /// the base path's second vertex and then follows the base path unchanged. Returns None where the shift fails
+    /// (the vertex is hidden, behind a surface, or the Jacobian is extreme): that pair is then left out of the solve.
+    fn shift_reconnect(&self, i: u32, tpar: f64, h: f64, wo: V3, v2: &Vertex2) -> Option<V3> {
+        let (axis, x, y, z, hr) = self.fibre(i, tpar, h, wo);
+        let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
+        let wol = loc(wo);
+        let zero = v3(0.0, 0.0, 0.0);
+        let (d, jac) = match &v2.kind {
+            V2Kind::Dead => return Some(zero),
+            V2Kind::Sky(_) => {
+                // an escaping base path: keep its direction (solid-angle Jacobian 1); valid if the sky is open here too
+                if self.occluded(axis, v2.wi, Some(i)) {
+                    return None;
+                }
+                (v2.wi, 1.0)
+            }
+            V2Kind::Tri { k, p, n, .. } => {
+                let e = *p - axis;
+                let r1 = e.len();
+                let d = e / r1;
+                if n.dot(d) >= 0.0 {
+                    return None;
+                }
+                match self.intersect(axis, d, Some(i), 1e9, false) {
+                    Some((_, Hit::Tri(k2, _, _))) if k2 == *k => {}
+                    _ => return None,
+                }
+                // area measure on a surface: G = |cos| / r^2
+                (d, (n.dot(d).abs() / n.dot(v2.wi).abs().max(1e-6)) * (v2.r * v2.r) / (r1 * r1))
+            }
+            V2Kind::Fibre { k, p, .. } => {
+                let e = *p - axis;
+                let r1 = e.len();
+                let d = e / r1;
+                let st2 = self.seg_strand[*k as usize];
+                match self.intersect(axis, d, Some(i), 1e9, false) {
+                    Some((_, Hit::Seg(k2))) if self.seg_strand[k2 as usize] == st2 && (k2 as i64 - *k as i64).abs() <= 1 => {}
+                    _ => return None,
+                }
+                // length measure on a thin cylinder: a ray meets the fibre with probability ~ 2R sin(theta) dl / r^2
+                let ia = self.seg_a[*k as usize] as usize;
+                let t2 = (self.cp[ia + 1] - self.cp[ia]).norm();
+                let sn = |w: V3| w.cross(t2).len().max(1e-6);
+                (d, (sn(d) / sn(v2.wi)) * (v2.r * v2.r) / (r1 * r1))
+            }
+        };
+        if !(0.1..=10.0).contains(&jac) {
+            return None;
+        }
+        let f1 = hr.f(wol, loc(d));
+        let out = (f1 / v2.pdf1).mul(self.v2_out(&v2.kind, -d)) * jac;
+        if out.x.is_finite() && out.y.is_finite() && out.z.is_finite() { Some(out) } else { None }
     }
 
     /// the path's radiance, and when the camera ray hits a fibre: (strand, position along it 0..1, the radiance
@@ -461,26 +602,25 @@ fn main() {
                                     let a0 = sc.cstart[st as usize];
                                     let n = (sc.cstart[st as usize + 1] - a0) as f64;
                                     let sp = ((ia as f64 - a0 as f64) + tpar) / (n - 1.0);
-                                    let r0 = rng.clone();
-                                    let (dl, il) = sc.shade_fibre(si, tpar, hh, wo, &mut rng, depth);
+                                    let (dl, il, v2) = sc.shade_fibre(si, tpar, hh, wo, &mut rng, depth);
                                     acc += dl + il;
                                     dacc += dl;
-                                    // shift along the strand by one node
+                                    // shift along the strand by one node, and to the neighbour strand across the lock
+                                    // (same s): both reconnect to the base path's second vertex
                                     let ds = 1.0 / (n - 1.0);
                                     let (s2, t2) = sc.at(st, (sp + ds).min(1.0));
-                                    let mut r1 = r0.clone();
-                                    let (_, i1) = sc.shade_fibre(s2, t2, hh, wo, &mut r1, depth);
-                                    // shift to the neighbour strand across the lock (same s)
+                                    let a1 = if sp + ds <= 1.0 { sc.shift_reconnect(s2, t2, hh, wo, &v2) } else { None };
                                     let nb = if sc.nbr.is_empty() { u32::MAX } else { sc.nbr[st as usize] };
-                                    let i2 = if nb != u32::MAX {
+                                    let a2 = if nb != u32::MAX {
                                         let (s3, t3) = sc.at(nb, sp);
-                                        let mut r2 = r0.clone();
-                                        sc.shade_fibre(s3, t3, hh, wo, &mut r2, depth).1
+                                        sc.shift_reconnect(s3, t3, hh, wo, &v2)
                                     } else {
-                                        v3(0.0, 0.0, 0.0)
+                                        None
                                     };
+                                    let i1 = a1.unwrap_or(il);
+                                    let i2 = a2.unwrap_or(il);
                                     let px = (j * w + i) as u32;
-                                    let ok: u32 = if sp + ds <= 1.0 { 1 } else { 0 } | if nb != u32::MAX { 2 } else { 0 };
+                                    let ok: u32 = if a1.is_some() { 1 } else { 0 } | if a2.is_some() { 2 } else { 0 };
                                     for v in [px.to_le_bytes(), st.to_le_bytes(), (sp as f32).to_le_bytes(), ok.to_le_bytes()] {
                                         recs.extend_from_slice(&v);
                                     }
