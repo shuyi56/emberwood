@@ -123,8 +123,9 @@ fn main() {
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
-    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
+    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=") || s.starts_with("predict=") || s.starts_with("predpolish=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
     let mut x: Vec<V3> = v0.clone(); let mut out = vec![]; let mut times = vec![];
+    let predict = a.iter().any(|s| s == "predict=1"); let mut hist: Vec<Vec<V3>> = vec![]; let predpolish: usize = a.iter().find_map(|s| s.strip_prefix("predpolish=").and_then(|v| v.parse().ok())).unwrap_or(0);      // (predict=1: from the third pose on, each pose starts from the straight line through the last two solved poses, a secant predictor (Allgower & Georg, Introduction to Numerical Continuation Methods, ch. 2). The blink is one path through closure and the skin moves smoothly along it: measured on the solved poses the predictor lands within 0.05 mm (median) of the answer, the closed-form rolled shape 1.65 mm)
     for (pi, pose) in poses.iter().enumerate() {
         let tg: Vec<V3> = pose["pinned"].as_array().unwrap().iter().map(v3).collect(); let prev: Vec<V3> = pinned.iter().map(|&i| x[i]).collect(); for (k, &i) in pinned.iter().enumerate() { x[i] = tg[k]; }
         key = fnv(key, &(pi as u64).to_le_bytes()); let fc = cache.join(format!("skin_{:016x}.bin", key)); let t0 = Instant::now();
@@ -132,6 +133,7 @@ fn main() {
             if let (Some(gi), Some(gx)) = (pose.get("guess_i").and_then(|v| v.as_array()), pose.get("guess_x").and_then(|v| v.as_array())) {      // (a starting shape for some free points in this pose, from a closed-form model: the solve relaxes it instead of the last pose's shape. blink_render --pencil: the fold rolled by lid_pencil.roll)
                 for (q, gv) in gi.iter().zip(gx.iter()) { let i = q.as_u64().unwrap() as usize; if kind[i] == 0 { x[i] = v3(gv); } }
             }
+            if predict && hist.len() >= 2 { let (p1, p2) = (&hist[hist.len() - 1], &hist[hist.len() - 2]); for &i in free.iter() { for c3 in 0..3 { x[i][c3] = 2.0 * p1[i][c3] - p2[i][c3]; } } }
             let mut z: Vec<V3> = free.iter().map(|&i| x[i]).collect();
             for ss in 1..=nsub {      // (sub=N: the plates' move split into N steps, each solved from the last)
             let mut xs = x.clone(); let tt = ss as f64 / nsub as f64; for (k, &i) in pinned.iter().enumerate() { for c3 in 0..3 { xs[i][c3] = prev[k][c3] + (tg[k][c3] - prev[k][c3]) * tt; } }
@@ -190,7 +192,7 @@ fn main() {
                 let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone() };
                 let (it_, mv) = pd::solve(&mut z, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
                 let mut gtmp = vec![[0.0; 3]; z.len()]; let fe0 = fg(&z, &mut gtmp);
-                let (fe_, it2) = if pdpolish > 0 { lbfgs_capped(&fg, &mut z, 20, pdpolish, f64::INFINITY) } else { (fe0, 0) };      // (the projections find the sheet's broad shape in a few hundred cheap steps; L-BFGS then settles the fine one, which it does fast)
+                let (fe_, it2) = if pdpolish > 0 { lbfgs_capped(&fg, &mut z, 20, if predict && hist.len() >= 2 && predpolish > 0 { predpolish } else { pdpolish }, f64::INFINITY) } else { (fe0, 0) };      // (the projections find the sheet's broad shape in a few hundred cheap steps; L-BFGS then settles the fine one, which it does fast)
                 eprintln!("  energy {:.6e} after {} projective steps (last move {:.1e} mm), {:.6e} after {} L-BFGS steps", fe0, it_, mv, fe_, it2); continue;
             }
             let (fe_, it_) = match fast { Some(rt) => lbfgs_pre(fg, &mut z, 20, 20000 / nr_, &dinv, rt, 25), None => lbfgs_capped(fg, &mut z, 20, 20000 / nr_, if hinge_mode { STEP_CAP } else { f64::INFINITY }) }; eprintln!("  energy {:.6e} after {} iterations{}", fe_, it_, if con.is_empty() { String::new() } else { format!(", {} contact pairs", pairs.len()) });
@@ -202,7 +204,7 @@ fn main() {
         let worst = st.iter().filter(|s| s.3 == ks).map(|&(p, q, l0, _)| norm(sub(x[p], x[q])) / l0 - 1.0).fold((0.0f64, 0.0f64), |m, s| (m.0.max(s), m.1.min(s)));
         let inside = free.iter().enumerate().filter(|&(k, &i)| norm(sub(x[i], c)) < floor0[k] - 0.05).count();
         println!("pose {}: skin stretch up to {:+.0} %, squash to {:+.0} %; {} free points sunk over {} mm toward the ball; {:.2} s {}", pi, 100.0 * worst.0, 100.0 * worst.1, inside, CLEAR, t0.elapsed().as_secs_f64(), if hit { "(cached)" } else { "" });
-        times.push(t0.elapsed().as_secs_f64()); out.push(json!(x));
+        times.push(t0.elapsed().as_secs_f64()); out.push(json!(x)); if pi > 0 { hist.push(x.clone()); }
     }
     fs::write(&a[1], serde_json::to_string(&json!({"V": out})).unwrap()).unwrap(); println!("free {} pinned {} fixed {}; struts {}, hinges {}, quadratic hinges {}", free.len(), pinned.len(), fixed.len(), st.len(), hinges.len(), quads.len());
 }

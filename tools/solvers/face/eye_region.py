@@ -180,6 +180,10 @@ def columns(pr, r, cornea):
             a_, b_ = (ie_ + sn_ * (k_ - 1)) % NTH, (ie_ + sn_ * k_) % NTH
             s_up[b_] = s_up[a_] + np.hypot(0.5 * (rho0[a_] + rho0[b_]) * dth, rho0[b_] - rho0[a_])
         f_en = sm(PUNCTUM_AT, PUNCTUM_AT + FOLD_TAPER, s_up)
+    if pr.get('foldTravel', 0) > 0:      # (EXPERIMENTAL, derived: the fold is the skin the closing lid borrows, so on the nasal half its depth follows how far the lid's edge travels to shut there, the eye's opening height at that point, from full where the opening is tallest to nothing at the corner. Tapered to the punctum instead (foldPunct) the inner third stretched 20 to 50 % across at shut: its edge still travels 8 mm there. Laterally the fold keeps its own taper, fuller there (PMC11185332))
+        xo, yo = rho0 * np.cos(np.radians(th)), rho0 * np.sin(np.radians(th)); upm, lom = yo > 0, yo < 0
+        ol = np.argsort(xo[lom]); y_lo = np.interp(xo, xo[lom][ol], yo[lom][ol]); ap = np.where(upm, yo - y_lo, 0.0)
+        nas = d_en < d_ex; f_en = np.where(nas, np.clip(ap / max(ap[upm].max(), 1e-6), 0.0, 1.0), 1.0)
     rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * f_en, 1e-3)      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)
