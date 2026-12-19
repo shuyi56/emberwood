@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
 CLAY, IRIS, PUPIL, BALL = (0.80, 0.76, 0.72), (0.62, 0.62, 0.62), (0.30, 0.30, 0.30), (0.88, 0.88, 0.88)
 
@@ -142,10 +143,10 @@ def solve_skin(sc, B, frames, out, roll=False):
         wh = np.searchsorted(np.flatnonzero(pin), rolled[0])
         for k_, P_ in enumerate(poses): P_[wh] = rolled[1][k_]
     poses = [dict(pinned=P_.tolist()) for P_ in poses]
-    js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), c=c.tolist(), r=float(frames[0]['r']), poses=poses), open(js, 'w'))
+    js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=(np.flatnonzero(fold).tolist() if lt.get('pocket') else []), c=c.tolist(), r=float(frames[0]['r']), poses=poses), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     if not os.path.exists(exe): subprocess.run(['cargo', 'build', '--release', '--manifest-path', os.path.join(os.path.dirname(exe), '..', '..', 'Cargo.toml')], check=True)
-    o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin')], check=True)
+    o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin')] + ['foldbend=%g' % FOLD_BEND] if FOLD_BEND != 1 else [exe, js, o, 'cache=' + os.path.join(out, 'cache_skin')], check=True)
     return idx, np.array(json.load(open(o))['V'])
 
 
