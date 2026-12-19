@@ -285,6 +285,8 @@ pub struct Cols {
     pub zc0: Vec<f64>, pub za: f64,      // (the seat's plane before the nasal blend, and the corner's anchor depth: eye_region's zc0 and zA)
 }
 
+pub const PUNCTUM_AT: f64 = 6.25; // mm from the medial canthus: the upper punctum at 6, the lower at 6.5 (eye_region)
+pub const MENISCUS_REACH: f64 = 0.305; // mm: the gap a tear meniscus bridges, 0.27 to 0.34 (eye_region)
 pub const STRING_ROUND: f64 = 2.0; // mm (E): the round of the string seat's V at the canthus itself
 pub const STRING_RELEASE: f64 = 0.15; // per mm (E): how fast the seat sinks under the ball past the band's tangent point
 
@@ -520,9 +522,21 @@ pub fn armature(inp: &Input) -> Armature {
     let zn = zface(&h1, &o, 200.0, c[2]);
     let nose_bone_back = cornea - (zn[NTH / 2] - p(pr, "tisNose"));
     let mut string_ms: Option<[f64; 2]> = None;
+    let mut info_pre: Vec<(&str, f64)> = vec![];
     if g(pr, "crestFixed", 0.0) > 0.0 {
-        let za = zn[NTH / 2] - p(pr, "tisNose") - g(pr, "lacusBack", LACUS_BEHIND_CREST);
+        let mut za = zn[NTH / 2] - p(pr, "tisNose") - g(pr, "lacusBack", LACUS_BEHIND_CREST);
         for i in 0..NTH { cols.zc[i] = cols.zc0[i] + (za - cols.zc0[i]) * cols.nasal[i]; }
+        if g(pr, "seatPunctum", 0.0) > 0.0 {
+            // (seatPunctum, EXPERIMENTAL: eye_region's corner depth from the puncta by the tangent length, t = PUNCTUM_AT
+            // + sqrt((r + MENISCUS_REACH)^2 - r^2), the corner hypot(r, t) from the eye's centre)
+            let ie = argmin(&cols.th.iter().map(|&t| angd(t, cols.a_en)).collect::<Vec<_>>());
+            let rho_a = cols.rho0[ie];
+            let t = PUNCTUM_AT + ((r + MENISCUS_REACH).powi(2) - r * r).sqrt();
+            let da = r.hypot(t);
+            let za_p = (da * da - rho_a * rho_a).max(0.0).sqrt();
+            info_pre.push(("punctum_tangent_mm", t)); info_pre.push(("punctum_corner_from_centre_mm", da)); info_pre.push(("punctum_corner_ahead_mm", za_p)); info_pre.push(("crest_corner_ahead_mm", za));
+            if da > rho_a { za = za_p; for i in 0..NTH { cols.zc[i] = cols.zc0[i] + (za - cols.zc0[i]) * cols.nasal[i]; } }
+        }
         cols.za = za;
         if g(pr, "seatString", 0.0) > 0.0 {
             let (zs, ms) = string_seat(&cols.th, &cols.rho0, cols.a_en, r, za, &cols.zc0, &vec![0.0; NTH]);
@@ -571,6 +585,7 @@ pub fn armature(inp: &Input) -> Armature {
         q[2] += per(&dz, tv) * wo;
     }
     let mut info = BTreeMap::new();
+    for (k_, v_) in &info_pre { info.insert((*k_).into(), *v_); }
     if let Some(ms) = string_ms { info.insert("string_seat_slope_0".into(), ms[0]); info.insert("string_seat_slope_1".into(), ms[1]); }
     info.insert("rim_move_ear".into(), dz[0]);
     info.insert("rim_move_up".into(), dz[NTH / 4]);
@@ -648,9 +663,9 @@ pub fn armature(inp: &Input) -> Armature {
     let couple = sleeve_p && g(pr, "couple", 1.0) > 0.0 && !lining;
     let mut car = None;
     let mut kr_m = kr;
-    if lining { car = Some(caruncle(&g0[..NTH], &cols, &er, c, r)); }
+    if lining { car = Some(caruncle(&g0[..NTH], &cols, &er, c, r, pr)); }
     if couple {
-        car = Some(caruncle(&g0[..NTH], &cols, &er, c, r));
+        car = Some(caruncle(&g0[..NTH], &cols, &er, c, r, pr));
         let sl = sleeve(&g0[..NTH], &cols, &er, c, r, &bump, false, g(pr, "plicaEdge", 0.0) > 0.0);
         let mut gg = sl;
         gg.extend_from_slice(&g0);
@@ -678,7 +693,7 @@ pub fn armature(inp: &Input) -> Armature {
 }
 
 /// eye_region's caruncle mass, sized from the gap the lids leave (w: the wet row as laid)
-fn caruncle(w: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64) -> Caruncle {
+fn caruncle(w: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64, pr: &Pr) -> Caruncle {
     let dn: Vec<f64> = cols.th.iter().map(|&t| angd(t, cols.a_en)).collect();
     let ie = argmin(&dn);
     let e = er[ie];
@@ -686,7 +701,20 @@ fn caruncle(w: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64) -> Caruncle {
     let u: Vec<f64> = w.iter().map(|q| dot3(sub(*q, c), e)).collect();
     let ww: Vec<f64> = w.iter().map(|q| dot3(sub(*q, c), vv)).collect();
     let rho1 = r * clip((cols.zc[ie] + LACUS_ROUND) / (r + LACUS_ROUND), -1.0, 1.0).acos().sin();
-    let span = u[ie] - rho1;
+    let mut span = u[ie] - rho1;
+    if g(pr, "seatPunctum", 0.0) > 0.0 {
+        // (seatPunctum: the lacus runs from the canthus to the puncta, PUNCTUM_AT along each lid's wet line)
+        let sg: Vec<f64> = (0..NTH).map(|i| norm(sub(w[(i + 1) % NTH], w[i]))).collect();
+        let mut ua = vec![];
+        for sn in [1i64, -1] {
+            let mut acc = 0.0;
+            for k in 1..60i64 {
+                acc += sg[((ie as i64 + sn * k - if sn > 0 { 1 } else { 0 }).rem_euclid(NTH as i64)) as usize];
+                if acc >= PUNCTUM_AT { ua.push(u[((ie as i64 + sn * k).rem_euclid(NTH as i64)) as usize]); break; }
+            }
+        }
+        span = u[ie] - ua.iter().sum::<f64>() / ua.len() as f64;
+    }
     let mut ax_a = 0.5 * CAR_SHARE * span;
     let uc = u[ie] - MENISCUS - ax_a;
     let pick = |up: bool| {
