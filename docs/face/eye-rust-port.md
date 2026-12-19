@@ -166,3 +166,14 @@ Howlett's range; no plica measurement found). The ball's turn loads only the pli
 the fornices take it. Numbers (abduction / primary / adduction): worst row stretch 1.86 / 1.86 / 2.27, tightest crease
 0.19 / 0.11 / 0.10 mm, pocket 0.29 / 0.31 / 0.37 mm (seeded 1.39 in adduction; the solve flattens most of it: open).
 Sheet: `fold-drape-crescent.png`.
+
+Continuity (John: "what are these remaining stretches and tears", "what exactly is the red lining"). Two findings:
+1. The lid strips' 1 mm bulge was self-contact between neighbours: with a fixed 3-row window, the lids' short columns
+   (0.05 mm a row) met their own neighbours 4 rows on at 0.2 mm and pushed apart. Self-contact now skips points within
+   the material a fold's turn takes (pi g / 2). The bulge is gone and the solve settles (last move 0.01-0.03 -> 0.002).
+2. The red band along the lids was the colour map, not the sheet: "on the eyeball" was measured against the bare
+   sphere, so sheet lying on the cornea's bulge read as off it. Measured against the eye's own surface, the lids' wet
+   row sits FILM (0.15 mm) off the eye all round except the lacus (1.7 to 2.7 mm, which is the lacus), and the lid
+   strips are on the eye. 77 to 78 % of the sheet lies within 0.2 mm of the eye's surface in every gaze. (A first
+   reading that the lids stood 0.45 to 0.95 mm off was this same error; a lid-seating change made for it had no
+   effect, as rows up to the rim row are laid, not moulded, and was reverted.) Sheet: `eye-colour-continuity.png`.
