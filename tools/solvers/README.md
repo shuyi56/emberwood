@@ -781,9 +781,14 @@ the shut constraints on S and each margin segment's rest length no longer than i
 the globe by horizontal tension: pinch test under 6 mm, snap-back under 2 s, EyeWiki). Writes OUT.json.rest.json and
 runs the blink against it; gauge with `blink_strain.py ... --rest OUT.json.rest.json`. Found: plate share over 3 %,
 upper / lower, is 12.5 / 13.3 % in the open eye and 9.5 / 12.7 % at shut (against the open eye as rest: 0 and 35 / 22 %).
-Known gaps: the blink's open pose is held only at its middle, so it relaxes toward R instead of the measured open eye
-(the levator's spread insertion is not modelled); the tension rule takes S as fixed within a step, so a few margin
-segments still slacken at shut (up to 4.8 %).
+With rest=1 the blink is driven by the muscles: at the open pose the levator holds the front of the tarsus's lower
+part and its top border, and the lower lid's retractors its bottom border ("inferiorly on the anterior surface of the
+upper tarsal plate", Mueller's muscle on its top, StatPearls); they let go once the blink starts (Evinger 1991). The
+orbicularis pulls each upper margin station softly toward the lower lid's line, the outer end leading by `lead` (0.2,
+INFERRED; lids close lateral to medial, Doane 1980), and the middle's height sets the pace. Each pose starts from the
+one before. Result (Warden T1): open 2 % / 0 % of the plates over 3 %, shut 18 % / 2 %, at most 34 % mid-blink; the
+largest stretch anywhere 10 % (the tarsus extends 15.8 %); the lids stay on the ball within 0.002 mm, the outer
+corner moves at most 0.37 mm, the seal closes to 0.004 mm. The lower margin sits at zero tension, not positive.
 
 ### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
 

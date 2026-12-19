@@ -15,6 +15,7 @@ const A_SOFT: f64 = 1.0; // mm^2 (INFERRED)
 const STIFF: f64 = 100.0; // constraints as penalties, this many times the plate's stretch stiffness
 const A_LCT: f64 = 3.0; // mm^2, lateral canthal tendon section (INFERRED)
 const L_LCT: f64 = 7.0; // mm, its length (INFERRED)
+const MUSCLE: f64 = 0.05; // the orbicularis pull per margin station, as a share of the plate's stretch stiffness (INFERRED)
 const SRC: &str = include_str!("main.rs");
 
 type V3 = [f64; 3];
@@ -81,7 +82,9 @@ fn pair_margins(u: &[V3], lw: &[V3], ns: usize) -> Vec<(usize, f64, usize)> {
     out
 }
 
-struct Pose<'a> { lids: &'a [Lid; 2], r: f64, a: V3, t: f64, targets: [f64; 2], tie: bool, pairs: Vec<(usize, f64, usize)>, outer0: [V3; 2] }
+/// targets: each lid's margin middle height (NaN: none); mt: (point, height) the orbicularis draws the margin to, station by
+/// station; hold: (point, place, stiffness) the levator and the lower lid's retractors hold the open eye by
+struct Pose<'a> { lids: &'a [Lid; 2], r: f64, a: V3, t: f64, targets: [f64; 2], tie: bool, pairs: Vec<(usize, f64, usize)>, outer0: [V3; 2], mt: Vec<(usize, f64)>, hold: Vec<(usize, V3, f64)> }
 
 impl<'a> Pose<'a> {
     fn fg(&self, x: &[V3], g: &mut [V3]) -> f64 {
@@ -103,8 +106,10 @@ impl<'a> Pose<'a> {
             for (k, q) in p.iter().enumerate() { let rr = norm(*q); e += kc * (rr - self.r).powi(2); for c in 0..3 { gp[k][c] += 2.0 * kc * (rr - self.r) / rr * q[c]; } }
             let o = lid.ns - 1; let d = sub(p[o], self.outer0[li]); e += 0.5 * klct * dot(d, d); for c in 0..3 { gp[o][c] += klct * d[c]; }
             let d = sub(p[0], self.a); let l = norm(d); let ex = (l - self.t).max(0.0); e += 0.5 * ksoft * ex * ex; for c in 0..3 { gp[0][c] += ksoft * ex * d[c] / l; }
-            let m = lid.ns / 2; let dy = p[m][1] - self.targets[li]; e += kc * dy * dy; gp[m][1] += 2.0 * kc * dy;
+            if self.targets[li].is_finite() { let m = lid.ns / 2; let dy = p[m][1] - self.targets[li]; e += kc * dy * dy; gp[m][1] += 2.0 * kc * dy; }
         }
+        let kd = E_TARSUS * H_TARSUS * MUSCLE; for &(k, y) in &self.mt { let dy = x[k][1] - y; e += kd * dy * dy; g[k][1] += 2.0 * kd * dy; }      // (the orbicularis as a soft pull on each margin station, so the plate's own stiffness shapes the margin; the middle's height is set by `targets`)
+        for &(k, q, w) in &self.hold { let d = sub(x[k], q); e += w * dot(d, d); for c in 0..3 { g[k][c] += 2.0 * w * d[c]; } }
         for &(i0, w, il) in &self.pairs {
             let (u0, u1, lo) = (x[i0], x[i0 + 1], x[n0 + il]);
             let d = [(1.0 - w) * u0[0] + w * u1[0] - lo[0], (1.0 - w) * u0[1] + w * u1[1] - lo[1], (1.0 - w) * u0[2] + w * u1[2] - lo[2]];
@@ -138,7 +143,11 @@ impl<'a> RestProblem<'a> {
             e += springs_rest(ss, rr, &lid.s, lid.ks, Some(&mut gs[rg.clone()]), &mut gr[rg.clone()]) + springs_rest(ss, rr, &lid.b, lid.kb, Some(&mut gs[rg.clone()]), &mut gr[rg.clone()]);
             for &(a, c, _, _) in lid.s.iter().take(lid.ns - 1) {      // (the margin stays in tension in both poses: its rest length no longer than either. A healthy lid is held against the globe by horizontal tension: pinch test under 6 mm, snap-back under 2 s, EyeWiki lower lid exam; a margin longer at rest than when loaded is a lax lid)
                 let (ra, rc) = (r[off + a], r[off + c]); let dr = sub(ra, rc); let l0 = norm(dr); let lim = norm(sub(oo[a], oo[c])).min(norm(sub(ss[a], ss[c])));
-                if l0 > lim { e += kc * (l0 - lim).powi(2); for q in 0..3 { let gd = 2.0 * kc * (l0 - lim) / l0 * dr[q]; gr[off + a][q] += gd; gr[off + c][q] -= gd; } }
+                if l0 > lim {
+                    e += kc * (l0 - lim).powi(2); for q in 0..3 { let gd = 2.0 * kc * (l0 - lim) / l0 * dr[q]; gr[off + a][q] += gd; gr[off + c][q] -= gd; }
+                    let ds = sub(ss[a], ss[c]); let ls = norm(ds);
+                    if ls < norm(sub(oo[a], oo[c])) { for q in 0..3 { let gd = -2.0 * kc * (l0 - lim) / ls * ds[q]; gs[off + a][q] += gd; gs[off + c][q] -= gd; } }      // (the shut segment sets the limit: it is pulled longer too)
+                }
             }
             for k in rg { let q = r[k]; let d = norm(q); e += kc * (d - self.shut.r).powi(2); for c in 0..3 { gr[k][c] += 2.0 * kc * (d - self.shut.r) / d * q[c]; } }
         }
@@ -203,12 +212,12 @@ fn main() {
         let wopen: f64 = kv.get("wopen").map_or(1.0, |v| v.parse().unwrap()); let t0 = Instant::now();
         let open: Vec<V3> = lids[0].p0.iter().chain(lids[1].p0.iter()).cloned().collect(); let last = &turn[turn.len() - 1];
         let mut sx: Vec<V3> = grid(&last["lids"]["upper"]["grid"]).into_iter().flatten().chain(lids[1].p0.iter().cloned()).collect();
-        let shut_t = [ml - drop, ml - drop];
-        for _ in 0..4 { let pairs = pair_margins(&sx[..ns], &sx[n0..n0 + ns], ns); let pose = Pose { lids: &lids, r, a: am, t, targets: shut_t, tie: true, pairs, outer0 }; lbfgs(|x_, g_| pose.fg(x_, g_), &mut sx, 30, 20000); }
+        let shut_t = [f64::NAN, ml - drop];
+        for _ in 0..4 { let pairs = pair_margins(&sx[..ns], &sx[n0..n0 + ns], ns); let pose = Pose { lids: &lids, r, a: am, t, targets: shut_t, tie: true, pairs, outer0, mt: vec![], hold: vec![] }; lbfgs(|x_, g_| pose.fg(x_, g_), &mut sx, 30, 20000); }
         let mut z: Vec<V3> = open.iter().cloned().chain(sx.iter().cloned()).collect(); let n = open.len(); let mut fin = 0.0;
         for _ in 0..4 {
             let pairs = pair_margins(&z[n..n + ns], &z[n + n0..n + n0 + ns], ns);
-            let prob = RestProblem { shut: Pose { lids: &lids, r, a: am, t, targets: shut_t, tie: true, pairs, outer0 }, open: open.clone(), w_open: wopen };
+            let prob = RestProblem { shut: Pose { lids: &lids, r, a: am, t, targets: shut_t, tie: true, pairs, outer0, mt: vec![], hold: vec![] }, open: open.clone(), w_open: wopen };
             fin = lbfgs(|x_, g_| prob.fg(x_, g_), &mut z, 30, 50000).0;
         }
         let rest: Vec<V3> = z[..n].to_vec(); lids[0].set_rest(&rest[..n0]); lids[1].set_rest(&rest[n0..]);
@@ -223,12 +232,25 @@ fn main() {
     for &b in &bs {
         let lo_t = ml - drop * ((b - 0.75) / 0.25).max(0.0); let up_t = mu + (ml - drop - mu) * b; let tie = b >= 1.0 - 1e-9;
         let seed = turn.iter().min_by(|p, q| (p["b"].as_f64().unwrap() - b).abs().partial_cmp(&(q["b"].as_f64().unwrap() - b).abs()).unwrap()).unwrap();
-        if b > 0.0 { let su: Vec<V3> = grid(&seed["lids"]["upper"]["grid"]).into_iter().flatten().collect(); x[..n0].copy_from_slice(&su); }
-        key = fnv(key, format!("{:.4}", b).as_bytes()); let f = cache.join(format!("pose_{:016x}.bin", key)); let t0 = Instant::now();
+        if b > 0.0 && !kv.contains_key("rest") { let su: Vec<V3> = grid(&seed["lids"]["upper"]["grid"]).into_iter().flatten().collect(); x[..n0].copy_from_slice(&su); }      // (with rest=1 each pose starts from the one before: the muscles' path, not the rigid turn's)
+        // the levator holds the open eye (b = 0) by the front of the tarsus's lower part and its top border (the aponeurosis
+        // inserts "inferiorly on the anterior surface of the upper tarsal plate" and Mueller's muscle on its top,
+        // StatPearls), the lower lid's retractors by its bottom border; both let go once the blink starts (the levator
+        // stops firing before the lids move, Evinger 1991)
+        let kc = STIFF * E_TARSUS * H_TARSUS; let mut hold = vec![];
+        if b == 0.0 { for j in [1usize, 2, 3, lids[0].nv - 1] { for i in 0..ns { hold.push((j * ns + i, g0[0][j][i], kc)); } } for i in 0..ns { hold.push((n0 + (lids[1].nv - 1) * ns + i, g0[1][lids[1].nv - 1][i], kc)); } }
+        // the orbicularis draws the whole upper margin down to the lower's line, outer end first: lids close "from lateral
+        // to medial" (Doane 1980); the outer end leads by `lead` of the blink (INFERRED 0.2)
+        let lead: f64 = kv.get("lead").map_or(0.2, |v| v.parse().unwrap()); let mut mt = vec![];
+        if !tie { let (lx, ly): (Vec<f64>, Vec<f64>) = { let mut v: Vec<(f64, f64)> = g0[1][0].iter().map(|q| (q[0], q[1])).collect(); v.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap()); v.into_iter().unzip() };
+            let interp = |x: f64| -> f64 { if x <= lx[0] { return ly[0]; } if x >= lx[lx.len() - 1] { return ly[ly.len() - 1]; } let k = lx.iter().position(|&v| v > x).unwrap(); let w = (x - lx[k - 1]) / (lx[k] - lx[k - 1]); ly[k - 1] * (1.0 - w) + ly[k] * w };
+            for i in 0..ns { let u = i as f64 / (ns - 1) as f64; let sv = ((b - lead * (1.0 - u)) / (1.0 - lead)).clamp(0.0, 1.0); let o = g0[0][0][i]; mt.push((i, o[1] + (interp(o[0]) - drop * ((b - 0.75) / 0.25).max(0.0) - o[1]) * sv)); } }
+        let _ = up_t;
+        key = fnv(key, format!("{:.4} {}", b, lead).as_bytes()); let f = cache.join(format!("pose_{:016x}.bin", key)); let t0 = Instant::now();
         let hit = if let Ok(bytes) = fs::read(&f) { x = bytes.chunks(24).map(|c| { let r_ = |k: usize| f64::from_le_bytes(c[8 * k..8 * k + 8].try_into().unwrap()); [r_(0), r_(1), r_(2)] }).collect(); true } else {
             for _ in 0..4 {
                 let pairs = if tie || b >= 0.75 { pair_margins(&x[..ns], &x[n0..n0 + ns], ns) } else { vec![] }; let none = pairs.is_empty();
-                let pose = Pose { lids: &lids, r, a: am, t, targets: [up_t, lo_t], tie, pairs, outer0 }; lbfgs(|x_, g_| pose.fg(x_, g_), &mut x, 30, 20000);
+                let pose = Pose { lids: &lids, r, a: am, t, targets: [if tie || mt.is_empty() { f64::NAN } else { mt[ns / 2].1 }, lo_t], tie, pairs, outer0, mt: mt.clone(), hold: hold.clone() }; lbfgs(|x_, g_| pose.fg(x_, g_), &mut x, 30, 20000);
                 if none { break; }
             }
             fs::write(&f, x.iter().flat_map(|p| p.iter().flat_map(|c| c.to_le_bytes())).collect::<Vec<u8>>()).unwrap(); false
