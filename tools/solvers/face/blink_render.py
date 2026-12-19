@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+FOLD_FIT = os.environ.get('FOLD_FIT', '')      # a run dir whose shut solve the fold's rows are cut to (the fitting); empty for the crease-length cut
 FOLD_UNROLLED = 1      # the fold's tucked rows at their unrolled length along the lid (see where skin.json is written)
 ROLL_ELASTICA, ELASTICA_SLACK = 0, 0.1      # (off: starts curled outward everywhere (+5 to +12) and every column outward at 6 of 8 poses, but columns 48 to 57 still turned in at shut and the 75 % frame tore wider laterally) the fold's start per column and pose: the strip's own least-bending shape (strip_start); the far end slides down where the strip would be taut, leaving 10 % of its length to spare (E)
 ROLL_BRANCH = 1      # the fold's start in each pose: its outward loop sized by the strip's own rest length (see roll_start)
@@ -364,6 +365,10 @@ def solve_skin_pencil(sc, frames, out):
         print('tarsus seam: %d points in the plate (x%g), %d upper lid points free, cornea radius %.2f mm' % (int((tars & ~pin).sum()), TARSUS_K, len(tfree), con['cornea'][3]))
     if FOLD_UNROLLED and rolled:      # (the fold's rows cut to the length they lie at unrolled: the tucked skin is the skin that lies smooth on the shut lid, so each tucked row's rest length along the lid is the crease row's; it fades to the front's own length at the pocket's end (E: linearly). Read off the tucked mesh, the rows by the roll were 10 to 16 % shorter than the crease row, at shut asked +13 to 15 % in the outer third, and twisted)
         pmap = {(int(r_), int(c_)): q for q, (r_, c_) in enumerate(zip(gr, gc)) if r_ >= 0}; rl = []
+        fit_ = None
+        if FOLD_FIT and os.path.exists(os.path.join(FOLD_FIT, 'skin_out.json')):      # (FOLD_FIT: a run dir of the same face whose shut pose is the fitting; edges by their vertex ids, the same mesh)
+            Xf_ = np.array(json.load(open(os.path.join(FOLD_FIT, 'skin_out.json')))['V'])[-1]; Ff_ = np.array(json.load(open(os.path.join(FOLD_FIT, 'skin.json')))['F'])
+            Ef_ = np.unique(np.sort(np.r_[Ff_[:, [0, 1]], Ff_[:, [1, 2]], Ff_[:, [2, 0]]], 1), axis=0); fit_ = {(int(a), int(b)): float(np.linalg.norm(Xf_[a] - Xf_[b])) for a, b in Ef_}
         for j in range(n_):
             j2 = (j + 1) % n_
             if j not in kb_ or j2 not in kb_: continue
@@ -374,7 +379,9 @@ def solve_skin_pencil(sc, frames, out):
                 a_, b_ = pmap.get((r_, j)), pmap.get((r_ - int(cr[j]) + int(cr[j2]), j2))
                 if a_ is None or b_ is None: continue
                 lo_ = float(np.linalg.norm(V[idx][a_] - V[idx][b_])); w_ = 1.0 if r_ <= kf else max(0.0, (R1 - 1 - r_) / max(R1 - 1 - kf, 1))
-                if lc > lo_: rl.append([int(a_), int(b_), lo_ + w_ * (lc - lo_)])
+                lt_ = lo_ + w_ * (lc - lo_)
+                if fit_ is not None: lt_ = float(np.clip(fit_.get((min(a_, b_), max(a_, b_)), lt_), lo_, lt_))      # (a fitting: the row cut to the length it lies at in the last shut solve, never shorter than the mesh, never longer than the crease row)
+                if lt_ > lo_: rl.append([int(a_), int(b_), lt_])
         con['rest_len'] = rl; print('fold rows cut unrolled: %d edges, lengthened up to %.0f %%' % (len(rl), 100 * max([e[2] / np.linalg.norm(V[idx][e[0]] - V[idx][e[1]]) - 1 for e in rl] or [0])))
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses, **con), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
