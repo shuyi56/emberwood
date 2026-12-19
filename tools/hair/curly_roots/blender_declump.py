@@ -1,7 +1,7 @@
 """Hand declump of the cohesion solve in Blender (John 2026-12-18: "Too much cohesion declump by hand and see what
 happens", then "Use blender").
 
-    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz --ref-label TEXT]
+    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz --ref-label TEXT] [--finish soft_blunt]
     python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --prep      # stage 1 only (no Blender needed)
 
 The drawn hair is grown from the solved rods (FIBRES: curtain.py's fibres.npz, the cohesion solve after the cut) with
@@ -34,6 +34,17 @@ N_CHILDREN = 60000          # as the Python children (blender_render --prep), so
 NB = 2                      # Interpolate Curves Max Neighbors: keeps the field at 2 to 8 (docs/hair/low-ponytail.md)
 CLUMPS = [(0.35, 0.5, 12.0), (0.45, 0.6, 4.5)]   # (Factor, Shape, Guide Distance mm): the tail thread's measured pair
 NOISE_MM, NOISE_SCALE = 0.25, 18.0               # Hair Curves Noise: the band's accepted 0.25 mm at scale 18
+# The soft-blunt finish (--finish soft_blunt; John 2026-12-19 on #570's collarbone close-up, "what finish do these sharp
+# ends demand", then "yes"). The ends read as over-thinned: each lock narrows to a needle. A soft blunt perimeter is cut
+# blunt, then point-cut shallowly into the line with the shears held vertical, so the edge stays full but soft (Behind
+# the Chair, "Point cutting ... for perimeters of all lengths"; Sam Villa in Estetica, point cutting), and a bevel is
+# styled by bending the last of the length under (Brit + Co, stopping a lob from flipping out). Here:
+SB_FADE_MM = 30.0        # EXPERIMENTAL: the clumps fade out over the last 30 mm, so a lock keeps its width to the end
+SB_JITTER_MM = 4.0       # SOURCED (a shallow point cut 3 to 5 mm deep): the ends of one lock spread over 4 mm, not 10%
+SB_TIP = '4,0.5'         # SOURCED (the same 3 to 5 mm): the render's tip thins over 4 mm to half, not 15 mm to a quarter
+SB_BEND_MM = 12.0        # STYLE (a bevel bends the last 10 to 15 mm under): the bend's length ...
+SB_IN_MM = 5.0           # EXPERIMENTAL: ... and how far in toward the neck it brings the tip
+SB_BELOW_MM = -40.0      # TOOL: only ends below the jaw get the bevel bend (not the bangs, nor hair still on the head)
 
 
 def _h(*parts):
@@ -122,14 +133,17 @@ def build(pfile, D):
     return out, round(time.time() - t, 1)
 
 
-def blend(head, pfile, bfile, d, D):
-    out = os.path.join(D, 'children-%s-dc%.2f.npz' % (_h(open(bfile, 'rb').read(), 'blend1')[:8], d))
+def blend(head, pfile, bfile, d, D, finish=None):
+    sb = finish == 'soft_blunt'
+    out = os.path.join(D, 'children-%s-dc%.2f%s.npz' % (_h(open(bfile, 'rb').read(), 'blend1',
+                       (SB_FADE_MM, SB_JITTER_MM, SB_BEND_MM, SB_IN_MM, SB_BELOW_MM) if sb else ())[:8], d, '-sb' if sb else ''))
     if os.path.exists(out):
         return out, 'cached'
     t = time.time()
     import blender_render as BR
     Z = np.load(pfile); B = np.load(bfile); n = B['n']; st = np.r_[0, np.cumsum(n)]
-    Pall = (1 - d) * B['clump'].astype(float) + d * B['free'].astype(float)
+    Bc, Bf = B['clump'].astype(float), B['free'].astype(float)
+    Pall = (1 - d) * Bc + d * Bf
     root = Z['root']; nc = len(n)
     # each child's nearest rod of its own side carries the bang weight (the taper, as scalp_children does)
     from scipy.spatial import cKDTree
@@ -141,18 +155,33 @@ def blend(head, pfile, bfile, d, D):
     rng = np.random.default_rng(5)
     bw = Z['bang'][near].astype(float)
     frac = (0.9 + 0.1 * rng.random(nc)) * (1 - bw * BR.BANG_TAPER * rng.random(nc) ** 1.5)
+    jit = rng.random(nc)
     ex, zhi, zlo, ey = Z['eye']
     P = np.zeros((nc, BR.NODES, 3), np.float32)
     for i in range(nc):
         q = Pall[st[i]:st[i + 1]]
+        if sb:
+            Ls0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))] / MM
+            u = np.clip((Ls0 - (Ls0[-1] - SB_FADE_MM)) / SB_FADE_MM, 0, 1); u = u * u * (3 - 2 * u)
+            wf = d + (1 - d) * u                                   # the declump rises to 1 over the last SB_FADE_MM
+            q = (1 - wf)[:, None] * Bc[st[i]:st[i + 1]] + wf[:, None] * Bf[st[i]:st[i + 1]]
         ins = (np.abs(q[:, 0]) < ex) & (q[:, 2] < zhi) & (q[:, 2] > zlo) & (q[:, 1] < ey)
         ins[:3] = False
         Ls = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
         end = Ls[-1] * frac[i]
+        if sb and bw[i] == 0:
+            end = Ls[-1] - SB_JITTER_MM * MM * jit[i]
         if ins.any():
             end = min(end, Ls[max(1, int(np.argmax(ins)) - 1)])
         tt = np.linspace(0, max(end, 1e-6), BR.NODES)
         P[i] = np.stack([np.interp(tt, Ls, q[:, k]) for k in range(3)], 1)
+        if sb and bw[i] == 0 and P[i, -1, 2] / MM < SB_BELOW_MM:
+            # the bevel: the last SB_BEND_MM bend in toward the neck's axis (x 0, y of the neck), the bend growing as
+            # the square of the distance into it, so the tip turns under and the length above is untouched
+            s_ = (end - tt) / MM; b = np.clip(1 - s_ / SB_BEND_MM, 0, 1) ** 2
+            h = -P[i, -1, :2].astype(float); h[1] += float(np.median(root[:, 1]))   # toward (0, neck y)
+            h /= max(np.linalg.norm(h), 1e-9)
+            P[i, :, :2] += (SB_IN_MM * MM * b)[:, None] * h[None]
     Rr = np.full(nc, BR.HAIR_R_M * float(Z['hairs'].sum()) / nc, np.float32)
     np.savez_compressed(out, P=P, R=Rr)
     # the spread of a rod's children at the tips (the number the cohesion round used: 14.9 mm without, 12.9 with)
@@ -175,9 +204,12 @@ def main():
     files, labels = [], []
     if '--ref' in a:
         files.append(a[a.index('--ref') + 1]); labels.append(a[a.index('--ref-label') + 1] if '--ref-label' in a else 'reference, python')
+    fin = a[a.index('--finish') + 1] if '--finish' in a else None
+    if fin == 'soft_blunt':
+        os.environ['CURLY_TIP'] = SB_TIP
     for d in ds:
-        f, times['blend%.2f' % d] = blend(head, pfile, bfile, d, D)
-        files.append(f); labels.append('blender declump %.2f' % d)
+        f, times['blend%.2f' % d] = blend(head, pfile, bfile, d, D, fin)
+        files.append(f); labels.append('blender declump %.2f%s' % (d, ', ' + fin.replace('_', ' ') if fin else ''))
     print(json.dumps(times), flush=True)
     import runpy
     sys.argv = ['blender_render.py'] + files + ['--labels', ';'.join(labels), '--out', OUT,

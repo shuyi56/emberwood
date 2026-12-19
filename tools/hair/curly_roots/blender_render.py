@@ -67,6 +67,8 @@ def place(sc, v, frame, size):
 
 BANG_TAPER, BANG_GATHER = 0.35, 0.8         # EXPERIMENTAL: the bang's point-cut depth (under the half Kenra names), its gather
 TIP_MM, TIP_R = 15.0, 0.25                  # tips thin over their last 15 mm to a quarter (pony_render TAPER_MM, TAPER_TIP)
+if os.environ.get('CURLY_TIP'):            # a finish's own tip (blender_declump --finish soft_blunt: 'mm,r')
+    TIP_MM, TIP_R = (float(v) for v in os.environ['CURLY_TIP'].split(','))
 LOCK_FROM_MM, LOCK_FULL_MM = 15.0, 45.0   # EXPERIMENTAL: where the lock gathering starts and is complete (mm along)
 WAVE_WINDOW_MM = 140.0      # the creator wave's mean wavelength (curly_study WAVES): the running mean over it is a
                             # rod's axis, and the rod minus its axis is its wave
@@ -196,7 +198,7 @@ def main():
         else:
             F = np.load(fpath); P, R = children(F['paths'], F['hairs'], a.children)
             np.savez_compressed(cpath, P=P, R=R); times['children%d' % fi] = round(time.time() - t0, 1)
-        key = hashlib.md5((ck + a.frame + repr(TOP_SCALE)).encode() + open(__file__, 'rb').read()).hexdigest()[:12]
+        key = hashlib.md5((ck + a.frame + repr(TOP_SCALE) + repr((TIP_MM, TIP_R))).encode() + open(__file__, 'rb').read()).hexdigest()[:12]
         pngs = [os.path.join(a.out, 'r-%s-%s-%d-%d.png' % (key, v, a.size, a.samples)) for v in views]
         rows.append(pngs)
         if all(os.path.exists(p) for p in pngs):
