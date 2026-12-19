@@ -44,6 +44,18 @@ SB_JITTER_MM = 4.0       # SOURCED (a shallow point cut 3 to 5 mm deep): the end
 SB_TIP = '4,0.5'         # SOURCED (the same 3 to 5 mm): the render's tip thins over 4 mm to half, not 15 mm to a quarter
 SB_BEND_MM = 12.0        # STYLE (a bevel bends the last 10 to 15 mm under): the bend's length ...
 SB_IN_MM = 5.0           # EXPERIMENTAL: ... and how far in toward the neck it brings the tip
+# Teased ends (--finish tease; John 2026-12-19 on #572's collarbone close-up: "tease these ends together more"). The
+# ends there part into single hairs that fan out. A stylist groups ends into pieces by working a paste or pomade
+# through the last few centimetres only (piecey or "defined" ends), not by clumping the whole length (John found the
+# whole-length cohesion too much, #563). Here the declump factor falls from D to TEASE_D over the last TEASE_MM, so the
+# children run back into Blender's own clumps (12 mm and 4.5 mm) only at the ends.
+TEASE_MM = 40.0          # EXPERIMENTAL: the last 40 mm (about the 'last few centimetres' a product is worked through)
+TEASE_D = 0.1            # EXPERIMENTAL: the clumps at 90% at the very tip
+# ... and John's next word, "they want to be a needle": each lock closes to a point. Over the last TEASE_MM every child
+# of a lock (its nearest rod of its own side) moves toward the lock's mean tip, TEASE_GATHER of the way at the tip,
+# eased in, so the lock narrows like a twisted or waxed point (Plante 2001 / Choe & Ko 2005: a wisp's strands follow
+# its master strand; here only at the end).
+TEASE_GATHER = 0.85      # EXPERIMENTAL
 MIRROR_X_MM = 25.0       # TOOL: the mirror leaves the hair within 25 mm of the midline (the part, the crown) as it is
 SB_BELOW_MM = -40.0      # TOOL: only ends below the jaw get the bevel bend (not the bangs, nor hair still on the head)
 
@@ -135,9 +147,10 @@ def build(pfile, D):
 
 
 def blend(head, pfile, bfile, d, D, finish=None):
-    sb = finish == 'soft_blunt'
+    sb = finish == 'soft_blunt'; te = finish == 'tease'
     out = os.path.join(D, 'children-%s-dc%.2f%s.npz' % (_h(open(bfile, 'rb').read(), 'blend1',
-                       (SB_FADE_MM, SB_JITTER_MM, SB_BEND_MM, SB_IN_MM, SB_BELOW_MM) if sb else ())[:8], d, '-sb' if sb else ''))
+                       (SB_FADE_MM, SB_JITTER_MM, SB_BEND_MM, SB_IN_MM, SB_BELOW_MM) if sb else (),
+                       (TEASE_MM, TEASE_D, TEASE_GATHER) if te else ())[:8], d, '-sb' if sb else ('-tease' if te else '')))
     if os.path.exists(out):
         return out, 'cached'
     t = time.time()
@@ -166,6 +179,11 @@ def blend(head, pfile, bfile, d, D, finish=None):
             u = np.clip((Ls0 - (Ls0[-1] - SB_FADE_MM)) / SB_FADE_MM, 0, 1); u = u * u * (3 - 2 * u)
             wf = d + (1 - d) * u                                   # the declump rises to 1 over the last SB_FADE_MM
             q = (1 - wf)[:, None] * Bc[st[i]:st[i + 1]] + wf[:, None] * Bf[st[i]:st[i + 1]]
+        if te:
+            Ls0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))] / MM
+            u = np.clip((Ls0 - (Ls0[-1] - TEASE_MM)) / TEASE_MM, 0, 1); u = u * u * (3 - 2 * u)
+            wf = d + (TEASE_D - d) * u                            # the declump falls to TEASE_D over the last TEASE_MM
+            q = (1 - wf)[:, None] * Bc[st[i]:st[i + 1]] + wf[:, None] * Bf[st[i]:st[i + 1]]
         ins = (np.abs(q[:, 0]) < ex) & (q[:, 2] < zhi) & (q[:, 2] > zlo) & (q[:, 1] < ey)
         ins[:3] = False
         Ls = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
@@ -183,6 +201,16 @@ def blend(head, pfile, bfile, d, D, finish=None):
             h = -P[i, -1, :2].astype(float); h[1] += float(np.median(root[:, 1]))   # toward (0, neck y)
             h /= max(np.linalg.norm(h), 1e-9)
             P[i, :, :2] += (SB_IN_MM * MM * b)[:, None] * h[None]
+    if te:
+        hang = (bw == 0) & (P[:, -1, 2] / MM < SB_BELOW_MM)
+        cnt = np.bincount(near[hang], minlength=len(R0)).astype(float)
+        ctip = np.stack([np.bincount(near[hang], P[hang, -1, k], minlength=len(R0)) for k in range(3)], 1) / np.maximum(cnt, 1)[:, None]
+        seg = np.linalg.norm(np.diff(P, axis=1), axis=2).sum(1) / MM          # each child's length, mm
+        back = (BR.NODES - 1 - np.arange(BR.NODES))[None] * (seg / (BR.NODES - 1))[:, None]
+        u = np.clip(1 - back / TEASE_MM, 0, 1); u = u * u * (3 - 2 * u)
+        ok = hang & (cnt[near] >= 3)
+        P[ok] += (TEASE_GATHER * u[ok])[:, :, None] * (ctip[near[ok]] - P[ok, -1])[:, None, :]
+        print('tease: %d hanging children drawn to their lock\'s tip' % ok.sum(), flush=True)
     Rr = np.full(nc, BR.HAIR_R_M * float(Z['hairs'].sum()) / nc, np.float32)
     np.savez_compressed(out, P=P, R=Rr)
     # the spread of a rod's children at the tips (the number the cohesion round used: 14.9 mm without, 12.9 with)
