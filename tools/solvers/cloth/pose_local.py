@@ -1,0 +1,187 @@
+"""Local arm poses of the mannequin (numpy, no Blender), checked against the posed-body numbers in our spec
+(EXPERIMENTAL).
+
+John (2026-12-19): "the lapel roll is a function of both sleeves and body and how"; "use our local for now".
+
+Pose: her right arm (and its mirror) turned by linear blend skinning, as tools/mannequin/mh_body.py poses MakeHuman.
+- Angles: the pose strip's (tools/render-queue/rq_views.py): arms-fwd 1.45 rad (83 deg) of flexion, arms-up 1.35 rad
+  (77 deg) of abduction.
+- Joints from the mesh (INFERRED): the shoulder joint 4 cm under and 2.5 cm in from the shoulder point; the elbow at
+  the waist's height (female.py: the elbow level with the waist), the wrist 0.95 of the upper arm's length below it.
+- Scapulohumeral rhythm (Inman, Saunders and Abbott 1944: about 2 deg at the shoulder joint for 1 of the shoulder
+  blade over the arc, INFERRED as uniform): two thirds of the turn at the shoulder joint, one third as the whole
+  shoulder girdle (arm, cap and the skin over the shoulder blade and the chest's corner) turning about the
+  sternoclavicular joint.
+- Weights (INFERRED): a vertex belongs to the arm by how far it stands outside the trunk's own section (the trunk's
+  radius on rays from its axis, measure_trunk) and how near it is to the arm's bones; the girdle by its distance from
+  the shoulder point (6 cm).
+
+Check: the across-back (ease.py's definition: the back's arc of the tape round the trunk band half way between the
+bust and the shoulders, the same skin in every pose) on each local pose against the Blender pose strip's measured
+growth in riding_habit.json (arms-fwd: +5.67 cm across the back).
+
+First result (2026-12-19, /mnt/project-files/habit-repattern/poses/): the check FAILS, so the posed bodies are not
+used downstream yet. Across-back growth: arms-fwd +1.4 cm (Blender pose strip +5.7), arms-up +9.6 cm. The girdle turns
+about the arm's own axes through the sternoclavicular joint, which lifts the shoulder instead of sliding the shoulder
+blade round the ribs (protraction), so the back widens too little reaching forward and too much reaching up. Also: the
+arm's inner skin where it touches the trunk is taken as trunk and stays behind (the streaks in poses.png). Next: the
+clavicle's and shoulder blade's own measured motions (to source) in place of the one-third girdle turn.
+
+Run: python3 tools/solvers/cloth/pose_local.py REPATTERN_OUT OUT    (writes OUT/posed-<pose>.npz and pose.json)
+"""
+import json
+import math
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import repattern as RP  # noqa: E402
+
+POSES = {'rest': (0.0, 0.0), 'arms-fwd': (math.degrees(1.45), 0.0), 'arms-up': (0.0, math.degrees(1.35))}
+GH_SHARE = 2.0 / 3.0
+
+
+def smooth(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def seg_dist(P, a, b):
+    d = b - a
+    t = np.clip(((P - a) @ d) / (d @ d), 0, 1)
+    return np.linalg.norm(P - (a + t[:, None] * d), axis=1), t
+
+
+def rot(flex, abd):
+    a, b = math.radians(flex), math.radians(abd)
+    Rx = np.array([[1, 0, 0], [0, math.cos(a), math.sin(a)], [0, -math.sin(a), math.cos(a)]])
+    Ry = np.array([[math.cos(b), 0, math.sin(b)], [0, 1, 0], [-math.sin(b), 0, math.cos(b)]])
+    return Ry @ Rx
+
+
+def arm_components(V, F, excess, zs):
+    """The arms: the mesh left after the trunk's skin is taken away, split into connected pieces; on each side the
+    piece that reaches the shoulder (it carries the hand with it, wherever the hand hangs)."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+    trunk = (excess < 0.004) & (V[:, 2] > zs[0]) & (V[:, 2] < zs[-1])
+    keepf = F[(~trunk[F]).all(1)]
+    n = len(V)
+    A = sp.coo_matrix((np.ones(3 * len(keepf)), (np.concatenate([keepf[:, 0], keepf[:, 1], keepf[:, 2]]),
+                                                 np.concatenate([keepf[:, 1], keepf[:, 2], keepf[:, 0]]))), shape=(n, n))
+    _, lab = connected_components(A, directed=False)
+    return lab, trunk
+
+
+def rig(V, m, L, F=None):
+    zs, R, cy = m['zs'], m['R'], float(m['cy'])
+    zw = float(m['z_waist'])
+    sp = np.array(L['shoulder'], float)
+    th = np.arctan2(-V[:, 0], -(V[:, 1] - cy)) % (2 * math.pi)
+    import habit
+    Rt = habit._bilerp(zs, R, np.clip(V[:, 2], zs[0], zs[-1]), th)
+    excess = np.hypot(V[:, 0], V[:, 1] - cy) - Rt
+    lab, trunk = arm_components(V, F, excess, zs)
+    rig_ = {}
+    for s in (-1, 1):                                       # her right (x < 0), her left
+        spx = sp * np.array([-s * -1, 1, 1]) if s == 1 else sp
+        spx = np.array([abs(sp[0]) * s, sp[1], sp[2]])
+        Js = spx + np.array([-0.025 * s, 0.0, -0.04])
+        side = V[:, 0] * s > 0.15
+        el = V[side & (np.abs(V[:, 2] - zw) < 0.01)]
+        Je = el.mean(0)
+        Jw = Je + 0.95 * (Je - Js)
+        # the arm's piece: the component holding the most vertices near the upper arm's bone on this side
+        near = (seg_dist(V, Js, Je)[0] < 0.05) & ~trunk & (V[:, 0] * s > 0.10)
+        comp = np.bincount(lab[near]).argmax()
+        w_arm = ((lab == comp) & ~trunk) * smooth(0.0, 0.012, excess + 0.02 * (V[:, 2] < zs[0]))
+        w_cap = smooth(0.07, 0.03, np.linalg.norm(V - Js, axis=1)) * (V[:, 0] * s > 0.12)
+        w_arm = np.maximum(w_arm, w_cap)
+        w_gird = np.maximum(w_arm, np.exp(-(np.linalg.norm(V - spx, axis=1) / 0.06) ** 2) * (V[:, 0] * s > 0.03))
+        Jsc = np.array([0.02 * s, L['pit'][1] + 0.02, L['pit'][2]])        # just behind and beside the neck pit
+        rig_[s] = dict(Js=Js, Je=Je, Jw=Jw, Jsc=Jsc, w_arm=w_arm, w_gird=w_gird)
+    return rig_
+
+
+def pose(V, rg, flex, abd):
+    P = V.copy()
+    for s, r in rg.items():
+        Rg = rot(flex * (1 - GH_SHARE), abd * (1 - GH_SHARE) * -s)
+        Ra = rot(flex * GH_SHARE, abd * GH_SHARE * -s)
+        # the girdle about the sternoclavicular joint, then the arm about the (moved) shoulder joint
+        Pg = (V - r['Jsc']) @ Rg.T + r['Jsc']
+        Js2 = (r['Js'] - r['Jsc']) @ Rg.T + r['Jsc']
+        Pa = (Pg - Js2) @ Ra.T + Js2
+        wg, wa = r['w_gird'][:, None], r['w_arm'][:, None]
+        Q = (1 - wg) * V + wg * Pg
+        Q = (1 - wa) * Q + wa * Pa
+        sel = (V[:, 0] * s > 0)
+        P[sel] = Q[sel]
+    return P
+
+
+def across_back(V0, P, w_arm, zb, cy, band=0.35 * 0.02619):
+    idx = np.nonzero((np.abs(V0[:, 2] - zb) < band) & (w_arm < 0.5))[0]
+    xy = P[idx][:, :2]
+    from scipy.spatial import ConvexHull
+    h = ConvexHull(xy)
+    vs = h.vertices
+    L = 0.0
+    for a, b in zip(vs, np.roll(vs, -1)):
+        if xy[a, 1] > cy and xy[b, 1] > cy:
+            L += np.linalg.norm(xy[a] - xy[b])
+    return L
+
+
+def main():
+    rp_out, out = sys.argv[1], sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    d = np.load(RP.MESH)
+    V, F = d['body_v'].astype(float), d['body_f'].astype(int)
+    kmesh = RP._key(V, F)
+    m, _, _ = RP.cached(rp_out, 'measure', RP._key(kmesh, RP._code(RP.measure_trunk)), lambda: RP.measure_trunk(V, F))
+    M, _ = RP.corset(m)
+    L = RP.landmarks(V, M, float(m['z_waist']), float(m['cy']))
+    # the neck pit: the top of the front's middle on the corseted trunk's sections (where the section meets the neck)
+    zs, R = m['zs'], m['R']
+    k = int(np.argmin(np.diff(R[:, 0])[-30:])) + len(zs) - 31        # where the front's radius drops fastest, near the top
+    L['pit'] = np.array([0.0, float(m['cy']) - float(R[k, 0]), float(zs[k])])
+    rg = rig(V, m, L, F)
+    w_arm = np.maximum(rg[-1]['w_arm'], rg[1]['w_arm'])
+    zb = 0.5 * (L['apex'][2] + L['shoulder'][2])
+    spec = json.load(open(RP.SPEC))['derived']['layers']['bodice']['across_back']
+    rep = {'neck_pit_m': L['pit'].round(4).tolist(), 'joints_right_m': {k: rg[-1][k].round(4).tolist() for k in ('Js', 'Je', 'Jw', 'Jsc')},
+           'across_back_band_z': zb, 'spec_arms_fwd_growth_cm': spec['body_growth_cm'], 'poses': {}}
+    ab0 = across_back(V, V, w_arm, zb, float(m['cy']))
+    for name, (fl, ab) in POSES.items():
+        P = pose(V, rg, fl, ab)
+        np.savez_compressed(os.path.join(out, 'posed-%s.npz' % name), body_v=P, body_f=F)
+        a = across_back(V, P, w_arm, zb, float(m['cy']))
+        rep['poses'][name] = dict(flex_deg=fl, abd_deg=ab, across_back_cm=a * 100, growth_cm=(a - ab0) * 100)
+    json.dump(rep, open(os.path.join(out, 'pose.json'), 'w'), indent=1)
+    draw(V, F, out)
+    print(json.dumps(rep, indent=1))
+
+
+def draw(V, F, out):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(2, len(POSES), figsize=(4.5 * len(POSES), 9))
+    for c, name in enumerate(POSES):
+        P = np.load(os.path.join(out, 'posed-%s.npz' % name))['body_v']
+        sel = P[:, 2] > -0.75
+        for r, (ix, lab) in enumerate(((0, 'front'), (1, 'side'))):
+            a = ax[r, c]
+            a.scatter(P[sel, ix] * 100, P[sel, 2] * 100, s=0.05, c='k')
+            a.set_aspect('equal'); a.set_title('%s, %s' % (name, lab), fontsize=9)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, 'poses.png'), dpi=80)
+    plt.close(fig)
+
+
+if __name__ == '__main__':
+    main()
