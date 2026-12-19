@@ -38,6 +38,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import scalp_field as SF, stage_cache as SC, hair_blonde as HB   # noqa: E402
 
+NATURAL_TONE = '#28261e'  # MEASURED: dark brown virgin hair, CIELAB L* 15.15, a* -0.48, b* 5.39 (Braz. J. Pharm. Sci. 2018, 54(1):e17218,
+                          # table III, VH): hue 95, chroma 5.4. The Warden's creator tone #36251c (hair_blonde.TONE) is L* 16.5, a* 6.6,
+                          # b* 9.2, hue 54, chroma 11: twice the chroma and 41 degrees redder, and the fit carried it into the shadow
+                          # root and every lift (John 2026-12-19 "reddish brown at the part, real brown is not that red")
 LAMBDA_MM = 103.0       # MEASURED (round 16 settle, gauges.py): the back's wavelength; the crest field's window
 CREST_GAP = 1.0         # Round 17 had 2.0, after balayage's "about two shades brighter than its base" (Wella). At level 7 the inner arc
                         # showed its orange underlying pigment as copper bands (rejection 784), so one level, keeping it golden (L8)
@@ -167,24 +171,35 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('groom'); ap.add_argument('sections'); ap.add_argument('out')
     ap.add_argument('--cache', default=None); ap.add_argument('--no-crest', action='store_true')
+    ap.add_argument('--tone', default='creator')   # the natural level 3 the lift starts from: 'creator' (hair_blonde.TONE, the Warden's
+    # creator tone; a character's hair colour comes from the Face Creator, CLAUDE.md) or a hex such as NATURAL_TONE. EXPERIMENTAL:
+    # with NATURAL_TONE the pigment fit fails (3.8 s, the chart's lift ladder out of reach: mid-lengths L* 48 for level 9), so the
+    # lift model needs refitting before a measured base can be used
     ap.add_argument('--sweep', action='store_true')   # the banding for each arc share and level gap
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'stages')
+    if a.tone != 'creator':
+        HB.TONE = a.tone
     G = np.load(a.groom); X = G['X']; lock = G['lock']; sec = np.load(a.sections)
     if len(sec) != len(X):
         sec = G['clump']
     import inspect
     hcode = SC.file_key(HB.__file__); code = SC.file_key(os.path.abspath(__file__))
     pkey = [SC.src_key(inspect.getsource(f)) for f in (HB.fit_pigment, HB.Pigment, HB.albedo, HB.D, HB.lab, HB.hexlin)]
-    par, _ = SC.cached(cache, 'pigment', (pkey, HB.BLEACH_LAB, HB.TONE, HB.L10_STAR, HB.BETA_N, list(HB.EU), list(HB.PH), sorted(HB.UP_HUE.items())), HB.fit_pigment, keep=4)
-    P = HB.Pigment(par)
-    T = SC.cached(cache, 'tables', (hcode, list(np.round(par, 6))), lambda: HB.Tables(P), keep=4); T.P = P
+    par, _ = SC.cached(cache, 'pigment', (pkey, HB.BLEACH_LAB, HB.TONE, HB.L10_STAR, HB.BETA_N, list(HB.EU), list(HB.PH), sorted(HB.UP_HUE.items())), lambda: HB.fit_pigment(HB.TONE), keep=4)
+    P = HB.Pigment(par, HB.TONE)     # (the tone passed: Pigment's default is the creator tone, bound when hair_blonde loads)
+    T = SC.cached(cache, 'tables', (hcode, list(np.round(par, 6)), HB.TONE), lambda: HB.Tables(P), keep=4); T.P = P
     gk = SC.arr_key(X[:, ::4], lock, sec)
     info = SC.cached(cache, 'locks', (gk, code), lambda: lock_info(X, lock, sec), keep=4)
     cf = SC.cached(cache, 'crest', (gk, code), lambda: crest_field(X, G['roots']), keep=4)
     HB.LOW_SHARE = 0.0; HB.LOW_SHARE_UNDER = 0.0                 # (the lowlights are chosen per section in lock_info)
     tt = info['t'].reshape(X.shape[:2])
     add, w = crest_add(cf, tt, info['piece'] if CREST_ON == 'pieces' else None)
+    # the foil's edge (hair_blonde.DROP_MM off the scalp) is a line, covered by the shadow root's smudge. Sampled at this groom's
+    # 3.4 mm nodes, hair_blonde's 3-6 mm ramp put one node at a first dose of lightener, its L4 red underlying pigment (L* 23,
+    # chroma 34, hue 34), and the render spread it over the first 7 mm round the part as a rust band ("hot roots", the
+    # fault a shadow root is there to hide). Inside 2 DROP_MM the hair stays the natural level the root formula sits on.
+    add = np.where(info['arc'].reshape(add.shape) < 2 * HB.DROP_MM, -10.0, add)
     plain = SC.cached(cache, 'recipe', (gk, code, hcode, list(np.round(par, 6)), None), lambda: HB.recipe(info, T), keep=4)
     crest = SC.cached(cache, 'recipe', (gk, code, hcode, list(np.round(par, 6)), 'crest', CREST_ON, CREST_GAP), lambda: HB.recipe(info, T, lv_add=add.ravel()), keep=4)
     col, por, rep, sig = plain if a.no_crest else crest

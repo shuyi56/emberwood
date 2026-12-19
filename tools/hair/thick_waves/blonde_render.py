@@ -26,7 +26,8 @@ _m = _iu.module_from_spec(_sp); _sp.loader.exec_module(_m); shoulder = _m.should
 
 FULL = (-1.0, 1.0, -1.85, 1.2)        # (the cut ends hang to z -1.73 HH, below render.Canvas's default box)
 VIEWS = dict(front=(0, FULL), side=(90, FULL), back=(180, FULL), three=(135, FULL),
-             close=(180, (-0.42, 0.42, -1.8, -0.55)))   # the back's wave zone
+             close=(180, (-0.42, 0.42, -1.8, -0.55)),   # the back's wave zone
+             part=(0, (-0.35, 0.35, 0.55, 1.08)))       # the parting and the shadow root from the front
 
 
 def main():
@@ -35,6 +36,8 @@ def main():
     ap.add_argument('--size', type=int, default=750); ap.add_argument('--children', type=int, default=24000)
     ap.add_argument('--views', default='front,side,back,close'); ap.add_argument('--mode', default='clay,full')
     ap.add_argument('--exposure', type=float, default=1.7); ap.add_argument('--cache', default=None)
+    ap.add_argument('--trt', type=float, default=None)   # render.TRT_GAIN (default: render's)
+    ap.add_argument('--tint-k', type=float, default=0.1)   # render.COLOUR_SHADOW_K, fitted to the Cycles mat (fit_tint.py)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'stages')
     from PIL import Image
@@ -57,8 +60,11 @@ def main():
         return SIG[k, n], FILL[k, n]
     RD.DYE = dye_at
     RD.LIGHT0 = np.array([-0.12, -0.65, 0.75]); RD.DIFF_FLOOR = 0.6; RD.COLOUR_SHADOW = True; RD.SPEC_GAIN = 1.0
+    RD.COLOUR_SHADOW_K = a.tint_k
+    if a.trt is not None:
+        RD.TRT_GAIN = a.trt
     ck = SC.arr_key(C['fill'][:, ::4], C['sigma'][:, ::4])
-    rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR, RD.COLOUR_SHADOW, RD.SPEC_GAIN, a.exposure)
+    rk = (SC.src_key(open(RD.__file__).read()), list(RD.LIGHT0), RD.DIFF_FLOOR, RD.COLOUR_SHADOW, RD.SPEC_GAIN, RD.COLOUR_SHADOW_K, RD.TRT_GAIN, a.exposure)
     rows = {}
     for mode in a.mode.split(','):
         for v in a.views.split(','):
