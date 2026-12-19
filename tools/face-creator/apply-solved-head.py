@@ -29,7 +29,40 @@ def b64(a):
     return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
 
 
-CONJ_TINT, CAR_TINT = [0.95, 0.80, 0.82], [0.82, 0.52, 0.54]
+CONJ_TINT, CAR_TINT = [0.98, 0.32, 0.22], [0.63, 0.39, 0.31]      # PROVISIONAL, linear, lining over lit lid skin, measured on John's photo of 2026-12-18 (medians of 10 px patches): caruncle (186, 112, 81) and lower-lid skin (229, 172, 140) in the light; the plica (136, 50, 33) lies in shade, corrected by the white beside it in the same shade (86, 60, 45) against the lit white (146, 119, 89). Were [0.95, 0.80, 0.82] and [0.82, 0.52, 0.54], which left the caruncle the lid's grey (149 against 152)
+WET_ROUGH = 0.03      # the lining is under the same tear film as the eyeball: the page's eye material's roughness
+OCC_RAD, OCC_DIRS, OCC_FLOOR = 4.0, 96, 0.2      # PROVISIONAL: rays shorter than this many mm shade a point (the lacus is about 4 x 5 mm); directions over the sphere; the darkest a point goes
+
+
+def corner_occlusion(V, Fi, eyes, pts, cache):
+    """the shade the inner corner's recess gives itself: for each point in pts (indices into V) the share of its sky
+    hemisphere, cosine weighted, that is open within OCC_RAD mm (ambient occlusion, Landis 2002, "Production-Ready Global
+    Illumination", SIGGRAPH course 16). The page draws without tracing rays, so a point in the cleft between the caruncle
+    and the eyeball was lit like the cheek (John 2026-12-18, with a photo). Traced once here, against the skin and the
+    eyeballs round the eyes, and stored per point; cached on the geometry"""
+    import hashlib, os
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'solvers', 'face')); import fast as _fast, trimesh
+    KP = 219 / 8.6; key = hashlib.sha1(V.tobytes() + Fi.tobytes() + b''.join(e.tobytes() for e, _ in eyes) + np.asarray(pts).tobytes() + repr((OCC_RAD, OCC_DIRS)).encode()).hexdigest()[:16]
+    fn = os.path.join(cache, 'occ-%s.npy' % key) if cache else None
+    if fn and os.path.exists(fn): return np.load(fn)
+    P = V.astype(float) * KP; F = Fi.reshape(-1, 3).astype(np.int64); cs = [e.astype(float).mean(0) * KP for e, _ in eyes]
+    near = np.zeros(len(P), bool)
+    for c in cs: near |= np.linalg.norm(P - c, axis=1) < 30.0
+    Fl = F[near[F].all(1)]; vn = trimesh.Trimesh(P, F, process=False).vertex_normals[pts]
+    off = len(P); Vs = [P]; Fs = [Fl]
+    for e, f in eyes: Vs.append(e.astype(float) * KP); Fs.append(np.asarray(f).reshape(-1, 3).astype(np.int64) + off); off += len(e)
+    Va = np.concatenate(Vs); Fa = np.concatenate(Fs); o = P[pts] + vn * 0.03
+    k = np.arange(OCC_DIRS) + 0.5; ph = np.arccos(1 - 2 * k / OCC_DIRS); th = np.pi * (1 + 5 ** 0.5) * k; D = np.c_[np.sin(ph) * np.cos(th), np.sin(ph) * np.sin(th), np.cos(ph)]
+    num = np.zeros(len(pts)); den = np.zeros(len(pts))
+    for d in D:
+        cw = vn @ d; m = cw > 0.05
+        if not m.any(): continue
+        loc, ri, _ = _fast.rays(Va, Fa, o[m], d, multiple_hits=True); hit = np.zeros(int(m.sum()), bool)
+        if len(ri): t = (loc - o[m][ri]) @ d; ok = (t > 1e-4) & (t < OCC_RAD); hit[ri[ok]] = True
+        den[m] += cw[m]; num[m] += cw[m] * ~hit
+    ao = np.where(den > 0, num / np.maximum(den, 1e-9), 1.0)
+    if fn: os.makedirs(cache, exist_ok=True); np.save(fn, ao)
+    return ao
 
 
 def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topology_shapes.json'):
@@ -62,12 +95,30 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
     tags = (S.get('info') or {}).get('conj_tag') or []
     if tags:      # (the conjunctiva's sheet and the caruncle, tagged by eye_region: a tint per point)
         cj = np.zeros(len(V), np.float32); cr = np.zeros(len(V), np.float32)
-        for t in tags: cj[t['i0']:t['i0'] + t['n']] = t['conj']; cr[t['i0']:t['i0'] + t['n']] = t['car']
+        for t in tags:
+            # the lining shows only at the inner corner, where the lid's edge stands off the eyeball over the lacus. Along
+            # the rest of the lid the sheet's first 0.3 mm is the tear meniscus on the cornea, clear, and the rest lies
+            # under the ball: tinted and wet it showed as a red strip over the iris. Weight by column: how far the wet
+            # row stands off the eyeball's sphere (0 at 0.4 mm, 1 at 1.2 mm)
+            nth = 180; rows = t['n'] // nth; wet = V[t['i0'] + (rows - 1) * nth:t['i0'] + rows * nth].astype(float) * (219 / 8.6)
+            ev = [e for e in eyes if np.sign(e[:, 0].mean()) == np.sign(wet[:, 0].mean())][0].astype(float) * (219 / 8.6); bk = ev[ev[:, 2] < np.median(ev[:, 2])]
+            x_ = np.linalg.lstsq(np.c_[2 * bk, np.ones(len(bk))], (bk ** 2).sum(1), rcond=None)[0]; ce = x_[:3]; re = np.sqrt(x_[3] + ce @ ce)
+            u_ = np.clip((np.linalg.norm(wet - ce, axis=1) - re - 0.4) / 0.8, 0, 1); wc_ = np.tile(u_ * u_ * (3 - 2 * u_), rows)
+            cj[t['i0']:t['i0'] + t['n']] = np.array(t['conj']) * wc_; cr[t['i0']:t['i0'] + t['n']] = np.array(t['car']) * wc_
         J['conj'] = b64(cj); J['car'] = b64(cr)
     lids = (S.get('info') or {}).get('lid_tag') or []
     if lids: J['lid'] = lids      # (the lid margins' own rows, tagged by eye_region: the wet row, the lash row and the corners' columns)
-    if 'occ' in S['nt']:      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
-        J['occ'] = b64(np.array(S['nt']['occ'], np.float32))
+    occ = np.array(S['nt']['occ'], np.float32) if 'occ' in S['nt'] else None      # (shut-in shade for added cavities, the nostrils: nose_patch.py)
+    if lids:      # (and the inner corners: the lining and the lid margins shade themselves, corner_occlusion)
+        import os, time; t0 = time.time()
+        sel = np.zeros(len(V), bool)
+        for t_ in lids: sel[t_['i0']:t_['i0'] + (t_['lash'] + 1) * t_['nth']] = True
+        pts = np.flatnonzero(sel); eraw = [(np.array(e['v'], np.float32).reshape(-1, 3), np.array(e['f'])) for e in S['eyes']]
+        ao = corner_occlusion(V, Fi, eraw, pts, os.path.join(os.path.dirname(os.path.abspath(out)), 'cache'))
+        aoA = np.ones(len(V), np.float32); aoA[pts] = ao; J['ao'] = b64(aoA)      # (the open share itself, for the baked ambient light: the added points take their nearest kept point's bake, which is the open cheek's or lid's)
+        occ = np.ones(len(V), np.float32) if occ is None else occ; occ[pts] *= (OCC_FLOOR + (1 - OCC_FLOOR) * ao).astype(np.float32)
+        print('corner occlusion: %d points, open share median %.2f, least %.2f, %.1f s' % (len(pts), np.median(ao), ao.min(), time.time() - t0))
+    if occ is not None: J['occ'] = b64(occ)
     s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
     assert MARK not in s, 'already applied'
     a = "window.__nt = { NT: NT, mesh: ntMesh, sync: newTopoSync, shape: newTopoShape };\n"
@@ -76,7 +127,7 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
 (function () { var dec = function (b, T) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
   NT.f = dec(SOLVED.f, Uint32Array); NT.w = dec(SOLVED.w, Float32Array); NT.v0 = dec(SOLVED.v0, Float32Array); NT.shapes = []; NT.sk = null;
   ntMesh.geometry = new THREE.BufferGeometry(); ntMesh.geometry.setIndex(new THREE.BufferAttribute(dec(SOLVED.index, Uint32Array), 1));
-  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); if (SOLVED.conj) { NT.conj = dec(SOLVED.conj, Float32Array); NT.car = dec(SOLVED.car, Float32Array); } window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
+  SOLVED.eyes = [dec(SOLVED.eyeL, Float32Array), dec(SOLVED.eyeR, Float32Array)]; if (SOLVED.occ) NT.occ = dec(SOLVED.occ, Float32Array); if (SOLVED.ao) NT.ao = dec(SOLVED.ao, Float32Array); if (SOLVED.conj) { NT.conj = dec(SOLVED.conj, Float32Array); NT.car = dec(SOLVED.car, Float32Array); } window.__solved = SOLVED; })();      // (the accepted solved Warden: apply-solved-head.py)
 function solvedEyes() {      // the eyeballs where the solve set them (same vertex order; matched by side). The bake holds them in the world frame (dump-geo applies each mesh's matrixWorld), so they are taken back into the mesh's own frame
   var Mi = new THREE.Matrix4(), v = new THREE.Vector3();
   eyeMeshes.forEach(function (m) { var g = m.geometry, pa = g.attributes.position; if (!pa || pa.count !== SOLVED.ne || g.userData.solved) return; var sx = 0; for (var j = 0; j < pa.count; j++) sx += pa.getX(j);
@@ -128,6 +179,7 @@ function solvedEyes() {""")
     o = "      for (var c = 0; c < sz; c++) dst[o + c] = w0 * src[p0 + c] + w1 * src[p1 + c] + w2 * src[p2 + c]; }\n"
     assert s.count(o) == 1, 'sync colour anchor'
     s = s.replace(o, o + "    if (k === 'color' && NT.occ) for (var i = 0; i < n; i++) { dst[i * 3] *= NT.occ[i]; dst[i * 3 + 1] *= NT.occ[i]; dst[i * 3 + 2] *= NT.occ[i]; }      // (cavities the solve added shade themselves)\n"
+                  + "    if (k === 'skinAmb' && NT.ao) for (var i = 0; i < n; i++) { dst[i * 3] *= NT.ao[i]; dst[i * 3 + 1] *= NT.ao[i]; dst[i * 3 + 2] *= NT.ao[i]; }      // (the baked ambient light reaches a point by its open share of the sky: corner_occlusion, apply-solved-head.py)\n"
                   + "    if (k === 'color' && NT.conj) for (var i = 0; i < n; i++) { var wc = NT.conj[i], wk = NT.car[i]; if (!wc && !wk) continue; for (var c = 0; c < 3; c++) { var m = 1 + (CONJ_TINT[c] - 1) * wc; m = m + (CAR_TINT[c] - m) * wk; dst[i * 3 + c] *= m; } }      // (the conjunctiva and the caruncle: the skin's colour times a tint, apply-solved-head.py)\n")
     s = s.replace("function solvedEyes() {", "var LID_TAG = null; var CONJ_TINT = %s, CAR_TINT = %s;      /* @@SOLVED_HEAD@@ tints over the skin's colour: conjunctiva [0.74, 0.50, 0.46] and caruncle [0.62, 0.30, 0.28] (eye_face.CORNER) over the skin's mean; PROVISIONAL until the swatch check */\nfunction solvedEyes() {" % (json.dumps(CONJ_TINT), json.dumps(CAR_TINT)), 1)
     # the solved lids meet at the corners along a short upright wall (the re-cut rings), where the page's corner pick,
@@ -184,6 +236,14 @@ function solvedEyes() {""")
     g0 = "var gap = r - E.radius(dn); if (gap < -0.5 * MM || gap > 0.35 * MM) continue;"
     assert s.count(g0) == 1, 'gap anchor'
     s = s.replace(g0, "var gap = r - E.radius(dn); if (gap < -0.5 * MM || gap > 0.9 * MM) continue;      /* @@SOLVED_HEAD@@ the solved upper lid stands off the ball */")
+    # the lining's wet finish: the skin's material is dry (roughness 0.62); where the solve tagged the conjunctiva the
+    # roughness falls to the eyeball's (the same tear film covers both), by a per-point weight aWet on the solved mesh
+    w0 = "sh.vertexShader = 'attribute float sssMask;\\nvarying float vSss;\\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\\n  vSss = sssMask;');"
+    assert s.count(w0) == 1, 'wet vertex anchor'
+    s = s.replace(w0, "sh.vertexShader = 'attribute float sssMask;\\nattribute float aWet;\\nvarying float vWet;\\nvarying float vSss;\\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\\n  vSss = sssMask; vWet = aWet;');      /* @@SOLVED_HEAD@@ wet lining */\n  sh.fragmentShader = 'varying float vWet;\\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\\n  roughnessFactor = mix( roughnessFactor, %s, clamp( vWet, 0.0, 1.0 ) );');" % WET_ROUGH)
+    w1 = "  window.__solvedStrands = { grown: true,"
+    assert s.count(w1) == 1, 'wet attr anchor'
+    s = s.replace(w1, "  if (NT.conj) { ng.setAttribute('aWet', new THREE.BufferAttribute(Float32Array.from(NT.conj, function (v, q) { return Math.max(v > 0.5 ? v : 0, NT.car[q]); }), 1)); NT.keep.aWet = 1; }      // (wet where the lining is: the sheet's own rows, not the lid's wet row)\n" + w1)
     s = s.replace('<title>', '<title>Solved Warden: ', 1)
     open(out, 'w').write(s); print('wrote', out)
 
