@@ -1104,7 +1104,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     let mut cached = BTreeMap::new();
     let mut ha = Hasher::new();
     ha.str(SOURCE).f64s(&flat(inp.v)).f64s(&inp.f.iter().flat_map(|t| t.iter().map(|&i| i as f64)).collect::<Vec<_>>()).f64s(&flat(inp.e)).f64s(&inp.c).f64s(&[inp.r, inp.side]);
-    pr_key(&mut ha, pr, &["carveDepth", "carveRows", "stage", "liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest", "liningAA", "liningWAdh", "liningSelf"]);
+    pr_key(&mut ha, pr, &["carveDepth", "carveRows", "stage", "liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest", "liningAA", "liningWAdh", "liningSelf", "liningAdhLag", "liningAdhLeaf", "liningLeafPlane", "liningSelfLag"]);
     let ka = ha.hex();
     let file = |stage: &str, key: &str| cache.map(|d| d.join(format!("rs_{stage}_{key}.bin")));
     let t0 = Instant::now();
@@ -1171,7 +1171,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
         let t0 = Instant::now();
         let mut hl = Hasher::new();
         hl.str(&kcv).str("lining").str(crate::lining::SOURCE).f64s(&gout[..NTH].iter().flat_map(|q| q.iter().copied()).collect::<Vec<_>>());
-        for kq in ["liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest", "liningAA", "liningWAdh", "liningSelf"] { hl.str(kq).f64s(&[g(pr, kq, f64::NAN)]); }
+        for kq in ["liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest", "liningAA", "liningWAdh", "liningSelf", "liningAdhLag", "liningAdhLeaf", "liningLeafPlane", "liningSelfLag"] { hl.str(kq).f64s(&[g(pr, kq, f64::NAN)]); }
         let kl = hl.hex();
         let bump = Bump::from_tables(&arm.bump_cb, &arm.bump_cba, arm.axc);
         let (rows, nl) = match file("lining", &kl).and_then(|f| bag_read(&f)) {

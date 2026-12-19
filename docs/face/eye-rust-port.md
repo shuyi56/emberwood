@@ -177,3 +177,38 @@ Continuity (John: "what are these remaining stretches and tears", "what exactly 
    strips are on the eye. 77 to 78 % of the sheet lies within 0.2 mm of the eye's surface in every gaze. (A first
    reading that the lids stood 0.45 to 0.95 mm off was this same error; a lid-seating change made for it had no
    effect, as rows up to the rim row are laid, not moulded, and was reverted.) Sheet: `eye-colour-continuity.png`.
+
+## Settling the lining (Dec 19)
+
+The cornea's bulge is read by direction about the eye's own axis in Rust too (mirrors 0d18b79): Rust matches Python to
+9.7e-11 mm on the sleeve build, and with lining=1 the upper lid's wet row sits 0.15 to 0.18 mm off the eye (was 0.65 to
+0.83; trimesh closest point, columns 40 to 140 degrees).
+
+Why the solve never settled, found from the PD energy traced every 250 steps (`lining_trace_*`):
+
+| run (4000 steps, no AA) | energy 500 -> 4000 | last move (mm) |
+|---|---|---|
+| adhesion and self-contact off | 15.7 -> 13.0 (falls) | 0.0002 |
+| self-contact only | 15.6 -> 13.0 (falls) | 0.0003 |
+| adhesion only, ball and leaf | 42.2 -> 51.5 (rises) | 0.0027 |
+| adhesion to the ball only | 17.6 -> 15.2 (falls) | 0.0009 |
+
+The leaf-to-leaf tear bridge was a one-point target on a moving partner, held one way: q chased o while o chased a third
+point, which is no energy at all, and the sheet crept. Changes, all switchable:
+
+- `liningAdhLag` (1): bridges found at each candidate rebuild and held between rebuilds (contacts fixed through a frame's
+  iterations: Macklin et al. 2014), forming within CAPTURE and breaking past RUPTURE = 2 CAPTURE (the hysteretic
+  capillary bridge of wet DEM: Lian et al. 1993, Willett et al. 2000, Roy et al. 2016; the factor is EXPERIMENTAL).
+- Leaf bridges are pairs (q holds o and o holds q), formed only where the two leaves are nearer each other than either is
+  to the ball. Paired first regardless, the leaves held each other 2 mm up off the ball (lifted band 2.1 to 2.5 mm).
+- `liningSelfLag` (1): each self-contact's partner is held between rebuilds, both ways, with hysteresis (kept within
+  gap + 2 SC_REACH). Picked afresh every step, the nearest point flipped and the solve jittered 0.02 mm a step.
+- `liningLeafPlane` (0, EXPERIMENTAL, rejected): the gap along the other leaf's normal (Bridson et al. 2002) caught
+  points of the same leaf; the energy rose.
+
+Result (1500 / 4000 / 12000 steps): energy falls monotonically to 17.2 / 16.9; last move 0.0002 / 0.00007 mm (was 0.002
+to 0.003); lifted band over the ball 0.15 to 0.6 mm (was 0.24 to 0.74); pocket 0.30 (was 0.34); row stretch 1.85 (1.84).
+4000 against 12000 steps still differ by 0.32 mm (p99 0.25), all of it sliding along the ball: the free sheet has no
+stiffness against sliding on a frictionless ball, the slowest mode of the local/global iteration. Two crease radii at
+the crescent's horns (174 and 208 degrees) read 0.004 to 0.006 mm, single-node kinks against the 0.3 mm rule.
+Sections: /mnt/project-files/eye-rust-port/lining-settle-sections.png.
