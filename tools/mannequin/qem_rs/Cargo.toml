@@ -1,0 +1,16 @@
+[package]
+name = "qem_lod"
+version = "0.1.0"
+edition = "2021"
+description = "Strain-capped quadric edge collapse (Garland & Heckbert 1997) for the toile form; called by toile_form.py"
+license = "UNLICENSED"
+publish = false
+
+[[bin]]
+name = "qem_lod"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
