@@ -192,11 +192,6 @@ def columns(pr, r, cornea):
             s_g[b_] = s_g[a_] + np.hypot(0.5 * (rho0[a_] + rho0[b_]) * dth, rho0[b_] - rho0[a_])
         jp_ = int(np.argmin(np.abs(s_g - PUNCTUM_AT))); inner_ = s_g < PUNCTUM_AT
     rf = np.maximum(pr['foldThick'] * wu * sm(0, 15, d_ex) * f_en, 1e-3)
-    if pr.get('foldGorge', 0) > 0:      # (the floor on the fold's standoff itself, the pocket's share: on f_en it was undone by the upper lid's own weight wu, which falls toward the corner, and moved the pocket 0.1 mm)
-        r_p = float(rf[jp_]); D_p = max((pr.get('creaseUp', CREASE_UP) - float(show[jp_])) * min(r_p / pr['foldThick'], 1.0), 1e-6)
-        g_ = 1.0 - min(1.0, PUNCTUM_AT * np.tan(np.radians(30.0)) / 1.5 / D_p)
-        rf = np.where(inner_, np.maximum(rf, r_p * (g_ + (1 - g_) * sm(0.0, PUNCTUM_AT, s_g))), rf)
-        print('fold gorge: pocket %.2f mm at the punctum, kept %.0f %% of it at the corner' % (D_p, 100 * g_))      # (how far the fold stands off the lid at its edge)
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)
     lacus = cornea - pr['backNose'] - pr.get('lacusBack', LACUS_BEHIND_CREST)      # (ahead of the eyeball's centre)
@@ -206,7 +201,7 @@ def columns(pr, r, cornea):
     if pr.get('seatString', 0) > 0: zs_, _ = string_seat(th, rho0, a_en, r, lacus, zc0)
     zc = zc0 + (lacus - zc0) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
     if pr.get('seatString', 0) > 0: zc = zs_
-    return dict(zA=lacus, th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, zc0=zc0, a_en=a_en, a_ex=a_ex)
+    return dict(zA=lacus, th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, zc0=zc0, a_en=a_en, a_ex=a_ex, gorge=((s_g, jp_, inner_) if pr.get('foldGorge', 0) > 0 else None))
 
 
 def surf(a, rho0, zc, r):
@@ -364,6 +359,11 @@ def build(geo, side, pr, mesh='nt', cache=None):
         for k in np.linspace(0, 1, 9)[1:]:      # (the platform, as before)
             a = a0 + (A1 - a0) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
         wq = np.maximum(np.clip(rf / max(pr['foldThick'], 1e-6), 0.0, 1.0), POCKET_MIN); top = a0 + pr.get('creaseUp', CREASE_UP); pk = np.maximum(top - A1, 0.0) * wq
+        if C.get('gorge') is not None:      # (foldGorge, the pocket itself: from the punctum to the corner it drops no more than the dart rule allows, PUNCTUM_AT tan 30 / 1.5 = 2.4 mm, from its own depth at the punctum, and the roll keeps its size (wq) with it. Tailoring: the under collar's roll line must meet the forepart's exactly at the gorge, "the most crucial point", with the collar given 1/4 to 1/2 in of fullness so it rolls (historical-tailoring.com masterclass, Nov 2019). Surgery: a nasally tapered crease runs on toward the canthus and the epicanthal fold (PMC4536062). A floor on the fold's standoff instead was undone by the lid's own weight toward the corner and moved the pocket 0.4 mm)
+            s_g, jp_, inner_ = C['gorge']; drop_ = PUNCTUM_AT * np.tan(np.radians(30.0)) / 1.5
+            pfl = np.maximum(pk[jp_] - drop_ * (1 - sm(0.0, PUNCTUM_AT, s_g)), 0.0); pk = np.where(inner_, np.maximum(pk, pfl), pk)
+            wq = np.where(inner_, np.maximum(wq, np.clip(pk / np.maximum(top - A1, 1e-6), 0.0, 1.0)), wq)
+            print('fold gorge: pocket %.2f mm at the punctum, %.2f at the corner' % (float(pk[jp_]), float(pk[int(np.argmin(s_g))])))
         rp = np.minimum(1.0, 0.5 * pr['foldThick'] * wq); gp = POCKET_GAP * np.minimum(1.0, 4 * wq)      # (the roll as the fold's edge, about 1 mm in radius as before; all of it shrinks with the fold toward the corners and is a speck on the lower lid)
         seg = []; u = np.linspace(0, 1, 40)[:, None]
         seg.append((A1 + pk * u, tL + 0 * u * rho0))      # (the pretarsal skin on up to the crease)
@@ -372,6 +372,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         q = np.linspace(0, POCKET_ROLL, 24)[:, None]; seg.append((A1 + rp - rp * np.sin(q), tL + gp + rp - rp * np.cos(q)))      # (the roll: its lowest point at the show line; it ends heading out and up, toward the brow, where the moulded sheet takes over as the fold's front. Laid on up the ball parallel to the plate, the front ran back under the rim, away from the brow)
         Ad = np.concatenate([np.broadcast_to(s_[0], (len(s_[0]), NTH)) for s_ in seg], 0); Hd = np.concatenate([np.broadcast_to(s_[1], (len(s_[1]), NTH)) for s_ in seg], 0)
         sd = np.r_[np.zeros((1, NTH)), np.cumsum(np.hypot(np.diff(Ad, axis=0), np.diff(Hd, axis=0)), 0)]; bq = sm(POCKET_MIN, POCKET_FLAT, np.clip(rf / max(pr['foldThick'], 1e-6), 0.0, 1.0))
+        if C.get('gorge') is not None: bq = np.where(C['gorge'][2], np.maximum(bq, sm(POCKET_MIN, POCKET_FLAT, wq)), bq)      # (the gorge's pocket is not flattened onto the plate)
         pocket = np.zeros((len(rows) + POCKET_ROWS, NTH), bool); pk_r0 = len(rows); a_hi = np.full(NTH, -1e9); pk_crease = np.zeros(NTH, int)
         for k in range(1, POCKET_ROWS + 1):      # (the pocket's rows by arc length; all of them held where laid in the moulding: a pocket's rows packed into a speck on the lower lid and left free kinked the sheet there)
             t_ = sd[-1] * k / POCKET_ROWS; a_ = np.array([np.interp(t_[j], sd[:, j], Ad[:, j]) for j in range(NTH)]); h_ = np.array([np.interp(t_[j], sd[:, j], Hd[:, j]) for j in range(NTH)])
