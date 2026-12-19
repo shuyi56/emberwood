@@ -34,6 +34,7 @@ DEEP_REACH = 0.5      # mm, how far across the ball a point looks for the layer 
 CONTACT_SKIP = 2      # rows past the crease left out of the contact: the turn, held to the crease by its own short edges; with them in, the contact could not be met even at the first pose (energy rising with every stiffening round) (E)
 PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin under it (lid_skin contact, GAP 0.2 mm): without it the solved fold passed through the band up to 1.6 mm and the crease read ragged, with holes
 TARSUS_SEAM = 1      # --pencil: 1 frees the upper band from the lash row to the crease (the pretarsal lid, over the tarsus: 10 mm high centrally against a crease 8 to 10 mm up, AAO) as a stiff plate that keeps its length (TARSUS_K) on the true eye surface (sclera and cornea), instead of carrying its rows on the ball, where they shortened up to 11 % along the lid and left the crease a dart; 0 carries them as before
+ROLL_LEVATOR = 1      # --pencil: 1 scales the fold's rolled starting shape by the levator's pull, 1 - closure: the crease is "most notable when the eyelid opens and the levator contracts" (EyeWiki, Single Fold/Double Fold Lid Surgery), and "the tonic activity of the levator muscle is inhibited during the blink down-phase" (PMC3885353). Linear in closure is INFERRED. Started rolled at every pose, the solve kept a 1.3 mm loop on the crease at shut, a ledge. 0: rolled at every pose
 TARSUS_H = 10.0      # mm, the upper tarsus's height at the centre of the lid, from the margin: "of a semilunar form, about 10 mm in breadth at the center, and gradually narrowing toward its extremities" (Gray's, via Wikipedia, Tarsus (eyelids)). As a rectangle out to the corners, every row of it kept its length, and the rows by the crease, which the shut lid needs 11 % shorter, bowed the plate 2 mm off the cornea and left a ledge at the crease
 TARSUS_K = 430      # the tarsus's membrane stiffness over the skin's: tarsus 1.5 MPa in its toe region under 5 % strain (cadaver tension tests, PMC6900964) at about 1 mm thick, against lid_skin's skin, 0.007 MPa at 0.5 mm (1.5 x 1 / (0.007 x 0.5) = 429). Bending left at the skin's (EXPERIMENTAL)
 SKIN_PD = ('pd=1e-3', 'polish=2000')      # --pencil: lid_skin's projective dynamics (blink_rs/src/pd.rs): the struts and floors as projections, one matrix factored per pose, iterated until no point moves 1 micrometre, then 2,000 L-BFGS steps to settle the fine shape; () for the plain L-BFGS, which ran every pose to its 20,000-step cap (60 s a pose)
@@ -248,6 +249,12 @@ def solve_skin_pencil(sc, frames, out):
     poses_guess = []
     poses = []
     tfree = np.flatnonzero(band & ~pin & isup[np.clip(gc, 0, n_ - 1)]) if TARSUS_SEAM else np.zeros(0, int)
+    lev = [1.0 - float(np.clip(b_, 0, 1)) if ROLL_LEVATOR else 1.0 for b_ in bs]      # (the levator's pull per pose: full open, none at shut)
+    def roll_start(j, k):      # (the fold's starting shape in pose k: the rolled loop times the levator's pull, laid flat along its chord from the crease to the front's end where the pull is gone)
+        X = rolled[j][k]; a_ = lev[k]
+        if a_ >= 1.0: return X
+        rest = np.r_[0, np.cumsum(np.linalg.norm(np.diff(G[int(cr[j]):R1, j], axis=0), axis=1))]; t_ = (rest / max(rest[-1], 1e-9))[:, None]
+        return a_ * X + (1 - a_) * (X[0] + t_ * (X[-1] - X[0]))
     for k, M1 in enumerate(Ms):
         Tb = V[idx][band].copy(); mb = isup[gc[band]]; Tb[mb] = carry_w(V[idx][band][mb], gc[band][mb], M1)      # (the whole band carried: held where pinned, the tarsus's start where free)
         bpos = -np.ones(len(idx), int); bpos[band] = np.arange(int(band.sum()))
@@ -257,7 +264,7 @@ def solve_skin_pencil(sc, frames, out):
         pz = dict(pinned=T.tolist())
         gi_, gx_ = [], []
         if PENCIL_ROLL == 2 and rolled:
-            gi_ = guess_i.tolist(); gx_ = [rolled[gc[i_]][k][gr[i_] - cr[gc[i_]]].tolist() for i_ in guess_i]
+            gi_ = guess_i.tolist(); gx_ = [roll_start(gc[i_], k)[gr[i_] - cr[gc[i_]]].tolist() for i_ in guess_i]
         if len(tfree): gi_ += tfree.tolist(); gx_ += Tb[bpos[tfree]].tolist()
         if gi_: pz['guess_i'] = gi_; pz['guess_x'] = gx_
         poses_guess.append((pz.get('guess_i'), pz.get('guess_x')))
