@@ -79,6 +79,7 @@ fn main() {
     for t in &f { for k in 0..3 { let (p, q, o) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]); edges.entry((p.min(q), p.max(q))).or_default().push((p, q, o)); } }
     let lid_dir: Vec<V3> = js.get("lid_dir").and_then(|v| v.as_array()).map(|a| a.iter().map(v3).collect()).unwrap_or_default();      // (per vertex, the direction along the lid, its skin tension lines; zero where unknown: there the smaller slack. Absent: no slack, skin resists any shortening as before)
     let mut slk: Vec<f64> = vec![];      // (per strut: the share of its length it may lose for free, the skin's pre-stretch relaxing; tension field theory, Stein and Hedgepeth 1961: a membrane carries no compression, it goes slack)
+    let stiff_k: f64 = js.get("stiff_k").and_then(|v| v.as_f64()).unwrap_or(1.0); let mut stiff = vec![false; n]; for i in ids("stiff") { stiff[i] = true; }      // (a plate in the sheet: an edge with both ends in `stiff` has its membrane stiffness times stiff_k and no slack. blink_render --pencil: the tarsus, which keeps its length)
     let mut st: Vec<(usize, usize, f64, f64)> = vec![]; let ks = E_SKIN * H_SKIN; let dflex = E_SKIN * H_SKIN.powi(3) / 12.0;
     let mut soft = vec![false; n]; if let Some(fl) = js.get("fold").and_then(|v| v.as_array()) { for x in fl { soft[x.as_u64().unwrap() as usize] = true; } }
     let foldbend: f64 = a.iter().find_map(|s| s.strip_prefix("foldbend=").and_then(|v| v.parse().ok())).unwrap_or(1.0);      // (the fold's own skin, eye_region pocket=1: its bending struts times this)
@@ -87,8 +88,8 @@ fn main() {
     let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
     for (&(p, q), opp) in &edges {
         if kind[p] != 0 && kind[q] != 0 && opp.iter().all(|e| kind[e.2] != 0) { continue; }
-        if !(kind[p] != 0 && kind[q] != 0) { st.push((p, q, norm(sub(v0[p], v0[q])), ks));
-            slk.push(if lid_dir.is_empty() { 0.0 } else { let e_ = sub(v0[q], v0[p]); let l_ = norm(e_).max(1e-12); let mut d_ = [lid_dir[p][0] + lid_dir[q][0], lid_dir[p][1] + lid_dir[q][1], lid_dir[p][2] + lid_dir[q][2]];
+        if !(kind[p] != 0 && kind[q] != 0) { let tp = stiff[p] && stiff[q]; st.push((p, q, norm(sub(v0[p], v0[q])), if tp { ks * stiff_k } else { ks }));
+            slk.push(if lid_dir.is_empty() || tp { 0.0 } else { let e_ = sub(v0[q], v0[p]); let l_ = norm(e_).max(1e-12); let mut d_ = [lid_dir[p][0] + lid_dir[q][0], lid_dir[p][1] + lid_dir[q][1], lid_dir[p][2] + lid_dir[q][2]];
                 if dot(d_, d_) < 1e-12 { SLACK_ACROSS } else { if dot(lid_dir[p], lid_dir[q]) < 0.0 { d_ = sub(lid_dir[p], lid_dir[q]); } let c2 = (dot(e_, d_) / (l_ * norm(d_).max(1e-12))).powi(2); SLACK_ALONG * c2 + SLACK_ACROSS * (1.0 - c2) } }); }
         if opp.len() == 2 && !hinge_mode && !quad_mode {      // (default: a strut across each pair of triangles, about 0.13 of the membrane's stiffness)
             let (o1, o2) = (opp[0].2, opp[1].2); if !(kind[p] != 0 && kind[q] != 0) && !(kind[o1] != 0 && kind[o2] != 0) { st.push((o1, o2, norm(sub(v0[o1], v0[o2])), if soft[o1] || soft[o2] || soft[p] || soft[q] { kb * foldbend } else { kb })); slk.push(0.0); }
@@ -110,7 +111,9 @@ fn main() {
             hinges.push((ids, dihedral(&v0, ids), 0.5 * dflex * 3.0 * el * el / area * hs));
         }
     }
-    let kball = 1000.0 * ks; let floor0: Vec<f64> = free.iter().map(|&i| (r + CLEAR).min(norm(sub(v0[i], c)))).collect();      // (no point is asked to sit further off the ball than it does in the open eye: the lining lies on it)
+    let kball = 1000.0 * ks; let floor0: Vec<f64> = free.iter().map(|&i| (r + CLEAR).min(norm(sub(v0[i], c)))).collect();
+    let cornea: Option<(V3, f64)> = js.get("cornea").and_then(|v| v.as_array()).map(|q| ([q[0].as_f64().unwrap(), q[1].as_f64().unwrap(), q[2].as_f64().unwrap()], q[3].as_f64().unwrap()));      // (the eye's front: the cornea, a second sphere bulging through the ball's; the floor is the union of the two. blink_render --pencil fits it from the eye build)
+    let cfloor0: Vec<f64> = match cornea { Some((cc, rc)) => free.iter().map(|&i| (rc + CLEAR).min(norm(sub(v0[i], cc)))).collect(), None => vec![] };      // (no point is asked to sit further off the ball than it does in the open eye: the lining lies on it)
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
@@ -164,6 +167,7 @@ fn main() {
                     if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { let pen = gk - sn; e += kc * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kc * pen * nb[c3]; } }
                 }
                 for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { let kf = if deep { kc } else { kball }; e += kf * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kf * pen * d[c3] / l; } } }
+                if let Some((cc, _)) = cornea { for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, cc); let l = norm(d); let pen = cfloor0[k] - l; if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * d[c3] / l; } } } }
                 e
             };
             if std::env::var("CONTACT_DEBUG").is_ok() {      // (diagnostics: the deepest contacts unmet, by vertex)

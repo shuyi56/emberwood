@@ -25,7 +25,7 @@ THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
-CREASE_BAND = 2      # --pencil: rows past the crease held with the tarsus (the crease's attachment as a band, about 0.9 mm: the levator's dermal fibres, PMC4536062, give no width) (E)
+CREASE_BAND = 0      # --pencil: rows past the crease held with the tarsus (the crease's attachment as a band, about 0.9 mm: the levator's dermal fibres, PMC4536062, give no width) (E)
 FAT_RIDES = 1      # --pencil: 1 carries the fat under the fold's front down with the lid (the septum fuses with the levator); 0 holds it where the open eye has it
 DEEP_LAYER = 1      # --pencil: 1 gives the fold's skin the tissue under it as a floor (deep_floor in solve_skin_pencil)
 GAP_SKIN = 0.2      # mm, the fold's underside off the lid skin it lies on (eye_region's POCKET_GAP, E)
@@ -33,6 +33,8 @@ SOOC = 0.57      # mm, the skin-orbicularis complex at the crease (ultrasound, d
 DEEP_REACH = 0.5      # mm, how far across the ball a point looks for the layer under it (E: about an edge)
 CONTACT_SKIP = 2      # rows past the crease left out of the contact: the turn, held to the crease by its own short edges; with them in, the contact could not be met even at the first pose (energy rising with every stiffening round) (E)
 PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin under it (lid_skin contact, GAP 0.2 mm): without it the solved fold passed through the band up to 1.6 mm and the crease read ragged, with holes
+TARSUS_SEAM = 1      # --pencil: 1 frees the upper band from the lash row to the crease (the pretarsal lid, over the tarsus: 10 mm high centrally against a crease 8 to 10 mm up, AAO) as a stiff plate that keeps its length (TARSUS_K) on the true eye surface (sclera and cornea), instead of carrying its rows on the ball, where they shortened up to 11 % along the lid and left the crease a dart; 0 carries them as before
+TARSUS_K = 430      # the tarsus's membrane stiffness over the skin's: tarsus 1.5 MPa in its toe region under 5 % strain (cadaver tension tests, PMC6900964) at about 1 mm thick, against lid_skin's skin, 0.007 MPa at 0.5 mm (1.5 x 1 / (0.007 x 0.5) = 429). Bending left at the skin's (EXPERIMENTAL)
 PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
@@ -183,6 +185,8 @@ def solve_skin_pencil(sc, frames, out):
     carry_w = lambda X, j, M1: X + wcol[j][:, None] * (LP.carry_points(X, j, W0_, M1, c, r) - X)
     band = ing & (gr <= cr[np.clip(gc, 0, n_ - 1)])      # (the band: the sleeve and the lid from the fornix to the crease, every column)
     pin = band.copy(); fix = ~pin & (np.linalg.norm(V[idx] - c, axis=1) > 21.0)
+    tars = band & isup[np.clip(gc, 0, n_ - 1)] & (wcol[np.clip(gc, 0, n_ - 1)] > 0) & (gr >= lt['wet']) if TARSUS_SEAM else np.zeros(len(idx), bool)      # (the plate's edges: the lid from the wet row to the crease; its points past the lash row go free)
+    if TARSUS_SEAM: pin &= ~(tars & (gr > lt['lash']))
     rolled = {}      # (column: its rows past the crease, placed by the rolling fold, lid_pencil.roll, per pose)
     if PENCIL_ROLL and lt.get('pocket'):
         R1 = nrow; tng = lambda a, b: (lambda a_, t: (t - (t @ a_) * a_) / np.linalg.norm(t - (t @ a_) * a_))((a - c) / np.linalg.norm(a - c), b - a)
@@ -222,7 +226,7 @@ def solve_skin_pencil(sc, frames, out):
         ufo = (Vi[fold_free] - c) / np.linalg.norm(Vi[fold_free] - c, axis=1)[:, None]; rfo = np.linalg.norm(Vi[fold_free] - c, axis=1)
         ub0 = (Vi[bi] - c) / np.linalg.norm(Vi[bi] - c, axis=1)[:, None]; d0, j0 = cKDTree(ub0).query(ufo); rb0 = np.linalg.norm(Vi[bi[j0]] - c, axis=1)
         gap_ = np.where(d0 * r < DEEP_REACH, np.minimum(GAP_SKIN, rfo - rb0 - 0.01), GAP_SKIN)      # (each point's own gap: less where the open eye already lies closer, the pocket flattened toward the corners)
-        isfront = front[fold_free]; pidx = {int(i_): q for q, i_ in enumerate(np.flatnonzero(pin))}
+        isfront = front[fold_free]; pidx = {int(i_): q for q, i_ in enumerate(np.flatnonzero(band))}
         def deep_floor(k, T):
             Xb = np.array([T[pidx[int(i_)]] for i_ in bi]); ub = (Xb - c) / np.linalg.norm(Xb - c, axis=1)[:, None]; rb = np.linalg.norm(Xb - c, axis=1)
             gpos = {int(i_): np.array(x_) for i_, x_ in zip(poses_guess[k][0], poses_guess[k][1])} if poses_guess[k] else {}
@@ -235,16 +239,21 @@ def solve_skin_pencil(sc, frames, out):
             m = fl > 0; return dict(floor_i=fold_free[m].tolist(), floor_r=fl[m].tolist())
     poses_guess = []
     poses = []
+    tfree = np.flatnonzero(tars & ~pin)
     for k, M1 in enumerate(Ms):
-        T = V[idx][pin].copy(); m = isup[gc[pin]] & (gr[pin] <= cr[np.clip(gc[pin], 0, n_ - 1)])
-        T[m] = carry_w(V[idx][pin][m], gc[pin][m], M1)
+        Tb = V[idx][band].copy(); mb = isup[gc[band]]; Tb[mb] = carry_w(V[idx][band][mb], gc[band][mb], M1)      # (the whole band carried: held where pinned, the tarsus's start where free)
+        bpos = -np.ones(len(idx), int); bpos[band] = np.arange(int(band.sum()))
+        T = V[idx][pin].copy(); m = band[pin]; T[m] = Tb[bpos[np.flatnonzero(pin)[m]]]
         for i_, (r_, c_) in enumerate(zip(gr[pin], gc[pin])):
             if c_ in rolled and r_ > cr[c_]: T[i_] = rolled[c_][k][r_ - cr[c_]]
         pz = dict(pinned=T.tolist())
+        gi_, gx_ = [], []
         if PENCIL_ROLL == 2 and rolled:
-            pz['guess_i'] = guess_i.tolist(); pz['guess_x'] = [rolled[gc[i_]][k][gr[i_] - cr[gc[i_]]].tolist() for i_ in guess_i]
+            gi_ = guess_i.tolist(); gx_ = [rolled[gc[i_]][k][gr[i_] - cr[gc[i_]]].tolist() for i_ in guess_i]
+        if len(tfree): gi_ += tfree.tolist(); gx_ += Tb[bpos[tfree]].tolist()
+        if gi_: pz['guess_i'] = gi_; pz['guess_x'] = gx_
         poses_guess.append((pz.get('guess_i'), pz.get('guess_x')))
-        if DEEP_LAYER and rolled and k > 0: pz.update(deep_floor(k, T))
+        if DEEP_LAYER and rolled and k > 0: pz.update(deep_floor(k, Tb))
         poses.append(pz)
     print('pencil: %d points of the band held to it (%d on the upper lid), %d free, %d still' % (int(pin.sum()), int((pin & isup[np.clip(gc, 0, n_ - 1)]).sum()), int((~pin & ~fix).sum()), int(fix.sum())))
     re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
@@ -254,6 +263,10 @@ def solve_skin_pencil(sc, frames, out):
         ld /= np.maximum(np.linalg.norm(ld, axis=1, keepdims=True), 1e-12); ld[~okg] = 0
     con = dict(lid_dir=ld.tolist()) if SKIN_SLACK else {}
     con.update(dict(contact=np.flatnonzero(fold & ~pin & (gr > cr[np.clip(gc, 0, n_ - 1)] + CONTACT_SKIP)).tolist(), contact_on=np.flatnonzero(band & isup[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet'])).tolist()) if (PENCIL_CONTACT and lt.get('pocket')) else {})
+    if TARSUS_SEAM:      # (the eye's front for the plate to ride on: the cornea, a sphere fitted to the eye build's points standing proud of the ball (for the Warden: radius 7.80 mm, Gullstrand's 7.7; limbus 11.7 mm across))
+        ev = sc['ev']; P_ = ev[np.linalg.norm(ev - c, axis=1) > r + 0.15]; xs_ = np.linalg.lstsq(np.c_[2 * P_, np.ones(len(P_))], (P_ ** 2).sum(1), rcond=None)[0]
+        con.update(stiff=np.flatnonzero(tars).tolist(), stiff_k=TARSUS_K, cornea=list(xs_[:3]) + [float(np.sqrt(xs_[3] + xs_[:3] @ xs_[:3]))])
+        print('tarsus seam: %d points free as a plate (x%g), cornea radius %.2f mm' % (len(tfree), TARSUS_K, con['cornea'][3]))
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses, **con), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND], check=True)
