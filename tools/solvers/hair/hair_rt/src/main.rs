@@ -1,0 +1,408 @@
+//! hair_rt: a path tracer for hair.
+//!
+//!     hair_rt SCENE_DIR OUT_PREFIX     render (SCENE_DIR/scene.json and raw arrays, written by tools/hair/hair_rt_scene.py)
+//!     hair_rt --furnace                the hair model's white furnace and sampling tests
+//!
+//! Fibres are round linear segments (a ray hits one where it passes within the strand's radius of the segment's axis) in
+//! a BVH; the head and the body are triangles in a second BVH. Each fibre scatters by Chiang et al. 2016 (hair.rs) with
+//! its own sigma_a per point; the clay surfaces are Lambertian. Light: a sun (a cone, sampled directly) and a sky
+//! (reached by escaping paths). Paths run to MAX_DEPTH bounces with Russian roulette after 4, because light in blonde
+//! hair travels through many fibres (Moon and Marschner 2006: most of a light-coloured hair's look is multiple
+//! scattering). Output: linear RGB float32, row-major from the top, OUT_PREFIX.rgb.f32, and OUT_PREFIX.json.
+//!
+//! Built on eye_rt's vector module and the same BVH plan (PR 152, tools/solvers/face/eye_rt).
+
+mod bvh;
+mod hair;
+mod vec;
+
+use bvh::Bvh;
+use hair::Hair;
+use rayon::prelude::*;
+use serde_json::Value;
+use std::f64::consts::PI;
+use std::path::Path;
+use vec::{cone_dir, cosine_dir, v3, Rng, V3};
+
+struct Scene {
+    tv: Vec<V3>,
+    tf: Vec<[u32; 3]>,
+    tc: Vec<V3>,
+    cp: Vec<V3>,
+    csig: Vec<V3>,
+    crad: Vec<f64>,
+    seg_a: Vec<u32>,
+    seg_strand: Vec<u32>,
+    tb: Bvh,
+    sb: Bvh,
+    sun_dir: V3,
+    sun_rad: V3,
+    sun_cos: f64,
+    sky_top: V3,
+    sky_hor: V3,
+    ground: V3,
+    eta: f64,
+    beta_m: f64,
+    beta_n: f64,
+    alpha: f64,
+}
+
+fn read_f32(dir: &Path, name: &str) -> Vec<f32> {
+    let b = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{}: {}", name, e));
+    b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+fn read_u32(dir: &Path, name: &str) -> Vec<u32> {
+    let b = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{}: {}", name, e));
+    b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+fn v3s(a: &[f32]) -> Vec<V3> {
+    a.chunks_exact(3).map(|c| v3(c[0] as f64, c[1] as f64, c[2] as f64)).collect()
+}
+fn jv(v: &Value) -> V3 {
+    v3(v[0].as_f64().unwrap(), v[1].as_f64().unwrap(), v[2].as_f64().unwrap())
+}
+
+enum Hit {
+    Tri(u32, f64, f64),
+    Seg(u32),
+}
+
+impl Scene {
+    fn load(dir: &Path, js: &Value) -> Scene {
+        let f = &js["files"];
+        let tv = v3s(&read_f32(dir, f["tri_v"].as_str().unwrap()));
+        let tf: Vec<[u32; 3]> = read_u32(dir, f["tri_f"].as_str().unwrap()).chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let tc = v3s(&read_f32(dir, f["tri_c"].as_str().unwrap()));
+        let cp = v3s(&read_f32(dir, f["crv_p"].as_str().unwrap()));
+        let csig = v3s(&read_f32(dir, f["crv_sig"].as_str().unwrap()));
+        let cs = read_u32(dir, f["crv_start"].as_str().unwrap());
+        let crad: Vec<f64> = read_f32(dir, f["crv_r"].as_str().unwrap()).iter().map(|&x| x as f64).collect();
+        let mut seg_a = Vec::new();
+        let mut seg_strand = Vec::new();
+        for k in 0..cs.len() - 1 {
+            for i in cs[k]..cs[k + 1] - 1 {
+                seg_a.push(i);
+                seg_strand.push(k as u32);
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let tboxes: Vec<([f32; 3], [f32; 3])> = tf
+            .iter()
+            .map(|t| {
+                let (a, b, c) = (tv[t[0] as usize], tv[t[1] as usize], tv[t[2] as usize]);
+                let lo = a.min(b).min(c);
+                let hi = a.max(b).max(c);
+                ([lo.x as f32, lo.y as f32, lo.z as f32], [hi.x as f32, hi.y as f32, hi.z as f32])
+            })
+            .collect();
+        let sboxes: Vec<([f32; 3], [f32; 3])> = seg_a
+            .iter()
+            .zip(&seg_strand)
+            .map(|(&a, &s)| {
+                let (p, q) = (cp[a as usize], cp[a as usize + 1]);
+                let r = crad[s as usize];
+                let lo = p.min(q) - v3(r, r, r);
+                let hi = p.max(q) + v3(r, r, r);
+                ([lo.x as f32, lo.y as f32, lo.z as f32], [hi.x as f32, hi.y as f32, hi.z as f32])
+            })
+            .collect();
+        let tb = Bvh::build(&tboxes);
+        let sb = Bvh::build(&sboxes);
+        eprintln!("bvh: {} triangles, {} segments of {} strands, {:.1} s", tf.len(), seg_a.len(), cs.len() - 1, t0.elapsed().as_secs_f64());
+        let l = &js["light"];
+        let h = &js["hair"];
+        Scene {
+            tv, tf, tc, cp, csig, crad, seg_a, seg_strand, tb, sb,
+            sun_dir: jv(&l["sun_dir"]).norm(),
+            sun_rad: jv(&l["sun_radiance"]),
+            sun_cos: (l["sun_half_deg"].as_f64().unwrap()).to_radians().cos(),
+            sky_top: jv(&l["sky_top"]),
+            sky_hor: jv(&l["sky_horizon"]),
+            ground: jv(&l["ground"]),
+            eta: h["eta"].as_f64().unwrap(),
+            beta_m: h["beta_m"].as_f64().unwrap(),
+            beta_n: h["beta_n"].as_f64().unwrap(),
+            alpha: h["alpha_deg"].as_f64().unwrap(),
+        }
+    }
+
+    fn sky(&self, d: V3) -> V3 {
+        if d.z >= 0.0 {
+            self.sky_hor + (self.sky_top - self.sky_hor) * d.z
+        } else {
+            self.ground
+        }
+    }
+
+    fn tri_hit(&self, i: u32, o: V3, d: V3, tmax: f64) -> Option<(f64, f64, f64)> {
+        let t = self.tf[i as usize];
+        let (a, b, c) = (self.tv[t[0] as usize], self.tv[t[1] as usize], self.tv[t[2] as usize]);
+        let e1 = b - a;
+        let e2 = c - a;
+        let p = d.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-14 {
+            return None;
+        }
+        let inv = 1.0 / det;
+        let s = o - a;
+        let u = s.dot(p) * inv;
+        if !(0.0..=1.0).contains(&u) {
+            return None;
+        }
+        let q = s.cross(e1);
+        let v = d.dot(q) * inv;
+        if v < 0.0 || u + v > 1.0 {
+            return None;
+        }
+        let tt = e2.dot(q) * inv;
+        if tt > 1e-6 && tt < tmax { Some((tt, u, v)) } else { None }
+    }
+
+    /// closest approach of the ray to segment i: (ray t at entry, offset vector axis->ray, axis param 0..1)
+    fn seg_geom(&self, i: u32, o: V3, d: V3) -> Option<(f64, V3, f64)> {
+        let a = self.cp[self.seg_a[i as usize] as usize];
+        let b = self.cp[self.seg_a[i as usize] as usize + 1];
+        let r = self.crad[self.seg_strand[i as usize] as usize];
+        let u = b - a;
+        let l = u.len();
+        if l < 1e-12 {
+            return None;
+        }
+        let tt = u / l;
+        let w = o - a;
+        let bb = d.dot(tt);
+        let cc = d.dot(w);
+        let ee = tt.dot(w);
+        let den = 1.0 - bb * bb;
+        if den < 1e-10 {
+            return None;
+        }
+        let s = (bb * ee - cc) / den;
+        let t = ee + s * bb;
+        if t < 0.0 || t > l {
+            return None;
+        }
+        let q = w + d * s - tt * t;
+        let dist2 = q.dot(q);
+        if dist2 >= r * r {
+            return None;
+        }
+        let th = s - ((r * r - dist2) / den).sqrt();
+        Some((th, q, t / l))
+    }
+
+    fn skip(&self, i: u32, skip: Option<u32>) -> bool {
+        match skip {
+            Some(k) => {
+                self.seg_strand[i as usize] == self.seg_strand[k as usize] && (i as i64 - k as i64).abs() <= 1
+            }
+            None => false,
+        }
+    }
+
+    fn intersect(&self, o: V3, d: V3, skip: Option<u32>, tmax: f64, any: bool) -> Option<(f64, Hit)> {
+        let oa = [o.x, o.y, o.z];
+        let da = [d.x, d.y, d.z];
+        let mut best: Option<(f64, Hit)> = None;
+        let mut tm = tmax;
+        let mut uv = (0.0, 0.0);
+        if let Some((t, i)) = self.tb.trace(oa, da, tm, any, |i, tmx| {
+            self.tri_hit(i, o, d, tmx).map(|(t, u, v)| {
+                uv = (u, v);
+                t
+            })
+        }) {
+            // (the closure's last uv is not the best's when several hit: recompute)
+            let (_, u, v) = self.tri_hit(i, o, d, t * 1.0000001 + 1e-9).unwrap_or((t, uv.0, uv.1));
+            tm = t;
+            best = Some((t, Hit::Tri(i, u, v)));
+            if any {
+                return best;
+            }
+        }
+        if let Some((t, i)) = self.sb.trace(oa, da, tm, any, |i, tmx| {
+            if self.skip(i, skip) {
+                return None;
+            }
+            self.seg_geom(i, o, d).and_then(|(t, _, _)| if t > 1e-7 && t < tmx { Some(t) } else { None })
+        }) {
+            best = Some((t, Hit::Seg(i)));
+        }
+        best
+    }
+
+    fn occluded(&self, o: V3, d: V3, skip: Option<u32>) -> bool {
+        self.intersect(o, d, skip, 1e9, true).is_some()
+    }
+
+    fn radiance(&self, mut o: V3, mut d: V3, rng: &mut Rng, max_depth: usize) -> V3 {
+        let mut l = v3(0.0, 0.0, 0.0);
+        let mut beta = v3(1.0, 1.0, 1.0);
+        let mut skip: Option<u32> = None;
+        let omega = 2.0 * PI * (1.0 - self.sun_cos);
+        for depth in 0..max_depth {
+            let hit = self.intersect(o, d, skip, 1e9, false);
+            match hit {
+                None => {
+                    l += beta.mul(self.sky(d));
+                    if depth == 0 && d.dot(self.sun_dir) >= self.sun_cos {
+                        l += beta.mul(self.sun_rad);
+                    }
+                    break;
+                }
+                Some((t, Hit::Tri(i, u, v))) => {
+                    let tri = self.tf[i as usize];
+                    let (a, b, c) = (self.tv[tri[0] as usize], self.tv[tri[1] as usize], self.tv[tri[2] as usize]);
+                    let mut n = (b - a).cross(c - a).norm();
+                    if n.dot(d) > 0.0 {
+                        n = -n;
+                    }
+                    let alb = self.tc[tri[0] as usize] * (1.0 - u - v) + self.tc[tri[1] as usize] * u + self.tc[tri[2] as usize] * v;
+                    let p = o + d * t + n * 1e-3;
+                    let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
+                    let c = n.dot(wl);
+                    if c > 0.0 && !self.occluded(p, wl, None) {
+                        l += beta.mul(alb).mul(self.sun_rad) * (c / PI * omega);
+                    }
+                    d = cosine_dir(n, rng);
+                    beta = beta.mul(alb);
+                    o = p;
+                    skip = None;
+                }
+                Some((_, Hit::Seg(i))) => {
+                    let (_, q, tpar) = match self.seg_geom(i, o, d) {
+                        Some(g) => g,
+                        None => break,
+                    };
+                    let ia = self.seg_a[i as usize] as usize;
+                    let (pa, pb) = (self.cp[ia], self.cp[ia + 1]);
+                    let x = (pb - pa).norm();
+                    let r = self.crad[self.seg_strand[i as usize] as usize];
+                    let wo = -d;
+                    let z = (wo - x * wo.dot(x)).norm();
+                    let y = z.cross(x);
+                    let h = (q.dot(y) / r).clamp(-0.999, 0.999);
+                    let sig = self.csig[ia] * (1.0 - tpar) + self.csig[ia + 1] * tpar;
+                    let hr = Hair::new(h, self.eta, sig, self.beta_m, self.beta_n, self.alpha);
+                    let loc = |v: V3| v3(v.dot(x), v.dot(y), v.dot(z));
+                    let axis = pa + (pb - pa) * tpar;
+                    let wol = loc(wo);
+                    let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
+                    if !self.occluded(axis, wl, Some(i)) {
+                        l += beta.mul(hr.f(wol, loc(wl))).mul(self.sun_rad) * omega;
+                    }
+                    let (wil, f, pdf) = hr.sample(wol, [rng.f(), rng.f(), rng.f(), rng.f()]);
+                    if !(pdf > 0.0) || !pdf.is_finite() {
+                        break;
+                    }
+                    beta = beta.mul(f) / pdf;
+                    d = (x * wil.x + y * wil.y + z * wil.z).norm();
+                    o = axis;
+                    skip = Some(i);
+                }
+            }
+            if depth >= 4 {
+                let m = beta.x.max(beta.y).max(beta.z);
+                let pc = m.clamp(0.05, 0.95);
+                if rng.f() > pc {
+                    break;
+                }
+                beta = beta / pc;
+            }
+            if !(beta.x.is_finite() && beta.y.is_finite() && beta.z.is_finite()) {
+                break;
+            }
+        }
+        l
+    }
+}
+
+fn furnace() {
+    let mut rng = Rng::new(7, 1);
+    println!("white furnace (sigma_a 0): integral of f over the sphere, uniform and importance sampled; integral of pdf");
+    for &bm in &[0.1, 0.3, 0.6, 1.0] {
+        for &bn in &[0.1, 0.3, 0.6, 1.0] {
+            let n = 200_000;
+            let (mut uni, mut imp, mut pdfi) = (0.0, 0.0, 0.0);
+            for _ in 0..n {
+                let h = -1.0 + 2.0 * rng.f();
+                let hr = Hair::new(h, 1.55, v3(0.0, 0.0, 0.0), bm, bn, 2.0);
+                let zo = 1.0 - 2.0 * rng.f();
+                let po = 2.0 * PI * rng.f();
+                let so = (1.0 - zo * zo).sqrt();
+                // a wo with positive frame z, as the tracer builds it (z toward the viewer)
+                let wo = v3(zo, so * po.cos() * 0.0, so);
+                let _ = po;
+                let zi = 1.0 - 2.0 * rng.f();
+                let pi_ = 2.0 * PI * rng.f();
+                let si = (1.0 - zi * zi).sqrt();
+                let wi = v3(zi, si * pi_.cos(), si * pi_.sin());
+                let f = hr.f(wo, wi);
+                uni += (f.x + f.y + f.z) / 3.0 * 4.0 * PI;
+                pdfi += hr.pdf(wo, wi) * 4.0 * PI;
+                let (_, fs, pdf) = hr.sample(wo, [rng.f(), rng.f(), rng.f(), rng.f()]);
+                if pdf > 0.0 {
+                    imp += (fs.x + fs.y + fs.z) / 3.0 / pdf;
+                }
+            }
+            println!(
+                "beta_m {:.1} beta_n {:.1}: uniform {:.4}  sampled {:.4}  pdf {:.4}",
+                bm, bn, uni / n as f64, imp / n as f64, pdfi / n as f64
+            );
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "--furnace" {
+        furnace();
+        return;
+    }
+    let dir = Path::new(&args[1]);
+    let out = &args[2];
+    let js: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("scene.json")).unwrap()).unwrap();
+    let sc = Scene::load(dir, &js);
+    let cam = &js["camera"];
+    let (w, h) = (cam["w"].as_u64().unwrap() as usize, cam["h"].as_u64().unwrap() as usize);
+    let fwd = jv(&cam["forward"]).norm();
+    let up = jv(&cam["up"]).norm();
+    let right = fwd.cross(up).norm();
+    let bx: Vec<f64> = cam["box"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    let spp = js["spp"].as_u64().unwrap() as usize;
+    let depth = js["max_depth"].as_u64().unwrap() as usize;
+    let seed = js["seed"].as_u64().unwrap_or(1);
+    let t0 = std::time::Instant::now();
+    let rows: Vec<Vec<f32>> = (0..h)
+        .into_par_iter()
+        .map(|j| {
+            let mut row = vec![0f32; 3 * w];
+            for i in 0..w {
+                let mut rng = Rng::new(seed.wrapping_mul(0x9E3779B97F4A7C15) ^ ((j * w + i) as u64), (j * w + i) as u64);
+                let mut acc = v3(0.0, 0.0, 0.0);
+                for _ in 0..spp {
+                    let sx = bx[0] + (bx[1] - bx[0]) * ((i as f64 + rng.f()) / w as f64);
+                    let sz = bx[3] - (bx[3] - bx[2]) * ((j as f64 + rng.f()) / h as f64);
+                    let o = right * sx + up * sz - fwd * 2000.0;
+                    acc += sc.radiance(o, fwd, &mut rng, depth);
+                }
+                acc = acc / spp as f64;
+                row[3 * i] = acc.x as f32;
+                row[3 * i + 1] = acc.y as f32;
+                row[3 * i + 2] = acc.z as f32;
+            }
+            row
+        })
+        .collect();
+    let secs = t0.elapsed().as_secs_f64();
+    let mut bytes = Vec::with_capacity(w * h * 12);
+    for r in &rows {
+        for v in r {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    std::fs::write(format!("{}.rgb.f32", out), bytes).unwrap();
+    std::fs::write(format!("{}.json", out), format!("{{\"w\": {}, \"h\": {}, \"spp\": {}, \"seconds\": {:.2}}}", w, h, spp, secs)).unwrap();
+    eprintln!("rendered {}x{} at {} spp in {:.1} s", w, h, spp, secs);
+}

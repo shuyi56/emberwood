@@ -1,0 +1,20 @@
+[package]
+name = "hair_rt"
+version = "0.1.0"
+edition = "2021"
+description = "A path tracer for hair: fibre segments in a BVH with the Chiang 2016 hair scattering, beside the head and body as triangles"
+license = "UNLICENSED"
+publish = false
+
+[[bin]]
+name = "hair_rt"
+path = "src/main.rs"
+
+[dependencies]
+rayon = "1.10"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
