@@ -612,7 +612,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
@@ -620,7 +620,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + ('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back']))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
