@@ -1,7 +1,8 @@
 # The eye build and the face solve in Rust
 
 John (2026-12-18): "add the current eye reparameterization and resolver to rust". Ported from the face thread's branch
-(`claude/project-thread-vydjwc`) at commit 7117302, "Conjunctiva and caruncle tagged by the solve": the conjunctiva's
+(`claude/project-thread-vydjwc`) at commit 632cbd7 (plicaEdge, rejected and off by default, ported too; the lid_tag is in
+the shared tail): the conjunctiva's
 sheet, the lid margins and the inner corner solved as one shell (`sleeve=1`, coupled), the corner hung from the
 lacrimal crest (`crestFixed`), the margin's lacrimal part (`lacrimal`), the rounded medial angle (`enRound`).
 
@@ -63,7 +64,8 @@ lacrimal=1 enRound=6`. Python is FACE_BACKEND=python (scipy, trimesh). 4 cores.
 | the curves on 40 random settings inside the sourced bounds (outline, columns, surf) | 6e-14 |
 | the armature on the Warden (G0, rim, zR, caruncle) | 3e-14 |
 | one eye's moulding, padFull=0, after 1 / 20 / 300 iterations | 2.1e-11 / 6.2e-11 / 8.5e-11 |
-| both eyes end to end, padFull=0 (the head written out) | 1.0e-10 / 7.2e-11 |
+| both eyes end to end, padFull=0 (the head written out; the lid and conjunctiva tags equal) | 1.0e-10 / 7.2e-11 |
+| the same with plicaEdge=1 (which itself moves the head up to 2.8 mm) | 1.0e-10 / 7.2e-11 |
 | both eyes end to end, the pad as set | 0.088 / 2.9e-4 |
 | face_solve (same goals; same active set rounds 445, 149, 72, 52, 20, 8, 1, 0; same pad pressures) | 4.6e-12 / 5.9e-13 |
 | cotan on a test sphere | 1.3e-15 |

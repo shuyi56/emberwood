@@ -48,6 +48,8 @@ pub mod k {
     pub const PLICA_FOLD: f64 = 0.15; // mm high
     pub const PLICA_W: f64 = 2.0; // mm wide on the ball (2 to 4 mm, PMC3566239)
     pub const PLICA_HALF: f64 = 15.0; // degrees either side of the corner (E)
+    pub const PLICA_STAND: f64 = 0.4; // EXPERIMENTAL (plicaEdge=1): the fold's free edge off the ball (no measured thickness)
+    pub const PLICA_POCKET: f64 = 2.0; // mm, the pocket under it (about 2 mm, Wolff)
     pub const LAC_LEN: f64 = 5.0; // mm, the margin's lacrimal part: medial angle to papilla (the medial 1/6 of 30 mm)
     pub const PAPILLA_H: f64 = 0.25; // mm (E)
     pub const PAPILLA_R: f64 = 0.5; // mm (E): the punctum is 0.41 to 0.50 mm across (AS-OCT, PMC4454766)
@@ -565,7 +567,7 @@ pub fn armature(inp: &Input) -> Armature {
     let mut kr_m = kr;
     if couple {
         car = Some(caruncle(&g0[..NTH], &cols, &er, c, r));
-        let sl = sleeve(&g0[..NTH], &cols, &er, c, r, &bump, false);
+        let sl = sleeve(&g0[..NTH], &cols, &er, c, r, &bump, false, g(pr, "plicaEdge", 0.0) > 0.0);
         let mut gg = sl;
         gg.extend_from_slice(&g0);
         g0 = gg;
@@ -616,7 +618,7 @@ fn caruncle(w: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64) -> Caruncle {
 }
 
 /// eye_region's sleeve(): the conjunctiva's rows from the wet row inward, outermost-first
-pub fn sleeve(w0: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64, bump: &Bump, swell: bool) -> Vec<V3> {
+pub fn sleeve(w0: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64, bump: &Bump, swell: bool, plica_edge: bool) -> Vec<V3> {
     let rf = LACUS_ROUND;
     let mut off = vec![0.0; NTH];
     for i in 0..NTH {
@@ -649,13 +651,27 @@ pub fn sleeve(w0: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64, bump: &Bump, swe
     let mut rows: Vec<Vec<V3>> = vec![];
     for &fq in &linspace(0.0, 1.0, SLEEVE_ROWS + 1)[1..] {
         let row: Vec<V3> = (0..NTH).map(|i| {
-            let l = fq * lend[i];
-            let (ro, z, nr, nz) = surf(-l, cols.rho0[i], cols.zc[i], r);
+            let mut l = fq * lend[i];
+            let (mut ro, mut z, mut nr, mut nz) = surf(-l, cols.rho0[i], cols.zc[i], r);
             let mut h = FILM * (1.0 - sm(0.0, MENISCUS, l)) - SLEEVE_TUCK * sm(MENISCUS, lend[i], l);
+            let mut wq = 0.0;
+            if plica_edge {      // (EXPERIMENTAL, rejected, off by default: the plica as a rolled free edge with a pocket under it)
+                wq = sm(0.0, 0.3, pw[i]);
+                let lc = MENISCUS + off[i] + PLICA_W * pw[i];
+                let st = PLICA_STAND * pw[i];
+                let kk = (fq * SLEEVE_ROWS as f64).round_ties_even() as usize;
+                let (ln, hx) = if kk + 3 <= SLEEVE_ROWS {
+                    let ln = lc * kk as f64 / (SLEEVE_ROWS - 3) as f64;
+                    (ln, FILM * (1.0 - sm(0.0, MENISCUS, ln)) + st * sm(lc - (PLICA_POCKET * pw[i]).max(1e-3), lc, ln))
+                } else if kk == SLEEVE_ROWS - 2 { (lc + 0.5 * st, 0.5 * st) } else if kk == SLEEVE_ROWS - 1 { (lc, 0.02) } else { (lc - PLICA_POCKET * pw[i], -SLEEVE_TUCK) };
+                l = l * (1.0 - wq) + ln * wq;
+                (ro, z, nr, nz) = surf(-l, cols.rho0[i], cols.zc[i], r);
+                h = h * (1.0 - wq) + hx * wq;
+            }
             let t = clip(l / off[i].max(1e-6), 0.0, 1.0) * if off[i] > 0.3 { 1.0 } else { 0.0 };
             if swell && off[i] > 0.3 { h += CAR_STAND * cw[i] * (PI * t).sin().powf(0.7); }
             let q = l - off[i] - 0.5 * PLICA_W;
-            h += PLICA_FOLD * pw[i] * (-(q / if q < 0.0 { 0.6 } else { 0.35 }).powi(2)).exp();
+            h += (1.0 - wq) * PLICA_FOLD * pw[i] * (-(q / if q < 0.0 { 0.6 } else { 0.35 }).powi(2)).exp();
             let bmp = if (ro.hypot(z) - r).abs() < 1e-6 { bump.at(deg(ro.atan2(z))) } else { 0.0 };
             add(add(add(c, mul(er[i], ro + (h + bmp) * nr)), mul(EZ, z + (h + bmp) * nz)), mul(dw[i], 1.0 - sm(0.0, 1.0, l)))
         }).collect();
@@ -1129,7 +1145,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     let sleeve_on = g(pr, "sleeve", 0.0) > 0.0 && g(pr, "stage", 2.0) >= 2.0;
     if sleeve_on && arm.car.is_none() {
         let bump = Bump { pb: (0..46).map(|i| i as f64).collect(), cb: arm.bump_cb.clone() };
-        let mut s = sleeve(&gout[..NTH], &arm.cols, &arm.er, inp.c, inp.r, &bump, true);
+        let mut s = sleeve(&gout[..NTH], &arm.cols, &arm.er, inp.c, inp.r, &bump, true, g(pr, "plicaEdge", 0.0) > 0.0);
         s.extend_from_slice(&gout);
         gout = s;
         nr_out += SLEEVE_ROWS;
