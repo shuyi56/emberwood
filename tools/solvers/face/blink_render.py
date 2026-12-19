@@ -26,6 +26,7 @@ CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which 
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
 CREASE_BAND = 2      # --pencil: rows past the crease held with the tarsus (the crease's attachment as a band, about 0.9 mm: the levator's dermal fibres, PMC4536062, give no width) (E)
+FAT_RIDES = 1      # --pencil: 1 carries the fat under the fold's front down with the lid (the septum fuses with the levator); 0 holds it where the open eye has it
 DEEP_LAYER = 1      # --pencil: 1 gives the fold's skin the tissue under it as a floor (deep_floor in solve_skin_pencil)
 GAP_SKIN = 0.2      # mm, the fold's underside off the lid skin it lies on (eye_region's POCKET_GAP, E)
 SOOC = 0.57      # mm, the skin-orbicularis complex at the crease (ultrasound, double eyelids, 0.57 +- 0.08: PMID 26914446)
@@ -227,7 +228,10 @@ def solve_skin_pencil(sc, frames, out):
             gpos = {int(i_): np.array(x_) for i_, x_ in zip(poses_guess[k][0], poses_guess[k][1])} if poses_guess[k] else {}
             X = np.array([gpos.get(int(i_), Vi[i_]) for i_ in fold_free]); u = (X - c) / np.linalg.norm(X - c, axis=1)[:, None]
             d, j = cKDTree(ub).query(u); fl = np.where(d * r < DEEP_REACH, rb[j] + gap_, 0.0)
-            d2, j2 = tf.query(u); fl = np.where(isfront & (d2 * r < DEEP_REACH), np.maximum(fl, rf_[j2]), fl)
+            if FAT_RIDES:      # (the fat carried down with the lid: the septum fuses with the levator 3.7 mm above the tarsus (PMC4536062), and the levator rides with the tarsus. Held still, it kept the fold puffed while the lid skin was pulled down under it, and the fold bunched (rejection 796))
+                Xf = Vi[fi_] + wcol[gc[fi_]][:, None] * (LP.carry_points(Vi[fi_], gc[fi_], W0_, Ms[k], c, r) - Vi[fi_]); uk = (Xf - c) / np.linalg.norm(Xf - c, axis=1)[:, None]; rk = np.linalg.norm(Xf - c, axis=1) - SOOC; tk = cKDTree(uk)
+            else: tk, rk = tf, rf_
+            d2, j2 = tk.query(u); fl = np.where(isfront & (d2 * r < DEEP_REACH), np.maximum(fl, rk[j2]), fl)
             m = fl > 0; return dict(floor_i=fold_free[m].tolist(), floor_r=fl[m].tolist())
     poses_guess = []
     poses = []
