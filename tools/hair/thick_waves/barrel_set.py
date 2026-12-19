@@ -128,6 +128,13 @@ CIRC_AIM = True             # round 13 (John 2026-12-19 "we want it to echo the 
                             # across its own part of the hair sheet (round the body at the set height), not along +x for
                             # all: at the sides +x points into the body and the side camera saw the waves edge-on
                             # (lateral.py: side half amplitude 2.4 mm against the front's 8.0)
+# Round 14 (John 2026-12-19 "we want it to echo the front", "a lateral test that somehow mirrors the front"): the side
+# section, from the face frame's edge (FRAME_RAD[1]) back to behind the ear (SIDE_RAD), takes the face frame's finish,
+# fading out toward the back: SIDE_SET carries the cheekbone set height, SIDE_CUT the graduated cut ("the section behind
+# the face frame is cut to about the length of the base of the neck", Sam Villa, Long Layering and Face Framing).
+SIDE = set()                # --side set,cut
+SIDE_RAD = 2.2              # SOURCED: warden-photo-waves split_rad 2.2, "well behind the ear"
+NECK_Z = -0.30              # HH: the base of the neck, the collarbone (pony_frame_locks.py; DRAFT for the base of the neck)
 CIRC_FROM = (0.8, 1.3)      # DRAFT: radians round the body from the back's centre: +x up to 46 deg, round the body past 74
 COHESION = False            # --cohesion (round 12, John 2026-12-19 "get rid of these clumps", "get the proper gauge"): friction
                             # between neighbouring locks in the contact stage (lock_cohesion.py, MU 0.25: Robbins ch. 9),
@@ -315,6 +322,13 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             return kk, np.zeros(n), np.zeros(n), lead
     elif cfg['kind'] == 'aimed':
         z_on = np.where(g == 1, FRAME_SET_Z * HH_MM, SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
+        us = np.zeros(n)
+        if cfg.get('route') and SIDE:
+            th_all, _ = hairline_dist(R)
+            us = np.clip((SIDE_RAD - np.abs(th_all[sel])) / (SIDE_RAD - FRAME_RAD[1]), 0, 1) * (g != 1)
+            us = us * us * (3 - 2 * us)
+            if 'set' in SIDE:
+                z_on = z_on + us * (FRAME_SET_Z * HH_MM - z_on)
         away = np.where(g == 1, np.sign(P[:, 0]) + (P[:, 0] == 0), 1.0)      # framing: away from the face
         s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away,
                                (g != 1) if (CIRC_AIM and cfg.get('route')) else None)
@@ -329,6 +343,12 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
                     below = np.where(X0[i, :, 2] / MM < CUT_Z_MM)[0]
                     if len(below):
                         Ls[i] = below[0] * seg0
+            if 'cut' in SIDE:
+                for i in np.where(us > 0)[0]:
+                    zt = CUT_Z_MM + us[i] * (NECK_Z * HH_MM - CUT_Z_MM)
+                    below = np.where(X0[i, :, 2] / MM < zt)[0]
+                    if len(below):
+                        Ls[i] = min(Ls[i], below[0] * seg0)
             for i in np.where(g == 1)[0]:
                 below = np.where(X0[i, :, 2] / MM < FRAME_CUT_Z * HH_MM)[0]
                 if len(below):
@@ -438,6 +458,7 @@ def main():
     ap.add_argument('--packing', type=float, default=None, help='hair share of a lock\'s volume (curly_study PACKING 0.165)')
     ap.add_argument('--noise', action='store_true', help='per-lock variation (NOISE)')
     ap.add_argument('--cohesion', action='store_true', help='friction between neighbouring locks (lock_cohesion)')
+    ap.add_argument('--side', default='', help='the side section takes the face frame finish: set, cut (comma-separated)')
     ap.add_argument('--phase', type=float, default=None, help='phase spread in turns (tune)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
@@ -446,6 +467,8 @@ def main():
     NOISY = a.noise
     global COHESION
     COHESION = a.cohesion
+    global SIDE
+    SIDE = set(v for v in a.side.split(',') if v)
     if a.phase is not None:
         NOISE['phase'] = a.phase
     if a.packing is not None:
@@ -487,10 +510,10 @@ def main():
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, CIRC_AIM, CIRC_FROM, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
               ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
-        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '')), key,
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
