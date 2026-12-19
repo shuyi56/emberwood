@@ -1,0 +1,158 @@
+"""Clay render of a solved blink: the eyeball and both lids, pose by pose. EXPERIMENTAL.
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUTDIR [--full]
+
+POSES.json is blink_elastic's output (the lids' tarsal plates as grids on the ball, centred on its centre). Each plate
+is made solid: its back on the ball, its front 2 mm out (the lid margin is about 2 mm thick, MEASURED), closed at the
+margin. Above the upper plate and below the lower one the lid's skin runs on to the orbital rim; it is not solved:
+it is a bridge from the plate's far row to a rim row held where it is in the open eye (6 mm past the upper plate,
+6 mm past the lower), interpolated on the ball. The eyeball is clay with the iris and pupil one and two grey steps
+darker so the gaze reads (iris 11.7 mm across, pupil 4 mm). Stages: one image per pose and view, cached on disk keyed
+on the pose's points, the view and this file. Quick mode (default) draws the front; --full adds the three-quarter.
+Writes frame_<view>_<pose>.png, a strip per view and blink_<view>.gif.
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUTDIR --face GEO.json [--lashes LASHES.npz] [--full]
+
+puts the blink on the face itself instead (see FaceBind).
+"""
+import hashlib, json, os, sys
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lashes import raster      # (the clay z-buffer the lash views use)
+
+THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+CLAY, IRIS, PUPIL, BALL = (0.80, 0.76, 0.72), (0.62, 0.62, 0.62), (0.30, 0.30, 0.30), (0.88, 0.88, 0.88)
+
+
+def sphere(r, n=48):
+    th, ph = np.meshgrid(np.linspace(0, np.pi, n), np.linspace(0, 2 * np.pi, 2 * n, endpoint=False), indexing='ij')
+    V = r * np.stack([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)], -1).reshape(-1, 3); m = 2 * n; F = []
+    for i in range(n - 1):
+        for j in range(m):
+            a, b, c, d = i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j; F += [[a, b, c], [a, c, d]]
+    return V, np.array(F)
+
+
+def grid_faces(nv, ns, o=0):
+    F = []
+    for j in range(nv - 1):
+        for i in range(ns - 1):
+            a, b, c, d = o + j * ns + i, o + j * ns + i + 1, o + (j + 1) * ns + i + 1, o + (j + 1) * ns + i; F += [[a, b, c], [a, c, d]]
+    return F
+
+
+def lid_solid(G, rim, r):
+    """the plate G (rows from the margin out) and its skin bridge to the fixed rim row, made a 2 mm thick solid"""
+    top = G[-1]; br = [top + (rim - top) * k / NB for k in range(1, NB + 1)]; S = np.concatenate([G, np.array(br)])
+    S = S / np.linalg.norm(S, axis=2, keepdims=True) * (r + 0.05); nv, ns = S.shape[:2]
+    out = S / np.linalg.norm(S, axis=2, keepdims=True) * (r + THICK); V = np.concatenate([S.reshape(-1, 3), out.reshape(-1, 3)]); n = nv * ns
+    F = grid_faces(nv, ns) + [f[::-1] for f in grid_faces(nv, ns, n)]
+    for i in range(ns - 1): F += [[i, n + i, n + i + 1], [i, n + i + 1, i + 1]]      # (the margin's face)
+    for j in range(nv - 1):
+        for i in (0, ns - 1): F += [[j * ns + i, (j + 1) * ns + i, n + (j + 1) * ns + i], [j * ns + i, n + (j + 1) * ns + i, n + j * ns + i]]      # (the ends)
+    return V, np.array(F)
+
+
+def rim_row(G0, past, r):
+    """the open plate's far row carried `past` mm further along the ball, away from the margin"""
+    top, prev = G0[-1], G0[-2]; d = top - prev; d -= (d * top).sum(1, keepdims=True) * top / r ** 2; d /= np.linalg.norm(d, axis=1, keepdims=True)
+    q = top / r; ang = past / r; return r * (np.cos(ang) * q + np.sin(ang) * d)
+
+
+def render(f, rims, r, view):
+    deg = {'front': 0.0, 'three': 35.0}[view]; th = np.radians(deg); R = np.array([[np.cos(th), 0, np.sin(th)], [0, 1, 0], [-np.sin(th), 0, np.cos(th)]])
+    import trimesh
+    ax = np.array([0.034, -0.083, 0.996]); ax /= np.linalg.norm(ax); sv, sf = sphere(r); cosang = sv @ ax / r
+    sc = np.where(cosang[sf].mean(1) > np.cos(np.arcsin(2.0 / r)), 0, np.where(cosang[sf].mean(1) > np.cos(np.arcsin(5.85 / r)), 1, 2))
+    parts = [(sv, sf, np.array([PUPIL, IRIS, BALL])[sc])]
+    for nm in ('upper', 'lower'):
+        V, F = lid_solid(np.array(f['lids'][nm]['grid']), rims[nm], r); parts.append((V, F, np.tile(CLAY, (len(F), 1))))
+    Vs, Fs, Cs, Ns, o = [], [], [], [], 0
+    for V, F, col in parts:
+        Vr = V @ R.T; m = trimesh.Trimesh(Vr, F, process=False); Vs.append(Vr); Fs.append(F + o); Ns.append(m.vertex_normals); Cs.append(col); o += len(V)
+    return raster(np.concatenate(Vs), np.concatenate(Fs), np.concatenate(Ns), np.concatenate(Cs), 900, 640, 900 / 36.0, 0.0, 0.0)
+
+
+def frames_of(G):
+    """each plate point's frame: along the edge, across it on the ball, and out of the ball"""
+    n = G / np.linalg.norm(G, axis=2, keepdims=True); u = np.gradient(G, axis=1); u -= (u * n).sum(2, keepdims=True) * n; u /= np.linalg.norm(u, axis=2, keepdims=True)
+    return u, np.cross(n, u), n
+
+
+class FaceBind:
+    """--face: the face's own lids ride the solved plates. Each face vertex near the eye is tied to its nearest plate
+    point in the open eye, in that point's frame (along the edge, across, out of the ball); in a pose it is rebuilt in
+    the moved point's frame. Past the plate the tie fades to nothing over FADE mm (the skin up to the orbital rim,
+    not solved), blended by direction from the ball's centre so the skin keeps its height over the ball. Lashes are
+    tied the same way, fully."""
+    FADE = 6.0      # (10 mm, or freeing the skin by the plates' inner ends, made it worse: steps in the brow and a tear at the inner corner)
+
+    def __init__(s, sc, f0):
+        from scipy.spatial import cKDTree
+        s.c = sc['c']; s.G0 = np.concatenate([np.array(f0['lids'][nm]['grid']) for nm in ('upper', 'lower')], axis=1); s.P0 = s.G0.reshape(-1, 3)
+        s.tree = cKDTree(s.P0); s.F0 = [x.reshape(-1, 3) for x in frames_of(s.G0)]
+
+    K = 8
+
+    def tie(s, X):
+        """each point tied to its K nearest plate points (inverse distance weights), so the skin moves smoothly"""
+        Xl = X - s.c; d, j = s.tree.query(Xl, k=s.K); wk = 1.0 / np.maximum(d, 0.05) ** 2; wk /= wk.sum(1, keepdims=True)
+        o = Xl[:, None] - s.P0[j]; u, v, n = (F[j] for F in s.F0)
+        return dict(j=j, wk=wk, a=(o * u).sum(2), b=(o * v).sum(2), h=(o * n).sum(2), w=np.clip(1 - (d[:, 0] - 1.0) / s.FADE, 0, 1), Xl=Xl)
+
+    def move(s, t, f, full=False):
+        G = np.concatenate([np.array(f['lids'][nm]['grid']) for nm in ('upper', 'lower')], axis=1); P = G.reshape(-1, 3); u, v, n = (x.reshape(-1, 3) for x in frames_of(G)); j = t['j']
+        Y = (t['wk'][..., None] * (P[j] + t['a'][..., None] * u[j] + t['b'][..., None] * v[j] + t['h'][..., None] * n[j])).sum(1)
+        if full: return Y + s.c
+        w = t['w'][:, None]; X = t['Xl']; dirn = (1 - w) * X / np.linalg.norm(X, axis=1, keepdims=True) + w * Y / np.linalg.norm(Y, axis=1, keepdims=True)
+        rad = (1 - w) * np.linalg.norm(X, axis=1, keepdims=True) + w * np.linalg.norm(Y, axis=1, keepdims=True)
+        return dirn / np.linalg.norm(dirn, axis=1, keepdims=True) * rad + s.c
+
+
+def main_face(a):
+    """POSES.json OUTDIR --face GEO.json [--lashes LASHES.npz] [--full]: the blink on the Warden's own face"""
+    from PIL import Image
+    from lashes import scene, clay
+    frames = json.load(open(a[0])); out = a[1]; os.makedirs(os.path.join(out, 'cache'), exist_ok=True); geo = a[a.index('--face') + 1]
+    sc = scene(geo, -1); B = FaceBind(sc, frames[0]); near = np.linalg.norm(sc['V'] - sc['c'], axis=1) < 22.0; tV = B.tie(sc['V'][near])
+    L = np.load(a[a.index('--lashes') + 1])['lashes'] if '--lashes' in a else np.zeros((0, 12, 3)); tL = B.tie(L.reshape(-1, 3)) if len(L) else None
+    views = [('front', 0.0), ('three', 30.0)] if '--full' in a else [('front', 0.0)]; code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:10]
+    for v, deg in views:
+        ims = []
+        for f in frames:
+            k = hashlib.sha1(json.dumps([f['lids']['upper']['grid'], f['lids']['lower']['grid'], v, geo, a, code]).encode()).hexdigest()[:14]; p = os.path.join(out, 'cache', 'face_' + k + '.png')
+            if not os.path.exists(p):
+                s2 = dict(sc); V = sc['V'].copy(); V[near] = B.move(tV, f); s2['V'] = V
+                Lm = B.move(tL, f, full=True).reshape(L.shape) if tL is not None else L
+                Image.fromarray(clay(s2, list(Lm), 0.035, v, deg)).save(p)
+            im = Image.open(p).convert('RGB'); im.save(os.path.join(out, 'face_%s_%03d.png' % (v, round(100 * f['b'])))); ims.append(im)
+        sm = [i.resize((i.width // 2, i.height // 2)) for i in ims]; seq = sm + sm[-2:0:-1]
+        seq[0].save(os.path.join(out, 'face_blink_%s.gif' % v), save_all=True, append_images=seq[1:], duration=[500] + [80] * (len(seq) - 1), loop=0)
+        pick = [ims[i] for i in np.linspace(0, len(ims) - 1, 5).round().astype(int)]; w_ = pick[0].width // 2; h_ = pick[0].height // 2
+        strip = Image.new('RGB', (w_ * 5, h_), 'white')
+        for q, i in enumerate(pick): strip.paste(i.resize((w_, h_)), (q * w_, 0))
+        strip.save(os.path.join(out, 'face_strip_%s.png' % v)); print('face view', v, ':', len(ims), 'poses')
+
+
+def main(a):
+    if '--face' in a: return main_face(a)
+    from PIL import Image
+    frames = json.load(open(a[0])); out = a[1]; os.makedirs(os.path.join(out, 'cache'), exist_ok=True); r = frames[0]['r']
+    views = ['front', 'three'] if '--full' in a else ['front']; code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:10]
+    G0 = {nm: np.array(frames[0]['lids'][nm]['grid']) for nm in ('upper', 'lower')}; rims = {'upper': rim_row(G0['upper'], RIM_UP, r), 'lower': rim_row(G0['lower'], RIM_LO, r)}
+    for v in views:
+        ims = []
+        for f in frames:
+            k = hashlib.sha1(json.dumps([f['lids']['upper']['grid'], f['lids']['lower']['grid'], v, code]).encode()).hexdigest()[:14]; p = os.path.join(out, 'cache', k + '.png')
+            if not os.path.exists(p): Image.fromarray(render(f, rims, r, v)).save(p)
+            im = Image.open(p).convert('RGB'); im.save(os.path.join(out, 'frame_%s_%03d.png' % (v, round(100 * f['b'])))); ims.append(im)
+        seq = ims + ims[-2:0:-1]; seq[0].save(os.path.join(out, 'blink_%s.gif' % v), save_all=True, append_images=seq[1:], duration=[400] + [90] * (len(seq) - 2) + [90], loop=0)
+        pick = [ims[i] for i in np.linspace(0, len(ims) - 1, 5).round().astype(int)]; W = sum(i.width for i in pick) // 2
+        strip = Image.new('RGB', (W, pick[0].height // 2), 'white'); x = 0
+        for i in pick: j = i.resize((i.width // 2, i.height // 2)); strip.paste(j, (x, 0)); x += j.width
+        strip.save(os.path.join(out, 'strip_%s.png' % v)); print('view', v, ':', len(ims), 'poses')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
