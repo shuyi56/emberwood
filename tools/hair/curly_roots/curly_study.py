@@ -542,6 +542,7 @@ def main():
     ap.add_argument('--fill-profile', action='store_true', help='the fill rest follows the length (fill_field.py)')
     ap.add_argument('--fill', type=float, default=0.0, help='fill field strength K (fill_field.py); 0 off')
     ap.add_argument('--envelope', type=float, default=GUIDE_ENVELOPE)
+    ap.add_argument('--root-profile', default=None, help='import a saved root profile (root_profile.py): its pattern and length field')
     ap.add_argument('--shorten', default=None, help="mm off each root's length, .npy in root order (length_field.py)")
     ap.add_argument('--cohesion', action='store_true', help='friction between neighbouring locks (lock_cohesion.py)')
     ap.add_argument('--pattern', default='straight', help='root pattern for the root frames (root_patterns PATTERNS)')
@@ -550,9 +551,14 @@ def main():
     ITERS = a.iters
     global FILL_PROFILE, PATTERN, COHESION, SHORTEN
     SHORTEN = np.load(a.shorten).astype(float) if a.shorten else None
-    LEN_TAG = '_lenfield' if a.shorten else ''
-    FILL_PROFILE = a.fill_profile
+    if a.root_profile:                 # the saved roots (root_profile.py): the pattern and the length field come from it
+        import root_profile as RPF
+        prof = RPF.load(a.root_profile, head=a.head)
+        a.pattern = prof['meta']['pattern']
+        SHORTEN = prof['shorten_mm'].astype(float) if prof['shorten_mm'].any() else None
+    LEN_TAG = '_lenfield' if SHORTEN is not None else ''
     PATTERN = a.pattern
+    FILL_PROFILE = a.fill_profile
     COHESION = a.cohesion
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')

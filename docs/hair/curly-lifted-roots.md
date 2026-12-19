@@ -419,3 +419,35 @@ they are at 30/60/90 mm than at the root, and the jump in cut length (median / p
 
 Some spread is the style itself: a curtain opens away from the side hair. The tail against the untouched solve is
 the part of the cut that still breaks the flow.
+
+## 9. From the curtain to the accepted look (2026-12-18 and 19)
+
+Each step names John's words, the tool and the number that decided it. Renders are clay check-quality jobs in the
+shared queue (#557 to #573).
+
+| step | what changed | tool | the number |
+| --- | --- | --- | --- |
+| second whorl | a whorl at the front of the part (0, -14 mm, spin 90, r 18) plus a saddle, so the curtain's flow comes from a root pattern and not a comb | `root_patterns/study.py` pattern `curtain_whorl`, `comb_whorls` | bare crown cells 36-42 -> 1-3 (with scalp roots) |
+| scalp-rooted children | drawn hairs rooted over the scalp by density x area, each taking the inverse-square blend of 3 rods' axes plus its nearest rod's whole wave | `blender_render.scalp_children` | wave on the children 5.8 mm against 6.6 on the rods; blending whole rods had flattened it |
+| locks | hair drawn toward its rod's axis from 15 to 45 mm, 50% (John's pick) | `LOCK_FROM_MM`, `LOCK_FULL_MM` | |
+| root-length noise | each lock's length x U(1 -/+ 0.1), so ends stagger from the root, not by a cut | `curly_study.WAVE_NOISE['length']` | lock lengths 273 / 299 / 327 mm (p10/50/90) |
+| tapered bang finish, eye cut, pull aside | slide and point cut along the bang's flow (Kenra); strands into the eye window cut at the brow; the one bang on the midline recombed onto a neighbour | `curtain.py` `eye_cut`, `pull_aside`; `BANG_TAPER` | 11 rods cut, children over the eyes 105 -> 0 |
+| cohesion (tried, then dropped) | friction between neighbouring locks in the solve | `solvers/hair/lock_cohesion.py` | tip spacing 25.5 -> 18.8 mm; John: too much. The forks it cured came from the drawn hair, not the rods |
+| Blender declump | drawn hair from Blender's own nodes (Interpolate Curves nb 2, Clump 12 mm F 0.35 and 4.5 mm F 0.45, Noise 0.25 mm) with an unclumped build blended in by hand (XGen clump mask) | `curly_roots/blender_declump.py` | declump 0.5 chosen; nb 2 averages out-of-phase waves, so the wave weakens |
+| grown bevel | the flips (stylists' kick-out: ends landing on the shoulder) fixed by a length field over the scalp, not a cut: under layer ends 10 mm above its shoulder contact, top layer 15 mm longer, smoothed 6 mm, then a full re-solve | `curly_roots/length_field.py`, `curly_study --shorten` | 324 locks touched the shoulder 32 mm past contact; ends past 150 mm out 10 -> 6 (cut) -> 0 (grown) |
+| soft blunt (tried) | clumps faded over the last 30 mm, 4 mm end jitter, bevel bend | `blender_declump --finish soft_blunt` | ends fuller; John chose another finish |
+| mirror | the side John chose (+x, the right of the front picture) copied to the other side below the jaw, 25 mm off the part | `blender_declump --mirror 1` | 17,737 children; mirrored roots within 1.4 mm of real roots (p99) |
+| teased needles (accepted) | each hanging lock's hairs drawn 85% onto the lock's mean tip over the last 40 mm | `blender_declump --finish tease` | neighbouring tips 1.9 -> 0.4 mm apart |
+
+The accepted look (#573): `curly_study.py HEAD OUT --cases natural:creator_wave_noisy --full-check
+natural:creator_wave_noisy --root-profile PROFILE` (734 s, cached), then `curtain.py`, then
+`blender_declump.py ... --declump 0.5 --finish tease --mirror 1`.
+
+### The root profile
+
+`curly_roots/root_profile.py save` writes the roots, their exit frames (natural lift, `curtain_whorl`), each lock's
+length (wave length, root-length noise, grown bevel) and hairs to
+`hair-rebuild/standard-profile/curly-root-profile/root-profile-curtain_whorl-natural.npz` (with a `.json` of its
+settings). `curly_study.py --root-profile FILE` imports it: it checks the head gives the same roots, then sets the
+pattern and the length field from the file. Checked: the import loads the accepted solve from its cache, and the
+profile's lengths match the solved rods to 0.0 mm.
