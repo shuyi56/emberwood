@@ -26,8 +26,9 @@ CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which 
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
 CREASE_BAND = 0      # --pencil: rows past the crease held with the tarsus (the crease's attachment as a band, about 0.9 mm: the levator's dermal fibres, PMC4536062, give no width) (E)
-FAT_RIDES = 1      # --pencil: 1 carries the fat under the fold's front down with the lid (the septum fuses with the levator); 0 holds it where the open eye has it
-DEEP_LAYER = 1      # --pencil: 1 gives the fold's skin the tissue under it as a floor (deep_floor in solve_skin_pencil)
+FAT_RIDES = 2      # --pencil: 2 the fat as an incompressible pocket between the orbital rim (held) and the septum's fusion with the levator (carried with the tarsus, 3.7 mm above it: PMC4536062), thinning as it lengthens (INFERRED from incompressibility; the fat moves with the aponeurosis: it is found migrated up into the orbit when the aponeurosis recedes, EyeRounds, levator advancement in a deep superior sulcus). With 1 it rode down at full thickness and, once the fold unrolled, domed the skin over it 10 to 16 % at the crease's inner end and set a slanted ridge across the lid; 1 carries the fat under the fold's front down with the lid (the septum fuses with the levator); 0 holds it where the open eye has it
+DEEP_LAYER = 2      # --pencil: 2 as 1 with the lid skin's floor riding on the solved lid (lid_skin layer_*); 1 gives the fold's skin the tissue under it as a floor (deep_floor in solve_skin_pencil)
+FAT_BASE = 1.0      # mm over the ball under the fat at shut: the levator aponeurosis, Mueller's muscle and conjunctiva (INFERRED: Mueller's muscle is about 0.5 mm thick, the aponeurosis a sheet)
 GAP_SKIN = 0.2      # mm, the fold's underside off the lid skin it lies on (eye_region's POCKET_GAP, E)
 SOOC = 0.57      # mm, the skin-orbicularis complex at the crease (ultrasound, double eyelids, 0.57 +- 0.08: PMID 26914446)
 DEEP_REACH = 0.5      # mm, how far across the ball a point looks for the layer under it (E: about an edge)
@@ -235,17 +236,27 @@ def solve_skin_pencil(sc, frames, out):
         ufo = (Vi[fold_free] - c) / np.linalg.norm(Vi[fold_free] - c, axis=1)[:, None]; rfo = np.linalg.norm(Vi[fold_free] - c, axis=1)
         ub0 = (Vi[bi] - c) / np.linalg.norm(Vi[bi] - c, axis=1)[:, None]; d0, j0 = cKDTree(ub0).query(ufo); rb0 = np.linalg.norm(Vi[bi[j0]] - c, axis=1)
         gap_ = np.where(d0 * r < DEEP_REACH, np.minimum(GAP_SKIN, rfo - rb0 - 0.01), GAP_SKIN)      # (each point's own gap: less where the open eye already lies closer, the pocket flattened toward the corners)
+        u_f = np.array([(r_ - (cr[c_] + kb_[c_])) / max(R1 - 1 - (cr[c_] + kb_[c_]), 1) for r_, c_ in zip(gr[fi_], gc[fi_])]).clip(0, 1)      # (each fat point's share of the way from the septum's fusion (the front's foot) to the rim (the front's held top))
+        ploc = {(int(r_), int(c_)): q for q, (r_, c_) in enumerate(zip(gr[fi_], gc[fi_]))}
+        foot_f = np.array([ploc.get((int(cr[c_] + kb_[c_]), int(c_)), q) for q, c_ in enumerate(gc[fi_])]); top_f = np.array([ploc.get((R1 - 1, int(c_)), q) for q, c_ in enumerate(gc[fi_])])
+        L0_f = np.linalg.norm(Vi[fi_][foot_f] - Vi[fi_][top_f], axis=1)      # (each column's pocket length, open: fusion to rim)
         isfront = front[fold_free]; pidx = {int(i_): q for q, i_ in enumerate(np.flatnonzero(band))}
         def deep_floor(k, T):
             Xb = np.array([T[pidx[int(i_)]] for i_ in bi]); ub = (Xb - c) / np.linalg.norm(Xb - c, axis=1)[:, None]; rb = np.linalg.norm(Xb - c, axis=1)
             gpos = {int(i_): np.array(x_) for i_, x_ in zip(poses_guess[k][0], poses_guess[k][1])} if poses_guess[k] else {}
             X = np.array([gpos.get(int(i_), Vi[i_]) for i_ in fold_free]); u = (X - c) / np.linalg.norm(X - c, axis=1)[:, None]
-            d, j = cKDTree(ub).query(u); fl = np.where(d * r < DEEP_REACH, rb[j] + gap_, 0.0)
-            if FAT_RIDES:      # (the fat carried down with the lid: the septum fuses with the levator 3.7 mm above the tarsus (PMC4536062), and the levator rides with the tarsus. Held still, it kept the fold puffed while the lid skin was pulled down under it, and the fold bunched (rejection 796))
+            d, j = cKDTree(ub).query(u); near_ = d * r < DEEP_REACH
+            lay = dict(layer_i=fold_free[near_].tolist(), layer_b=bi[j[near_]].tolist(), layer_g=gap_[near_].tolist()) if DEEP_LAYER == 2 else {}      # (2: the lid skin under the fold as a floor that rides on the solved lid, not on its planned (carried) place: the plate, free since TARSUS_SEAM, bows up to 1 mm off its carried place, and the fold's skin, floored on the carried place, passed 1 mm under the plate's top edge at the inner end and crumpled there)
+            fl = np.where(near_ & (DEEP_LAYER != 2), rb[j] + gap_, 0.0)
+            if FAT_RIDES == 2:      # (the fat as a pocket: its top held at the orbital rim, its foot at the septum's fusion with the levator carried with the tarsus, each point in between moved by its share of the way; the fat is incompressible, so as the pocket lengthens its layer thins by L0 / L over the tissue beneath (the levator, Mueller's muscle and conjunctiva over the ball, FAT_BASE))
+                Xc = LP.carry_points(Vi[fi_], gc[fi_], W0_, Ms[k], c, r); Xf = Vi[fi_] + (wcol[gc[fi_]] * (1 - u_f))[:, None] * (Xc - Vi[fi_])
+                rb_ = r + FAT_BASE; rk = rb_ + (np.linalg.norm(Vi[fi_] - c, axis=1) - SOOC - rb_) * np.clip(L0_f / np.maximum(np.linalg.norm(Xc[foot_f] - Vi[fi_][top_f], axis=1), 1e-6), 0, 1)
+                uk = (Xf - c) / np.linalg.norm(Xf - c, axis=1)[:, None]; tk = cKDTree(uk)
+            elif FAT_RIDES:      # (the fat carried down with the lid: the septum fuses with the levator 3.7 mm above the tarsus (PMC4536062), and the levator rides with the tarsus. Held still, it kept the fold puffed while the lid skin was pulled down under it, and the fold bunched (rejection 796))
                 Xf = Vi[fi_] + wcol[gc[fi_]][:, None] * (LP.carry_points(Vi[fi_], gc[fi_], W0_, Ms[k], c, r) - Vi[fi_]); uk = (Xf - c) / np.linalg.norm(Xf - c, axis=1)[:, None]; rk = np.linalg.norm(Xf - c, axis=1) - SOOC; tk = cKDTree(uk)
             else: tk, rk = tf, rf_
             d2, j2 = tk.query(u); fl = np.where(isfront & (d2 * r < DEEP_REACH), np.maximum(fl, rk[j2]), fl)
-            m = fl > 0; return dict(floor_i=fold_free[m].tolist(), floor_r=fl[m].tolist())
+            m = fl > 0; return dict(floor_i=fold_free[m].tolist(), floor_r=fl[m].tolist(), **lay)
     poses_guess = []
     poses = []
     tfree = np.flatnonzero(band & ~pin & isup[np.clip(gc, 0, n_ - 1)]) if TARSUS_SEAM else np.zeros(0, int)

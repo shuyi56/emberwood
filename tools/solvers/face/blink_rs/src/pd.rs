@@ -52,7 +52,7 @@ impl Sky {
     }
 }
 
-pub struct Floors { pub c: V3, pub r: Vec<f64>, pub cornea: Option<(V3, Vec<f64>)> }
+pub struct Floors { pub c: V3, pub r: Vec<f64>, pub cornea: Option<(V3, Vec<f64>)>, pub layer: Vec<(usize, usize, f64)> }      // (layer: (free slot, vertex under it, gap): a floor that rides on another part of the sheet, its radius that vertex's own plus the gap, read afresh every step)
 
 /// one pose: z (the free points, by slot) relaxed against the struts (p, q, l0, k, slack share) with the others at xs
 pub fn solve(z: &mut Vec<V3>, xs: &[V3], slot: &[usize], st: &[(usize, usize, f64, f64)], slk: &[f64], fl: &Floors, kfloor: f64, perm: &[usize], maxit: usize, tol: f64) -> (usize, f64) {
@@ -61,6 +61,9 @@ pub fn solve(z: &mut Vec<V3>, xs: &[V3], slot: &[usize], st: &[(usize, usize, f6
     for &(p, q, l0, k) in st { let w = k / l0; let (a, b) = (slot[p], slot[q]); if a != usize::MAX { dg[a] += w; } if b != usize::MAX { dg[b] += w; } if a != usize::MAX && b != usize::MAX { base.push((a.max(b), a.min(b), -w)); } }
     let at = |z: &Vec<V3>, i: usize| if slot[i] != usize::MAX { z[slot[i]] } else { xs[i] };
     let active = |z: &Vec<V3>| -> Vec<u8> { (0..nf).map(|k| { let mut m = 0u8; if nrm(sub(z[k], fl.c)) < fl.r[k] + 0.05 { m |= 1; } if let Some((cc, cr)) = &fl.cornea { if nrm(sub(z[k], *cc)) < cr[k] + 0.05 { m |= 2; } } m }).collect() };
+    let mut lay: Vec<Option<(usize, f64)>> = vec![None; nf]; for &(k, bv, gp) in &fl.layer { lay[k] = Some((bv, gp)); }
+    let lrad = |z: &Vec<V3>, k: usize| -> f64 { match lay[k] { Some((bv, gp)) => nrm(sub(at(z, bv), fl.c)) + gp, None => 0.0 } };
+    let active = |z: &Vec<V3>| -> Vec<u8> { let mut a = active(z); for k in 0..nf { if lay[k].is_some() && nrm(sub(z[k], fl.c)) < lrad(z, k) + 0.05 { a[k] |= 4; } } a };
     let mut act = active(z); let mut sky: Option<Sky> = None; let mut it = 0; let mut last = f64::INFINITY;
     while it < maxit {
         if sky.is_none() {
@@ -77,6 +80,7 @@ pub fn solve(z: &mut Vec<V3>, xs: &[V3], slot: &[usize], st: &[(usize, usize, f6
         for k in 0..nf {
             if act[k] & 1 != 0 { let d = sub(z[k], fl.c); let l = nrm(d).max(1e-12); let r_ = l.max(fl.r[k]); for c3 in 0..3 { b[k][c3] += kfloor * (fl.c[c3] + d[c3] * r_ / l); } }
             if act[k] & 2 != 0 { if let Some((cc, cr)) = &fl.cornea { let d = sub(z[k], *cc); let l = nrm(d).max(1e-12); let r_ = l.max(cr[k]); for c3 in 0..3 { b[k][c3] += kfloor * (cc[c3] + d[c3] * r_ / l); } } }
+            if act[k] & 4 != 0 { let d = sub(z[k], fl.c); let l = nrm(d).max(1e-12); let r_ = l.max(lrad(z, k)); for c3 in 0..3 { b[k][c3] += kfloor * (fl.c[c3] + d[c3] * r_ / l); } }
             for c3 in 0..3 { b[k][c3] += 1e-12 * z[k][c3]; }
         }
         let s = sky.as_ref().unwrap(); let mut mv = 0.0f64; let mut zn = z.clone();
@@ -86,6 +90,7 @@ pub fn solve(z: &mut Vec<V3>, xs: &[V3], slot: &[usize], st: &[(usize, usize, f6
         if mv < tol && it > 5 { break; }
     }
     // the floors met exactly at the end: each point under one lifted radially onto it
+    for k in 0..nf { let rl = lrad(z, k); if rl > 0.0 { let d = sub(z[k], fl.c); let l = nrm(d); if l < rl { for c3 in 0..3 { z[k][c3] = fl.c[c3] + d[c3] * rl / l; } } } }
     for k in 0..nf { let d = sub(z[k], fl.c); let l = nrm(d); if l < fl.r[k] { for c3 in 0..3 { z[k][c3] = fl.c[c3] + d[c3] * fl.r[k] / l; } }
         if let Some((cc, cr)) = &fl.cornea { let d = sub(z[k], *cc); let l = nrm(d); if l < cr[k] { for c3 in 0..3 { z[k][c3] = cc[c3] + d[c3] * cr[k] / l; } } } }
     (it, last)

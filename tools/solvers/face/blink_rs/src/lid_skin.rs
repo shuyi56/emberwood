@@ -138,7 +138,9 @@ fn main() {
             let mut nrm = vec![[0.0f64; 3]; n];      // (the lid skin's vertex normals in this pose, outward from the ball: the contact's planes)
             if !con.is_empty() { for t in &f { let nn = cross(sub(xs[t[1]], xs[t[0]]), sub(xs[t[2]], xs[t[0]])); for &v in t { for c3 in 0..3 { nrm[v][c3] += nn[c3]; } } }
                 for &b in &con_on { let l = norm(nrm[b]).max(1e-12); let mut nv = [nrm[b][0] / l, nrm[b][1] / l, nrm[b][2] / l]; if dot(nv, sub(xs[b], c)) < 0.0 { nv = [-nv[0], -nv[1], -nv[2]]; } nrm[b] = nv; } }
-            let mut floor = floor0.clone(); let mut deep = false;      // (a pose may raise some points' floors: the tissue under the fold, blink_render --pencil's deep layer)
+            let layer: Vec<(usize, usize, f64)> = match (pose.get("layer_i").and_then(|v| v.as_array()), pose.get("layer_b").and_then(|v| v.as_array()), pose.get("layer_g").and_then(|v| v.as_array())) {      // (a floor riding on the sheet itself: the fold's skin kept its gap off the lid skin under it, wherever the solve puts that lid; blink_render --pencil DEEP_LAYER 2)
+                (Some(li), Some(lb), Some(lg)) => li.iter().zip(lb.iter()).zip(lg.iter()).filter_map(|((i, b_), g_)| { let i = i.as_u64().unwrap() as usize; if slot[i] == usize::MAX { None } else { Some((slot[i], b_.as_u64().unwrap() as usize, g_.as_f64().unwrap())) } }).collect(), _ => vec![] };
+            let mut floor = floor0.clone(); let mut deep = !layer.is_empty();      // (a pose may raise some points' floors: the tissue under the fold, blink_render --pencil's deep layer)
             if let (Some(fi), Some(fr)) = (pose.get("floor_i").and_then(|v| v.as_array()), pose.get("floor_r").and_then(|v| v.as_array())) {
                 for (q, rv) in fi.iter().zip(fr.iter()) { let i = q.as_u64().unwrap() as usize; if slot[i] != usize::MAX { floor[slot[i]] = floor[slot[i]].max(rv.as_f64().unwrap()); deep = true; } }
             }
@@ -173,6 +175,10 @@ fn main() {
                     if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { let pen = gk - sn; e += kc * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kc * pen * nb[c3]; } }
                 }
                 for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { let kf = if deep { kc } else { kball }; e += kf * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kf * pen * d[c3] / l; } } }
+                for &(k, bv, gp) in &layer {      // (the riding floor, both ways: it pushes the fold out and the lid under it in)
+                    let xb = at(bv); let db = sub(xb, c); let lb = norm(db); let df = sub(zz[k], c); let lf = norm(df); let pen = lb + gp - lf;
+                    if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * df[c3] / lf; if slot[bv] != usize::MAX { g[slot[bv]][c3] += 2.0 * kball * pen * db[c3] / lb; } } }
+                }
                 if let Some((cc, _)) = cornea { for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, cc); let l = norm(d); let pen = cfloor0[k] - l; if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * d[c3] / l; } } } }
                 e
             };
@@ -181,7 +187,7 @@ fn main() {
                 v_.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); eprintln!("  unmet {}: {:?}", v_.len(), &v_[..v_.len().min(12)]);
             }
             if let (Some(tl), true) = (pdtol, con.is_empty() && hinges.is_empty() && quads.is_empty()) {
-                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())) };
+                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone() };
                 let (it_, mv) = pd::solve(&mut z, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
                 let mut gtmp = vec![[0.0; 3]; z.len()]; let fe0 = fg(&z, &mut gtmp);
                 let (fe_, it2) = if pdpolish > 0 { lbfgs_capped(&fg, &mut z, 20, pdpolish, f64::INFINITY) } else { (fe0, 0) };      // (the projections find the sheet's broad shape in a few hundred cheap steps; L-BFGS then settles the fine one, which it does fast)
