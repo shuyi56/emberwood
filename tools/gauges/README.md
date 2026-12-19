@@ -285,6 +285,19 @@ Run it before and after any cut, turn or sink of a layer's ends.
 
     python3 tools/gauges/hair/layer_align.py LINES.npz [--sdf SKIN_FIELD.pkl] [--json OUT.json]
 
+### Lock ends in a loose hang: `hair/lock_ends.py`
+
+John (2026-12-19, thick waves): the waves read right "until the end", and drawn-in ribbons then pulled the ends into
+pointed clumps ("get the proper gauge"). For every lock of a settle (locks, nodes, 3 in head heights) it reads the
+neighbour spacing at the root, mid-length and tip (lock_cohesion's check; tip over mid above 1.4 is a fan, under 0.7 a
+rope), the angle of each lock's last 20 mm to the flow of the other locks around it (layer_align's tip angle, pass p90
+<= 15 degrees), the curvature comb over the last 30 mm (spikes over 3 x the lock's median, kinks under 5 mm) and the
+stagger of the tips (reported only: a one-length cut is meant to be blunt). Run it after any change to how a hang's
+ends are cut, solved, clumped or noised. Round 11 read: per-root lengths 78% fanned; drawn ribbons 27% roped and 78%
+spiked.
+
+    python3 tools/gauges/hair/lock_ends.py SETTLE.npz [SECTIONS.npy --group G] [--json OUT.json]
+
 ### Growth follows the flow: `hair/growth_follow.py`
 
 Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what

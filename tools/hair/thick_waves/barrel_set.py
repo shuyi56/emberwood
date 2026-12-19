@@ -124,6 +124,9 @@ NOISE = dict(diam=0.11, lam=0.06, amp=0.25, along=0.25, len=0.06, phase=0.25)
 #   as one ribbon (the photo: ribbons 12-15 mm). Diameter and length stay per lock (biology, Cottington, Hayashi).
 NOISY = False                # --noise
 STAGED = True               # round 8 (John 2026-12-19 "yes"): settle without contact, then contact from there (w0)
+COHESION = False            # --cohesion (round 12, John 2026-12-19 "get rid of these clumps", "get the proper gauge"): friction
+                            # between neighbouring locks in the contact stage (lock_cohesion.py, MU 0.25: Robbins ch. 9),
+                            # in place of drawing the ends into ribbons after the solve (the lock-ends gauge: 27% roped)
 STAGE2_ITERS = 1500         # TOOL: contact's iterations from the combed settle (residual checked in the report)
 SKULL_R_MM = 85.0           # DERIVED: head breadth 146 mm and length 190 mm (ANSUR II female means), radius about 85
 TOP_WANT = (0.0, 1.0, -0.15)  # DRAFT: back along the head, barely down
@@ -362,8 +365,18 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             TR.CONTACT_K = 0.0
             o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, diam_scale=ds)
             TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, STAGE2_ITERS, 1
+            coh = None
+            if COHESION:
+                # (hair resting on hair holds by friction where the weight below runs out: lock_cohesion, PR #139;
+                # the part side for the framing and top band, none behind the crown)
+                import lock_cohesion as LC
+                M = int(np.ceil(Ls.max() / TR.SEG_MM))
+                side = np.where(g == 0, 0, np.sign(P[:, 0]) + (P[:, 0] == 0))
+                coh = LC.Cohesion(P, side, Ls / M, np.full(n, float(hairs_each)), ramp=1)
             out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, w0=o1['w'],
-                           diam_scale=ds)
+                           diam_scale=ds, force=coh)
+            if coh is not None:
+                out['report'] = dict(out['report'], cohesion_at_cap=coh.stats)
         finally:
             TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, it0, rp0
     else:
@@ -406,12 +419,15 @@ def main():
     ap.add_argument('--gj', type=float, default=None, help='EXPERIMENTAL: a lock\'s twist to bend stiffness ratio (tune)')
     ap.add_argument('--packing', type=float, default=None, help='hair share of a lock\'s volume (curly_study PACKING 0.165)')
     ap.add_argument('--noise', action='store_true', help='per-lock variation (NOISE)')
+    ap.add_argument('--cohesion', action='store_true', help='friction between neighbouring locks (lock_cohesion)')
     ap.add_argument('--phase', type=float, default=None, help='phase spread in turns (tune)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
     CS.ITERS = a.iters
     global NOISY
     NOISY = a.noise
+    global COHESION
+    COHESION = a.cohesion
     if a.phase is not None:
         NOISE['phase'] = a.phase
     if a.packing is not None:
@@ -453,10 +469,10 @@ def main():
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
               ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
-        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, '_noise' if NOISY else ''), key,
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '')), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
