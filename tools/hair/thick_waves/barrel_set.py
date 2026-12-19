@@ -127,6 +127,19 @@ def hang_case(R, sel, sdf, name, hairs_each, keys):
     return out['x'] * MM, rep
 
 
+def fill(method, sel, Xk, Pall, L):
+    """Every root's strand from the guides' settle (HH). 'naive': each node's offset from its root filled
+    harmonically over the root graph (curly_study.fill, the root-pattern study's decompression): it averages
+    neighbouring guides, so waves out of step cancel (the curly study measured -31% on curls). 'clump': each root
+    copies its nearest guide's shape from its own root (XGen Clump with Copy 1): the wave is kept whole and every root
+    of a guide's patch waves in step with it, at the cost of patches that move as one."""
+    if method == 'naive':
+        return CS.fill('naive', sel, Xk, Pall, L, 'straight', 4.0, None)
+    from scipy.spatial import cKDTree
+    _, j = cKDTree(Pall[sel]).query(Pall)
+    return Pall[:, None] + (Xk - Xk[:, :1])[j]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('head'); ap.add_argument('out')
@@ -134,9 +147,14 @@ def main():
     ap.add_argument('--K', type=int, default=128)
     ap.add_argument('--cases', default=','.join(CASES))
     ap.add_argument('--iters', type=int, default=CS.ITERS, help='rod iterations (a short run for telemetry)')
+    ap.add_argument('--fill', default='', help="fill every root from the guides: naive (harmonic, as the root-pattern "
+                    "study) and/or clump (each root takes its nearest guide's shape at its own root), comma-separated")
+    ap.add_argument('--gj', type=float, default=None, help='EXPERIMENTAL: a lock\'s twist to bend stiffness ratio (tune)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
     CS.ITERS = a.iters
+    if a.gj is not None:
+        TR.GJ_OVER_EI = a.gj
     CS.RAMP = min(CS.RAMP, max(1, a.iters // 3))
     os.makedirs(a.out, exist_ok=True)
     cache = a.cache or os.path.join(a.out, 'cache')
@@ -150,7 +168,7 @@ def main():
     code = [SC.fn_key(f) for f in (RP.growth, RP.comb, RP.chart, RP.frame, RP.to3d, RP.part_x, RP._noise, RP.stage_walk)]
     Xd = SC.cached(cache, 'walk_straight', (SC.arr_key(R['P']), repr(pat), code), lambda: RP.stage_walk(a.head, R, pat))
     K = a.K
-    sel, _ = SC.cached(cache, 'guides', (SC.arr_key(Xd), K, SC.fn_key(CS.pick_guides), SC.fn_key(RP.graph)),
+    sel, L1 = SC.cached(cache, 'guides', (SC.arr_key(Xd), K, SC.fn_key(CS.pick_guides), SC.fn_key(RP.graph)),
                        lambda: CS.pick_guides(R, Xd, K))
     if a.full:
         sel, K = np.arange(len(R['P'])), len(R['P'])
@@ -161,13 +179,19 @@ def main():
     for name in a.cases.split(','):
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS)
-        X, rep = SC.cached(cache, 'hang_%s_K%d' % (name, K), key,
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI)
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g' % (name, K, TR.GJ_OVER_EI), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel]), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
                             lock_radius=rep['lock_radius_mm'])
         print(name, json.dumps(res[name]['rep'], default=str), file=sys.stderr)
+        for meth in [m for m in a.fill.split(',') if m] if not a.full else []:
+            t1 = time.time()
+            Xf = fill(meth, sel, X, R['P'], L1)
+            np.savez_compressed(os.path.join(a.out, 'settle_%s_fill_%s.npz' % (name, meth)), X=Xf, P=R['P'],
+                                seg=rep['seg_mm'], lock_radius=rep['lock_radius_mm'])
+            print('fill', meth, '%.1f s' % (time.time() - t1), file=sys.stderr)
     json.dump(dict(cases=res, stages=SC.report(), seconds=round(time.time() - t0, 1), K=K, roots=len(R['P'])),
               open(os.path.join(a.out, 'solve.json'), 'w'), indent=1, default=str)
 
