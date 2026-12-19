@@ -86,6 +86,7 @@ fn main() {
     let foldbend: f64 = a.iter().find_map(|s| s.strip_prefix("foldbend=").and_then(|v| v.parse().ok())).unwrap_or(1.0);      // (the fold's own skin, eye_region pocket=1: its bending struts times this)
     let hinge_mode = a.iter().any(|s| s == "bend=hinge"); let quad_mode = a.iter().any(|s| s == "bend=quad"); let mut quads: Vec<([usize; 4], [f64; 4], f64)> = vec![]; let mean_e: f64 = edges.keys().map(|&(p, q)| norm(sub(v0[p], v0[q]))).sum::<f64>() / edges.len() as f64; let kb = dflex / (mean_e * mean_e);
     let hs: f64 = std::env::var("HINGE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);      // (diagnostics only: the hinges' stiffness times this)
+    let padstitch: f64 = a.iter().find_map(|s| s.strip_prefix("padstitch=").and_then(|v| v.parse().ok())).unwrap_or(0.0);
     let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
     for (&(p, q), opp) in &edges {
         if kind[p] != 0 && kind[q] != 0 && opp.iter().all(|e| kind[e.2] != 0) { continue; }
@@ -103,6 +104,12 @@ fn main() {
             let cot = |a: usize, b: usize, c: usize| { let (u, w) = (sub(v0[b], v0[a]), sub(v0[c], v0[a])); dot(u, w) / norm(cross(u, w)).max(1e-12) };      // (the cotangent of the angle at a)
             let (c01, c02, c03, c04) = (cot(x0, x1, x2), cot(x0, x1, x3), cot(x1, x0, x2), cot(x1, x0, x3));
             quads.push(([x0, x1, x2, x3], [c03 + c04, c01 + c02, -c01 - c03, -c02 - c04], 0.5 * dflex * 3.0 / (t1 + t2) * hs));
+        }
+        if opp.len() == 2 && padstitch > 0.0 && !hinge_mode && (soft[p] || soft[q]) && !(kind[p] != 0 && kind[q] != 0) {      // (padstitch=K: the fold's skin also gets a signed hinge with its rest dihedral, the way pad stitching sets a lapel's roll into its canvas. The distance struts cannot tell a curl from its mirror, so the roll turned inside out across the middle of the lid at shut (signed loop area +3 at rest, -3.5 at shut in columns 30 to 57, its ends still +) and tore at the inflections. Only the polish sees it: the projections run on the struts)
+            let (a, b, o1) = opp[0]; let o2 = opp[1].2; let ids = [o1, o2, a, b];
+            let ar = |i: usize, j: usize, k: usize| 0.5 * norm(cross(sub(v0[j], v0[i]), sub(v0[k], v0[i])));
+            let el = norm(sub(v0[b], v0[a])); let (t1, t2) = (ar(o1, a, b), ar(o2, a, b)); let area = t1 + t2;
+            if t1.min(t2) >= HINGE_SHAPE * el * el { hinges.push((ids, dihedral(&v0, ids), padstitch * 0.5 * dflex * 3.0 * el * el / area * hs)); }
         }
         if opp.len() == 2 && hinge_mode {
             let (a, b, o1) = opp[0]; let o2 = opp[1].2; let ids = [o1, o2, a, b];
@@ -123,7 +130,7 @@ fn main() {
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
-    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=") || s.starts_with("predict=") || s.starts_with("predpolish=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
+    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=") || s.starts_with("predict=") || s.starts_with("predpolish=") || s.starts_with("padstitch=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
     let mut x: Vec<V3> = v0.clone(); let mut out = vec![]; let mut times = vec![];
     let predict = a.iter().any(|s| s == "predict=1"); let mut hist: Vec<Vec<V3>> = vec![]; let predpolish: usize = a.iter().find_map(|s| s.strip_prefix("predpolish=").and_then(|v| v.parse().ok())).unwrap_or(0);      // (predict=1: from the third pose on, each pose starts from the straight line through the last two solved poses, a secant predictor (Allgower & Georg, Introduction to Numerical Continuation Methods, ch. 2). The blink is one path through closure and the skin moves smoothly along it: measured on the solved poses the predictor lands within 0.05 mm (median) of the answer, the closed-form rolled shape 1.65 mm)
     for (pi, pose) in poses.iter().enumerate() {
@@ -188,7 +195,7 @@ fn main() {
                 let mut v_: Vec<(f64, usize)> = pairs.iter().filter_map(|&(k, pb, nb, gk)| { let d = sub(z[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]); if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { Some((gk - sn, free[k])) } else { None } }).collect();
                 v_.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); eprintln!("  unmet {}: {:?}", v_.len(), &v_[..v_.len().min(12)]);
             }
-            if let (Some(tl), true) = (pdtol, con.is_empty() && hinges.is_empty() && quads.is_empty()) {
+            if let (Some(tl), true) = (pdtol, con.is_empty() && (hinges.is_empty() || padstitch > 0.0) && quads.is_empty()) {
                 let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone() };
                 let (it_, mv) = pd::solve(&mut z, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
                 let mut gtmp = vec![[0.0; 3]; z.len()]; let fe0 = fg(&z, &mut gtmp);
