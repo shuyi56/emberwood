@@ -298,6 +298,23 @@ spiked.
 
     python3 tools/gauges/hair/lock_ends.py SETTLE.npz [SECTIONS.npy --group G] [--json OUT.json]
 
+### Root alignment: `hair/root_align.py`
+
+**What it is for.** The hair rule that every operator aligns with the roots (CLAUDE.md): does each lock leave the scalp
+along the growth field, and how hard does it bend near the root.
+
+**In and out.** The head export and a groom (render.py's `groom.npz`: roots, X, lock). Out, per lock group: the angle
+off the growth field at the root, and the turn at 25 and 50 mm, as median and 90th percentile (`--json`).
+
+**Run.** `python3 tools/gauges/hair/root_align.py HEAD.json.gz GROOM.npz [--json OUT.json]`, a few seconds.
+
+**Trouble looks like.** An off-field median over 10 degrees, or a turn in the first 25 mm far above the field's own
+curve: hair pulled against its follicles (thick waves round 19: 14-50 degrees off, 29-34 degrees turned by 25 mm).
+
+**Use it when.** After every settle or groom, before any render.
+
+**Grounded in.** The growth field and comb of `root_patterns/study.py` (the one `curly_study.root_frames` grows from).
+
 ### Growth follows the flow: `hair/growth_follow.py`
 
 Reads how far the grown strands (`photo_render.py --strands`) lie from the flow lines they were grown from, and at what

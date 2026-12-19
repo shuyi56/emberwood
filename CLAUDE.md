@@ -72,6 +72,17 @@ Build a new hairstyle as a style file in `tools/hair/pipeline/styles/` and run i
 (README there). Put the style's numbers in its file with a flag and a source, never in a tool's constants: the tools
 keep their defaults, so one style's change cannot move another's.
 
+## Hair rule: every operator aligns with the roots
+
+(John 2026-12-19: "add a hair rule, every operator must align with the roots".) Hair leaves the scalp along the growth
+field at its follicle's angle, and nothing downstream may pull it off that: no comb, route, part, tuck, drape, clump,
+noise, wave aim or cut turns a root against the field. Where a style moves hair somewhere the field does not send it
+(a lock pushed behind the ear), do it the way a stylist does, with a support it rests on (the ear tuck in
+`thick_waves/barrel_set.py`), below the root, never by re-aiming the root. Run `tools/gauges/hair/root_align.py HEAD
+GROOM` after every settle: median off-field under 10 degrees per group, and a turn in the first 25 mm no larger than the
+field's own curve. Thick waves round 19 broke it (the section comb 18-54 degrees off the field, locks turning 29-35
+degrees in the first 25 mm) and the hair read as pulled at the roots.
+
 ## Hair grooms: the Face Creator's lines are the ground truth
 
 Build and check every groom (`tools/hair/`) against the creator's own hairstyle, not against a look
