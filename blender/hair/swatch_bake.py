@@ -92,6 +92,7 @@ def scene():
     sun = bpy.data.lights.new('sun', 'SUN'); sun.energy = 1.0; sun.angle = math.radians(0.5)
     so = bpy.data.objects.new('sun', sun); sc.collection.objects.link(so)
     cam = bpy.data.cameras.new('cam'); cam.type = 'ORTHO'; cam.ortho_scale = 8 * M
+    cam.clip_start, cam.clip_end = 0.001, 10.0           # (the default clip start, 0.1 m, cut the whole swatch out: #576 black)
     co = bpy.data.objects.new('cam', cam); sc.collection.objects.link(co); sc.camera = co
     return sc, bs, so, co
 
@@ -102,7 +103,7 @@ def direction(th, phi):
     return np.array([math.sin(t), math.cos(t) * math.sin(p), math.cos(t) * math.cos(p)])
 
 
-def aim(obj, d, dist=0.05):
+def aim(obj, d, dist=0.3):
     import mathutils
     obj.location = tuple(d * dist + np.array([0, 0, -1.5 * M]))
     obj.rotation_euler = mathutils.Vector(tuple(-d)).to_track_quat('-Z', 'Y').to_euler()
@@ -129,6 +130,15 @@ def main():
         if k not in cache:
             cache[k] = render(sc, bs, so, co, sig3, lth, lphi, vth, tmp)
         return cache[k]
+    v0 = get((0.35, 0.35, 0.35), 0, 0, 0)
+    if not v0.max() > 0:
+        raise SystemExit('the swatch renders black: check the camera and light')
+    # a look at the swatch itself (larger, the same light): what the table's numbers are the mean of
+    sc.render.resolution_x = sc.render.resolution_y = 256; bs.inputs['Absorption Coefficient'].default_value = (0.2, 0.35, 0.7)
+    aim(so, direction(30, 30)); aim(co, direction(0, 0)); sc.render.image_settings.file_format = 'PNG'
+    sc.view_settings.view_transform = 'AgX' if 'AgX' in [x.identifier for x in sc.view_settings.bl_rna.properties['view_transform'].enum_items] else 'Filmic'
+    sc.render.filepath = os.path.join(OUT, 'swatch_preview.png'); bpy.ops.render.render(write_still=True)
+    sc.render.resolution_x = sc.render.resolution_y = SIZE; sc.render.image_settings.file_format = 'OPEN_EXR'; sc.view_settings.view_transform = 'Standard'
     T = np.zeros((len(SIGMA), len(TH), len(PHI_L), len(TH)))
     for b in range(0, len(SIGMA), 3):
         sig3 = SIGMA[b:b + 3]
