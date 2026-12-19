@@ -35,7 +35,13 @@ COH_FROM_MM = 30.0  # EXPERIMENTAL: no pull nearer the root than this
 
 
 class Cohesion:
-    def __init__(self, roots_mm, side, seg_mm, hairs, ramp=None):
+    def __init__(self, roots_mm, side, seg_mm, hairs, ramp=None, match='index'):
+        """match: 'index' pairs node k with the neighbour's node k (the locks of one length, as the curly-roots
+        study); 'arc' pairs it with the neighbour's point at the same arc length from the root, and none past the
+        neighbour's end. A solve gives every lock the same node count, so in a layered cut (locks of different
+        lengths) node k sits at a different distance down each lock: on the thick-waves layers, neighbours by root
+        differed by over 10% in length for 24% of pairs, so 'index' pulled a short lock's end toward a point up to
+        100 mm further down its long neighbour (round 15)."""
         roots_mm = np.asarray(roots_mm, float); side = np.asarray(side)
         n = len(roots_mm)
         tr = cKDTree(roots_mm)
@@ -51,6 +57,7 @@ class Cohesion:
         self.cap = (MU * LOAD * TR.W_HAIR * hairs * seg)[:, None]                 # N per node
         self.k = self.cap / 5.0 if K_COH is None else np.full((n, 1), K_COH)
         self.seg = seg
+        self.match = match
         self.ramp = TR.RAMP if ramp is None else ramp
         self.stats = {}
 
@@ -61,7 +68,16 @@ class Cohesion:
         F = np.zeros_like(X)
         for k in range(self.nb.shape[1]):
             j = self.nb[:, k]
-            dv = X[j] - X                                                         # (n, m, 3)
+            if self.match == 'arc':
+                # the neighbour's point at this node's arc: fractional node s_i / seg_j, linear between its nodes
+                b = s / self.seg[j][:, None]
+                live = b <= m - 1
+                b0 = np.clip(np.floor(b).astype(int), 0, m - 2); fb = np.clip(b - b0, 0, 1)[:, :, None]
+                Xj = X[j]
+                Q = np.take_along_axis(Xj, b0[:, :, None], 1) * (1 - fb) + np.take_along_axis(Xj, (b0 + 1)[:, :, None], 1) * fb
+                dv = (Q - X) * live[:, :, None]
+            else:
+                dv = X[j] - X                                                     # (n, m, 3)
             dist = np.linalg.norm(dv, axis=2)
             ex = np.maximum(dist - FAN * self.d0[:, k:k + 1], 0.0) * self.ok[:, k:k + 1]
             F += (self.k * ex / np.maximum(dist, 1e-9))[:, :, None] * dv

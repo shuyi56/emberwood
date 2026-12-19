@@ -39,6 +39,7 @@ TIP_DEG = 15.0        # layer_align.TIP_DEG
 COMB_MM = 30.0        # layer_align: the bends over the last 30 mm
 SPIKE = 3.0           # layer_align.SPIKE
 KINK_MM = 5.0         # layer_align.KINK_MM
+MATCH = 'arc'         # neighbours compared at the same arc from the root (layers); --match index for the old reading
 
 
 def unit(v):
@@ -56,16 +57,25 @@ def gauge(X, sel=None):
     side = np.where(R[:, 1] < np.median(R[:, 1]), np.sign(R[:, 0]), 0)
     d, nb = cKDTree(R).query(R, K_NB + 5)
 
-    def at(i, frac=None, back=None):
-        s = L[i] * frac if frac is not None else L[i] - back
+    def at(i, s):
         return np.array([np.interp(s, S[i], X[i, :, k]) for k in range(3)])
+
+    def gap(i, j, s):
+        # MATCH 'arc': the neighbour's point at the same arc from the root (none past its end: a layer's short lock
+        # is compared with the hair beside it, not with its long neighbour's tip); 'index': each at its own share of
+        # its length (round 11-14 readings)
+        if MATCH == 'arc':
+            return np.linalg.norm(at(j, s) - at(i, s)) if s <= L[j] else np.nan
+        return np.linalg.norm(at(j, s / L[i] * L[j]) - at(i, s))
     sp = {'root': [], 'mid': [], 'tip': []}
     for i in sel:
         js = [j for j in nb[i, 1:] if side[i] == 0 or side[j] == 0 or side[j] == side[i]][:K_NB]
         sp['root'].append(np.median([np.linalg.norm(R[j] - R[i]) for j in js]))
-        sp['mid'].append(np.median([np.linalg.norm(at(j, 0.5) - at(i, 0.5)) for j in js]))
-        sp['tip'].append(np.median([np.linalg.norm(at(j, back=END_MM / 2) - at(i, back=END_MM / 2)) for j in js]))
+        sp['mid'].append(np.nanmedian([gap(i, j, 0.5 * L[i]) for j in js] + [np.nan]))
+        sp['tip'].append(np.nanmedian([gap(i, j, L[i] - END_MM / 2) for j in js] + [np.nan]))
     sp = {k: np.array(v) for k, v in sp.items()}
+    ok = ~np.isnan(sp['tip']) & ~np.isnan(sp['mid'])
+    sp = {k: v[ok] if k != 'root' else v for k, v in sp.items()}
     ratio = sp['tip'] / np.maximum(sp['mid'], 1e-6)
     # the flow of the other locks around each end
     lock = np.repeat(np.arange(n), m)
@@ -107,7 +117,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('settle'); ap.add_argument('sections', nargs='?')
     ap.add_argument('--group', type=int, default=None); ap.add_argument('--json', default=None)
+    ap.add_argument('--match', default='arc', choices=('arc', 'index'))
     a = ap.parse_args()
+    global MATCH
+    MATCH = a.match
     X = np.load(a.settle)['X'] / MM
     sel = None
     if a.sections and a.group is not None:

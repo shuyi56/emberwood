@@ -137,6 +137,8 @@ SIDE = set()                # --side set,cut,ease (ease, round 14b: the side lay
 SIDE_RAD = 2.2              # SOURCED: warden-photo-waves split_rad 2.2, "well behind the ear"
 NECK_Z = -0.30              # HH: the base of the neck, the collarbone (pony_frame_locks.py; DRAFT for the base of the neck)
 CIRC_FROM = (0.8, 1.3)      # DRAFT: radians round the body from the back's centre: +x up to 46 deg, round the body past 74
+COH_MATCH = 'arc'           # round 15 (John 2026-12-19 "Cohesion for layers"): pair neighbours at the same arc from the root,
+                            # not the same node number (lock_cohesion match); lengths differ in the level and layered cuts
 COHESION = False            # --cohesion (round 12, John 2026-12-19 "get rid of these clumps", "get the proper gauge"): friction
                             # between neighbouring locks in the contact stage (lock_cohesion.py, MU 0.25: Robbins ch. 9),
                             # in place of drawing the ends into ribbons after the solve (the lock-ends gauge: 27% roped)
@@ -413,7 +415,7 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
                 import lock_cohesion as LC
                 M = int(np.ceil(Ls.max() / TR.SEG_MM))
                 side = np.where(g == 0, 0, np.sign(P[:, 0]) + (P[:, 0] == 0))
-                coh = LC.Cohesion(P, side, Ls / M, np.full(n, float(hairs_each)), ramp=1)
+                coh = LC.Cohesion(P, side, Ls / M, np.full(n, float(hairs_each)), ramp=1, match=COH_MATCH)
             out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, w0=o1['w'],
                            diam_scale=ds, force=coh)
             if coh is not None:
@@ -524,7 +526,7 @@ def main():
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
               ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE))), key,
