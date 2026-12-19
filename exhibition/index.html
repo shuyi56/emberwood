@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Emberwood exhibition of findings</title>
-<meta name="claude:search" content="A dark, gallery-style exhibition of research on modelling a character's eye, face and hair. Visitors walk room by room from a crude painted eye through each draft, read museum labels with measured, sourced and guessed numbers, and end at a lit 3D model of the eye that takes itself apart part by part with labels. Like a museum catalogue or a science exhibition hall.">
+<meta name="claude:search" content="A dark, gallery-style exhibition of research on modelling a character's eye and face. Visitors walk room by room from a crude painted eye through each draft, read museum labels with measured, sourced and guessed numbers, and end at a lit 3D model of the eye that takes itself apart part by part with labels. Like a museum catalogue or a science exhibition hall.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -124,9 +124,9 @@ html,body{overflow-x:clip}
 
 <header class="entrance" data-room="Entrance">
 <div class="wrap">
-<div class="meta">Emberwood · studies of the eye, the face and the hair · 18 and 19 December 2026</div>
+<div class="meta">Emberwood · studies of the eye and the face · 18 and 19 December 2026</div>
 <h1>How do you model<br>a caruncle?</h1>
-<p class="sub">An exhibition in eighteen rooms around one small, wet body in the inner corner of the eye. It begins with a painted eye that never had to answer the question, follows every draft that tried, and ends with the eye itself, lit and taken apart.</p>
+<p class="sub">An exhibition in fifteen rooms around one small, wet body in the inner corner of the eye. It begins with a painted eye that never had to answer the question, follows every draft that tried, and ends with the eye itself, lit and taken apart.</p>
 <div class="legend">
 <div><span class="tag M">measured</span> read off our model or a photo</div>
 <div><span class="tag S">sourced</span> from a published study</div>
@@ -156,7 +156,7 @@ Its dot sat in the right place: 0.57 iris radii out at 10:35, where a traced lig
 <p class="quote reveal">"The real question is <em>how do you model a caruncle</em>."</p>
 <p class="cite reveal">John, 19 December</p>
 <p class="wall wide reveal" style="margin-top:44px">The caruncle is the small pink body in the inner corner, about 3 by 5 mm <span class="tag S">norm</span>. It is skin, not eye. It sits where the two lids end, the plica folds, the tear lake pools and the ball turns, and it touches all of them. You cannot draw it as a shape and place it: every shape tried for it made a seam somewhere else. To model it you have to model everything it touches, and then it is what is left over in the corner.</p>
-<p class="wall wide reveal">So the question carries the method the studies kept to. A value is finished only when it falls out of how the real thing is built, the rule John first gave for hair: "what hair <em>naturally wants to become</em>". That rules out tuning a number until the render looks right, and building a part as a shape when the real part is the result of something else.</p>
+<p class="wall wide reveal">So the question carries the method the studies kept to. A value is finished only when it falls out of how the real thing is built. That rules out tuning a number until the render looks right, and building a part as a shape when the real part is the result of something else, such as a fold in a lining or a tear bridge on the ball.</p>
 </div>
 </section>
 
@@ -328,85 +328,24 @@ Its dot sat in the right place: 0.57 iris radii out at 10:35, where a traced lig
 </div>
 </section>
 
-<section class="corridor" data-room="Gallery C · Hair">
-<div class="wrap reveal">
-<div class="rno">Gallery C · Rooms 14 to 16</div>
-<h2>What thick waves want to become</h2>
-<p>This hair grows straight. The wave is a rest shape written in by heat, opened into S waves by gravity, and put in step by a brush. Thirteen rounds in about three and a half hours, PR 146. Hair does not touch the caruncle; it is here because it tested the same method on a second problem: build the cause, and let the shape fall out of it.</p>
-</div>
-</section>
-
-<section class="room" data-room="Room 14 · The thick waves">
-<div class="wrap">
-<div class="rno reveal">Room 14</div><h3 class="reveal">Thirteen rounds, left to right</h3>
-<div class="frieze reveal" id="frieze" tabindex="0" aria-label="Thick waves rounds">
-<figure><img src="img/h01-ref-measure.jpg" alt="Reference measured" loading="lazy"><figcaption>0 · The photo measured: wavelength 113 mm, neighbours within ±45° <span class="tag M">measured</span></figcaption></figure>
-<figure><img src="img/h02-round1-clay.jpg" alt="Round 1" loading="lazy"><figcaption>1 · Iron alone makes corkscrews, as Miller 2014 predicts; brushed out gives S waves</figcaption></figure>
-<figure><img src="img/h03-round2-guides-vs-all.jpg" alt="Round 2" loading="lazy"><figcaption>2 · All 1,061 locks: thickness, but ripples out of step (0.05)</figcaption></figure>
-<figure><img src="img/h04-round4-aimed.jpg" alt="Round 4" loading="lazy"><figcaption>3 · Waves aimed where the curl starts: plane error 88° to 2°</figcaption></figure>
-<figure><img src="img/h05-field-view.jpg" alt="Field view" loading="lazy"><figcaption>4 · Sections as a stylist cuts them</figcaption></figure>
-<figure><img src="img/h06-ends-diagnosis.jpg" alt="Ends diagnosis" loading="lazy"><figcaption>5 · Why the ends fail: no weight below them</figcaption></figure>
-<figure><img src="img/h08-filtered-back.jpg" alt="Filtered back" loading="lazy"><figcaption>6 · Cohesion, settle order, and 42 tangled locks cut</figcaption></figure>
-<figure><img src="img/h09-side.jpg" alt="Side view" loading="lazy"><figcaption>7 · The side echoes the front: 0.30 to 0.80, passes <span class="tag M">measured</span></figcaption></figure>
-</div>
-<div class="fbtn reveal"><button id="fprev" aria-label="Previous round">Previous</button><button id="fnext" aria-label="Next round">Next</button></div>
-<div class="plates">
-<div class="lab reveal"><b>The barrel</b><i>inferred, then measured</i>π · 38 mm = 119 mm per turn sat near the wavelength, and Miller's hang length wants a rest radius of 20 mm or less <span class="tag I">inferred</span>. Tuning on the hair picked 32 mm: wavelength 104 against the photo's 106 <span class="tag M">measured</span>.</div>
-<div class="lab reveal"><b>Twist did nothing</b><i>the wave's aim did everything</i>40 times stiffer against twist, and the spread stayed the same. The wave was aimed at the root but starts 200 mm down, past the skull's curve. Aimed at the nape: every lock within 1 to 2° of sideways.</div>
-<div class="lab reveal"><b>1 / (1 + d / 340 mm)</b><i>why the waves fail only at the ends</i>The share of the rest shape, and its noise, that survives at distance d from the tip, from the 45 mm bending length and 103 mm wavelength <span class="tag I">inferred</span>. Half survives 300 mm up; all of it at the tip.</div>
-<div class="lab reveal"><b>0.30 → 0.80</b><i>the side copies how the front is built</i>Side wave over front wave: 0.30 aimed sideways, 0.49 aimed round the body, 0.54 with the set height, 0.42 with the cut alone, 0.63 with height and cut, 0.80 with height, cut and a half-turn set ramp <span class="tag M">measured</span>. Side waves now start 112 mm above the shoulder against the front's 111. A full-turn ramp (116 mm) on a short lock left most of its waved length below full strength.</div>
-<div class="lab reveal"><b>Node 100 is not a place</b><i>neighbours paired by length, not by number</i>Cohesion and the ends gauge paired locks by node number, but node 100 sits at different distances down locks of different length: 24% of neighbouring pairs differ by more than 10% <span class="tag M">measured</span>. Short locks were pulled toward points up to 100 mm further down their long neighbours, and the gauge overstated fanning. Paired by distance from the root:
-<table class="mini"><tr><th>ends fanned</th><th>by node</th><th>by distance</th></tr><tr><td>face frame</td><td>38%</td><td>17%</td></tr><tr><td>back</td><td>37%</td><td>27%</td></tr><tr><td>at the friction limit</td><td>28%</td><td>14%</td></tr><tr><td>side over front</td><td colspan="2">0.77, unchanged</td></tr></table></div>
-<div class="lab reveal"><b>Puffiness was settle order</b><i>not packing</i>Packing at 0.165 and 0.66 gave the same hair. Contact off first, then on: 36 mm off the head to 12 <span class="tag M">measured</span>. Cohesion 0.25 <span class="tag S">Robbins</span> replaced drawn ribbons, which had roped 27% of ends.</div>
-</div>
-</div>
-</section>
-
-<section class="room" data-room="Room 15 · Curls are contact">
-<div class="wrap duo flip">
-<div class="txt reveal">
-<div class="rno">Room 15</div><h3>The volume of curls is contact</h3>
-<p class="wall">Straight guides barely touch each other, so a guide hung alone lands where it lands in the full hang. Curls 6.5 mm apart with 10 mm radii hold each other out.</p>
-<div class="lab"><b>128 guides against 1,061 rods</b><i>curly roots, PR 139</i>Root height 16 mm in the full solve against 6 to 8 on guides; guides land 18.5 mm off against a 5.3 mm noise floor <span class="tag M">measured</span>. Curls survive the whole 200 mm: Miller's hang length is 575 mm for R 10 <span class="tag I">inferred</span>.</div>
-</div>
-<figure class="obj reveal"><img src="img/c01-full-vs-guides.jpg" alt="Full solve against guides" loading="lazy"></figure>
-</div>
-</section>
-
-<section class="room" data-room="Room 16 · The whorl as a field">
+<section class="room" data-room="Room 14 · Makeup that knows the form">
 <div class="wrap duo">
-<figure class="obj reveal"><img src="img/p01-fields.jpg" alt="Seven root patterns" loading="lazy" style="background:#fff"></figure>
-<div class="txt reveal">
-<div class="rno">Room 16</div><h3>The whorl is a field with topology</h3>
-<p class="wall">Growth on the scalp is a flow. A whorl is a focus; a second whorl needs a saddle, because the indices inside the hairline sum to +1 <span class="tag S">Poincaré-Hopf</span>.</p>
-<div class="lab"><b>Guides that know the part</b><i>root patterns, PR 137</i>93.5% of the growth field is curl-free <span class="tag M">measured</span>. A graph that cuts at the part needs 4 times fewer modes. 128 guides reproduce the full settle to 2 mm in a sixth of the time.</div>
-</div></div>
-</section>
-
-<section class="room" data-room="Room 17 · Colour as tables and fields">
-<div class="wrap">
-<div class="rno reveal">Gallery D · Room 17</div><h3 class="reveal">Colour, baked and measured</h3>
-<div class="pair">
-<figure class="obj reveal"><img src="img/c04-swatch.jpg" alt="Swatch table" loading="lazy" style="background:#fff"></figure>
 <figure class="obj reveal"><img src="img/m01-fields-front.jpg" alt="Makeup value and tone fields" loading="lazy"></figure>
-</div>
-<div class="plates">
-<div class="lab reveal"><b>A dye is three absorptions</b><i>3,399 Cycles renders of one lock</i>Each channel is absorbed on its own <span class="tag S">Chiang 2016</span>, so one table serves every dye. Median error 2.9% under a 3.5% noise floor <span class="tag M">measured</span>. "Neutral × tint" fails 6 to 7 times at mid brown.</div>
-<div class="lab reveal"><b>Makeup that knows the form</b><i>value and tone fields, PR 145</i>Bands split at 2 and 14 mm <span class="tag S">Jones 2018</span>. Painted contour agrees with the form at only +0.04 to +0.24. The field-aware prototype scores +0.75 on the carved head <span class="tag G">experimental</span>.</div>
+<div class="txt reveal">
+<div class="rno">Gallery C · Room 14</div><h3>Makeup that knows the form</h3>
+<div class="lab"><b>Value and tone fields</b><i>PR 145</i>Bands split at 2 and 14 mm <span class="tag S">Jones 2018</span>. Painted contour agrees with the form at only +0.04 to +0.24. The field-aware prototype scores +0.75 on the carved head <span class="tag G">experimental</span>.</div>
 </div>
 </div>
 </section>
 
-<section class="room" data-room="Room 18 · Still open">
+<section class="room" data-room="Room 15 · Still open">
 <div class="wrap">
-<div class="rno reveal">Room 18</div><h2 class="reveal">Still open</h2>
+<div class="rno reveal">Room 15</div><h2 class="reveal">Still open</h2>
 <ul class="open wall wide reveal">
 <li>The lids stand 0.61 mm (upper) and 0.40 mm (lower) off the eye at the tear ducts against 0.3; about 0.2 mm comes from measuring along a path that bends round the tip.</li>
 <li>The caruncle is 3.0 by 3.2 mm against 3 by 5, and the plica has no tag of its own yet; the Warden's opening (25.6 by 9.9 mm) is smaller than young women's 29.7 by 11.6 <span class="tag S">Gao, QIMS</span>, by design.</li>
 <li>A fold of 30 to 40 mm, up to 178°, where the lining leaves the lid edge at the inner corner.</li>
 <li>The crease limit should move to the measured radius, 0.25 mm. Waiting on John.</li>
-<li>The side waves pass at 0.77 to 0.80 of the front; the back ends still fan 27% once neighbours are paired by distance from the root. The top half is more in step than the photo, 0.93 against 0.73.</li>
-<li>Curly guides miss the volume made by contact. Cowlicks lie flat without a follicle clamp.</li>
 </ul>
 </div>
 </section>
@@ -414,11 +353,11 @@ Its dot sat in the right place: 0.57 iris radii out at 10:35, where a traced lig
 <section class="room" id="drafts" data-room="One room · Every draft in depth">
 <div class="wrap">
 <div class="rno reveal">One room</div><h2 class="reveal" style="max-width:18ch">Every draft, layered in one space</h2>
-<p class="wall wide reveal">The galleries hung the drafts one after another. Here they stand in one room as layers in depth. The finished eye hangs at the front as the headliner; behind it every draft that led there, in the order they were made: the eye's lane on the left, from the painted ball to the lashes, and the hair's on the right, from the measured reference to the colour table. Press the button to walk from one layer to the next; drag to look along the stack.</p>
+<p class="wall wide reveal">The galleries hung the drafts one after another. Here they stand in one room as layers in depth. The finished eye hangs at the front as the headliner; behind it every draft that led there, in the order they were made, from the painted ball to the lashes. Press the button to walk from one layer to the next; drag to look along the stack.</p>
 <div id="dr-stage" tabindex="0" aria-label="Every draft as a layer in a 3D room. Left and right arrow keys step through them.">
 <canvas id="dr-canvas"></canvas>
 <aside id="dr-label" aria-live="polite"></aside>
-<div class="dr-ctl"><button id="dr-prev" aria-label="Previous draft">←</button><button id="dr-next" class="hero-go">Walk back through the drafts</button><button id="dr-eye">The eye</button><button id="dr-hair">The hair</button></div>
+<div class="dr-ctl"><button id="dr-prev" aria-label="Previous draft">←</button><button id="dr-next" class="hero-go">Walk back through the drafts</button></div>
 </div>
 </div>
 </section>
@@ -540,10 +479,10 @@ Its dot sat in the right place: 0.57 iris radii out at 10:35, where a traced lig
 </div>
 <div>
 <h3>Sources</h3>
-<p>Threads: Reshape the face in carving order; Port eye reparameterization to Rust; Study what makes thick wavy curls; Test curly lifted hair roots; Study makeup, value and tone fields; Study hair parts, whorls and guide compression.</p>
-<p>Pull requests: <a href="https://github.com/shuyi56/emberwood/pull/136">136</a>, <a href="https://github.com/shuyi56/emberwood/pull/137">137</a>, <a href="https://github.com/shuyi56/emberwood/pull/139">139</a>, <a href="https://github.com/shuyi56/emberwood/pull/145">145</a>, <a href="https://github.com/shuyi56/emberwood/pull/146">146</a>, <a href="https://github.com/shuyi56/emberwood/pull/147">147</a>, <a href="https://github.com/shuyi56/emberwood/pull/148">148</a>, <a href="https://github.com/shuyi56/emberwood/pull/149">149</a>.</p>
-<p>Docs: eye-catchlight-study.md, eye-rust-port.md, root-patterns-and-guide-compression.md, curly-lifted-roots.md, makeup-value-tone-fields.md, thick-waves/diagnosis.md. Images from the project's shared folder; the 3D model is eye-catchlight/final-eye/parts (build T1, HANDOFF.md). No new renders or solves were made for this page.</p>
-<p>Literature: Wang, Palakuru and Aquavella 2008 (<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC2398653">PMC2398653</a>); Miller, Lazarus, Audoly and Reis 2014; Messiha 2017; Valencia 2019; Levy 2009; Nishino and Nayar 2006; van den Bosch 1999; Chiang et al. 2016; Jones, Porcheron and Russell 2018.</p>
+<p>Threads: Reshape the face in carving order; Port eye reparameterization to Rust; Study makeup, value and tone fields.</p>
+<p>Pull requests: <a href="https://github.com/shuyi56/emberwood/pull/136">136</a>, <a href="https://github.com/shuyi56/emberwood/pull/145">145</a>, <a href="https://github.com/shuyi56/emberwood/pull/147">147</a>, <a href="https://github.com/shuyi56/emberwood/pull/148">148</a>, <a href="https://github.com/shuyi56/emberwood/pull/149">149</a>.</p>
+<p>Docs: eye-catchlight-study.md, eye-rust-port.md, makeup-value-tone-fields.md. Images from the project's shared folder; the 3D model is eye-catchlight/final-eye/parts (build T1, HANDOFF.md). No new renders or solves were made for this page.</p>
+<p>Literature: Wang, Palakuru and Aquavella 2008 (<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC2398653">PMC2398653</a>); Messiha 2017; Valencia 2019; Levy 2009; Nishino and Nayar 2006; van den Bosch 1999; Jones, Porcheron and Russell 2018.</p>
 </div>
 </div>
 </footer>
@@ -556,9 +495,6 @@ document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
 const ro=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting)where.textContent=e.target.dataset.room},{rootMargin:'-45% 0px -50% 0px'});
 rooms.forEach(r=>ro.observe(r));
 addEventListener('scroll',()=>{const h=document.documentElement;bar.style.width=(100*h.scrollTop/(h.scrollHeight-h.clientHeight))+'%'},{passive:true});
-const fr=document.getElementById('frieze'),step=d=>fr.scrollBy({left:d*(fr.firstElementChild.clientWidth+18),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
-document.getElementById('fprev').addEventListener('click',()=>step(-1));document.getElementById('fnext').addEventListener('click',()=>step(1));
-fr.addEventListener('keydown',e=>{if(e.key==='ArrowRight')step(1);if(e.key==='ArrowLeft')step(-1)});
 }
 </script>
 <script>
