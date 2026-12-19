@@ -20,12 +20,12 @@ Check: the across-back (ease.py's definition: the back's arc of the tape round t
 bust and the shoulders, the same skin in every pose) on each local pose against the Blender pose strip's measured
 growth in riding_habit.json (arms-fwd: +5.67 cm across the back).
 
-First result (2026-12-19, /mnt/project-files/habit-repattern/poses/): the check FAILS, so the posed bodies are not
-used downstream yet. Across-back growth: arms-fwd +1.4 cm (Blender pose strip +5.7), arms-up +9.6 cm. The girdle turns
-about the arm's own axes through the sternoclavicular joint, which lifts the shoulder instead of sliding the shoulder
-blade round the ribs (protraction), so the back widens too little reaching forward and too much reaching up. Also: the
-arm's inner skin where it touches the trunk is taken as trunk and stays behind (the streaks in poses.png). Next: the
-clavicle's and shoulder blade's own measured motions (to source) in place of the one-third girdle turn.
+Rounds (2026-12-19), across-back growth with the arms forward (Blender pose strip: +5.7 cm, 15 % of its band):
+ 1. girdle a third of the turn about the arm's own axes: +1.4 cm (lifts instead of wrapping forward)
+ 2. Ludewig's ratios, blade upward about the SC joint: +7.9 cm (protraction sign wrong; the acromion rose 7.5 cm)
+ 3. collarbone lift + protraction at SC, blade upward about AC: +5.2 cm, but the arm ended forward-down and out
+ 4. as 3, the shoulder joint turning the arm onto the pose strip's direction: +8.4 cm (33 % of our 25.8 cm band)
+Stopped at round 4 (the project's iteration rule); the poses are not used downstream yet. Arms-up gives +10.8 cm.
 
 Run: python3 tools/solvers/cloth/pose_local.py REPATTERN_OUT OUT    (writes OUT/posed-<pose>.npz and pose.json)
 """
@@ -41,7 +41,14 @@ sys.path.insert(0, HERE)
 import repattern as RP  # noqa: E402
 
 POSES = {'rest': (0.0, 0.0), 'arms-fwd': (math.degrees(1.45), 0.0), 'arms-up': (0.0, math.degrees(1.35))}
-GH_SHARE = 2.0 / 3.0
+# Ludewig et al. 2009 (JBJS Am 91:378, PMC2657311): glenohumeral to scapulothoracic ratio 2.4:1 in flexion, 2.1:1 in
+# abduction; the shoulder blade sits about 7 deg more internally rotated (wrapped forward round the ribs) in flexion and
+# 7.5 deg less in abduction than in the scapular plane. The blade's upward rotation is about an axis front to back.
+GH_RATIO = {'flex': 2.4, 'abd': 2.1}
+BLADE_INTERNAL = {'flex': 7.0, 'abd': -7.5}
+# the collarbone's own lift at the sternoclavicular joint: Ludewig 2009 report abduction about 4 deg more elevated than
+# flexion; the absolute lift, about 8 deg at 120 deg of elevation, is INFERRED (to confirm from their appendix)
+CLAV_ELEV = {'flex': 6.0, 'abd': 10.0}
 
 
 def smooth(a, b, x):
@@ -106,17 +113,50 @@ def rig(V, m, L, F=None):
     return rig_
 
 
+def rot_between(u, v):
+    u = u / np.linalg.norm(u); v = v / np.linalg.norm(v)
+    w = np.cross(u, v); c = float(u @ v); sn = np.linalg.norm(w)
+    if sn < 1e-12:
+        return np.eye(3)
+    k = w / sn
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + sn * K + (1 - c) * K @ K
+
+
+def rz(deg):
+    a = math.radians(deg)
+    return np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+
+
 def pose(V, rg, flex, abd):
+    """Chain: the collarbone turns at the sternoclavicular joint (lift, and the shoulder blade wrapped forward round
+    the ribs in flexion or back in abduction); the shoulder blade turns upward about the acromioclavicular joint; the
+    arm turns at the shoulder joint, which rides on the blade."""
     P = V.copy()
     for s, r in rg.items():
-        Rg = rot(flex * (1 - GH_SHARE), abd * (1 - GH_SHARE) * -s)
-        Ra = rot(flex * GH_SHARE, abd * GH_SHARE * -s)
-        # the girdle about the sternoclavicular joint, then the arm about the (moved) shoulder joint
-        Pg = (V - r['Jsc']) @ Rg.T + r['Jsc']
-        Js2 = (r['Js'] - r['Jsc']) @ Rg.T + r['Jsc']
-        Pa = (Pg - Js2) @ Ra.T + Js2
+        plane = 'flex' if flex >= abd else 'abd'
+        th = max(flex, abd)
+        if th == 0:
+            continue
+        k = GH_RATIO[plane]
+        f = min(th / 120.0, 1.0)
+        Rc = rz(-BLADE_INTERNAL[plane] * min(th / 90.0, 1.0) * s) @ rot(0, CLAV_ELEV[plane] * f * -s)
+        Jsc = r['Jsc']
+        AC = r['Js'] + np.array([0.02 * s, 0.0, 0.04])               # the acromioclavicular joint, over the shoulder joint
+        AC1 = (AC - Jsc) @ Rc.T + Jsc
+        Ru = rot(0, th / (1 + k) * -s)                                # the blade's upward rotation about AC
+        Js1 = ((r['Js'] - Jsc) @ Rc.T + Jsc - AC1) @ Ru.T + AC1
+        # the shoulder joint supplies the rest: the arm ends pointing where the pose strip points it
+        d0 = r['Je'] - r['Js']
+        d_now = d0 @ Ru.T @ Rc.T * 1.0
+        d_now = (d0 @ Rc.T) @ Ru.T
+        d_tgt = d0 @ (rot(flex, 0) if plane == 'flex' else rot(0, abd * -s)).T
+        Ra = rot_between(d_now, d_tgt)
+        Pc = (V - Jsc) @ Rc.T + Jsc
+        Pb = (Pc - AC1) @ Ru.T + AC1
+        Pa = (Pb - Js1) @ Ra.T + Js1
         wg, wa = r['w_gird'][:, None], r['w_arm'][:, None]
-        Q = (1 - wg) * V + wg * Pg
+        Q = (1 - wg) * V + wg * Pb
         Q = (1 - wa) * Q + wa * Pa
         sel = (V[:, 0] * s > 0)
         P[sel] = Q[sel]
