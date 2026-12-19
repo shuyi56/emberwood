@@ -219,7 +219,7 @@ fn main() {
             if let (Some(tl), true) = (pdtol, con.is_empty() && (hinges.is_empty() || padstitch > 0.0) && quads.is_empty()) {
                 let fat = match (pose.get("fat_u").and_then(|v| v.as_array()), pose.get("fat_r").and_then(|v| v.as_array()), pose.get("fat_i").and_then(|v| v.as_array()), pose.get("fat_reach").and_then(|v| v.as_f64())) {
                     (Some(fu), Some(fr), Some(fi), Some(re)) => Some((fu.iter().map(v3).collect::<Vec<V3>>(), fr.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<f64>>(), fi.iter().filter_map(|q| { let i = q.as_u64().unwrap() as usize; if slot[i] == usize::MAX { None } else { Some(slot[i]) } }).collect::<Vec<usize>>(), re)), _ => None };
-                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone(), fat };
+                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())), layer: layer.clone(), fat, selfc: None };
                 let mut rr = floor.clone();
                 let (it_, mv) = pd::solve(&mut z, &mut rr, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
                 *flc.borrow_mut() = rr.clone();
