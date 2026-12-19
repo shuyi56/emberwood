@@ -110,7 +110,7 @@ fn main() {
             hinges.push((ids, dihedral(&v0, ids), 0.5 * dflex * 3.0 * el * el / area * hs));
         }
     }
-    let kball = 1000.0 * ks; let floor: Vec<f64> = free.iter().map(|&i| (r + CLEAR).min(norm(sub(v0[i], c)))).collect();      // (no point is asked to sit further off the ball than it does in the open eye: the lining lies on it)
+    let kball = 1000.0 * ks; let floor0: Vec<f64> = free.iter().map(|&i| (r + CLEAR).min(norm(sub(v0[i], c)))).collect();      // (no point is asked to sit further off the ball than it does in the open eye: the lining lies on it)
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
@@ -129,7 +129,11 @@ fn main() {
             let mut nrm = vec![[0.0f64; 3]; n];      // (the lid skin's vertex normals in this pose, outward from the ball: the contact's planes)
             if !con.is_empty() { for t in &f { let nn = cross(sub(xs[t[1]], xs[t[0]]), sub(xs[t[2]], xs[t[0]])); for &v in t { for c3 in 0..3 { nrm[v][c3] += nn[c3]; } } }
                 for &b in &con_on { let l = norm(nrm[b]).max(1e-12); let mut nv = [nrm[b][0] / l, nrm[b][1] / l, nrm[b][2] / l]; if dot(nv, sub(xs[b], c)) < 0.0 { nv = [-nv[0], -nv[1], -nv[2]]; } nrm[b] = nv; } }
-            let nr_ = if con.is_empty() { 1 } else { ROUNDS };
+            let mut floor = floor0.clone(); let mut deep = false;      // (a pose may raise some points' floors: the tissue under the fold, blink_render --pencil's deep layer)
+            if let (Some(fi), Some(fr)) = (pose.get("floor_i").and_then(|v| v.as_array()), pose.get("floor_r").and_then(|v| v.as_array())) {
+                for (q, rv) in fi.iter().zip(fr.iter()) { let i = q.as_u64().unwrap() as usize; if slot[i] != usize::MAX { floor[slot[i]] = floor[slot[i]].max(rv.as_f64().unwrap()); deep = true; } }
+            }
+            let nr_ = if con.is_empty() && !deep { 1 } else { ROUNDS };
             for rd in 0..nr_ {
             let kc = if nr_ > 1 { kball * CONTACT_RAMP.powf((nr_ - 1 - rd) as f64 / (nr_ - 1) as f64) } else { kball };      // (the contact stiffened round by round: a fold that starts up to 1.8 mm through the lid, shoved out at full stiffness at once, crushed its triangles (stretch to 3147 %) and the line search thrashed)      // (contact: each fold point paired with the nearest lid vertex under it, again every round as the fold moves)
             let pairs: Vec<(usize, V3, V3, f64)> = con.iter().filter_map(|&i| { let k = slot[i]; if k == usize::MAX { return None; } let p = z[k];
@@ -159,7 +163,7 @@ fn main() {
                     let d = sub(zz[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]);
                     if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { let pen = gk - sn; e += kc * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kc * pen * nb[c3]; } }
                 }
-                for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * d[c3] / l; } } }
+                for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { let kf = if deep { kc } else { kball }; e += kf * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kf * pen * d[c3] / l; } } }
                 e
             };
             if std::env::var("CONTACT_DEBUG").is_ok() {      // (diagnostics: the deepest contacts unmet, by vertex)
@@ -173,7 +177,7 @@ fn main() {
             fs::write(&fc, z.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect::<Vec<u8>>()).unwrap(); false
         };
         let worst = st.iter().filter(|s| s.3 == ks).map(|&(p, q, l0, _)| norm(sub(x[p], x[q])) / l0 - 1.0).fold((0.0f64, 0.0f64), |m, s| (m.0.max(s), m.1.min(s)));
-        let inside = free.iter().enumerate().filter(|&(k, &i)| norm(sub(x[i], c)) < floor[k] - 0.05).count();
+        let inside = free.iter().enumerate().filter(|&(k, &i)| norm(sub(x[i], c)) < floor0[k] - 0.05).count();
         println!("pose {}: skin stretch up to {:+.0} %, squash to {:+.0} %; {} free points sunk over {} mm toward the ball; {:.2} s {}", pi, 100.0 * worst.0, 100.0 * worst.1, inside, CLEAR, t0.elapsed().as_secs_f64(), if hit { "(cached)" } else { "" });
         times.push(t0.elapsed().as_secs_f64()); out.push(json!(x));
     }
