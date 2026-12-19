@@ -239,6 +239,10 @@ fn eye_build<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, f: PyReadonlyA
     for s in &b.sections { let q = PyDict::new(py); for (k, x) in s { q.set_item(k, *x)?; } secs.append(q)?; }
     d.set_item("sections", secs)?;
     d.set_item("sheet_rows", b.sheet_rows)?;
+    match &b.arm.pocket {
+        Some((r0, cr)) => { let k = PyDict::new(py); k.set_item("r0", *r0)?; k.set_item("n", crate::eye::k::POCKET_ROWS)?; k.set_item("crease", cr.clone())?; d.set_item("pocket", k)?; }
+        None => { d.set_item("pocket", py.None())?; }
+    }
     let t = PyDict::new(py);
     for (k, x) in &b.timings { t.set_item(k, *x)?; }
     d.set_item("seconds", t)?;

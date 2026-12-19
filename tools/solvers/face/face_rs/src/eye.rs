@@ -35,6 +35,12 @@ pub mod k {
     pub const LACUS_BEHIND_CREST: f64 = 3.4; // mm (E): the inner corner's seat behind the anterior lacrimal crest
     pub const LIG_K: f64 = 0.0; // the retaining ligaments as springs: off (was 10, E)
     pub const LIG_MID: f64 = 0.3; // (E) their hold above and below against the nose and ear sides (PMC2884834)
+    pub const CREASE_UP: f64 = 9.5; // mm, the upper lid's crease above the margin (eye_region, pocket=1)
+    pub const POCKET_GAP: f64 = 0.2; // mm (E) (eye_region)
+    pub const POCKET_ROWS: usize = 32; // rows the pocket adds (E) (eye_region)
+    pub const POCKET_MIN: f64 = 0.02; // (E) (eye_region)
+    pub const POCKET_FLAT: f64 = 0.25; // (E) (eye_region)
+    pub const POCKET_ROLL: f64 = 0.75 * std::f64::consts::PI; // radians (E) (eye_region)
     pub const BEND_LEN: f64 = 3.0; // mm (E, derived): skin 0.85 + subcutaneous 0.81 + orbicularis 1.03 (PMC11748098)
     pub const BROW_AHEAD: f64 = 10.0; // mm, the brow's soft tissue ahead of the cornea (Yaremchuk)
     pub const CORNER_ROUND: f64 = 2.5; // degrees round the ring over which the outline's corners are rounded (E)
@@ -536,6 +542,7 @@ pub struct Armature {
     pub rho_e: Vec<f64>, pub wb: Vec<f64>, pub zr: Vec<f64>, pub mrim: Vec<V3>, pub trim: Vec<f64>, pub er: Vec<V3>,
     pub g0: Vec<V3>, pub kr: usize, pub car: Option<Caruncle>, pub zlacus: Vec<f64>, pub zfloor: Vec<f64>,
     pub tl: f64, pub cornea: f64, pub bump_cb: Vec<f64>, pub bump_cba: Vec<f64>, pub axc: V3,
+    pub pocket: Option<(usize, Vec<usize>)>,      // (pocket=1: the pocket's first row in g0, before any sleeve rows, and the crease's row per column)
     pub zraw: Vec<Vec<f64>>,  // the face's depth straight in from the front at rhoE + Wb k / NB, k = 1..NB (raw)
     pub zin: Vec<Vec<f64>>,   // the head as it came in, at the 90 radii rgr (raw), per radius
     pub rgr: Vec<f64>,
@@ -722,6 +729,46 @@ pub fn armature(inp: &Input) -> Armature {
         let h: Vec<f64> = (0..NTH).map(|i| m + (tl - m) * clip(a[i] / cols.show[i], 0.0, 1.0)).collect();
         rows.push((a, h));
     }
+    // pocket=1 (EXPERIMENTAL, eye_region): the upper lid's skin folded as it is, from the plate's top up to the crease,
+    // back down as the fold's underside, round the fold's edge, its rows held where laid in the moulding
+    let mut pocket: Option<(usize, Vec<usize>)> = None;
+    if g(pr, "pocket", 0.0) > 0.0 {
+        let ft = p(pr, "foldThick").max(1e-6);
+        let (mut ad, mut hd) = (vec![vec![0.0; NTH]; 0], vec![vec![0.0; NTH]; 0]);
+        let wq: Vec<f64> = (0..NTH).map(|i| clip(cols.rf[i] / ft, 0.0, 1.0).max(POCKET_MIN)).collect();
+        let pk: Vec<f64> = (0..NTH).map(|i| (a0[i] + g(pr, "creaseUp", CREASE_UP) - a1[i]).max(0.0) * wq[i]).collect();
+        let rp: Vec<f64> = (0..NTH).map(|i| (0.5 * p(pr, "foldThick") * wq[i]).min(1.0)).collect();
+        let gp: Vec<f64> = (0..NTH).map(|i| POCKET_GAP * (4.0 * wq[i]).min(1.0)).collect();
+        let u = linspace(0.0, 1.0, 40);
+        for &uu in &u { ad.push((0..NTH).map(|i| a1[i] + pk[i] * uu).collect()); hd.push(vec![tl; NTH]); }
+        for &q in &linspace(0.0, PI, 8) { ad.push((0..NTH).map(|i| a1[i] + pk[i] + 0.5 * gp[i] * q.sin()).collect()); hd.push((0..NTH).map(|i| tl + 0.5 * gp[i] * (1.0 - q.cos())).collect()); }
+        for &uu in &u { ad.push((0..NTH).map(|i| a1[i] + pk[i] - (pk[i] - rp[i]) * uu).collect()); hd.push((0..NTH).map(|i| tl + gp[i]).collect()); }
+        for &q in &linspace(0.0, POCKET_ROLL, 24) { ad.push((0..NTH).map(|i| a1[i] + rp[i] - rp[i] * q.sin()).collect()); hd.push((0..NTH).map(|i| tl + gp[i] + rp[i] - rp[i] * q.cos()).collect()); }
+        let np_ = ad.len();
+        let sd: Vec<Vec<f64>> = (0..NTH).map(|j| { let mut v = vec![0.0; np_]; for k in 1..np_ { v[k] = v[k - 1] + (ad[k][j] - ad[k - 1][j]).hypot(hd[k][j] - hd[k - 1][j]); } v }).collect();
+        let bq: Vec<f64> = (0..NTH).map(|i| sm(POCKET_MIN, POCKET_FLAT, clip(cols.rf[i] / ft, 0.0, 1.0))).collect();
+        let r0 = rows.len();
+        let mut a_hi = vec![-1e9; NTH];
+        let mut crease = vec![0usize; NTH];
+        for k in 1..=POCKET_ROWS {
+            let mut a_ = vec![0.0; NTH];
+            let mut h_ = vec![0.0; NTH];
+            for j in 0..NTH {
+                let t = sd[j][np_ - 1] * k as f64 / POCKET_ROWS as f64;
+                let col_a: Vec<f64> = (0..np_).map(|q| ad[q][j]).collect();
+                let col_h: Vec<f64> = (0..np_).map(|q| hd[q][j]).collect();
+                a_[j] = interp_np(&[t], &sd[j], &col_a)[0];
+                h_[j] = interp_np(&[t], &sd[j], &col_h)[0];
+                if a_[j] > a_hi[j] { crease[j] = rows.len(); }
+                a_hi[j] = a_hi[j].max(a_[j]);
+                let fa = a1[j] + pk[j] * k as f64 / POCKET_ROWS as f64;
+                a_[j] = fa + (a_[j] - fa) * bq[j];
+                h_[j] = tl + (h_[j] - tl) * bq[j];
+            }
+            rows.push((a_, h_));
+        }
+        pocket = Some((r0, crease));
+    }
     let mut g0: Vec<V3> = Vec::with_capacity(rows.len() * NTH);
     let string = g(pr, "seatString", 0.0) > 0.0;
     for (a, h) in &rows {
@@ -769,7 +816,7 @@ pub fn armature(inp: &Input) -> Armature {
     // (the skin's floor is the corner's own seat and no higher: with the string seat the lids' line rises away from the corner)
     let zce = cols.zc[argmin(&cols.th.iter().map(|&t| angd(t, cols.a_en)).collect::<Vec<_>>())];
     let zfloor: Vec<f64> = cols.zc.iter().map(|&z| c[2] + z.min(zce) + tl).collect();
-    Armature { v, cols, rho_e, wb, zr, mrim, trim, er, g0, kr: kr_m, car, zlacus, zfloor, tl, cornea, bump_cb: bump.cb, bump_cba: bump.cba, axc: bump.ax, zraw, zin, rgr, info }
+    Armature { v, cols, rho_e, wb, zr, mrim, trim, er, g0, kr: kr_m, car, zlacus, zfloor, tl, cornea, bump_cb: bump.cb, bump_cba: bump.cba, axc: bump.ax, pocket, zraw, zin, rgr, info }
 }
 
 /// eye_region's caruncle mass, sized from the gap the lids leave (w: the wet row as laid)
@@ -1151,6 +1198,11 @@ pub fn mould_setup<'a>(a: &'a Armature, c: V3, r: f64, pr: &Pr) -> (Mould<'a>, V
         for i in 2..ns { for j in 0..NTH { fixed[i * NTH + j] = false; } }
         for i in ns + nm..=kr { for j in 0..NTH { fixed[i * NTH + j] = false; } }
     }
+    if let Some((r0, _)) = &a.pocket {      // (pocket=1: the fold's laid skin held where it was laid; in g0 after any sleeve rows)
+        let sl = g(pr, "sleeve", 0.0) > 0.0;
+        let off = if sl && g(pr, "couple", 1.0) > 0.0 && !(sl && g(pr, "lining", 0.0) > 0.0) { SLEEVE_ROWS } else { 0 };
+        for i in r0 + off..r0 + off + POCKET_ROWS { for j in 0..NTH { fixed[i * NTH + j] = true; } }
+    }
     let tens = (0.6 / g(pr, "bendLen", BEND_LEN)).powi(2);
     let bump = Bump::from_tables(&a.bump_cb, &a.bump_cba, a.axc);
     let m = Mould {
@@ -1162,7 +1214,7 @@ pub fn mould_setup<'a>(a: &'a Armature, c: V3, r: f64, pr: &Pr) -> (Mould<'a>, V
 
 /// the carve's targets: the crease's first rows pulled toward the eyeball's centre (eye_mould: carved)
 pub fn carve_targets(gm: &[V3], kr: usize, c: V3, pr: &Pr) -> Vec<(usize, Vec<V3>)> {
-    let depth = g(pr, "carveDepth", CARVE_DEPTH);
+    let depth = g(pr, "carveDepth", if g(pr, "pocket", 0.0) > 0.0 { 0.0 } else { CARVE_DEPTH });      // (with the pocket the crease is the pocket's own turn: no groove)
     let rows = g(pr, "carveRows", CARVE_ROWS) as i64;      // (int(): toward zero)
     (1..=rows.max(0) as usize).map(|j| {
         let t: Vec<V3> = (0..NTH).map(|i| {
@@ -1236,7 +1288,7 @@ impl Armature {
                        ("rho_e", &self.rho_e), ("wb", &self.wb), ("zr", &self.zr), ("trim", &self.trim), ("zlacus", &self.zlacus), ("zfloor", &self.zfloor), ("bump_cb", &self.bump_cb), ("bump_cba", &self.bump_cba), ("rgr", &self.rgr)] {
             b.insert(n.into(), v.clone());
         }
-        b.insert("corners".into(), vec![c.a_en, c.a_ex, self.kr as f64, self.tl, self.cornea]); b.insert("axc".into(), self.axc.to_vec());
+        b.insert("corners".into(), vec![c.a_en, c.a_ex, self.kr as f64, self.tl, self.cornea]); b.insert("axc".into(), self.axc.to_vec()); if let Some((r0, cr)) = &self.pocket { b.insert("pocket".into(), [&[*r0 as f64][..], &cr.iter().map(|&v| v as f64).collect::<Vec<_>>()[..]].concat()); }
         b.insert("v".into(), flat(&self.v)); b.insert("mrim".into(), flat(&self.mrim)); b.insert("er".into(), flat(&self.er)); b.insert("g0".into(), flat(&self.g0));
         b.insert("zraw".into(), self.zraw.concat()); b.insert("zin".into(), self.zin.concat());
         if let Some(cr) = &self.car { b.insert("car".into(), [&cr.c[..], &cr.e[..], &cr.v[..], &cr.ax[..], &[cr.span, cr.gap][..]].concat()); }
@@ -1253,7 +1305,7 @@ impl Armature {
         let info = ik[5..].split(',').filter(|s| !s.is_empty()).map(String::from).zip(iv.iter().copied()).collect();
         Some(Armature {
             v: unflat(&gv("v")?), cols, rho_e: gv("rho_e")?, wb: gv("wb")?, zr: gv("zr")?, mrim: unflat(&gv("mrim")?), trim: gv("trim")?, er: unflat(&gv("er")?),
-            g0: unflat(&gv("g0")?), kr: cn[2] as usize, car, zlacus: gv("zlacus")?, zfloor: gv("zfloor")?, tl: cn[3], cornea: cn[4], bump_cb: gv("bump_cb")?, bump_cba: gv("bump_cba")?, axc: { let x = gv("axc")?; [x[0], x[1], x[2]] },
+            g0: unflat(&gv("g0")?), kr: cn[2] as usize, car, zlacus: gv("zlacus")?, zfloor: gv("zfloor")?, tl: cn[3], cornea: cn[4], bump_cb: gv("bump_cb")?, bump_cba: gv("bump_cba")?, axc: { let x = gv("axc")?; [x[0], x[1], x[2]] }, pocket: gv("pocket").map(|v| (v[0] as usize, v[1..].iter().map(|&q| q as usize).collect())),
             zraw: gv("zraw")?.chunks(NTH).map(|q| q.to_vec()).collect(), zin: gv("zin")?.chunks(NTH).map(|q| q.to_vec()).collect(), rgr: gv("rgr")?, info,
         })
     }
@@ -1315,7 +1367,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     let t0 = Instant::now();
     m.carve = carve_targets(&gm, m.kr, inp.c, pr);
     let mut hc = Hasher::new();
-    hc.str(&km).str("carve").f64s(&[g(pr, "carveDepth", CARVE_DEPTH), g(pr, "carveRows", CARVE_ROWS)]);
+    hc.str(&km).str("carve").f64s(&[g(pr, "carveDepth", if g(pr, "pocket", 0.0) > 0.0 { 0.0 } else { CARVE_DEPTH }), g(pr, "carveRows", CARVE_ROWS)]);
     let kcv = hc.hex();
     let gc = match file("carve", &kcv).and_then(|f| bag_read(&f)) {
         Some(b) => { cached.insert("carve".into(), true); info.extend(b.iter().filter(|(k, _)| k.starts_with("carve_")).map(|(k, v)| (k.clone(), v[0]))); unflat(&b["g"]) }

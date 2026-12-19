@@ -30,3 +30,4 @@ python3 apply-slider-speed.py face-creator.html      # (faster shape and lid sli
 # SHELVED (John 2026-12-14: "shelve all the eye changes for now until the anatomy is fixed for eyes"): kept in the repo,
 # not in the build. Bring them back in this order after apply-brow-bone.py: apply-lash-shading.py, apply-lid-finish.py,
 # apply-lashes-off.py (only if the lashes should stay off), apply-lid-folds.py. Notes: docs/faces/brow-study.md.
+python3 apply-warden-iris.py face-creator.html

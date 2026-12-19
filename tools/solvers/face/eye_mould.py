@@ -125,6 +125,8 @@ def stages(a):
         # mid-lid, where the tarsus is, and hardly at the corners, where the canthal tendons take over) and resting on
         # the eyeball and the lacus as contacts
         nS, nM = soft['n_sleeve'], soft['n_margin']; fixed[2:nS] = False; fixed[nS + nM:Kr + 1] = False
+    pk_ = a.get('pocket')
+    if pk_ is not None: fixed[:len(pk_)] |= pk_      # (eye_region pocket=1: the fold's laid skin, from the plate's top through the pocket to the fold's front, held where it was laid)
     tens = (0.6 / pr.get('bendLen', a['BEND_LEN'])) ** 2
     rest = None
     if soft and pr.get('sheetRest', 0) > 0:      # (EXPERIMENTAL: the lining keeps the length it was laid with, lid_shell.relax_soft rest; the plica's slack, about 2 mm (Duane's Foundations v1 ch29), is in that length)
@@ -171,10 +173,10 @@ def stages(a):
         return K, KT
     base = [a['key'], bool(soft), nS, nM, (soft or {}).get('car'), pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
     # MOULDING
-    kM = _key('mould', base, G0, pad, ridge, zold)
+    kM = _key('mould', base, G0, pad, ridge, zold, pk_ if pk_ is not None else 0)
     GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=None if soft else Kr, tension=tens, rest=rest, iters=300, damp=0.35))
     # CARVING: the crease's rows pulled into the moulded surface (toward the eyeball's centre) and the sheet re-settled
-    depth, rows = pr.get('carveDepth', CARVE_DEPTH), int(pr.get('carveRows', CARVE_ROWS)); tgt = {}
+    depth, rows = pr.get('carveDepth', 0.0 if pk_ is not None else CARVE_DEPTH), int(pr.get('carveRows', CARVE_ROWS)); tgt = {}      # (with the pocket the crease is the pocket's own turn, hidden under the fold: no groove is cut above it)
     for j in range(1, rows + 1):
         q = GM[Kr + j]; d_ = q - c; tgt[Kr + j] = q - d_ / np.linalg.norm(d_, axis=1)[:, None] * (depth * (1 - (j - 1) / rows))
 

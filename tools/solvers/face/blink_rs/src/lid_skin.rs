@@ -1,0 +1,122 @@
+//! The lid's skin in a blink, solved: an elastic membrane from the moving tarsal plates to the orbital rim. EXPERIMENTAL.
+//!
+//!     lid_skin SKIN.json OUT.json [cache=DIR]
+//!
+//! SKIN.json (written by blink_render.py --skin): the face's mesh round the eye (V, F), the vertices tied to the plates
+//! (`pinned`, with their place in every pose: the skin over the tarsus is held to it, the pretarsal skin is firmly
+//! adherent), the vertices held still (`fixed`, the skin at the orbital rim and beyond), the ball (c, r) and the poses.
+//! The rest of the skin is free: struts on the mesh's edges for stretch, and a hinge on each interior edge for bending
+//! (the discrete shell of Grinspun, Hirani, Desbrun and Schroeder 2003: energy (D / 2) 3 |e|^2 / A_e (theta - theta0)^2,
+//! D = E h^3 / 12, the dihedral's gradient from Bridson, Marino and Fedkiw 2003), its rest shape the open eye's, kept
+//! off the ball by `clear` mm. That hinge bending is EXPERIMENTAL and only with `bend=hinge`: on the folded lid (eye_region
+//! pocket=1) its L-BFGS stalls after about 100 steps from the second pose (2026-12-19). The default is still a strut across
+//! each pair of triangles, about 0.13 of the membrane's stiffness: across a 1 mm fold it holds the fold's curl like a
+//! hoop, so the fold's edge stays rolled while the lid shuts. The true bending stiffness of 0.5 mm skin flattens a 1 mm
+//! roll for the energy of about 8 % stretch over 10 mm. Skin: shear modulus 2.32 kPa (Weickenmeier
+//! et al. 2015, suction on the face, inverse FE), so E = 3 mu = 7 kPa; 0.5 mm thick (the eyelid's skin, the body's
+//! thinnest: MEASURED range 0.4 to 0.6). Each pose starts from the one before and is cached on its inputs.
+use serde_json::{json, Value};
+use std::{collections::HashMap, fs, path::PathBuf, time::Instant};
+mod lbfgs;
+use lbfgs::{lbfgs_capped, V3};
+
+const E_SKIN: f64 = 0.007; // MPa (3 x 2.32 kPa)
+const H_SKIN: f64 = 0.5; // mm
+const HINGE_SHAPE: f64 = 0.05; // a hinge needs both triangles at least this area over its edge squared (E)
+const STEP_CAP: f64 = 0.1; // (bend=hinge only) mm, the most a point moves in one L-BFGS step (E: a quarter of the mesh's 0.4 mm edge, so no triangle flips in one step)
+const CLEAR: f64 = 0.3; // mm off the ball (GUESSED)
+const SRC: &str = include_str!("lid_skin.rs");
+
+fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+fn norm(a: V3) -> f64 { (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt() }
+fn v3(v: &Value) -> V3 { let a = v.as_array().unwrap(); [a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()] }
+fn cross(a: V3, b: V3) -> V3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+/// the dihedral angle at edge x3 x4 between triangles (x1, x3, x4) and (x2, x4, x3)
+fn dihedral(x: &[V3], h: [usize; 4]) -> f64 {
+    let (x1, x2, x3, x4) = (x[h[0]], x[h[1]], x[h[2]], x[h[3]]); let e = sub(x4, x3);
+    let n1 = cross(sub(x1, x3), sub(x1, x4)); let n2 = cross(sub(x2, x4), sub(x2, x3));
+    (dot(cross(n1, n2), e) / norm(e).max(1e-12)).atan2(dot(n1, n2))
+}
+/// its gradient (Bridson, Marino and Fedkiw 2003; sign checked against finite differences): d theta / d x_i
+fn dihedral_grad(x: &[V3], h: [usize; 4]) -> [V3; 4] {
+    let (x1, x2, x3, x4) = (x[h[0]], x[h[1]], x[h[2]], x[h[3]]); let e = sub(x4, x3); let l = norm(e).max(1e-12);
+    let n1 = cross(sub(x1, x3), sub(x1, x4)); let n2 = cross(sub(x2, x4), sub(x2, x3)); let q1 = dot(n1, n1).max(1e-18); let q2 = dot(n2, n2).max(1e-18);
+    let a1 = [n1[0] / q1, n1[1] / q1, n1[2] / q1]; let a2 = [n2[0] / q2, n2[1] / q2, n2[2] / q2];
+    let sc = |a: V3, k: f64| [a[0] * k, a[1] * k, a[2] * k]; let ad = |a: V3, b: V3| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    let u1 = sc(a1, l); let u2 = sc(a2, l); let u3 = ad(sc(a1, dot(sub(x1, x4), e) / l), sc(a2, dot(sub(x2, x4), e) / l)); let u4 = ad(sc(a1, -dot(sub(x1, x3), e) / l), sc(a2, -dot(sub(x2, x3), e) / l));
+    [sc(u1, -1.0), sc(u2, -1.0), sc(u3, -1.0), sc(u4, -1.0)]
+}
+fn fnv(h: u64, b: &[u8]) -> u64 { let mut h = h; for x in b { h ^= *x as u64; h = h.wrapping_mul(0x100000001b3); } h }
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let js: Value = serde_json::from_str(&fs::read_to_string(&a[0]).unwrap()).unwrap();
+    let v0: Vec<V3> = js["V"].as_array().unwrap().iter().map(v3).collect(); let n = v0.len();
+    let f: Vec<[usize; 3]> = js["F"].as_array().unwrap().iter().map(|t| { let t = t.as_array().unwrap(); [t[0].as_u64().unwrap() as usize, t[1].as_u64().unwrap() as usize, t[2].as_u64().unwrap() as usize] }).collect();
+    let pinned: Vec<usize> = js["pinned"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
+    let fixed: Vec<usize> = js["fixed"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
+    let c = v3(&js["c"]); let r = js["r"].as_f64().unwrap();
+    // kind: 0 free, 1 pinned, 2 fixed
+    let mut kind = vec![0u8; n]; for &i in &pinned { kind[i] = 1; } for &i in &fixed { kind[i] = 2; }
+    let free: Vec<usize> = (0..n).filter(|&i| kind[i] == 0).collect(); let mut slot = vec![usize::MAX; n]; for (k, &i) in free.iter().enumerate() { slot[i] = k; }
+    // struts: edges (stretch) and the opposite corners of each edge's two triangles (bending)
+    let mut edges: HashMap<(usize, usize), Vec<(usize, usize, usize)>> = HashMap::new();
+    for t in &f { for k in 0..3 { let (p, q, o) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]); edges.entry((p.min(q), p.max(q))).or_default().push((p, q, o)); } }
+    let mut st: Vec<(usize, usize, f64, f64)> = vec![]; let ks = E_SKIN * H_SKIN; let dflex = E_SKIN * H_SKIN.powi(3) / 12.0;
+    let hinge_mode = a.iter().any(|s| s == "bend=hinge"); let mean_e: f64 = edges.keys().map(|&(p, q)| norm(sub(v0[p], v0[q]))).sum::<f64>() / edges.len() as f64; let kb = dflex / (mean_e * mean_e);
+    let hs: f64 = std::env::var("HINGE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);      // (diagnostics only: the hinges' stiffness times this)
+    let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
+    for (&(p, q), opp) in &edges {
+        if kind[p] != 0 && kind[q] != 0 && opp.iter().all(|e| kind[e.2] != 0) { continue; }
+        if !(kind[p] != 0 && kind[q] != 0) { st.push((p, q, norm(sub(v0[p], v0[q])), ks)); }
+        if opp.len() == 2 && !hinge_mode {      // (default: a strut across each pair of triangles, about 0.13 of the membrane's stiffness)
+            let (o1, o2) = (opp[0].2, opp[1].2); if !(kind[p] != 0 && kind[q] != 0) && !(kind[o1] != 0 && kind[o2] != 0) { st.push((o1, o2, norm(sub(v0[o1], v0[o2])), kb)); }
+        }
+        if opp.len() == 2 && hinge_mode {
+            let (a, b, o1) = opp[0]; let o2 = opp[1].2; let ids = [o1, o2, a, b];
+            let ar = |i: usize, j: usize, k: usize| 0.5 * norm(cross(sub(v0[j], v0[i]), sub(v0[k], v0[i])));
+            let el = norm(sub(v0[b], v0[a])); let (t1, t2) = (ar(o1, a, b), ar(o2, a, b)); let area = t1 + t2;
+            if t1.min(t2) < HINGE_SHAPE * el * el { continue; }      // (a sliver's dihedral is ill-defined: the fold's pocket flattened to a speck on the lower lid, rows 0.004 mm apart; there the membrane alone holds the skin)
+            hinges.push((ids, dihedral(&v0, ids), 0.5 * dflex * 3.0 * el * el / area * hs));
+        }
+    }
+    let kball = 1000.0 * ks; let floor: Vec<f64> = free.iter().map(|&i| (r + CLEAR).min(norm(sub(v0[i], c)))).collect();      // (no point is asked to sit further off the ball than it does in the open eye: the lining lies on it)
+    let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
+    fs::create_dir_all(&cache).unwrap();
+    let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
+    let mut x: Vec<V3> = v0.clone(); let mut out = vec![]; let mut times = vec![];
+    for (pi, pose) in poses.iter().enumerate() {
+        let tg: Vec<V3> = pose["pinned"].as_array().unwrap().iter().map(v3).collect(); for (k, &i) in pinned.iter().enumerate() { x[i] = tg[k]; }
+        key = fnv(key, &(pi as u64).to_le_bytes()); let fc = cache.join(format!("skin_{:016x}.bin", key)); let t0 = Instant::now();
+        let hit = if let Ok(b) = fs::read(&fc) { let y: Vec<f64> = b.chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect(); for (k, &i) in free.iter().enumerate() { x[i] = [y[3 * k], y[3 * k + 1], y[3 * k + 2]]; } true } else {
+            let mut z: Vec<V3> = free.iter().map(|&i| x[i]).collect(); let xs = x.clone();
+            let fg = |zz: &[V3], g: &mut [V3]| -> f64 {
+                for v in g.iter_mut() { *v = [0.0; 3]; }
+                let at = |i: usize| if slot[i] != usize::MAX { zz[slot[i]] } else { xs[i] }; let mut e = 0.0;
+                for &(p, q, l0, k) in &st {
+                    let d = sub(at(p), at(q)); let l = norm(d).max(1e-12); let fr = k * (l - l0) / l0; e += 0.5 * k * (l - l0) * (l - l0) / l0;
+                    for c3 in 0..3 { let gd = fr / l * d[c3]; if slot[p] != usize::MAX { g[slot[p]][c3] += gd; } if slot[q] != usize::MAX { g[slot[q]][c3] -= gd; } }
+                }
+                let xa: Vec<V3> = (0..n).map(|i| at(i)).collect();
+                for &(h, t0, kh) in &hinges {
+                    { let (x1, x2, x3, x4) = (xa[h[0]], xa[h[1]], xa[h[2]], xa[h[3]]); let l2 = dot(sub(x4, x3), sub(x4, x3)); let n1 = cross(sub(x1, x3), sub(x1, x4)); let n2 = cross(sub(x2, x4), sub(x2, x3));
+                      if dot(n1, n1).min(dot(n2, n2)) < 1e-4 * l2 * l2 { continue; } }      // (a triangle squeezed to a sliver by the plate's move: its dihedral is undefined, the membrane holds it)
+                    let mut d = dihedral(&xa, h) - t0; while d > std::f64::consts::PI { d -= 2.0 * std::f64::consts::PI; } while d < -std::f64::consts::PI { d += 2.0 * std::f64::consts::PI; }
+                    e += kh * d * d; let gr = dihedral_grad(&xa, h);
+                    for j in 0..4 { let s_ = slot[h[j]]; if s_ != usize::MAX { for c3 in 0..3 { g[s_][c3] += 2.0 * kh * d * gr[j][c3]; } } }
+                }
+                for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * d[c3] / l; } } }
+                e
+            };
+            let (fe_, it_) = lbfgs_capped(fg, &mut z, 20, 20000, if hinge_mode { STEP_CAP } else { f64::INFINITY }); eprintln!("  energy {:.6e} after {} iterations", fe_, it_);
+            for (k, &i) in free.iter().enumerate() { x[i] = z[k]; }
+            fs::write(&fc, z.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect::<Vec<u8>>()).unwrap(); false
+        };
+        let worst = st.iter().filter(|s| s.3 == ks).map(|&(p, q, l0, _)| norm(sub(x[p], x[q])) / l0 - 1.0).fold((0.0f64, 0.0f64), |m, s| (m.0.max(s), m.1.min(s)));
+        let inside = free.iter().enumerate().filter(|&(k, &i)| norm(sub(x[i], c)) < floor[k] - 0.05).count();
+        println!("pose {}: skin stretch up to {:+.0} %, squash to {:+.0} %; {} free points sunk over {} mm toward the ball; {:.2} s {}", pi, 100.0 * worst.0, 100.0 * worst.1, inside, CLEAR, t0.elapsed().as_secs_f64(), if hit { "(cached)" } else { "" });
+        times.push(t0.elapsed().as_secs_f64()); out.push(json!(x));
+    }
+    fs::write(&a[1], serde_json::to_string(&json!({"V": out})).unwrap()).unwrap(); println!("free {} pinned {} fixed {}; struts {}, hinges {}", free.len(), pinned.len(), fixed.len(), st.len(), hinges.len());
+}

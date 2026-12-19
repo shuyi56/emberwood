@@ -627,6 +627,16 @@ back off the old face's facets (0.5 mm of ripple from column to column); pin it 
 **Stages and cache.** Hollow first (about 3.2 s, cached beside OUT in `cache/`, 0 s when loaded), then the lids
 solved into it (about 1.4 s). `stage=1` writes the hollow alone.
 
+**The fold's pocket (`pocket=1`, EXPERIMENTAL, Python path only).** Without it the upper lid's skin stops at the visible
+show line, so a blink has no skin to unroll (the skin solve stretched 94 % at the 90th percentile at shut). With it the
+pretarsal skin runs on up the plate to the crease (`creaseUp` 9.5 mm above the margin: Putterman 9 to 11, Wolfort and
+Kashkouli 2017 8 to 10), turns back down as the fold's underside, rolls round the fold's edge at the show line
+(`lidShowUp`) and heads for the brow, where the moulded sheet takes over: 14.4 mm of hidden skin at mid-lid, scaled by the
+fold's taper and flattened onto the plate where it runs out (`POCKET_MIN`, `POCKET_FLAT`). Its rows are held where laid in
+the moulding, the crease carve is off, and `info.lid_tag` gains `pocket` (first row, count) and `crease` (row per
+column), which `blink_render.py --skin` uses to free the fold's skin from the plate. Her measurements (`eye_measured`)
+and the open eye's look are unchanged; `eye_seams` counts the crease turn and the roll as seams, by design.
+
 **Use it when.** The opening's outline or the lids' whole form must change. Not in the page yet: the page's skin
 paint and lashes are bound to the old points.
 
@@ -719,6 +729,120 @@ the one `eye_mould.py` builds the eye from, so the answer is an `eye_mould` key=
 Moves a solved face's lids from their outline to a new one (both `lid_seat.outline()`), with the tarsal plates held and
 a 10 mm fade. A preview only: a real shape change needs the full resolve (eye_mould onward), because the ridge and the
 rings round the eye depend on the lids (John, 2026-12-18).
+
+### The inner corner as a generative model: `face/eye_generative.mjs` (EXPERIMENTAL)
+
+A pure function for the browser and for node: parameters in, the eye's pieces and contact lines out, in mm about the
+eyeball's centre. No solver and no stages (a call is under a millisecond, so nothing is cached).
+
+    import { eye, DEFAULTS, toOBJ } from './eye_generative.mjs'
+    node tools/solvers/face/eye_generative.mjs [key=value ...] [--obj OUTDIR]
+
+- **What it holds**: the relations checked on the solved head (build T1): a lid tied at the corner is a tangent line
+  to the ball, of length sqrt(D^2 - r^2); all such lines make a cone of half angle asin(r / D); the corner's distance
+  can be derived from the puncta (6 and 6.5 mm) and a meniscus's reach (0.305 mm) with `derive=true`; the lacus is the
+  puncta's distance along the corner's axis.
+- **Returns**: the corner (point, D, tangent length, cone), each lid's line from the corner over its touch point and
+  apex to the outer corner with its gap to the ball, the puncta with their gaps, the lid edges, tear menisci and
+  caruncle as meshes, and the numbers.
+- **Checked against T1**: gaps at the puncta 0.59 and 0.45 mm (T1 0.61 and 0.40), tangent length 9.83, cone 50.9.
+- **Not derived**: past the touch point the lid line is the design's opening drawn as a curve on the ball. The corner
+  is a sharp V, so the caruncle's height (1.4 mm) is the V's room, not the rounded corner's 3.2 of the build.
+
+### A blink as a turn of the lid plates: `face/blink_turn.py` (EXPERIMENTAL)
+
+    node tools/solvers/face/eye_generative.mjs --blink 8 FRAMES.json      # blink by redrawing the edges (the model's own poses)
+    python3 tools/solvers/face/blink_turn.py FRAMES.json POSES.json [steps=8] [lowerRise=1.0]
+
+One stage, under a second, nothing cached. A plate on a ball moves without strain only by turning about the ball's
+centre; pinned at the outer corner, each lid's plate has one freedom, a turn about the line from the centre through
+that corner. The solver turns the upper plate until the edges meet at the middle and writes, per pose, what the soft
+inner part must do: its taut length against the tangent length, the bend where it joins the plate, the gaps at the
+puncta, and how badly the two rigid edges fit when shut. Read the poses with `gauges/face/blink_strain.py`.
+On build T1's eye: the plates stay unstrained, the upper soft part goes slack by up to 31 % (9.83 to 6.79 mm), the
+join bends 72 degrees and the shut edges misfit by 1.4 mm.
+`--slide [lams=...] [horner=1] [drop=1.0]` frees each plate to turn all three ways: the edge's middle is driven
+(the lower drops 1 mm as the upper reaches it, Doane 1980), and the rest costs lam * (outer end's travel)^2 + (soft
+part's change)^2. Both corners are still in a blink (lid speed zero at each canthus, Fatt and Weissman 1992), so lam
+is large: the upper lid then comes down 9.9 mm and 1.1 mm toward the nose (down and medial, Evinger 1984) and its soft
+part shortens 31 %, the work of Horner's muscle. A pure slide (lam 0) moves the outer corner 7.5 mm and fails.
+`horner=1` shortens the lower soft part by the same share (one muscle round both canaliculi): the lower lid then
+slides 2.0 mm toward the nose, as Doane saw, but its outer end gives 2.2 mm, so the short lower plate must flex there.
+
+### The elastic blink, in Rust: `face/blink_rs` (EXPERIMENTAL)
+
+    cargo build --release --manifest-path tools/solvers/face/blink_rs/Cargo.toml
+    tools/solvers/face/blink_rs/target/release/blink_elastic TURN.json OUT.json [steps=8] [drop=1.0] [quick=1] [cache=DIR]
+    python3 tools/gauges/face/blink_strain.py OUT.json OUT.png
+
+The lids' tarsal plates as spring shells (stretch, shear and bending struts; E 1.73 MPa, Flinders; 1 mm thick) sliding
+on the ball, the outer end on the lateral canthal tendon (a spring), the inner end on a tension-only soft band, the
+upper margin's middle drawn down to the lower's and the margins sealed at shut, each lower station on the upper margin
+straight across it. TURN.json is `blink_turn.py`'s poses: its open pose is the rest shape. Writes poses in the same
+shape, so `blink_strain.py` gauges them. Stages: one per pose, cached; quick=1 solves open, half and shut. Rust takes
+7 s for 9 poses (the Python reference, `face/blink_elastic.py`, 40 s); the two agree to 0.0001 mm. Finding: no strain
+until 88 % shut, then 35 % of the upper plate and 22 % of the lower over 3 % at the seal (stretch up to 21 %, past the
+tarsus's 15.8 % extensibility), because one point drives the closure and the outer half is still 1.7 mm open at 88 %.
+
+`rest=1 [wopen=1]` first solves the plates' unloaded shape: the open eye is held by the levator (a third nerve palsy
+drops the lid fully, StatPearls), so it is a loaded pose, not the rest. Unknowns: the rest shape R on the ball and the
+shut pose S; minimised: the plates' energy in the measured open eye against R (weight wopen) plus in S against R, with
+the shut constraints on S and each margin segment's rest length no longer than in either pose (a healthy lid is held to
+the globe by horizontal tension: pinch test under 6 mm, snap-back under 2 s, EyeWiki). Writes OUT.json.rest.json and
+runs the blink against it; gauge with `blink_strain.py ... --rest OUT.json.rest.json`. Found: plate share over 3 %,
+upper / lower, is 12.5 / 13.3 % in the open eye and 9.5 / 12.7 % at shut (against the open eye as rest: 0 and 35 / 22 %).
+With rest=1 the blink is driven by the muscles: at the open pose the levator holds the front of the tarsus's lower
+part and its top border, and the lower lid's retractors its bottom border ("inferiorly on the anterior surface of the
+upper tarsal plate", Mueller's muscle on its top, StatPearls); they let go once the blink starts (Evinger 1991). The
+orbicularis pulls each upper margin station softly toward the lower lid's line, the outer end leading by `lead` (0.2,
+INFERRED; lids close lateral to medial, Doane 1980), and the middle's height sets the pace. Each pose starts from the
+one before. Result (Warden T1): open 2 % / 0 % of the plates over 3 %, shut 18 % / 2 %, at most 34 % mid-blink; the
+largest stretch anywhere 10 % (the tarsus extends 15.8 %); the lids stay on the ball within 0.002 mm, the outer
+corner moves at most 0.37 mm, the seal closes to 0.004 mm. The lower margin sits at zero tension, not positive.
+
+### The lid's skin in a blink, in Rust: `face/blink_rs` `lid_skin` (EXPERIMENTAL)
+
+    python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json [--lashes LASHES.npz] --skin [--full]
+
+The face's mesh round the eye as an elastic membrane (shear modulus 2.32 kPa, Weickenmeier et al. 2015, so E 7 kPa;
+0.5 mm thick): skin within 3 mm of a tarsal plate is held to it, skin 9 mm past the plates or 21 mm from the ball's
+centre is held still, the rest is solved per pose (L-BFGS, cached), never nearer the ball than in the open eye. About
+15 s a pose, 8,000 points. Finding on the Warden: from the top of the upper plate to the fixed skin above is 9.9 mm open
+and 19.3 mm shut, so the skin must stretch to twice its length (up to 397 % on single edges): her lid has no spare
+skin. A real upper lid keeps that skin folded above a crease 8 to 11 mm over the margin; hers has its crease at 3 mm and
+a taut sheet from there to the brow. The fix is in the Face Creator's lid, not in the solver (rejection 786).
+
+With the folded lid (`eye_region.py pocket=1`, 2026-12-19) only the pretarsal skin up to the crease is held to the plate
+and the fold's underside and roll are free: at shut the 90th percentile stretch of the free skin fell from 94 % to 11 %
+(edges over 50 %: 14.6 % to 0.6 %; the remaining peaks of 300 % sit on single edges where the pin boundary is jagged).
+About 32 s a pose with 13,500 points. Still wrong (rejection 787): the fold's edge stays rolled while the lid shuts,
+because the bending is a strut across each pair of triangles at about 0.13 of the membrane's stiffness, which holds a 1 mm
+curl like a hoop. `bend=hinge` (EXPERIMENTAL) puts in the discrete-shell bending of real 0.5 mm skin (Grinspun 2003,
+D = E h^3 / 12; gradient from Bridson 2003, checked against finite differences) with a 0.1 mm step cap, but its L-BFGS
+stalls after about 100 steps from the second pose, so it is off by default.
+
+### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
+
+    python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]
+
+A root field on the lid margin's front edge (no lashes medial of the punctum, a ramp past it and to the outer corner,
+lashes in depth across the anterior lamella), each lash a circular-arc rod leaving the margin straight out of the eye,
+lifted away from the opening and curled, fanned toward the temple, with per-lash variation, lifted further where it
+would come within 0.3 mm of the eye. Counts and lengths are measured (upper 140, 8 mm at the middle; lower 78, 5.5 mm);
+lift, curl, fan and the ramps are GUESSED (Na et al. 2006 found lift and curl larger in Caucasian women but give no
+value). Stages cached (scene, grow, one clay render per view); quick mode draws the front and the 3/4 (8 s, then
+instant). Writes lashes.npz and lashes.json with every setting's tag. Gauge: `gauges/face/lash_gauge.py`.
+
+`curled=1` grows the lash artists' curled set as a function of the eye's shape (`eye_map`): roundness (fissure height
+over width), set (intercanthal distance over width) and tilt move the longest lash (INFERRED shifts from the guides'
+words), the guides' length map (0.60, 0.80, 1, 0.84, 0.76 of the peak at the inner corner, inner iris edge, peak, outer
+iris edge, outer corner) sets each length, and each curl is solved so the tip points `tipAim` degrees up, in the J to L
+range (15 to 90 degrees). Every lash, natural or curled, then takes the nearest pose (less curl, or the lift moved) that
+clears the eyeball by `clear` and the skin's real surface (signed distance to its triangles, past `rootZone` from the
+root) by `skinClear`. The scene keeps only points that a face uses: the geo file also holds 5,821 faceless points, a
+sheet 3 to 9 mm in front of the lash line, that once read as skin. On the Warden's T1 eye the skin above a 3 mm crease
+runs forward to a brow 10 mm ahead and is the ceiling: 88 of 140 natural upper lashes went through it before the
+surface test, 0 after; grow takes about 40 s.
 
 ## Faces: the traced eye
 

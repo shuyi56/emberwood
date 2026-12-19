@@ -69,6 +69,12 @@ GAZE_DIST = 866.0      # mm: the viewer the eyes meet, the Face Creator's front 
 GAZE_PAINT_UP = 5.2      # degrees: the creator paints the pupil 0.96 mm above the cornea's apex (22 px of an iris 133.5 px = 5.85 mm in radius, rendered along the eye's axis), so the ball turns down by that to bring the pupil onto the gaze
 EYE_AHEAD = 1.7      # mm the eyeball comes forward on this head (E, a fit): fitted on the lower rim, where the lid meets the cheek. Her skin along the lower rim (195 to 345 degrees round the eye) stands a median 1.3 mm behind bone (CT rim, Kim 2017) plus tissue along the skin's normal (De Greef 2006) when the eye is 3.0 mm ahead, so 3.0 - 1.3. The earlier 3.0 was the median over nose root, glabella, brow and three rim points (4.4, 4.3, 1.6, 6.1, 1.4, 0.5 mm); at 3.0 the lower lid stood 2 mm proud at the inner corner and the cheek's fat pads had to shed the extra (face_solve, 2026-12-15)
 BROW_UP = 20.5       # mm, the brow's most forward point above the pupil's centre (E): its lower border at 15.8 (lid to brow 11.8 + MRD1 4.0, van den Bosch 1999; the CT rim's edge is at 15.8 too) plus half a 9.5 mm brow. On this head it stood at 16.5 to 17, on the rim's edge
+CREASE_UP = 9.5      # mm, the upper lid's crease above the margin: 9 to 11 (Putterman), 8 to 10 (Wolfort; Kashkouli 2017), the overlap's middle (pocket=1)
+POCKET_GAP = 0.2     # mm (E): the gap left between the fold's underside and the pretarsal skin it lies on (they touch; the gap keeps the two surfaces apart in the render)
+POCKET_ROWS = 32     # rows the pocket adds (E: about 0.45 mm apart over the pocket's 14 mm of skin, so the 1 mm roll gets five)
+POCKET_MIN = 0.02      # the least pocket, as a share of the full one (E): where the fold runs out (the lower lid, the corners) its rows still need a length, or their quads are flat
+POCKET_FLAT = 0.25     # the fold's share (of its full standoff) under which the pocket is flattened onto the plate, fully at POCKET_MIN (E)
+POCKET_ROLL = 0.75 * np.pi      # radians the fold's edge rolls before the sheet heads for the brow (E: the old fold's cap, eye_region's ae, 0.75 pi)
 FOLD_PAST_RIM = 2.0  # mm (E): the fold's edge stands no further forward than this ahead of the rim's skin. The fold is skin hung from the rim; toward the ear the rim falls back and the fold thins out with it
 HOLLOW_IN = 6.0      # mm from the pupil's axis where the hollow's sheet starts, on the eyeball under closed-lid skin (inside the opening, so it is cut away by the lids)
 CREASE_SOFT = 2.5    # mm (E) over which the lid skin leaves the hollow's surface to dip into the crease
@@ -217,7 +223,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
                      lining=({k_[7:]: I[k_] for k_ in I if k_.startswith('lining_')} | dict(sections=R['sections'])) if R['sheet_rows'] else None)
         if R['car'] is not None: print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (R['car']['span'], R['car']['gap'], 2 * R['car']['ax'][0], 2 * R['car']['ax'][1], R['car']['ax'][2]))
         ex = dict(shell=shell, nose_bone_back=I['nose_bone_back'], lift=I['brow_lifted'], rim_move={q_: I['rim_move_' + q_] for q_ in ('ear', 'up', 'nose', 'down')}, lean=np.radians(I['brow_lean_deg']),
-                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, th_=None, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0))
+                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, th_=None, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0), pocket=R.get('pocket'))
         return _finish(V, F, d, side, pr, c, r, er, ez, C, R['rhoE'] + R['Wb'], R['G'], R['nR'], R['car'], None, trimesh.Trimesh(V, F, process=False), ex)
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
@@ -324,8 +330,36 @@ def build(geo, side, pr, mesh='nt', cache=None):
         pap = pr.get('papillaH', PAPILLA_H) * np.exp(-((arc - LAC_LEN) / PAPILLA_R) ** 2)
         rows = [(a_ * (1 - lac) + ar * lac, np.maximum(h_ * (1 - lac) + hr * lac, FILM) + pap * np.exp(-(k_ / 2.0) ** 2)) for k_, ((a_, h_), (ar, hr)) in enumerate(zip(rows, rnd))]
         a0 = LIP * (1 - lac) + Rm * lac; A1 = np.maximum(A1, a0 + 0.2)
-    for k in np.linspace(0, 1, 9)[1:]:
-        a = a0 + (A1 - a0) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
+    pocket = None
+    if pr.get('pocket', 0) > 0:
+        # EXPERIMENTAL (pocket=1). The upper lid's skin folded as it is: the pretarsal skin runs on up the tarsal plate to
+        # the crease, where the levator's fibres reach it, then turns back down as the fold's underside, rolls round the
+        # fold's edge at the tarsal show and runs up again as the fold's front. Built before as a crease at the show line,
+        # the lid had no skin to unroll: shut, the plate's top was 19.3 mm from the rim against 9.9 open (rejection 786).
+        # The crease sits creaseUp above the margin: 9 to 11 mm (Putterman), 8 to 10 (Wolfort; Kashkouli 2017), so 9.5;
+        # the fold's edge stays at her show (lidShowUp 3.71; tarsal show 3.9 mm, Evans 2021). The pocket's depth follows
+        # the fold's own taper round the ring (rf / foldThick: 0 on the lower lid and at the corners)
+        for k in np.linspace(0, 1, 9)[1:]:      # (the platform, as before)
+            a = a0 + (A1 - a0) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
+        wq = np.maximum(np.clip(rf / max(pr['foldThick'], 1e-6), 0.0, 1.0), POCKET_MIN); top = a0 + pr.get('creaseUp', CREASE_UP); pk = np.maximum(top - A1, 0.0) * wq
+        rp = np.minimum(1.0, 0.5 * pr['foldThick'] * wq); gp = POCKET_GAP * np.minimum(1.0, 4 * wq)      # (the roll as the fold's edge, about 1 mm in radius as before; all of it shrinks with the fold toward the corners and is a speck on the lower lid)
+        seg = []; u = np.linspace(0, 1, 40)[:, None]
+        seg.append((A1 + pk * u, tL + 0 * u * rho0))      # (the pretarsal skin on up to the crease)
+        q = np.linspace(0, np.pi, 8)[:, None]; seg.append((A1 + pk + 0.5 * gp * np.sin(q), tL + 0.5 * gp * (1 - np.cos(q))))      # (the turn at the crease)
+        seg.append((A1 + pk - (pk - rp) * u, tL + gp + 0 * u * rho0))      # (the fold's underside, back down)
+        q = np.linspace(0, POCKET_ROLL, 24)[:, None]; seg.append((A1 + rp - rp * np.sin(q), tL + gp + rp - rp * np.cos(q)))      # (the roll: its lowest point at the show line; it ends heading out and up, toward the brow, where the moulded sheet takes over as the fold's front. Laid on up the ball parallel to the plate, the front ran back under the rim, away from the brow)
+        Ad = np.concatenate([np.broadcast_to(s_[0], (len(s_[0]), NTH)) for s_ in seg], 0); Hd = np.concatenate([np.broadcast_to(s_[1], (len(s_[1]), NTH)) for s_ in seg], 0)
+        sd = np.r_[np.zeros((1, NTH)), np.cumsum(np.hypot(np.diff(Ad, axis=0), np.diff(Hd, axis=0)), 0)]; bq = sm(POCKET_MIN, POCKET_FLAT, np.clip(rf / max(pr['foldThick'], 1e-6), 0.0, 1.0))
+        pocket = np.zeros((len(rows) + POCKET_ROWS, NTH), bool); pk_r0 = len(rows); a_hi = np.full(NTH, -1e9); pk_crease = np.zeros(NTH, int)
+        for k in range(1, POCKET_ROWS + 1):      # (the pocket's rows by arc length; all of them held where laid in the moulding: a pocket's rows packed into a speck on the lower lid and left free kinked the sheet there)
+            t_ = sd[-1] * k / POCKET_ROWS; a_ = np.array([np.interp(t_[j], sd[:, j], Ad[:, j]) for j in range(NTH)]); h_ = np.array([np.interp(t_[j], sd[:, j], Hd[:, j]) for j in range(NTH)])
+            up_ = a_ > a_hi; pk_crease[up_] = len(rows); a_hi = np.maximum(a_hi, a_)      # (the crease: the pocket's row furthest up the lid, column by column)
+            fa = A1 + pk * k / POCKET_ROWS; a_ = fa + (a_ - fa) * bq; h_ = tL + (h_ - tL) * bq      # (where the fold runs out the pocket flattens onto the plate: a turn and roll shrunk to a speck is still a 180 degree fold in the mesh)
+            pocket[len(rows)] = True; rows.append((a_, h_))
+        print('fold pocket: crease %.1f mm up the lid, pocket %.2f mm deep at most, %.1f mm of skin from the show line round the pocket to the fold edge' % (float(np.median(top)), float(pk.max()), float(sd[-1].max())))
+    else:
+        for k in np.linspace(0, 1, 9)[1:]:
+            a = a0 + (A1 - a0) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
     # the region's edge on the face: straight in from the front
     head = trimesh.Trimesh(V, F, process=False)
 
@@ -473,10 +507,11 @@ def build(geo, side, pr, mesh='nt', cache=None):
             car = dict(c=(c + uc * e_ + 0.5 * (wu_ + wl_) * v_ + zc[ie] * ez).tolist(), e=e_.tolist(), v=v_.tolist(), ax=[float(ax_a), float(ax_b), float(ax_h)], span=span, gap=float(wu_ - wl_))
             print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (span, wu_ - wl_, 2 * ax_a, 2 * ax_b, ax_h))
             G0 = np.concatenate([sleeve(G0[0], swell=False), G0], 0); KrM = Kr + SLEEVE_ROWS
+            if pocket is not None: pocket = np.concatenate([np.zeros((SLEEVE_ROWS, NTH), bool), pocket], 0)
             soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=(None if pr.get('carBody', 0) > 0 else car), tuck=SLEEVE_TUCK)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
         G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, bump_v=bump_v, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + np.minimum(zc, zc[int(np.argmin(angdist(C['th'], C['a_en'])))]) + tL,
-                                      LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
+                                      LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache, pocket=pocket))
     else:
         key = hashlib.sha1(json.dumps([open(geo, 'rb').read().__len__(), hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if k in EH.PARAMS or k in ('eyeAhead', 'lidThick', 'drape', 'bendLen')}, [hashlib.sha1(open(f_, 'rb').read()).hexdigest() for f_ in (__file__, EH.__file__, lid_shell.__file__)]], sort_keys=True).encode()).hexdigest()[:16]
         cf = os.path.join(cache, 'hollow_%s.npz' % key) if cache else None; t0 = time.time()
@@ -513,7 +548,8 @@ def build(geo, side, pr, mesh='nt', cache=None):
         G, shell = lid_shell.relax_soft(G, fixed, springsB, hinge=Kr, tension=tens, iters=240 if drape else 60, damp=0.35 if drape else 0.7); shell['seconds'] = round(time.time() - t0, 2); shell = dict(hollow=hol_info, eye=shell)
     if pr.get('stage', 2) < 2 and not pr.get('mould', 0): G = HA; nR = len(G)      # (stage=1 writes the hollow alone, under closed-lid skin, to look at)
     return _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, locals().get('car'), sleeve, head,
-                   dict(shell=shell, nose_bone_back=nose_bone_back, lift=lift, rim_move=rim_move, lean=lean, rb=rb, brow_now=brow_now, back=back, bump=bump, zc=zc))
+                   dict(shell=shell, nose_bone_back=nose_bone_back, lift=lift, rim_move=rim_move, lean=lean, rb=rb, brow_now=brow_now, back=back, bump=bump, zc=zc,
+                        pocket=(dict(r0=pk_r0, n=POCKET_ROWS, crease=pk_crease.tolist()) if pocket is not None else None)))
 
 
 def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, ex):
@@ -651,6 +687,7 @@ def _finish(V, F, d, side, pr, c, r, er, ez, C, rOut, G, nR, car, sleeve, head, 
     if pr.get('stage', 2) >= 2 or pr.get('mould', 0) > 0:
         w0_ = (ex.get('sheet_rows') or SLEEVE_ROWS) if sleeve_on else 0
         lid_tag = dict(i0=int(len(V)), nth=int(NTH), wet=int(w0_), lash=int(w0_ + 5), en=int(np.argmin(angdist(C['th'], C['a_en']))), ex=int(np.argmin(angdist(C['th'], C['a_ex']))), side=int(side))
+        if ex.get('pocket'): lid_tag['pocket'] = [int(w0_ + ex['pocket']['r0']), int(ex['pocket']['n'])]; lid_tag['crease'] = [int(w0_ + k_) for k_ in ex['pocket']['crease']]      # (pocket=1: the fold's pocket rows, and the crease's row in each column: skin up to it is pretarsal, held to the tarsus; past it, the fold's own skin)
     info = dict(corner_parts=(list((d.get('info') or {}).get('corner_parts') or []) + ([corner_part] if corner_part else [])), shell=shell, lid_tag=(list((d.get('info') or {}).get('lid_tag') or []) + ([lid_tag] if lid_tag else [])), conj_tag=(list((d.get('info') or {}).get('conj_tag') or []) + ([tag] if tag else [])), nose_bone_back=nose_bone_back, brow_lifted=float(lift), rim_skin_moved=rim_move, brow_lean_deg=float(np.degrees(lean)), brow_height=rb, eye_ahead=float(pr.get('eyeAhead', EYE_AHEAD)), brow_before=brow_now, brow_moved_back=float(back), side=int(side), c=c.tolist(), r=float(r), rows=nR, cols=NTH, cut_faces=int(cut.sum()), loop=int(nl), new_points=int(len(pv)),
                 en=[float(-pr['enIn']), float(-pr['enDown'])], ex=[float(pr['openW'] - pr['enIn']), float(pr['exUp'] - pr['enDown'])])
     return allv, allf, info, d
