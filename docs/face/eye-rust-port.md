@@ -153,3 +153,16 @@ so rest lengths along and across the columns both carry slack and the fold creas
 inward. Numbers (abduction / primary / adduction): fold height 0.40 / 0.68 / 0.65 mm, pocket 0.41 / 0.50 / 1.38 mm,
 least concave radius 0.03 to 0.05 mm (rule 0.3, not met), not converged at 3000 iterations (last move 0.013 to 0.017).
 Sheet: `eye-colour-2d-fold.png`.
+
+Rounds 8 to 10 (John: "why is this not smooth", "what are these remaining stretches and tears"). Measured the stretch
+of every connection against the laid sheet. The worst tear (a 0.45 mm edge pulled to 3.8 mm, 8.7x) was there with no
+slack at all: the sheet over the caruncle was pushed out radially from the mass's centre, throwing neighbours apart.
+It is now draped (each point lifted along the floor's normal to the mass's top, a graph over the floor): worst
+stretch 8.7x -> 1.9x, tightest crease in abduction 0.03 -> 0.19 mm. The fold is now one crescent (`liningSeed=3`):
+the run on the ball from where the sheet meets it folds by one rule with the pocket smoothed round the ring, so its
+free border is one curve from the upper fornix to the lower (Entokey "Conjunctiva": "more or less vertical", concave
+border lateral, 2 mm cul-de-sac in adduction; IMAIOS: joins the fornices). The plica bends as 0.57 mm thick (E, top of
+Howlett's range; no plica measurement found). The ball's turn loads only the plica's window (PLICA_HALF); elsewhere
+the fornices take it. Numbers (abduction / primary / adduction): worst row stretch 1.86 / 1.86 / 2.27, tightest crease
+0.19 / 0.11 / 0.10 mm, pocket 0.29 / 0.31 / 0.37 mm (seeded 1.39 in adduction; the solve flattens most of it: open).
+Sheet: `fold-drape-crescent.png`.

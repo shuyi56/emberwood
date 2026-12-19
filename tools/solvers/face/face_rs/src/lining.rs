@@ -60,6 +60,13 @@ pub const W_ADH: f64 = 1.0;
 // same centre; its top and bottom run under the lids' margins where the lacus is lower than 5 mm. `liningCarOvoid`.
 pub const CAR_HIGH: f64 = 5.0;
 pub const CAR_BROAD: f64 = 3.0;
+// The plica is one fold, not one per column: "a semilunar fold of conjunctiva that lies lateral and slightly posterior
+// to the caruncle", "more or less vertical", its free border concave and lateral, a cul-de-sac about 2 mm deep in
+// adduction and practically none in abduction (Entokey, "Conjunctiva", after Duane's), joining the upper and lower
+// fornices (IMAIOS e-Anatomy). Its stroma holds fat and smooth muscle in loose connective tissue (ibid.), so it is
+// thicker than the bulbar sheet: PLICA_T = 0.57 mm, the top of the conjunctiva-with-Tenon's range (Howlett 2014),
+// as no measurement of the plica's own thickness was found (E). Used for its bending only; the leaves' gap stays SELF_GAP.
+pub const PLICA_T: f64 = 0.57;
 pub const SEAT_TOL: f64 = 0.02; // mm: a laid point this close to the caruncle or the lacus's floor lies on it
 pub const LINING_RAMP: usize = 600; // iterations over which the slack is let in (continuation: the buckle is chosen while the slack is small)
 pub const CAND_EVERY: usize = 10; // self-contact candidates rebuilt this often (iterations)
@@ -155,7 +162,10 @@ pub fn solve(inp: &LiningInput) -> Lining {
             let qc = sub(x0[q], cr.c);
             let sv = [dot(qc, cr.e) / cr.ax[0], dot(qc, cr.v) / cr.ax[1], qc[2] / cr.ax[2]];
             let sn = norm(sv);
-            if sn < 1.0 && sn > 1e-9 { x0[q] = add(cr.c, mul(qc, 1.0 / sn)); on_car += 1; }
+            // drape, not project: a laid point inside the mass rises along the floor's normal (+z) to the mass's top,
+            // z = zc + h sqrt(1 - (e/a)^2 - (v/b)^2), a graph over the floor, so neighbours stay neighbours. (A radial
+            // projection from the centre threw points near it far apart: row edges of 0.45 mm torn to 3.8 mm.)
+            if sn < 1.0 { let fp = 1.0 - sv[0] * sv[0] - sv[1] * sv[1]; if fp > 0.0 { x0[q][2] = cr.c[2] + cr.ax[2] * fp.sqrt(); on_car += 1; } }
             if sn < 1.0 + SEAT_TOL / cr.ax[0].min(cr.ax[1]).min(cr.ax[2]) { seated[q] = true; }
         }
         if x0[q][2] - inp.zlacus[q % nt] < SEAT_TOL { seated[q] = true; }
@@ -166,7 +176,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut slack = vec![0.0; nt];
     let mut extra_col = vec![0.0; (nl - 1) * nt];
     let mut tied = vec![false; n];
-    let seed_mode = g(pr, "liningSeed", 2.0) as i64;      // 0 none, 1 blister (the first clamped buckling mode), 2 folded over (the plica)
+    let seed_mode = g(pr, "liningSeed", 3.0) as i64;      // 0 none, 1 blister (the first clamped buckling mode), 2 folded over per column, 3 one crescent (the plica)
     let seed = seed_mode > 0;
     let mut runs = vec![(0usize, 0usize); nt];
     let mut xs = x0.clone();
@@ -186,7 +196,11 @@ pub fn solve(inp: &LiningInput) -> Lining {
         let l = k as f64 / (nl - 1) as f64 * lend[i];
         let fe = off[i] + crate::eye::k::MENISCUS + crate::eye::k::PLICA_W;
         let w = if seated[q] || k == 0 { 0.0 } else { sm(off[i], fe, l) };
-        let a = side * (abd * w).to_radians();
+        // only the corner's sheet is carried taut against the turn: elsewhere the turn's reserve is the upper and lower
+        // fornices, outside this sheet ("the fornices ... permit free movement of the globe", Duane's vol. 2 ch. 2), so
+        // the plica's window (PLICA_HALF either side of the corner) weights it, and the crescent's horns run out into them
+        let pl = (-(angd(inp.cols.th[i], inp.cols.a_en) / crate::eye::k::PLICA_HALF).powi(2)).exp();
+        let a = side * (abd * w * pl).to_radians();
         let d = sub(x0[q], c);
         add(c, [d[0] * a.cos() + d[2] * a.sin(), d[1], -d[0] * a.sin() + d[2] * a.cos()])
     }).collect();
@@ -239,7 +253,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 }
                 runs[i] = (kb, ke - kb);
             }
-        } else if seed && m >= 3 && slack[i] > 1e-6 {
+        } else if seed_mode == 1 && m >= 3 && slack[i] > 1e-6 {
             let mut sarc = vec![0.0; m + 1];
             for j in 0..m { sarc[j + 1] = sarc[j] + norm(sub(x0[id(k0 + j + 1, i)], x0[id(k0 + j, i)])); }
             let lf = sarc[m];
@@ -266,8 +280,9 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let rest_row: Vec<f64> = (0..n).map(|q| { let (k, i) = (q / nt, q % nt); let xx = if rot_rest { &xr } else { &x0 }; norm(sub(xx[id(k, i + 1)], xx[id(k, i)])) }).collect();
     let hcol: Vec<f64> = (0..nt).map(|i| lend[i] / (nl - 1) as f64).collect();
     let tk = g(pr, "liningGap", SELF_GAP);
-    let wb: Vec<f64> = (0..nt).map(|i| W_STRETCH * tk * tk / (12.0 * (1.0 - NU * NU) * hcol[i] * hcol[i])).collect();
-    let wb_row: Vec<f64> = (0..n).map(|q| { let h = rest_row[q].max(1e-6); W_STRETCH * tk * tk / (12.0 * (1.0 - NU * NU) * h * h) }).collect();
+    let tpl: Vec<f64> = (0..nt).map(|i| { let pl = (-(angd(inp.cols.th[i], inp.cols.a_en) / crate::eye::k::PLICA_HALF).powi(2)).exp(); tk + (PLICA_T - tk) * pl }).collect();
+    let wb: Vec<f64> = (0..nt).map(|i| W_STRETCH * tpl[i] * tpl[i] / (12.0 * (1.0 - NU * NU) * hcol[i] * hcol[i])).collect();
+    let wb_row: Vec<f64> = (0..n).map(|q| { let h = rest_row[q].max(1e-6); let t = tpl[q % nt]; W_STRETCH * t * t / (12.0 * (1.0 - NU * NU) * h * h) }).collect();
     // the constraints, each a small stencil: (points, coefficients); weights below
     struct Con { p: Vec<usize>, a: Vec<f64>, w: f64 }
     let mut cons: Vec<Con> = vec![];
@@ -312,6 +327,38 @@ pub fn solve(inp: &LiningInput) -> Lining {
             let (k0, m) = runs[i];
             for k in 0..nl - 1 { extra_col[k * nt + i] = 0.0; }
             if m >= 3 { for k in k0..k0 + m { extra_col[k * nt + i] = norm(sub(xs[id(k + 1, i)], xs[id(k, i)])) - rest_col[k * nt + i]; } }
+        }
+    }
+    if seed_mode == 3 {
+        // one crescent: every column's run on the ball, measured from where the sheet meets the ball (t = l - off, a
+        // continuous field), folds by the same rule, with the pocket p smoothed round the ring, so the free border is
+        // one curve from the upper fornix to the lower and neighbouring columns stay on the same leaf. The leaves' turns
+        // are rounded over one leaf gap.
+        let lb = crate::eye::k::MENISCUS + crate::eye::k::PLICA_W;
+        let pp = crate::eye::ring_smooth(&slack, 6.0);
+        let gg = g(pr, "liningGap", SELF_GAP);
+        let st = |a: f64, b: f64, v: f64| { let u = ((v - a) / (b - a)).clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) };
+        for i in 0..nt {
+            let p = (0.5 * pp[i]).min(0.9 * lb);
+            if p < 0.05 { continue; }
+            let at = |l: f64| -> V3 {
+                let u = (l / lend[i] * (nl - 1) as f64).clamp(0.0, (nl - 1) as f64);
+                let k = (u.floor() as usize).min(nl - 2);
+                let f = u - k as f64;
+                add(mul(x0[id(k, i)], 1.0 - f), mul(x0[id(k + 1, i)], f))
+            };
+            for k in 1..nl - 1 {
+                let q = id(k, i);
+                if seated[q] { continue; }
+                let t = k as f64 / (nl - 1) as f64 * lend[i] - off[i];
+                if t <= 0.0 || t >= lb { continue; }
+                let sg = t * (lb + 2.0 * p) / lb;
+                let tt = if sg < p { sg } else if sg < 2.0 * p { 2.0 * p - sg } else { sg - 2.0 * p };
+                let h = gg * (2.0 - st(p - gg, p + gg, sg) - st(2.0 * p - gg, 2.0 * p + gg, sg)) * st(0.0, 0.3, sg);
+                let pt = at(off[i] + tt);
+                let d = sub(pt, c);
+                xs[q] = add(pt, mul(d, h / norm(d)));
+            }
         }
     }
     let mut x = xs.clone();
@@ -392,7 +439,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
                         let qc = sub(p, cr.c);
                         let s = [dot(qc, cr.e) / cr.ax[0], dot(qc, cr.v) / cr.ax[1], qc[2] / cr.ax[2]];
                         let sn = norm(s);
-                        if sn < 1.0 && sn > 1e-9 { p = add(cr.c, mul(qc, 1.0 / sn)); }
+                        if sn < 1.0 { let fp = 1.0 - s[0] * s[0] - s[1] * s[1]; if fp > 0.0 && qc[2] > -cr.ax[2] * fp.sqrt() { p[2] = cr.c[2] + cr.ax[2] * fp.sqrt(); } else if sn > 1e-9 { p = add(cr.c, mul(qc, 1.0 / sn)); } }
                     }
                     // the lacus's floor
                     let zl = inp.zlacus[q % nt];
