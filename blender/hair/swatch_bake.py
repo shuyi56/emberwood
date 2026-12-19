@@ -21,7 +21,7 @@ direction's longitudinal angle theta (sin theta = its component along the fibre)
 the swatch (a strand shader reads a lock's average, not one fibre's highlight).
 
 GRID: sigma_a 12 values (0, then 0.02 to 8 per mm, about log-spaced: bleached white to black hair; Blender's eumelanin
-1.0 is about 0.5/0.8/1.7), light theta -60..60 by 20 and phi 0/40/80, view theta -60..60 by 20 at phi 0. A held-out
+1.0 is about 0.5/0.8/1.7), light theta -60..60 by 10 and phi 0..80 by 20, view theta -60..60 by 10 at phi 0. A held-out
 set (the curly blonde's own colours, off-grid angles) is rendered for the error check.
 Writes DIR/swatch_table.npz and DIR/swatch_test.npz, and DIR/swatch_sheet.png. Cached: a render whose settings are
 already in DIR/cache.npz is not repeated.
@@ -38,8 +38,8 @@ opt = lambda k, d=None: argv[argv.index(k) + 1] if k in argv else d  # noqa: E73
 OUT = argv[len(argv) - 1 - argv[::-1].index('--out') + 1] if '--out' in argv else 'swatch'
 SAMPLES, SIZE, NF = int(opt('--samples', 64)), int(opt('--size', 32)), int(opt('--fibres', 2000))
 SIGMA = [0.0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.6, 1.0, 1.6, 2.6, 4.2, 8.0]
-TH = [-60, -40, -20, 0, 20, 40, 60]
-PHI_L = [0, 40, 80]
+TH = list(range(-60, 61, 10))      # 10 deg: at 20 deg the held-out error was angle interpolation (#577: 25% p90 at phi 60)
+PHI_L = [0, 20, 40, 60, 80]
 ROUGH, RADIAL, IOR = 0.28, 0.35, 1.55
 M = 0.001                                   # metres per mm
 
@@ -58,7 +58,7 @@ def srgb_lin(h):
 
 # held out: the curly blonde's colours (hair_blonde swatches: toned L9 ends, golden lowlight, the level 3 root)
 TEST_COLS = {'ends L9': '#c9b49b', 'lowlight 7': '#8a6c58', 'root L3': '#3a2a20'}
-TEST_ANG = [(-30, 20, 10), (10, 60, -30), (50, 0, 30), (-50, 40, -50), (30, 80, 50), (0, 20, 0)]   # (light th, phi, view th)
+TEST_ANG = [(-35, 30, 15), (15, 50, -25), (45, 10, 35), (-55, 70, -45), (25, 75, 55), (5, 30, -5)]   # all off the grid   # (light th, phi, view th)
 
 
 def scene():
@@ -155,8 +155,11 @@ def main():
         s3 = chiang_sigma(srgb_lin(h))
         for a in TEST_ANG:
             names.append(nm); sig.append(s3); ang.append(a); val.append(get(tuple(s3), *a))
+    # the noise floor: the held-out set again with another sampling seed
+    sc.cycles.seed = 7; val2 = [render(sc, bs, so, co, tuple(s3), *a, tmp) for s3, a in zip(sig, ang)]
     np.savez(cpath, c=np.array(cache, dtype=object))
-    np.savez(os.path.join(OUT, 'swatch_test.npz'), names=names, sigma=np.array(sig), ang=np.array(ang), val=np.array(val))
+    np.savez(os.path.join(OUT, 'swatch_test.npz'), names=names, sigma=np.array(sig), ang=np.array(ang), val=np.array(val),
+             val_seed2=np.array(val2))
     print('renders in cache', len(cache), flush=True)
 
 
