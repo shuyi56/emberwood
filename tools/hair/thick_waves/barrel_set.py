@@ -264,7 +264,37 @@ class Rest(Tuck):
         dist = np.linalg.norm(self.W - roots_mm[self.idx], axis=1)
         self.node = np.round(TUCK_SLACK * dist / seg_mm[self.idx]).astype(int)
         self.err = []
+        # Round 23: a one-sided wall, not a pull to one point (round 22 pulled every frame lock to one waypoint per side
+        # and they met in a V at the cheek). The wall runs the cutting line from the part at the hairline to the
+        # cheekbone (bangs_flow.derive_d_deg: the section's sides are directed toward the cheekbone [BTC][CC]), then
+        # straight down beside the face to the jaw. A node inside it is pushed out sideways only, so the lock rests on
+        # it and hangs free along it.
+        self.sg = np.sign(roots_mm[self.idx, 0]) + (roots_mm[self.idx, 0] == 0)
+        self.xw = np.abs(self.W[:, 0])
+        self.zw = self.W[:, 2]
+        self.ztop = np.full(len(self.idx), roots_mm[self.idx, 2].max())
+        self.zlow = self.zw - REST_DROP_MM
+        self.year = SF.EAR_CANAL[1] / MM
+        self.cap = TUCK_CAP / REST_NODES
 
+    def __call__(self, X, it):
+        F = np.zeros_like(X)
+        Xi = X[self.idx]
+        z = Xi[..., 2]
+        ramp = np.clip((self.ztop[:, None] - z) / np.maximum(self.ztop - self.zw, 1.0)[:, None], 0.0, 1.0)
+        wall = self.xw[:, None] * ramp
+        inside = wall - self.sg[:, None] * Xi[..., 0]
+        on = (inside > 0) & (z > self.zlow[:, None]) & (Xi[..., 1] < self.year)
+        f = np.minimum(TUCK_K * np.where(on, inside, 0.0), self.cap)
+        F[self.idx, :, 0] = self.sg[:, None] * f
+        if it % 500 == 0:
+            self.err.append(round(float(np.median(np.max(np.where(on, inside, 0.0), axis=1))), 1))
+        return F
+
+
+REST_DROP_MM = 95.0         # DRAFT: cheekbone (orbitale-porion level, the Frankfort plane) to the jaw line; Farkas
+                            # nasion-gnathion about 120 mm in women, nasion about 25 mm above orbitale
+REST_NODES = 10             # the wall spreads the ear's cap (TUCK_CAP) over about 10 nodes (40 mm) of lock
 
 HEAD_HH = None              # the head's point cloud (HH), set in main for Rest
 
@@ -678,7 +708,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP, FRAME_REST_TH, FRAME_REST_OUT_MM), SC.fn_key(Rest.__init__), SC.fn_key(frame_strip), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP, FRAME_REST_TH, FRAME_REST_OUT_MM), SC.fn_key(Rest.__init__), SC.fn_key(Rest.__call__), (REST_DROP_MM, REST_NODES), SC.fn_key(frame_strip), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
@@ -686,7 +716,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP, FRAME_REST_TH, FRAME_REST_OUT_MM), SC.fn_key(Rest.__init__), SC.fn_key(frame_strip), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back'], FIELD_COMB, CS.PATTERN), SC.fn_key(Tuck.__init__), SC.fn_key(Tuck.__call__), SC.fn_key(pushed_mask), (TUCK_TH, TUCK_OUT_MM, TUCK_SLACK, TUCK_K, TUCK_CAP, FRAME_REST_TH, FRAME_REST_OUT_MM), SC.fn_key(Rest.__init__), SC.fn_key(Rest.__call__), (REST_DROP_MM, REST_NODES), SC.fn_key(frame_strip), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + (('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back'])) + ('_field' if FIELD_COMB else '') + ('' if CS.PATTERN == 'straight' else '_' + CS.PATTERN))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
