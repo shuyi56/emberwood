@@ -166,9 +166,30 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut slack = vec![0.0; nt];
     let mut extra_col = vec![0.0; (nl - 1) * nt];
     let mut tied = vec![false; n];
-    let seed = g(pr, "liningSeed", 1.0) > 0.0;
+    let seed_mode = g(pr, "liningSeed", 2.0) as i64;      // 0 none, 1 blister (the first clamped buckling mode), 2 folded over (the plica)
+    let seed = seed_mode > 0;
     let mut runs = vec![(0usize, 0usize); nt];
     let mut xs = x0.clone();
+    // The rest state from the ball's own turn (John 2026-12-19: "multi dimen deformed ... solve the outer creases as
+    // well"). The ball turns about its vertical axis; the sheet it carries (past the free run) goes with it, and the free
+    // run between the seat and the ball is drawn out between them. The sheet is just taut at liningAbd of abduction
+    // (plus gazeAdd), so its rest state is the laid sheet with its carried part turned by that angle and the free run
+    // blended across: its edges along AND across the columns take their rest lengths from that, so the slack it has in
+    // the gaze being solved is two-dimensional (the horns of the crescent above and below the corner shorten across the
+    // columns too, where a slack set along each column alone could only fold radially). `liningRest` (1; 0 = the old
+    // per-column slack r * angle * max(-cos th, 0)).
+    let rot_rest = g(pr, "liningRest", 1.0) > 0.0;
+    let ien = (0..nt).min_by(|&a, &b| angd(inp.cols.th[a], inp.cols.a_en).partial_cmp(&angd(inp.cols.th[b], inp.cols.a_en)).unwrap()).unwrap();
+    let side = if inp.er[ien][0] < 0.0 { 1.0 } else { -1.0 };      // (the nasal corner is at -x on the right eye)
+    let xr: Vec<V3> = (0..n).map(|q| {
+        let (k, i) = (q / nt, q % nt);
+        let l = k as f64 / (nl - 1) as f64 * lend[i];
+        let fe = off[i] + crate::eye::k::MENISCUS + crate::eye::k::PLICA_W;
+        let w = if seated[q] || k == 0 { 0.0 } else { sm(off[i], fe, l) };
+        let a = side * (abd * w).to_radians();
+        let d = sub(x0[q], c);
+        add(c, [d[0] * a.cos() + d[2] * a.sin(), d[1], -d[0] * a.sin() + d[2] * a.cos()])
+    }).collect();
     for i in 0..nt {
         let th = inp.cols.th[i].to_radians();
         slack[i] = r * abd.to_radians() * (-th.cos()).max(0.0);
@@ -185,7 +206,40 @@ pub fn solve(inp: &LiningInput) -> Lining {
         }
         runs[i] = best;
         let (k0, m) = best;
-        if seed && m >= 3 && slack[i] > 1e-6 {
+        if rot_rest {
+            slack[i] = (k0..k0 + m).map(|k| norm(sub(xr[id(k + 1, i)], xr[id(k, i)])) - norm(sub(x0[id(k + 1, i)], x0[id(k, i)]))).sum::<f64>().max(0.0);
+        }
+        if seed_mode == 2 && m >= 3 && slack[i] > 1e-6 {
+            // the plica's own shape: the slack lies folded over on the ball, a flap over a pocket. Duane's (vol. 1 ch. 29)
+            // gives the plica as a fold whose free, concave border faces the cornea, with a cul-de-sac behind it about
+            // 2 mm deep in adduction. A sheet with slack S folded flat in a Z takes S as two extra leaves of length p = S / 2,
+            // so the pocket is S / 2 deep (2 mm at the 4.1 mm of adduction). The leaves lie on the ball one thickness apart
+            // (SELF_GAP): the top leaf runs from the ball's edge toward the cornea to the free border, the middle leaf back
+            // to the pocket's floor, the bottom leaf out again on the ball. Material is spread evenly over the run on the ball.
+            let kb = (k0..=k0 + m).find(|&k| k as f64 / (nl - 1) as f64 * lend[i] >= off[i]).unwrap_or(k0 + m);
+            let ke = k0 + m;
+            if ke >= kb + 3 {
+                let mut tl = vec![0.0; ke - kb + 1];
+                for k in kb..ke { tl[k + 1 - kb] = tl[k - kb] + norm(sub(x0[id(k + 1, i)], x0[id(k, i)])); }
+                let lb = tl[ke - kb];
+                let p = (0.5 * slack[i]).min(0.9 * lb);
+                let at = |t: f64| -> V3 {
+                    let t = t.clamp(0.0, lb);
+                    let mut j = 0;
+                    while j + 1 < tl.len() - 1 && tl[j + 1] < t { j += 1; }
+                    let f = ((t - tl[j]) / (tl[j + 1] - tl[j]).max(1e-12)).clamp(0.0, 1.0);
+                    add(mul(x0[id(kb + j, i)], 1.0 - f), mul(x0[id(kb + j + 1, i)], f))
+                };
+                for k in kb + 1..ke {
+                    let sg = tl[k - kb] * (lb + 2.0 * p) / lb;
+                    let gg = g(pr, "liningGap", SELF_GAP); let (t, h) = if sg < p { (sg, 2.0 * gg) } else if sg < 2.0 * p { (2.0 * p - sg, gg) } else { (sg - 2.0 * p, 0.0) };
+                    let pt = at(t);
+                    let d = sub(pt, c);
+                    xs[id(k, i)] = add(pt, mul(d, h / norm(d)));
+                }
+                runs[i] = (kb, ke - kb);
+            }
+        } else if seed && m >= 3 && slack[i] > 1e-6 {
             let mut sarc = vec![0.0; m + 1];
             for j in 0..m { sarc[j + 1] = sarc[j] + norm(sub(x0[id(k0 + j + 1, i)], x0[id(k0 + j, i)])); }
             let lf = sarc[m];
@@ -200,11 +254,16 @@ pub fn solve(inp: &LiningInput) -> Lining {
         let lon = lon.max(1e-9);
         for k in 0..nl - 1 {
             let e = norm(sub(x0[id(k + 1, i)], x0[id(k, i)]));
-            rest_col[k * nt + i] = e;
-            extra_col[k * nt + i] = if on[k] && lon > 1e-9 { e * slack[i] / lon } else { 0.0 };
+            if rot_rest {
+                rest_col[k * nt + i] = norm(sub(xr[id(k + 1, i)], xr[id(k, i)]));
+                extra_col[k * nt + i] = 0.0;
+            } else {
+                rest_col[k * nt + i] = e;
+                extra_col[k * nt + i] = if on[k] && lon > 1e-9 { e * slack[i] / lon } else { 0.0 };
+            }
         }
     }
-    let rest_row: Vec<f64> = (0..n).map(|q| { let (k, i) = (q / nt, q % nt); norm(sub(x0[id(k, i + 1)], x0[id(k, i)])) }).collect();
+    let rest_row: Vec<f64> = (0..n).map(|q| { let (k, i) = (q / nt, q % nt); let xx = if rot_rest { &xr } else { &x0 }; norm(sub(xx[id(k, i + 1)], xx[id(k, i)])) }).collect();
     let hcol: Vec<f64> = (0..nt).map(|i| lend[i] / (nl - 1) as f64).collect();
     let tk = g(pr, "liningGap", SELF_GAP);
     let wb: Vec<f64> = (0..nt).map(|i| W_STRETCH * tk * tk / (12.0 * (1.0 - NU * NU) * hcol[i] * hcol[i])).collect();
@@ -248,7 +307,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut spd = Spd::analyse(nf, col_ptr, row_idx).expect("lining pattern");
     spd.factor(&vals).expect("lining system");
     // with the seed the slack is in the shape already: put the extra length on the seeded run, no ramp
-    if seed {
+    if seed && !rot_rest {
         for i in 0..nt {
             let (k0, m) = runs[i];
             for k in 0..nl - 1 { extra_col[k * nt + i] = 0.0; }

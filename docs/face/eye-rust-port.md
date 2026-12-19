@@ -144,3 +144,12 @@ The lining's caruncle now takes the measured shape, "a soft, pink, ovoid body, a
 (`liningCarOvoid`, default on with lining=1; the mould's own caruncle contact is unchanged). Its top and bottom run
 under the lid margins, as the lacus there is 4.04 mm high. Fold heights after: 0.40 / 1.83 / 2.69 mm (abduction /
 primary / adduction). Sheet: `lining-caruncle-ovoid.png`.
+
+Round 6 (John: "fix the fold"): `liningSeed=2` starts the slack folded over on the ball, a flap over a pocket
+(the plica: free border toward the cornea, cul-de-sac behind; pocket = slack / 2). Adduction pocket 1.65 mm.
+Round 7 (John: "multi dimen deformed ... solve the outer creases as well"): `liningRest=1` takes the rest state from
+the ball's turn about its vertical axis (the carried sheet turned by liningAbd + gazeAdd, the free run blended across),
+so rest lengths along and across the columns both carry slack and the fold creases around the corner as well as
+inward. Numbers (abduction / primary / adduction): fold height 0.40 / 0.68 / 0.65 mm, pocket 0.41 / 0.50 / 1.38 mm,
+least concave radius 0.03 to 0.05 mm (rule 0.3, not met), not converged at 3000 iterations (last move 0.013 to 0.017).
+Sheet: `eye-colour-2d-fold.png`.
