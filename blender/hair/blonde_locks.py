@@ -24,7 +24,8 @@ VIEWS = opt('--views', 'front,side,back').split(',')
 SIZE, SAMPLES, LOCK_MM = int(opt('--size', 600)), int(opt('--samples', 32)), float(opt('--lock-mm', 1.6))
 COPIES, SPREAD_MM = int(opt('--copies', 3)), float(opt('--spread-mm', 2.5))
 SKY = float(opt('--sky', 1.2))   # the fill; with SUN, set so the share of hair above L* 78 is the photo's (1.7%; 3h: 2.3/3.6/0.8%)
-SUN = float(opt('--sun', 1.5))   # John 2026-12-03 "fix these white moments": at 3.0, 15% of the front's curls went above L* 78 (dye tops at 76)
+SUN = float(opt('--sun', 1.5))
+CAM_Z, ORTHO = float(opt('--cam-z', 0.15)), float(opt('--ortho', 2.1))   # the frame's centre height and width (HH): long hair needs a taller one   # John 2026-12-03 "fix these white moments": at 3.0, 15% of the front's curls went above L* 78 (dye tops at 76)
 AZ = dict(front=0, three=45, side=90, back3q=135, back=180)
 MM = 1 / 219.0                 # the groom's unit is the head height, 219 mm
 
@@ -96,12 +97,12 @@ def main():
     sc.cycles.max_bounces = 32; sc.cycles.transmission_bounces = 32; sc.cycles.glossy_bounces = 32   # (light through the mass)
     sc.render.resolution_x = SIZE; sc.render.resolution_y = int(SIZE * 1.05)
     sc.view_settings.view_transform = 'Standard'; sc.render.film_transparent = False
-    cam = bpy.data.cameras.new('Cam'); cam.type = 'ORTHO'; cam.ortho_scale = 2.1
+    cam = bpy.data.cameras.new('Cam'); cam.type = 'ORTHO'; cam.ortho_scale = ORTHO
     co = bpy.data.objects.new('Cam', cam); sc.collection.objects.link(co); sc.camera = co
     os.makedirs(OUT, exist_ok=True)
     for v in VIEWS:
         a = math.radians(AZ[v]); fwd = np.array([-math.sin(a), math.cos(a), 0.0])
-        co.location = (np.array([0, 0, 0.15]) - 6 * fwd).tolist(); co.rotation_euler = _aim(fwd)
+        co.location = (np.array([0, 0, CAM_Z]) - 6 * fwd).tolist(); co.rotation_euler = _aim(fwd)
         sc.render.filepath = os.path.join(OUT, '%s.png' % v)
         bpy.ops.render.render(write_still=True)
         print('view', v, flush=True)
