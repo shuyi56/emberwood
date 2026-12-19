@@ -127,7 +127,7 @@ STRING_ROUND = 2.0      # mm (E): the round of the string seat's V at the canthu
 STRING_RELEASE = 0.15   # per mm (E): how fast the seat sinks under the ball past the band's tangent point (mm per mm squared)
 
 
-def string_seat(th, rho0, a_en, r, z_a, zc0):
+def string_seat(th, rho0, a_en, r, z_a, zc0, a=0.0):
     """seatString=1, EXPERIMENTAL: the inner corner's seat as a taut band. Each lid is tied to the canthal tendon at the
     corner and lies on the eyeball further out, and a band under tension leaves a ball along a tangent and runs
     straight to its anchor. So along the wet line, u mm from the corner, the seat's height is the straight line from
@@ -137,7 +137,8 @@ def string_seat(th, rho0, a_en, r, z_a, zc0):
     (the kinks where the lids join the corner's band, John 2026-12-18). u is the one measure for both lids."""
     n = len(th); ie = int(np.argmin(angdist(th, a_en))); wp = rho0[:, None] * np.c_[np.cos(np.radians(th)), np.sin(np.radians(th))]; seg = np.linalg.norm(np.roll(wp, -1, 0) - wp, axis=1)
     fw = np.cumsum(np.roll(seg, -ie)); arc = np.zeros(n); arc[(ie + 1 + np.arange(n - 1)) % n] = fw[:-1]; side = arc <= fw[-1] - arc; u = np.minimum(arc, fw[-1] - arc)
-    zb = np.sqrt(np.maximum(r * r - rho0 ** 2, 0.0)); ok = (rho0 < r) & (u > 0.5) & (u < 0.25 * fw[-1]); zc = np.array(zc0, float) + np.zeros(n); ms = []
+    zb = r * np.cos(np.clip((r * np.arcsin(np.minimum(rho0 / r, 1.0)) + a) / r, 0.0, np.pi))      # (the row's own height on the ball, a mm along the ball from the wet line: every row of the lid is a band of its own, with its own tangent. One line taken from the wet row and used for the whole lid left the lid's body on a shelf 2.3 to 3.4 mm off the ball for 50 degrees round the lower lid, where its thickness is 1.9, and it fell off the shelf's end as a cliff)
+    ok = (rho0 < r) & (u > 0.5) & (u < 0.25 * fw[-1]); zc = np.array(zc0, float) + np.zeros(n); ms = []
     for sd in (True, False):
         k = ok & (side == sd); w = side == sd
         if not k.any(): ms.append(0.0); continue
@@ -169,7 +170,7 @@ def columns(pr, r, cornea):
     if pr.get('seatString', 0) > 0: zs_, _ = string_seat(th, rho0, a_en, r, lacus, zc0)
     zc = zc0 + (lacus - zc0) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
     if pr.get('seatString', 0) > 0: zc = zs_
-    return dict(th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, zc0=zc0, a_en=a_en, a_ex=a_ex)
+    return dict(zA=lacus, th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, zc0=zc0, a_en=a_en, a_ex=a_ex)
 
 
 def surf(a, rho0, zc, r):
@@ -238,6 +239,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
     nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose']))
     if pr.get('crestFixed', 0) > 0:      # (EXPERIMENTAL: the inner corner's seat hangs from the head's own anterior lacrimal crest (her nose-side skin at the rim less its tissue), where the canthal tendon is fixed, not from the eyeball: moving the eye forward then leaves the corner behind and shortens the lacus, as it does in a head. John 2026-12-18: the eye's offset is the free parameter that sets the corner)
         C['zc'] = C['zc0'] + (float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST) - C['zc0']) * C['nasal']
+        C['zA'] = float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST)
         if pr.get('seatString', 0) > 0: C['zc'], ms_ = string_seat(C['th'], C['rho0'], C['a_en'], r, float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST), C['zc0']); print('string seat: slopes %.2f, %.2f mm per mm (the two lids)' % tuple(ms_))
     dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     # above the eye the rim's skin follows the brow, not the bony margin (John 2026-12-14: "the skin surrounding the
@@ -264,6 +266,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
     rim_move = dict(zip(('ear', 'up', 'nose', 'down'), (float(dz[k]) for k in (0, NTH // 4, NTH // 2, 3 * NTH // 4))))
     th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.])
     M, FILM, LIP, tL = LS.MARGIN, LS.FILM, pr['lidLip'], pr['lidThick']; rho0, zc, show, rf = C['rho0'], C['zc'], C['show'], C['rf']
+    zrow = (lambda a_: string_seat(C['th'], rho0, C['a_en'], r, C['zA'], C['zc0'], np.maximum(a_, 0.0))[0]) if pr.get('seatString', 0) > 0 else (lambda a_: zc)
     A1 = np.maximum(show, LIP + 0.2); re = np.minimum(1.0, 0.5 * rf)      # (the fold's edge is a roll of skin about 1 mm in radius; behind it the fold's underside drops straight to the crease)
     rows = [(0 * rho0, 0 * rho0 + FILM), (0 * rho0, 0 * rho0 + 0.5 * M), (0 * rho0, 0 * rho0 + M - LIP)]
     rows += [(LIP * (1 - np.cos(q)) + 0 * rho0, M - LIP + LIP * np.sin(q) + 0 * rho0) for q in np.radians([30, 60, 90])]
@@ -312,7 +315,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         p_, t_ = np.radians(ps_), np.radians(th_); return bump_v(np.stack([side * np.sin(p_) * np.cos(t_), np.sin(p_) * np.sin(t_), np.cos(p_)], -1))
     P = []
     for a, h in rows:
-        ro2, z2, nr2, nz2 = surf(a, rho0, zc, r); onball = np.abs(np.hypot(ro2, z2) - r) < 1e-6; h2 = h + bump(np.degrees(np.arctan2(ro2, z2)), C['th']) * onball; P.append((ro2 + h2 * nr2, z2 + h2 * nz2))
+        ro2, z2, nr2, nz2 = surf(a, rho0, zrow(a), r); onball = np.abs(np.hypot(ro2, z2) - r) < 1e-6; h2 = h + bump(np.degrees(np.arctan2(ro2, z2)), C['th']) * onball; P.append((ro2 + h2 * nr2, z2 + h2 * nz2))
     Kr = len(P) - 1      # (the crease's row: up to here the lid is the tarsal plate, a stiff plate on the eyeball)
     # the fold, in the plane (rho, z): from the crease at the platform's end its underside runs toward the viewer (10
     # degrees up from the eye's axis: a radial underside sends the fold's edge up and leaves an awning), then the
@@ -321,7 +324,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
     for k in np.linspace(0, 1, 5)[1:]: P.append((Kp + up_ * (rf - re) * k, Kz + uz_ * (rf - re) * k))
     Wp, Wz = P[-1]; cp_, cz_ = Wp + re * wp_, Wz + re * wz_; ae = np.clip(np.arctan2((rhoE - cp_) * wp_ + (zE - cz_) * wz_, (rhoE - cp_) * up_ + (zE - cz_) * uz_), 0.0, 0.75 * np.pi)
     for k in np.linspace(0, 1, 7)[1:]: al = ae * k; P.append((cp_ - re * wp_ * np.cos(al) + re * up_ * np.sin(al), cz_ - re * wz_ * np.cos(al) + re * uz_ * np.sin(al)))
-    ro, z, nr, nz = surf(A1, rho0, zc, r); tp_, tz_ = nz, -nr
+    ro, z, nr, nz = surf(A1, rho0, zrow(A1), r); tp_, tz_ = nz, -nr
     Tp, Tz = P[-1]; wr = sm(0.05, 0.4, rf); tTp, tTz = tp_ + (up_ * np.cos(ae) + wp_ * np.sin(ae) - tp_) * wr, tz_ + (uz_ * np.cos(ae) + wz_ * np.sin(ae) - tz_) * wr
     tn = np.hypot(tTp, tTz); tTp, tTz = tTp / tn, tTz / tn
     chp, chz = rhoE - Tp, zE - Tz; Lc = np.hypot(chp, chz); dt = chz / Lc; hp, hz = dt * chp / Lc, -(1 - dt * chz / Lc)      # (into the orbit: -z less its part along the line)
