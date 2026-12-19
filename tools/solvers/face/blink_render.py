@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+ROLL_ELASTICA, ELASTICA_SLACK = 1, 0.1      # the fold's start per column and pose: the strip's own least-bending shape (strip_start); the far end slides down where the strip would be taut, leaving 10 % of its length to spare (E)
 ROLL_BRANCH = 1      # the fold's start in each pose: its outward loop sized by the strip's own rest length (see roll_start)
 FAT_CANVAS, FAT_ABOVE, FAT_REACH = 0, 0.5, 1.0      # (off: no change to the turnover, -3.4 mid-lid at shut; the pocket's fat points reach above the crease in only 1 to 57 places, and a radial floor would push skin out through the front, not down out of the fat) the fat above the crease (by more than FAT_ABOVE mm) a floor for the fold's turn, underside and roll, found by direction within FAT_REACH mm (both E)
 PAD_STITCH = 0.0      # (off: at 1.0 the polish stalled after 36 to 140 steps, edges over 20 % went 34 to 777, and the roll still turned over, -4.2 mid-lid at shut: the projections, which see only the struts, turn it before the polish starts) the fold's skin bends about its rest curl with a signed hinge at the skin's own bending stiffness (lid_skin padstitch), as pad stitching sets a lapel's roll: the distance struts alone let the roll turn inside out mid-lid (EXPERIMENTAL strength)
@@ -300,8 +301,26 @@ def solve_skin_pencil(sc, frames, out):
         if a0_ * a1_ >= 0: return P_
         ch = P_[-1] - P_[0]; e1 = (ch @ u_) * u_ + (ch @ q) * q; e1 = e1 / max(np.linalg.norm(e1), 1e-12); e2 = np.cross(np.cross(u_, q), e1); e2 = e2 / max(np.linalg.norm(e2), 1e-12)
         d_ = P_ - P_[0]; return P_ - 2.0 * (d_ @ e2)[:, None] * e2[None]
+    el_cache, el_prev = {}, {}
+    def strip_start(j, k, X):      # (ROLL_ELASTICA: the column's fold as a strip of fixed length between two ends the pose sets (the crease, carried, and the pocket's end), with the least bending: a few shapes only, and the one carried on from the last pose, starting from the open eye's, keeps its outward curl. Each segment keeps its rest length; the unknowns are the segments' angles in the column's plane (the eye's radial and the lid's up direction at the crease). Where the ends stand further apart than the strip is long, the far end slides down toward the crease until the strip has ELASTICA_SLACK of its length to spare: the skin above it comes down, as a closed lid's skin does to the brow)
+        if (j, k) in el_cache: return el_cache[(j, k)]
+        from scipy.optimize import least_squares
+        R_ = G[int(cr[j]):R1, j]; l_ = np.linalg.norm(np.diff(R_, axis=0), axis=1); Lr = float(l_.sum())
+        A_, B_ = X[0], X[-1].copy(); a0_, u_, q_ = side(j, X); tt = np.cross(u_, q_)
+        dAB = B_ - A_; dd = np.array([dAB @ u_, dAB @ q_])
+        if np.linalg.norm(dd) > (1 - ELASTICA_SLACK) * Lr: dd = dd * (1 - ELASTICA_SLACK) * Lr / np.linalg.norm(dd)
+        if j in el_prev: th0 = el_prev[j]
+        else:
+            _, ur, qr = side(j, R_); dR = np.diff(R_, axis=0); th0 = np.unwrap(np.arctan2(dR @ qr, dR @ ur))
+        wb = 1.0 / np.sqrt(0.5 * (l_[:-1] + l_[1:]))
+        def res(th): return np.r_[50.0 * (np.array([np.sum(l_ * np.cos(th)), np.sum(l_ * np.sin(th))]) - dd), wb * np.diff(th)]
+        th = least_squares(res, th0, method='lm', max_nfev=400).x; el_prev[j] = th
+        yz = np.r_[[[0.0, 0.0]], np.cumsum(np.c_[l_ * np.cos(th), l_ * np.sin(th)], axis=0)]; fr = np.r_[0, np.cumsum(l_)] / Lr
+        P_ = A_[None] + yz[:, :1] * u_[None] + yz[:, 1:] * q_[None] + (fr * (dAB @ tt))[:, None] * tt[None]
+        el_cache[(j, k)] = P_; return P_
     def roll_start(j, k):      # (the fold's starting shape in pose k: the rolled loop times the levator's pull, laid flat along its chord from the crease to the front's end where the pull is gone)
         X = rolled[j][k]; a_ = max(lev[k], ROLL_BRIDLE)
+        if ROLL_ELASTICA: return strip_start(j, k, X)
         rest = np.r_[0, np.cumsum(np.linalg.norm(np.diff(G[int(cr[j]):R1, j], axis=0), axis=1))]; t_ = (rest / max(rest[-1], 1e-9))[:, None]
         blend = lambda a: a * X + (1 - a) * (X[0] + t_ * (X[-1] - X[0]))
         if ROLL_BRANCH:      # (the column's fold is a strip of fixed length between two ends the pose fixes (the crease, carried; the front's top, held), so it has few shapes: curled out, as at rest, or in. Its start is the outward loop sized by its own length, not by the levator: the blend whose arc length is the strip's rest length, found by bisection. Flattened toward its chord by the levator alone, the start lost its side at shut and the roll turned in across columns 30 to 57)
