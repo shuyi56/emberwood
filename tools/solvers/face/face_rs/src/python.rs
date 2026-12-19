@@ -239,6 +239,10 @@ fn eye_build<'py>(py: Python<'py>, v: PyReadonlyArray2<'py, f64>, f: PyReadonlyA
     for s in &b.sections { let q = PyDict::new(py); for (k, x) in s { q.set_item(k, *x)?; } secs.append(q)?; }
     d.set_item("sections", secs)?;
     d.set_item("sheet_rows", b.sheet_rows)?;
+    match &b.arm.pocket {
+        Some((r0, cr)) => { let k = PyDict::new(py); k.set_item("r0", *r0)?; k.set_item("n", crate::eye::k::POCKET_ROWS)?; k.set_item("crease", cr.clone())?; d.set_item("pocket", k)?; }
+        None => { d.set_item("pocket", py.None())?; }
+    }
     let t = PyDict::new(py);
     for (k, x) in &b.timings { t.set_item(k, *x)?; }
     d.set_item("seconds", t)?;
@@ -269,6 +273,16 @@ fn eye_surf<'py>(py: Python<'py>, a: PyReadonlyArray1<'py, f64>, rho0: PyReadonl
     let mut out = vec![];
     for i in 0..a.len() { let q = crate::eye::surf(a[i], b[i], z[i], r); out.extend_from_slice(&[q.0, q.1, q.2, q.3]); }
     Ok(numpy::ndarray::Array2::from_shape_vec((a.len(), 4), out).unwrap().into_pyarray(py))
+}
+/// the parameter names the Rust eye build reads (every `pr, "name"` in eye.rs and lining.rs), so the caller can warn
+/// about a key the Rust path would silently ignore
+#[pyfunction]
+fn eye_keys() -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for src in [crate::eye::SOURCE, crate::lining::SOURCE] {
+        for part in src.split("pr, \"").skip(1) { if let Some(e) = part.find('"') { let k = &part[..e]; if !k.is_empty() && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') { out.insert(k.to_string()); } } }
+    }
+    out.into_iter().collect()
 }
 /// the constants the Rust port uses, by their Python names (the test compares them with the Python modules)
 #[pyfunction]
@@ -331,6 +345,7 @@ fn face_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySpd>()?;
     m.add_class::<PyCaster>()?;
     m.add_function(wrap_pyfunction!(rays_parallel, m)?)?;
+    m.add_function(wrap_pyfunction!(eye_keys, m)?)?;
     m.add_function(wrap_pyfunction!(mls_quadric, m)?)?;
     m.add_function(wrap_pyfunction!(gauss_mean, m)?)?;
     for f in [wrap_pyfunction!(eye_build, m)?, wrap_pyfunction!(eye_outline, m)?, wrap_pyfunction!(eye_columns, m)?, wrap_pyfunction!(eye_surf, m)?,

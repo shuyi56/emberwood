@@ -230,3 +230,22 @@ Sections: /mnt/project-files/eye-rust-port/lining-settle-sections.png.
   to the tissue. `liningRminCur` (rmin at the current spacing) was tried and is off (EXPERIMENTAL): mid-columns 0.09 ->
   0.15, but column stretch 3.3 -> 4.0 and the worst crease 0.08 -> 0.05.
 Sections: /mnt/project-files/eye-rust-port/lining-converged-sections.png.
+
+### With the taut-band seat (face thread's findings, Dec 19)
+
+- Red speckle over the white beyond the corner: where the solved sheet lies on the ball it coincided with the eyeball's
+  surface (z-fighting). The drawn sheet is now taken under the white by the tuck (SLEEVE_TUCK 0.3 mm, no deeper than
+  that), fading out by TUCK_FADE = 0.15 mm off the ball (`liningTuck`). Drawing only: the solve and its sections are on
+  the sheet as solved. Points within 0.03 mm of the eyeball and outside it: 3782 -> 154.
+- Folds over 90 degrees across the sheet's quads (the seam gauge's 179-degree folds): they sit at the pocket's turns,
+  where the plica's two leaves 0.2 mm apart turn back on each other over two rows, and are already in the laid sheet.
+  In sight (every corner of both quads no deeper than 0.02 mm under the ball): 27 -> 12 over 90 degrees, 178 -> 88
+  over 30, once the sheet on the ball is drawn under the white. A shear stiffness on the quads' diagonals
+  (`liningShear`, W_STRETCH / 3 from G = E / 2(1 + nu)) was tried: the folds stayed and the solve stopped settling, so it
+  is off.
+- seatPunctum (the face thread's 6666415) is mirrored; Rust matches Python to 9.8e-11 mm. With it the lining stopped
+  settling (last step 0.017 mm, eight points at the corner column). Switching constraints off one at a time found the
+  crease-radius limit: a valley sharper than rmin was shrunk to the limit, while a turning that leant just the other way
+  was left alone, so a node crossing that line jumped. It now takes the nearer of the two allowed turnings (shrunk to
+  the limit, or with its valley part removed), the nearest-point projection onto the allowed set that projective
+  dynamics assumes. All three seats settle: last step 2e-6 to 4e-6 mm at 594 to 1499 steps.

@@ -211,7 +211,10 @@ def build(geo, side, pr, mesh='nt', cache=None):
     for e in d['eyes']:      # (the eyeball written out is the moved and turned one)
         ev = np.array(e['v'], float).reshape(-1, 3)
         if np.sign(ev[:, 0].mean()) == side: ev[:, 2] += pr.get('eyeAhead', EYE_AHEAD) / LS.K; ev = (ev - c / LS.K) @ Rg.T + c / LS.K; e['v'] = ev.ravel().tolist()
-    if pr.get('mould', 0) > 0 and _fast.backend() == 'rust' and not pr.get('pocket', 0):      # (pocket=1 is not in the Rust port yet: it runs the Python path)      # (the mould path in Rust, same parameters and constants: face_rs/src/eye.rs, docs/face/eye-rust-port.md)
+    if pr.get('mould', 0) > 0 and _fast.backend() == 'rust':      # (the mould path in Rust, same parameters and constants: face_rs/src/eye.rs, docs/face/eye-rust-port.md)
+        if hasattr(_fast.FR(), 'eye_keys'):      # (a key the Rust build does not read would be ignored without a word: say so)
+            unk_ = sorted(k_ for k_, v_ in pr.items() if isinstance(v_, (int, float)) and k_ not in set(_fast.FR().eye_keys()) | set(EH.PARAMS) | {'eyeAhead', 'gazeDist', 'gazePaintUp', 'mould'})
+            if unk_: print('WARNING: the Rust eye build does not read %s (FACE_BACKEND=python does, or port them: face_rs/src/eye.rs)' % ', '.join(unk_))
         R = _fast.FR().eye_build(np.ascontiguousarray(V), np.ascontiguousarray(F, np.int64), np.ascontiguousarray(E), np.ascontiguousarray(c, float), float(r), float(side),
                                  {k_: float(v_) for k_, v_ in pr.items() if isinstance(v_, (int, float))}, cache)
         C = R['C']; V = R['V']; th = np.radians(C['th']); er = np.cos(th)[:, None] * np.array([side, 0, 0.]) + np.sin(th)[:, None] * np.array([0, 1., 0]); ez = np.array([0, 0, 1.]); I = R['info']
@@ -220,7 +223,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
                      lining=({k_[7:]: I[k_] for k_ in I if k_.startswith('lining_')} | dict(sections=R['sections'])) if R['sheet_rows'] else None)
         if R['car'] is not None: print('caruncle mass: lacus %.2f mm long, lids %.2f mm apart at its middle; %.2f across, %.2f high, stands %.2f mm' % (R['car']['span'], R['car']['gap'], 2 * R['car']['ax'][0], 2 * R['car']['ax'][1], R['car']['ax'][2]))
         ex = dict(shell=shell, nose_bone_back=I['nose_bone_back'], lift=I['brow_lifted'], rim_move={q_: I['rim_move_' + q_] for q_ in ('ear', 'up', 'nose', 'down')}, lean=np.radians(I['brow_lean_deg']),
-                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, th_=None, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0))
+                  rb=I['brow_height'], brow_now=I['brow_before'], back=I['brow_moved_back'], sheet_rows=R['sheet_rows'], bump=lambda ps_, th_=None, cb_=R['bump_cb']: np.interp(ps_, np.arange(46.0), cb_, right=0.0), pocket=R.get('pocket'))
         return _finish(V, F, d, side, pr, c, r, er, ez, C, R['rhoE'] + R['Wb'], R['G'], R['nR'], R['car'], None, trimesh.Trimesh(V, F, process=False), ex)
     # the rim: the brow brought to its sourced depth ahead of the cornea. A small, smooth move of the face above the
     # region (it is under 2 mm on this head), in the eyeball's front-plane coordinates, fading out up the forehead
