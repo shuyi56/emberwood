@@ -301,9 +301,12 @@ def main():
     ap.add_argument('--fill', default='', help="fill every root from the guides: naive (harmonic, as the root-pattern "
                     "study) and/or clump (each root takes its nearest guide's shape at its own root), comma-separated")
     ap.add_argument('--gj', type=float, default=None, help='EXPERIMENTAL: a lock\'s twist to bend stiffness ratio (tune)')
+    ap.add_argument('--packing', type=float, default=None, help='hair share of a lock\'s volume (curly_study PACKING 0.165)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
     CS.ITERS = a.iters
+    if a.packing is not None:
+        CS.PACKING = a.packing
     if a.gj is not None:
         TR.GJ_OVER_EI = a.gj
     CS.RAMP = min(CS.RAMP, max(1, a.iters // 3))
@@ -334,17 +337,17 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
-            X0, _ = SC.cached(cache, 'hang_%s_K%d' % (sname, K), k0,
+            X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=2)
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim)) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING) + \
               ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
-        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g' % (name, K, TR.GJ_OVER_EI), key,
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g' % (name, K, TR.GJ_OVER_EI, CS.PACKING), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
