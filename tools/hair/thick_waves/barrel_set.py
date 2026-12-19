@@ -82,6 +82,8 @@ TOP_BIAS = 1.5              # DRAFT (2.5 in round 6 drove the band up over the h
 # 20 to 45 mm held as a set, Iben et al. 2019).
 TOP_SET_MM = 40.0           # SOURCED range 20-45 mm (standard_profile); 40 DRAFT
 TOP_EXIT_DEG = 10.0         # DRAFT: laid flat by the brush
+STAGED = True               # round 8 (John 2026-12-19 "yes"): settle without contact, then contact from there (w0)
+STAGE2_ITERS = 1500         # TOOL: contact's iterations from the combed settle (residual checked in the report)
 SKULL_R_MM = 85.0           # DERIVED: head breadth 146 mm and length 190 mm (ANSUR II female means), radius about 85
 TOP_WANT = (0.0, 1.0, -0.15)  # DRAFT: back along the head, barely down
 
@@ -263,8 +265,21 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
     t0 = time.time()
     # the body field sampled natively in Rust (same contact as curly_study.head_fn; a Python head cost 55 ms an iteration
     # on 1,061 locks: thick-waves telemetry)
-    out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=dict(sdf=sdf, mm_per_unit=1 / MM, clear_mm=CS.CLEAR_MM), rest=rest,
-                   log=lambda m: print('   ', m, file=sys.stderr))
+    hd = dict(sdf=sdf, mm_per_unit=1 / MM, clear_mm=CS.CLEAR_MM)
+    lg = lambda m: print('   ', m, file=sys.stderr)
+    if STAGED and cfg.get('route'):
+        # (a cold start of many locks jams them in the order they fall: settle without contact first, the combed
+        # state, then switch contact on from there at full load)
+        ck, it0, rp0 = TR.CONTACT_K, TR.ITERS, TR.RAMP
+        try:
+            TR.CONTACT_K = 0.0
+            o1 = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg)
+            TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, STAGE2_ITERS, 1
+            out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg, w0=o1['w'])
+        finally:
+            TR.CONTACT_K, TR.ITERS, TR.RAMP = ck, it0, rp0
+    else:
+        out = TR.solve(P, fr, Ls, np.full(n, float(hairs_each)), rad, head=hd, rest=rest, log=lg)
     rep = dict(out['report'], seconds=round(time.time() - t0, 1), seg_mm=round(TR.SEG_MM, 2), R_mm=Rc,
                kappa=kap, tau=tau, turn_mm=turn, lock_radius_mm=float(rad[0]),
                miller_helix_mm=round(1.5 * TR.EI_HAIR / TR.W_HAIR * kap * kap, 0))
@@ -337,14 +352,14 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=2)
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING) + \
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS) + \
               ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g' % (name, K, TR.GJ_OVER_EI, CS.PACKING), key,

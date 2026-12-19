@@ -141,3 +141,16 @@ and a bucket that two neighbouring cells share is visited once. Result against t
 0.0 mm. Small problems keep the dense grid, so `test_rods_rust.py` still passes pass for pass. Passing the body as a
 field (`head=dict(sdf=...)`) instead of a Python function saved a further 55 ms an iteration. The full 3,000-iteration
 solve went from about 3 h (projected) to 175 s.
+
+## Warm start (`w0`) and the staged settle (thick-waves thread, 2026-12-19)
+
+`tail_lock_rods.solve(..., w0=W)` starts from the joint bends of an earlier settle of the same locks (`out['w']`),
+in both backends (Python and Rust agree to 2e-12 mm, `test_rods_rust.py`). With `CONTACT_K = 0`, Rust now skips the
+contact pass, so a settle without contact costs 16 s on 1,061 locks of 550 mm instead of 160 s.
+
+The reason: a cold start of many locks starts each lock as a straight rod out of its root. As gravity ramps up, the
+locks fall onto each other and jam in the order they land. Long hair on 1,061 locks stood 36 mm off the head (90th
+percentile 69 mm). Switching contact off gave 12 mm, and halving the lock radius changed nothing, so the locks were
+jammed rather than stacked. Settling without contact first (the combed order), then switching contact on at full load
+from there (`barrel_set.py` STAGED, 1,500 iterations), gives 12 mm (90th percentile 18). The top band sits 6.5 mm off
+the head, the standard profile's natural stack of 6.6 mm.

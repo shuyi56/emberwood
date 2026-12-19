@@ -36,6 +36,8 @@ pub struct LockProblem<'a> {
     pub alpha: &'a [f64],  // [n, m] each joint's step
     /// the head as a body field: (field, mm per field unit, clearance mm, HEAD_K); depth = rad + clear - d mm
     pub head: Option<(&'a crate::Field32, f64, f64, f64)>,
+    /// warm start: the joints' bends [n, m, 3] to start from (a settle of the same locks); None starts straight
+    pub w0: Option<&'a [f64]>,
 }
 
 pub struct LockOut {
@@ -220,7 +222,10 @@ pub fn lock_solve(
 ) -> LockOut {
     let (n, m) = (pb.n, pb.m);
     let mp1 = m + 1;
-    let mut w = vec![0f64; n * m * 3];
+    let mut w = match pb.w0 {
+        Some(w0) => w0.to_vec(),
+        None => vec![0f64; n * m * 3],
+    };
     let mut x = vec![0f64; n * mp1 * 3];
     let mut rs = vec![0f64; n * m * 9];
     build(pb, &w, &mut x, &mut rs);
@@ -248,7 +253,9 @@ pub fn lock_solve(
                 }
             }
         }
-        ncell_last = contact(pb, &x, p.contact_k, &mut f);
+        if p.contact_k > 0.0 {
+            ncell_last = contact(pb, &x, p.contact_k, &mut f);
+        }
         let t1 = std::time::Instant::now();
         tm[0] += (t1 - t0).as_secs_f64();
         if let Some((fd, mpu, clear, hk)) = pb.head {
