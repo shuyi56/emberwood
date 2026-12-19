@@ -39,7 +39,11 @@ sys.path.insert(0, os.path.join(HERE, '..'))
 import scalp_field as SF, stage_cache as SC, hair_blonde as HB   # noqa: E402
 
 LAMBDA_MM = 103.0       # MEASURED (round 16 settle, gauges.py): the back's wavelength; the crest field's window
-CREST_GAP = 2.0         # SOURCED: balayage about two shades brighter than its base (Wella); the inner arc keeps this much less lift
+CREST_GAP = 1.0         # Round 17 had 2.0, after balayage's "about two shades brighter than its base" (Wella). At level 7 the inner arc
+                        # showed its orange underlying pigment as copper bands (rejection 784), so one level, keeping it golden (L8)
+CREST_ON = 'pieces'     # which sections are painted along their arcs: 'pieces' (the highlight ribbons) or 'all'. Round 17 painted
+                        # all, and because the crests run level round the head (barrel_set RHYTHM) the inner arcs lined up into
+                        # horizontal bands; on the ribbons only, the paint runs down each ribbon with the flow
 CREST_SOFT = (-0.5, 0.5)     # STYLE: the paint's edge across the section, in units of its spread (a brush, not a line)
 SECTION_MM = 25.0       # SOURCED: the 1 in section wound on the barrel at once (barrel_set.py, Dyson)
 WAVE_AMP_MM = 5.8       # MEASURED (round 16): the back's mid half-amplitude
@@ -102,12 +106,28 @@ def crest_field(X, roots):
     return dict(c=c, kap=kap, live=live, spread=spread / SF.MM)
 
 
-def crest_add(cf, t):
-    """Levels added per node: 0 on the painted outer arc, -CREST_GAP on the inner arc, painted through at the ends."""
+def crest_add(cf, t, on=None, gap=None):
+    """Levels added per node: 0 on the painted outer arc, -gap on the inner arc, painted through at the ends; on (per lock,
+    optional): only these locks are painted along their arcs, the rest keep their even lift."""
+    gap = CREST_GAP if gap is None else gap
     w = SF.sm(*CREST_SOFT, cf['c'])
+    if on is not None:
+        w = np.where(on[:, None], w, 1.0)
     w = 1 - cf['live'] * (1 - w)
     w = np.maximum(w, SF.sm(1 - END_PAINT, 1.0, t))
-    return -CREST_GAP * (1 - w), w
+    return -gap * (1 - w), w
+
+
+def banding(X, col, lo=0.35, hi=0.95, bins=60):
+    """Horizontal banding of the colour: the lightness of every node binned by height across the whole head, its row-mean
+    profile in the wave zone detrended over 3 bins; the std of that profile in L* (0: no level bands)."""
+    from scipy.ndimage import uniform_filter1d as uf
+    L = HB.lab(col)[:, 0].reshape(X.shape[:2]); z = X[..., 2]
+    nN = X.shape[1]; sl = slice(int(lo * nN), int(hi * nN))
+    zz, LL = z[:, sl].ravel(), L[:, sl].ravel()
+    e = np.linspace(zz.min(), zz.max(), bins + 1); k = np.clip(np.digitize(zz, e) - 1, 0, bins - 1)
+    prof = np.bincount(k, LL, bins) / np.maximum(np.bincount(k, None, bins), 1)
+    return round(float(np.std(prof - uf(prof, 9, mode='nearest'))), 2)
 
 
 def lock_sheet(X, cols, titles, path, maps=None):
@@ -147,6 +167,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('groom'); ap.add_argument('sections'); ap.add_argument('out')
     ap.add_argument('--cache', default=None); ap.add_argument('--no-crest', action='store_true')
+    ap.add_argument('--sweep', action='store_true')   # the banding for each arc share and level gap
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); cache = a.cache or os.path.join(a.out, 'stages')
     G = np.load(a.groom); X = G['X']; lock = G['lock']; sec = np.load(a.sections)
@@ -162,10 +183,18 @@ def main():
     info = SC.cached(cache, 'locks', (gk, code), lambda: lock_info(X, lock, sec), keep=4)
     cf = SC.cached(cache, 'crest', (gk, code), lambda: crest_field(X, G['roots']), keep=4)
     HB.LOW_SHARE = 0.0; HB.LOW_SHARE_UNDER = 0.0                 # (the lowlights are chosen per section in lock_info)
-    add, w = crest_add(cf, info['t'].reshape(X.shape[:2]))
+    tt = info['t'].reshape(X.shape[:2])
+    add, w = crest_add(cf, tt, info['piece'] if CREST_ON == 'pieces' else None)
     plain = SC.cached(cache, 'recipe', (gk, code, hcode, list(np.round(par, 6)), None), lambda: HB.recipe(info, T), keep=4)
-    crest = SC.cached(cache, 'recipe', (gk, code, hcode, list(np.round(par, 6)), 'crest'), lambda: HB.recipe(info, T, lv_add=add.ravel()), keep=4)
+    crest = SC.cached(cache, 'recipe', (gk, code, hcode, list(np.round(par, 6)), 'crest', CREST_ON, CREST_GAP), lambda: HB.recipe(info, T, lv_add=add.ravel()), keep=4)
     col, por, rep, sig = plain if a.no_crest else crest
+    sweep = {}
+    if a.sweep:
+        sweep['none'] = banding(X, plain[0])
+        for on in ('all', 'pieces'):
+            for gp in (2.0, 1.5, 1.0, 0.5):
+                ad, _ = crest_add(cf, tt, info['piece'] if on == 'pieces' else None, gp)
+                sweep['%s gap %.1f' % (on, gp)] = banding(X, HB.recipe(info, T, lv_add=ad.ravel())[0])
     sh = X.shape[:2] + (3,)
     np.savez_compressed(os.path.join(a.out, 'colour.npz'), fill=col.reshape(sh).astype(np.float32), sigma=sig.reshape(sh).astype(np.float32),
                         crest_w=w.astype(np.float32))
@@ -182,7 +211,7 @@ def main():
     sel = lambda m: col[m].mean(0)
     t, s = info['t'], info['arc']
     hair = {'root (0-15 mm)': sel(s < 15), 'mid-length': sel((t > 0.4) & (t < 0.6)), 'ends': sel(t > 0.9),
-            'inner arc (mid)': sel((add.ravel() < -1.5) & (t > 0.4) & (t < 0.85)), 'outer arc (mid)': sel((w.ravel() > 0.95) & (t > 0.4) & (t < 0.85))}
+            'inner arc (mid)': sel((w.ravel() < 0.05) & (t > 0.4) & (t < 0.85)), 'outer arc (mid)': sel((w.ravel() > 0.95) & (t > 0.4) & (t < 0.85))}
     check = HB.colour_check(hair)
     HB.swatches(P, T, strips, check, os.path.join(a.out, 'swatches.png'))
     # the locks themselves: placement map, unpainted, crest-painted
@@ -192,7 +221,7 @@ def main():
                'placement: yellow painted, blue inner arc'], os.path.join(a.out, 'locks.png'), maps=[pmap])
     Lw = lambda C, m: round(float(HB.lab(C[m]).mean(0)[0]), 1)
     mid = (t > 0.4) & (t < 0.85)
-    out = dict(report=rep, check=check, flags=[c for c in check if not c['ok']],
+    out = dict(report=rep, banding=banding(X, col), sweep=sweep, crest_on=CREST_ON, gap=CREST_GAP, check=check, flags=[c for c in check if not c['ok']],
                crest=dict(painted_share_mid=round(float((w.ravel()[mid] > 0.5).mean()), 3),
                           L_outer_arc=Lw(col, mid & (w.ravel() > 0.95)), L_inner_arc=Lw(col, mid & (w.ravel() < 0.05)),
                           L_mid_before=Lw(plain_c, mid), L_mid_after=Lw(col, mid),
