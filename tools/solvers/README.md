@@ -440,6 +440,29 @@ bundles" (PRL 108, 078101; arXiv 1204.0371): bending modulus A = E pi d^4 / 64 (
 ug/cm, bending length l = (A / lambda g)^(1/3), about 5 cm; the shape equation's elastic term l^3 R_ssss. The bending
 step is implicit, (I + kappa K) X_new = X with kappa = gravity (l / step)^3, so at rest A X_ssss = lambda g.
 
+### Lock cohesion: `hair/lock_cohesion.py` (PR #139)
+
+**Purpose.** Friction between neighbouring locks in a tail_lock_rods settle. The solver's contact only pushes locks
+apart, so toward the ends they fan out and drawn hair blended between two drifting rods forks. This adds the pull that
+holds hair resting on hair: a node whose neighbour (by root, same side of the part) is farther than FAN x their root
+spacing is pulled toward it, capped at MU x the load on its segment (static friction cannot exceed mu times the normal
+load).
+
+**Inputs.** Roots (mm), part side per lock (+1 / -1 / 0), segment length per lock (mm), hairs per lock. **Outputs.** A
+`force(X, it)` for `tail_lock_rods.solve(force=...)`; `.stats` holds the share of nodes at the friction cap.
+
+**Run.** `f = LC.Cohesion(roots_mm, side, seg_mm, hairs); TR.solve(..., force=f)`; in the curly-roots study,
+`curly_study.py ... --cohesion`. Costs about a minute on a 1061-rod settle.
+
+**Trouble looks like.** Locks pulled into ropes (FAN too low), or no change in the tip spacing (the cap too low: LOAD or
+MU); gauge it with the neighbour spacing at the root, mid-length and tip.
+
+**When.** Any loose hang of many locks where the drawn hair is blended between rods (forked or split ends).
+
+**Grounded in.** Robbins, Chemical and Physical Behavior of Human Hair, ch. 9 (dry fibre-on-fibre friction about 0.2 to
+0.3 with the scales): MU 0.25. EXPERIMENTAL: FAN 1.4 (hanging radius over scalp radius), LOAD 3 layers, the start
+30 mm out.
+
 ### Tail lock rods: `hair/tail_lock_rods.py` (PR #97)
 
 **Purpose.** The locks of a ponytail in 3D: each lock is one Kirchhoff rod clamped at the tie and free at the tip,
