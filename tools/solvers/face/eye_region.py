@@ -123,6 +123,30 @@ def angdist(a, b):
     return np.abs((a - b + 180) % 360 - 180)
 
 
+STRING_ROUND = 2.0      # mm (E): the round of the string seat's V at the canthus itself
+STRING_RELEASE = 0.15   # per mm (E): how fast the seat sinks under the ball past the band's tangent point (mm per mm squared)
+
+
+def string_seat(th, rho0, a_en, r, z_a, zc0):
+    """seatString=1, EXPERIMENTAL: the inner corner's seat as a taut band. Each lid is tied to the canthal tendon at the
+    corner and lies on the eyeball further out, and a band under tension leaves a ball along a tangent and runs
+    straight to its anchor. So along the wet line, u mm from the corner, the seat's height is the straight line from
+    the anchor (z_a at u = 0) that just touches the wet line's own height on the ball, one line for each lid, the V
+    between them rounded over STRING_ROUND. The plane-and-angle seat instead met the ball's flank at 45 degrees or
+    more: the wet row fell 0.6 mm a column and then ran flat, a 34 degree turn in one column, and the lash row 52 to 93
+    (the kinks where the lids join the corner's band, John 2026-12-18). u is the one measure for both lids."""
+    n = len(th); ie = int(np.argmin(angdist(th, a_en))); wp = rho0[:, None] * np.c_[np.cos(np.radians(th)), np.sin(np.radians(th))]; seg = np.linalg.norm(np.roll(wp, -1, 0) - wp, axis=1)
+    fw = np.cumsum(np.roll(seg, -ie)); arc = np.zeros(n); arc[(ie + 1 + np.arange(n - 1)) % n] = fw[:-1]; side = arc <= fw[-1] - arc; u = np.minimum(arc, fw[-1] - arc)
+    zb = np.sqrt(np.maximum(r * r - rho0 ** 2, 0.0)); ok = (rho0 < r) & (u > 0.5) & (u < 0.25 * fw[-1]); zc = np.array(zc0, float) + np.zeros(n); ms = []
+    for sd in (True, False):
+        k = ok & (side == sd); w = side == sd
+        if not k.any(): ms.append(0.0); continue
+        q = (zb - z_a) / np.maximum(u, 1e-6); jt = int(np.flatnonzero(k)[np.argmax(q[k])]); m = float(q[jt]); ut = float(u[jt]); ms.append(m)
+        line = z_a + m * (np.hypot(u, STRING_ROUND) - STRING_ROUND); rel = zb - STRING_RELEASE * (u - ut) ** 2      # (past the tangent point the band is on the ball: the seat follows the ball's wet line and sinks away under it, so the rows further out come down onto the ball one after another)
+        zc[w] = np.maximum(zc[w], np.where(u <= ut, line, np.minimum(line, rel))[w])
+    return zc, ms      # (the line is never behind the ball's wet line where it counts: out past the tangent point it runs under the ball's surface and the lid lies on the ball)
+
+
 def columns(pr, r, cornea):
     """per ring column: outline distance, corner angles, and the profile's local settings"""
     th = np.arange(NTH) * (360.0 / NTH); oa, orh = LS.outline(pr); rho0 = np.interp((th - oa[0]) % 360 + oa[0], oa, orh)
@@ -139,8 +163,13 @@ def columns(pr, r, cornea):
     hol = (pr['hollowLo'] + (pr['hollowUp'] - pr['hollowLo']) * wu) * (0.4 + 0.6 * tip)
     rim = EH.rim_rho(th, pr)      # (the rim's skin, out from the pupil's axis: eye_hollow's outline)
     lacus = cornea - pr['backNose'] - pr.get('lacusBack', LACUS_BEHIND_CREST)      # (ahead of the eyeball's centre)
-    zc = -r + (lacus + r) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
-    return dict(th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, a_en=a_en, a_ex=a_ex)
+    zc0 = -r + 0 * nasal
+    if pr.get('seatBlend', 0) > 0:      # (EXPERIMENTAL: the plane starts where the lid's band ends on the ball, not at the ball's back. From the back it rose 12 mm and more over the nasal span, 0.7 mm a column, and swept through each row of the lid in one or two columns: the lash row turned 93 degrees in 0.5 mm, the kinks John marked where the lids join the corner's band, 2026-12-18. From the band's far edge the same span lifts it only the few mm the corner needs)
+        s_far = r * np.arcsin(np.minimum(rho0 / r, 1.0)) + show + 2.0 * LS.MARGIN; zc0 = (r + LACUS_ROUND) * np.cos(np.minimum(s_far / r, 0.5 * np.pi)) - LACUS_ROUND
+    if pr.get('seatString', 0) > 0: zs_, _ = string_seat(th, rho0, a_en, r, lacus, zc0)
+    zc = zc0 + (lacus - zc0) * nasal      # (the plane the surface turns onto: far behind the ball except at the inner corner)
+    if pr.get('seatString', 0) > 0: zc = zs_
+    return dict(th=th, rho0=rho0, wu=wu, tip=tip, nasal=nasal, show=show, rf=rf, hol=hol, rim=rim, zc=zc, zc0=zc0, a_en=a_en, a_ex=a_ex)
 
 
 def surf(a, rho0, zc, r):
@@ -208,7 +237,8 @@ def build(geo, side, pr, mesh='nt', cache=None):
     wn_ = EH._s(95.0, 125.0, C['th']) * (1 - EH._s(215.0, 245.0, C['th'])) * pr['noseFollow']      # (from the nose root, where the rim runs into the glabella and no rim depth is measured, down the nose's wall); zT = zT + (ring_smooth(zN) - zT) * wn_      # (the nose side is the nose's own wall)
     nose_bone_back = float(cornea - (zN[NTH // 2] - pr['tisNose']))
     if pr.get('crestFixed', 0) > 0:      # (EXPERIMENTAL: the inner corner's seat hangs from the head's own anterior lacrimal crest (her nose-side skin at the rim less its tissue), where the canthal tendon is fixed, not from the eyeball: moving the eye forward then leaves the corner behind and shortens the lacus, as it does in a head. John 2026-12-18: the eye's offset is the free parameter that sets the corner)
-        C['zc'] = -r + (float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST) + r) * C['nasal']
+        C['zc'] = C['zc0'] + (float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST) - C['zc0']) * C['nasal']
+        if pr.get('seatString', 0) > 0: C['zc'], ms_ = string_seat(C['th'], C['rho0'], C['a_en'], r, float(zN[NTH // 2] - pr['tisNose']) - pr.get('lacusBack', LACUS_BEHIND_CREST), C['zc0']); print('string seat: slopes %.2f, %.2f mm per mm (the two lids)' % tuple(ms_))
     dz = zT - zN; kk = np.arange(-6, 7); kw = np.exp(-0.5 * (kk / 3.0) ** 2); dz = sum(w_ * np.roll(dz, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     # above the eye the rim's skin follows the brow, not the bony margin (John 2026-12-14: "the skin surrounding the
     # rings looks overly depressed to the brow ridge"). Kim's and Eckstein's superior depth (6.3, 4.6 mm behind the
@@ -247,8 +277,8 @@ def build(geo, side, pr, mesh='nt', cache=None):
         # stands on each margin where the two parts meet
         ie_ = int(np.argmin(angdist(C['th'], C['a_en']))); wp = rho0[:, None] * np.c_[np.cos(th), np.sin(th)]; seg = np.linalg.norm(np.roll(wp, -1, 0) - wp, axis=1)
         fw = np.cumsum(np.roll(seg, -ie_)); arc = np.zeros(NTH); arc[(ie_ + 1 + np.arange(NTH - 1)) % NTH] = fw[:-1]; arc = np.minimum(arc, fw[-1] - arc)      # (mm along the wet line from the inner corner, either way)
-        lac = sm(LAC_LEN + 0.75, LAC_LEN - 0.75, arc); Rm = 0.5 * M; rnd = [(Rm * (1 - np.cos(q)), Rm + Rm * np.sin(q)) for q in np.radians([-60, -30, 0, 30, 60, 90])]
-        pap = PAPILLA_H * np.exp(-((arc - LAC_LEN) / PAPILLA_R) ** 2)
+        lb_ = pr.get('lacBlend', 0.75); lac = sm(LAC_LEN + lb_, LAC_LEN - lb_, arc); Rm = 0.5 * M; rnd = [(Rm * (1 - np.cos(q)), Rm + Rm * np.sin(q)) for q in np.radians([-60, -30, 0, 30, 60, 90])]
+        pap = pr.get('papillaH', PAPILLA_H) * np.exp(-((arc - LAC_LEN) / PAPILLA_R) ** 2)
         rows = [(a_ * (1 - lac) + ar * lac, np.maximum(h_ * (1 - lac) + hr * lac, FILM) + pap * np.exp(-(k_ / 2.0) ** 2)) for k_, ((a_, h_), (ar, hr)) in enumerate(zip(rows, rnd))]
         a0 = LIP * (1 - lac) + Rm * lac; A1 = np.maximum(A1, a0 + 0.2)
     for k in np.linspace(0, 1, 9)[1:]:
@@ -393,7 +423,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
             G0 = np.concatenate([sleeve(G0[0], swell=False), G0], 0); KrM = Kr + SLEEVE_ROWS
             soft = dict(n_sleeve=SLEEVE_ROWS, n_margin=6, zlacus=c[2] + zc, film=FILM, car=(None if pr.get('carBody', 0) > 0 else car), tuck=SLEEVE_TUCK)
         mk = hashlib.sha1(json.dumps([hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if not isinstance(pr[k], str)}, hashlib.sha1(open(__file__, 'rb').read()).hexdigest(), hashlib.sha1(open(EH.__file__, 'rb').read()).hexdigest()], sort_keys=True).encode()).hexdigest()[:16]
-        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, bump_v=bump_v, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + zc + tL,
+        G, nR, shell = EM.stages(dict(c=c, r=r, tL=tL, er=er, ez=ez, G0=G0, Kr=KrM, soft=soft, pr=pr, C=C, tip=C['tip'], rhoE=rhoE, Wb=Wb, zR=zR, Mrim=Mrim, Trim=Trim, NB=14, NTH=NTH, bump_v=bump_v, zface_in=lambda q_: ring_smooth(zface_on(head_in, q_), 1.0), zface=lambda q_: ring_smooth(zface(q_), 1.0), zface_raw=zface, bump=bump, zfloor=c[2] + np.minimum(zc, zc[int(np.argmin(angdist(C['th'], C['a_en'])))]) + tL,
                                       LIG_K=LIG_K, LIG_MID=LIG_MID, BEND_LEN=BEND_LEN, key=mk, cache=cache))
     else:
         key = hashlib.sha1(json.dumps([open(geo, 'rb').read().__len__(), hashlib.sha1(V.tobytes()).hexdigest(), side, {k: pr[k] for k in sorted(pr) if k in EH.PARAMS or k in ('eyeAhead', 'lidThick', 'drape', 'bendLen')}, [hashlib.sha1(open(f_, 'rb').read()).hexdigest() for f_ in (__file__, EH.__file__, lid_shell.__file__)]], sort_keys=True).encode()).hexdigest()[:16]
@@ -412,7 +442,7 @@ def build(geo, side, pr, mesh='nt', cache=None):
         if drape:      # (the sheet's slope at the hollow's edge is read from two pinned rows, in rows, not mm: with the hollow's rows 1.3 mm apart and the free rows 0.5, the sheet arrived three times too fast and piled up as a wall at the crease. A pinned row is added one free row's step along the hollow)
             stp = np.linalg.norm(HA[jn] - Kc, axis=1) / (NF + 1); e_ = HA[jn + 1] - HA[jn]; HT = np.concatenate([HA[jn:jn + 1], (HA[jn] + e_ * np.minimum(stp / np.maximum(np.linalg.norm(e_, axis=1), 1e-9), 0.9)[:, None])[None], HA[jn + 1:]], 0)
         G = np.concatenate([G0, free0, HT], 0); nR = len(G)
-        fixed = np.ones((nR, NTH), bool); fixed[Kr + 1:Kr + 1 + NF] = False; zfloor = c[2] + zc + tL
+        fixed = np.ones((nR, NTH), bool); fixed[Kr + 1:Kr + 1 + NF] = False; zfloor = c[2] + np.minimum(zc, zc[int(np.argmin(angdist(C['th'], C['a_en'])))]) + tL      # (the skin's floor is the corner's own seat and no higher: with the string seat the lids' line rises away from the corner, and a floor that rose with it lifted the skin under the lower lid into a cliff)
         Hr = np.hypot(HA[:NAi + 1, :, 0] - c[0], HA[:NAi + 1, :, 1] - c[1]); Hz = HA[:NAi + 1, :, 2]
 
         def springsB(Pq, rw, cl):
