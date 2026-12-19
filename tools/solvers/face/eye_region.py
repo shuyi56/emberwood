@@ -96,6 +96,8 @@ CAR_STAND = 1.5            # mm, the caruncle stands this far out of the lacus (
 CAR_SHARE = 0.6            # the caruncle takes this share of the lacus's length from the corner (3 mm broad beside a plica of 2: Nature Eye 2009; PMC3566239)
 CAR_HALF = 12.0            # degrees round the ring either side of the inner corner: 5 mm high (Nature Eye 2009, doi 10.1038/eye.2008.316) at the corner's 12 mm radius is 2 x 12 degrees
 PLICA_FOLD, PLICA_W, PLICA_HALF = 0.15, 2.0, 15.0      # mm high, mm wide on the ball (2 to 4 mm, PMC3566239), degrees either side of the corner (E: it runs from the upper to the lower fornix)
+LAC_LEN = 5.0              # mm, the margin's lacrimal part: from the medial angle to the papilla (about 5 mm; the medial 1/6 of a 30 mm margin)
+PAPILLA_H, PAPILLA_R = 0.25, 0.5      # mm (E): the papilla's height and radius; the punctum on it is 0.41 to 0.50 mm across (AS-OCT, 147 eyes, PMC4454766), no height was found
 SAC_FROM, SAC_TO, SAC_OFF = 80.0, 125.0, 0.1      # degrees off the eye's axis, mm off the ball (E): the fornix starts past the corners' wet points (about 72 degrees) so it never shows inside the opening
 NTH = 180
 sm = LS.sm
@@ -125,6 +127,10 @@ def columns(pr, r, cornea):
     th = np.arange(NTH) * (360.0 / NTH); oa, orh = LS.outline(pr); rho0 = np.interp((th - oa[0]) % 360 + oa[0], oa, orh)
     kk = np.arange(-4, 5); kw = np.exp(-0.5 * (kk * (360.0 / NTH) / CORNER_ROUND) ** 2); rho0 = sum(w_ * np.roll(rho0, k_) for k_, w_ in zip(kk, kw)) / kw.sum()
     a_ex, a_en = oa[0] % 360, oa[64] % 360      # (the table starts at the outer corner; its 65th point is the inner)
+    if pr.get('enRound', 0) > 0:      # (EXPERIMENTAL: the medial angle is rounded, a space for the lacrimal lake, the lateral acute and on the globe (Elsevier Complete Anatomy, "medial angle of eye"; the eyelid anatomy summary). The outline's inner corner rounded over enRound degrees, its apex kept where enIn puts it)
+        ke = np.arange(-20, 21); we = np.exp(-0.5 * (ke * (360.0 / NTH) / pr['enRound']) ** 2); rs = sum(w_ * np.roll(rho0, k_) for k_, w_ in zip(ke, we)) / we.sum(); dn = angdist(th, a_en); wn = np.exp(-(dn / 30.0) ** 2)
+        je = int(np.argmin(dn)); rho0 = rho0 + (rs - rho0) * wn + (rho0[je] - rs[je]) * np.exp(-(dn / (2.5 * pr['enRound'])) ** 2)
+
     up = np.sin(np.radians(th)); wu = sm(-0.35, 0.35, up); d_en, d_ex = angdist(th, a_en), angdist(th, a_ex)
     tip = sm(0, 20, np.minimum(d_en, d_ex)); nasal = sm(pr.get('nasalOut', 60), pr.get('nasalIn', 25), d_en)      # (1 at the inner corner. E: 60 to 25 degrees round the ring; with the corner hung from the crest (crestFixed) the lids left the ball 18 degrees above the corner and stood 3.6 mm off it there, a lump: try nasalOut=45 nasalIn=12, the tendon's own width, eye_mould.TENDON_DEG 10)
     show = (pr['lidShowLo'] + (pr['lidShowUp'] - pr['lidShowLo']) * wu) * (0.1 + 0.9 * tip)      # (the tarsal plates end at the corners, where the canthal tendons take over)
@@ -219,8 +225,22 @@ def build(geo, side, pr, mesh='nt', cache=None):
     A1 = np.maximum(show, LIP + 0.2); re = np.minimum(1.0, 0.5 * rf)      # (the fold's edge is a roll of skin about 1 mm in radius; behind it the fold's underside drops straight to the crease)
     rows = [(0 * rho0, 0 * rho0 + FILM), (0 * rho0, 0 * rho0 + 0.5 * M), (0 * rho0, 0 * rho0 + M - LIP)]
     rows += [(LIP * (1 - np.cos(q)) + 0 * rho0, M - LIP + LIP * np.sin(q) + 0 * rho0) for q in np.radians([30, 60, 90])]
+    a0 = LIP + 0 * rho0
+    if pr.get('lacrimal', 0) > 0:
+        # EXPERIMENTAL. The margin is two edges, divided at the punctum: the lateral 5/6 (ciliary) has a rounded front
+        # border and a sharp back border on the globe; the medial 1/6 (lacrimal, from the papilla about 5 mm from the
+        # medial angle) is rounded, with no lashes (Wolff's division, as summarised in "Anatomy of the eyelids",
+        # slideshare seharasif1234; punctum on the papilla, PMC4454766). Here: within LAC_LEN of the inner corner along
+        # the wet line the margin's section turns from the square strip into a half round of radius M / 2, and a papilla
+        # stands on each margin where the two parts meet
+        ie_ = int(np.argmin(angdist(C['th'], C['a_en']))); wp = rho0[:, None] * np.c_[np.cos(th), np.sin(th)]; seg = np.linalg.norm(np.roll(wp, -1, 0) - wp, axis=1)
+        fw = np.cumsum(np.roll(seg, -ie_)); arc = np.zeros(NTH); arc[(ie_ + 1 + np.arange(NTH - 1)) % NTH] = fw[:-1]; arc = np.minimum(arc, fw[-1] - arc)      # (mm along the wet line from the inner corner, either way)
+        lac = sm(LAC_LEN + 0.75, LAC_LEN - 0.75, arc); Rm = 0.5 * M; rnd = [(Rm * (1 - np.cos(q)), Rm + Rm * np.sin(q)) for q in np.radians([-60, -30, 0, 30, 60, 90])]
+        pap = PAPILLA_H * np.exp(-((arc - LAC_LEN) / PAPILLA_R) ** 2)
+        rows = [(a_ * (1 - lac) + ar * lac, np.maximum(h_ * (1 - lac) + hr * lac, FILM) + pap * np.exp(-(k_ / 2.0) ** 2)) for k_, ((a_, h_), (ar, hr)) in enumerate(zip(rows, rnd))]
+        a0 = LIP * (1 - lac) + Rm * lac; A1 = np.maximum(A1, a0 + 0.2)
     for k in np.linspace(0, 1, 9)[1:]:
-        a = LIP + (A1 - LIP) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
+        a = a0 + (A1 - a0) * k; rows.append((a, M + (tL - M) * np.clip(a / show, 0, 1)))
     # the region's edge on the face: straight in from the front
     head = trimesh.Trimesh(V, F, process=False)
 
