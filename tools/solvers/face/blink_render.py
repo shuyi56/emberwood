@@ -189,7 +189,7 @@ def solve_skin_pencil(sc, frames, out):
     dmed_ = sa if up[0] == lt['en'] else sa[up].max() - sa      # (each column's distance along the margin from the medial canthus)
     tcol = isup & (wcol >= 1.0) & (dmed_ >= LP.MEDIAL_HOLD)      # (the tarsus's columns: it ends at the punctum medially, the lacrimal part of the lid has none, and laterally where the lateral canthal tendon takes over (CANTH_HOLD); run into the corners, the stiff plate pulled the pinned lash row's edges to +77 %)
     tars = band & tcol[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet']) if TARSUS_SEAM else np.zeros(len(idx), bool)      # (the plate's edges: the lid from the wet row to the crease; its points past the lash row go free)
-    if TARSUS_SEAM: pin &= ~(tars & (gr > lt['lash']))
+    if TARSUS_SEAM: pin &= ~(band & isup[np.clip(gc, 0, n_ - 1)] & (gr > lt['lash']))      # (the whole upper lid past the lash row goes free: over the tarsus as the plate, beyond it (the lacrimal part, the lateral corner) as plain skin. Held there by the carry, whose fade is set by arc length along the margin, the corner's columns, which fan in toward the canthus, were pulled apart up to +467 % at the lateral corner and gathered to -60 % in the lacrimal part)
     rolled = {}      # (column: its rows past the crease, placed by the rolling fold, lid_pencil.roll, per pose)
     if PENCIL_ROLL and lt.get('pocket'):
         R1 = nrow; tng = lambda a, b: (lambda a_, t: (t - (t @ a_) * a_) / np.linalg.norm(t - (t @ a_) * a_))((a - c) / np.linalg.norm(a - c), b - a)
@@ -242,7 +242,7 @@ def solve_skin_pencil(sc, frames, out):
             m = fl > 0; return dict(floor_i=fold_free[m].tolist(), floor_r=fl[m].tolist())
     poses_guess = []
     poses = []
-    tfree = np.flatnonzero(tars & ~pin)
+    tfree = np.flatnonzero(band & ~pin & isup[np.clip(gc, 0, n_ - 1)]) if TARSUS_SEAM else np.zeros(0, int)
     for k, M1 in enumerate(Ms):
         Tb = V[idx][band].copy(); mb = isup[gc[band]]; Tb[mb] = carry_w(V[idx][band][mb], gc[band][mb], M1)      # (the whole band carried: held where pinned, the tarsus's start where free)
         bpos = -np.ones(len(idx), int); bpos[band] = np.arange(int(band.sum()))
