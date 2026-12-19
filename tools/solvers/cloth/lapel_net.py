@@ -140,6 +140,12 @@ def main():
     ease, fabrics = RP.spec_ease()
     S, _, _ = RP.cached(rp_out, 'shell', RP._key(kmesh, m['R'], ease, RP.CUT, RP._code(RP.build_shell, RP.landmarks, RP.corset)),
                         lambda: RP.build_shell(V, F, m, ease, fabrics))
+    rep = analyse(S, V, F, out)
+    print(json.dumps(rep, indent=1))
+
+
+def analyse(S, V, F, out, arm_poses=None, tag=''):
+    arm_poses = POSES if arm_poses is None else arm_poses
     Xh = S['X'].copy(); Xh[np.abs(Xh[:, 0]) < 1e-3, 0] = 0.0
     Xm, Tm = FN.mirrored(Xh, S['T'])
     face = FN.Surface(FP.offset(Xm, Tm, T_INTER + T_FACE / 2), Tm)
@@ -166,7 +172,7 @@ def main():
     W = RATIO['top_edge'] * Lroll
     ref = np.array(S['shoulder'], float); ref[2] -= 0.08                    # the landing side: toward the shoulder, below it
     poses = {}
-    for pose, (fl, ab) in POSES.items():
+    for pose, (fl, ab) in arm_poses.items():
         Pa, Ta = arm_surface(V, F, Xh, fl, ab)
         land = FN.Surface(np.vstack([Xland, Pa]), np.vstack([Tm, Ta + len(Xland)]))
         poses[pose] = rows_for(land, R, ref, sroll, Lroll, RATIO['top_edge'] * Lroll)
@@ -183,9 +189,13 @@ def main():
                tape_shortening_pct=tape, wool_set_pct=[s * 100 for s in SET],
                turn_of_cloth_upper_lapel_mm=turn,
                flags='placement STYLE (habit photo ratios); tape sourced; set and turn INFERRED')
-    json.dump(rep, open(os.path.join(out, 'lapel.json'), 'w'), indent=1)
-    draw(S, R, rows, rep_poses, out)
-    print(json.dumps(rep, indent=1))
+    rep['_R'] = R
+    rep['_rows'] = rows
+    rep['_poses'] = rep_poses
+    if not tag:
+        json.dump({k: v for k, v in rep.items() if not k.startswith('_')}, open(os.path.join(out, 'lapel.json'), 'w'), indent=1)
+        draw(S, R, rows, rep_poses, out)
+    return {k: v for k, v in rep.items() if not k.startswith('_')} if not tag else rep
 
 
 def draw(S, R, rows, poses, out):
