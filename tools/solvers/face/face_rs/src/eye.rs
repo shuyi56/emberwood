@@ -311,7 +311,7 @@ pub fn columns(pr: &Pr, r: f64, cornea: f64) -> Cols {
         let (d_en, d_ex) = (angd(t, a_en), angd(t, a_ex));
         let tip = sm(0.0, 20.0, d_en.min(d_ex));
         let nasal = sm(g(pr, "nasalOut", 60.0), g(pr, "nasalIn", 25.0), d_en);
-        c.show.push((p(pr, "lidShowLo") + (p(pr, "lidShowUp") - p(pr, "lidShowLo")) * wu) * (0.1 + 0.9 * tip));
+        c.show.push((p(pr, "lidShowLo") + (p(pr, "lidShowUp") - p(pr, "lidShowLo")) * wu) * { let st = g(pr, "showTip", 0.1); st + (1.0 - st) * tip });
         c.rf.push((p(pr, "foldThick") * wu * sm(0.0, 15.0, d_ex) * sm(10.0, 45.0, d_en)).max(1e-3));
         c.hol.push((p(pr, "hollowLo") + (p(pr, "hollowUp") - p(pr, "hollowLo")) * wu) * (0.4 + 0.6 * tip));
         c.zc.push(-r + (lacus + r) * nasal);
