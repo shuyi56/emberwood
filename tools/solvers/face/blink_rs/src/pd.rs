@@ -1,0 +1,92 @@
+//! Projective dynamics for a static sheet of struts on floors (Bouaziz, Martin, Liu, Kavan and Pauly 2014, "Projective
+//! Dynamics: Fusing Constraint Projections for Fast Simulation"): each strut's energy 0.5 k (l - l0)^2 / l0 is exactly
+//! 0.5 w |(x_p - x_q) - t|^2 with w = k / l0 and t the strut's direction at its own rest length, so the solve alternates a
+//! local step (each strut projected to its length, each floor point to its sphere) with a global step whose matrix is
+//! the sheet's weighted graph Laplacian: it depends only on the mesh and the stiffnesses, so it is factored once and
+//! every iteration is a back-substitution. The stiff tarsus and the soft skin sit in the same matrix, so the contrast
+//! between them costs nothing, where L-BFGS crawled through it. Floors enter the matrix only where active (an active set,
+//! refactored when it changes), so a floor far from its point does not hold it back.
+use crate::lbfgs::V3;
+
+/// a symmetric positive definite matrix in envelope (skyline) form after a reverse Cuthill-McKee ordering
+pub struct Sky { perm: Vec<usize>, first: Vec<usize>, start: Vec<usize>, val: Vec<f64> }
+
+pub fn rcm(adj: &[Vec<usize>]) -> Vec<usize> {
+    let n = adj.len(); let mut seen = vec![false; n]; let mut order = Vec::with_capacity(n);
+    let deg: Vec<usize> = adj.iter().map(|a| a.len()).collect();
+    loop {
+        let s = match (0..n).filter(|&i| !seen[i]).min_by_key(|&i| deg[i]) { Some(s) => s, None => break };
+        let mut q = std::collections::VecDeque::new(); q.push_back(s); seen[s] = true;
+        while let Some(v) = q.pop_front() { order.push(v); let mut nb: Vec<usize> = adj[v].iter().cloned().filter(|&u| !seen[u]).collect(); nb.sort_by_key(|&u| deg[u]); for u in nb { seen[u] = true; q.push_back(u); } }
+    }
+    order.reverse(); order
+}
+
+impl Sky {
+    /// entries (i, j, v) of the lower triangle and diagonal in the original numbering (repeats are summed)
+    pub fn factor(n: usize, perm: &[usize], ent: &[(usize, usize, f64)]) -> Sky {
+        let mut inv = vec![0; n]; for (k, &p) in perm.iter().enumerate() { inv[p] = k; }
+        let mut first: Vec<usize> = (0..n).collect();
+        for &(i, j, _) in ent { let (a, b) = (inv[i], inv[j]); let (r, c) = if a >= b { (a, b) } else { (b, a) }; if c < first[r] { first[r] = c; } }
+        let mut start = vec![0usize; n + 1]; for r in 0..n { start[r + 1] = start[r] + (r - first[r] + 1); }
+        let mut val = vec![0.0; start[n]];
+        for &(i, j, v) in ent { let (a, b) = (inv[i], inv[j]); let (r, c) = if a >= b { (a, b) } else { (b, a) }; val[start[r] + c - first[r]] += v; }
+        // Cholesky in place, row by row: L[r][c] = (A[r][c] - sum_k L[r][k] L[c][k]) / L[c][c]
+        for r in 0..n {
+            let fr = first[r];
+            for c in fr..=r {
+                let fc = first[c]; let k0 = fr.max(fc);
+                let mut s = val[start[r] + c - fr];
+                let (ro, co) = (start[r] - fr, start[c] - fc);
+                for k in k0..c { s -= val[ro + k] * val[co + k]; }
+                if c == r { val[ro + r] = s.max(1e-300).sqrt(); } else { val[ro + c] = s / val[co + c]; }
+            }
+        }
+        Sky { perm: perm.to_vec(), first, start, val }
+    }
+    pub fn solve(&self, b: &[f64]) -> Vec<f64> {
+        let n = self.perm.len(); let mut y: Vec<f64> = self.perm.iter().map(|&p| b[p]).collect();
+        for r in 0..n { let fr = self.first[r]; let ro = self.start[r] - fr; let mut s = y[r]; for k in fr..r { s -= self.val[ro + k] * y[k]; } y[r] = s / self.val[ro + r]; }
+        for r in (0..n).rev() { let fr = self.first[r]; let ro = self.start[r] - fr; y[r] /= self.val[ro + r]; let yr = y[r]; for k in fr..r { y[k] -= self.val[ro + k] * yr; } }
+        let mut x = vec![0.0; n]; for (k, &p) in self.perm.iter().enumerate() { x[p] = y[k]; } x
+    }
+}
+
+pub struct Floors { pub c: V3, pub r: Vec<f64>, pub cornea: Option<(V3, Vec<f64>)> }
+
+/// one pose: z (the free points, by slot) relaxed against the struts (p, q, l0, k, slack share) with the others at xs
+pub fn solve(z: &mut Vec<V3>, xs: &[V3], slot: &[usize], st: &[(usize, usize, f64, f64)], slk: &[f64], fl: &Floors, kfloor: f64, perm: &[usize], maxit: usize, tol: f64) -> (usize, f64) {
+    let nf = z.len(); let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; let nrm = |a: V3| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let mut base: Vec<(usize, usize, f64)> = vec![]; let mut dg = vec![0.0; nf];
+    for &(p, q, l0, k) in st { let w = k / l0; let (a, b) = (slot[p], slot[q]); if a != usize::MAX { dg[a] += w; } if b != usize::MAX { dg[b] += w; } if a != usize::MAX && b != usize::MAX { base.push((a.max(b), a.min(b), -w)); } }
+    let at = |z: &Vec<V3>, i: usize| if slot[i] != usize::MAX { z[slot[i]] } else { xs[i] };
+    let active = |z: &Vec<V3>| -> Vec<u8> { (0..nf).map(|k| { let mut m = 0u8; if nrm(sub(z[k], fl.c)) < fl.r[k] + 0.05 { m |= 1; } if let Some((cc, cr)) = &fl.cornea { if nrm(sub(z[k], *cc)) < cr[k] + 0.05 { m |= 2; } } m }).collect() };
+    let mut act = active(z); let mut sky: Option<Sky> = None; let mut it = 0; let mut last = f64::INFINITY;
+    while it < maxit {
+        if sky.is_none() {
+            let mut ent = base.clone(); for k in 0..nf { let a = act[k].count_ones() as f64; ent.push((k, k, dg[k] + kfloor * a + 1e-12)); }
+            sky = Some(Sky::factor(nf, perm, &ent));
+        }
+        let mut b = vec![[0.0f64; 3]; nf];
+        for (si, &(p, q, l0, k)) in st.iter().enumerate() {
+            let w = k / l0; let d = sub(at(z, p), at(z, q)); let l = nrm(d).max(1e-12); let lo = l0 * (1.0 - slk[si]); let lt = if l > l0 { l0 } else if l < lo { lo } else { l };
+            let t = [d[0] * lt / l, d[1] * lt / l, d[2] * lt / l]; let (a, bq) = (slot[p], slot[q]);
+            if a != usize::MAX { for c3 in 0..3 { b[a][c3] += w * (t[c3] + if bq == usize::MAX { xs[q][c3] } else { 0.0 }); } }
+            if bq != usize::MAX { for c3 in 0..3 { b[bq][c3] += w * (-t[c3] + if a == usize::MAX { xs[p][c3] } else { 0.0 }); } }
+        }
+        for k in 0..nf {
+            if act[k] & 1 != 0 { let d = sub(z[k], fl.c); let l = nrm(d).max(1e-12); let r_ = l.max(fl.r[k]); for c3 in 0..3 { b[k][c3] += kfloor * (fl.c[c3] + d[c3] * r_ / l); } }
+            if act[k] & 2 != 0 { if let Some((cc, cr)) = &fl.cornea { let d = sub(z[k], *cc); let l = nrm(d).max(1e-12); let r_ = l.max(cr[k]); for c3 in 0..3 { b[k][c3] += kfloor * (cc[c3] + d[c3] * r_ / l); } } }
+            for c3 in 0..3 { b[k][c3] += 1e-12 * z[k][c3]; }
+        }
+        let s = sky.as_ref().unwrap(); let mut mv = 0.0f64; let mut zn = z.clone();
+        for c3 in 0..3 { let bb: Vec<f64> = b.iter().map(|v| v[c3]).collect(); let xx = s.solve(&bb); for k in 0..nf { mv = mv.max((xx[k] - z[k][c3]).abs()); zn[k][c3] = xx[k]; } }
+        *z = zn; it += 1; last = mv;
+        if it % 10 == 0 { let na = active(z); if na != act { act = na; sky = None; } }
+        if mv < tol && it > 5 { break; }
+    }
+    // the floors met exactly at the end: each point under one lifted radially onto it
+    for k in 0..nf { let d = sub(z[k], fl.c); let l = nrm(d); if l < fl.r[k] { for c3 in 0..3 { z[k][c3] = fl.c[c3] + d[c3] * fl.r[k] / l; } }
+        if let Some((cc, cr)) = &fl.cornea { let d = sub(z[k], *cc); let l = nrm(d); if l < cr[k] { for c3 in 0..3 { z[k][c3] = cc[c3] + d[c3] * cr[k] / l; } } } }
+    (it, last)
+}

@@ -35,6 +35,7 @@ CONTACT_SKIP = 2      # rows past the crease left out of the contact: the turn, 
 PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin under it (lid_skin contact, GAP 0.2 mm): without it the solved fold passed through the band up to 1.6 mm and the crease read ragged, with holes
 TARSUS_SEAM = 1      # --pencil: 1 frees the upper band from the lash row to the crease (the pretarsal lid, over the tarsus: 10 mm high centrally against a crease 8 to 10 mm up, AAO) as a stiff plate that keeps its length (TARSUS_K) on the true eye surface (sclera and cornea), instead of carrying its rows on the ball, where they shortened up to 11 % along the lid and left the crease a dart; 0 carries them as before
 TARSUS_K = 430      # the tarsus's membrane stiffness over the skin's: tarsus 1.5 MPa in its toe region under 5 % strain (cadaver tension tests, PMC6900964) at about 1 mm thick, against lid_skin's skin, 0.007 MPa at 0.5 mm (1.5 x 1 / (0.007 x 0.5) = 429). Bending left at the skin's (EXPERIMENTAL)
+SKIN_PD = ('pd=1e-3', 'polish=2000')      # --pencil: lid_skin's projective dynamics (blink_rs/src/pd.rs): the struts and floors as projections, one matrix factored per pose, iterated until no point moves 1 micrometre, then 2,000 L-BFGS steps to settle the fine shape; () for the plain L-BFGS, which ran every pose to its 20,000-step cap (60 s a pose)
 PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
@@ -185,7 +186,9 @@ def solve_skin_pencil(sc, frames, out):
     carry_w = lambda X, j, M1: X + wcol[j][:, None] * (LP.carry_points(X, j, W0_, M1, c, r) - X)
     band = ing & (gr <= cr[np.clip(gc, 0, n_ - 1)])      # (the band: the sleeve and the lid from the fornix to the crease, every column)
     pin = band.copy(); fix = ~pin & (np.linalg.norm(V[idx] - c, axis=1) > 21.0)
-    tars = band & isup[np.clip(gc, 0, n_ - 1)] & (wcol[np.clip(gc, 0, n_ - 1)] > 0) & (gr >= lt['wet']) if TARSUS_SEAM else np.zeros(len(idx), bool)      # (the plate's edges: the lid from the wet row to the crease; its points past the lash row go free)
+    dmed_ = sa if up[0] == lt['en'] else sa[up].max() - sa      # (each column's distance along the margin from the medial canthus)
+    tcol = isup & (wcol >= 1.0) & (dmed_ >= LP.MEDIAL_HOLD)      # (the tarsus's columns: it ends at the punctum medially, the lacrimal part of the lid has none, and laterally where the lateral canthal tendon takes over (CANTH_HOLD); run into the corners, the stiff plate pulled the pinned lash row's edges to +77 %)
+    tars = band & tcol[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet']) if TARSUS_SEAM else np.zeros(len(idx), bool)      # (the plate's edges: the lid from the wet row to the crease; its points past the lash row go free)
     if TARSUS_SEAM: pin &= ~(tars & (gr > lt['lash']))
     rolled = {}      # (column: its rows past the crease, placed by the rolling fold, lid_pencil.roll, per pose)
     if PENCIL_ROLL and lt.get('pocket'):
@@ -269,7 +272,7 @@ def solve_skin_pencil(sc, frames, out):
         print('tarsus seam: %d points free as a plate (x%g), cornea radius %.2f mm' % (len(tfree), TARSUS_K, con['cornea'][3]))
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses, **con), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
-    o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND], check=True)
+    o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND] + list(SKIN_PD), check=True)
     W0 = G[lt['wet']]
     def lash(X, k, per=1):      # (each lash riding whole with the margin column nearest its root, `per` points a lash; the lower lid's stay. Each point by its own nearest column, a lash near the inner corner took two columns' frames and kinked)
         from scipy.spatial import cKDTree

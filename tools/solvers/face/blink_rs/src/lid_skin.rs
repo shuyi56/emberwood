@@ -18,7 +18,8 @@
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs, path::PathBuf, time::Instant};
 mod lbfgs;
-use lbfgs::{lbfgs_capped, V3};
+mod pd;
+use lbfgs::{lbfgs_capped, lbfgs_pre, V3};
 
 const E_SKIN: f64 = 0.007; // MPa (3 x 2.32 kPa)
 const H_SKIN: f64 = 0.5; // mm
@@ -111,13 +112,18 @@ fn main() {
             hinges.push((ids, dihedral(&v0, ids), 0.5 * dflex * 3.0 * el * el / area * hs));
         }
     }
+    let fast: Option<f64> = a.iter().find_map(|s| s.strip_prefix("fast=").and_then(|v| v.parse().ok()));      // (fast=RTOL: the preconditioned solve, lbfgs_pre, stopped when the energy falls by less than RTOL of itself over WIN iterations; the floors in one round when there is no contact)
+    let mut dinv = vec![0.0f64; 3 * free.len()]; { let mut kd = vec![0.0f64; n]; for &(p, q, l0, k) in &st { kd[p] += k / l0; kd[q] += k / l0; } for (s_, &i) in free.iter().enumerate() { let v = 1.0 / kd[i].max(1e-12); for c3 in 0..3 { dinv[3 * s_ + c3] = v; } } }
+    let pdtol: Option<f64> = a.iter().find_map(|s| s.strip_prefix("pd=").and_then(|v| v.parse().ok()));      // (pd=TOL mm: projective dynamics (pd.rs), iterated until no point moves TOL in a step; used when the sheet is struts and floors only)
+    let pdpolish: usize = a.iter().find_map(|s| s.strip_prefix("polish=").and_then(|v| v.parse().ok())).unwrap_or(0);
+    let pd_perm: Vec<usize> = if pdtol.is_some() { let mut adj = vec![vec![]; free.len()]; for &(p, q, _, _) in &st { let (a_, b_) = (slot[p], slot[q]); if a_ != usize::MAX && b_ != usize::MAX && a_ != b_ { adj[a_].push(b_); adj[b_].push(a_); } } pd::rcm(&adj) } else { vec![] };
     let kball = 1000.0 * ks; let floor0: Vec<f64> = free.iter().map(|&i| (r + CLEAR).min(norm(sub(v0[i], c)))).collect();
     let cornea: Option<(V3, f64)> = js.get("cornea").and_then(|v| v.as_array()).map(|q| ([q[0].as_f64().unwrap(), q[1].as_f64().unwrap(), q[2].as_f64().unwrap()], q[3].as_f64().unwrap()));      // (the eye's front: the cornea, a second sphere bulging through the ball's; the floor is the union of the two. blink_render --pencil fits it from the eye build)
     let cfloor0: Vec<f64> = match cornea { Some((cc, rc)) => free.iter().map(|&i| (rc + CLEAR).min(norm(sub(v0[i], cc)))).collect(), None => vec![] };      // (no point is asked to sit further off the ball than it does in the open eye: the lining lies on it)
     let poses = js["poses"].as_array().unwrap(); let cache: PathBuf = a.iter().find_map(|s| s.strip_prefix("cache=").map(PathBuf::from)).unwrap_or(PathBuf::from(format!("{}.cache", a[1])));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); key = fnv(key, fs::read(&a[0]).unwrap().as_slice());
-    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
+    let nsub: usize = a.iter().find_map(|s| s.strip_prefix("sub=").and_then(|v| v.parse().ok())).unwrap_or(1); key = fnv(key, format!("{} {} {}", nsub, a.iter().filter(|s| s.starts_with("foldbend=") || s.starts_with("fast=") || s.starts_with("pd=") || s.starts_with("polish=")).cloned().collect::<Vec<_>>().join(" "), a.iter().filter(|s| s.starts_with("bend=")).cloned().collect::<Vec<_>>().join(" ")).as_bytes());
     let mut x: Vec<V3> = v0.clone(); let mut out = vec![]; let mut times = vec![];
     for (pi, pose) in poses.iter().enumerate() {
         let tg: Vec<V3> = pose["pinned"].as_array().unwrap().iter().map(v3).collect(); let prev: Vec<V3> = pinned.iter().map(|&i| x[i]).collect(); for (k, &i) in pinned.iter().enumerate() { x[i] = tg[k]; }
@@ -136,7 +142,7 @@ fn main() {
             if let (Some(fi), Some(fr)) = (pose.get("floor_i").and_then(|v| v.as_array()), pose.get("floor_r").and_then(|v| v.as_array())) {
                 for (q, rv) in fi.iter().zip(fr.iter()) { let i = q.as_u64().unwrap() as usize; if slot[i] != usize::MAX { floor[slot[i]] = floor[slot[i]].max(rv.as_f64().unwrap()); deep = true; } }
             }
-            let nr_ = if con.is_empty() && !deep { 1 } else { ROUNDS };
+            let nr_ = if con.is_empty() && (!deep || fast.is_some() || pdtol.is_some()) { 1 } else { ROUNDS };
             for rd in 0..nr_ {
             let kc = if nr_ > 1 { kball * CONTACT_RAMP.powf((nr_ - 1 - rd) as f64 / (nr_ - 1) as f64) } else { kball };      // (the contact stiffened round by round: a fold that starts up to 1.8 mm through the lid, shoved out at full stiffness at once, crushed its triangles (stretch to 3147 %) and the line search thrashed)      // (contact: each fold point paired with the nearest lid vertex under it, again every round as the fold moves)
             let pairs: Vec<(usize, V3, V3, f64)> = con.iter().filter_map(|&i| { let k = slot[i]; if k == usize::MAX { return None; } let p = z[k];
@@ -174,7 +180,14 @@ fn main() {
                 let mut v_: Vec<(f64, usize)> = pairs.iter().filter_map(|&(k, pb, nb, gk)| { let d = sub(z[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]); if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { Some((gk - sn, free[k])) } else { None } }).collect();
                 v_.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); eprintln!("  unmet {}: {:?}", v_.len(), &v_[..v_.len().min(12)]);
             }
-            let (fe_, it_) = lbfgs_capped(fg, &mut z, 20, 20000 / nr_, if hinge_mode { STEP_CAP } else { f64::INFINITY }); eprintln!("  energy {:.6e} after {} iterations{}", fe_, it_, if con.is_empty() { String::new() } else { format!(", {} contact pairs", pairs.len()) });
+            if let (Some(tl), true) = (pdtol, con.is_empty() && hinges.is_empty() && quads.is_empty()) {
+                let fl = pd::Floors { c, r: floor.clone(), cornea: cornea.map(|(cc, _)| (cc, cfloor0.clone())) };
+                let (it_, mv) = pd::solve(&mut z, &xs, &slot, &st, &slk, &fl, 2.0 * kball, &pd_perm, 20000 / nr_, tl);
+                let mut gtmp = vec![[0.0; 3]; z.len()]; let fe0 = fg(&z, &mut gtmp);
+                let (fe_, it2) = if pdpolish > 0 { lbfgs_capped(&fg, &mut z, 20, pdpolish, f64::INFINITY) } else { (fe0, 0) };      // (the projections find the sheet's broad shape in a few hundred cheap steps; L-BFGS then settles the fine one, which it does fast)
+                eprintln!("  energy {:.6e} after {} projective steps (last move {:.1e} mm), {:.6e} after {} L-BFGS steps", fe0, it_, mv, fe_, it2); continue;
+            }
+            let (fe_, it_) = match fast { Some(rt) => lbfgs_pre(fg, &mut z, 20, 20000 / nr_, &dinv, rt, 25), None => lbfgs_capped(fg, &mut z, 20, 20000 / nr_, if hinge_mode { STEP_CAP } else { f64::INFINITY }) }; eprintln!("  energy {:.6e} after {} iterations{}", fe_, it_, if con.is_empty() { String::new() } else { format!(", {} contact pairs", pairs.len()) });
             }
             }
             for (k, &i) in free.iter().enumerate() { x[i] = z[k]; }
