@@ -17,7 +17,7 @@
     ['eye', 't1-corner-before-after', 'Room 11', 'The inner corner, the build before against T1', 'It reads as its own body.'],
     ['eye', 'f02-carve-reordered', 'Room 13', "The face cut in a carver's order", 'Its setting: placed by the face around it.'],
     ['eye', 'l04-natural', 'The hall', 'The lashes grown from the lid margin, natural', 'No lashes grow medial of the ducts, beside it.'],
-    ['eye', 'l04-curled', 'The hall', 'The lashes curled to the makeup guides', 'No lashes grow medial of the ducts, beside it.'],
+    ['eye', 'l04-curled', 'The hall', 'The lashes curled to the published curl guides', 'No lashes grow medial of the ducts, beside it.'],
   ];
   const GAP = 1.6, BOX_W = 1.5, BOX_H = 1.05, LANE = {eye: 0.3, fin: 0.3};
   const ren = new T.WebGLRenderer({canvas, antialias: true}); ren.setPixelRatio(Math.min(devicePixelRatio, 2)); ren.outputEncoding = T.sRGBEncoding;
