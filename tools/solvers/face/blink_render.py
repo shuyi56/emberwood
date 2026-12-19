@@ -23,6 +23,7 @@ from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
 FOLD_FIT = os.environ.get('FOLD_FIT', '')      # a run dir whose shut solve the fold's rows are cut to (the fitting); empty for the crease-length cut
+FOLD_FIT_FROM = 0.5      # the fitting averages the poses from this share of the closure to shut (E)
 FOLD_UNROLLED = 1      # the fold's tucked rows at their unrolled length along the lid (see where skin.json is written)
 ROLL_ELASTICA, ELASTICA_SLACK = 0, 0.1      # (off: starts curled outward everywhere (+5 to +12) and every column outward at 6 of 8 poses, but columns 48 to 57 still turned in at shut and the 75 % frame tore wider laterally) the fold's start per column and pose: the strip's own least-bending shape (strip_start); the far end slides down where the strip would be taut, leaving 10 % of its length to spare (E)
 ROLL_BRANCH = 1      # the fold's start in each pose: its outward loop sized by the strip's own rest length (see roll_start)
@@ -367,8 +368,9 @@ def solve_skin_pencil(sc, frames, out):
         pmap = {(int(r_), int(c_)): q for q, (r_, c_) in enumerate(zip(gr, gc)) if r_ >= 0}; rl = []
         fit_ = None
         if FOLD_FIT and os.path.exists(os.path.join(FOLD_FIT, 'skin_out.json')):      # (FOLD_FIT: a run dir of the same face whose shut pose is the fitting; edges by their vertex ids, the same mesh)
-            Xf_ = np.array(json.load(open(os.path.join(FOLD_FIT, 'skin_out.json')))['V'])[-1]; Ff_ = np.array(json.load(open(os.path.join(FOLD_FIT, 'skin.json')))['F'])
-            Ef_ = np.unique(np.sort(np.r_[Ff_[:, [0, 1]], Ff_[:, [1, 2]], Ff_[:, [2, 0]]], 1), axis=0); fit_ = {(int(a), int(b)): float(np.linalg.norm(Xf_[a] - Xf_[b])) for a, b in Ef_}
+            Xa_ = np.array(json.load(open(os.path.join(FOLD_FIT, 'skin_out.json')))['V']); Ff_ = np.array(json.load(open(os.path.join(FOLD_FIT, 'skin.json')))['F'])
+            k0_ = int(FOLD_FIT_FROM * (len(Xa_) - 1)); Ef_ = np.unique(np.sort(np.r_[Ff_[:, [0, 1]], Ff_[:, [1, 2]], Ff_[:, [2, 0]]], 1), axis=0)
+            Lf_ = np.mean([np.linalg.norm(Xa_[k][Ef_[:, 0]] - Xa_[k][Ef_[:, 1]], axis=1) for k in range(k0_, len(Xa_))], axis=0); fit_ = {(int(a), int(b)): float(l) for (a, b), l in zip(Ef_, Lf_)}      # (each edge's mean length over the closing poses from FOLD_FIT_FROM of the way on: shut alone left the rows the wrong length partway down, and the 75 % frame tore)
         for j in range(n_):
             j2 = (j + 1) % n_
             if j not in kb_ or j2 not in kb_: continue
