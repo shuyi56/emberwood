@@ -103,3 +103,26 @@ heightmaps' (2.2 s against 2.3 s for the solve stage).
 
 The WASM build was not run here (no wasm32 target installed); eye.rs uses nothing the WASM build lacks but the cache
 files.
+
+## The rules-based lining (`lining=1`, EXPERIMENTAL, work in progress)
+
+`lining=1` with `sleeve=1` replaces the 8-row sleeve and the soft branch with one sheet per column, solved from rules in
+`face_rs/src/lining.rs` (Rust only so far; the Python path has no `lining=1` yet). Knobs: `liningAbd` (degrees at which
+the sheet is taut, E, 9.5), `gazeAdd` (adduction +, abduction −), `liningRows` (64), `liningRmin` (0.3 mm), `liningGap`
+(0.2 mm, also the sheet's thickness), `liningIters` (3000). Cached as the `lining` stage, keyed on the carve.
+
+Rounds on the Warden, side +1, settings sleeve=1 crestFixed=1 eyeAhead=0 nasalIn=12 nasalOut=45 lacrimal=1 enRound=6:
+
+| round | change | fold height | pocket | least concave radius | last move | lining s |
+|---|---|---|---|---|---|---|
+| 1 | slack spread over the whole on-ball run, bending weight 0.02 | 0.63 | 0.50 | 0.157 | 0.0126 | 21.5 |
+| 2 | bending from thin-plate theory t²/12(1−ν²)h², slack ramped in over 600 iterations | 0.60 | 0.51 | 0.196 | 0.0076 | 26.9 |
+| 3 | the ball carries its conjunctiva: slack only on the free run (lacus, caruncle, 2 mm of plica), tied past it | 0.50 | 0.62 | 0.207 | 0.0071 | 21.8 |
+
+Round 3 put the fold in the right place (where the sheet leaves the ball at the caruncle), but the slack does not turn
+into one fold. Path lengths show 30 to 70 % of the 2 mm slack is taken as compression, and in adduction (4.1 mm slack)
+it breaks into small steps; abduction (no slack) gives about the same fold height and pocket, so those numbers come from
+the caruncle's mound and the end rows, not from the slack. Diagnosis: the solver. The quasi-static projective-dynamics
+solve starts flat against the ball and settles in the nearest local minimum (many small wrinkles); it also does not
+converge in 3000 iterations. Next: seed the fold from the compressed sheet's lowest buckling modes and finish with a
+Newton solve on the same energy. Section sheet: `/mnt/project-files/eye-rust-port/lining-sections-round3.png`.

@@ -37,7 +37,19 @@ pub const LINING_ITERS: usize = 3000;
 pub const LINING_TOL: f64 = 2e-6; // mm per iteration
 // the constraints' weights (E: only their ratios matter; contacts and the radius far above stretch, bending light)
 pub const W_STRETCH: f64 = 1.0;
-pub const W_BEND: f64 = 0.02;
+// bending against stretch from thin-plate theory (Timoshenko and Woinowsky-Krieger, Theory of Plates and Shells, ch. 1):
+// per edge of length h along a column, stretch costs (E t / 2h) dl^2 and bending (D / 2h^3) |lap|^2 with
+// D = E t^3 / 12(1 - nu^2), so w_bend / w_stretch = t^2 / (12 (1 - nu^2) h^2). t = SELF_GAP (the sheet's thickness, Howlett
+// 2014), nu = 0.5 (soft tissue is nearly incompressible, Fung, Biomechanics, 1993). Per column, from its own laid h.
+pub const NU: f64 = 0.5;
+// The ball carries its conjunctiva: the bulbar conjunctiva lies loosely on Tenon's capsule and is fused to it near the
+// limbus (StatPearls, "Anatomy, Head and Neck, Eye Conjunctiva", NBK519502), so as the globe turns the sheet on it goes
+// with it and the reserve gathers where the sheet leaves the ball, at the plica (Duane vol. 2 ch. 2). So the slack is
+// put on the free run only: from the wet row across the lacus and the caruncle to PLICA_W (2 mm, PMC3566239) onto the
+// ball; past that each point is tied to its laid place on the ball with W_TIE (E: "loose" has no measured stiffness).
+pub const W_TIE: f64 = 1.0;
+pub const LINING_RAMP: usize = 600; // iterations over which the slack is let in (continuation: the buckle is chosen while the slack is small)
+pub const CAND_EVERY: usize = 10; // self-contact candidates rebuilt this often (iterations)
 pub const W_RMIN: f64 = 20.0;
 pub const W_CONTACT: f64 = 50.0;
 
@@ -116,30 +128,39 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let abd = g(pr, "liningAbd", LINING_ABD) + g(pr, "gazeAdd", 0.0);
     let mut rest_col = vec![0.0; (nl - 1) * nt];
     let mut slack = vec![0.0; nt];
+    let mut extra_col = vec![0.0; (nl - 1) * nt];
+    let mut tied = vec![false; n];
     for i in 0..nt {
         let th = inp.cols.th[i].to_radians();
         slack[i] = r * abd.to_radians() * (-th.cos()).max(0.0);
-        let on: Vec<bool> = (0..nl - 1).map(|k| (k as f64 + 0.5) / (nl - 1) as f64 * lend[i] > off[i] + crate::eye::k::MENISCUS).collect();
+        let free_end = off[i] + crate::eye::k::MENISCUS + crate::eye::k::PLICA_W;
+        let on: Vec<bool> = (0..nl - 1).map(|k| { let l = (k as f64 + 0.5) / (nl - 1) as f64 * lend[i]; l > crate::eye::k::MENISCUS && l < free_end }).collect();
+        for k in 1..nl - 1 { if (k as f64) / (nl - 1) as f64 * lend[i] >= free_end { tied[id(k, i)] = true; } }
         let lon: f64 = (0..nl - 1).filter(|&k| on[k]).map(|k| norm(sub(x0[id(k + 1, i)], x0[id(k, i)]))).sum();
         for k in 0..nl - 1 {
             let e = norm(sub(x0[id(k + 1, i)], x0[id(k, i)]));
-            rest_col[k * nt + i] = if on[k] && lon > 1e-9 { (e * (1.0 + slack[i] / lon)).max(0.5 * e) } else { e };
+            rest_col[k * nt + i] = e;
+            extra_col[k * nt + i] = if on[k] && lon > 1e-9 { e * slack[i] / lon } else { 0.0 };
         }
     }
     let rest_row: Vec<f64> = (0..n).map(|q| { let (k, i) = (q / nt, q % nt); norm(sub(x0[id(k, i + 1)], x0[id(k, i)])) }).collect();
     let hcol: Vec<f64> = (0..nt).map(|i| lend[i] / (nl - 1) as f64).collect();
+    let tk = g(pr, "liningGap", SELF_GAP);
+    let wb: Vec<f64> = (0..nt).map(|i| W_STRETCH * tk * tk / (12.0 * (1.0 - NU * NU) * hcol[i] * hcol[i])).collect();
+    let wb_row: Vec<f64> = (0..n).map(|q| { let h = rest_row[q].max(1e-6); W_STRETCH * tk * tk / (12.0 * (1.0 - NU * NU) * h * h) }).collect();
     // the constraints, each a small stencil: (points, coefficients); weights below
     struct Con { p: Vec<usize>, a: Vec<f64>, w: f64 }
     let mut cons: Vec<Con> = vec![];
-    let mut kind: Vec<u8> = vec![];      // 0 stretch col, 1 stretch row, 2 bend col, 3 rmin col, 4 bend row, 5 contact
+    let mut kind: Vec<u8> = vec![];      // 0 stretch col, 1 stretch row, 2 bend col, 3 rmin col, 4 bend row, 5 contact, 6 tie to the ball
     for k in 0..nl - 1 { for i in 0..nt { cons.push(Con { p: vec![id(k, i), id(k + 1, i)], a: vec![-1.0, 1.0], w: W_STRETCH }); kind.push(0); } }
     for k in 1..nl - 1 { for i in 0..nt { cons.push(Con { p: vec![id(k, i), id(k, i + 1)], a: vec![-1.0, 1.0], w: W_STRETCH }); kind.push(1); } }
     for k in 1..nl - 1 { for i in 0..nt {
-        cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: W_BEND }); kind.push(2);
+        cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: wb[i] }); kind.push(2);
         cons.push(Con { p: vec![id(k - 1, i), id(k, i), id(k + 1, i)], a: vec![1.0, -2.0, 1.0], w: W_RMIN }); kind.push(3);
-        cons.push(Con { p: vec![id(k, i + nt - 1), id(k, i), id(k, i + 1)], a: vec![1.0, -2.0, 1.0], w: W_BEND }); kind.push(4);
+        cons.push(Con { p: vec![id(k, i + nt - 1), id(k, i), id(k, i + 1)], a: vec![1.0, -2.0, 1.0], w: wb_row[id(k, i)] }); kind.push(4);
     } }
     for q in 0..n { if !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_CONTACT }); kind.push(5); } }
+    for q in 0..n { if tied[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_TIE }); kind.push(6); } }
     // the global matrix over the free points: sum w A'A
     let mut fpos = vec![usize::MAX; n];
     let free: Vec<usize> = (0..n).filter(|&q| !fixed[q]).collect();
@@ -171,7 +192,24 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut last = 0.0;
     let iters = g(pr, "liningIters", LINING_ITERS as f64) as usize;
     let mut proj: Vec<V3> = vec![[0.0; 3]; cons.len()];
+    let mut cand: Vec<Vec<usize>> = vec![vec![]; n];
+    let ramp = LINING_RAMP.min(iters.max(1));
     for it in 0..iters {
+        let fr = ((it + 1) as f64 / ramp as f64).min(1.0);
+        if it % CAND_EVERY == 0 {
+            // the self-contact candidates: other leaves' points (same or next columns, more than 3 rows apart) near enough to meet before the next rebuild
+            let reach = gap + 0.5;
+            for q in 0..n {
+                if fixed[q] { continue; }
+                let (k0, i0) = (q / nt, q % nt);
+                let mut cl = vec![];
+                for di in [nt - 1, 0, 1] {
+                    let ii = (i0 + di) % nt;
+                    for kk in 0..nl { if (kk as i64 - k0 as i64).abs() > 3 && norm(sub(x[q], x[id(kk, ii)])) < reach { cl.push(id(kk, ii)); } }
+                }
+                cand[q] = cl;
+            }
+        }
         // local step
         for (ci, cn) in cons.iter().enumerate() {
             let pt = |j: usize| x[cn.p[j]];
@@ -179,10 +217,11 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 0 | 1 => {
                     let d = sub(pt(1), pt(0));
                     let l = norm(d).max(1e-12);
-                    let rest = if kind[ci] == 0 { rest_col[cn.p[0]] } else { rest_row[cn.p[0]] };
+                    let rest = if kind[ci] == 0 { rest_col[cn.p[0]] + fr * extra_col[cn.p[0]] } else { rest_row[cn.p[0]] };
                     mul(d, rest / l)
                 }
                 2 | 4 => [0.0; 3],
+                6 => x0[cn.p[0]],
                 3 => {
                     let lap = add(sub(pt(0), mul(pt(1), 2.0)), pt(2));
                     let nrm = sub(pt(1), c);
@@ -212,12 +251,8 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let zl = inp.zlacus[q % nt];
                     if p[2] < zl { p[2] = zl; }
                     // the sheet itself: away from the nearest point of another leaf (same or next columns, rows apart)
-                    let (k0, i0) = (q / nt, q % nt);
                     let mut best = (gap, usize::MAX);
-                    for di in [nt - 1, 0, 1] {
-                        let ii = (i0 + di) % nt;
-                        for kk in 0..nl { if (kk as i64 - k0 as i64).abs() > 3 { let dd = norm(sub(p, x[id(kk, ii)])); if dd < best.0 { best = (dd, id(kk, ii)); } } }
-                    }
+                    for &o in &cand[q] { let dd = norm(sub(p, x[o])); if dd < best.0 { best = (dd, o); } }
                     if best.1 != usize::MAX {
                         let o = x[best.1];
                         let d = sub(p, o);
@@ -249,7 +284,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
         }
         it_done = it + 1;
         last = mv;
-        if mv < LINING_TOL { break; }
+        if fr >= 1.0 && mv < LINING_TOL { break; }
     }
     // the sections: per column near the corner, how the sheet stands off the ball, folds back and bends
     let mut sections = vec![];
