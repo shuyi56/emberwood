@@ -16,6 +16,9 @@ lateral canthus. A pose turns alpha and keeps s; rho is kept.
 """
 import numpy as np
 
+LATERAL_HOLD = 3.0      # mm from the lateral canthus over which the turn fades in (E: the lateral canthal tendon's band at the corner)
+MEDIAL_HOLD = 6.25      # mm from the medial canthus: the lacrimal part of the margin, which has no tarsus and lies off the ball in the lacus, out to the punctum (6 to 6.5 mm, eyeplastics.com); its points stand far off the lid's plane (to 15.6 mm from the ball's centre) and a full turn threw them 12 times their spacing
+
 
 class Pencil:
     def __init__(self, c, r, lateral, medial):
@@ -63,3 +66,27 @@ def carry(G0, M1, c, r):
     ct, cb = (w * t0[None]).sum(-1), (w * b0[None]).sum(-1); w1 = ct[..., None] * t1[None] + cb[..., None] * b1[None]
     Q = np.cos(g)[..., None] * n1[None] + np.sin(g)[..., None] * w1
     return c + rho[..., None] * Q
+
+
+def carry_points(X, col, M0, M1, c, r):
+    """any points X (k, 3), each given the margin column it rides with (col), carried as carry() carries the band"""
+    c = np.asarray(c, float); pr = lambda M: c + r * (M - c) / np.linalg.norm(M - c, axis=-1, keepdims=True); M0, M1 = pr(M0), pr(M1)
+    n0, t0, b0 = _frame(M0, c); n1, t1, b1 = _frame(M1, c); n0, t0, b0, n1, t1, b1 = (a_[col] for a_ in (n0, t0, b0, n1, t1, b1))
+    rho = np.linalg.norm(X - c, axis=-1); q = (X - c) / rho[:, None]; cosg = np.clip((q * n0).sum(-1), -1, 1); g = np.arccos(cosg); w = q - cosg[:, None] * n0
+    w = w / np.maximum(np.linalg.norm(w, axis=-1, keepdims=True), 1e-12); w1 = (w * t0).sum(-1)[:, None] * t1 + (w * b0).sum(-1)[:, None] * b1
+    return c + rho[:, None] * (np.cos(g)[:, None] * n1 + np.sin(g)[:, None] * w1)
+
+
+def blink(G, wet, en, ex, c, r, bs):
+    """the upper margin (row `wet` of the eye build's grid G, rows x 180 columns) per closure b in bs: its plane turned
+    from the open upper lid's toward the lower lid's by b, each point keeping its arc length from the lateral canthus.
+    Returns the pencil, the upper columns, and the margin (cols, 3) per pose"""
+    n = G.shape[1]; up = np.r_[np.arange(ex, n), np.arange(0, en + 1)] if ex > en else np.arange(ex, en + 1); lo = np.setdiff1d(np.arange(n), up)
+    P = Pencil(c, r, G[wet, ex], G[wet, en]); al, s, rho = P.coords(G[wet]); rr = P.circle(al)[2]; ang = s / rr; ang[up] = np.unwrap(ang[up]); s = ang * rr      # (the arc's angle unwrapped along the lid: it wrapped once mid-lid and tore the band between two columns)
+    aU = np.median(al[up[5:-5]]); aL = np.median(al[lo[5:-5]])
+    W = G[wet, up]; sa = np.r_[0, np.cumsum(np.linalg.norm(np.diff(W, axis=0), axis=1))]
+    fl = np.clip((sa - 0.5) / (LATERAL_HOLD - 0.5), 0, 1); fm = np.clip((sa[-1] - sa - 0.5) / (MEDIAL_HOLD - 0.5), 0, 1); wt = (fl * fl * (3 - 2 * fl)) * (fm * fm * (3 - 2 * fm))
+    out = []
+    for b in bs:
+        a2 = al.copy(); a2[up] += (aL - aU) * b * wt; out.append(P.point(a2, s, rho))
+    return P, up, out

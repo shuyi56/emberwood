@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
 PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
@@ -154,6 +155,41 @@ def solve_skin(sc, B, frames, out, roll=False):
     return idx, np.array(json.load(open(o))['V'])
 
 
+def solve_skin_pencil(sc, frames, out):
+    """--pencil: the blink driven by the face's own lid rows (lid_pencil.py), not by blink_elastic's plates. The upper
+    band, the sleeve under it through the crease, turns with its margin on the circles through both corners; the lower
+    band stays (it only slides toward the nose, not modelled yet); the fold above the crease and the skin round it are
+    solved (lid_skin), the skin past 21 mm from the ball's centre held. Returns (indices, positions per pose) and a
+    function that carries any points (the lashes) with the band."""
+    import subprocess
+    import lid_pencil as LP
+    V = sc['V']; c = sc['c']; r = float(frames[0]['r']); lt = sc['lid_tag']; n_ = lt['nth']; cr = np.array(lt['crease'])
+    idx = np.flatnonzero(np.linalg.norm(V - c, axis=1) < 24.0); g = sc['gi'][idx] - lt['i0']; gr, gc = g // n_, g % n_; ing = (g >= 0) & (gr <= cr.max() + 40)
+    loc = -np.ones(int(sc['gi'].max()) + 1, int); loc[sc['gi']] = np.arange(len(sc['gi'])); nrow = int(cr.max()) + 1
+    G = sc['V'][loc[lt['i0'] + np.arange(nrow)[:, None] * n_ + np.arange(n_)[None]]]
+    bs = [f['b'] for f in frames]; P, up, Ms = LP.blink(G, lt['wet'], lt['en'], lt['ex'], c, r, bs); isup = np.zeros(n_, bool); isup[up] = True
+    W0_ = G[lt['wet']]; sa = np.zeros(n_); seg_ = np.linalg.norm(np.diff(W0_[up], axis=0), axis=1); sa[up] = np.r_[0, np.cumsum(seg_)]; dca = np.minimum(sa, sa[up].max() - sa)
+    wcol = np.where(isup, np.clip((dca - CANTH_HOLD[0]) / (CANTH_HOLD[1] - CANTH_HOLD[0]), 0, 1), 0.0); wcol = wcol * wcol * (3 - 2 * wcol)      # (the band's move faded to nothing at the corners, where the canthal tendons hold it: carried by the margin's frame there, a corner's sleeve swung 11 mm on the first pose, the margin turning a corner)
+    carry_w = lambda X, j, M1: X + wcol[j][:, None] * (LP.carry_points(X, j, W0_, M1, c, r) - X)
+    band = ing & (gr <= cr[np.clip(gc, 0, n_ - 1)])      # (the band: the sleeve and the lid from the fornix to the crease, every column)
+    pin = band.copy(); fix = ~pin & (np.linalg.norm(V[idx] - c, axis=1) > 21.0)
+    poses = []
+    for k, M1 in enumerate(Ms):
+        T = V[idx][pin].copy(); m = isup[gc[pin]]
+        T[m] = carry_w(V[idx][pin][m], gc[pin][m], M1); poses.append(dict(pinned=T.tolist()))
+    print('pencil: %d points of the band held to it (%d on the upper lid), %d free, %d still' % (int(pin.sum()), int((pin & isup[np.clip(gc, 0, n_ - 1)]).sum()), int((~pin & ~fix).sum()), int(fix.sum())))
+    re = -np.ones(len(V), int); re[idx] = np.arange(len(idx)); Fk = sc['F'][(re[sc['F']] >= 0).all(1)]; Fl = re[Fk]
+    fold = ing & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else np.zeros(len(idx), bool)
+    js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses), open(js, 'w'))
+    exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
+    o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND], check=True)
+    W0 = G[lt['wet']]
+    def lash(X, k):      # (points riding with the margin's nearest upper column; the lower lid's stay)
+        from scipy.spatial import cKDTree
+        j = cKDTree(W0).query(X)[1]; Y = X.copy(); m = isup[j]; Y[m] = carry_w(X[m], j[m], Ms[k]); return Y
+    return (idx, np.array(json.load(open(o))['V'])), lash
+
+
 def main_face(a):
     """POSES.json OUTDIR --face GEO.json [--lashes LASHES.npz] [--full]: the blink on the Warden's own face"""
     from PIL import Image
@@ -162,7 +198,9 @@ def main_face(a):
     sc = scene(geo, -1); B = FaceBind(sc, frames[0]); near = np.linalg.norm(sc['V'] - sc['c'], axis=1) < 22.0; tV = B.tie(sc['V'][near])
     L = np.load(a[a.index('--lashes') + 1])['lashes'] if '--lashes' in a else np.zeros((0, 12, 3)); tL = B.tie(L.reshape(-1, 3)) if len(L) else None
     views = [('front', 0.0), ('three', 30.0)] if '--full' in a else [('front', 0.0)]; code = hashlib.sha1(open(__file__, 'rb').read()).hexdigest()[:10]
-    skinV = solve_skin(sc, B, frames, out, roll='--roll' in a) if '--skin' in a else None
+    lashmove = None
+    if '--pencil' in a: skinV, lashmove = solve_skin_pencil(sc, frames, out)
+    else: skinV = solve_skin(sc, B, frames, out, roll='--roll' in a) if '--skin' in a else None
     for v, deg in views:
         ims = []
         for f in frames:
@@ -172,7 +210,7 @@ def main_face(a):
                 if skinV is not None: V[skinV[0]] = skinV[1][frames.index(f)]
                 else: V[near] = B.move(tV, f)
                 s2['V'] = V
-                Lm = B.move(tL, f, full=True).reshape(L.shape) if tL is not None else L
+                Lm = (lashmove(L.reshape(-1, 3), frames.index(f)).reshape(L.shape) if lashmove else B.move(tL, f, full=True).reshape(L.shape)) if tL is not None else L
                 Image.fromarray(clay(s2, list(Lm), 0.035, v, deg)).save(p)
             im = Image.open(p).convert('RGB'); im.save(os.path.join(out, 'face_%s_%03d.png' % (v, round(100 * f['b'])))); ims.append(im)
         sm = [i.resize((i.width // 2, i.height // 2)) for i in ims]; seq = sm + sm[-2:0:-1]

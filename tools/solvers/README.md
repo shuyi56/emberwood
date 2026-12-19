@@ -833,6 +833,15 @@ lid band (wet line to crease) with the margin at constant width. Measured at shu
 at the margin and -12 % (median) at the crease, inside the tarsus's 15.8 % extensibility (Flinders). Keeping every
 row's length instead shears the band (across rows 7 % median, 79 % p90), so the band keeps its width.
 
+`blink_render.py POSES.json OUT --face GEO.json --pencil [--lashes NPZ] [--full]` drives the blink from it: the face's own
+band (fornix to crease, every column) held to the pencil's motion, the turn fading in over 3 mm at the lateral corner
+and over the 6.25 mm lacrimal part at the medial (`LATERAL_HOLD`, `MEDIAL_HOLD`; without them the lacrimal margin, off
+the ball, swung 12 times its spacing), the lashes carried with the margin, the fold and the skin round it solved by
+`lid_skin`. POSES.json gives only the closures and the ball. At shut on the Warden: the lids meet within 0.28 mm
+(median), the margin stretches 1 % (median), the free skin 2.9 % at the 90th percentile (11 % glued to blink_elastic's
+plates, 94 % before the fold). Left: the fold's top edge still stands as a lip over the turned band, and the hidden
+lining tears at the inner corner (rows 0 and 1, columns 90 to 94).
+
 ### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
 
     python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
