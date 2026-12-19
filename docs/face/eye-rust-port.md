@@ -118,6 +118,8 @@ Rounds on the Warden, side +1, settings sleeve=1 crestFixed=1 eyeAhead=0 nasalIn
 | 1 | slack spread over the whole on-ball run, bending weight 0.02 | 0.63 | 0.50 | 0.157 | 0.0126 | 21.5 |
 | 2 | bending from thin-plate theory t²/12(1−ν²)h², slack ramped in over 600 iterations | 0.60 | 0.51 | 0.196 | 0.0076 | 26.9 |
 | 3 | the ball carries its conjunctiva: slack only on the free run (lacus, caruncle, 2 mm of plica), tied past it | 0.50 | 0.62 | 0.207 | 0.0071 | 21.8 |
+| 4 | sheet on the caruncle and the lacus floor seated (rule 4); the free run seeded in its first clamped buckling mode, A = 2 sqrt(slack Lf)/pi (Hutchinson and Suo 1992), `liningSeed` | 1.88 | 0.33 | 0.072 | 0.008 | 21.6 |
+| 5 | tear-film adhesion: surfaces within a meniscus height (0.3 mm, Wang 2008) drawn together | 1.79 | 0.38 | 0.058 | 0.067 | 29.0 |
 
 Round 3 put the fold in the right place (where the sheet leaves the ball at the caruncle), but the slack does not turn
 into one fold. Path lengths show 30 to 70 % of the 2 mm slack is taken as compression, and in adduction (4.1 mm slack)
@@ -126,3 +128,11 @@ the caruncle's mound and the end rows, not from the slack. Diagnosis: the solver
 solve starts flat against the ball and settles in the nearest local minimum (many small wrinkles); it also does not
 converge in 3000 iterations. Next: seed the fold from the compressed sheet's lowest buckling modes and finish with a
 Newton solve on the same energy. Section sheet: `/mnt/project-files/eye-rust-port/lining-sections-round3.png`.
+
+Rounds 4 and 5 (John: "sure try it"). The seed turns the slack into one fold, and the fold now grows with gaze (fold
+height 0.40 mm in abduction, 1.79 in primary, 2.58 in adduction), but it stands straight up off the lacus as a wall
+1.8 to 2.6 mm tall, in front of the lid margins, and bridges back to the ball instead of lying on it. Adhesion does
+not lay it down: the seed already put it out of capture range. Diagnosis: modelling. Nothing presses the fold onto the
+ball; in the real corner the lids close the conjunctival sac over it and the plica lies against the globe inside the
+lacus. Next: the lids' inner surfaces as a one-sided contact (the sac's other wall), so the fold has to lie down;
+also check liningAbd, whose 2 mm of slack in primary gaze is a guess. Sheet: `lining-sections-round5.png`.

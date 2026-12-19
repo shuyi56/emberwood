@@ -48,6 +48,12 @@ pub const NU: f64 = 0.5;
 // put on the free run only: from the wet row across the lacus and the caruncle to PLICA_W (2 mm, PMC3566239) onto the
 // ball; past that each point is tied to its laid place on the ball with W_TIE (E: "loose" has no measured stiffness).
 pub const W_TIE: f64 = 1.0;
+// Tear-film adhesion: wet surfaces closer than a meniscus's height are drawn together by its capillary bridge, so the
+// fold lies down on the ball and its two leaves close into a pocket instead of standing up as a blister.
+// CAPTURE = the meniscus's height, 0.3 mm (Wang, Palakuru and Aquavella 2008); W_ADH (E: no measured stiffness).
+pub const CAPTURE: f64 = 0.3;
+pub const W_ADH: f64 = 1.0;
+pub const SEAT_TOL: f64 = 0.02; // mm: a laid point this close to the caruncle or the lacus's floor lies on it
 pub const LINING_RAMP: usize = 600; // iterations over which the slack is let in (continuation: the buckle is chosen while the slack is small)
 pub const CAND_EVERY: usize = 10; // self-contact candidates rebuilt this often (iterations)
 pub const W_RMIN: f64 = 20.0;
@@ -68,7 +74,7 @@ fn norm(a: V3) -> f64 { dot(a, a).sqrt() }
 const EZ: V3 = [0.0, 0.0, 1.0];
 
 /// the laid sheet (rows from the wet row in), the run each column has, and where each laid point stands off the ball
-pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f64>) {
+pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<V3>) {
     use crate::eye::k::*;
     let (c, r, cols) = (inp.c, inp.r, inp.cols);
     let nt = NTH;
@@ -99,6 +105,7 @@ pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f
     }
     let mut pts = Vec::with_capacity(nl * nt);
     let mut hl = Vec::with_capacity(nl * nt);
+    let mut nrm = Vec::with_capacity(nl * nt);
     for k in 0..nl {
         let u = k as f64 / (nl - 1) as f64;
         for i in 0..nt {
@@ -109,9 +116,10 @@ pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f
             let p = add(add(add(c, mul(inp.er[i], ro + (h + bmp) * nr)), mul(EZ, z + (h + bmp) * nz)), mul(dw[i], 1.0 - sm(0.0, 1.0, l)));
             pts.push(if k == 0 { inp.wet[i] } else { p });
             hl.push(h.min(0.0));
+            nrm.push(add(mul(inp.er[i], nr), mul(EZ, nz)));
         }
     }
-    (pts, lend, off, hl)
+    (pts, lend, off, hl, nrm)
 }
 
 pub fn solve(inp: &LiningInput) -> Lining {
@@ -119,24 +127,64 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let nt = NTH;
     let pr = inp.pr;
     let nl = g(pr, "liningRows", LINING_ROWS as f64) as usize;
-    let (x0, lend, off, hl) = laid(inp, nl);
+    let (mut x0, lend, off, hl, nrm0) = laid(inp, nl);
     let (c, r) = (inp.c, inp.r);
     let id = |k: usize, i: usize| k * nt + (i % nt);
     let n = nl * nt;
     let fixed: Vec<bool> = (0..n).map(|q| q / nt == 0 || q / nt == nl - 1).collect();
+    // anchors (rule 4): the sheet over the caruncle lies on it (laid points inside it go to its surface) and the sheet
+    // on the lacus's floor (the crest-hung corner seat) stays seated: both are tied where they lie
+    let mut seated = vec![false; n];
+    let mut on_car = 0usize;
+    for q in 0..n {
+        if fixed[q] { continue; }
+        if let Some(cr) = inp.car {
+            let qc = sub(x0[q], cr.c);
+            let sv = [dot(qc, cr.e) / cr.ax[0], dot(qc, cr.v) / cr.ax[1], qc[2] / cr.ax[2]];
+            let sn = norm(sv);
+            if sn < 1.0 && sn > 1e-9 { x0[q] = add(cr.c, mul(qc, 1.0 / sn)); on_car += 1; }
+            if sn < 1.0 + SEAT_TOL / cr.ax[0].min(cr.ax[1]).min(cr.ax[2]) { seated[q] = true; }
+        }
+        if x0[q][2] - inp.zlacus[q % nt] < SEAT_TOL { seated[q] = true; }
+    }
     // rest lengths: along the column the laid edge plus the slack shared over the column's run on the ball; across, as laid
     let abd = g(pr, "liningAbd", LINING_ABD) + g(pr, "gazeAdd", 0.0);
     let mut rest_col = vec![0.0; (nl - 1) * nt];
     let mut slack = vec![0.0; nt];
     let mut extra_col = vec![0.0; (nl - 1) * nt];
     let mut tied = vec![false; n];
+    let seed = g(pr, "liningSeed", 1.0) > 0.0;
+    let mut runs = vec![(0usize, 0usize); nt];
+    let mut xs = x0.clone();
     for i in 0..nt {
         let th = inp.cols.th[i].to_radians();
         slack[i] = r * abd.to_radians() * (-th.cos()).max(0.0);
         let free_end = off[i] + crate::eye::k::MENISCUS + crate::eye::k::PLICA_W;
-        let on: Vec<bool> = (0..nl - 1).map(|k| { let l = (k as f64 + 0.5) / (nl - 1) as f64 * lend[i]; l > crate::eye::k::MENISCUS && l < free_end }).collect();
-        for k in 1..nl - 1 { if (k as f64) / (nl - 1) as f64 * lend[i] >= free_end { tied[id(k, i)] = true; } }
+        let on: Vec<bool> = (0..nl - 1).map(|k| { let l = (k as f64 + 0.5) / (nl - 1) as f64 * lend[i]; l > crate::eye::k::MENISCUS && l < free_end && !seated[id(k, i)] && !seated[id(k + 1, i)] }).collect();
+        for k in 1..nl - 1 { if (k as f64) / (nl - 1) as f64 * lend[i] >= free_end || seated[id(k, i)] { tied[id(k, i)] = true; } }
+        // the seed (rule 2 made a shape): the free run's longest stretch buckles in its first clamped mode,
+        // w = A (1 - cos 2 pi s / Lf) / 2 along the laid normal, the Euler mode of a strip clamped at both ends and the
+        // blister of buckle-driven delamination (Hutchinson and Suo 1992, Adv. Appl. Mech. 29:63). Its extra length,
+        // int w'^2 / 2 ds = A^2 pi^2 / 4 Lf, is the slack: A = 2 sqrt(slack Lf) / pi.
+        let (mut best, mut cur) = ((0usize, 0usize), (0usize, 0usize));
+        for k in 0..nl - 1 {
+            if on[k] { if cur.1 == 0 { cur = (k, 1); } else { cur.1 += 1; } if cur.1 > best.1 { best = cur; } } else { cur = (0, 0); }
+        }
+        runs[i] = best;
+        let (k0, m) = best;
+        if seed && m >= 3 && slack[i] > 1e-6 {
+            let mut sarc = vec![0.0; m + 1];
+            for j in 0..m { sarc[j + 1] = sarc[j] + norm(sub(x0[id(k0 + j + 1, i)], x0[id(k0 + j, i)])); }
+            let lf = sarc[m];
+            let a = 2.0 * (slack[i] * lf).sqrt() / std::f64::consts::PI;
+            for j in 1..m {
+                let q = id(k0 + j, i);
+                let w = 0.5 * a * (1.0 - (2.0 * std::f64::consts::PI * sarc[j] / lf).cos());
+                xs[q] = add(x0[q], mul(nrm0[q], w));
+            }
+        }
         let lon: f64 = (0..nl - 1).filter(|&k| on[k]).map(|k| norm(sub(x0[id(k + 1, i)], x0[id(k, i)]))).sum();
+        let lon = lon.max(1e-9);
         for k in 0..nl - 1 {
             let e = norm(sub(x0[id(k + 1, i)], x0[id(k, i)]));
             rest_col[k * nt + i] = e;
@@ -160,6 +208,9 @@ pub fn solve(inp: &LiningInput) -> Lining {
         cons.push(Con { p: vec![id(k, i + nt - 1), id(k, i), id(k, i + 1)], a: vec![1.0, -2.0, 1.0], w: wb_row[id(k, i)] }); kind.push(4);
     } }
     for q in 0..n { if !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_CONTACT }); kind.push(5); } }
+    let mut onrun = vec![false; n];
+    for i in 0..nt { let (k0, m) = runs[i]; if m >= 3 { for k in k0 + 1..k0 + m { onrun[id(k, i)] = true; } } }
+    for q in 0..n { if onrun[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_ADH }); kind.push(7); } }
     for q in 0..n { if tied[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_TIE }); kind.push(6); } }
     // the global matrix over the free points: sum w A'A
     let mut fpos = vec![usize::MAX; n];
@@ -183,7 +234,15 @@ pub fn solve(inp: &LiningInput) -> Lining {
     for j in 0..nf { col_ptr[j + 1] += col_ptr[j]; }
     let mut spd = Spd::analyse(nf, col_ptr, row_idx).expect("lining pattern");
     spd.factor(&vals).expect("lining system");
-    let mut x = x0.clone();
+    // with the seed the slack is in the shape already: put the extra length on the seeded run, no ramp
+    if seed {
+        for i in 0..nt {
+            let (k0, m) = runs[i];
+            for k in 0..nl - 1 { extra_col[k * nt + i] = 0.0; }
+            if m >= 3 { for k in k0..k0 + m { extra_col[k * nt + i] = norm(sub(xs[id(k + 1, i)], xs[id(k, i)])) - rest_col[k * nt + i]; } }
+        }
+    }
+    let mut x = xs.clone();
     let rmin = g(pr, "liningRmin", LINING_RMIN);
     let gap = g(pr, "liningGap", SELF_GAP);
     let car = inp.car;
@@ -193,7 +252,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let iters = g(pr, "liningIters", LINING_ITERS as f64) as usize;
     let mut proj: Vec<V3> = vec![[0.0; 3]; cons.len()];
     let mut cand: Vec<Vec<usize>> = vec![vec![]; n];
-    let ramp = LINING_RAMP.min(iters.max(1));
+    let ramp = if seed { 1 } else { LINING_RAMP.min(iters.max(1)) };
     for it in 0..iters {
         let fr = ((it + 1) as f64 / ramp as f64).min(1.0);
         if it % CAND_EVERY == 0 {
@@ -222,6 +281,22 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 }
                 2 | 4 => [0.0; 3],
                 6 => x0[cn.p[0]],
+                7 => {
+                    let q = cn.p[0];
+                    let p = x[q];
+                    let d = sub(p, c);
+                    let nd = norm(d);
+                    let bm = inp.bump.at((d[2] / nd).clamp(-1.0, 1.0).acos().to_degrees());
+                    let need = r + bm + hl[q];
+                    let mut tgt = p;
+                    let mut gapd = CAPTURE;
+                    if nd - need > 0.0 && nd - need < gapd { gapd = nd - need; tgt = add(c, mul(d, need / nd)); }
+                    for &o in &cand[q] {
+                        let dd = norm(sub(p, x[o]));
+                        if dd > gap && dd - gap < gapd { gapd = dd - gap; tgt = add(x[o], mul(sub(p, x[o]), gap / dd)); }
+                    }
+                    tgt
+                }
                 3 => {
                     let lap = add(sub(pt(0), mul(pt(1), 2.0)), pt(2));
                     let nrm = sub(pt(1), c);
@@ -324,6 +399,9 @@ pub fn solve(inp: &LiningInput) -> Lining {
     info.insert("lining_iterations".into(), it_done as f64);
     info.insert("lining_last_move".into(), last);
     info.insert("lining_rows".into(), nl as f64);
+    info.insert("lining_on_caruncle".into(), on_car as f64);
+    info.insert("lining_seated".into(), seated.iter().filter(|&&b| b).count() as f64);
+    info.insert("lining_tied".into(), tied.iter().filter(|&&b| b).count() as f64);
     info.insert("lining_slack_corner_mm".into(), slack.iter().copied().fold(0.0, f64::max));
     info.insert("lining_least_concave_radius_mm".into(), worst_r);
     info.insert("lining_fold_height_mm".into(), sections.iter().map(|s| s["fold_height_mm"]).fold(0.0, f64::max));
