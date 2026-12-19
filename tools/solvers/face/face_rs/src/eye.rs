@@ -347,27 +347,47 @@ pub fn surf(a: f64, rho0: f64, zc: f64, r: f64) -> (f64, f64, f64, f64) {
     (rho, z, sn, cs)
 }
 
-/// the cornea's height over the sphere by angle from the eye's axis, read off the eyeball's mesh (eye_region's bump)
-pub struct Bump { pb: Vec<f64>, cb: Vec<f64> }
+/// the cornea's height over the sphere, read off the eyeball's mesh (eye_region's bump and bump_v). `cb` is by angle
+/// from the head's forward axis (the ring's highest point: what Python's bump(ps) without a direction gives); `cba` is
+/// by angle from the eye's own axis `ax` (Rg ez: the eye is turned GAZE_PAINT_UP down and inward), read in 1-degree
+/// bins of +-0.5 degrees. The cornea is round about its own axis, so a direction's bulge is cba at its angle from ax.
+pub struct Bump { pb: Vec<f64>, cb: Vec<f64>, cba: Vec<f64>, ax: V3 }
 impl Bump {
-    pub fn from_cb(cb: &[f64]) -> Bump { Bump { pb: (0..cb.len()).map(|i| i as f64).collect(), cb: cb.to_vec() } }
-    pub fn new(e: &[V3], c: V3, r: f64) -> Bump {
+    pub fn from_tables(cb: &[f64], cba: &[f64], ax: V3) -> Bump { Bump { pb: (0..cb.len()).map(|i| i as f64).collect(), cb: cb.to_vec(), cba: cba.to_vec(), ax } }
+    pub fn new(e: &[V3], c: V3, r: f64, ax: V3) -> Bump {
         let pb: Vec<f64> = (0..46).map(|i| i as f64).collect();
         let mut cb = vec![r; 46];
+        let mut cba = vec![r; 46];
         for q in e {
             let d = sub(*q, c);
             let re = norm(d);
             let ps = deg(clip(d[2] / re, -1.0, 1.0).acos());
+            let pa = deg(clip(dot3(d, ax) / re, -1.0, 1.0).acos());
             for (i, &a) in pb.iter().enumerate() {
                 if ps >= a - 1.0 && ps < a + 1.0 && re > cb[i] { cb[i] = re; }
+                if pa >= a - 0.5 && pa < a + 0.5 && re > cba[i] { cba[i] = re; }
             }
         }
         let n = cb.len();
-        for (i, v) in cb.iter_mut().enumerate() { *v = if i >= n - 3 { 0.0 } else { (*v - r).max(0.0) }; }
-        Bump { pb, cb }
+        for t in [&mut cb, &mut cba] { for (i, v) in t.iter_mut().enumerate() { *v = if i >= n - 3 { 0.0 } else { (*v - r).max(0.0) }; } }
+        Bump { pb, cb, cba, ax }
     }
+    /// the ring's highest bulge at ps degrees from the head's forward axis (no direction)
     pub fn at(&self, ps: f64) -> f64 { interp(ps, &self.pb, &self.cb, Some(0.0)) }
+    /// the bulge along the direction d from the eye's centre
+    pub fn at_v(&self, d: V3) -> f64 { interp(deg(clip(dot3(d, self.ax) / norm(d).max(1e-9), -1.0, 1.0).acos()), &self.pb, &self.cba, Some(0.0)) }
+    /// the bulge at the point (rho, z) of a column whose radial direction is er: Python's bump(ps, th)
+    pub fn at_col(&self, er: V3, ro: f64, z: f64) -> f64 { self.at_v(add(mul(er, ro), mul([0.0, 0.0, 1.0], z))) }
 }
+
+/// the eye's own axis, Rg ez, with eye_region's gaze: inward by atan(|c_x| / gazeDist), down by gazePaintUp
+pub fn eye_axis(c: V3, side: f64, pr: &Pr) -> V3 {
+    let yaw = c[0].abs().atan2(g(pr, "gazeDist", GAZE_DIST));
+    let pit = -rad(g(pr, "gazePaintUp", GAZE_PAINT_UP));
+    [-side * yaw.sin() * pit.cos(), pit.sin(), yaw.cos() * pit.cos()]
+}
+const GAZE_DIST: f64 = 866.0;      // mm (eye_region.GAZE_DIST)
+const GAZE_PAINT_UP: f64 = 5.2;      // degrees (eye_region.GAZE_PAINT_UP)
 
 // ---------------------------------------------------------------- the armature: head moves, rim, rows, sheet
 
@@ -385,7 +405,7 @@ pub struct Armature {
     pub cols: Cols,
     pub rho_e: Vec<f64>, pub wb: Vec<f64>, pub zr: Vec<f64>, pub mrim: Vec<V3>, pub trim: Vec<f64>, pub er: Vec<V3>,
     pub g0: Vec<V3>, pub kr: usize, pub car: Option<Caruncle>, pub zlacus: Vec<f64>, pub zfloor: Vec<f64>,
-    pub tl: f64, pub cornea: f64, pub bump_cb: Vec<f64>,
+    pub tl: f64, pub cornea: f64, pub bump_cb: Vec<f64>, pub bump_cba: Vec<f64>, pub axc: V3,
     pub zraw: Vec<Vec<f64>>,  // the face's depth straight in from the front at rhoE + Wb k / NB, k = 1..NB (raw)
     pub zin: Vec<Vec<f64>>,   // the head as it came in, at the 90 radii rgr (raw), per radius
     pub rgr: Vec<f64>,
@@ -511,7 +531,7 @@ pub fn armature(inp: &Input) -> Armature {
     let tl = p(pr, "lidThick");
     let lip = p(pr, "lidLip");
     let m = MARGIN;
-    let bump = Bump::new(inp.e, c, r);
+    let bump = Bump::new(inp.e, c, r, eye_axis(c, inp.side, pr));
     let a1: Vec<f64> = cols.show.iter().map(|&s| s.max(lip + 0.2)).collect();
     let mut rows: Vec<(Vec<f64>, Vec<f64>)> = vec![(vec![0.0; NTH], vec![FILM; NTH]), (vec![0.0; NTH], vec![0.5 * m; NTH]), (vec![0.0; NTH], vec![m - lip; NTH])];
     for q in [30.0f64, 60.0, 90.0] { let q = rad(q); rows.push((vec![lip * (1.0 - q.cos()); NTH], vec![m - lip + lip * q.sin(); NTH])); }
@@ -554,7 +574,7 @@ pub fn armature(inp: &Input) -> Armature {
         for i in 0..NTH {
             let (ro, z, nr, nz) = surf(a[i], cols.rho0[i], cols.zc[i], r);
             let onball = (ro.hypot(z) - r).abs() < 1e-6;
-            let h2 = h[i] + if onball { bump.at(deg(ro.atan2(z))) } else { 0.0 };
+            let h2 = h[i] + if onball { bump.at_col(er[i], ro, z) } else { 0.0 };
             g0.push(add(add(c, mul(er[i], ro + h2 * nr)), mul(EZ, z + h2 * nz)));
         }
     }
@@ -591,7 +611,7 @@ pub fn armature(inp: &Input) -> Armature {
     }).collect();
     let zlacus: Vec<f64> = cols.zc.iter().map(|&z| c[2] + z).collect();
     let zfloor: Vec<f64> = cols.zc.iter().map(|&z| c[2] + z + tl).collect();
-    Armature { v, cols, rho_e, wb, zr, mrim, trim, er, g0, kr: kr_m, car, zlacus, zfloor, tl, cornea, bump_cb: bump.cb, zraw, zin, rgr, info }
+    Armature { v, cols, rho_e, wb, zr, mrim, trim, er, g0, kr: kr_m, car, zlacus, zfloor, tl, cornea, bump_cb: bump.cb, bump_cba: bump.cba, axc: bump.ax, zraw, zin, rgr, info }
 }
 
 /// eye_region's caruncle mass, sized from the gap the lids leave (w: the wet row as laid)
@@ -647,7 +667,7 @@ pub fn sleeve(w0: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64, bump: &Bump, swe
         pw[i] = (pl * sm(0.3, 1.5, off[i])).max(pl * sm(0.0, 0.5, offs[i]));
         lend[i] = MENISCUS + SLEEVE_LAP + off[i] + PLICA_W * pw[i];
         let (ro0, z0, n0r, n0z) = surf(0.0, cols.rho0[i], cols.zc[i], r);
-        let f0 = FILM + if (ro0.hypot(z0) - r).abs() < 1e-6 { bump.at(deg(ro0.atan2(z0))) } else { 0.0 };
+        let f0 = FILM + if (ro0.hypot(z0) - r).abs() < 1e-6 { bump.at_col(er[i], ro0, z0) } else { 0.0 };
         let a0 = add(add(c, mul(er[i], ro0 + f0 * n0r)), mul(EZ, z0 + f0 * n0z));
         dw[i] = sub(w0[i], a0);
     }
@@ -675,7 +695,7 @@ pub fn sleeve(w0: &[V3], cols: &Cols, er: &[V3], c: V3, r: f64, bump: &Bump, swe
             if swell && off[i] > 0.3 { h += CAR_STAND * cw[i] * (PI * t).sin().powf(0.7); }
             let q = l - off[i] - 0.5 * PLICA_W;
             h += (1.0 - wq) * PLICA_FOLD * pw[i] * (-(q / if q < 0.0 { 0.6 } else { 0.35 }).powi(2)).exp();
-            let bmp = if (ro.hypot(z) - r).abs() < 1e-6 { bump.at(deg(ro.atan2(z))) } else { 0.0 };
+            let bmp = if (ro.hypot(z) - r).abs() < 1e-6 { bump.at_col(er[i], ro, z) } else { 0.0 };
             add(add(add(c, mul(er[i], ro + (h + bmp) * nr)), mul(EZ, z + (h + bmp) * nz)), mul(dw[i], 1.0 - sm(0.0, 1.0, l)))
         }).collect();
         rows.push(row);
@@ -829,7 +849,7 @@ impl<'a> Springs for Mould<'a> {
             let x = pq[q];
             let d = sub(x, c);
             let nd = norm(d);
-            let bm = self.bump.at(deg(clip(d[2] / nd, -1.0, 1.0).acos()));
+            let bm = self.bump.at_v(d); let _ = nd;
             let skin = !self.soft || row > self.kr;
             if skin { one(k, kt, q, c, self.r + self.tl + bm, K_CONTACT); }      // (the eyeball and cornea under the lid's thickness)
             let gl = self.g[row.min(self.nr - 1) * NTH + col];
@@ -961,7 +981,7 @@ pub fn mould_setup<'a>(a: &'a Armature, c: V3, r: f64, pr: &Pr) -> (Mould<'a>, V
         for i in ns + nm..=kr { for j in 0..NTH { fixed[i * NTH + j] = false; } }
     }
     let tens = (0.6 / g(pr, "bendLen", BEND_LEN)).powi(2);
-    let bump = Bump { pb: (0..46).map(|i| i as f64).collect(), cb: a.bump_cb.clone() };
+    let bump = Bump::from_tables(&a.bump_cb, &a.bump_cba, a.axc);
     let m = Mould {
         a, c, r, tl: a.tl, kr, nr, ni, soft, ns, nm, g: gg, bump, kc, ch, lch, cp, rp, pad, zf, nb, lig, ridge, zold, rgr: a.rgr.clone(), rim0,
         lig_k: g(pr, "ligK", LIG_K), lig_nose: g(pr, "ligNose", LIG_NOSE), car_body: g(pr, "carBody", 0.0) > 0.0, carve: vec![],
@@ -1042,10 +1062,10 @@ impl Armature {
         let mut b = Bag::new();
         let c = &self.cols;
         for (n, v) in [("th", &c.th), ("rho0", &c.rho0), ("wu", &c.wu), ("tip", &c.tip), ("nasal", &c.nasal), ("show", &c.show), ("rf", &c.rf), ("hol", &c.hol), ("rim", &c.rim), ("zc", &c.zc),
-                       ("rho_e", &self.rho_e), ("wb", &self.wb), ("zr", &self.zr), ("trim", &self.trim), ("zlacus", &self.zlacus), ("zfloor", &self.zfloor), ("bump_cb", &self.bump_cb), ("rgr", &self.rgr)] {
+                       ("rho_e", &self.rho_e), ("wb", &self.wb), ("zr", &self.zr), ("trim", &self.trim), ("zlacus", &self.zlacus), ("zfloor", &self.zfloor), ("bump_cb", &self.bump_cb), ("bump_cba", &self.bump_cba), ("rgr", &self.rgr)] {
             b.insert(n.into(), v.clone());
         }
-        b.insert("corners".into(), vec![c.a_en, c.a_ex, self.kr as f64, self.tl, self.cornea]);
+        b.insert("corners".into(), vec![c.a_en, c.a_ex, self.kr as f64, self.tl, self.cornea]); b.insert("axc".into(), self.axc.to_vec());
         b.insert("v".into(), flat(&self.v)); b.insert("mrim".into(), flat(&self.mrim)); b.insert("er".into(), flat(&self.er)); b.insert("g0".into(), flat(&self.g0));
         b.insert("zraw".into(), self.zraw.concat()); b.insert("zin".into(), self.zin.concat());
         if let Some(cr) = &self.car { b.insert("car".into(), [&cr.c[..], &cr.e[..], &cr.v[..], &cr.ax[..], &[cr.span, cr.gap][..]].concat()); }
@@ -1062,7 +1082,7 @@ impl Armature {
         let info = ik[5..].split(',').filter(|s| !s.is_empty()).map(String::from).zip(iv.iter().copied()).collect();
         Some(Armature {
             v: unflat(&gv("v")?), cols, rho_e: gv("rho_e")?, wb: gv("wb")?, zr: gv("zr")?, mrim: unflat(&gv("mrim")?), trim: gv("trim")?, er: unflat(&gv("er")?),
-            g0: unflat(&gv("g0")?), kr: cn[2] as usize, car, zlacus: gv("zlacus")?, zfloor: gv("zfloor")?, tl: cn[3], cornea: cn[4], bump_cb: gv("bump_cb")?,
+            g0: unflat(&gv("g0")?), kr: cn[2] as usize, car, zlacus: gv("zlacus")?, zfloor: gv("zfloor")?, tl: cn[3], cornea: cn[4], bump_cb: gv("bump_cb")?, bump_cba: gv("bump_cba")?, axc: { let x = gv("axc")?; [x[0], x[1], x[2]] },
             zraw: gv("zraw")?.chunks(NTH).map(|q| q.to_vec()).collect(), zin: gv("zin")?.chunks(NTH).map(|q| q.to_vec()).collect(), rgr: gv("rgr")?, info,
         })
     }
@@ -1084,7 +1104,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     let mut cached = BTreeMap::new();
     let mut ha = Hasher::new();
     ha.str(SOURCE).f64s(&flat(inp.v)).f64s(&inp.f.iter().flat_map(|t| t.iter().map(|&i| i as f64)).collect::<Vec<_>>()).f64s(&flat(inp.e)).f64s(&inp.c).f64s(&[inp.r, inp.side]);
-    pr_key(&mut ha, pr, &["carveDepth", "carveRows", "stage", "liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest"]);
+    pr_key(&mut ha, pr, &["carveDepth", "carveRows", "stage", "liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest", "liningAA", "liningWAdh", "liningSelf"]);
     let ka = ha.hex();
     let file = |stage: &str, key: &str| cache.map(|d| d.join(format!("rs_{stage}_{key}.bin")));
     let t0 = Instant::now();
@@ -1151,9 +1171,9 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
         let t0 = Instant::now();
         let mut hl = Hasher::new();
         hl.str(&kcv).str("lining").str(crate::lining::SOURCE).f64s(&gout[..NTH].iter().flat_map(|q| q.iter().copied()).collect::<Vec<_>>());
-        for kq in ["liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest"] { hl.str(kq).f64s(&[g(pr, kq, f64::NAN)]); }
+        for kq in ["liningAbd", "gazeAdd", "liningRows", "liningRmin", "liningGap", "liningIters", "liningSeed", "liningCarOvoid", "liningRest", "liningAA", "liningWAdh", "liningSelf"] { hl.str(kq).f64s(&[g(pr, kq, f64::NAN)]); }
         let kl = hl.hex();
-        let bump = Bump::from_cb(&arm.bump_cb);
+        let bump = Bump::from_tables(&arm.bump_cb, &arm.bump_cba, arm.axc);
         let (rows, nl) = match file("lining", &kl).and_then(|f| bag_read(&f)) {
             Some(b) => {
                 cached.insert("lining".into(), true);
@@ -1188,7 +1208,7 @@ pub fn build(inp: &Input, cache: Option<&std::path::Path>) -> Built {
     // the uncoupled sheet (sleeve=1, couple=0) is laid on after the solve
     let sleeve_on = g(pr, "sleeve", 0.0) > 0.0 && g(pr, "stage", 2.0) >= 2.0;
     if sleeve_on && arm.car.is_none() && sheet_rows == 0 {
-        let bump = Bump { pb: (0..46).map(|i| i as f64).collect(), cb: arm.bump_cb.clone() };
+        let bump = Bump::from_tables(&arm.bump_cb, &arm.bump_cba, arm.axc);
         let mut s = sleeve(&gout[..NTH], &arm.cols, &arm.er, inp.c, inp.r, &bump, true, g(pr, "plicaEdge", 0.0) > 0.0);
         s.extend_from_slice(&gout);
         gout = s;

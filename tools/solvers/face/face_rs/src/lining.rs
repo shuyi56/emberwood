@@ -67,6 +67,7 @@ pub const CAR_BROAD: f64 = 3.0;
 // thicker than the bulbar sheet: PLICA_T = 0.57 mm, the top of the conjunctiva-with-Tenon's range (Howlett 2014),
 // as no measurement of the plica's own thickness was found (E). Used for its bending only; the leaves' gap stays SELF_GAP.
 pub const PLICA_T: f64 = 0.57;
+pub const AA_M: usize = 6; // Anderson's window (Peng et al. 2018 use 5 to 6); liningAA=0 turns it off
 pub const SEAT_TOL: f64 = 0.02; // mm: a laid point this close to the caruncle or the lacus's floor lies on it
 pub const LINING_RAMP: usize = 600; // iterations over which the slack is let in (continuation: the buckle is chosen while the slack is small)
 pub const CAND_EVERY: usize = 10; // self-contact candidates rebuilt this often (iterations)
@@ -86,6 +87,21 @@ fn mul(a: V3, s: f64) -> V3 { [a[0] * s, a[1] * s, a[2] * s] }
 fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn norm(a: V3) -> f64 { dot(a, a).sqrt() }
 const EZ: V3 = [0.0, 0.0, 1.0];
+
+/// a small dense solve (Gaussian elimination, partial pivoting); None when singular
+fn small_solve(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+    let n = b.len();
+    let mut m: Vec<Vec<f64>> = a.iter().zip(b).map(|(r, &v)| { let mut r = r.clone(); r.push(v); r }).collect();
+    for c in 0..n {
+        let p = (c..n).max_by(|&i, &j| m[i][c].abs().partial_cmp(&m[j][c].abs()).unwrap())?;
+        if m[p][c].abs() < 1e-300 { return None; }
+        m.swap(c, p);
+        for r in c + 1..n { let f = m[r][c] / m[c][c]; for k in c..=n { m[r][k] -= f * m[c][k]; } }
+    }
+    let mut x = vec![0.0; n];
+    for c in (0..n).rev() { let mut v = m[c][n]; for k in c + 1..n { v -= m[c][k] * x[k]; } x[c] = v / m[c][c]; }
+    if x.iter().all(|v| v.is_finite()) { Some(x) } else { None }
+}
 
 /// the laid sheet (rows from the wet row in), the run each column has, and where each laid point stands off the ball
 pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<V3>) {
@@ -114,7 +130,7 @@ pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f
         let pw = (pl * sm(0.3, 1.5, off[i])).max(pl * sm(0.0, 0.5, offs[i]));
         lend[i] = MENISCUS + SLEEVE_LAP + off[i] + PLICA_W * pw;      // (the attachment row where the old sheet joined the ball's white)
         let (ro0, z0, n0r, n0z) = surf(0.0, cols.rho0[i], cols.zc[i], r);
-        let f0 = FILM + if (ro0.hypot(z0) - r).abs() < 1e-6 { inp.bump.at((ro0.atan2(z0)).to_degrees()) } else { 0.0 };
+        let f0 = FILM + if (ro0.hypot(z0) - r).abs() < 1e-6 { inp.bump.at_col(inp.er[i], ro0, z0) } else { 0.0 };
         dw[i] = sub(inp.wet[i], add(add(c, mul(inp.er[i], ro0 + f0 * n0r)), mul(EZ, z0 + f0 * n0z)));
     }
     let mut pts = Vec::with_capacity(nl * nt);
@@ -126,7 +142,7 @@ pub fn laid(inp: &LiningInput, nl: usize) -> (Vec<V3>, Vec<f64>, Vec<f64>, Vec<f
             let l = u * lend[i];
             let (ro, z, nr, nz) = surf(-l, cols.rho0[i], cols.zc[i], r);
             let h = FILM * (1.0 - sm(0.0, MENISCUS, l)) - SLEEVE_TUCK * sm(lend[i] - 0.6, lend[i], l);      // (off the ball across the tear film at the margin, on it after the meniscus, under it at the attachment: the ball's white takes over)
-            let bmp = if (ro.hypot(z) - r).abs() < 1e-6 { inp.bump.at(ro.atan2(z).to_degrees()) } else { 0.0 };
+            let bmp = if (ro.hypot(z) - r).abs() < 1e-6 { inp.bump.at_col(inp.er[i], ro, z) } else { 0.0 };
             let p = add(add(add(c, mul(inp.er[i], ro + (h + bmp) * nr)), mul(EZ, z + (h + bmp) * nz)), mul(dw[i], 1.0 - sm(0.0, 1.0, l)));
             pts.push(if k == 0 { inp.wet[i] } else { p });
             hl.push(h.min(0.0));
@@ -297,7 +313,8 @@ pub fn solve(inp: &LiningInput) -> Lining {
     for q in 0..n { if !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_CONTACT }); kind.push(5); } }
     let mut onrun = vec![false; n];
     for i in 0..nt { let (k0, m) = runs[i]; if m >= 3 { for k in k0 + 1..k0 + m { onrun[id(k, i)] = true; } } }
-    for q in 0..n { if onrun[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_ADH }); kind.push(7); } }
+    let w_adh = g(pr, "liningWAdh", W_ADH);
+    if w_adh > 0.0 { for q in 0..n { if onrun[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: w_adh }); kind.push(7); } } }
     for q in 0..n { if tied[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_TIE }); kind.push(6); } }
     // the global matrix over the free points: sum w A'A
     let mut fpos = vec![usize::MAX; n];
@@ -372,9 +389,17 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let mut proj: Vec<V3> = vec![[0.0; 3]; cons.len()];
     let mut cand: Vec<Vec<usize>> = vec![vec![]; n];
     let ramp = if seed { 1 } else { LINING_RAMP.min(iters.max(1)) };
+    let (mut t_cand, mut t_local, mut t_rhs, mut t_solve) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let aa_m = g(pr, "liningAA", AA_M as f64) as usize;
+    let self_on = g(pr, "liningSelf", 1.0) > 0.0;
+    let (mut hist_f, mut hist_g): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (vec![], vec![]);
+    let mut g_prev = vec![0.0; 3 * nf];
+    let (mut aa_last, mut e_acc, mut aa_rejects, mut aa_resets) = (false, f64::INFINITY, 0usize, 0usize);
     for it in 0..iters {
+        let t0 = std::time::Instant::now();
         let fr = ((it + 1) as f64 / ramp as f64).min(1.0);
         if it % CAND_EVERY == 0 {
+            let cand_old = cand.clone();
             // the self-contact candidates: other leaves' points (same or next columns, more than 3 rows apart) near enough to meet before the next rebuild
             let reach = gap + 0.5;
             for q in 0..n {
@@ -392,11 +417,14 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 }
                 cand[q] = cl;
             }
+            if cand != cand_old { hist_f.clear(); hist_g.clear(); aa_last = false; e_acc = f64::INFINITY; aa_resets += 1; }      // (the contact sets changed: Anderson starts again)
         }
+        let t1 = std::time::Instant::now(); t_cand += (t1 - t0).as_secs_f64();
         // local step
-        for (ci, cn) in cons.iter().enumerate() {
+        let project = |ci: usize| -> V3 {
+            let cn = &cons[ci];
             let pt = |j: usize| x[cn.p[j]];
-            proj[ci] = match kind[ci] {
+            match kind[ci] {
                 0 | 1 => {
                     let d = sub(pt(1), pt(0));
                     let l = norm(d).max(1e-12);
@@ -410,7 +438,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let p = x[q];
                     let d = sub(p, c);
                     let nd = norm(d);
-                    let bm = inp.bump.at((d[2] / nd).clamp(-1.0, 1.0).acos().to_degrees());
+                    let bm = inp.bump.at_v(d);
                     let need = r + bm + hl[q];
                     let mut tgt = p;
                     let mut gapd = CAPTURE;
@@ -436,7 +464,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     // the eyeball, under the sheet's laid standoff (0 on the ball, the tuck at the attachment)
                     let d = sub(p, c);
                     let nd = norm(d);
-                    let bm = inp.bump.at((d[2] / nd).clamp(-1.0, 1.0).acos().to_degrees());
+                    let bm = inp.bump.at_v(d);
                     let need = r + bm + hl[q];
                     if nd < need { p = add(c, mul(d, need / nd)); }
                     // the caruncle's mass
@@ -451,7 +479,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     if p[2] < zl { p[2] = zl; }
                     // the sheet itself: away from the nearest point of another leaf (same or next columns, rows apart)
                     let mut best = (gap, usize::MAX);
-                    for &o in &cand[q] { let dd = norm(sub(p, x[o])); if dd < best.0 { best = (dd, o); } }
+                    if self_on { for &o in &cand[q] { let dd = norm(sub(p, x[o])); if dd < best.0 { best = (dd, o); } } }
                     if best.1 != usize::MAX {
                         let o = x[best.1];
                         let d = sub(p, o);
@@ -460,8 +488,27 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     }
                     p
                 }
-            };
+            }
+        };
+        #[cfg(feature = "parallel")]
+        { use rayon::prelude::*; proj.par_iter_mut().enumerate().for_each(|(ci, pj)| *pj = project(ci)); }
+        #[cfg(not(feature = "parallel"))]
+        { for ci in 0..cons.len() { proj[ci] = project(ci); } }
+        // the energy at x, sum of w |A x - p|^2, for Anderson's safeguard
+        let mut en = 0.0;
+        for (ci, cn) in cons.iter().enumerate() {
+            let mut ax = [0.0; 3];
+            for (j, &pj) in cn.p.iter().enumerate() { for e in 0..3 { ax[e] += cn.a[j] * x[pj][e]; } }
+            en += cn.w * norm(sub(ax, proj[ci])).powi(2);
         }
+        let t2 = std::time::Instant::now(); t_local += (t2 - t1).as_secs_f64();
+        if aa_m > 0 && aa_last && en > e_acc * (1.0 + 1e-12) {
+            // Anderson's step raised the energy: take the plain step from the last accepted point and start the history again
+            for (a, &q) in free.iter().enumerate() { x[q] = [g_prev[a], g_prev[nf + a], g_prev[2 * nf + a]]; }
+            hist_f.clear(); hist_g.clear(); aa_last = false; aa_rejects += 1;
+            continue;
+        }
+        e_acc = en;
         // global step
         rhs.iter_mut().for_each(|v| *v = 0.0);
         for (ci, cn) in cons.iter().enumerate() {
@@ -474,13 +521,45 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 for e in 0..3 { rhs[e * nf + f] += cn.w * cn.a[j] * (proj[ci][e] - fx[e]); }
             }
         }
+        let t3 = std::time::Instant::now(); t_rhs += (t3 - t2).as_secs_f64();
         spd.solve(&mut rhs, 3).unwrap();
+        t_solve += t3.elapsed().as_secs_f64();
+        // Anderson acceleration of the local/global fixed point (Peng, Deng, Zhang, Liu and Wang 2018, "Anderson
+        // Acceleration for Geometry Optimization and Physics Simulation", ACM TOG 37(4):42): x+ = g - dG gamma, with gamma
+        // the least-squares fit of the last aa_m residual differences, kept only while the energy falls
+        let mut fcur = vec![0.0; 3 * nf];
         let mut mv: f64 = 0.0;
         for (a, &q) in free.iter().enumerate() {
-            let nx = [rhs[a], rhs[nf + a], rhs[2 * nf + a]];
-            mv = mv.max(norm(sub(nx, x[q])));
-            x[q] = nx;
+            for e in 0..3 { fcur[e * nf + a] = rhs[e * nf + a] - x[q][e]; }
+            mv = mv.max((fcur[a].powi(2) + fcur[nf + a].powi(2) + fcur[2 * nf + a].powi(2)).sqrt());
         }
+        g_prev.copy_from_slice(&rhs);
+        let mut xn = rhs.clone();
+        aa_last = false;
+        if aa_m > 0 {
+            hist_f.push(fcur.clone()); hist_g.push(rhs.clone());
+            if hist_f.len() > aa_m + 1 { hist_f.remove(0); hist_g.remove(0); }
+            let mm = hist_f.len() - 1;
+            if mm >= 1 {
+                let df: Vec<Vec<f64>> = (0..mm).map(|j| hist_f[j + 1].iter().zip(&hist_f[j]).map(|(u, v)| u - v).collect()).collect();
+                let mut ata = vec![vec![0.0; mm]; mm];
+                let mut atb = vec![0.0; mm];
+                for i1 in 0..mm {
+                    for i2 in 0..=i1 { let v: f64 = df[i1].iter().zip(&df[i2]).map(|(u, w)| u * w).sum(); ata[i1][i2] = v; ata[i2][i1] = v; }
+                    atb[i1] = df[i1].iter().zip(&fcur).map(|(u, w)| u * w).sum();
+                }
+                let tr: f64 = (0..mm).map(|i1| ata[i1][i1]).sum::<f64>().max(1e-300);
+                for i1 in 0..mm { ata[i1][i1] += 1e-10 * tr; }
+                if let Some(gm) = small_solve(&ata, &atb) {
+                    for j in 0..mm {
+                        let gj = gm[j];
+                        for t in 0..3 * nf { xn[t] -= gj * (hist_g[j + 1][t] - hist_g[j][t]); }
+                    }
+                    aa_last = true;
+                }
+            }
+        }
+        for (a, &q) in free.iter().enumerate() { x[q] = [xn[a], xn[nf + a], xn[2 * nf + a]]; }
         it_done = it + 1;
         last = mv;
         if fr >= 1.0 && mv < LINING_TOL { break; }
@@ -500,7 +579,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
             let d = sub(p, c);
             let nd = norm(d);
             let psi = (d[2] / nd).clamp(-1.0, 1.0).acos();
-            let bm = inp.bump.at(psi.to_degrees());
+            let bm = inp.bump.at_v(d);
             if k as f64 / (nl - 1) as f64 * lend[i] > off[i] { hmax = hmax.max(nd - r - bm); }
             let a = r * psi;      // (arc from the eye's axis: it falls from the corner toward the pupil, and rises again where the sheet folds back)
             amin = amin.min(a);
@@ -523,6 +602,13 @@ pub fn solve(inp: &LiningInput) -> Lining {
     info.insert("lining_iterations".into(), it_done as f64);
     info.insert("lining_last_move".into(), last);
     info.insert("lining_rows".into(), nl as f64);
+    info.insert("lining_s_candidates".into(), t_cand);
+    info.insert("lining_s_local".into(), t_local);
+    info.insert("lining_s_rhs".into(), t_rhs);
+    info.insert("lining_s_solve".into(), t_solve);
+    info.insert("lining_free".into(), nf as f64);
+    info.insert("lining_aa_rejects".into(), aa_rejects as f64);
+    info.insert("lining_aa_resets".into(), aa_resets as f64);
     info.insert("lining_on_caruncle".into(), on_car as f64);
     info.insert("lining_seated".into(), seated.iter().filter(|&&b| b).count() as f64);
     info.insert("lining_tied".into(), tied.iter().filter(|&&b| b).count() as f64);
