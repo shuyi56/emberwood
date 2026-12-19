@@ -1,0 +1,21 @@
+[package]
+name = "eye_rt"
+version = "0.1.0"
+edition = "2021"
+description = "The eye ray tracer: the solved eye's skin and lashes as a BVH, the cornea, chamber and iris as analytic optics, the iris lit by light traced forward through the cornea"
+license = "UNLICENSED"
+publish = false
+
+[[bin]]
+name = "eye_rt"
+path = "src/main.rs"
+
+[dependencies]
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
