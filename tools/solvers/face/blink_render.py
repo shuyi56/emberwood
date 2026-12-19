@@ -24,6 +24,7 @@ from lashes import raster      # (the clay z-buffer the lash views use)
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
 FOLD_FIT = os.environ.get('FOLD_FIT', '')      # a run dir whose shut solve the fold's rows are cut to (the fitting); empty for the crease-length cut
 FOLD_FIT_FROM = 0.5      # the fitting averages the poses from this share of the closure to shut (E)
+ROLL_TAPE, ROLL_TAPE_K = 0.0, 10.0      # (off: at 3 % and x10 the 75 % frame had 98 edges over 20 % against 12 without, in the brow skin at both of the tape's free ends, and the lateral crease still stretched +5 %. a bridle tape along the crease row of the rolled columns, cut this share shorter than the row and this many times stiffer. Tailoring: the roll-line tape is cut 1/4 in (6.4 mm) shorter than the cloth along the roll line and the cloth eased onto it (Cabrera, Classic Tailoring Techniques; gksagenda 2015, taping the roll line); over a 20 to 25 cm roll line that is 2.5 to 3.2 %: 3 %. The crease row in FU3 stretched +2 to +5 % in its lateral half while closing, so the roll had no line to hold to partway down. Stiffness: cotton twill tape against skin, EXPERIMENTAL 10)
 FOLD_UNROLLED = 1      # the fold's tucked rows at their unrolled length along the lid (see where skin.json is written)
 ROLL_ELASTICA, ELASTICA_SLACK = 0, 0.1      # (off: starts curled outward everywhere (+5 to +12) and every column outward at 6 of 8 poses, but columns 48 to 57 still turned in at shut and the 75 % frame tore wider laterally) the fold's start per column and pose: the strip's own least-bending shape (strip_start); the far end slides down where the strip would be taut, leaving 10 % of its length to spare (E)
 ROLL_BRANCH = 1      # the fold's start in each pose: its outward loop sized by the strip's own rest length (see roll_start)
@@ -384,7 +385,16 @@ def solve_skin_pencil(sc, frames, out):
                 lt_ = lo_ + w_ * (lc - lo_)
                 if fit_ is not None: lt_ = float(np.clip(fit_.get((min(a_, b_), max(a_, b_)), lt_), lo_, lt_))      # (a fitting: the row cut to the length it lies at in the last shut solve, never shorter than the mesh, never longer than the crease row)
                 if lt_ > lo_: rl.append([int(a_), int(b_), lt_])
-        con['rest_len'] = rl; print('fold rows cut unrolled: %d edges, lengthened up to %.0f %%' % (len(rl), 100 * max([e[2] / np.linalg.norm(V[idx][e[0]] - V[idx][e[1]]) - 1 for e in rl] or [0])))
+        if ROLL_TAPE > 0:      # (the bridle: the crease row's along-lid edges in the rolled columns cut short and stiffened, as a tape is sewn to the roll line with the cloth eased in)
+            nt_ = 0
+            for j in range(n_):
+                j2 = (j + 1) % n_
+                if j not in kb_ or j2 not in kb_: continue
+                a0, b0 = pmap.get((int(cr[j]), j)), pmap.get((int(cr[j2]), j2))
+                if a0 is None or b0 is None: continue
+                rl.append([int(a0), int(b0), (1 - ROLL_TAPE) * float(np.linalg.norm(V[idx][a0] - V[idx][b0])), ROLL_TAPE_K]); nt_ += 1
+            print('roll tape: %d crease edges, cut %.0f %% short, x%g' % (nt_, 100 * ROLL_TAPE, ROLL_TAPE_K))
+        con['rest_len'] = rl; print('fold rows cut unrolled: %d edges, lengthened up to %.0f %%' % (len(rl), 100 * max([e[2] / np.linalg.norm(V[idx][e[0]] - V[idx][e[1]]) - 1 for e in rl if len(e) == 3] or [0])))
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses, **con), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND] + list(SKIN_PD), check=True)

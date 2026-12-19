@@ -60,7 +60,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let js: Value = serde_json::from_str(&fs::read_to_string(&a[0]).unwrap()).unwrap();
     let v0: Vec<V3> = js["V"].as_array().unwrap().iter().map(v3).collect(); let n = v0.len();
-    let rest_len: HashMap<(usize, usize), f64> = js.get("rest_len").and_then(|v| v.as_array()).map(|v| v.iter().map(|e| { let e = e.as_array().unwrap(); let (p, q) = (e[0].as_u64().unwrap() as usize, e[1].as_u64().unwrap() as usize); ((p.min(q), p.max(q)), e[2].as_f64().unwrap()) }).collect()).unwrap_or_default();      // (rest lengths cut to a pattern, not read off the mesh: blink_render's fold rows at their unrolled length)
+    let rest_len: HashMap<(usize, usize), (f64, f64)> = js.get("rest_len").and_then(|v| v.as_array()).map(|v| v.iter().map(|e| { let e = e.as_array().unwrap(); let (p, q) = (e[0].as_u64().unwrap() as usize, e[1].as_u64().unwrap() as usize); ((p.min(q), p.max(q)), (e[2].as_f64().unwrap(), e.get(3).and_then(|k| k.as_f64()).unwrap_or(1.0))) }).collect()).unwrap_or_default();      // (an optional 4th entry: the edge's stiffness times this, for a tape sewn along it: blink_render's bridle)      // (rest lengths cut to a pattern, not read off the mesh: blink_render's fold rows at their unrolled length)
     let f: Vec<[usize; 3]> = js["F"].as_array().unwrap().iter().map(|t| { let t = t.as_array().unwrap(); [t[0].as_u64().unwrap() as usize, t[1].as_u64().unwrap() as usize, t[2].as_u64().unwrap() as usize] }).collect();
     let pinned: Vec<usize> = js["pinned"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
     let fixed: Vec<usize> = js["fixed"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
@@ -91,7 +91,7 @@ fn main() {
     let mut hinges: Vec<([usize; 4], f64, f64)> = vec![];      // (x1, x2 the opposite corners, x3, x4 the edge; theta0; stiffness)
     for (&(p, q), opp) in &edges {
         if kind[p] != 0 && kind[q] != 0 && opp.iter().all(|e| kind[e.2] != 0) { continue; }
-        if !(kind[p] != 0 && kind[q] != 0) { let tp = stiff[p] && stiff[q]; let we = if tp { sw[p].min(sw[q]) } else { 0.0 }; st.push((p, q, *rest_len.get(&(p.min(q), p.max(q))).unwrap_or(&norm(sub(v0[p], v0[q]))), ks * stiff_k.powf(we)));
+        if !(kind[p] != 0 && kind[q] != 0) { let tp = stiff[p] && stiff[q]; let we = if tp { sw[p].min(sw[q]) } else { 0.0 }; let (l0_, kt_) = *rest_len.get(&(p.min(q), p.max(q))).unwrap_or(&(norm(sub(v0[p], v0[q])), 1.0)); st.push((p, q, l0_, ks * stiff_k.powf(we) * kt_));
             slk.push((1.0 - we) * if lid_dir.is_empty() { 0.0 } else { let e_ = sub(v0[q], v0[p]); let l_ = norm(e_).max(1e-12); let mut d_ = [lid_dir[p][0] + lid_dir[q][0], lid_dir[p][1] + lid_dir[q][1], lid_dir[p][2] + lid_dir[q][2]];
                 if dot(d_, d_) < 1e-12 { SLACK_ACROSS } else { if dot(lid_dir[p], lid_dir[q]) < 0.0 { d_ = sub(lid_dir[p], lid_dir[q]); } let c2 = (dot(e_, d_) / (l_ * norm(d_).max(1e-12))).powi(2); SLACK_ALONG * c2 + SLACK_ACROSS * (1.0 - c2) } }); }
         if opp.len() == 2 && !hinge_mode && !quad_mode {      // (default: a strut across each pair of triangles, about 0.13 of the membrane's stiffness)
