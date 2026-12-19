@@ -30,6 +30,7 @@ def b64(a):
 
 
 CONJ_TINT, CAR_TINT = [0.98, 0.32, 0.22], [0.63, 0.39, 0.31]      # PROVISIONAL, linear, lining over lit lid skin, measured on John's photo of 2026-12-18 (medians of 10 px patches): caruncle (186, 112, 81) and lower-lid skin (229, 172, 140) in the light; the plica (136, 50, 33) lies in shade, corrected by the white beside it in the same shade (86, 60, 45) against the lit white (146, 119, 89). Were [0.95, 0.80, 0.82] and [0.82, 0.52, 0.54], which left the caruncle the lid's grey (149 against 152)
+LID_EDGE_TINT = 0.35      # PROVISIONAL: the lining's share in the lid edge's back rows away from the corner
 WET_ROUGH = 0.03      # the lining is under the same tear film as the eyeball: the page's eye material's roughness
 OCC_RAD, OCC_DIRS, OCC_FLOOR = 4.0, 96, 0.2      # PROVISIONAL: rays shorter than this many mm shade a point (the lacus is about 4 x 5 mm); directions over the sphere; the darkest a point goes
 
@@ -100,7 +101,7 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
         zs0 = float(np.median(Sh[dS < max(0.6 * min(a_, b_), 0.8), 2])); G = ev[-cp['n']:].astype(float) * KP; q = 1 - (((G - cc) @ e_) / a_) ** 2 - (((G - cc) @ v_) / b_) ** 2
         G[:, 2] = np.where(q > 0, np.maximum(G[:, 2], zs0 - cp['sink'] + (h_ + cp['sink']) * np.sqrt(np.clip(q, 0, 1))), G[:, 2]); ev[-cp['n']:] = (G / KP).astype(np.float32)
         print('caruncle side %+d stood on the floor at %.2f mm over its laid plane' % (cp['side'], zs0 - cc[2]))
-    eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
+    eord = list(np.argsort([e[:, 0].mean() for e in eyes])); eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
     J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
     lids = (S.get('info') or {}).get('lid_tag') or []
     tags = (S.get('info') or {}).get('conj_tag') or []
@@ -114,10 +115,13 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
             nth = 180; rows = t['n'] // nth; wet = V[t['i0'] + (rows - 1) * nth:t['i0'] + rows * nth].astype(float) * (219 / 8.6)
             ev = [e for e in eyes if np.sign(e[:, 0].mean()) == np.sign(wet[:, 0].mean())][0].astype(float) * (219 / 8.6); bk = ev[ev[:, 2] < np.median(ev[:, 2])]
             x_ = np.linalg.lstsq(np.c_[2 * bk, np.ones(len(bk))], (bk ** 2).sum(1), rcond=None)[0]; ce = x_[:3]; re = np.sqrt(x_[3] + ce @ ce)
-            u_ = (np.linalg.norm(wet - ce, axis=1) - re > 0.4).astype(float); u_ = np.max([np.roll(u_, k_) for k_ in range(-8, 9)], 0); u_ = np.mean([np.roll(u_, k_) for k_ in range(-2, 3)], 0); wc_ = np.tile(u_, rows)      # (the corner's columns, and 16 degrees to each side: the lining's flanks are the same tissue. Fading by the stand-off itself left the flanks skin coloured, the white John circled)
+            import trimesh; ei_ = [k_ for k_, e in enumerate(eyes) if np.sign(e[:, 0].mean()) == np.sign(wet[:, 0].mean())][0]; em_ = trimesh.Trimesh(ev, np.array(S['eyes'][eord[ei_]]['f']).reshape(-1, 3), process=False)
+            u_ = (trimesh.proximity.closest_point(em_, wet)[1] > 0.6).astype(float);      # (off the eyeball itself, cornea and all: against the plain sphere the lid's edge over the cornea counted as the corner and the lining showed red over the iris)
+            u_ = u_; u_ = np.max([np.roll(u_, k_) for k_ in range(-8, 9)], 0); u_ = np.mean([np.roll(u_, k_) for k_ in range(-2, 3)], 0); wc_ = np.tile(u_, rows)      # (the corner's columns, and 16 degrees to each side: the lining's flanks are the same tissue. Fading by the stand-off itself left the flanks skin coloured, the white John circled)
             cj[t['i0']:t['i0'] + t['n']] = np.array(t['conj']) * wc_; cr[t['i0']:t['i0'] + t['n']] = np.array(t['car']) * wc_
         for t_ in lids:      # (the lid edge's back part is lining too, wet and red all along both lids: the skin ends at the mucocutaneous junction, behind the gland openings on the margin (Knop 2011, PMC3077527). The wet row whole, the margin's middle row half)
-            cj[t_['i0'] + t_['wet'] * t_['nth']:t_['i0'] + (t_['wet'] + 1) * t_['nth']] = 1.0; cj[t_['i0'] + (t_['wet'] + 1) * t_['nth']:t_['i0'] + (t_['wet'] + 2) * t_['nth']] = np.maximum(cj[t_['i0'] + (t_['wet'] + 1) * t_['nth']:t_['i0'] + (t_['wet'] + 2) * t_['nth']], 0.5)
+            sl0 = slice(t_['i0'] + t_['wet'] * t_['nth'], t_['i0'] + (t_['wet'] + 1) * t_['nth']); sl1 = slice(t_['i0'] + (t_['wet'] + 1) * t_['nth'], t_['i0'] + (t_['wet'] + 2) * t_['nth'])
+            cj[sl0] = np.maximum(cj[sl0], LID_EDGE_TINT); cj[sl1] = np.maximum(cj[sl1], 0.5 * LID_EDGE_TINT)      # (kept light: at full weight the upper edge showed as red stripes over the iris; John 2026-12-18 on the pale band there: "in a good way it feels real")
         J['conj'] = b64(cj); J['car'] = b64(cr)
         if '--dump-tags' in sys.argv: np.savez(out + '.tags.npz', conj=cj, car=cr)      # (for the traced reference: tools/face-creator/eye_truth.py)
     if lids: J['lid'] = lids      # (the lid margins' own rows, tagged by eye_region: the wet row, the lash row and the corners' columns)
@@ -135,12 +139,15 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
         print('lining and lid edges: %d points, open share median %.2f, key reaches median %.2f, least %.2f, %.1f s' % (len(pts), np.median(ao), np.median(sh[:, 1]), sh[:, 1].min(), time.time() - t0))
         # the eyeballs under the lids' curves: the same two shares on each eyeball point (against the skin only: the ball
         # is convex), into its colour. The page's own shadow on the eyes is switched off below, so it is not laid twice
-        t0 = time.time(); esh = []
+        t0 = time.time(); esh = []; enr = []
         for e_, f_ in eraw:
             me = trimesh.Trimesh(e_.astype(float) * KPm, np.asarray(f_).reshape(-1, 3), process=False); ce = me.vertices.mean(0); ne = me.vertex_normals.copy(); ne[((me.vertices - ce) * ne).sum(1) < 0] *= -1
-            she = corner_occlusion(V, Fi, [], me.vertices, ne, cdir, 'eye-'); esh.append((SHADE_AMB * she[:, 0] + (1 - SHADE_AMB) * she[:, 1]).astype(np.float32))
+            she = corner_occlusion(V, Fi, [], me.vertices, ne, cdir, 'eye-'); ls_ = SHADE_AMB * she[:, 0] + (1 - SHADE_AMB) * she[:, 1]; ed_ = me.edges_unique
+            for _ in range(3):      # (the shade is traced per point of a mesh about 0.4 mm apart: its edge stepped like a saw along the lid. Three passes of the neighbours' mean, a blur of about one edge)
+                acc = np.zeros(len(ls_)); cnt = np.zeros(len(ls_)); np.add.at(acc, ed_[:, 0], ls_[ed_[:, 1]]); np.add.at(acc, ed_[:, 1], ls_[ed_[:, 0]]); np.add.at(cnt, ed_[:, 0], 1); np.add.at(cnt, ed_[:, 1], 1); ls_ = 0.5 * ls_ + 0.5 * acc / np.maximum(cnt, 1)
+            esh.append(ls_.astype(np.float32)); enr.append(ne)
         order = np.argsort([e_[:, 0].mean() for e_, _ in eraw]); J['eyeShadeL'] = b64(esh[order[0]]); J['eyeShadeR'] = b64(esh[order[1]])
-        print('eyeballs: front points lit share median %.2f, least %.2f, %.1f s' % (np.median(np.concatenate(esh)), min(x.min() for x in esh), time.time() - t0))
+        print('eyeballs: lit share over the front (within 30 degrees of forward) median %.2f, least %.2f, %.1f s' % (np.median(np.concatenate([x[n_[:, 2] > 0.87] for x, n_ in zip(esh, enr)])), min(x[n_[:, 2] > 0.87].min() for x, n_ in zip(esh, enr)), time.time() - t0))
     if occ is not None: J['occ'] = b64(occ)
     s = open(page).read(); MARK = '/* @@SOLVED_HEAD@@ */'
     assert MARK not in s, 'already applied'
@@ -183,7 +190,7 @@ function solvedEyes() {      // the eyeballs where the solve set them (same vert
   // mean point in 2 deg bins, good to about 0.2 mm at the limbus, where the lower lid's wet row (0.15 mm off the
   // ball) read as inside it: 56 of the lower lid's 76 columns were hidden and its lashes grew from 20)
   var prot = new Uint8Array(pos.length / 3); (SOLVED.lid || []).forEach(function (t) { for (var q = (t.i0 + t.wet * t.nth); q < t.i0 + (t.lash + 1) * t.nth; q++) prot[q] = 1; });
-  if (NT.conj && SOLVED.lid) for (u = 0; u < prot.length; u++) if (NT.conj[u] >= 1 && pos[u * 3 + 1] > -100) { pos[u * 3 + 1] = -1e3; hid++; }
+  if (NT.conj && SOLVED.lid) for (u = 0; u < prot.length; u++) if (NT.conj[u] >= 1 && !prot[u] && pos[u * 3 + 1] > -100) { pos[u * 3 + 1] = -1e3; hid++; }
   for (var i = 0; i < pos.length / 3; i++) if (!prot[i]) EF.forEach(function (E) { var d = [pos[i * 3] - E.c[0], pos[i * 3 + 1] - E.c[1], pos[i * 3 + 2] - E.c[2]], r = Math.hypot(d[0], d[1], d[2]);
     if (r > 1e-9 && r < 20 * MM0 && r < E.radius([d[0] / r, d[1] / r, d[2] / r]) + 0.08 * MM0) { pos[i * 3 + 1] = -1e3; hid++; } });      // (was 0.5 mm inside the ball. With the conjunctiva's sheet solved in (eye_region sleeve=1) the lid runs on from its wet row onto the ball, within 0.06 mm of it; the wet row itself stands 0.15 mm off (lid_seat.FILM), so 0.08 mm keeps the wet row and hides the sheet)
   var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); ['normal', 'uv'].forEach(function (k) { g.setAttribute(k, ng.attributes[k]); });
