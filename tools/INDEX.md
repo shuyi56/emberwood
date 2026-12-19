@@ -149,6 +149,7 @@ Status: **main** is on main in this folder; **main (stays)** is on main outside 
 | A blink as a turn of each lid's stiff plate about the eye's centre, pinned at the outer corner (what the soft inner part must do: slack, bend, puncta gaps, the shut edges' misfit) | solver | face | numpy | `solvers/face/blink_turn.py` |
 | Blink strain (each lid plate's principal stretches, shear and share over 3 % against the open eye, pose by pose; the strain-free turn left over; a strain map) | gauge | face | numpy, matplotlib | `gauges/face/blink_strain.py` |
 | Elastic blink: the tarsal plates as spring shells on the ball, sealed at shut, strain where the forces put it (Rust; Python reference) | solver | face | rust (serde_json); numpy, scipy for the reference | `solvers/face/blink_rs` |
+| The lids as circles through both corners; a blink as their plane turning about the corner-to-corner line, the margin sliding nasally (EXPERIMENTAL) | solver | face | numpy | `solvers/face/lid_pencil.py` |
 | The lid's fold in a blink as a rolling loop, per slice, closed form (EXPERIMENTAL, not yet usable: rejection 789) | solver | face | numpy | `solvers/face/lid_fold.py` |
 | Eyelashes grown on the solved lid margins (root field, curled rods, clearance from the eye, clay render) | solver | face | numpy, scipy, trimesh, pillow | `solvers/face/lashes.py` |
 | Lash gauge (counts, lengths, none medial of the punctum, clearance from the eye, lift and curl) | gauge | face | numpy | `gauges/face/lash_gauge.py` |

@@ -821,6 +821,18 @@ curl like a hoop. `bend=hinge` (EXPERIMENTAL) puts in the discrete-shell bending
 D = E h^3 / 12; gradient from Bridson 2003, checked against finite differences) with a 0.1 mm step cap, but its L-BFGS
 stalls after about 100 steps from the second pose, so it is off by default.
 
+### The lids as circles through both corners: `face/lid_pencil.py` (EXPERIMENTAL)
+
+Each lid's wet line on the Warden lies close to one plane through both canthi (upper within 1.26 mm, lower within
+1.05 mm, the lower's plane 0.26 mm from the ball's centre: nearly a great circle). Every circle on the ball through
+both corners belongs to the planes turning about the chord between them, so a blink is that plane turning (67.5 degrees
+on her, from the open upper lid's plane to the lower lid's): fastest mid-lid, still at the corners (Doane 1980). The
+margin keeps its length by sliding toward the nose, the lateral end held (the upper lid moves "downward and
+medially", same source). `Pencil` gives (alpha, s, rho) coordinates and back (round trip 3e-14 mm); `carry` moves the
+lid band (wet line to crease) with the margin at constant width. Measured at shut: across the rows 0 %, along them +1 %
+at the margin and -12 % (median) at the crease, inside the tarsus's 15.8 % extensibility (Flinders). Keeping every
+row's length instead shears the band (across rows 7 % median, 79 % p90), so the band keeps its width.
+
 ### The lid's fold as a rolling loop: `face/lid_fold.py` (EXPERIMENTAL, not yet usable)
 
     python3 tools/solvers/face/blink_render.py POSES.json OUT --face GEO.json --skin --roll
