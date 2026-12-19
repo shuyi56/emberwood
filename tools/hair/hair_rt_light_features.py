@@ -55,8 +55,59 @@ def optical_depth(sig, lo, pts, d):
     return tau
 
 
+def forward_table(js):
+    """the per-crossing forward share a_f(sigma_a) from hair_rt's own Chiang BSDF"""
+    import subprocess
+    rt = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../solvers/hair/hair_rt/target/release/hair_rt'))
+    hp = js['hair']
+    sg = [0.0] + list(np.geomspace(0.01, 12.8, 22))
+    out = subprocess.run([rt, '--forward-albedo', str(hp['eta']), str(hp['beta_m']), str(hp['beta_n']), str(hp['alpha_deg'])]
+                         + ['%.5f' % x for x in sg], capture_output=True, text=True, check=True).stdout
+    t = np.array(json.loads(out))
+    return t[:, 0], t[:, 1]
+
+
+def transmittance_grid(sdir, js):
+    """hair_tau.f32: per channel, the hair's forward-scattering loss per mm, sum over fibre pieces of
+    2 r dl pi/4 (1 - a_f(sigma_a)) / voxel volume. Light crossing n fibres keeps a_f^n; with n Poisson in the optical
+    depth tau, the mean is exp(-tau (1 - a_f)) (dual scattering's forward transmittance, Zinke et al. 2008). The
+    VOX_MM grid is below the sun's penumbra (8 degrees half-angle: 2.8 mm at 20 mm from the hair), and splatting keeps
+    each ray's integral, so the grid needs no sheet-aligned kernel for shadows."""
+    f = js['files']
+    P = np.fromfile(os.path.join(sdir, f['crv_p']), np.float32).reshape(-1, 3).astype(float)
+    cs = np.fromfile(os.path.join(sdir, f['crv_start']), np.uint32).astype(np.int64)
+    R = np.fromfile(os.path.join(sdir, f['crv_r']), np.float32).astype(float)
+    SIG = np.fromfile(os.path.join(sdir, f['crv_sig']), np.float32).reshape(-1, 3).astype(float)
+    nS = len(cs) - 1; M = int(cs[1] - cs[0])
+    lo = P.min(0) - 4 * VOX_MM
+    shape = tuple(int(x) for x in np.ceil((P.max(0) + 4 * VOX_MM - lo) / VOX_MM).astype(int) + 1)
+    sg_t, af_t = forward_table(js)
+    A, B = P.reshape(nS, M, 3)[:, :-1], P.reshape(nS, M, 3)[:, 1:]
+    S = 0.5 * (SIG.reshape(nS, M, 3)[:, :-1] + SIG.reshape(nS, M, 3)[:, 1:])
+    dl = np.linalg.norm(B - A, axis=2)
+    grid = np.zeros((3,) + shape, np.float32)
+    nsub = 4
+    for c in range(3):
+        loss = 1.0 - np.interp(S[..., c], sg_t, af_t)
+        w = (2 * R[:, None] * dl * np.pi / 4 * loss / nsub).ravel()
+        for k in range(nsub):
+            q = A + (B - A) * ((k + 0.5) / nsub)
+            idx = np.round((q.reshape(-1, 3) - lo) / VOX_MM).astype(int)
+            np.add.at(grid[c], tuple(idx.T), w)
+    grid /= VOX_MM ** 3
+    # stored x fastest for the tracer: index ((c * nz + k) * ny + j) * nx + i
+    np.ascontiguousarray(grid.transpose(0, 3, 2, 1)).astype('<f4').tofile(os.path.join(sdir, 'hair_tau.f32'))
+    js['hair_tau'] = dict(file='hair_tau.f32', lo=[float(x) for x in lo], vox=VOX_MM, shape=list(shape))
+    json.dump(js['hair_tau'], open(os.path.join(sdir, 'hair_tau.json'), 'w'))
+    json.dump(js, open(os.path.join(sdir, 'scene.json'), 'w'), indent=1)
+    return dict(shape=list(shape), a_f=dict(zip([round(float(x), 3) for x in sg_t[::4]], [round(float(x), 3) for x in af_t[::4]])))
+
+
 def main():
     sdir = sys.argv[1]
+    if len(sys.argv) > 2 and sys.argv[2] == '--trans':
+        js = json.load(open(os.path.join(sdir, 'scene.json')))
+        print(json.dumps(transmittance_grid(sdir, js))); return
     js = json.load(open(os.path.join(sdir, 'scene.json')))
     f = js['files']
     key = hashlib.sha1(json.dumps([os.path.getsize(os.path.join(sdir, f[k])) for k in ('crv_p', 'tri_v', 'crv_r')]

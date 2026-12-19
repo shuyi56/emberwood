@@ -24,7 +24,57 @@ use std::f64::consts::PI;
 use std::path::Path;
 use vec::{cone_dir, cosine_dir, v3, Rng, V3};
 
+/// the hair's forward-scattering loss per mm on a grid (hair_rt_light_features.py --trans), per channel
+struct TauGrid {
+    lo: V3,
+    vox: f64,
+    n: [usize; 3],
+    v: Vec<f32>,
+}
+
+impl TauGrid {
+    fn at(&self, c: usize, q: V3) -> f64 {
+        let g = (q - self.lo) / self.vox;
+        let (fx, fy, fz) = (g.x.floor(), g.y.floor(), g.z.floor());
+        if fx < 0.0 || fy < 0.0 || fz < 0.0 {
+            return 0.0;
+        }
+        let (i, j, k) = (fx as usize, fy as usize, fz as usize);
+        if i + 1 >= self.n[0] || j + 1 >= self.n[1] || k + 1 >= self.n[2] {
+            return 0.0;
+        }
+        let (tx, ty, tz) = (g.x - fx, g.y - fy, g.z - fz);
+        let idx = |a: usize, b: usize, cc: usize| ((c * self.n[2] + cc) * self.n[1] + b) * self.n[0] + a;
+        let mut s = 0.0;
+        for (dk, wk) in [(0, 1.0 - tz), (1, tz)] {
+            for (dj, wj) in [(0, 1.0 - ty), (1, ty)] {
+                for (di, wi) in [(0, 1.0 - tx), (1, tx)] {
+                    s += self.v[idx(i + di, j + dj, k + dk)] as f64 * wi * wj * wk;
+                }
+            }
+        }
+        s
+    }
+
+    /// the forward transmittance exp(-integral of the loss) from p along d, to the grid's edge
+    fn trans(&self, p: V3, d: V3) -> V3 {
+        let ext = (self.n[0].max(self.n[1]).max(self.n[2]) as f64) * self.vox * 1.8;
+        let step = self.vox * 0.5;
+        let mut t = step * 0.5;
+        let mut acc = [0.0f64; 3];
+        while t < ext {
+            let q = p + d * t;
+            for (c, a) in acc.iter_mut().enumerate() {
+                *a += self.at(c, q) * step;
+            }
+            t += step;
+        }
+        v3((-acc[0]).exp(), (-acc[1]).exp(), (-acc[2]).exp())
+    }
+}
+
 struct Scene {
+    tau: Option<TauGrid>,
     tv: Vec<V3>,
     tf: Vec<[u32; 3]>,
     tc: Vec<V3>,
@@ -129,7 +179,12 @@ impl Scene {
         eprintln!("bvh: {} triangles, {} segments of {} strands, {:.1} s", tf.len(), seg_a.len(), cs.len() - 1, t0.elapsed().as_secs_f64());
         let l = &js["light"];
         let h = &js["hair"];
+        let tau = js.get("hair_tau").and_then(|t| if t.is_null() { None } else { Some(t) }).map(|t| {
+            let n: Vec<usize> = t["shape"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
+            TauGrid { lo: jv(&t["lo"]), vox: t["vox"].as_f64().unwrap(), n: [n[0], n[1], n[2]], v: read_f32(dir, t["file"].as_str().unwrap()) }
+        });
         Scene {
+            tau,
             nbr: f.get("crv_nbr").and_then(|v| v.as_str()).map(|n| read_u32(dir, n)).unwrap_or_default(),
             tv, tf, tc, cp, csig, crad, seg_a, seg_strand, cstart: cs.clone(), tb, sb,
             sun_dir: jv(&l["sun_dir"]).norm(),
@@ -249,6 +304,13 @@ impl Scene {
             best = Some((t, Hit::Seg(i)));
         }
         best
+    }
+
+    /// blocked by the head or body only (the hair is taken as transmittance)
+    fn tri_occluded(&self, o: V3, d: V3) -> bool {
+        let oa = [o.x, o.y, o.z];
+        let da = [d.x, d.y, d.z];
+        self.tb.trace(oa, da, 1e9, true, |i, tmx| self.tri_hit(i, o, d, tmx).map(|(t, _, _)| t)).is_some()
     }
 
     fn occluded(&self, o: V3, d: V3, skip: Option<u32>) -> bool {
@@ -437,6 +499,7 @@ impl Scene {
         let mut l = v3(0.0, 0.0, 0.0);
         let mut beta = v3(1.0, 1.0, 1.0);
         let mut skip: Option<u32> = skip0;
+        let mut after_body = false;
         let omega = 2.0 * PI * (1.0 - self.sun_cos);
         for depth in depth0..max_depth {
             let hit = self.intersect(o, d, skip, 1e9, false);
@@ -459,13 +522,27 @@ impl Scene {
                     let p = o + d * t + n * 1e-3;
                     let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
                     let c = n.dot(wl);
-                    if c > 0.0 && !self.occluded(p, wl, None) {
-                        l += beta.mul(alb).mul(self.sun_rad) * (c / PI * omega);
+                    match &self.tau {
+                        // the sun reaches the body through the hair as forward transmittance; hair met anywhere later on
+                        // this path then takes no sun of its own, or that light would be counted twice (taking it only
+                        // at the first hair vertex left the chains through sparse ends that made the specks: 58 left
+                        // of 116; all of them: 2)
+                        Some(tg) => {
+                            if c > 0.0 && !self.tri_occluded(p, wl) {
+                                l += beta.mul(alb).mul(self.sun_rad).mul(tg.trans(p, wl)) * (c / PI * omega);
+                            }
+                        }
+                        None => {
+                            if c > 0.0 && !self.occluded(p, wl, None) {
+                                l += beta.mul(alb).mul(self.sun_rad) * (c / PI * omega);
+                            }
+                        }
                     }
                     d = cosine_dir(n, rng);
                     beta = beta.mul(alb);
                     o = p;
                     skip = None;
+                    after_body = self.tau.is_some();
                 }
                 Some((_, Hit::Seg(i))) => {
                     let (_, q, tpar) = match self.seg_geom(i, o, d) {
@@ -486,7 +563,7 @@ impl Scene {
                     let axis = pa + (pb - pa) * tpar;
                     let wol = loc(wo);
                     let wl = cone_dir(self.sun_dir, self.sun_cos, rng);
-                    if !self.occluded(axis, wl, Some(i)) {
+                    if !after_body && !self.occluded(axis, wl, Some(i)) {
                         l += beta.mul(hr.f(wol, loc(wl))).mul(self.sun_rad) * omega;
                     }
                     if depth == 0 {
@@ -520,6 +597,40 @@ impl Scene {
         }
         (l, rec)
     }
+}
+
+/// the share of light a fibre passes on forward (into the half-space it was travelling toward), and its total
+/// albedo, for each scalar sigma_a: the per-crossing forward transmittance of dual scattering (Zinke et al. 2008).
+/// Averaged over h and over directions; by reciprocity the mean over outgoing directions equals the mean over
+/// incident ones.
+fn forward_albedo(args: &[String]) {
+    let eta: f64 = args[0].parse().unwrap();
+    let bm: f64 = args[1].parse().unwrap();
+    let bn: f64 = args[2].parse().unwrap();
+    let al: f64 = args[3].parse().unwrap();
+    let mut rng = Rng::new(11, 3);
+    let mut out = Vec::new();
+    for a in &args[4..] {
+        let sg: f64 = a.parse().unwrap();
+        let n = 400_000;
+        let (mut fw, mut tot) = (0.0, 0.0);
+        for _ in 0..n {
+            let h = -1.0 + 2.0 * rng.f();
+            let hr = Hair::new(h, eta, v3(sg, sg, sg), bm, bn, al);
+            let zo = 1.0 - 2.0 * rng.f();
+            let wo = v3(zo, 0.0, (1.0 - zo * zo).sqrt());
+            let (wi, fs, pdf) = hr.sample(wo, [rng.f(), rng.f(), rng.f(), rng.f()]);
+            if pdf > 0.0 && pdf.is_finite() {
+                let e = fs.x / pdf;
+                tot += e;
+                if wo.dot(wi) < 0.0 {
+                    fw += e;
+                }
+            }
+        }
+        out.push(format!("[{}, {:.5}, {:.5}]", sg, fw / n as f64, tot / n as f64));
+    }
+    println!("[{}]", out.join(", "));
 }
 
 fn furnace() {
@@ -560,6 +671,10 @@ fn furnace() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "--forward-albedo" {
+        forward_albedo(&args[2..]);
+        return;
+    }
     if args.len() > 1 && args[1] == "--furnace" {
         furnace();
         return;
