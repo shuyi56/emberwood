@@ -126,6 +126,31 @@ export function eye(params = {}) {
   }
 }
 
+export function lidSheet(e, name, height, ns = 40, nv = 8) {
+  // the lid's stiff plate (tarsus) as a grid on the ball: ns + 1 stations along the edge from where it touches the ball to
+  // the outer corner (even in length), nv + 1 rows up to `height` mm from the edge along the ball, away from the opening.
+  // Row and station are the plate's own coordinates, so the same call on another pose gives the same material points
+  const l = e.lids[name], r = e.eyeball.r, i0 = e.params.steps, P = l.line.slice(i0), L = [0]
+  for (let i = 1; i < P.length; i++) L.push(L[i - 1] + len(sub(P[i], P[i - 1])))
+  const at = u => { let i = 1; while (i < L.length - 1 && L[i] < u) i++; const f = (u - L[i - 1]) / Math.max(L[i] - L[i - 1], 1e-9); return mul(unit(add(mul(P[i - 1], 1 - f), mul(P[i], f))), r) }
+  const sgn = name === 'upper' ? 1 : -1, grid = [], tot = L[L.length - 1]
+  for (let j = 0; j <= nv; j++) grid.push([])
+  for (let i = 0; i <= ns; i++) {
+    const u = tot * i / ns, q = at(u), a = at(Math.max(u - 0.05, 0)), b = at(Math.min(u + 0.05, tot)), n = unit(q)
+    let w = unit(cross(n, sub(b, a))); if (w[1] * sgn < 0) w = mul(w, -1)      // (along the ball, square to the edge, away from the opening)
+    for (let j = 0; j <= nv; j++) { const ang = height * j / nv / r; grid[j].push(add(mul(q, Math.cos(ang)), mul(w, r * Math.sin(ang)))) }
+  }
+  return { grid, edgeLength: tot }
+}
+
+export function blink(b, params = {}) {
+  // EXPERIMENTAL: the model closed by a share b (0 open, 1 shut). The upper lid does the travel (aperture 9.8 mm shut in
+  // a blink, PMC4043155); the lower lid's rise (closeRise, 1 mm) is GUESSED. The angles at both corners close with b
+  const p = { ...DEFAULTS, ...params }, rise = params.closeRise ?? 1.0, yc = p.apexLo[1] + rise
+  return eye({ ...p, apexUp: [p.apexUp[0] + (p.apexLo[0] - p.apexUp[0]) * b, p.apexUp[1] + (yc - p.apexUp[1]) * b], apexLo: [p.apexLo[0], p.apexLo[1] + rise * b],
+    meetAngle: Math.max(p.meetAngle * (1 - b), 0.5), outerAngle: Math.max(p.outerAngle * (1 - b), 0.5) })
+}
+
 export function toOBJ(mesh, name = 'piece') {
   return `# ${name}, mm, origin at the eyeball's centre, x toward the nose, y up, z forward\n` + mesh.v.map(q => `v ${q.map(x => x.toFixed(4)).join(' ')}`).join('\n') + '\n' + mesh.f.map(q => `f ${q.map(i => i + 1).join(' ')}`).join('\n') + '\n'
 }
@@ -133,6 +158,16 @@ export function toOBJ(mesh, name = 'piece') {
 if (typeof process !== 'undefined' && process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
   const a = process.argv.slice(2), kv = {}, oi = a.indexOf('--obj')
   for (const x of a) if (x.includes('=')) { const [k, v] = x.split('='); kv[k] = v === 'true' ? true : v === 'false' ? false : Number(v) }
+  const bi = a.indexOf('--blink')
+  if (bi >= 0) {      // --blink N OUT.json: N + 1 poses from open to shut, each lid's plate as a grid (upper 10 mm, lower 4 mm: PMC6486383, 8 to 12 and 3 to 5)
+    const fs = await import('node:fs'), N = Number(a[bi + 1]), frames = []
+    for (let i = 0; i <= N; i++) {
+      const e = blink(i / N, kv), f = { b: i / N, numbers: e.numbers, corner: e.corner.point, r: e.eyeball.r, lids: {} }
+      for (const [nm, h] of [['upper', kv.tarsusUp ?? 10], ['lower', kv.tarsusLo ?? 4]]) f.lids[nm] = { ...lidSheet(e, nm, h), line: e.lids[nm].line, touch: e.lids[nm].touch.point, direction: e.lids[nm].direction }
+      frames.push(f)
+    }
+    fs.writeFileSync(a[bi + 2], JSON.stringify(frames)); console.log('blink:', N + 1, 'poses to', a[bi + 2])
+  }
   const e = eye(kv); console.log(JSON.stringify(e.numbers, (k, v) => typeof v === 'number' ? +v.toFixed(3) : v, 1))
   if (oi >= 0) {
     const fs = await import('node:fs'); fs.mkdirSync(a[oi + 1], { recursive: true })

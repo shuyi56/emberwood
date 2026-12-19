@@ -821,3 +821,17 @@ Places the nasolabial fold (nose-wing crease top to the modiolus), the modiolus 
 measures each: crease along it, step across it (cheek side forward of the lip side), and the angle at the modiolus.
 `python3 tools/gauges/face/perioral_lines.py OUT.png GEO.json [GEO2 ...]`. Known limit: the relief is read on the front
 depth map, so near the jaw's steep side the step reads high and the crease is hidden.
+
+### Blink strain: `face/blink_strain.py`
+
+    python3 tools/gauges/face/blink_strain.py POSES.json OUT.png [--json OUT.json]
+
+Poses come from `solvers/face/eye_generative.mjs --blink` or `solvers/face/blink_turn.py`: each lid's stiff plate as a
+grid of its own material points, the same points in every pose. Per pose and lid it reads each triangle's two
+principal stretches against the open eye (the first fundamental form compared, as `contours.py` and `rq_flow.py` do),
+the shear between the grid's directions, the share of the plate over 3 %, the edge's length, the soft part's length
+from the inner corner, the best strain-free turn about the ball's centre with what it leaves over, and the gaps at the
+puncta; it draws five poses coloured by strain and three charts. **Fail** when any of the plate is over 3 %.
+On build T1: closing by redrawing the edges puts 99 % of the upper plate over 3 % (p95 stretch 1.43, p5 squash 0.46):
+an edge is not a material. The rigid turn reads 0 % by construction and moves the strain into the soft part.
+

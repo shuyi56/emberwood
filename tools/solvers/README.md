@@ -739,6 +739,19 @@ eyeball's centre. No solver and no stages (a call is under a millisecond, so not
 - **Not derived**: past the touch point the lid line is the design's opening drawn as a curve on the ball. The corner
   is a sharp V, so the caruncle's height (1.4 mm) is the V's room, not the rounded corner's 3.2 of the build.
 
+### A blink as a turn of the lid plates: `face/blink_turn.py` (EXPERIMENTAL)
+
+    node tools/solvers/face/eye_generative.mjs --blink 8 FRAMES.json      # blink by redrawing the edges (the model's own poses)
+    python3 tools/solvers/face/blink_turn.py FRAMES.json POSES.json [steps=8] [lowerRise=1.0]
+
+One stage, under a second, nothing cached. A plate on a ball moves without strain only by turning about the ball's
+centre; pinned at the outer corner, each lid's plate has one freedom, a turn about the line from the centre through
+that corner. The solver turns the upper plate until the edges meet at the middle and writes, per pose, what the soft
+inner part must do: its taut length against the tangent length, the bend where it joins the plate, the gaps at the
+puncta, and how badly the two rigid edges fit when shut. Read the poses with `gauges/face/blink_strain.py`.
+On build T1's eye: the plates stay unstrained, the upper soft part goes slack by up to 31 % (9.83 to 6.79 mm), the
+join bends 72 degrees and the shut edges misfit by 1.4 mm. The lower lid's rise (1 mm) is GUESSED.
+
 ## Faces: the traced eye
 
 ### The eye as optics, ray traced: `face/eye_trace.py`
