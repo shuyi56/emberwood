@@ -239,6 +239,19 @@ def main(a):
     T['laplacian'] = round(time.time() - t0, 1); t0 = time.time()
     pr.setdefault('canthus', canthus(Ve, F, cs, cache)); pr['canthusNorm'] = CANTHUS_NORM
     lid, hol = weights(Ve, F, cs, pr, cache); lid[hidden(Ve, F, cs, cache)] = 1.0      # stage 3: targets and the one solve
+    if pr.get('tagHold', 0) > 0:      # (EXPERIMENTAL: the eye build's own lid edge, band and lining are held by their tags, not found again in a height map. The height map's eye opening ends where the lining begins, about 5 mm short of the canthus, so the hold stopped there and the solve moved the inner corner's lid edge by up to 3.9 mm, the corner's floor with it: the kink it put back on the lower lid (19 to 46 degrees) and the lining's creases. John 2026-12-18: find the root cause)
+        def _find(o, k_):
+            if isinstance(o, dict):
+                if k_ in o: return o[k_]
+                o = list(o.values())
+            if isinstance(o, list):
+                for v_ in o:
+                    r_ = _find(v_, k_)
+                    if r_ is not None: return r_
+        E_ = json.load(open(eyes)) if not eyes.endswith('.gz') else fast.load(eyes); nb_ = 0
+        for t_ in (_find(E_, 'conj_tag') or []): lid[t_['i0']:t_['i0'] + t_['n']] = 1.0; nb_ += t_['n']
+        for t_ in (_find(E_, 'lid_tag') or []): m_ = (t_['lash'] + 1 + int(pr['tagHold'])) * t_['nth']; lid[t_['i0']:t_['i0'] + m_] = 1.0; nb_ += m_
+        print('tag hold: %d points held by the eye build\'s tags' % nb_)
     from scipy.interpolate import RegularGridInterpolator as RGI
     xs, ys, Zr = FF.heightmap(Vr, Fr, cs, step=0.5, cache=cache); H = Ve.copy(); H[:, 2] = RGI((ys, xs), np.nan_to_num(Zr, nan=-1e9), bounds_error=False, fill_value=-1e9)(Ve[:, [1, 0]])      # (the hollow's target: the rest head's depth seen from the front, at the same place; on a steep wall the rest surface nearest a point is not under it)
     h = pr['hollow'] * hol[:, None] * (H[:, 2] > -1e8)[:, None]; X = Vg * (1 - h) + H * h
