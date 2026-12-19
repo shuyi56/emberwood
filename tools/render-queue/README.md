@@ -68,6 +68,8 @@ data file changed, a repeat of the old command is answered from the cache: #503 
 of waiting. Change the command (a new folder name or a harmless `--nc N`) to get a fresh run, and read the reply's
 "cached" line before judging a picture.
 
+**A container restart wipes the renderer's Python packages.** On 2026-12-18 and 19, #552 failed after 10 s (no `bpy`) and #565 after 35 s (no `scipy`), and #578 sat in "rendering" for 36 min because the restart killed serve before it recorded the finished job. The keep-serve script now reinstalls a missing `bpy`, `scipy`, `shapely`, `triangle` or `numpy` and starts serve for a stale "rendering" request. If a job dies in seconds on `ModuleNotFoundError`, the renderer thread installs the package; add the request again with a changed command (the failed key is cached).
+
 **Clear your own round caches as you go.** The shared folder reached 8.9 GB of its 10 GB limit on 2026-12-14, and #521
 failed with `No space left on device` while writing its pictures. Keep the Blender stage caches of the newest two
 rounds only and delete the older rounds' caches yourself; the nightly cleanup does not touch a working thread's folders.
