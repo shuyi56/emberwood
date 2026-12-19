@@ -22,7 +22,8 @@ fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
 fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn norm(a: V3) -> f64 { dot(a, a).sqrt() }
 
-struct Lid { nv: usize, ns: usize, p0: Vec<V3>, s: Vec<(usize, usize, f64)>, b: Vec<(usize, usize, f64)>, ks: f64, kb: f64 }
+type Strut = (usize, usize, f64, f64); // (point, point, rest length, the open eye's length: the strain's denominator)
+struct Lid { nv: usize, ns: usize, p0: Vec<V3>, s: Vec<Strut>, b: Vec<Strut>, ks: f64, kb: f64 }
 
 impl Lid {
     fn new(g: &[Vec<V3>]) -> Lid {
@@ -30,7 +31,7 @@ impl Lid {
         let p0: Vec<V3> = g.iter().flatten().cloned().collect();
         let id = |j: usize, i: usize| j * ns + i;
         let mut s = vec![]; let mut b = vec![];
-        let mut push = |v: &mut Vec<(usize, usize, f64)>, a: usize, c: usize| v.push((a, c, norm(sub(p0[a], p0[c]))));
+        let mut push = |v: &mut Vec<Strut>, a: usize, c: usize| { let l = norm(sub(p0[a], p0[c])); v.push((a, c, l, l)) };
         for j in 0..nv { for i in 0..ns - 1 { push(&mut s, id(j, i), id(j, i + 1)); } }
         for j in 0..nv - 1 { for i in 0..ns { push(&mut s, id(j, i), id(j + 1, i)); } }
         for j in 0..nv - 1 { for i in 0..ns - 1 { push(&mut s, id(j, i), id(j + 1, i + 1)); } }
@@ -43,13 +44,26 @@ impl Lid {
         Lid { nv, ns, p0, s, b, ks: E_TARSUS * H_TARSUS, kb: E_TARSUS * H_TARSUS.powi(3) / 12.0 / (du * dv) }
     }
     fn n(&self) -> usize { self.nv * self.ns }
+    /// the plate's rest (unloaded) shape: its struts' rest lengths taken from it
+    fn set_rest(&mut self, r: &[V3]) { for st in self.s.iter_mut().chain(self.b.iter_mut()) { st.2 = norm(sub(r[st.0], r[st.1])); } }
 }
 
-fn springs(p: &[V3], st: &[(usize, usize, f64)], k: f64, g: &mut [V3]) -> f64 {
+fn springs(p: &[V3], st: &[Strut], k: f64, g: &mut [V3]) -> f64 {
     let mut e = 0.0;
-    for &(a, c, l0) in st {
-        let d = sub(p[a], p[c]); let l = norm(d); let f = k * (l - l0) / l0; e += 0.5 * k * (l - l0) * (l - l0) / l0;
+    for &(a, c, l0, lr) in st {
+        let d = sub(p[a], p[c]); let l = norm(d); let f = k * (l - l0) / lr; e += 0.5 * k * (l - l0) * (l - l0) / lr;
         for q in 0..3 { let gd = f / l * d[q]; g[a][q] += gd; g[c][q] -= gd; }
+    }
+    e
+}
+
+/// struts whose rest lengths come from the rest points `r` (unknowns too): energy, and gradients for both
+fn springs_rest(p: &[V3], r: &[V3], st: &[Strut], k: f64, gp: Option<&mut [V3]>, gr: &mut [V3]) -> f64 {
+    let mut e = 0.0; let mut gp = gp;
+    for &(a, c, _, lr) in st {
+        let d = sub(p[a], p[c]); let l = norm(d); let dr = sub(r[a], r[c]); let l0 = norm(dr); let f = k * (l - l0) / lr; e += 0.5 * k * (l - l0) * (l - l0) / lr;
+        if let Some(g) = gp.as_deref_mut() { for q in 0..3 { let gd = f / l * d[q]; g[a][q] += gd; g[c][q] -= gd; } }
+        for q in 0..3 { let gd = -f / l0 * dr[q]; gr[a][q] += gd; gr[c][q] -= gd; }
     }
     e
 }
@@ -72,11 +86,20 @@ struct Pose<'a> { lids: &'a [Lid; 2], r: f64, a: V3, t: f64, targets: [f64; 2], 
 impl<'a> Pose<'a> {
     fn fg(&self, x: &[V3], g: &mut [V3]) -> f64 {
         for v in g.iter_mut() { *v = [0.0; 3]; }
-        let kc = STIFF * E_TARSUS * H_TARSUS; let ksoft = E_SOFT * A_SOFT / self.t; let klct = E_TARSUS * A_LCT / L_LCT;
         let n0 = self.lids[0].n(); let mut e = 0.0;
         for (li, lid) in self.lids.iter().enumerate() {
             let off = if li == 0 { 0 } else { n0 }; let (p, gp) = (&x[off..off + lid.n()], &mut g[off..off + lid.n()]);
             e += springs(p, &lid.s, lid.ks, gp) + springs(p, &lid.b, lid.kb, gp);
+        }
+        e + self.constraints(x, g)
+    }
+
+    /// everything but the plates' own elasticity: the ball, the tendon, the soft band, the drive and the margins
+    fn constraints(&self, x: &[V3], g: &mut [V3]) -> f64 {
+        let kc = STIFF * E_TARSUS * H_TARSUS; let ksoft = E_SOFT * A_SOFT / self.t; let klct = E_TARSUS * A_LCT / L_LCT;
+        let n0 = self.lids[0].n(); let mut e = 0.0;
+        for (li, lid) in self.lids.iter().enumerate() {
+            let off = if li == 0 { 0 } else { n0 }; let (p, gp) = (&x[off..off + lid.n()], &mut g[off..off + lid.n()]);
             for (k, q) in p.iter().enumerate() { let rr = norm(*q); e += kc * (rr - self.r).powi(2); for c in 0..3 { gp[k][c] += 2.0 * kc * (rr - self.r) / rr * q[c]; } }
             let o = lid.ns - 1; let d = sub(p[o], self.outer0[li]); e += 0.5 * klct * dot(d, d); for c in 0..3 { gp[o][c] += klct * d[c]; }
             let d = sub(p[0], self.a); let l = norm(d); let ex = (l - self.t).max(0.0); e += 0.5 * ksoft * ex * ex; for c in 0..3 { gp[0][c] += ksoft * ex * d[c] / l; }
@@ -96,10 +119,38 @@ impl<'a> Pose<'a> {
     }
 }
 
+/// The rest problem: unknowns are each plate's unloaded shape R (on the ball) and the shut pose S. The open pose O is
+/// the measured eye, held open by the levator. Minimise W(O; R) + W(S; R) + the shut constraints on S: the shape the
+/// plates would take with no muscle pulling, chosen so that the two ends of the blink strain them least together.
+struct RestProblem<'a> { shut: Pose<'a>, open: Vec<V3>, w_open: f64 }
+
+impl<'a> RestProblem<'a> {
+    fn fg(&self, z: &[V3], g: &mut [V3]) -> f64 {
+        for v in g.iter_mut() { *v = [0.0; 3]; }
+        let lids = self.shut.lids; let n = lids[0].n() + lids[1].n(); let n0 = lids[0].n(); let (r, s) = z.split_at(n); let (gr, gs) = g.split_at_mut(n);
+        let kc = STIFF * E_TARSUS * H_TARSUS; let mut e = 0.0;
+        for (li, lid) in lids.iter().enumerate() {
+            let off = if li == 0 { 0 } else { n0 }; let rg = off..off + lid.n();
+            let (rr, oo, ss) = (&r[rg.clone()], &self.open[rg.clone()], &s[rg.clone()]);
+            let mut go = vec![[0.0; 3]; lid.n()];
+            e += self.w_open * (springs_rest(oo, rr, &lid.s, lid.ks, None, &mut go) + springs_rest(oo, rr, &lid.b, lid.kb, None, &mut go));
+            for (k, v) in go.iter().enumerate() { for c in 0..3 { gr[off + k][c] += self.w_open * v[c]; } }
+            e += springs_rest(ss, rr, &lid.s, lid.ks, Some(&mut gs[rg.clone()]), &mut gr[rg.clone()]) + springs_rest(ss, rr, &lid.b, lid.kb, Some(&mut gs[rg.clone()]), &mut gr[rg.clone()]);
+            for &(a, c, _, _) in lid.s.iter().take(lid.ns - 1) {      // (the margin stays in tension in both poses: its rest length no longer than either. A healthy lid is held against the globe by horizontal tension: pinch test under 6 mm, snap-back under 2 s, EyeWiki lower lid exam; a margin longer at rest than when loaded is a lax lid)
+                let (ra, rc) = (r[off + a], r[off + c]); let dr = sub(ra, rc); let l0 = norm(dr); let lim = norm(sub(oo[a], oo[c])).min(norm(sub(ss[a], ss[c])));
+                if l0 > lim { e += kc * (l0 - lim).powi(2); for q in 0..3 { let gd = 2.0 * kc * (l0 - lim) / l0 * dr[q]; gr[off + a][q] += gd; gr[off + c][q] -= gd; } }
+            }
+            for k in rg { let q = r[k]; let d = norm(q); e += kc * (d - self.shut.r).powi(2); for c in 0..3 { gr[k][c] += 2.0 * kc * (d - self.shut.r) / d * q[c]; } }
+        }
+        let mut gc = vec![[0.0; 3]; n]; e += self.shut.constraints(s, &mut gc); for k in 0..n { for c in 0..3 { gs[k][c] += gc[k][c]; } }
+        e
+    }
+}
+
 /// L-BFGS with a backtracking Armijo line search; stops on the gradient (gtol) or a flat energy (ftol), as L-BFGS-B
-fn lbfgs(pose: &Pose, x: &mut Vec<V3>, m: usize, maxit: usize) -> (f64, usize) {
+fn lbfgs<F: Fn(&[V3], &mut [V3]) -> f64>(fg: F, x: &mut Vec<V3>, m: usize, maxit: usize) -> (f64, usize) {
     let n = x.len() * 3; let flat = |v: &[V3]| -> Vec<f64> { v.iter().flat_map(|q| q.iter().cloned()).collect() };
-    let mut g = vec![[0.0; 3]; x.len()]; let mut f = pose.fg(x, &mut g); let mut gf = flat(&g); let mut xf = flat(x);
+    let mut g = vec![[0.0; 3]; x.len()]; let mut f = fg(x, &mut g); let mut gf = flat(&g); let mut xf = flat(x);
     let (mut sh, mut yh, mut rh): (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<f64>) = (vec![], vec![], vec![]);
     let mut it = 0;
     while it < maxit {
@@ -114,7 +165,7 @@ fn lbfgs(pose: &Pose, x: &mut Vec<V3>, m: usize, maxit: usize) -> (f64, usize) {
         let mut step = 1.0; let mut xn = vec![0.0; n]; let mut gn = vec![[0.0; 3]; x.len()]; let mut fnew;
         loop {
             for j in 0..n { xn[j] = xf[j] - step * q[j]; }
-            let xv: Vec<V3> = xn.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(); fnew = pose.fg(&xv, &mut gn);
+            let xv: Vec<V3> = xn.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(); fnew = fg(&xv, &mut gn);
             if fnew <= f + 1e-4 * step * dg || step < 1e-20 { break; }
             step *= 0.5;
         }
@@ -141,12 +192,32 @@ fn main() {
     let steps: usize = kv.get("steps").map_or(8, |s| s.parse().unwrap()); let drop: f64 = kv.get("drop").map_or(1.0, |s| s.parse().unwrap()); let quick = kv.get("quick").map_or(false, |s| s == "1");
     let turn: Vec<Value> = serde_json::from_str(&fs::read_to_string(&a[0]).unwrap()).unwrap(); let f0 = &turn[0];
     let r = f0["r"].as_f64().unwrap(); let ca: Vec<f64> = f0["corner"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect(); let am: V3 = [ca[0], ca[1], ca[2]]; let t = (dot(am, am) - r * r).sqrt();
-    let g0 = [grid(&f0["lids"]["upper"]["grid"]), grid(&f0["lids"]["lower"]["grid"])]; let lids = [Lid::new(&g0[0]), Lid::new(&g0[1])]; let ns = lids[0].ns; let n0 = lids[0].n();
+    let g0 = [grid(&f0["lids"]["upper"]["grid"]), grid(&f0["lids"]["lower"]["grid"])]; let mut lids = [Lid::new(&g0[0]), Lid::new(&g0[1])]; let ns = lids[0].ns; let n0 = lids[0].n();
     let outer0 = [g0[0][0][ns - 1], g0[1][0][ns - 1]]; let (mu, ml) = (g0[0][0][ns / 2][1], g0[1][0][ns / 2][1]);
     let cache: PathBuf = kv.get("cache").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&a[1]).canonicalize().unwrap_or(PathBuf::from(&a[1])).parent().map(|p| p.join("cache_elastic_rs")).unwrap_or(PathBuf::from("cache_elastic_rs")));
     fs::create_dir_all(&cache).unwrap();
     let mut key = fnv(0xcbf29ce484222325, SRC.as_bytes()); for g in &g0 { for row in g { for p in row { for c in p { key = fnv(key, &c.to_le_bytes()); } } } }
     for v in [r, am[0], am[1], am[2], drop] { key = fnv(key, &v.to_le_bytes()); }
+    // rest=1: first find the plates' unloaded shape (see RestProblem), then run the blink against it
+    if kv.get("rest").map_or(false, |v| v == "1") {
+        let wopen: f64 = kv.get("wopen").map_or(1.0, |v| v.parse().unwrap()); let t0 = Instant::now();
+        let open: Vec<V3> = lids[0].p0.iter().chain(lids[1].p0.iter()).cloned().collect(); let last = &turn[turn.len() - 1];
+        let mut sx: Vec<V3> = grid(&last["lids"]["upper"]["grid"]).into_iter().flatten().chain(lids[1].p0.iter().cloned()).collect();
+        let shut_t = [ml - drop, ml - drop];
+        for _ in 0..4 { let pairs = pair_margins(&sx[..ns], &sx[n0..n0 + ns], ns); let pose = Pose { lids: &lids, r, a: am, t, targets: shut_t, tie: true, pairs, outer0 }; lbfgs(|x_, g_| pose.fg(x_, g_), &mut sx, 30, 20000); }
+        let mut z: Vec<V3> = open.iter().cloned().chain(sx.iter().cloned()).collect(); let n = open.len(); let mut fin = 0.0;
+        for _ in 0..4 {
+            let pairs = pair_margins(&z[n..n + ns], &z[n + n0..n + n0 + ns], ns);
+            let prob = RestProblem { shut: Pose { lids: &lids, r, a: am, t, targets: shut_t, tie: true, pairs, outer0 }, open: open.clone(), w_open: wopen };
+            fin = lbfgs(|x_, g_| prob.fg(x_, g_), &mut z, 30, 50000).0;
+        }
+        let rest: Vec<V3> = z[..n].to_vec(); lids[0].set_rest(&rest[..n0]); lids[1].set_rest(&rest[n0..]);
+        for v in &rest { for c in v { key = fnv(key, &c.to_le_bytes()); } }
+        let rg = |li: usize| -> Vec<Vec<V3>> { rest[li * n0..(li + 1) * n0].chunks(ns).map(|c| c.to_vec()).collect() };
+        let rf = json!({"b": -1.0, "r": r, "corner": am, "wopen": wopen, "energy": fin, "lids": {"upper": {"grid": rg(0)}, "lower": {"grid": rg(1)}}});
+        let rp = kv.get("restout").cloned().unwrap_or_else(|| format!("{}.rest.json", a[1])); fs::write(&rp, serde_json::to_string(&rf).unwrap()).unwrap();
+        println!("rest shape solved in {:.1} s (open weight {}), energy {:.4} mJ; written to {}", t0.elapsed().as_secs_f64(), wopen, fin, rp);
+    }
     let bs: Vec<f64> = if quick { vec![0.0, 0.5, 1.0] } else { (0..=steps).map(|i| i as f64 / steps as f64).collect() };
     let mut x: Vec<V3> = lids[0].p0.iter().chain(lids[1].p0.iter()).cloned().collect(); let mut out = vec![]; let mut times = BTreeMap::new();
     for &b in &bs {
@@ -157,7 +228,7 @@ fn main() {
         let hit = if let Ok(bytes) = fs::read(&f) { x = bytes.chunks(24).map(|c| { let r_ = |k: usize| f64::from_le_bytes(c[8 * k..8 * k + 8].try_into().unwrap()); [r_(0), r_(1), r_(2)] }).collect(); true } else {
             for _ in 0..4 {
                 let pairs = if tie || b >= 0.75 { pair_margins(&x[..ns], &x[n0..n0 + ns], ns) } else { vec![] }; let none = pairs.is_empty();
-                let pose = Pose { lids: &lids, r, a: am, t, targets: [up_t, lo_t], tie, pairs, outer0 }; lbfgs(&pose, &mut x, 30, 20000);
+                let pose = Pose { lids: &lids, r, a: am, t, targets: [up_t, lo_t], tie, pairs, outer0 }; lbfgs(|x_, g_| pose.fg(x_, g_), &mut x, 30, 20000);
                 if none { break; }
             }
             fs::write(&f, x.iter().flat_map(|p| p.iter().flat_map(|c| c.to_le_bytes())).collect::<Vec<u8>>()).unwrap(); false

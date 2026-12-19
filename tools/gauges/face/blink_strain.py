@@ -1,7 +1,7 @@
 """Blink strain gauge: how much a blink stretches, squashes and shears each lid's stiff plate, pose by pose.
 
     node tools/solvers/face/eye_generative.mjs --blink 8 FRAMES.json      # the poses (open to shut)
-    python3 tools/gauges/face/blink_strain.py FRAMES.json OUT.png [--json OUT.json]
+    python3 tools/gauges/face/blink_strain.py FRAMES.json OUT.png [--json OUT.json] [--rest REST.json]
 
 One stage, a second to run (nothing to cache: the poses are the cache). Each lid's plate comes as a grid of its own
 material points (station along the edge, row up the lid), the same points in every pose, so strain is read the way
@@ -44,7 +44,8 @@ def turn_left_over(P0, P1):
 
 def main(a):
     js = a[a.index('--json') + 1] if '--json' in a else None; frames = json.load(open(a[0])); out = a[1]; rep = []; maps = []
-    rest = {nm: np.array(frames[0]['lids'][nm]['grid'], float) for nm in ('upper', 'lower')}
+    R0 = json.load(open(a[a.index('--rest') + 1])) if '--rest' in a else frames[0]      # (--rest REST.json: strain against the plates' unloaded shape, blink_elastic rest=1, not against the open eye)
+    rest = {nm: np.array(R0['lids'][nm]['grid'], float) for nm in ('upper', 'lower')}
     for f in frames:
         row = dict(b=f['b'], gap_upper_punctum=f['numbers']['gapAtUpperPunctum'], gap_lower_punctum=f['numbers']['gapAtLowerPunctum'], meet_angle=f['numbers']['meetAngleSeen']); m = {}
         for nm in ('upper', 'lower'):

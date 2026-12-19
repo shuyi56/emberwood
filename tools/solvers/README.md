@@ -774,6 +774,17 @@ shape, so `blink_strain.py` gauges them. Stages: one per pose, cached; quick=1 s
 until 88 % shut, then 35 % of the upper plate and 22 % of the lower over 3 % at the seal (stretch up to 21 %, past the
 tarsus's 15.8 % extensibility), because one point drives the closure and the outer half is still 1.7 mm open at 88 %.
 
+`rest=1 [wopen=1]` first solves the plates' unloaded shape: the open eye is held by the levator (a third nerve palsy
+drops the lid fully, StatPearls), so it is a loaded pose, not the rest. Unknowns: the rest shape R on the ball and the
+shut pose S; minimised: the plates' energy in the measured open eye against R (weight wopen) plus in S against R, with
+the shut constraints on S and each margin segment's rest length no longer than in either pose (a healthy lid is held to
+the globe by horizontal tension: pinch test under 6 mm, snap-back under 2 s, EyeWiki). Writes OUT.json.rest.json and
+runs the blink against it; gauge with `blink_strain.py ... --rest OUT.json.rest.json`. Found: plate share over 3 %,
+upper / lower, is 12.5 / 13.3 % in the open eye and 9.5 / 12.7 % at shut (against the open eye as rest: 0 and 35 / 22 %).
+Known gaps: the blink's open pose is held only at its middle, so it relaxes toward R instead of the measured open eye
+(the levator's spread insertion is not modelled); the tension rule takes S as fixed within a step, so a few margin
+segments still slacken at shut (up to 4.8 %).
+
 ### Eyelashes on the solved lids: `face/lashes.py` (EXPERIMENTAL)
 
     python3 tools/solvers/face/lashes.py GEO.json OUTDIR [key=value ...] [--full]
