@@ -47,7 +47,7 @@ def lab(rgb):
     return np.stack([116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)], -1)
 
 
-def denoise(out, tag, w, h, spp, guide, modes, grad=None):
+def denoise(out, tag, w, h, spp, guide, modes, grad=None, want_fit=False):
     rec = np.fromfile(os.path.join(out, tag + '.rec'), dtype=np.dtype([('px', '<u4'), ('st', '<u4'), ('s', '<f4'), ('c', '<f4', 3)]))
     direct = np.fromfile(os.path.join(out, tag + '.direct.f32'), np.float32).reshape(-1, 3).astype(float)
     t = time.time()
@@ -88,6 +88,8 @@ def denoise(out, tag, w, h, spp, guide, modes, grad=None):
     fit = gain[st][:, None] * np.einsum('nk,nkc->nc', Phi, coef[g])
     ind = np.stack([np.bincount(rec['px'], weights=fit[:, c], minlength=w * h) for c in range(3)], 1) / spp
     secs = time.time() - t
+    if want_fit:
+        return (direct + ind).reshape(h, w, 3), secs, fit
     return (direct + ind).reshape(h, w, 3), secs, len(rec)
 
 
