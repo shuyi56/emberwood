@@ -84,6 +84,11 @@ FRAME_CUT_Z = 0.0           # HH: tip height of the face frame's front edge on t
                             # cheekbone-to-jaw). From there the length runs straight ("connect the dots", Sam Villa) to the
                             # full length at the section's back edge: round 10a cut the whole section chin to collarbone
                             # and the front read as a bob (every front lock ended above the chest)
+# Round 16 (John 2026-12-19, circling the straight face-frame pieces beside the cheek: "No frames let the front do the
+# work curve should follow the rhythm"): no short face-frame layer (the front falls keep their full length and frame
+# the face), and every wave on one rhythm by height (RHYTHM), which replaces the frame's own out-first start.
+FRAME_LAYER = False         # round 10's graduated face-frame cut (chin to full length); John: no frames
+RHYTHM = True               # crests at the same heights round the head (phase from the back's set height)
 FRAME_OUT_FIRST = True      # SOURCED: the face frame is curled away from the face, so its first bend below the set swings
                             # out (stylists alternate the rest; Dyson, beach waves). The wave starts at its crest, not at 0.
 FRAME_EASE_TURNS = 0.5      # DRAFT: the framing set grows in over half a turn (the back's ramp is a full turn)
@@ -352,14 +357,14 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
                     below = np.where(X0[i, :, 2] / MM < zt)[0]
                     if len(below):
                         Ls[i] = min(Ls[i], below[0] * seg0)
-            for i in np.where(g == 1)[0]:
+            for i in np.where(g == 1)[0] if FRAME_LAYER else []:
                 below = np.where(X0[i, :, 2] / MM < FRAME_CUT_Z * HH_MM)[0]
                 if len(below):
                     Ls[i] = min(Ls[i], below[0] * seg0 + (Ls[i] - below[0] * seg0) * u[i])
         # (the set's numbers per 1 in section when noisy: every hair of a section is wound on the barrel at once)
         sk = SC.point_keys(np.floor(P / SECTION_MM), step=1.0) if NOISY else keys
         jit = 2 * np.pi * (NOISE['phase'] if NOISY else PHASE_JITTER) * (SC.unit_hash(sk, 22) - 0.5)
-        if FRAME_OUT_FIRST:
+        if FRAME_OUT_FIRST and not RHYTHM:
             jit = jit + np.where(g == 1, np.pi / 2, 0.0)
         # (a face-frame piece is wound whole from the cheekbone; at chin length it has no room for a turn-long ramp)
         ease = np.where(g == 1, FRAME_EASE_TURNS, SET_EASE_TURNS) * turn
@@ -372,6 +377,11 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             lam = turn * (1 + NOISE['lam'] * (2 * SC.unit_hash(sk, 61) - 1))
             ka = kap * (1 + NOISE['amp'] * (2 * SC.unit_hash(sk, 62) - 1))
             wa = [SC.unit_hash(sk, 63 + j) for j in range(3)]
+        if RHYTHM:
+            # (every lock's wave on one rhythm by height: a lock set from higher up starts at the phase the back's
+            # wave has at that height, so the crests run level round the head instead of each set starting at 0)
+            z_back = SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM
+            jit = jit + 2 * np.pi * (z_back - z_on) / lam
 
         def along(s):
             if not NOISY:
@@ -433,7 +443,7 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
 # (the straight hang reads none of these: they set the waves, the cut and the friction of the aimed solve. Keyed on
 # hang_case's whole read list, every sweep of one of them rebuilt the straight hang, 3 minutes a run: round 14)
 AIMED_ONLY = {'NOISY', 'NOISE', 'COHESION', 'CIRC_AIM', 'CIRC_FROM', 'SIDE', 'SIDE_RAD', 'NECK_Z', 'SIDE_EASE',
-              'CUT_Z_MM', 'FRAME_CUT_Z', 'FRAME_OUT_FIRST', 'FRAME_EASE_TURNS', 'FRAME_SET_Z', 'PHASE_JITTER',
+              'CUT_Z_MM', 'FRAME_CUT_Z', 'FRAME_LAYER', 'RHYTHM', 'FRAME_OUT_FIRST', 'FRAME_EASE_TURNS', 'FRAME_SET_Z', 'PHASE_JITTER',
               'SET_ABOVE_SHOULDER_MM', 'SET_EASE_TURNS', 'END_FREE_MM'}
 
 
@@ -527,7 +537,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
