@@ -22,9 +22,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lashes import raster      # (the clay z-buffer the lash views use)
 
 THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
+ROLL_BRANCH = 1      # the fold's start in each pose: its outward loop sized by the strip's own rest length (see roll_start)
 FAT_CANVAS, FAT_ABOVE, FAT_REACH = 0, 0.5, 1.0      # (off: no change to the turnover, -3.4 mid-lid at shut; the pocket's fat points reach above the crease in only 1 to 57 places, and a radial floor would push skin out through the front, not down out of the fat) the fat above the crease (by more than FAT_ABOVE mm) a floor for the fold's turn, underside and roll, found by direction within FAT_REACH mm (both E)
 PAD_STITCH = 0.0      # (off: at 1.0 the polish stalled after 36 to 140 steps, edges over 20 % went 34 to 777, and the roll still turned over, -4.2 mid-lid at shut: the projections, which see only the struts, turn it before the polish starts) the fold's skin bends about its rest curl with a signed hinge at the skin's own bending stiffness (lid_skin padstitch), as pad stitching sets a lapel's roll: the distance struts alone let the roll turn inside out mid-lid (EXPERIMENTAL strength)
-ROLL_BRIDLE = 0.0      # (off until tested alone; 0.25 proposed) the starting roll never flattens below this share of its loop (EXPERIMENTAL), as a bridle tape holds a roll line: flattened to its chord at shut, the start had no side to curl to
+ROLL_BRIDLE = 0.15      # (EXPERIMENTAL: with ROLL_BRANCH, the least loop kept where the strip is taut. In columns 39 to 59 the pose asks up to 2.6 mm more skin than the strip holds, the length-matched start is the bare chord, with no side, and the solve turned the roll in there) the starting roll never flattens below this share of its loop (EXPERIMENTAL), as a bridle tape holds a roll line: flattened to its chord at shut, the start had no side to curl to
 LASH_ON_PLATE, LASH_FIT_PTS = 1, 24      # the lashes carried by the solved plate round each root (a rigid fit to its 24 nearest plate points, E), not by the prescribed margin path
 CANAL_SHORTEN = 1      # (EXPERIMENTAL: cleaned the corner knot, edges over 20 % 52 to 34, but the lash row there now squashes up to 68 % and the tent above the corner stayed) the medial end of the band's move spread evenly over the lacrimal part of the lid, canthus to punctum (see solve_skin_pencil)
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
@@ -240,6 +241,7 @@ def solve_skin_pencil(sc, frames, out):
         guess_i = np.flatnonzero(rr_ & ~pin)      # (PENCIL_ROLL 2: the rolled fold is the solve's starting shape, not held)
         kb_ = {j: int(np.argmin((G[int(cr[j]):R1, j] - G[int(cr[j]), j]) @ tng(G[int(cr[j]) - 3, j], G[int(cr[j]), j]))) for j in rolled}      # (each rolled column's roll bottom: the fold's front starts there)
         print('pencil roll: the fold rolled in %d columns; skin passed round its edge at shut %.2f mm median, %.2f most; the pocket runs short in %d columns by up to %.2f mm' % (len(rolled), float(np.median(es[-1, list(rolled)])), float(es[-1].max()), int((short > 0).sum()), float(short.max())))
+        print("  short columns: " + " ".join("c%d:%.1f" % (j_, short[j_]) for j_ in np.flatnonzero(short > 0)))
     deep_floor = None
     fold = ing & (gr > cr[np.clip(gc, 0, n_ - 1)]) & (gr < lt['pocket'][0] + lt['pocket'][1]) if lt.get('pocket') else np.zeros(len(idx), bool)
     if DEEP_LAYER and PENCIL_ROLL == 2 and rolled:
@@ -290,9 +292,18 @@ def solve_skin_pencil(sc, frames, out):
     lev = [1.0 - float(np.clip(b_, 0, 1)) if ROLL_LEVATOR else 1.0 for b_ in bs]      # (the levator's pull per pose: full open, none at shut)
     def roll_start(j, k):      # (the fold's starting shape in pose k: the rolled loop times the levator's pull, laid flat along its chord from the crease to the front's end where the pull is gone)
         X = rolled[j][k]; a_ = max(lev[k], ROLL_BRIDLE)
-        if a_ >= 1.0: return X
         rest = np.r_[0, np.cumsum(np.linalg.norm(np.diff(G[int(cr[j]):R1, j], axis=0), axis=1))]; t_ = (rest / max(rest[-1], 1e-9))[:, None]
-        return a_ * X + (1 - a_) * (X[0] + t_ * (X[-1] - X[0]))
+        blend = lambda a: a * X + (1 - a) * (X[0] + t_ * (X[-1] - X[0]))
+        if ROLL_BRANCH:      # (the column's fold is a strip of fixed length between two ends the pose fixes (the crease, carried; the front's top, held), so it has few shapes: curled out, as at rest, or in. Its start is the outward loop sized by its own length, not by the levator: the blend whose arc length is the strip's rest length, found by bisection. Flattened toward its chord by the levator alone, the start lost its side at shut and the roll turned in across columns 30 to 57)
+            L_ = lambda a: float(np.linalg.norm(np.diff(blend(a), axis=0), axis=1).sum()); lo_, hi_ = 0.0, 1.0
+            if L_(hi_) <= rest[-1]: return X
+            for _ in range(30):
+                mid = 0.5 * (lo_ + hi_)
+                if L_(mid) < rest[-1]: lo_ = mid
+                else: hi_ = mid
+            return blend(max(hi_, ROLL_BRIDLE))
+        if a_ >= 1.0: return X
+        return blend(a_)
     for k, M1 in enumerate(Ms):
         Tb = V[idx][band].copy(); mb = isup[gc[band]]; Tb[mb] = carry_w(V[idx][band][mb], gc[band][mb], M1)      # (the whole band carried: held where pinned, the tarsus's start where free)
         bpos = -np.ones(len(idx), int); bpos[band] = np.arange(int(band.sum()))
@@ -305,6 +316,7 @@ def solve_skin_pencil(sc, frames, out):
             gi_ = guess_i.tolist(); gx_ = [roll_start(gc[i_], k)[gr[i_] - cr[gc[i_]]].tolist() for i_ in guess_i]
         if len(tfree): gi_ += tfree.tolist(); gx_ += Tb[bpos[tfree]].tolist()
         if gi_: pz['guess_i'] = gi_; pz['guess_x'] = gx_
+        if ROLL_BRANCH and PENCIL_ROLL == 2 and rolled: pz['guess_hard'] = guess_i.tolist()      # (the fold's points keep this start even when the solver predicts the rest from the last two poses: the prediction carries a turnover on)
         poses_guess.append((pz.get('guess_i'), pz.get('guess_x')))
         if DEEP_LAYER and rolled and k > 0: pz.update(deep_floor(k, Tb))
         poses.append(pz)

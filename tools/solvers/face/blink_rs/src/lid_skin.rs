@@ -140,7 +140,8 @@ fn main() {
             if let (Some(gi), Some(gx)) = (pose.get("guess_i").and_then(|v| v.as_array()), pose.get("guess_x").and_then(|v| v.as_array())) {      // (a starting shape for some free points in this pose, from a closed-form model: the solve relaxes it instead of the last pose's shape. blink_render --pencil: the fold rolled by lid_pencil.roll)
                 for (q, gv) in gi.iter().zip(gx.iter()) { let i = q.as_u64().unwrap() as usize; if kind[i] == 0 { x[i] = v3(gv); } }
             }
-            if predict && hist.len() >= 2 { let (p1, p2) = (&hist[hist.len() - 1], &hist[hist.len() - 2]); for &i in free.iter() { for c3 in 0..3 { x[i][c3] = 2.0 * p1[i][c3] - p2[i][c3]; } } }
+            if predict && hist.len() >= 2 { let hard: std::collections::HashSet<usize> = pose.get("guess_hard").and_then(|v| v.as_array()).map(|v| v.iter().map(|q| q.as_u64().unwrap() as usize).collect()).unwrap_or_default();
+                let (p1, p2) = (&hist[hist.len() - 1], &hist[hist.len() - 2]); for &i in free.iter() { if hard.contains(&i) { continue; } for c3 in 0..3 { x[i][c3] = 2.0 * p1[i][c3] - p2[i][c3]; } } }
             let mut z: Vec<V3> = free.iter().map(|&i| x[i]).collect();
             for ss in 1..=nsub {      // (sub=N: the plates' move split into N steps, each solved from the last)
             let mut xs = x.clone(); let tt = ss as f64 / nsub as f64; for (k, &i) in pinned.iter().enumerate() { for c3 in 0..3 { xs[i][c3] = prev[k][c3] + (tg[k][c3] - prev[k][c3]) * tt; } }
