@@ -170,6 +170,6 @@ export const ROOMS2 = [
 export const ACTS = [
   {name: 'Act 1', theme: 'Form', q: 'How do you model a <em>caruncle?</em>', poster: 'img/poster-eye.jpg', rooms: ROOMS, alt: 'The finished eye in raking light, with contour lines every 0.75 mm',
     lede: 'The small pink body in the inner corner touches everything around it. Every draft in these rooms is a partial answer.'},
-  {name: 'Act 2', theme: 'Dynamics', q: 'How do you get a <em>smooth blink?</em>', poster: 'img/k-blink-front.gif', rooms: ROOMS2, alt: 'The Warden’s face blinking, front view',
+  {name: 'Act 2', theme: 'Dynamics', q: 'How do you model a <em>blink?</em>', poster: 'img/k-blink-front.gif', rooms: ROOMS2, alt: 'The Warden’s face blinking, front view',
     lede: 'A blink is a stiff plate, a soft strip, two muscles and a sheet of skin moving together. Each room adds one of them.'},
 ];

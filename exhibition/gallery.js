@@ -11,7 +11,7 @@ function setAct(i, poster) {
   A = i; const act = ACTS[i]; ROOMS = act.rooms; at = 0; seen = 0;
   flat = ROOMS.flatMap(([, , list], r) => list.map((e, d) => ({r, d, e})));       // every piece of the act, in walking order
   [...$('acts').children].forEach((b, j) => b.setAttribute('aria-current', j === i));
-  $('q').innerHTML = act.q; $('ph').innerHTML = act.q; $('plede').textContent = act.lede;
+  $('qa').innerHTML = act.q; $('ph').innerHTML = act.q; $('plede').textContent = act.lede;
   $('pkick').textContent = act.name + ' · ' + act.theme + ' · ' + words[ROOMS.length - 1] + ' rooms';
   $('peye').style.backgroundImage = 'url(' + act.poster + ')'; $('peye').setAttribute('aria-label', act.alt); $('poster').dataset.act = i;
   ledger.replaceChildren(...ROOMS.map(([title, short], r) => { const b = document.createElement('button'); b.type = 'button'; b.title = 'Room ' + (r + 1) + ': ' + title;
