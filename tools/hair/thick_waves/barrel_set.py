@@ -170,11 +170,22 @@ def hairline_dist(R):
     return th, dist
 
 
+# Round 19 (John 2026-12-19 "find better location for the fronts", "how is it typically draped"): long waves with a middle
+# part are split at the ear: the hair in front of the ear falls forward over the collarbone, the rest goes back over the
+# shoulders, and one side is often pushed back so the front is not two matched curtains (stylists' face-framing waves:
+# Who What Wear; the wave starts in line with the cheekbones, turned out). --front ear[,back=left|right]
+FRONT = dict(split='hairline', back=None)   # 'hairline': the 26 mm framing strip (rounds 5-18); 'ear': everything in front
+                                            # of the ear-to-ear line (the head's axis, SF.AXIS y) outside the part's edge
 def sections(R):
-    """1 for the framing section, 2 for the top band, 0 for the back."""
+    """1 for the framing section (forward), 2 for the top band, 0 for the back."""
     P = R['P'] / MM
     th, dist = hairline_dist(R)
-    frame = (np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
+    if FRONT['split'] == 'ear':
+        frame = (np.abs(th) > FRAME_RAD[0]) & (P[:, 1] < SF.AXIS[1] / MM)
+    else:
+        frame = (np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
+    if FRONT['back'] in ('left', 'right'):           # (the character's left is +x)
+        frame &= ~((P[:, 0] > 0) if FRONT['back'] == 'left' else (P[:, 0] < 0))
     top = ~frame & (P[:, 1] < SF.CENTRE[1] / MM)
     return np.where(frame, 1, np.where(top, 2, 0))
 
@@ -485,6 +496,7 @@ def main():
     ap.add_argument('--noise', action='store_true', help='per-lock variation (NOISE)')
     ap.add_argument('--cohesion', action='store_true', help='friction between neighbouring locks (lock_cohesion)')
     ap.add_argument('--side', default='', help='the side section takes the face frame finish: set, cut (comma-separated)')
+    ap.add_argument('--front', default='', help="front drape: 'ear' splits at the ear; add ',back=left' or ',back=right'")
     ap.add_argument('--phase', type=float, default=None, help='phase spread in turns (tune)')
     ap.add_argument('--full', action='store_true', help='every root a lock (the check the guides are held to)')
     a = ap.parse_args()
@@ -495,6 +507,11 @@ def main():
     COHESION = a.cohesion
     global SIDE
     SIDE = set(v for v in a.side.split(',') if v)
+    for v in [v for v in a.front.split(',') if v]:
+        if v == 'ear':
+            FRONT['split'] = 'ear'
+        elif v.startswith('back='):
+            FRONT['back'] = v[5:]
     if a.phase is not None:
         NOISE['phase'] = a.phase
     if a.packing is not None:
@@ -529,7 +546,7 @@ def main():
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+                  TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
                               lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
@@ -537,9 +554,9 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None, COHESION, COH_MATCH, CIRC_AIM, CIRC_FROM, tuple(sorted(SIDE)), SIDE_RAD, NECK_Z, SC.file_key(os.path.join(os.path.dirname(TR.__file__), 'lock_cohesion.py')) if COHESION else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), (FRONT['split'], FRONT['back']), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_LAYER, RHYTHM, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
-        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE))), key,
+        X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, ('_noise' if NOISY else '') + ('_coh' if COHESION else '') + ''.join('_' + v for v in sorted(SIDE)) + ('' if FRONT['split'] == 'hairline' and not FRONT['back'] else '_front-%s-%s' % (FRONT['split'], FRONT['back']))), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
