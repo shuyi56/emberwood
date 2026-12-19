@@ -55,7 +55,55 @@ CASES = {
     'aimed_D38': dict(kind='aimed', D=38.0),
     'aimed_D32': dict(kind='aimed', D=32.0),
     'straight': dict(kind='straight', D=38.0),
+    'framed_D32': dict(kind='aimed', D=32.0, route=True),
+    'framed_straight': dict(kind='straight', D=32.0, route=True),
 }
+# framed_D32 (round 5, John 2026-12-19: "this section wants to be a framing lock"): the full solve hung 92 locks, rooted
+# on top at the ear-to-ear line, straight down onto the shoulder and over the arm, between the front and back falls.
+# Sections as a stylist takes them:
+#  - FRAMING: the front hairline section, from beside the part to the temple in front of the ear, FRAME_DEPTH_MM
+#    behind the hairline (warden-photo-waves framing: section_rad 1.45, depth 0.12 HH), combed forward and down so it
+#    falls in front of the shoulder onto the collarbone; set from the cheekbone (FRAME_SET_Z), curled away from the face
+#    (stylists alternate sections but curl the face frame away from the face: Dyson, beach waves).
+#  - BACK: everything else, combed back over the ear-to-ear line so the split over the shoulder lies behind the ear
+#    (warden-photo-waves split_rad 2.2: "well behind the ear"; the photo shows nothing hanging over the shoulder).
+FRAME_RAD = (0.25, 1.45)    # SOURCED (warden-photo-waves framing section_rad 1.45); 0.25 keeps the part's edge out (DRAFT)
+FRAME_DEPTH_MM = 26.0       # SOURCED: warden-photo-waves framing depth 0.12 HH
+FRAME_SET_Z = 0.25          # DRAFT: the cheekbone, HH (warden-photo-waves face_keep_z ends at 0.2 by the cheekbone)
+COMB_BIAS = 0.8             # DRAFT: how far the comb turns each section's roots toward its fall (front or back)
+
+
+def sections(R):
+    """1 for the framing section, 0 for the back. The hairline is, per angle round the head, the root farthest from
+    the crown."""
+    P = R['P'] / MM
+    th = np.arctan2(P[:, 0], -(P[:, 1] - SF.CENTRE[1] / MM))
+    top = P[np.argmax(P[:, 2])]
+    far = np.linalg.norm(P - top, axis=1)
+    b = np.round(th / 0.05).astype(int)
+    edge = np.zeros(len(P), bool)
+    for k in np.unique(b):
+        m = np.where(b == k)[0]
+        edge[m[np.argmax(far[m])]] = True
+    front_edge = np.where(edge & (np.abs(th) < 1.6))[0]
+    from scipy.spatial import cKDTree
+    dist, _ = cKDTree(P[front_edge]).query(P)
+    return ((np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)).astype(int)
+
+
+def route(fr, Pm, N, group, exit_deg):
+    """Turn each root's comb toward its section's fall: framing forward and down, the back back and down. The
+    root still leaves the skin at its follicle's angle."""
+    t, d1 = fr[:, :, 2], fr[:, :, 0]
+    h = t - (t * N).sum(1, keepdims=True) * N; h /= np.linalg.norm(h, axis=1, keepdims=True)
+    want = np.where(group[:, None] == 1, np.array([0.0, -1.0, -0.6]), np.array([0.0, 1.0, -0.6]))
+    want = want - (want * N).sum(1, keepdims=True) * N
+    want /= np.maximum(np.linalg.norm(want, axis=1, keepdims=True), 1e-9)
+    h2 = h + COMB_BIAS * want; h2 /= np.linalg.norm(h2, axis=1, keepdims=True)
+    a = np.radians(exit_deg)[:, None]
+    t2 = np.cos(a) * h2 + np.sin(a) * N; t2 /= np.linalg.norm(t2, axis=1, keepdims=True)
+    d1 = np.cross(t2, h2); d1 /= np.linalg.norm(d1, axis=1, keepdims=True)
+    return np.stack([d1, np.cross(t2, d1), t2], 2)
 # aimed_D38 (round 4, John 2026-12-19 "yes"): brushed_D38 aimed where the set starts. brushed_D38 set the wave's
 # direction in the root frame, but the set starts about 200 mm down the hair, and over the skull the hair's frame turns
 # by a different amount in every lock (wave_plane.py: planes spread evenly over 0-180 deg; 40x the twist stiffness
@@ -85,15 +133,17 @@ def stage_sdf(head):
                          (0.85, 0.9, 1.2), 4.0 * MM)
 
 
-def bishop_aim(X0, fr, z_on, seg):
+def bishop_aim(X0, fr, z_on, seg, away=None):
     """Per lock: the arc (mm) where the straight hang passes z_on (mm) and the angle, in the root frame carried down
     without twist, of the direction across the sheet (+x projected off the tangent) there."""
     n, N, _ = X0.shape
     s_on, phi = np.zeros(n), np.zeros(n)
+    z_on = np.broadcast_to(np.asarray(z_on, float), (n,))
+    away = np.ones(n) if away is None else away
     for i in range(n):
         x = X0[i]
         t = np.diff(x, axis=0); t /= np.linalg.norm(t, axis=1, keepdims=True)
-        below = np.where(x[:, 2] < z_on)[0]
+        below = np.where(x[:, 2] < z_on[i])[0]
         k = int(below[0]) if len(below) else N - 1
         k = max(1, min(k, N - 2))
         d1 = fr[i, :, 0].copy()
@@ -107,19 +157,22 @@ def bishop_aim(X0, fr, z_on, seg):
             tp = tn
         d1 -= np.dot(d1, tp) * tp; d1 /= np.linalg.norm(d1)
         d2 = np.cross(tp, d1)
-        b = np.array([1.0, 0.0, 0.0]) - tp[0] * tp; b /= np.linalg.norm(b)
+        b = np.array([away[i], 0.0, 0.0]) - away[i] * tp[0] * tp; b /= np.linalg.norm(b)
         s_on[i] = k * seg
         # (the solver's rest K0 is the curvature vector, t x dt/ds, a quarter turn on from the way the hair bends)
         phi[i] = math.atan2(np.dot(b, d2), np.dot(b, d1)) + math.pi / 2
     return s_on, phi
 
 
-def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None):
+def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
     cfg = CASES[name]
     Rc, kap, tau = set_helix(cfg['D'])
     P = R['P'][sel] / MM
     n = len(sel)
     fr = CS.root_frames(dict(P=R['P'][sel], N=R['N'][sel], exit=R['exit'][sel]), None)
+    g = np.zeros(n, int) if group is None else group[sel]
+    if cfg.get('route'):
+        fr = route(fr, P, R['N'][sel], g, R['exit'][sel])
     turn = 2 * math.pi * math.sqrt(Rc ** 2 + (SECTION_MM / 2 / math.pi) ** 2)
     TR.SEG_MM = min(4.0, turn / CS.SEGS_PER_TURN)
     TR.ITERS, TR.RAMP = CS.ITERS, CS.RAMP
@@ -151,8 +204,9 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None):
         def rest(s):
             return np.zeros_like(s), np.zeros(n), np.zeros(n)
     elif cfg['kind'] == 'aimed':
-        z_on = (SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
-        s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1))
+        z_on = np.where(g == 1, FRAME_SET_Z * HH_MM, SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
+        away = np.where(g == 1, np.sign(P[:, 0]) + (P[:, 0] == 0), 1.0)      # framing: away from the face
+        s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away)
         jit = 2 * np.pi * PHASE_JITTER * (SC.unit_hash(keys, 22) - 0.5)
 
         def rest(s):
@@ -179,7 +233,7 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None):
     return out['x'] * MM, rep
 
 
-def fill(method, sel, Xk, Pall, L):
+def fill(method, sel, Xk, Pall, L, group=None):
     """Every root's strand from the guides' settle (HH). 'naive': each node's offset from its root filled
     harmonically over the root graph (curly_study.fill, the root-pattern study's decompression): it averages
     neighbouring guides, so waves out of step cancel (the curly study measured -31% on curls). 'clump': each root
@@ -188,7 +242,14 @@ def fill(method, sel, Xk, Pall, L):
     if method == 'naive':
         return CS.fill('naive', sel, Xk, Pall, L, 'straight', 4.0, None)
     from scipy.spatial import cKDTree
-    _, j = cKDTree(Pall[sel]).query(Pall)
+    if group is None:
+        _, j = cKDTree(Pall[sel]).query(Pall)
+    else:                                   # (a root copies a guide of its own section only)
+        j = np.zeros(len(Pall), int)
+        for gv in np.unique(group):
+            gi = np.where(group[sel] == gv)[0]
+            m = group == gv
+            j[m] = gi[cKDTree(Pall[sel][gi]).query(Pall[m])[1]]
     return Pall[:, None] + (Xk - Xk[:, :1])[j]
 
 
@@ -228,25 +289,32 @@ def main():
     hpg = RP.HAIRS / len(R['P'])
     tr_key = SC.file_key(TR.__file__)
     res = {}
+    group = sections(R)
+    np.save(os.path.join(a.out, 'sections.npy'), group)
     X0 = None
     for name in a.cases.split(','):
         if CASES[name]['kind'] == 'aimed' and X0 is None:
+            sname = 'framed_straight' if CASES[name].get('route') else 'straight'
             k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
-                  TR.GJ_OVER_EI)
-            X0, _ = SC.cached(cache, 'hang_straight_K%d' % K, k0,
-                              lambda: hang_case(R, sel, sdf, 'straight', hpg * len(R['P']) / K, keys[sel]), keep=2)
+                  TR.GJ_OVER_EI) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS)
+                                    if CASES[name].get('route') else ())
+            X0, _ = SC.cached(cache, 'hang_%s_K%d' % (sname, K), k0,
+                              lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=2)
+            np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
-               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim))
+               LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim)) + \
+              ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z)
+               if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g' % (name, K, TR.GJ_OVER_EI), key,
-                           lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0), keep=3)
+                           lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
         res[name] = dict(rep={k: v for k, v in rep.items() if not isinstance(v, np.ndarray)})
         np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % name), X=X, P=R['P'][sel], seg=rep['seg_mm'],
                             lock_radius=rep['lock_radius_mm'])
         print(name, json.dumps(res[name]['rep'], default=str), file=sys.stderr)
         for meth in [m for m in a.fill.split(',') if m] if not a.full else []:
             t1 = time.time()
-            Xf = fill(meth, sel, X, R['P'], L1)
+            Xf = fill(meth, sel, X, R['P'], L1, group if CASES[name].get('route') else None)
             np.savez_compressed(os.path.join(a.out, 'settle_%s_fill_%s.npz' % (name, meth)), X=Xf, P=R['P'],
                                 seg=rep['seg_mm'], lock_radius=rep['lock_radius_mm'])
             print('fill', meth, '%.1f s' % (time.time() - t1), file=sys.stderr)
