@@ -47,6 +47,16 @@ def main(page, solved, out, nt_table='tools/face-creator/blender-head/new_topolo
     dd, k = cKDTree(V[:n]).query(V[n:]); t[n:] = t[k]; w[n:] = w[k]
     print('solved head', len(V), 'points', len(Fi) // 3, 'triangles:', n, 'keep the page binding;', len(V) - n, 'added points take their nearest kept point (median %.2f, max %.2f mm away)' % (np.median(dd) * 25.07, dd.max() * 25.07))
     eyes = [np.array(e['v'], np.float32).reshape(-1, 3) for e in S['eyes']]
+    # the caruncle's body stood on the lacus's floor as the whole chain left it (eye_region carBody=1 lays the eye mesh's
+    # caruncle grid as the plica and a sunk floor, and names the body in info.corner_parts; face_solve then lifts the
+    # skin's floor there about 1.3 mm). The floor is the median height of the conjunctiva's sheet under the body
+    KP = 219 / 8.6
+    for cp in (S.get('info') or {}).get('corner_parts') or []:
+        ev = [e for e in eyes if np.sign(e[:, 0].mean()) == np.sign(cp['c'][0])][0]; lt = [t for t in (S.get('info') or {}).get('lid_tag') or [] if np.sign(V[t['i0'] + t['wet'] * t['nth'], 0]) == np.sign(cp['c'][0])][0]
+        cc, e_, v_ = (np.array(cp[k]) for k in 'cev'); a_, b_, h_ = cp['ax']; Sh = V[lt['i0']:lt['i0'] + lt['wet'] * lt['nth']].astype(float) * KP; dS = np.hypot((Sh - cc) @ e_, (Sh - cc) @ v_)
+        zs0 = float(np.median(Sh[dS < max(0.6 * min(a_, b_), 0.8), 2])); G = ev[-cp['n']:].astype(float) * KP; q = 1 - (((G - cc) @ e_) / a_) ** 2 - (((G - cc) @ v_) / b_) ** 2
+        G[:, 2] = np.where(q > 0, np.maximum(G[:, 2], zs0 - cp['sink'] + (h_ + cp['sink']) * np.sqrt(np.clip(q, 0, 1))), G[:, 2]); ev[-cp['n']:] = (G / KP).astype(np.float32)
+        print('caruncle side %+d stood on the floor at %.2f mm over its laid plane' % (cp['side'], zs0 - cc[2]))
     eyes = sorted(eyes, key=lambda e: e[:, 0].mean())      # (left of the page first: x < 0)
     J = dict(n=len(V), v0=b64(V), index=b64(Fi), f=b64(t), w=b64(w), eyeL=b64(eyes[0]), eyeR=b64(eyes[1]), ne=len(eyes[0]))
     tags = (S.get('info') or {}).get('conj_tag') or []
