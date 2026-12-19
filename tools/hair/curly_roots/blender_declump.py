@@ -1,7 +1,7 @@
 """Hand declump of the cohesion solve in Blender (John 2026-12-18: "Too much cohesion declump by hand and see what
 happens", then "Use blender").
 
-    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz --ref-label TEXT] [--finish soft_blunt]
+    python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --out OUT [--declump 0,0.5,1] [--ref CHILDREN.npz --ref-label TEXT] [--finish soft_blunt] [--mirror +1|-1]
     python3 tools/hair/curly_roots/blender_declump.py HEAD FIBRES.npz DIR --prep      # stage 1 only (no Blender needed)
 
 The drawn hair is grown from the solved rods (FIBRES: curtain.py's fibres.npz, the cohesion solve after the cut) with
@@ -44,6 +44,7 @@ SB_JITTER_MM = 4.0       # SOURCED (a shallow point cut 3 to 5 mm deep): the end
 SB_TIP = '4,0.5'         # SOURCED (the same 3 to 5 mm): the render's tip thins over 4 mm to half, not 15 mm to a quarter
 SB_BEND_MM = 12.0        # STYLE (a bevel bends the last 10 to 15 mm under): the bend's length ...
 SB_IN_MM = 5.0           # EXPERIMENTAL: ... and how far in toward the neck it brings the tip
+MIRROR_X_MM = 25.0       # TOOL: the mirror leaves the hair within 25 mm of the midline (the part, the crown) as it is
 SB_BELOW_MM = -40.0      # TOOL: only ends below the jaw get the bevel bend (not the bangs, nor hair still on the head)
 
 
@@ -191,6 +192,29 @@ def blend(head, pfile, bfile, d, D, finish=None):
     return out, round(time.time() - t, 1)
 
 
+def mirror(cfile, pfile, src, D):
+    """The side John chose, mirrored (John 2026-12-19 on #570's front view: "try to mirror this finish", "grown bevel",
+    "right picture side", i.e. +x). The hanging hair of side `src` (children rooted more than MIRROR_X_MM off the midline,
+    ending below the jaw, outside the bangs) is copied to the other side with x -> -x, and the other side's hanging hair
+    is dropped, as the low ponytail mirrored its long locks (lpb_blender_render.py, lock_mirror). The head and body are
+    near symmetric, so a mirrored root stays on the scalp; the bangs and the part keep their own sides."""
+    out = cfile.replace('.npz', '-mirror%+d.npz' % src)
+    if os.path.exists(out):
+        return out, 'cached'
+    t0 = time.time()
+    C = np.load(cfile); P, R = C['P'].copy(), C['R']
+    Z = np.load(pfile); from scipy.spatial import cKDTree
+    R0 = Z['X'][np.r_[0, np.cumsum(Z['n'])[:-1]]]
+    bang = Z['bang'][cKDTree(R0).query(P[:, 0])[1]] > 0
+    hang = (np.abs(P[:, 0, 0]) / MM > MIRROR_X_MM) & (P[:, -1, 2] / MM < SB_BELOW_MM) & ~bang
+    take = hang & (np.sign(P[:, 0, 0]) == src); drop = hang & (np.sign(P[:, 0, 0]) == -src)
+    Q = P[take].copy(); Q[..., 0] *= -1
+    P2 = np.concatenate([P[~drop], Q]); R2 = np.r_[R[~drop], R[take]]
+    np.savez_compressed(out, P=P2, R=R2)
+    print('mirror: %d children of side %+d copied over, %d dropped on the other side' % (take.sum(), src, drop.sum()), flush=True)
+    return out, round(time.time() - t0, 1)
+
+
 def main():
     a = sys.argv[1:]
     head, fibres, D = a[0], a[1], a[2]
@@ -209,7 +233,11 @@ def main():
         os.environ['CURLY_TIP'] = SB_TIP
     for d in ds:
         f, times['blend%.2f' % d] = blend(head, pfile, bfile, d, D, fin)
-        files.append(f); labels.append('blender declump %.2f%s' % (d, ', ' + fin.replace('_', ' ') if fin else ''))
+        lab = 'blender declump %.2f%s' % (d, ', ' + fin.replace('_', ' ') if fin else '')
+        if '--mirror' in a:
+            src = int(a[a.index('--mirror') + 1])
+            f, times['mirror%.2f' % d] = mirror(f, pfile, src, D); lab += ', side %+d mirrored' % src
+        files.append(f); labels.append(lab)
     print(json.dumps(times), flush=True)
     import runpy
     sys.argv = ['blender_render.py'] + files + ['--labels', ';'.join(labels), '--out', OUT,
