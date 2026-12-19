@@ -109,7 +109,7 @@ def aim(obj, d, dist=0.05):
 
 
 def render(sc, bs, so, co, sig3, lth, lphi, vth, path):
-    bs.inputs['Absorption Coefficient'].default_value = (*sig3, 1.0)
+    bs.inputs['Absorption Coefficient'].default_value = tuple(float(s) for s in sig3)
     aim(so, direction(lth, lphi)); aim(co, direction(vth, 0.0))
     sc.render.filepath = path; bpy.ops.render.render(write_still=True)
     im = bpy.data.images.load(path); px = np.array(im.pixels[:]).reshape(SIZE, SIZE, 4)[..., :3]; bpy.data.images.remove(im)
