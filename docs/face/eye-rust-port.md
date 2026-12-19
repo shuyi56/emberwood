@@ -212,3 +212,21 @@ to 0.003); lifted band over the ball 0.15 to 0.6 mm (was 0.24 to 0.74); pocket 0
 stiffness against sliding on a frictionless ball, the slowest mode of the local/global iteration. Two crease radii at
 the crescent's horns (174 and 208 degrees) read 0.004 to 0.006 mm, single-node kinks against the 0.3 mm rule.
 Sections: /mnt/project-files/eye-rust-port/lining-settle-sections.png.
+
+### Converged (John: "sure go ahead")
+
+- W_SLIDE = 0.05 (EXPERIMENTAL): a point of the free run lying wet on the ball is tied back toward its laid place along
+  the ball only (the loose tissue on Tenon's capsule, StatPearls NBK519502; no measured shear stiffness). 1500 steps
+  against 12000: 0.51 mm apart with none, 0.33 at 0.01, 0.22 (p99 0.08) at 0.05; pocket, fold and lifted band within 0.02.
+- LINING_ITERS 3000 -> 1500. With a true energy, Anderson acceleration (AA_M 6) now works: the solve meets LINING_TOL at
+  1356 steps and a 12000-step run gives the same sheet to 0.000 mm.
+- Timings (one eye, lining=1): lining 15.9 -> 7.0 s; the whole eye run 19.1 -> 9.8 s.
+- The crease gauge reads the column resampled at GAUGE_DS = 0.05 mm of arc, in sight only (not the seam tucked 0.3 mm
+  into the white). On the raw nodes, rows squeezed to 0.009 mm read a 1e-5 mm wobble as a 0.004 mm crease.
+- Visible creases are 0.07 to 0.34 mm (before: 0.11 to 0.43): under the 0.3 rule at most corner columns, now and before.
+  Cause, upstream: a closed two-leaved fold with leaves SELF_GAP = 0.2 mm apart turns through a radius of about half
+  that gap, 0.1 mm, so the self-contact and the 0.3 mm rule cannot both hold at the pocket's turn. The 0.3 mm is the tear
+  meniscus's radius (Wang 2008): tears fill a sharper valley, so it belongs to the wet surface drawn over the sheet, not
+  to the tissue. `liningRminCur` (rmin at the current spacing) was tried and is off (EXPERIMENTAL): mid-columns 0.09 ->
+  0.15, but column stretch 3.3 -> 4.0 and the worst crease 0.08 -> 0.05.
+Sections: /mnt/project-files/eye-rust-port/lining-converged-sections.png.

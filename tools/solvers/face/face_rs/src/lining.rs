@@ -33,7 +33,8 @@ pub const LINING_ROWS: usize = 64; // rows from the wet row to the attachment, b
 pub const LINING_ABD: f64 = 9.5; // degrees (EXPERIMENTAL): the abduction at which the sheet is just taut. r 12 mm gives 2.0 mm of slack at the corner, half the 4 mm a 2 mm deep two-leaved pocket takes (Duane vol. 1 ch. 29), as primary gaze lies between adduction and abduction
 pub const SELF_GAP: f64 = 0.2; // mm: the least distance between the fold's two leaves. The bulbar conjunctiva with Tenon's layer is 0.19 to 0.57 mm (OCT, 48 people, Howlett, Vahdani and Rossiter 2014, J Curr Glaucoma Pract 8:63); the low end, as the plica has no Tenon's under it (E)
 pub const LINING_RMIN: f64 = 0.3; // mm, the tear meniscus's radius: no concave crease sharper (Wang, Palakuru and Aquavella 2008: height 0.27 to 0.34 mm)
-pub const LINING_ITERS: usize = 3000;
+pub const LINING_ITERS: usize = 1500;
+pub const GAUGE_DS: f64 = 0.05; // mm: the arc step the crease radius is read at, six to a 0.3 mm radius
 pub const LINING_TOL: f64 = 2e-6; // mm per iteration
 // the constraints' weights (E: only their ratios matter; contacts and the radius far above stretch, bending light)
 pub const W_STRETCH: f64 = 1.0;
@@ -48,6 +49,13 @@ pub const NU: f64 = 0.5;
 // put on the free run only: from the wet row across the lacus and the caruncle to PLICA_W (2 mm, PMC3566239) onto the
 // ball; past that each point is tied to its laid place on the ball with W_TIE (E: "loose" has no measured stiffness).
 pub const W_TIE: f64 = 1.0;
+// The free run's points that lie wet on the ball are not on ice: the bulbar conjunctiva lies on Tenon's capsule through
+// loose connective tissue (StatPearls NBK519502). Without it nothing held the sheet against sliding along the ball, the
+// slowest mode of the solve: 4000 and 12000 steps differed by 0.32 mm, all of it slide. W_SLIDE ties such a point back
+// toward its laid place along the ball only (EXPERIMENTAL: no measured shear stiffness of that layer. At 0.05 of the
+// sheet's stretch weight 1500 steps land within 0.08 mm (p99) of a 12000-step solve, against 0.40 with none, and the
+// pocket, the fold and the lifted band are unchanged to 0.02 mm, so the slack still gathers into the fold).
+pub const W_SLIDE: f64 = 0.05;
 // Tear-film adhesion: wet surfaces closer than a meniscus's height are drawn together by its capillary bridge, so the
 // fold lies down on the ball and its two leaves close into a pocket instead of standing up as a blister.
 // CAPTURE = the meniscus's height, 0.3 mm (Wang, Palakuru and Aquavella 2008); W_ADH (E: no measured stiffness).
@@ -329,6 +337,8 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let w_adh = g(pr, "liningWAdh", W_ADH);
     if w_adh > 0.0 { for q in 0..n { if onrun[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: w_adh }); kind.push(7); } } }
     for q in 0..n { if tied[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_TIE }); kind.push(6); } }
+    let w_slide = g(pr, "liningWSlide", W_SLIDE);
+    if w_slide > 0.0 && w_adh > 0.0 { for q in 0..n { if onrun[q] && !fixed[q] && !tied[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: w_slide }); kind.push(8); } } }
     // the global matrix over the free points: sum w A'A
     let mut fpos = vec![usize::MAX; n];
     let free: Vec<usize> = (0..n).filter(|&q| !fixed[q]).collect();
@@ -416,6 +426,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
     // and friction for cloth animation", SIGGRAPH). About points, the other leaf is an egg crate: a point slipped between
     // its spheres, its nearest point changed from step to step, and the solve jittered 0.02 mm a step (measured)
     let self_lag = g(pr, "liningSelfLag", 1.0) > 0.0;
+    let rmin_cur = g(pr, "liningRminCur", 0.0) > 0.0;      // (EXPERIMENTAL, off: tried; mid-columns 0.09 -> 0.15 mm, but column stretch 3.3 -> 4.0 and the worst visible crease 0.08 -> 0.05)
     let mut sc: Vec<usize> = vec![usize::MAX; n];
     let plane = g(pr, "liningLeafPlane", 0.0) > 0.0;      // (EXPERIMENTAL, off: tried, the plane test caught points of the same leaf and the energy rose)
     let mut nrm_x: Vec<V3> = vec![[0.0; 3]; n];
@@ -539,6 +550,17 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 }
                 2 | 4 => [0.0; 3],
                 6 => x0[cn.p[0]],
+                8 => {
+                    // the loose tissue under a point that lies wet on the ball: back toward its laid place along the ball
+                    // only (off the ball and into the fold it is free)
+                    let q = cn.p[0];
+                    let p = x[q];
+                    if bridge[q] != -1 { p } else {
+                        let nn = { let d = sub(p, c); mul(d, 1.0 / norm(d).max(1e-12)) };
+                        let dl = sub(p, x0[q]);
+                        sub(p, sub(dl, mul(nn, dot(nn, dl))))
+                    }
+                }
                 7 => {
                     let q = cn.p[0];
                     let p = x[q];
@@ -569,7 +591,11 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let nrm = sub(pt(1), c);
                     let concave = dot(lap, nrm) > 0.0;      // (a valley seen from outside the ball)
                     let i = cn.p[1] % nt;
-                    let lim = hcol[i] * hcol[i] / rmin;
+                    // the turning allowed at this node for a radius of rmin, at the spacing the nodes have now: at the
+                    // laid spacing, rows squeezed to a fifth of it (0.009 mm against 0.05, measured at the crescent's
+                    // horns) could turn five times too sharply, and creases of 0.05 mm passed
+                    let h = if rmin_cur { 0.5 * (norm(sub(pt(1), pt(0))) + norm(sub(pt(2), pt(1)))) } else { hcol[i] };
+                    let lim = h * h / rmin;
                     let m = norm(lap);
                     if concave && m > lim { mul(lap, lim / m) } else { lap }
                 }
@@ -697,11 +723,20 @@ pub fn solve(inp: &LiningInput) -> Lining {
             let a = r * psi;      // (arc from the eye's axis: it falls from the corner toward the pupil, and rises again where the sheet folds back)
             amin = amin.min(a);
             back = back.max(a - amin);
-            if k > 0 && k < nl - 1 {
-                let lap = add(sub(x[id(k - 1, i)], mul(p, 2.0)), x[id(k + 1, i)]);
-                let h = 0.5 * (norm(sub(p, x[id(k - 1, i)])) + norm(sub(x[id(k + 1, i)], p)));
-                if dot(lap, sub(p, c)) > 0.0 && norm(lap) > 1e-12 { rmn = rmn.min(h * h / norm(lap)); }
-            }
+        }
+        // the least concave radius, from the column resampled at GAUGE_DS of arc: three nodes squeezed to 0.01 mm read
+        // a 1e-5 mm wobble as a 0.005 mm crease, so the radius is read at a fixed arc step instead
+        let col: Vec<V3> = (0..nl).map(|k| x[id(k, i)]).collect();
+        let mut sa = vec![0.0; nl];
+        for k in 1..nl { sa[k] = sa[k - 1] + norm(sub(col[k], col[k - 1])); }
+        let ns = (sa[nl - 1] / GAUGE_DS).floor() as usize;
+        let at = |u: f64| -> V3 { let k = sa.partition_point(|&v| v <= u).clamp(1, nl - 1); let t = (u - sa[k - 1]) / (sa[k] - sa[k - 1]).max(1e-12); add(col[k - 1], mul(sub(col[k], col[k - 1]), t)) };
+        for m in 1..ns {
+            let (p0, p1, p2) = (at((m - 1) as f64 * GAUGE_DS), at(m as f64 * GAUGE_DS), at((m + 1) as f64 * GAUGE_DS));
+            let lap = add(sub(p0, mul(p1, 2.0)), p2);
+            // (only where the sheet is in sight: the seam where it tucks 0.3 mm into the ball's white is hidden)
+            let seen = norm(sub(p1, c)) - r - inp.bump.at_v(sub(p1, c)) > -0.05;
+            if seen && dot(lap, sub(p1, c)) > 0.0 && norm(lap) > 1e-12 { rmn = rmn.min(GAUGE_DS * GAUGE_DS / norm(lap)); }
         }
         worst_r = worst_r.min(rmn);
         s.insert("theta".into(), inp.cols.th[i]);
