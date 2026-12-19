@@ -132,7 +132,8 @@ CIRC_AIM = True             # round 13 (John 2026-12-19 "we want it to echo the 
 # section, from the face frame's edge (FRAME_RAD[1]) back to behind the ear (SIDE_RAD), takes the face frame's finish,
 # fading out toward the back: SIDE_SET carries the cheekbone set height, SIDE_CUT the graduated cut ("the section behind
 # the face frame is cut to about the length of the base of the neck", Sam Villa, Long Layering and Face Framing).
-SIDE = set()                # --side set,cut
+SIDE = set()                # --side set,cut,ease (ease, round 14b: the side layer's set grows in over the face frame's half
+                            # turn; the sweep showed the full-turn ramp kept short side locks from reaching full set)
 SIDE_RAD = 2.2              # SOURCED: warden-photo-waves split_rad 2.2, "well behind the ear"
 NECK_Z = -0.30              # HH: the base of the neck, the collarbone (pony_frame_locks.py; DRAFT for the base of the neck)
 CIRC_FROM = (0.8, 1.3)      # DRAFT: radians round the body from the back's centre: +x up to 46 deg, round the body past 74
@@ -360,6 +361,8 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             jit = jit + np.where(g == 1, np.pi / 2, 0.0)
         # (a face-frame piece is wound whole from the cheekbone; at chin length it has no room for a turn-long ramp)
         ease = np.where(g == 1, FRAME_EASE_TURNS, SET_EASE_TURNS) * turn
+        if 'ease' in SIDE:          # (the side layer set as the face frame: its ramp blends to the frame's half turn)
+            ease = ease + us * (FRAME_EASE_TURNS * turn - ease)
         psi, kf = flat_set(fr, R['N'][sel], g)
         lam = np.full(n, turn)
         ka = np.full(n, kap)
@@ -423,6 +426,17 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
                kappa=kap, tau=tau, turn_mm=turn, lock_radius_mm=float(rad[0]),
                miller_helix_mm=round(1.5 * TR.EI_HAIR / TR.W_HAIR * kap * kap, 0))
     return out['x'] * MM, rep
+
+
+# (the straight hang reads none of these: they set the waves, the cut and the friction of the aimed solve. Keyed on
+# hang_case's whole read list, every sweep of one of them rebuilt the straight hang, 3 minutes a run: round 14)
+AIMED_ONLY = {'NOISY', 'NOISE', 'COHESION', 'CIRC_AIM', 'CIRC_FROM', 'SIDE', 'SIDE_RAD', 'NECK_Z', 'SIDE_EASE',
+              'CUT_Z_MM', 'FRAME_CUT_Z', 'FRAME_OUT_FIRST', 'FRAME_EASE_TURNS', 'FRAME_SET_Z', 'PHASE_JITTER',
+              'SET_ABOVE_SHOULDER_MM', 'SET_EASE_TURNS', 'END_FREE_MM'}
+
+
+def straight_key():
+    return [k for k in SC.fn_key(hang_case) if not (isinstance(k, tuple) and k[0] in AIMED_ONLY)]
 
 
 def fill(method, sel, Xk, Pall, L, group=None):
@@ -502,11 +516,11 @@ def main():
     for name in a.cases.split(','):
         if CASES[name]['kind'] == 'aimed' and X0 is None:
             sname = 'framed_straight' if CASES[name].get('route') else 'straight'
-            k0 = (SC.arr_key(R['P'][sel]), K, SC.fn_key(hang_case), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
+            k0 = (SC.arr_key(R['P'][sel]), K, straight_key(), tr_key, SC.arr_key(sdf['d']), LENGTH_MM, CS.ITERS,
                   TR.GJ_OVER_EI, CS.PACKING, STAGED, STAGE2_ITERS) + ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                                     if CASES[name].get('route') else ())
             X0, _ = SC.cached(cache, 'hang_%s_K%d_p%g' % (sname, K, CS.PACKING), k0,
-                              lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=2)
+                              lambda: hang_case(R, sel, sdf, sname, hpg * len(R['P']) / K, keys[sel], group=group), keep=3)
             np.savez_compressed(os.path.join(a.out, 'settle_%s.npz' % sname), X=X0, P=R['P'][sel], seg=4.0, lock_radius=0.0)
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
