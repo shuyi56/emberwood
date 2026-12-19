@@ -720,6 +720,25 @@ Moves a solved face's lids from their outline to a new one (both `lid_seat.outli
 a 10 mm fade. A preview only: a real shape change needs the full resolve (eye_mould onward), because the ridge and the
 rings round the eye depend on the lids (John, 2026-12-18).
 
+### The inner corner as a generative model: `face/eye_generative.mjs` (EXPERIMENTAL)
+
+A pure function for the browser and for node: parameters in, the eye's pieces and contact lines out, in mm about the
+eyeball's centre. No solver and no stages (a call is under a millisecond, so nothing is cached).
+
+    import { eye, DEFAULTS, toOBJ } from './eye_generative.mjs'
+    node tools/solvers/face/eye_generative.mjs [key=value ...] [--obj OUTDIR]
+
+- **What it holds**: the relations checked on the solved head (build T1): a lid tied at the corner is a tangent line
+  to the ball, of length sqrt(D^2 - r^2); all such lines make a cone of half angle asin(r / D); the corner's distance
+  can be derived from the puncta (6 and 6.5 mm) and a meniscus's reach (0.305 mm) with `derive=true`; the lacus is the
+  puncta's distance along the corner's axis.
+- **Returns**: the corner (point, D, tangent length, cone), each lid's line from the corner over its touch point and
+  apex to the outer corner with its gap to the ball, the puncta with their gaps, the lid edges, tear menisci and
+  caruncle as meshes, and the numbers.
+- **Checked against T1**: gaps at the puncta 0.59 and 0.45 mm (T1 0.61 and 0.40), tangent length 9.83, cone 50.9.
+- **Not derived**: past the touch point the lid line is the design's opening drawn as a curve on the ball. The corner
+  is a sharp V, so the caruncle's height (1.4 mm) is the V's room, not the rounded corner's 3.2 of the build.
+
 ## Faces: the traced eye
 
 ### The eye as optics, ray traced: `face/eye_trace.py`
