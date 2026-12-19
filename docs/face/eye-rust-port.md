@@ -177,3 +177,56 @@ Continuity (John: "what are these remaining stretches and tears", "what exactly 
    strips are on the eye. 77 to 78 % of the sheet lies within 0.2 mm of the eye's surface in every gaze. (A first
    reading that the lids stood 0.45 to 0.95 mm off was this same error; a lid-seating change made for it had no
    effect, as rows up to the rim row are laid, not moulded, and was reverted.) Sheet: `eye-colour-continuity.png`.
+
+## Settling the lining (Dec 19)
+
+The cornea's bulge is read by direction about the eye's own axis in Rust too (mirrors 0d18b79): Rust matches Python to
+9.7e-11 mm on the sleeve build, and with lining=1 the upper lid's wet row sits 0.15 to 0.18 mm off the eye (was 0.65 to
+0.83; trimesh closest point, columns 40 to 140 degrees).
+
+Why the solve never settled, found from the PD energy traced every 250 steps (`lining_trace_*`):
+
+| run (4000 steps, no AA) | energy 500 -> 4000 | last move (mm) |
+|---|---|---|
+| adhesion and self-contact off | 15.7 -> 13.0 (falls) | 0.0002 |
+| self-contact only | 15.6 -> 13.0 (falls) | 0.0003 |
+| adhesion only, ball and leaf | 42.2 -> 51.5 (rises) | 0.0027 |
+| adhesion to the ball only | 17.6 -> 15.2 (falls) | 0.0009 |
+
+The leaf-to-leaf tear bridge was a one-point target on a moving partner, held one way: q chased o while o chased a third
+point, which is no energy at all, and the sheet crept. Changes, all switchable:
+
+- `liningAdhLag` (1): bridges found at each candidate rebuild and held between rebuilds (contacts fixed through a frame's
+  iterations: Macklin et al. 2014), forming within CAPTURE and breaking past RUPTURE = 2 CAPTURE (the hysteretic
+  capillary bridge of wet DEM: Lian et al. 1993, Willett et al. 2000, Roy et al. 2016; the factor is EXPERIMENTAL).
+- Leaf bridges are pairs (q holds o and o holds q), formed only where the two leaves are nearer each other than either is
+  to the ball. Paired first regardless, the leaves held each other 2 mm up off the ball (lifted band 2.1 to 2.5 mm).
+- `liningSelfLag` (1): each self-contact's partner is held between rebuilds, both ways, with hysteresis (kept within
+  gap + 2 SC_REACH). Picked afresh every step, the nearest point flipped and the solve jittered 0.02 mm a step.
+- `liningLeafPlane` (0, EXPERIMENTAL, rejected): the gap along the other leaf's normal (Bridson et al. 2002) caught
+  points of the same leaf; the energy rose.
+
+Result (1500 / 4000 / 12000 steps): energy falls monotonically to 17.2 / 16.9; last move 0.0002 / 0.00007 mm (was 0.002
+to 0.003); lifted band over the ball 0.15 to 0.6 mm (was 0.24 to 0.74); pocket 0.30 (was 0.34); row stretch 1.85 (1.84).
+4000 against 12000 steps still differ by 0.32 mm (p99 0.25), all of it sliding along the ball: the free sheet has no
+stiffness against sliding on a frictionless ball, the slowest mode of the local/global iteration. Two crease radii at
+the crescent's horns (174 and 208 degrees) read 0.004 to 0.006 mm, single-node kinks against the 0.3 mm rule.
+Sections: /mnt/project-files/eye-rust-port/lining-settle-sections.png.
+
+### Converged (John: "sure go ahead")
+
+- W_SLIDE = 0.05 (EXPERIMENTAL): a point of the free run lying wet on the ball is tied back toward its laid place along
+  the ball only (the loose tissue on Tenon's capsule, StatPearls NBK519502; no measured shear stiffness). 1500 steps
+  against 12000: 0.51 mm apart with none, 0.33 at 0.01, 0.22 (p99 0.08) at 0.05; pocket, fold and lifted band within 0.02.
+- LINING_ITERS 3000 -> 1500. With a true energy, Anderson acceleration (AA_M 6) now works: the solve meets LINING_TOL at
+  1356 steps and a 12000-step run gives the same sheet to 0.000 mm.
+- Timings (one eye, lining=1): lining 15.9 -> 7.0 s; the whole eye run 19.1 -> 9.8 s.
+- The crease gauge reads the column resampled at GAUGE_DS = 0.05 mm of arc, in sight only (not the seam tucked 0.3 mm
+  into the white). On the raw nodes, rows squeezed to 0.009 mm read a 1e-5 mm wobble as a 0.004 mm crease.
+- Visible creases are 0.07 to 0.34 mm (before: 0.11 to 0.43): under the 0.3 rule at most corner columns, now and before.
+  Cause, upstream: a closed two-leaved fold with leaves SELF_GAP = 0.2 mm apart turns through a radius of about half
+  that gap, 0.1 mm, so the self-contact and the 0.3 mm rule cannot both hold at the pocket's turn. The 0.3 mm is the tear
+  meniscus's radius (Wang 2008): tears fill a sharper valley, so it belongs to the wet surface drawn over the sheet, not
+  to the tissue. `liningRminCur` (rmin at the current spacing) was tried and is off (EXPERIMENTAL): mid-columns 0.09 ->
+  0.15, but column stretch 3.3 -> 4.0 and the worst crease 0.08 -> 0.05.
+Sections: /mnt/project-files/eye-rust-port/lining-converged-sections.png.

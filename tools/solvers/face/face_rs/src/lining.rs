@@ -33,7 +33,8 @@ pub const LINING_ROWS: usize = 64; // rows from the wet row to the attachment, b
 pub const LINING_ABD: f64 = 9.5; // degrees (EXPERIMENTAL): the abduction at which the sheet is just taut. r 12 mm gives 2.0 mm of slack at the corner, half the 4 mm a 2 mm deep two-leaved pocket takes (Duane vol. 1 ch. 29), as primary gaze lies between adduction and abduction
 pub const SELF_GAP: f64 = 0.2; // mm: the least distance between the fold's two leaves. The bulbar conjunctiva with Tenon's layer is 0.19 to 0.57 mm (OCT, 48 people, Howlett, Vahdani and Rossiter 2014, J Curr Glaucoma Pract 8:63); the low end, as the plica has no Tenon's under it (E)
 pub const LINING_RMIN: f64 = 0.3; // mm, the tear meniscus's radius: no concave crease sharper (Wang, Palakuru and Aquavella 2008: height 0.27 to 0.34 mm)
-pub const LINING_ITERS: usize = 3000;
+pub const LINING_ITERS: usize = 1500;
+pub const GAUGE_DS: f64 = 0.05; // mm: the arc step the crease radius is read at, six to a 0.3 mm radius
 pub const LINING_TOL: f64 = 2e-6; // mm per iteration
 // the constraints' weights (E: only their ratios matter; contacts and the radius far above stretch, bending light)
 pub const W_STRETCH: f64 = 1.0;
@@ -48,11 +49,30 @@ pub const NU: f64 = 0.5;
 // put on the free run only: from the wet row across the lacus and the caruncle to PLICA_W (2 mm, PMC3566239) onto the
 // ball; past that each point is tied to its laid place on the ball with W_TIE (E: "loose" has no measured stiffness).
 pub const W_TIE: f64 = 1.0;
+// The free run's points that lie wet on the ball are not on ice: the bulbar conjunctiva lies on Tenon's capsule through
+// loose connective tissue (StatPearls NBK519502). Without it nothing held the sheet against sliding along the ball, the
+// slowest mode of the solve: 4000 and 12000 steps differed by 0.32 mm, all of it slide. W_SLIDE ties such a point back
+// toward its laid place along the ball only (EXPERIMENTAL: no measured shear stiffness of that layer. At 0.05 of the
+// sheet's stretch weight 1500 steps land within 0.08 mm (p99) of a 12000-step solve, against 0.40 with none, and the
+// pocket, the fold and the lifted band are unchanged to 0.02 mm, so the slack still gathers into the fold).
+pub const W_SLIDE: f64 = 0.05;
 // Tear-film adhesion: wet surfaces closer than a meniscus's height are drawn together by its capillary bridge, so the
 // fold lies down on the ball and its two leaves close into a pocket instead of standing up as a blister.
 // CAPTURE = the meniscus's height, 0.3 mm (Wang, Palakuru and Aquavella 2008); W_ADH (E: no measured stiffness).
 pub const CAPTURE: f64 = 0.3;
 pub const W_ADH: f64 = 1.0;
+// The tear film's bridges are found once per candidate rebuild and held between rebuilds, the way contact sets are held
+// fixed through a frame's solver iterations (Macklin, Mueller, Chentanez and Kim 2014, "Unified Particle Physics for
+// Real-Time Applications", ACM TOG 33(4)), so the local/global step minimises one energy between rebuilds. A bridge
+// forms within CAPTURE and holds until it stretches past RUPTURE: liquid bridges break at a larger gap than they form at
+// (the hysteretic capillary model of wet DEM: Lian, Thornton and Adams 1993; Willett et al. 2000; Roy, Luding and
+// Weinhart 2016, "Micro-macro transition and simplified contact models for wet granular materials"). Before this the
+// target was picked afresh at every step and flipped between the ball and a leaf, and the solve never settled.
+// RUPTURE (EXPERIMENTAL: the rupture gap is (1 + theta/2) V^(1/3), and the tear bridge's volume is not measured).
+pub const RUPTURE: f64 = 2.0 * CAPTURE;
+// A self-contact's partner is held from one candidate rebuild to the next (CAND_EVERY steps), so it is looked for this
+// far past the gap: as far as a point moves in those steps early in the solve (about 0.01 mm a step, measured).
+pub const SC_REACH: f64 = 0.1;
 // The caruncle's own shape (John 2026-12-19: "the groove is correct, the ball is not"). eye_region sizes its mass to
 // fit the lids' gap, so its three half-axes come out nearly equal (1.62, 1.72, 1.62 mm on the Warden): a ball. It is
 // "a soft, pink, ovoid body, about 5 mm high and 3 mm broad" (Levy et al. 2009, Eye 23:1004, doi 10.1038/eye.2008.316),
@@ -86,6 +106,7 @@ fn add(a: V3, b: V3) -> V3 { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
 fn mul(a: V3, s: f64) -> V3 { [a[0] * s, a[1] * s, a[2] * s] }
 fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn norm(a: V3) -> f64 { dot(a, a).sqrt() }
+fn cross(a: V3, b: V3) -> V3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
 const EZ: V3 = [0.0, 0.0, 1.0];
 
 /// a small dense solve (Gaussian elimination, partial pivoting); None when singular
@@ -316,6 +337,8 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let w_adh = g(pr, "liningWAdh", W_ADH);
     if w_adh > 0.0 { for q in 0..n { if onrun[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: w_adh }); kind.push(7); } } }
     for q in 0..n { if tied[q] && !fixed[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: W_TIE }); kind.push(6); } }
+    let w_slide = g(pr, "liningWSlide", W_SLIDE);
+    if w_slide > 0.0 && w_adh > 0.0 { for q in 0..n { if onrun[q] && !fixed[q] && !tied[q] { cons.push(Con { p: vec![q], a: vec![1.0], w: w_slide }); kind.push(8); } } }
     // the global matrix over the free points: sum w A'A
     let mut fpos = vec![usize::MAX; n];
     let free: Vec<usize> = (0..n).filter(|&q| !fixed[q]).collect();
@@ -395,9 +418,45 @@ pub fn solve(inp: &LiningInput) -> Lining {
     let (mut hist_f, mut hist_g): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (vec![], vec![]);
     let mut g_prev = vec![0.0; 3 * nf];
     let (mut aa_last, mut e_acc, mut aa_rejects, mut aa_resets) = (false, f64::INFINITY, 0usize, 0usize);
+    let lag = g(pr, "liningAdhLag", 1.0) > 0.0;
+    let mut e_trace: Vec<(usize, f64, f64)> = vec![];
+    let adh_leaf = g(pr, "liningAdhLeaf", 1.0) > 0.0;
+    // the leaves meet as surfaces, not as spheres about points: a point's gap to another leaf is measured along that
+    // leaf's normal (vertex-to-face proximity, Bridson, Fedkiw and Anderson 2002, "Robust treatment of collisions, contact
+    // and friction for cloth animation", SIGGRAPH). About points, the other leaf is an egg crate: a point slipped between
+    // its spheres, its nearest point changed from step to step, and the solve jittered 0.02 mm a step (measured)
+    let self_lag = g(pr, "liningSelfLag", 1.0) > 0.0;
+    let rmin_cur = g(pr, "liningRminCur", 0.0) > 0.0;      // (EXPERIMENTAL, off: tried; mid-columns 0.09 -> 0.15 mm, but column stretch 3.3 -> 4.0 and the worst visible crease 0.08 -> 0.05)
+    let mut sc: Vec<usize> = vec![usize::MAX; n];
+    let plane = g(pr, "liningLeafPlane", 0.0) > 0.0;      // (EXPERIMENTAL, off: tried, the plane test caught points of the same leaf and the energy rose)
+    let mut nrm_x: Vec<V3> = vec![[0.0; 3]; n];
+    let mut hsp: Vec<f64> = vec![0.0; n];      // (the sheet's spacing at a point: the plane stands for the leaf only within it)
+    // the point on the gap's shell about the other leaf's point o, seen from p: along o's normal, or about o itself
+    let on_face = |p: V3, xo: V3, no: V3, h: f64| -> bool { let d = sub(p, xo); let s = dot(d, no); plane && (dot(d, d) - s * s).max(0.0) < h * h };
+    let shell = |p: V3, xo: V3, no: V3, h: f64| -> V3 {
+        if on_face(p, xo, no, h) { let s = dot(sub(p, xo), no); let sg = if s >= 0.0 { 1.0 } else { -1.0 }; sub(p, mul(no, s - sg * gap)) }
+        else { let dd = norm(sub(p, xo)).max(1e-12); add(xo, mul(sub(p, xo), gap / dd)) }
+    };
+    let leaf_gap = |p: V3, xo: V3, no: V3, h: f64| -> f64 { if on_face(p, xo, no, h) { dot(sub(p, xo), no).abs() - gap } else { norm(sub(p, xo)) - gap } };
+    let has_adh: Vec<bool> = { let mut h = vec![false; n]; for (ci, cn) in cons.iter().enumerate() { if kind[ci] == 7 { h[cn.p[0]] = true; } } h };
+    // the bridge each point holds: -2 none, -1 the ball, o >= 0 the leaf point o
+    let mut bridge: Vec<i64> = vec![-2; n];
+    let mut touching: Vec<bool> = vec![false; n];
+    let (mut bridges_made, mut bridges_broken) = (0usize, 0usize);
     for it in 0..iters {
         let t0 = std::time::Instant::now();
         let fr = ((it + 1) as f64 / ramp as f64).min(1.0);
+        // the sheet's normal at every point (central differences along the row and the column), for the leaf contacts
+        if plane {
+            for q in 0..n {
+                let (k, i) = (q / nt, q % nt);
+                let tr = sub(x[id(k, i + 1)], x[id(k, i + nt - 1)]);
+                let tc = sub(x[id((k + 1).min(nl - 1), i)], x[id(k.saturating_sub(1), i)]);
+                let m = cross(tr, tc);
+                nrm_x[q] = mul(m, 1.0 / norm(m).max(1e-12));
+                hsp[q] = 0.5 * norm(tr).max(norm(tc));
+            }
+        }
         if it % CAND_EVERY == 0 {
             let cand_old = cand.clone();
             // the self-contact candidates: other leaves' points (same or next columns, more than 3 rows apart) near enough to meet before the next rebuild
@@ -417,7 +476,65 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 }
                 cand[q] = cl;
             }
-            if cand != cand_old { hist_f.clear(); hist_g.clear(); aa_last = false; e_acc = f64::INFINITY; aa_resets += 1; }      // (the contact sets changed: Anderson starts again)
+            let mut changed = false;
+            if lag {
+                // the bridges: a held one breaks past RUPTURE; a free point within CAPTURE of the ball or of another leaf
+                // forms one. A bridge between two leaves is one meniscus pulling both: it is held as a pair (q holds o and
+                // o holds q), so the two one-point targets add up to the pair's energy 2 w (|x_q - x_o| - gap)^2. Held one
+                // way only, q chased o while o chased a third point, and the sheet crept: the energy rose 13% per 1000
+                // steps (measured), and with ball bridges alone it fell
+                let gball = |q: usize| { let d = sub(x[q], c); norm(d) - (r + inp.bump.at_v(d) + hl[q]) };
+                for q in 0..n {
+                    if !has_adh[q] { continue; }
+                    let held = bridge[q];
+                    let gh = match held { -1 => gball(q), o if o >= 0 => leaf_gap(x[q], x[o as usize], nrm_x[o as usize], hsp[o as usize]), _ => continue };
+                    if gh >= RUPTURE {
+                        bridge[q] = -2; bridges_broken += 1; changed = true;
+                        if held >= 0 && bridge[held as usize] == q as i64 { bridge[held as usize] = -2; }
+                    }
+                }
+                // (each point's meniscus forms to the nearer wet surface, as before: a pair only where the two leaves are
+                // nearer each other than either is to the ball. Paired first regardless, the leaves held each other 2 mm
+                // up off the ball instead of lying down on it, measured)
+                let mut pairs: Vec<(f64, usize, usize)> = vec![];
+                if adh_leaf {
+                    for q in 0..n {
+                        if !has_adh[q] || bridge[q] != -2 { continue; }
+                        for &o in &cand[q] { if o > q && has_adh[o] && bridge[o] == -2 { let dd = leaf_gap(x[q], x[o], nrm_x[o], hsp[o]); if dd > 0.0 && dd < CAPTURE && dd < gball(q) && dd < gball(o) { pairs.push((dd, q, o)); } } }
+                    }
+                    pairs.sort_by(|u, v| u.0.partial_cmp(&v.0).unwrap());
+                    for &(_, q, o) in &pairs {
+                        if bridge[q] >= 0 || bridge[o] >= 0 { continue; }
+                        bridge[q] = o as i64; bridge[o] = q as i64; bridges_made += 2; changed = true;
+                    }
+                }
+                for q in 0..n {
+                    if !has_adh[q] || bridge[q] != -2 { continue; }
+                    let gb = gball(q);
+                    if gb > 0.0 && gb < CAPTURE { bridge[q] = -1; bridges_made += 1; changed = true; }
+                }
+                // the self-contacts: each point's nearest other leaf point within gap + SC_REACH, held until the next
+                // rebuild (picked afresh at every step, the nearest flipped between neighbouring points and the solve
+                // jittered 0.02 mm a step, measured), and held both ways so the pair pushes both points apart
+                if self_lag {
+                    let mut nsc = vec![usize::MAX; n];
+                    let mut dsc = vec![f64::INFINITY; n];
+                    for q in 0..n {
+                        // (a held partner is kept while it stays within twice the reach: contact hysteresis, as the bridges)
+                        let h = sc[q];
+                        if h != usize::MAX && cand[q].contains(&h) && norm(sub(x[q], x[h])) < gap + 2.0 * SC_REACH { nsc[q] = h; dsc[q] = 0.0; continue; }
+                        for &o in &cand[q] { let dd = norm(sub(x[q], x[o])); if dd < gap + SC_REACH && dd < dsc[q] { dsc[q] = dd; nsc[q] = o; } }
+                    }
+                    for q in 0..n { let o = nsc[q]; if o != usize::MAX && !fixed[o] && nsc[o] == usize::MAX { nsc[o] = q; dsc[o] = dsc[q]; } }
+                    if nsc != sc { sc = nsc; changed = true; }
+                } else {
+                    for q in 0..n {
+                        let t = self_on && cand[q].iter().any(|&o| leaf_gap(x[q], x[o], nrm_x[o], hsp[o]) < 0.05 && norm(sub(x[q], x[o])) < gap + 0.5);
+                        if t != touching[q] { touching[q] = t; changed = true; }
+                    }
+                }
+            } else { changed = cand != cand_old; }
+            if changed { hist_f.clear(); hist_g.clear(); aa_last = false; e_acc = f64::INFINITY; aa_resets += 1; }      // (the energy changed: Anderson starts again)
         }
         let t1 = std::time::Instant::now(); t_cand += (t1 - t0).as_secs_f64();
         // local step
@@ -433,6 +550,17 @@ pub fn solve(inp: &LiningInput) -> Lining {
                 }
                 2 | 4 => [0.0; 3],
                 6 => x0[cn.p[0]],
+                8 => {
+                    // the loose tissue under a point that lies wet on the ball: back toward its laid place along the ball
+                    // only (off the ball and into the fold it is free)
+                    let q = cn.p[0];
+                    let p = x[q];
+                    if bridge[q] != -1 { p } else {
+                        let nn = { let d = sub(p, c); mul(d, 1.0 / norm(d).max(1e-12)) };
+                        let dl = sub(p, x0[q]);
+                        sub(p, sub(dl, mul(nn, dot(nn, dl))))
+                    }
+                }
                 7 => {
                     let q = cn.p[0];
                     let p = x[q];
@@ -440,21 +568,34 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let nd = norm(d);
                     let bm = inp.bump.at_v(d);
                     let need = r + bm + hl[q];
-                    let mut tgt = p;
-                    let mut gapd = CAPTURE;
-                    if nd - need > 0.0 && nd - need < gapd { gapd = nd - need; tgt = add(c, mul(d, need / nd)); }
-                    for &o in &cand[q] {
-                        let dd = norm(sub(p, x[o]));
-                        if dd > gap && dd - gap < gapd { gapd = dd - gap; tgt = add(x[o], mul(sub(p, x[o]), gap / dd)); }
+                    if lag {
+                        // the bridge held since the last rebuild: the ball's surface, or the leaf point's contact sphere
+                        match bridge[q] {
+                            -1 => add(c, mul(d, need / nd.max(1e-12))),
+                            o if o >= 0 => shell(p, x[o as usize], nrm_x[o as usize], hsp[o as usize]),
+                            _ => p,
+                        }
+                    } else {
+                        let mut tgt = p;
+                        let mut gapd = CAPTURE;
+                        if nd - need > 0.0 && nd - need < gapd { gapd = nd - need; tgt = add(c, mul(d, need / nd)); }
+                        for &o in &cand[q] {
+                            let dd = norm(sub(p, x[o]));
+                            if dd > gap && dd - gap < gapd { gapd = dd - gap; tgt = add(x[o], mul(sub(p, x[o]), gap / dd)); }
+                        }
+                        tgt
                     }
-                    tgt
                 }
                 3 => {
                     let lap = add(sub(pt(0), mul(pt(1), 2.0)), pt(2));
                     let nrm = sub(pt(1), c);
                     let concave = dot(lap, nrm) > 0.0;      // (a valley seen from outside the ball)
                     let i = cn.p[1] % nt;
-                    let lim = hcol[i] * hcol[i] / rmin;
+                    // the turning allowed at this node for a radius of rmin, at the spacing the nodes have now: at the
+                    // laid spacing, rows squeezed to a fifth of it (0.009 mm against 0.05, measured at the crescent's
+                    // horns) could turn five times too sharply, and creases of 0.05 mm passed
+                    let h = if rmin_cur { 0.5 * (norm(sub(pt(1), pt(0))) + norm(sub(pt(2), pt(1)))) } else { hcol[i] };
+                    let lim = h * h / rmin;
                     let m = norm(lap);
                     if concave && m > lim { mul(lap, lim / m) } else { lap }
                 }
@@ -478,14 +619,11 @@ pub fn solve(inp: &LiningInput) -> Lining {
                     let zl = inp.zlacus[q % nt];
                     if p[2] < zl { p[2] = zl; }
                     // the sheet itself: away from the nearest point of another leaf (same or next columns, rows apart)
-                    let mut best = (gap, usize::MAX);
-                    if self_on { for &o in &cand[q] { let dd = norm(sub(p, x[o])); if dd < best.0 { best = (dd, o); } } }
-                    if best.1 != usize::MAX {
-                        let o = x[best.1];
-                        let d = sub(p, o);
-                        let l = norm(d).max(1e-9);
-                        p = add(o, mul(d, gap / l));
-                    }
+                    // (the nearest point of another leaf by distance; the gap to it along its normal)
+                    let mut best = (f64::INFINITY, usize::MAX);
+                    if self_on && self_lag { if sc[q] != usize::MAX { best = (0.0, sc[q]); } }
+                    else if self_on { for &o in &cand[q] { let dd = norm(sub(p, x[o])); if dd < best.0 { best = (dd, o); } } }
+                    if best.1 != usize::MAX && leaf_gap(p, x[best.1], nrm_x[best.1], hsp[best.1]) < 0.0 { p = shell(p, x[best.1], nrm_x[best.1], hsp[best.1]); }
                     p
                 }
             }
@@ -509,6 +647,7 @@ pub fn solve(inp: &LiningInput) -> Lining {
             continue;
         }
         e_acc = en;
+        if it % 250 == 0 || it + 1 == iters { e_trace.push((it, en, last)); }
         // global step
         rhs.iter_mut().for_each(|v| *v = 0.0);
         for (ci, cn) in cons.iter().enumerate() {
@@ -584,11 +723,20 @@ pub fn solve(inp: &LiningInput) -> Lining {
             let a = r * psi;      // (arc from the eye's axis: it falls from the corner toward the pupil, and rises again where the sheet folds back)
             amin = amin.min(a);
             back = back.max(a - amin);
-            if k > 0 && k < nl - 1 {
-                let lap = add(sub(x[id(k - 1, i)], mul(p, 2.0)), x[id(k + 1, i)]);
-                let h = 0.5 * (norm(sub(p, x[id(k - 1, i)])) + norm(sub(x[id(k + 1, i)], p)));
-                if dot(lap, sub(p, c)) > 0.0 && norm(lap) > 1e-12 { rmn = rmn.min(h * h / norm(lap)); }
-            }
+        }
+        // the least concave radius, from the column resampled at GAUGE_DS of arc: three nodes squeezed to 0.01 mm read
+        // a 1e-5 mm wobble as a 0.005 mm crease, so the radius is read at a fixed arc step instead
+        let col: Vec<V3> = (0..nl).map(|k| x[id(k, i)]).collect();
+        let mut sa = vec![0.0; nl];
+        for k in 1..nl { sa[k] = sa[k - 1] + norm(sub(col[k], col[k - 1])); }
+        let ns = (sa[nl - 1] / GAUGE_DS).floor() as usize;
+        let at = |u: f64| -> V3 { let k = sa.partition_point(|&v| v <= u).clamp(1, nl - 1); let t = (u - sa[k - 1]) / (sa[k] - sa[k - 1]).max(1e-12); add(col[k - 1], mul(sub(col[k], col[k - 1]), t)) };
+        for m in 1..ns {
+            let (p0, p1, p2) = (at((m - 1) as f64 * GAUGE_DS), at(m as f64 * GAUGE_DS), at((m + 1) as f64 * GAUGE_DS));
+            let lap = add(sub(p0, mul(p1, 2.0)), p2);
+            // (only where the sheet is in sight: the seam where it tucks 0.3 mm into the ball's white is hidden)
+            let seen = norm(sub(p1, c)) - r - inp.bump.at_v(sub(p1, c)) > -0.05;
+            if seen && dot(lap, sub(p1, c)) > 0.0 && norm(lap) > 1e-12 { rmn = rmn.min(GAUGE_DS * GAUGE_DS / norm(lap)); }
         }
         worst_r = worst_r.min(rmn);
         s.insert("theta".into(), inp.cols.th[i]);
@@ -609,6 +757,10 @@ pub fn solve(inp: &LiningInput) -> Lining {
     info.insert("lining_free".into(), nf as f64);
     info.insert("lining_aa_rejects".into(), aa_rejects as f64);
     info.insert("lining_aa_resets".into(), aa_resets as f64);
+    for (it, en, mv) in &e_trace { info.insert(format!("lining_trace_{:06}_energy", it), *en); info.insert(format!("lining_trace_{:06}_move", it), *mv); }
+    info.insert("lining_bridges_made".into(), bridges_made as f64);
+    info.insert("lining_bridges_broken".into(), bridges_broken as f64);
+    info.insert("lining_bridges_held".into(), bridge.iter().filter(|&&b| b != -2).count() as f64);
     info.insert("lining_on_caruncle".into(), on_car as f64);
     info.insert("lining_seated".into(), seated.iter().filter(|&&b| b).count() as f64);
     info.insert("lining_tied".into(), tied.iter().filter(|&&b| b).count() as f64);
