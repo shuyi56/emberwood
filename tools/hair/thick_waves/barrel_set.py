@@ -38,7 +38,12 @@ SF, SC, HR, TR, RP = CS.SF, CS.SC, CS.HR, CS.TR, CS.RP
 MM = SF.MM
 HH_MM = 1 / MM
 
-LENGTH_MM = 550.0          # STYLE: one length to the mid back (the photo shows 3 waves below the set start, ends cut off)
+LENGTH_MM = 650.0          # DERIVED (round 11): the grown length before the cut; the crown's roots need about 610 mm to reach
+                           # CUT_Z_MM on the straight hang (rounds 1-10: 550 from every root, STYLE)
+CUT_Z_MM = -387.0          # DERIVED (round 11, John 2026-12-19 "yes"): a one-length cut is a level line on the hanging hair,
+                           # here the median tip height of the 550 mm hang (rounds 1-10), so the length matched to the photo
+                           # stays. Measured from each root, the tips spread 152 mm in height (1.5 waves) and every end
+                           # stopped at a different point of its wave (round 11 diagnosis).
 SHOULDER_Z = -0.40         # MEASURED: the mannequin's shoulder (warden-photo-waves body_at_z)
 SET_ABOVE_SHOULDER_MM = 125.0   # MEASURED (photo): the waves start this far above the shoulder line, level across the back
 SET_EASE_TURNS = 1.0       # EXPERIMENTAL: the set grows in over one turn (the photo's first wave is the lowest)
@@ -256,12 +261,9 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
     TR.ITERS, TR.RAMP = CS.ITERS, CS.RAMP
     Ls = np.full(n, LENGTH_MM)
     ds = None
-    if NOISY and cfg['kind'] == 'aimed':
-        # (diameter from a normal by Box-Muller on the root's hash; length shorter for thinner locks)
-        u1, u2 = np.clip(SC.unit_hash(keys, 64), 1e-6, 1), SC.unit_hash(keys, 65)
-        zn = np.clip(np.sqrt(-2 * np.log(u1)) * np.cos(2 * np.pi * u2), -2.5, 2.5)
-        ds = 1 + NOISE['diam'] * zn
-        Ls = LENGTH_MM * (1 + NOISE['len'] * np.clip(zn / 1.5, -1, 1))
+    # (round 11: no per-lock diameter or length in the solve. A lock here is a bundle of ~70 hairs, and fibre-to-fibre
+    # variation averages inside it and shows as texture within a ribbon: clumps.py adds it after the solve. The length
+    # comes from the cut line.)
     if cfg['kind'] == 'set':
         # sections round the head, each SECTION_MM of arc at the head's widest; the iron's direction alternates by
         # section (Dyson: "Alternate curl direction for each section"); every section wound from the same height
@@ -300,10 +302,16 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
             _, dist = hairline_dist(R)
             u = np.clip(dist[sel] / FRAME_DEPTH_MM, 0, 1)
             seg0 = LENGTH_MM / (X0.shape[1] - 1)
+            if CUT_Z_MM is not None:
+                # the one-length cut: a level line across the straight hang (each lock to the arc where it crosses it)
+                for i in range(n):
+                    below = np.where(X0[i, :, 2] / MM < CUT_Z_MM)[0]
+                    if len(below):
+                        Ls[i] = below[0] * seg0
             for i in np.where(g == 1)[0]:
                 below = np.where(X0[i, :, 2] / MM < FRAME_CUT_Z * HH_MM)[0]
                 if len(below):
-                    Ls[i] = min(Ls[i], below[0] * seg0 + (LENGTH_MM - below[0] * seg0) * u[i])
+                    Ls[i] = min(Ls[i], below[0] * seg0 + (Ls[i] - below[0] * seg0) * u[i])
         # (the set's numbers per 1 in section when noisy: every hair of a section is wound on the barrel at once)
         sk = SC.point_keys(np.floor(P / SECTION_MM), step=1.0) if NOISY else keys
         jit = 2 * np.pi * (NOISE['phase'] if NOISY else PHASE_JITTER) * (SC.unit_hash(sk, 22) - 0.5)
@@ -446,7 +454,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, CUT_Z_MM, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, '_noise' if NOISY else ''), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
