@@ -162,6 +162,10 @@ fn main() {
                 for (k, z_) in zz.iter().enumerate() { let d = sub(*z_, c); let l = norm(d); let pen = floor[k] - l; if pen > 0.0 { e += kball * pen * pen; for c3 in 0..3 { g[k][c3] -= 2.0 * kball * pen * d[c3] / l; } } }
                 e
             };
+            if std::env::var("CONTACT_DEBUG").is_ok() {      // (diagnostics: the deepest contacts unmet, by vertex)
+                let mut v_: Vec<(f64, usize)> = pairs.iter().filter_map(|&(k, pb, nb, gk)| { let d = sub(z[k], pb); let sn = dot(d, nb); let tq = sub(d, [nb[0] * sn, nb[1] * sn, nb[2] * sn]); if sn < gk && sn > gk - 2.0 && dot(tq, tq) < REACH * REACH { Some((gk - sn, free[k])) } else { None } }).collect();
+                v_.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); eprintln!("  unmet {}: {:?}", v_.len(), &v_[..v_.len().min(12)]);
+            }
             let (fe_, it_) = lbfgs_capped(fg, &mut z, 20, 20000 / nr_, if hinge_mode { STEP_CAP } else { f64::INFINITY }); eprintln!("  energy {:.6e} after {} iterations{}", fe_, it_, if con.is_empty() { String::new() } else { format!(", {} contact pairs", pairs.len()) });
             }
             }

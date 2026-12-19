@@ -25,7 +25,8 @@ THICK, RIM_UP, RIM_LO, NB = 2.0, 6.0, 6.0, 6
 CANTH_HOLD = (0.5, 3.0)      # mm along the margin from each canthus over which the band's move fades in (E: the canthal tendons' width at the corner, about 2 to 3 mm)
 PENCIL_ROLL = 2      # --pencil: 2 starts the skin solve of the fold from the rolled shape and relaxes it as one sheet; 1 moves the fold above the crease as a rolling diaphragm on the band's motion (lid_pencil.roll); 0 leaves it to the skin solve, where it stood as a lip over the turned band
 SKIN_SLACK = 1      # --pencil: 1 lets the skin shorten for free by its in vivo pre-stretch, 9 % along the lid and 5 % across (lid_skin's slack): at shut the rows by the crease shorten up to 9.4 % along the lid (parallels of a lash line that flattens onto the ball's great circle), and with none the fold buckled into a tent and a sawtooth
-PENCIL_CONTACT = 0      # --pencil: 1 keeps the fold's skin off the lid skin under it (lid_skin contact, GAP 0.2 mm): without it the solved fold passed through the band up to 1.6 mm and the crease read ragged, with holes
+CONTACT_SKIP = 2      # rows past the crease left out of the contact: the turn, held to the crease by its own short edges; with them in, the contact could not be met even at the first pose (energy rising with every stiffening round) (E)
+PENCIL_CONTACT = 1      # --pencil: 1 keeps the fold's skin off the lid skin under it (lid_skin contact, GAP 0.2 mm): without it the solved fold passed through the band up to 1.6 mm and the crease read ragged, with holes
 PIN_ROWS = 1      # 1: the skin on the plate is chosen by the eye build's rows (lid_tag), not by distance
 FOLD_BEND = 0.1      # the fold's skin bends this much more easily than the solver's default struts (INFERRED: 0.5 mm skin, D = E h^3 / 12, flattens a 1 mm roll for about 8 % stretch over 10 mm; the struts, at 0.13 of the membrane's stiffness, hold it like a hoop, about ten times stiffer). 1: as before
 ROLL_DEPTH = 2.5      # mm (E): --roll moves a column's fold as a rolling loop only where its pocket is at least this deep; toward the corners the fold thins and leaves the slice, and the solve takes it
@@ -212,7 +213,7 @@ def solve_skin_pencil(sc, frames, out):
         okg = (g >= 0) & (nb_(1) >= 0) & (nb_(-1) >= 0); ld = np.zeros((len(idx), 3)); ld[okg] = sc['V'][nb_(1)[okg]] - sc['V'][nb_(-1)[okg]]
         ld /= np.maximum(np.linalg.norm(ld, axis=1, keepdims=True), 1e-12); ld[~okg] = 0
     con = dict(lid_dir=ld.tolist()) if SKIN_SLACK else {}
-    con.update(dict(contact=np.flatnonzero(fold & ~pin).tolist(), contact_on=np.flatnonzero(band & isup[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet'])).tolist()) if (PENCIL_CONTACT and lt.get('pocket')) else {})
+    con.update(dict(contact=np.flatnonzero(fold & ~pin & (gr > cr[np.clip(gc, 0, n_ - 1)] + CONTACT_SKIP)).tolist(), contact_on=np.flatnonzero(band & isup[np.clip(gc, 0, n_ - 1)] & (gr >= lt['wet'])).tolist()) if (PENCIL_CONTACT and lt.get('pocket')) else {})
     js = os.path.join(out, 'skin.json'); json.dump(dict(V=V[idx].tolist(), F=Fl.tolist(), pinned=np.flatnonzero(pin).tolist(), fixed=np.flatnonzero(fix).tolist(), fold=np.flatnonzero(fold).tolist(), c=c.tolist(), r=r, poses=poses, **con), open(js, 'w'))
     exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blink_rs', 'target', 'release', 'lid_skin')
     o = os.path.join(out, 'skin_out.json'); subprocess.run([exe, js, o, 'cache=' + os.path.join(out, 'cache_skin'), 'foldbend=%g' % FOLD_BEND], check=True)
