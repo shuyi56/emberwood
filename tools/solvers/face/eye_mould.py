@@ -126,6 +126,9 @@ def stages(a):
         # the eyeball and the lacus as contacts
         nS, nM = soft['n_sleeve'], soft['n_margin']; fixed[2:nS] = False; fixed[nS + nM:Kr + 1] = False
     tens = (0.6 / pr.get('bendLen', a['BEND_LEN'])) ** 2
+    rest = None
+    if soft and pr.get('sheetRest', 0) > 0:      # (EXPERIMENTAL: the lining keeps the length it was laid with, lid_shell.relax_soft rest; the plica's slack, about 2 mm (Duane's Foundations v1 ch29), is in that length)
+        rest = np.zeros((G.shape[0] - 1, G.shape[1])); rest[:nS] = np.linalg.norm(G[1:nS + 1] - G[:nS], axis=2)
 
     def one_sided(Pq, K, KT, centre, need, k, mask=None):
         d_ = Pq - centre; n_ = np.maximum(np.linalg.norm(d_, axis=1), 1e-9); lo = n_ < need + 0.02
@@ -169,7 +172,7 @@ def stages(a):
     base = [a['key'], bool(soft), nS, nM, (soft or {}).get('car'), pr.get('bendLen', a['BEND_LEN']), NF, sorted((k_, float(v_)) for k_, v_ in pr.items() if isinstance(v_, (int, float))), [hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in (__file__, lid_shell.__file__)]]
     # MOULDING
     kM = _key('mould', base, G0, pad, ridge, zold)
-    GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=None if soft else Kr, tension=tens, iters=300, damp=0.35))
+    GM, iM = _cached(a['cache'], 'mould', kM, lambda: lid_shell.relax_soft(G, fixed, masses, hinge=None if soft else Kr, tension=tens, rest=rest, iters=300, damp=0.35))
     # CARVING: the crease's rows pulled into the moulded surface (toward the eyeball's centre) and the sheet re-settled
     depth, rows = pr.get('carveDepth', CARVE_DEPTH), int(pr.get('carveRows', CARVE_ROWS)); tgt = {}
     for j in range(1, rows + 1):
@@ -181,7 +184,10 @@ def stages(a):
             m = rw == j_; k = 10.0 * a['tip'][cl] * m; K += k; KT += k[:, None] * T[cl]
         return K, KT
     kC = _key('carve', kM, depth, rows)
-    GC, iC = _cached(a['cache'], 'carve', kC, lambda: lid_shell.relax_soft(GM, fixed, carved, hinge=None if soft else Kr, tension=tens, iters=120, damp=0.35))
+    GC, iC = _cached(a['cache'], 'carve', kC, lambda: lid_shell.relax_soft(GM, fixed, carved, hinge=None if soft else Kr, tension=tens, rest=rest, iters=120, damp=0.35))
+    if soft:
+        je_ = int(np.argmin(np.where(a['C']['th'] == a['C']['th'], np.abs(((a['C']['th'] - a['C']['a_en'] + 180) % 360) - 180), 0))); ln_ = lambda Q_: float(np.linalg.norm(np.diff(Q_[:nS + 1, je_], axis=0), axis=1).sum())
+        print('lining at the inner corner: laid %.2f mm, after moulding %.2f, after carving %.2f, straight %.2f; tension %.3f' % (ln_(G), ln_(GM), ln_(GC), float(np.linalg.norm(GC[nS, je_] - GC[0, je_])), tens))
     info = dict(masses=dict(fat_pad_max=float(pad.max()), rows_crease_to_rim=NF, rim_row=NI), mould=iM, carve=iC)
     return (GM if pr.get('stage', 4) < 4 else GC), nR, info
 

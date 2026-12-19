@@ -66,7 +66,7 @@ def relax(G, fixed, project, hinge=None, iters=30, tol=0.01):
     return X.reshape(nR, nT, 3), dict(iterations=len(hist), contact_points=int(active.sum()), history=hist[-4:], worst_bend=bend, free_points=int((~fix0).sum()))
 
 
-def relax_soft(G, fixed, springs, hinge=None, iters=60, tol=0.004, damp=0.7, tension=0.0):
+def relax_soft(G, fixed, springs, hinge=None, iters=60, tol=0.004, damp=0.7, tension=0.0, rest=None):
     """the same sheet with soft constraints, for staged builds: minimise bending plus sum k |x - t|^2.
 
     springs(P, rows, cols) -> (K, KT): for each free point its summed stiffness and summed stiffness times target, built
@@ -79,7 +79,14 @@ def relax_soft(G, fixed, springs, hinge=None, iters=60, tol=0.004, damp=0.7, ten
     sqrt(1 / tension) cells where it meets a mass. With tension 0 the sheet is a bending plate and follows every hollow
     it is pinned into. Skin is a membrane first (Li, Sueda, Neog and Pai 2013, "Thin skin elastodynamics", model it
     with no bending at all; Bergou et al. 2006, "A quadratic bending model for inextensible surfaces", put membrane
-    stiffness four or more orders above bending). The tension runs across the hinge; only bending is dropped there."""
+    stiffness four or more orders above bending). The tension runs across the hinge; only bending is dropped there.
+
+    rest (nR - 1, nT), EXPERIMENTAL: a rest length in mm for the edge from row i to row i + 1 in each column (0: none,
+    the edge stays pure tension). A zero-length tension pulls a sheet to the shortest path, so a lining laid with slack
+    lost it (0.57 mm left of about 2 at the inner corner). With a rest length the edge resists shortening as well, the
+    sheet keeps the length it was cut to, and the slack folds where the contacts leave it room: the term is
+    tension * |x_a - x_b - L0 d|^2 with d the edge's present direction, re-taken each pass (a local-global step, so the
+    matrix does not change)."""
     nR, nT = G.shape[:2]; X = G.reshape(-1, 3).copy(); fx = fixed.reshape(-1).copy()
     rows, cols = np.meshgrid(np.arange(nR), np.arange(nT), indexing='ij'); rows, cols = rows.ravel(), cols.ravel()
     cen = np.c_[rows, cols][(rows > 0) & (rows < nR - 1) & (rows != (hinge if hinge is not None else -1))]
@@ -89,8 +96,12 @@ def relax_soft(G, fixed, springs, hinge=None, iters=60, tol=0.004, damp=0.7, ten
         idx = lambda i, j: i * nT + (j % nT); a = np.r_[idx(rows[rows < nR - 1], cols[rows < nR - 1]), idx(rows, cols)]; b = np.r_[idx(rows[rows < nR - 1] + 1, cols[rows < nR - 1]), idx(rows, cols + 1)]
         ke = ~(fx[a] & fx[b]); a, b = a[ke], b[ke]; n = len(a); D = sp.csr_matrix((np.r_[np.ones(n), -np.ones(n)], (np.r_[np.arange(n), np.arange(n)], np.r_[a, b])), shape=(n, nR * nT))
         Df, Dp = D[:, free], D[:, np.nonzero(fx)[0]]; A0 = (A0 + tension * (Df.T @ Df)).tocsc(); b0 = b0 - tension * (Df.T @ (Dp @ X[fx]))
+        L0 = np.r_[np.asarray(rest, float).ravel(), np.zeros(nR * nT)][ke] if rest is not None else None; ea, eb = a, b
     for it in range(iters):
-        K, KT = springs(X[free], rows[free], cols[free]); x = fast.spd(A0 + sp.diags(K)).solve(b0 + KT)      # (the pattern analysed once: fast.py)
+        br = 0.0
+        if tension > 0 and rest is not None:
+            dv = X[ea] - X[eb]; ln = np.maximum(np.linalg.norm(dv, axis=1), 1e-9); br = tension * (Df.T @ (dv * (L0 / ln)[:, None]))
+        K, KT = springs(X[free], rows[free], cols[free]); x = fast.spd(A0 + sp.diags(K)).solve(b0 + KT + br)      # (the pattern analysed once: fast.py)
         mv = float(np.linalg.norm(x - X[free], axis=1).max()); X[free] += damp * (x - X[free]); hist.append(mv)
         if mv < tol: break
     return X.reshape(nR, nT, 3), dict(iterations=len(hist), last_moves=[round(h, 4) for h in hist[-3:]], worst_bend=float(np.sqrt(((L @ X) ** 2).sum(1)).max()), free_points=int(len(free)))
