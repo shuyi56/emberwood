@@ -70,6 +70,18 @@ CASES = {
 FRAME_RAD = (0.25, 1.45)    # SOURCED (warden-photo-waves framing section_rad 1.45); 0.25 keeps the part's edge out (DRAFT)
 FRAME_DEPTH_MM = 26.0       # SOURCED: warden-photo-waves framing depth 0.12 HH
 FRAME_SET_Z = 0.25          # DRAFT: the cheekbone, HH (warden-photo-waves face_keep_z ends at 0.2 by the cheekbone)
+# Round 10 (John 2026-12-19 "yes", after how the style is worn from the front): the framing section is cut as a face
+# frame, short at the face and longer going back: the shortest guide "between the cheekbone and the jawline", the next
+# section back longer, "connect the dots" short to long away from the face (Sam Villa, Long Layering and Face Framing);
+# "the lip is a good guideline" (American Salon, How to cut face-framing layers). Cut on the straight hang, then set.
+FRAME_CUT_Z = 0.0           # HH: tip height of the face frame's front edge on the straight hang, the chin (front_locks.py
+                            # MEASURED the jaw at 0.10 and below the chin at -0.02; DRAFT, the long end of the sources'
+                            # cheekbone-to-jaw). From there the length runs straight ("connect the dots", Sam Villa) to the
+                            # full length at the section's back edge: round 10a cut the whole section chin to collarbone
+                            # and the front read as a bob (every front lock ended above the chest)
+FRAME_OUT_FIRST = True      # SOURCED: the face frame is curled away from the face, so its first bend below the set swings
+                            # out (stylists alternate the rest; Dyson, beach waves). The wave starts at its crest, not at 0.
+FRAME_EASE_TURNS = 0.5      # DRAFT: the framing set grows in over half a turn (the back's ramp is a full turn)
 COMB_BIAS = 0.8             # DRAFT: how far the comb turns each section's roots toward its fall (front or back)
 # TOP band (round 6, John 2026-12-19 "fix that and also how this part is styled"): the roots between the framing
 # section and the ear-to-ear line (in front of the head's centre, y < CENTRE y). With the back's comb they left the head
@@ -95,7 +107,16 @@ TOP_EXIT_DEG = 10.0         # DRAFT: laid flat by the brush
 #   len   length +/-6%, the thinner locks shorter (Hayashi et al. 2004, "Normal head-hair length is correlated with its
 #         diameter": sign SOURCED, size EXPERIMENTAL)
 #   phase the photo's in-step 0.73-0.85 (MEASURED target; tuned on the filled hair)
-NOISE = dict(diam=0.11, lam=0.11, amp=0.25, along=0.25, len=0.06, phase=0.25)
+NOISE = dict(diam=0.11, lam=0.06, amp=0.25, along=0.25, len=0.06, phase=0.25)
+# Round 10 (John 2026-12-19 "yes": the bottom ends read as frizz, coherence 0.58 at the bottom vs the photo's 0.79).
+#   Cause: a per-lock wavelength drifts the phase by (dlam/lam) x the waves below the set; at +/-11% uniform (SD 6.4%) and
+#   three waves that is SD 1.2 rad, coherence exp(-sd^2/2) = 0.49. DERIVED from the photo instead: its bottom coherence
+#   0.79 allows a total phase SD of sqrt(-2 ln 0.79) = 0.69 rad; less the 0.15-turn jitter (SD 0.27 rad) that leaves
+#   0.63 rad over three waves (18.8 rad), a wavelength SD of 3.4%, uniform +/-6%. The photo's wavelength IQR is then the
+#   wave-to-wave spread within a lock (the along term), not lock to lock.
+#   The set's own numbers (wavelength, strength, phase, along) are drawn per SECTION, not per lock: the stylist winds a
+#   1 in section on the barrel at once (Dyson; SECTION_MM), so every hair in it takes the same set and the section hangs
+#   as one ribbon (the photo: ribbons 12-15 mm). Diameter and length stay per lock (biology, Cottington, Hayashi).
 NOISY = False                # --noise
 STAGED = True               # round 8 (John 2026-12-19 "yes"): settle without contact, then contact from there (w0)
 STAGE2_ITERS = 1500         # TOOL: contact's iterations from the combed settle (residual checked in the report)
@@ -103,9 +124,9 @@ SKULL_R_MM = 85.0           # DERIVED: head breadth 146 mm and length 190 mm (AN
 TOP_WANT = (0.0, 1.0, -0.15)  # DRAFT: back along the head, barely down
 
 
-def sections(R):
-    """1 for the framing section, 0 for the back. The hairline is, per angle round the head, the root farthest from
-    the crown."""
+def hairline_dist(R):
+    """Per root, its angle round the head and its distance (mm) behind the front hairline. The hairline is, per angle
+    round the head, the root farthest from the crown."""
     P = R['P'] / MM
     th = np.arctan2(P[:, 0], -(P[:, 1] - SF.CENTRE[1] / MM))
     top = P[np.argmax(P[:, 2])]
@@ -118,6 +139,13 @@ def sections(R):
     front_edge = np.where(edge & (np.abs(th) < 1.6))[0]
     from scipy.spatial import cKDTree
     dist, _ = cKDTree(P[front_edge]).query(P)
+    return th, dist
+
+
+def sections(R):
+    """1 for the framing section, 2 for the top band, 0 for the back."""
+    P = R['P'] / MM
+    th, dist = hairline_dist(R)
     frame = (np.abs(th) > FRAME_RAD[0]) & (np.abs(th) < FRAME_RAD[1]) & (dist < FRAME_DEPTH_MM)
     top = ~frame & (P[:, 1] < SF.CENTRE[1] / MM)
     return np.where(frame, 1, np.where(top, 2, 0))
@@ -267,14 +295,29 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
         z_on = np.where(g == 1, FRAME_SET_Z * HH_MM, SHOULDER_Z * HH_MM + SET_ABOVE_SHOULDER_MM)
         away = np.where(g == 1, np.sign(P[:, 0]) + (P[:, 0] == 0), 1.0)      # framing: away from the face
         s_on, phi = bishop_aim(X0 / MM, fr, z_on, LENGTH_MM / (X0.shape[1] - 1), away)
-        jit = 2 * np.pi * (NOISE['phase'] if NOISY else PHASE_JITTER) * (SC.unit_hash(keys, 22) - 0.5)
+        if cfg.get('route') and FRAME_CUT_Z is not None:
+            # the face frame cut on the straight hang: the arc where it passes its tip height, by depth behind the hairline
+            _, dist = hairline_dist(R)
+            u = np.clip(dist[sel] / FRAME_DEPTH_MM, 0, 1)
+            seg0 = LENGTH_MM / (X0.shape[1] - 1)
+            for i in np.where(g == 1)[0]:
+                below = np.where(X0[i, :, 2] / MM < FRAME_CUT_Z * HH_MM)[0]
+                if len(below):
+                    Ls[i] = min(Ls[i], below[0] * seg0 + (LENGTH_MM - below[0] * seg0) * u[i])
+        # (the set's numbers per 1 in section when noisy: every hair of a section is wound on the barrel at once)
+        sk = SC.point_keys(np.floor(P / SECTION_MM), step=1.0) if NOISY else keys
+        jit = 2 * np.pi * (NOISE['phase'] if NOISY else PHASE_JITTER) * (SC.unit_hash(sk, 22) - 0.5)
+        if FRAME_OUT_FIRST:
+            jit = jit + np.where(g == 1, np.pi / 2, 0.0)
+        # (a face-frame piece is wound whole from the cheekbone; at chin length it has no room for a turn-long ramp)
+        ease = np.where(g == 1, FRAME_EASE_TURNS, SET_EASE_TURNS) * turn
         psi, kf = flat_set(fr, R['N'][sel], g)
         lam = np.full(n, turn)
         ka = np.full(n, kap)
         if NOISY:
-            lam = turn * (1 + NOISE['lam'] * (2 * SC.unit_hash(keys, 61) - 1))
-            ka = kap * (1 + NOISE['amp'] * (2 * SC.unit_hash(keys, 62) - 1))
-            wa = [SC.unit_hash(keys, 63 + j) for j in range(3)]
+            lam = turn * (1 + NOISE['lam'] * (2 * SC.unit_hash(sk, 61) - 1))
+            ka = kap * (1 + NOISE['amp'] * (2 * SC.unit_hash(sk, 62) - 1))
+            wa = [SC.unit_hash(sk, 63 + j) for j in range(3)]
 
         def along(s):
             if not NOISY:
@@ -286,7 +329,7 @@ def hang_case(R, sel, sdf, name, hairs_each, keys, X0=None, group=None):
 
         def rest(s):
             u = s - s_on[:, None]
-            grow = SF.sm(0.0, SET_EASE_TURNS * turn, u) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
+            grow = SF.sm(0.0, ease[:, None], u) * SF.sm(Ls[:, None], Ls[:, None] - END_FREE_MM, s)
             wave = np.sin(2 * np.pi * u / lam[:, None] + jit[:, None])
             kk, lead = with_flat(ka[:, None] * grow * wave * along(s), phi, s, psi, kf)
             return kk, np.zeros(n), phi, lead
@@ -403,7 +446,7 @@ def main():
         key = (SC.arr_key(R['P'][sel]), K, CASES[name], SC.fn_key(hang_case), SC.fn_key(set_helix), tr_key,
                SC.arr_key(sdf['d']), LENGTH_MM, SET_ABOVE_SHOULDER_MM, SET_EASE_TURNS, END_FREE_MM, SECTION_MM,
                LOCK_THICK_MM, PHASE_JITTER, CS.ITERS, TR.GJ_OVER_EI, SC.fn_key(bishop_aim), CS.PACKING, STAGED, STAGE2_ITERS, NOISY, NOISE if NOISY else None) + \
-              ((SC.fn_key(route), SC.fn_key(sections), FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
+              ((SC.fn_key(route), SC.fn_key(sections), SC.fn_key(hairline_dist), FRAME_CUT_Z, FRAME_OUT_FIRST, FRAME_EASE_TURNS, FRAME_RAD, FRAME_DEPTH_MM, COMB_BIAS, FRAME_SET_Z, TOP_BIAS, TOP_WANT, TOP_SET_MM, TOP_EXIT_DEG, SKULL_R_MM, SC.fn_key(flat_set), SC.fn_key(with_flat))
                if CASES[name].get('route') else ())
         X, rep = SC.cached(cache, 'hang_%s_K%d_gj%g_p%g%s' % (name, K, TR.GJ_OVER_EI, CS.PACKING, '_noise' if NOISY else ''), key,
                            lambda: hang_case(R, sel, sdf, name, hpg * len(R['P']) / K, keys[sel], X0, group), keep=3)
