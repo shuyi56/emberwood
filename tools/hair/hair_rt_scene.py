@@ -231,7 +231,8 @@ def main():
     t = time.time()
     Gm = np.load(os.path.join(a.gdir, 'groom.npz')); C = np.load(a.colour)
     pj = os.path.join(a.gdir, 'part.json')
-    skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), open(pj).read() if os.path.exists(pj) else None, SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
+    skey = (SC.arr_key(Gm['roots'], Gm['X'][:, ::8]), open(pj).read() if os.path.exists(pj) else None,
+            SC.src_key(open(RD.__file__).read()), SC.src_key(open(os.path.join(HERE, 'part_line.py')).read()), SC.arr_key(C['sigma'][:, ::4]), SC.arr_key(C['fill'][:, ::4]), a.colour_map, a.natural, a.children, a.nodes, HAIR_R_MM,
             SC.src_key(open(__file__).read().split('def write')[0]))
     sid = hashlib.sha1(json.dumps(skey, default=str).encode()).hexdigest()[:12]
     sdir = os.path.join(cache, 'hair_rt_scene_' + sid)

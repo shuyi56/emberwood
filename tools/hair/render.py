@@ -103,12 +103,13 @@ def grow_children(F, Gm, n, seed=5):
         import part_line as PLN
         gside = np.where(PLN.side(PART, R * SF.HH_MM) != 0, np.sign(PLN.sides(Gm)[1]), 0).astype(int)  # a guide: the side it falls to
         cside = PLN.side(PART, root * SF.HH_MM)                                                  # a child: the side its root is on
-        gl2, cl2 = gl * 3 + (gside + 1), cl * 3 + (cside + 1)
-        have = set(np.unique(gl2).tolist())
-        miss = np.array([c not in have for c in cl2])
-        cl2[miss] = cl[miss] * 3 + 1                    # no guide of that lock on that side: the lock's unsided guides
-        miss = np.array([c not in have for c in cl2])
-        cl2[miss] = gl2[cKDTree(R).query(root[miss])[1]] if miss.any() else cl2[miss]
+        # a child's lock (and wave clump) is its nearest guide's on its own side of the part
+        gl2 = gl * 3 + (gside + 1)
+        cl2 = gl2[cKDTree(R).query(root)[1]]
+        for sv in (-1, 1):
+            gi = np.where(gside == sv)[0]; ci = np.where(cside == sv)[0]
+            if len(gi) and len(ci):
+                cl2[ci] = gl2[gi[cKDTree(R[gi]).query(root[ci])[1]]]
         gl, cl = gl2, cl2
     d = np.zeros((n, 3)); nb = np.zeros((n, 3), int)
     for g in np.unique(gl):
