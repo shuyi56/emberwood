@@ -119,7 +119,7 @@ ROOMS.forEach(([title, list], r) => {
   const sign = flat(1, 1, 0xffffff, {transparent: true, map: text(1024, 560, (c, w) => {
     c.fillStyle = '#d9b26a'; c.font = '600 34px system-ui,sans-serif'; c.fillText(('ROOM ' + (r + 1)).split('').join('\u200a\u200a'), 6, 60);
     c.fillStyle = '#eee6df'; c.font = '400 104px ' + SERIF; wrap(c, title, w - 20).forEach((l, i) => c.fillText(l, 0, 180 + i * 112));
-    c.fillStyle = '#8d858c'; c.font = '400 104px ' + SERIF; const ls = wrap(c, title, w - 20); c.font = '400 36px system-ui,sans-serif'; c.fillText(list.length > 1 ? list.length + ' drafts hang here, one behind another. Tap one.' : 'One piece hangs here. Tap it.', 6, 150 + ls.length * 112);
+    c.fillStyle = '#8d858c'; c.font = '400 104px ' + SERIF; const ls = wrap(c, title, w - 20); c.font = '400 36px system-ui,sans-serif'; c.fillText(list.length > 1 ? list.length + ' drafts hang here. Swipe to fan them out.' : 'One piece hangs here. Tap it.', 6, 150 + ls.length * 112);
   })});
   g.add(sign);
   const glow = flat(7, 7, 0xffffff, {map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false}); g.add(glow);
@@ -132,7 +132,7 @@ ROOMS.forEach(([title, list], r) => {
   rooms.push({g, sign, glow, ex, order: ex.map((_, i) => i)});
 });
 
-let W = 1, H = 1, wide = true, room = -1, focus = null, camX = -PITCH, camTo = -PITCH, par = {x: 0, y: 0}, parTo = {x: 0, y: 0}, dim = 1, dimTo = 1, running = false;
+let fan = 0, W = 1, H = 1, wide = true, room = -1, focus = null, camX = -PITCH, camTo = -PITCH, par = {x: 0, y: 0}, parTo = {x: 0, y: 0}, dim = 1, dimTo = 1, running = false;
 const box = () => wide ? {w: 2.7, h: 2.0} : {w: 2.9, h: 2.1};
 function size(e) { const b = box(), h = Math.min(b.h, b.w / e.a), w = h * e.a; e.pic.scale.set(w, h, 1); e.mat.scale.set(w + 0.16, h + 0.16, 1); e.w = w; e.h = h; }
 function layout() {
@@ -141,10 +141,14 @@ function layout() {
     else { R.sign.scale.set(3.5, 1.91, 1); R.sign.position.set(0.05, 2.35, -2.55); R.glow.position.set(0.2, -0.3, -2.5); }
     R.ex.forEach(size);
     R.order.forEach((i, k) => { const e = R.ex[i], f = e === focus;
-      e.to = f ? (wide ? {x: -1.3, y: 0.1, z: 0.9, s: Math.min(3.0 / e.w, 2.4 / e.h), tint: 1} : {x: 0, y: 1.35, z: 0.9, s: Math.min(3.5 / e.w, 2.2 / e.h), tint: 1})
-               : {x: (wide ? 1.15 : -0.25) + 0.6 * k, y: (wide ? -0.05 : -0.45) + 0.2 * k, z: -0.5 * k, s: 1, tint: (TINT[k] ?? 0.15) * (focus ? 0.03 : 1)}; });
+      const F = R === rooms[room] ? fan : 0, n = R.order.length, u = n > 1 ? (k - (n - 1) / 2) / ((n - 1) / 2) : 0, mix = (a, b) => a + (b - a) * F;
+      // the stack, or the same drafts fanned like a hand of cards: spread on a shallow arc, each turned a little
+      const st = {x: (wide ? 1.15 : -0.25) + 0.6 * k, y: (wide ? -0.05 : -0.45) + 0.2 * k, z: -0.5 * k}, sp = wide ? 2.75 : 1.1;
+      const fs = Math.min((wide ? Math.min(2.1, 2.5 * sp / Math.max(1, n - 1)) : 2.5) / e.w, (wide ? 1.9 : 1.7) / e.h), fx = wide ? 0.1 + sp * u : 0.6 * u, fy = wide ? -0.1 - 0.3 * u * u : -0.2 - 1.35 * u;
+      e.to = f ? (wide ? {x: -1.3, y: 0.1, z: 0.9, s: Math.min(3.0 / e.w, 2.4 / e.h), tint: 1, rot: 0} : {x: 0, y: 1.35, z: 0.9, s: Math.min(3.5 / e.w, 2.2 / e.h), tint: 1, rot: 0})
+               : {x: mix(st.x, fx), y: mix(st.y, fy), z: mix(st.z, 0.3 - 0.06 * k), s: mix(1, fs), rot: -0.14 * u * F, tint: mix(TINT[k] ?? 0.15, 1) * (focus ? 0.03 : 1)}; });
   });
-  dimTo = focus ? 0.4 : 1; document.body.classList.toggle('reading', !!focus); wake();
+  dimTo = focus ? 0.4 : 1 - 0.8 * fan; document.body.classList.toggle('reading', !!focus); wake();
 }
 function resize() {
   W = innerWidth; H = innerHeight; wide = W / H > 1; renderer.setSize(W, H, false); cam.aspect = W / H;
@@ -157,7 +161,7 @@ function frame() {
   cam.position.x = camX + par.x * 0.28; cam.position.y = (wide ? 0.12 : 0.55) + par.y * 0.14; cam.lookAt(camX + par.x * 0.05, wide ? 0.05 : 0.5, -2.6);
   wall.material.color.setRGB(0.13 * dim, 0.114 * dim, 0.145 * dim, THREE.SRGBColorSpace);
   rooms.forEach(R => { R.sign.material.color.setScalar(dim * dim * dim); R.glow.material.color.setScalar(dim); R.ex.forEach(e => { const p = e.grp.position, t = e.to;
-    p.x = step(p.x, t.x); p.y = step(p.y, t.y); p.z = step(p.z, t.z); e.grp.scale.setScalar(step(e.grp.scale.x, t.s)); e.tint = step(e.tint, t.tint);
+    p.x = step(p.x, t.x); p.y = step(p.y, t.y); p.z = step(p.z, t.z); e.grp.scale.setScalar(step(e.grp.scale.x, t.s)); e.grp.rotation.z = step(e.grp.rotation.z, t.rot || 0); e.tint = step(e.tint, t.tint);
     e.pic.material.color.setScalar(e.tint); e.mat.material.color.setRGB(0.91 * e.tint, 0.886 * e.tint, 0.84 * e.tint, THREE.SRGBColorSpace); }); });
   renderer.render(scene, cam);
   if (probe) { probe = false; const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'); g.drawImage(canvas, 0, 0, 16, 16); if (!g.getImageData(0, 0, 16, 16).data.some(v => v)) { location.replace(location.pathname + '?gl=1'); return; } }   // a WebGPU device that draws nothing: fall back to WebGL 2
@@ -187,7 +191,7 @@ function chrome() {
   [...$('dots').children].forEach((d, i) => d.setAttribute('aria-current', i === room + 1));
 }
 function go(r) {
-  r = Math.max(-1, Math.min(N - 1, r)); if (focus) close(); room = r;
+  r = Math.max(-1, Math.min(N - 1, r)); if (focus) close(); if (r !== room) fan = 0; room = r; layout();
   $('poster').classList.toggle('gone', r >= 0); camTo = r * PITCH; chrome(); wake();
 }
 for (let i = -1; i < N; i++) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', i < 0 ? 'Poster' : 'Room ' + (i + 1) + ': ' + ROOMS[i][0]); b.onclick = () => go(i); $('dots').append(b); }
@@ -197,10 +201,16 @@ addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(room + 1); els
 // picking: the nearest draft under the pointer, in this room only
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const hit = ev => { const b = canvas.getBoundingClientRect(); ptr.set((ev.clientX - b.left) / b.width * 2 - 1, -(ev.clientY - b.top) / b.height * 2 + 1); ray.setFromCamera(ptr, cam); const h = ray.intersectObjects(picks, false).find(h => h.object.userData.e.r === room); return h ? h.object.userData.e : null; };
+// a sideways swipe fans the room's stack out; the same swipe again gathers it
 let down = null;
-canvas.addEventListener('pointerdown', ev => { down = {x: ev.clientX, y: ev.clientY}; });
-canvas.addEventListener('pointerup', ev => { if (!down || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 12 || room < 0) return; const e = hit(ev); if (e && e !== focus) open(e); else close(); });
+canvas.addEventListener('pointerdown', ev => { down = {x: ev.clientX, y: ev.clientY, fan, drag: false}; canvas.setPointerCapture(ev.pointerId); });
+canvas.addEventListener('pointermove', ev => { if (!down || room < 0 || focus || rooms[room].ex.length < 2) return; const dx = Math.abs(ev.clientX - down.x);
+  if (!down.drag && dx > 12 && dx > Math.abs(ev.clientY - down.y)) down.drag = true;
+  if (down.drag) { const t = Math.min(1, dx / Math.min(W * 0.3, 260)); fan = down.fan < 0.5 ? t : 1 - t; layout(); } });
+const lift = ev => { const d = down; down = null; if (!d) return; if (d.drag) { fan = (d.fan < 0.5 ? fan > 0.35 : fan > 0.65) ? 1 : 0; layout(); return; }
+  if (ev.type === 'pointercancel' || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 12 || room < 0) return; const e = hit(ev); if (e && e !== focus) open(e); else close(); };
+canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 canvas.addEventListener('pointermove', ev => { if (ev.pointerType === 'mouse') { parTo = {x: ev.clientX / W * 2 - 1, y: -(ev.clientY / H * 2 - 1)}; canvas.style.cursor = room >= 0 && hit(ev) ? 'pointer' : ''; wake(); } });
 addEventListener('resize', resize);
 resize(); chrome();
-window.museum = {go, open: (r, i) => open(rooms[r].ex[i]), close, settle: () => { hold = true; camX = camTo; for (let i = 0; i < 120; i++) frame(); hold = false; }};
+window.museum = {fan: v => { fan = v; layout(); }, go, open: (r, i) => open(rooms[r].ex[i]), close, settle: () => { hold = true; camX = camTo; for (let i = 0; i < 120; i++) frame(); hold = false; }};
