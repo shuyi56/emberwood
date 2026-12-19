@@ -26,10 +26,11 @@ stretch across the back in reaching is commonly quoted at 13-16 %, Kirk and Ibra
  2. Ludewig's ratios, blade upward about the SC joint: +7.9 cm (protraction sign wrong)
  3. collarbone lift + protraction at SC, blade upward about AC: +5.2 cm, arm pointing wrong
  4. as 3, the arm turned onto the pose strip's direction: +8.4 cm (33 %)
- 5. the back's skin sliding on the ribs (slide_back), girdle radius swept 6 to 2.5 cm: no change at all. The sweep's
-    null result pointed elsewhere: the band's ends were skin with a partial share in the arm (the posterior armpit
-    fold). Measured on skin with no share in the arm: +4.1 cm, 16 %, inside the quoted range and 1 point from the pose
-    strip. Check passes on that band; arms-up then reads as in pose.json.
+ 5. the back's skin sliding on the ribs (slide_back), girdle radius swept 6 to 2.5 cm: no change on the dominant-
+    group band. The sweep's null result pointed elsewhere: that band's ends were skin with a partial share in the arm
+    (the posterior armpit fold), dragged with the arm. On skin with no share in the arm, skinning alone moves nothing
+    (+0.0 cm) and the sliding skin gives all of it: +4.1 cm, 16 %, inside the quoted range and 1 point from the pose
+    strip. Check passes on that band. Arms-up: +4.5 cm, 17 %.
 
 Run: python3 tools/solvers/cloth/pose_local.py REPATTERN_OUT OUT    (writes OUT/posed-<pose>.npz and pose.json)
 """
